@@ -45,6 +45,7 @@ use gpui_kit::{
 pub(super) enum SettingsPage {
     Providers,
     Skills,
+    Cli,
     Terminal,
     Availability,
     General,
@@ -73,9 +74,10 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 12] = [
+    pub(super) const ALL: [Self; 13] = [
         Self::Providers,
         Self::Skills,
+        Self::Cli,
         Self::Terminal,
         Self::Availability,
         Self::General,
@@ -92,6 +94,7 @@ impl SettingsPage {
         match self {
             Self::Providers => "Agents",
             Self::Skills => "Skills",
+            Self::Cli => "CLI",
             Self::Terminal => "Terminal",
             Self::Availability => "Availability",
             Self::General => "General",
@@ -119,6 +122,13 @@ impl SettingsPage {
                 "opencode",
             ],
             Self::Skills => &["skills", "skill sources", "repositories", "git"],
+            Self::Cli => &[
+                "cli",
+                "command-line control",
+                "permissions",
+                "allow control",
+                "install cate cli skill",
+            ],
             Self::Terminal => &["terminal", "scrollback", "history", "lines"],
             Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
             Self::General => &["general", "quit", "warn", "confirm"],
@@ -168,6 +178,7 @@ impl SettingsPage {
         match self {
             Self::Providers => "Hide Agents",
             Self::Skills => "Hide Skills",
+            Self::Cli => "Hide CLI",
             Self::Terminal => "Hide Terminal Settings",
             Self::Availability => "Hide Power",
             Self::General => "Hide General",
@@ -184,7 +195,7 @@ impl SettingsPage {
     /// The icon of this page's group (legacy `GROUP_ICONS`).
     fn group_glyph(self) -> Glyph {
         match self {
-            Self::Providers | Self::Skills => Glyph::Sparkles,
+            Self::Providers | Self::Skills | Self::Cli => Glyph::Sparkles,
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
             Self::General | Self::Appearance | Self::Notifications => Glyph::Settings2,
@@ -214,7 +225,7 @@ impl SettingsPage {
 
     fn scope(self) -> Scope {
         match self {
-            Self::Providers | Self::Skills | Self::Terminal | Self::Availability => {
+            Self::Providers | Self::Skills | Self::Cli | Self::Terminal | Self::Availability => {
                 Scope::Workspace
             }
             _ => Scope::Device,
@@ -223,7 +234,7 @@ impl SettingsPage {
 
     fn group(self) -> &'static str {
         match self {
-            Self::Providers | Self::Skills => "Agents",
+            Self::Providers | Self::Skills | Self::Cli => "Agents",
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
             Self::General | Self::Appearance | Self::Notifications => "General",
@@ -273,6 +284,7 @@ fn navigation_rows(page: SettingsPage, query: &str, scope: Scope) -> Vec<NavRow>
 pub(super) struct OpenPages {
     /// The Skills page: this workspace's skill sources.
     pub skills: bool,
+    pub cli: bool,
     pub terminal: bool,
     pub availability: bool,
     pub browser: bool,
@@ -283,6 +295,7 @@ impl OpenPages {
     fn get(self, page: SettingsPage) -> Option<bool> {
         match page {
             SettingsPage::Skills => Some(self.skills),
+            SettingsPage::Cli => Some(self.cli),
             SettingsPage::Terminal => Some(self.terminal),
             SettingsPage::Availability => Some(self.availability),
             SettingsPage::Browser => Some(self.browser),
@@ -342,6 +355,7 @@ impl WorkspacesView {
                 ..
             } => OpenPages {
                 skills: skills.sources.open,
+                cli: workspace_settings.viewing(SettingsViewer::Cli),
                 terminal: workspace_settings.viewing(SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(SettingsViewer::Browser),
@@ -408,6 +422,10 @@ impl WorkspacesView {
                     SettingsPage::Skills => Request::SkillSources {
                         folder,
                         intent: SkillSourcesIntent::Toggle,
+                    },
+                    SettingsPage::Cli => Request::WorkspaceSettings {
+                        folder,
+                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli),
                     },
                     SettingsPage::Terminal => Request::WorkspaceSettings {
                         folder,
@@ -614,6 +632,7 @@ impl WorkspacesView {
             SettingsPage::Sidebar => Self::sidebar_page(&mut self.sidebar_settings_inputs, cx),
             SettingsPage::Providers
             | SettingsPage::Skills
+            | SettingsPage::Cli
             | SettingsPage::Terminal
             | SettingsPage::Availability => return None,
         })
@@ -1395,6 +1414,7 @@ mod tests {
 
     const NONE: OpenPages = OpenPages {
         skills: false,
+        cli: false,
         terminal: false,
         availability: false,
         browser: false,
@@ -1472,6 +1492,7 @@ mod tests {
             [
                 ("Agents", "Hide Agents"),
                 ("Skills", "Hide Skills"),
+                ("CLI", "Hide CLI"),
                 ("Terminal Settings", "Hide Terminal Settings"),
                 ("Power", "Hide Power"),
                 ("General", "Hide General"),

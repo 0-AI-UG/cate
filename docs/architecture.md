@@ -1754,9 +1754,10 @@ handlers invoke the same domain/session operations. Methods declare read/control
 access, targeting, timeout and formatting once; CLI help and parsing use that data.
 
 The CLI reaches its runtime over the local endpoint with a per-PTY token naming
-the calling panel. Caller connections can access only the API router. The master
-CLI setting, per-area read/control settings and extra password/skill opt-ins gate
-CLI use. These controls do not restrict programs already trusted as the OS user.
+the calling panel. Caller connections can access only the API router. `cliEnabled`
+turns the CLI on and `cliControlEnabled` allows control methods on top of it. A
+method may declare an opt-in of its own, off by default, such as browser passwords.
+These controls do not restrict programs already trusted as the OS user.
 Tokens expire on PTY exit, panel removal or trust revocation.
 
 Targeting resolves explicit ID/prefix, the caller's sticky target, placement group,

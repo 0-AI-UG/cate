@@ -44,6 +44,7 @@ const CLOSED: &str = "The connection closed before confirming the workspace sett
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SettingsViewer {
     Browser,
+    Cli,
     Terminal,
     Prices,
 }
@@ -81,6 +82,10 @@ impl WorkspaceSettingsScreen {
 
     fn open(&self) -> bool {
         !self.viewers.is_empty()
+    }
+
+    pub(super) fn values(&self) -> Option<&Map<String, Value>> {
+        self.values.as_ref()
     }
 
     pub(super) fn value(&self, key: &str) -> Option<&Value> {

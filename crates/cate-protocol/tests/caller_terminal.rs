@@ -169,20 +169,14 @@ fn terminal_lifecycle_catalog_requires_control_and_uses_existing_session_receipt
         enabled: true,
         ..CliPolicy::default()
     };
-    policy.terminal.read = true;
     for command in [TERMINAL_PREPARE, TERMINAL_LAUNCH, TERMINAL_STOP] {
-        assert!(!policy.allows(command.area, command.access, command.extra));
+        assert!(!policy.allows(command.access, command.opt_in));
         assert!(command.method.name.starts_with("api.terminal."));
     }
-    policy.terminal.read = false;
-    policy.terminal.control = true;
+    assert!(policy.allows(TERMINAL_INSPECT.access, TERMINAL_INSPECT.opt_in));
+    policy.control = true;
     for command in [TERMINAL_PREPARE, TERMINAL_LAUNCH, TERMINAL_STOP] {
-        assert!(policy.allows(command.area, command.access, command.extra));
+        assert!(policy.allows(command.access, command.opt_in));
     }
-    assert!(!policy.allows(
-        TERMINAL_INSPECT.area,
-        TERMINAL_INSPECT.access,
-        TERMINAL_INSPECT.extra
-    ));
     assert_eq!(TERMINAL_LAUNCH.method.timeout_ms, Launch::SPEC.timeout_ms);
 }

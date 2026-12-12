@@ -10,7 +10,7 @@ mod phase2_surface_reconnect;
 #[test]
 fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
     use cate_model::*;
-    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api};
+    use cate_protocol::{Reply, RpcMethod, external_api as api};
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -74,19 +74,13 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
         let token = captured_caller(&marker, &config).await;
         let request = api::BrowserTabsRequest { target: None };
 
-        // Start closed: only the areas granted below are open.
-        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
-        allow.enabled = true;
-        allow.panels.read = true;
+        // Listing only reads, so it works without control.
+        let allow = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token, false).await;
-        assert!(
-            matches!(caller.call::<api::BrowserTabs>(&request).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized),
-            "Panels read must not grant Browser read"
-        );
-
-        allow.browser.read = true;
-        assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let reply = caller.call::<api::BrowserTabs>(&request).await;
         let Reply::Ok(value) = reply else {
             panic!("browser tab listing failed: {reply:?}")
@@ -192,10 +186,12 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
             },
         };
 
-        // Start closed: only the areas granted below are open.
-        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
-        allow.enabled = true;
-        allow.browser.read = true;
+        // Listing only reads, so it works without control.
+        let mut allow = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            control: false,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token, false).await;
         assert!(
@@ -203,12 +199,14 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
             "Browser read must not grant Browser control"
         );
 
-        allow.browser.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         macro_rules! edit {
             ($request:expr) => {{
                 let request: api::BrowserEditRequest = $request;
-                let Reply::Ok(value) = caller.call::<api::BrowserEdit>(&request).await else {
+                let Reply::Ok(value) =
+                    caller_terminal::<api::BrowserEdit>(&mut caller, &request).await
+                else {
                     panic!("browser edit failed")
                 };
                 let reply = api::BrowserEdit::decode_output(value).unwrap();

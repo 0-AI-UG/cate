@@ -626,7 +626,7 @@ fn failed_native_agent_placement_can_be_compensated_by_removing_the_worktree() {
         let token = CallerToken::parse(token["token"].as_str().unwrap().into()).unwrap();
         let mut policy = cli_policy(&mut peer).await;
         policy.enabled = true;
-        policy.agent.control = true;
+        policy.control = true;
         assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
 
         let Reply::Ok(status) = caller_terminal::<repo::Status>(&mut peer, &()).await else {

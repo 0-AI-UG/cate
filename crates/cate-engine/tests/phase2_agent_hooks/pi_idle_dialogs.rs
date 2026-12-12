@@ -120,7 +120,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_idle_dialo
             write,
             next_request: 3,
         };
-        for key in ["cliEnabled", "cliAgentReadEnabled"] {
+        for key in ["cliEnabled"] {
             owner
                 .request::<SetWorkspaceSetting>(&WorkspaceSettingChange {
                     key: key.into(),

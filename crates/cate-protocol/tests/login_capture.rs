@@ -72,41 +72,31 @@ fn login_status_excludes_impossible_states_and_exposes_no_private_values() {
     assert!(!wire.contains("values"));
 }
 #[test]
-fn login_status_allows_read_or_control_and_capture_uses_actual_execution_permission_class() {
+fn login_status_reads_and_capture_uses_actual_execution_permission_class() {
     assert_eq!(CaptureLogin::SPEC.scope, MethodScope::Workspace);
     assert_eq!(api::CaptureLogin::SPEC.scope, MethodScope::ExternalApi);
     let mut policy = CliPolicy {
         enabled: true,
         ..CliPolicy::default()
     };
-    policy.terminal.read = true;
     assert!(policy.allows(
-        api::TERMINAL_LOGIN_STATUS.area,
         api::TERMINAL_LOGIN_STATUS.access,
-        api::TERMINAL_LOGIN_STATUS.extra
+        api::TERMINAL_LOGIN_STATUS.opt_in
     ));
     assert!(!policy.allows(
-        api::TERMINAL_LOGIN_CAPTURE.area,
         api::TERMINAL_LOGIN_CAPTURE.access,
-        api::TERMINAL_LOGIN_CAPTURE.extra
+        api::TERMINAL_LOGIN_CAPTURE.opt_in
     ));
-    policy.terminal.read = false;
-    policy.terminal.control = true;
+    policy.control = true;
     assert!(policy.allows(
-        api::TERMINAL_LOGIN_STATUS.area,
         api::TERMINAL_LOGIN_STATUS.access,
-        api::TERMINAL_LOGIN_STATUS.extra
+        api::TERMINAL_LOGIN_STATUS.opt_in
     ));
     assert_eq!(
         (
-            api::TERMINAL_LOGIN_CAPTURE.area,
             api::TERMINAL_LOGIN_CAPTURE.access,
-            api::TERMINAL_LOGIN_CAPTURE.extra
+            api::TERMINAL_LOGIN_CAPTURE.opt_in
         ),
-        (
-            api::TERMINAL_LAUNCH.area,
-            api::TERMINAL_LAUNCH.access,
-            api::TERMINAL_LAUNCH.extra
-        )
+        (api::TERMINAL_LAUNCH.access, api::TERMINAL_LAUNCH.opt_in)
     );
 }

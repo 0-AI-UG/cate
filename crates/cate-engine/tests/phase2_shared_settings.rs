@@ -35,8 +35,7 @@ use tokio::{
 };
 
 const WAIT: Duration = Duration::from_secs(8);
-const EDITOR_CONTROL: &str = "cliEditorControlEnabled";
-const PANEL_READ: &str = "cliPanelReadEnabled";
+const CONTROL: &str = "cliControlEnabled";
 const CLI_ENABLED: &str = "cliEnabled";
 
 struct SharedSettings {
@@ -171,10 +170,10 @@ async fn the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_r
     let mut pair = SharedSettings::start().await;
     let mut mirror = WorkspaceSettings::new(SettingsTable::workspace_service());
     let initial = snapshot(&mut pair.a, None).await;
-    let editor_control = confirmed_value(&initial, EDITOR_CONTROL).as_bool().unwrap();
+    let control = confirmed_value(&initial, CONTROL).as_bool().unwrap();
     mirror.apply(initial);
     let before = mirror.cursor().unwrap();
-    assert_eq!(mirror.get(EDITOR_CONTROL), Some(json!(editor_control)));
+    assert_eq!(mirror.get(CONTROL), Some(json!(control)));
 
     pair.a.stop();
     assert_eq!(
@@ -182,11 +181,9 @@ async fn the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_r
         DocumentConnectionState::Disconnected
     );
     assert_eq!(pair.a.state(), ReconnectState::Stopped);
-    let offline = set(&mut pair.b, EDITOR_CONTROL, json!(!editor_control))
-        .await
-        .unwrap();
+    let offline = set(&mut pair.b, CONTROL, json!(!control)).await.unwrap();
     assert_eq!(offline.cursor().revision, before.revision + 1);
-    assert_eq!(mirror.get(EDITOR_CONTROL), Some(json!(editor_control)));
+    assert_eq!(mirror.get(CONTROL), Some(json!(control)));
 
     pair.a.retry().unwrap();
     ready(&mut pair.a).await;
@@ -194,16 +191,14 @@ async fn the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_r
     assert_eq!(resumed.cursor(), offline.cursor());
     assert_eq!(resumed.cursor().epoch, before.epoch);
     assert_eq!(mirror.apply(resumed), WorkspaceSettingsUpdate::Changed);
-    assert_eq!(mirror.get(EDITOR_CONTROL), Some(json!(!editor_control)));
+    assert_eq!(mirror.get(CONTROL), Some(json!(!control)));
 
     assert!(pair.a.observe_workspace_settings(mirror.cursor()));
-    let restored = set(&mut pair.b, EDITOR_CONTROL, json!(editor_control))
-        .await
-        .unwrap();
+    let restored = set(&mut pair.b, CONTROL, json!(control)).await.unwrap();
     let pushed = settings_reply(&mut pair.a, true).await.unwrap();
     assert_eq!(pushed, restored);
     assert_eq!(mirror.apply(pushed), WorkspaceSettingsUpdate::Changed);
-    assert_eq!(mirror.get(EDITOR_CONTROL), Some(json!(editor_control)));
+    assert_eq!(mirror.get(CONTROL), Some(json!(control)));
     pair.finish().await;
 }
 
@@ -212,7 +207,7 @@ async fn a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves(
     let mut pair = SharedSettings::start().await;
     let initial = snapshot(&mut pair.a, None).await;
     let cursor = initial.cursor();
-    let before = confirmed_value(&initial, EDITOR_CONTROL).as_bool().unwrap();
+    let before = confirmed_value(&initial, CONTROL).as_bool().unwrap();
 
     // Drop an unsent local observation, then let a fresh long poll reach the
     // live owner and cancel that request before any settings change.
@@ -229,9 +224,7 @@ async fn a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves(
     let _ = pair.a.runtime_lifetime_policy().await.unwrap();
     assert!(pair.a.take_workspace_settings_reply().is_none());
 
-    let written = set(&mut pair.b, EDITOR_CONTROL, json!(!before))
-        .await
-        .unwrap();
+    let written = set(&mut pair.b, CONTROL, json!(!before)).await.unwrap();
     assert_eq!(written.cursor().revision, cursor.revision + 1);
     let _ = pair.a.runtime_lifetime_policy().await.unwrap();
     assert!(pair.a.take_workspace_settings_reply().is_none());
@@ -244,21 +237,21 @@ async fn a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves(
 async fn a_peer_setting_patch_is_pushed_and_both_clients_reject_invalid_updates() {
     let mut pair = SharedSettings::start().await;
     let initial = snapshot(&mut pair.a, None).await;
-    assert_eq!(confirmed_value(&initial, EDITOR_CONTROL), json!(true));
+    assert_eq!(confirmed_value(&initial, CONTROL), json!(true));
     assert!(pair.a.observe_workspace_settings(Some(initial.cursor())));
     let (pushed, authored) = tokio::join!(settings_reply(&mut pair.a, true), async {
         sleep(Duration::from_millis(30)).await;
-        set(&mut pair.b, EDITOR_CONTROL, json!(false)).await
+        set(&mut pair.b, CONTROL, json!(false)).await
     });
     let pushed = pushed.unwrap();
     let authored = authored.unwrap();
     assert_eq!(authored, pushed);
     assert_eq!(pushed.cursor().revision, initial.cursor().revision + 1);
     assert!(
-        matches!(&pushed, WorkspaceSettingsFeed::Change { patch, .. } if patch[EDITOR_CONTROL] == json!(false))
+        matches!(&pushed, WorkspaceSettingsFeed::Change { patch, .. } if patch[CONTROL] == json!(false))
     );
     assert_eq!(
-        set(&mut pair.b, EDITOR_CONTROL, json!("yes"))
+        set(&mut pair.b, CONTROL, json!("yes"))
             .await
             .unwrap_err()
             .code,
@@ -274,7 +267,7 @@ async fn a_peer_setting_patch_is_pushed_and_both_clients_reject_invalid_updates(
     let after_a = snapshot(&mut pair.a, None).await;
     assert_eq!(after_a, snapshot(&mut pair.b, None).await);
     assert_eq!(after_a.cursor(), pushed.cursor());
-    assert_eq!(confirmed_value(&after_a, EDITOR_CONTROL), json!(false));
+    assert_eq!(confirmed_value(&after_a, CONTROL), json!(false));
     pair.finish().await;
 }
 
@@ -285,10 +278,10 @@ async fn competing_writes_to_the_same_runtime_setting_converge_at_one_revision()
     let mut previous = revision_before.revision;
     for round in 0..10 {
         let a_value = round % 2 == 0;
-        let first = set(&mut pair.a, EDITOR_CONTROL, json!(a_value));
+        let first = set(&mut pair.a, CONTROL, json!(a_value));
         let second = async {
             sleep(Duration::from_millis((round % 3) * 4)).await;
-            set(&mut pair.b, EDITOR_CONTROL, json!(!a_value)).await
+            set(&mut pair.b, CONTROL, json!(!a_value)).await
         };
         let (a, b) = tokio::join!(first, second);
         let success_a = a.unwrap();
@@ -305,9 +298,9 @@ async fn competing_writes_to_the_same_runtime_setting_converge_at_one_revision()
         for receipt in [success_a, success_b] {
             if receipt.cursor().revision == revision
                 && let WorkspaceSettingsFeed::Change { patch, .. } = &receipt
-                && let Some(value) = patch.get(EDITOR_CONTROL)
+                && let Some(value) = patch.get(CONTROL)
             {
-                assert_eq!(&confirmed_value(&committed, EDITOR_CONTROL), value);
+                assert_eq!(&confirmed_value(&committed, CONTROL), value);
             }
         }
         previous = revision;
@@ -443,10 +436,10 @@ async fn the_same_caller_in_a_terminal_created_by_either_client_follows_the_othe
         let terminal = start_caller_fixture(&pair.terminals, &session, &directory).await;
         let changes = [
             None,
-            Some((PANEL_READ, false)),
-            Some((PANEL_READ, true)),
             Some((CLI_ENABLED, false)),
             Some((CLI_ENABLED, true)),
+            Some((CONTROL, false)),
+            Some((CONTROL, true)),
         ];
         for (phase, change) in changes.into_iter().enumerate() {
             if let Some((key, allowed)) = change {
@@ -454,7 +447,8 @@ async fn the_same_caller_in_a_terminal_created_by_either_client_follows_the_othe
             }
             fs::write(directory.join(format!("query-{phase}")), b"").unwrap();
             let result = wait_result(&directory.join(format!("reply-{phase}"))).await;
-            let allowed = change.is_none_or(|(_, enabled)| enabled);
+            // Listing panels only reads, so it does not need control.
+            let allowed = change.is_none_or(|(key, enabled)| enabled || key == CONTROL);
             assert_eq!(result, if allowed { "allowed" } else { "denied" });
             if phase < 4 {
                 let current = pair

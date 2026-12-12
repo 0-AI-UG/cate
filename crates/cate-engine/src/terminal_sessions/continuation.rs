@@ -665,8 +665,7 @@ mod tests {
             for (operation, control) in [(1, false), (2, true)] {
                 let mut changed = settings.view().cli_policy();
                 changed.enabled = true;
-                changed.terminal.read = true;
-                changed.terminal.control = control;
+                changed.control = control;
                 settings.set_cli_policy(&changed).await;
                 let reply = sessions
                     .continue_shell_authorized(

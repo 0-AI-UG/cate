@@ -1,75 +1,65 @@
 use cate_model::{EpochId, PanelId, PanelKind};
 use cate_protocol::{MethodScope, RpcMethod, cli_rpc::*, external_api as api};
 #[test]
-fn cli_policy_defaults_closed_with_independent_read_control_and_extra_gates() {
-    let mut policy = CliPolicy::default();
-    for area in [
-        ApiArea::Panels,
-        ApiArea::Canvas,
-        ApiArea::Terminal,
-        ApiArea::Browser,
-        ApiArea::Editor,
-        ApiArea::Agent,
-        ApiArea::Notification,
-    ] {
-        assert!(!policy.allows(area, ApiAccess::Read, ApiExtra::None));
+fn the_master_control_and_opt_in_switches_each_refuse_with_their_own_message() {
+    let passwords = Some(ApiOptIn::BrowserPasswords);
+    let mut policy = CliPolicy {
+        enabled: false,
+        control: true,
+        passwords: true,
+        skills: true,
+    };
+    for access in [ApiAccess::Read, ApiAccess::Control] {
+        for opt_in in [None, passwords] {
+            assert_eq!(policy.denial(access, opt_in), Some(CLI_DISABLED_MESSAGE));
+        }
     }
-    policy.panels.read = true;
-    assert!(!policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::None));
     policy.enabled = true;
-    assert!(policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::None));
-    assert!(!policy.allows(ApiArea::Panels, ApiAccess::Control, ApiExtra::None));
-    assert!(!policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::Passwords));
-    assert!(!policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::Skills));
+    policy.control = false;
+    assert!(policy.allows(ApiAccess::Read, None));
+    assert_eq!(
+        policy.denial(ApiAccess::Control, None),
+        Some("cli-control-disabled: enable Allow control in Cate Settings → CLI")
+    );
+    assert_eq!(
+        policy.denial(ApiAccess::Control, passwords),
+        Some(CLI_CONTROL_DISABLED_MESSAGE)
+    );
+    policy.control = true;
+    policy.passwords = false;
+    assert!(policy.allows(ApiAccess::Control, None));
+    assert_eq!(
+        policy.denial(ApiAccess::Control, passwords),
+        Some("browser-passwords-disabled: enable Browser passwords in Cate Settings → CLI")
+    );
     policy.passwords = true;
-    policy.skills = true;
-    assert!(policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::Passwords));
-    assert!(policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::Skills));
-    assert!(!policy.allows(ApiArea::Browser, ApiAccess::Read, ApiExtra::Passwords));
+    assert!(policy.allows(ApiAccess::Control, passwords));
+    assert!(!CliPolicy::default().allows(ApiAccess::Read, None));
 }
 #[test]
-fn a_fresh_workspace_allows_the_cli_where_legacy_did() {
+fn a_fresh_workspace_allows_the_cli_and_control_but_not_passwords() {
     use cate_model::settings::SettingsTable;
     let policy = CliPolicy::from_settings(&SettingsTable::workspace().defaults());
-    // Legacy src/kernel/api/contract/settings.ts: everything on except
-    // browser passwords and terminal input; the rewrite-only Canvas and
-    // Notification areas stay closed.
-    for area in [
-        ApiArea::Panels,
-        ApiArea::Browser,
-        ApiArea::Editor,
-        ApiArea::Agent,
-    ] {
-        assert!(
-            policy.allows(area, ApiAccess::Read, ApiExtra::None),
-            "{area:?}"
-        );
-        assert!(
-            policy.allows(area, ApiAccess::Control, ApiExtra::None),
-            "{area:?}"
-        );
-    }
-    assert!(policy.allows(ApiArea::Terminal, ApiAccess::Read, ApiExtra::None));
-    assert!(!policy.allows(ApiArea::Terminal, ApiAccess::Control, ApiExtra::None));
-    assert!(!policy.allows(ApiArea::Browser, ApiAccess::Read, ApiExtra::Passwords));
-    assert!(policy.allows(ApiArea::Panels, ApiAccess::Control, ApiExtra::Skills));
-    for area in [ApiArea::Canvas, ApiArea::Notification] {
-        assert!(
-            !policy.allows(area, ApiAccess::ReadOrControl, ApiExtra::None),
-            "{area:?}"
-        );
-    }
+    assert!(policy.enabled && policy.control && policy.skills && !policy.passwords);
     // Missing or invalid keys follow the catalog; the policy round-trips
     // through its catalog keys.
     let mut values = policy.to_settings();
-    assert_eq!(values.len(), 17);
+    assert_eq!(values.len(), 4);
     assert!(values.keys().all(|key| SettingsTable::workspace().has(key)));
     assert_eq!(CliPolicy::from_settings(&values), policy);
     values.remove("cliEnabled");
-    values.insert("cliTerminalInputEnabled".into(), "yes".into());
+    values.insert("cliBrowserPasswordsEnabled".into(), "yes".into());
     assert_eq!(CliPolicy::from_settings(&values), policy);
-    values.insert("cliTerminalInputEnabled".into(), true.into());
-    assert!(CliPolicy::from_settings(&values).terminal.control);
+    values.insert("cliBrowserPasswordsEnabled".into(), true.into());
+    assert!(CliPolicy::from_settings(&values).passwords);
+    // The removed per-area switches no longer exist.
+    for key in [
+        "cliTerminalInputEnabled",
+        "cliBrowserControlEnabled",
+        "cliPanelReadEnabled",
+    ] {
+        assert!(!SettingsTable::workspace().has(key), "{key}");
+    }
 }
 #[test]
 fn panel_api_pages_and_cli_metadata_are_bounded_ordered_and_scope_checked() {

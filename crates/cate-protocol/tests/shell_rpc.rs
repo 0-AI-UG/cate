@@ -91,7 +91,7 @@ fn shell_metadata_is_bounded_strict_and_distinguishes_unconfigured_profiles() {
     assert!(!encoded.contains("args"));
 }
 #[test]
-fn shell_methods_share_native_control_class_without_granting_profile_read() {
+fn shell_methods_need_control_and_the_profile_only_reads() {
     use cate_protocol::{cli_rpc::*, external_api as api};
     assert_eq!(Shell::SPEC.scope, MethodScope::Workspace);
     assert_eq!(api::LaunchShell::SPEC.scope, MethodScope::ExternalApi);
@@ -99,27 +99,15 @@ fn shell_methods_share_native_control_class_without_granting_profile_read() {
         enabled: true,
         ..CliPolicy::default()
     };
-    policy.terminal.control = true;
+    assert!(!policy.allows(api::TERMINAL_SHELL.access, api::TERMINAL_SHELL.opt_in));
     assert!(policy.allows(
-        api::TERMINAL_SHELL.area,
-        api::TERMINAL_SHELL.access,
-        api::TERMINAL_SHELL.extra
-    ));
-    assert!(!policy.allows(
-        api::TERMINAL_SHELL_PROFILE.area,
         api::TERMINAL_SHELL_PROFILE.access,
-        api::TERMINAL_SHELL_PROFILE.extra
+        api::TERMINAL_SHELL_PROFILE.opt_in
     ));
+    policy.control = true;
+    assert!(policy.allows(api::TERMINAL_SHELL.access, api::TERMINAL_SHELL.opt_in));
     assert_eq!(
-        (
-            api::TERMINAL_SHELL.area,
-            api::TERMINAL_SHELL.access,
-            api::TERMINAL_SHELL.extra
-        ),
-        (
-            api::TERMINAL_LAUNCH.area,
-            api::TERMINAL_LAUNCH.access,
-            api::TERMINAL_LAUNCH.extra
-        )
+        (api::TERMINAL_SHELL.access, api::TERMINAL_SHELL.opt_in),
+        (api::TERMINAL_LAUNCH.access, api::TERMINAL_LAUNCH.opt_in)
     );
 }

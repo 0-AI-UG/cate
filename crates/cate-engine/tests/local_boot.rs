@@ -1918,7 +1918,7 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
             panic!("workspace settings did not answer with a snapshot")
         };
         let policy = cate_protocol::cli_rpc::CliPolicy::from_settings(&values);
-        assert!(policy.enabled && policy.panels.read && policy.panels.control);
+        assert!(policy.enabled && policy.control);
         let catalog =
             lifecycle_call::<terminal::Sessions>(&mut read, &mut write, &mut wire, &()).await;
         assert!(catalog.valid());

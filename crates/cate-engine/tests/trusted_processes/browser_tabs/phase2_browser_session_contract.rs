@@ -60,12 +60,11 @@ fn browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_clos
             .await,
             DocumentRpcResult::Value(_)
         ));
-        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
-        allow.enabled = true;
-        allow.panels.read = true;
-        allow.panels.control = true;
-        allow.browser.read = true;
-        allow.browser.control = true;
+        let allow = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            control: true,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
 
         let sessions = session_catalog(&mut peer).await.sessions;
@@ -313,10 +312,11 @@ fn browser_file_paths_use_runtime_owned_urls_on_navigation_and_new_tabs() {
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
-        let mut policy = cate_protocol::cli_rpc::CliPolicy::default();
-        policy.enabled = true;
-        policy.browser.read = true;
-        policy.browser.control = true;
+        let policy = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            control: true,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token, false).await;
         let request = |action| api::BrowserEditRequest {

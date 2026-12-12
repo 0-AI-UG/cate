@@ -172,9 +172,11 @@ fn the_same_page_driver_routes_requests_after_wire_replacement_and_reconnect() {
         let marker = fixture.root().join("surface-authenticated-caller");
         caller_wire_launch(&mut peer, session, &marker).await;
         let token = captured_caller(&marker, &config).await;
-        let mut policy = CliPolicy::default();
-        policy.enabled = true;
-        policy.browser.control = true;
+        let policy = CliPolicy {
+            enabled: true,
+            control: true,
+            ..CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token, false).await;
         let page = DrivenPage {

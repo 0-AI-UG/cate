@@ -25,7 +25,9 @@ in Git history and the sibling checkout.
 - `cate-engine serve ROOT --data-root PATH` composes the runtime, drains on
   SIGINT or SIGTERM, prints one readiness record and publishes a private
   runtime.json. The stdio bridge connects first and auto-launches the
-  engine, which exits after a client-free grace (30 s default).
+  engine. Closing a workspace or quitting leaves it on purpose: by default it
+  stops two seconds after its last client left, and the app asks first when
+  work runs. After a dropped connection it waits five minutes.
 - A runtime stuck in shutdown is taken over. An unwritable log does not
   block readiness. The log uses single-line records with severity and
   scope and rotates. Desktop-started runtimes get the account shell and
@@ -81,10 +83,11 @@ in Git history and the sibling checkout.
 - Each Cate PTY gets `CATE_SOCKET` and a fresh 256-bit `CATE_TOKEN`. Only
   a digest is kept, and it fails closed on stop, revocation and shutdown.
 - PTY callers get API-only admission checked per request. CLI policy has
-  per-area read and control keys; a fresh workspace admits the `cate` CLI
-  like legacy and refuses browser passwords and terminal input. A corrupt
+  Electron's `cliEnabled` and `cliControlEnabled`, both on in a fresh
+  workspace, and refuses browser passwords until they are turned on. Settings
+  has the CLI page for them, without Reinstall skill. A corrupt
   `workspace-settings.json` is quarantined, shows `SettingsQuarantined`
-  and refuses every `cli*` area until a valid file exists.
+  and refuses the CLI until a valid file exists.
 - Agent hook reports bind to the session by terminal credential and Unix
   peer identity, and on macOS Codex hooks also bind to process ancestry.
 - File access is confined (patched cap-std). Escaped symlinks return

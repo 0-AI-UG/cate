@@ -26,7 +26,8 @@ mod saved_passwords;
 pub use saved_passwords::{SavedLogins, SavedPasswords};
 mod notification;
 pub use notification::{
-    AGENT_WAIT_SETTLE, AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings,
+    AGENT_WAIT_SETTLE, AgentNotificationActivity, NotificationEvent, NotificationGate,
+    NotificationSettings,
 };
 mod workspace_warnings;
 pub use workspace_warnings::WorkspaceWarningRequests;

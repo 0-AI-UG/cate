@@ -121,7 +121,7 @@ fn terminal_control_without_a_sticky_target_does_not_fall_back_to_active_presenc
         let mut workspace = WorkspaceRouter::start().await;
         let mut allow = cli_policy(&mut workspace.desktop).await;
         allow.enabled = true;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(
             change_cli(&mut workspace.desktop, &allow).await,
             Reply::Ok(_)
@@ -168,40 +168,5 @@ fn terminal_control_without_a_sticky_target_does_not_fall_back_to_active_presenc
             ),
             "sticky-only control fell back to another live target: {receipt:?}"
         );
-    });
-}
-
-#[test]
-#[ignore = "gap: caller-router-terminal-wipe-opt-in"]
-fn the_terminal_wipe_route_requires_notification_opt_in_and_terminal_control() {
-    run(async {
-        let mut workspace = WorkspaceRouter::start().await;
-        let mut policy = cli_policy(&mut workspace.desktop).await;
-        policy.enabled = true;
-        let mut replies = Vec::new();
-        for (notifications, terminal_control) in [(false, true), (true, false), (true, true)] {
-            policy.notification.control = notifications;
-            policy.terminal.control = terminal_control;
-            assert!(matches!(
-                change_cli(&mut workspace.desktop, &policy).await,
-                Reply::Ok(_)
-            ));
-            let observed = cli_policy(&mut workspace.desktop).await;
-            assert_eq!(observed.notification.control, notifications);
-            assert_eq!(observed.terminal.control, terminal_control);
-            replies.push(
-                call_raw(
-                    &mut workspace.caller,
-                    "cate.terminal.wipe",
-                    json!({"panelId": workspace.target.panel}),
-                )
-                .await,
-            );
-        }
-        workspace.finish().await;
-        let [unopted, area_disabled, both_enabled]: [Reply; 3] = replies.try_into().unwrap();
-        assert_error(unopted, RpcErrorCode::Unauthorized);
-        assert_error(area_disabled, RpcErrorCode::Unauthorized);
-        assert!(matches!(both_enabled, Reply::Ok(_)), "{both_enabled:?}");
     });
 }

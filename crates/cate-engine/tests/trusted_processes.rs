@@ -5029,7 +5029,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let policy = cli_policy(&mut workspace_peer).await;
         let mut allow_send = policy.clone();
         allow_send.enabled = true;
-        allow_send.agent.control = true;
+        allow_send.control = true;
         assert!(matches!(
             change_cli(&mut workspace_peer, &allow_send).await,
             Reply::Ok(_)
@@ -5053,6 +5053,12 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let target = api::AgentPromptTarget {
             target_panel_id: "agent".into(),
         };
+        let mut closed = cli_policy(&mut workspace_peer).await;
+        closed.enabled = false;
+        assert!(matches!(
+            change_cli(&mut workspace_peer, &closed).await,
+            Reply::Ok(_)
+        ));
         assert!(matches!(
             caller_terminal::<api::ReadAgentConversation>(&mut caller, &target).await,
             Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
@@ -5076,8 +5082,8 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
 
         let policy = cli_policy(&mut workspace_peer).await;
         let mut read_only = policy;
-        read_only.agent.read = true;
-        read_only.agent.control = false;
+        read_only.enabled = true;
+        read_only.control = false;
         assert!(matches!(
             change_cli(&mut workspace_peer, &read_only).await,
             Reply::Ok(_)
@@ -5235,8 +5241,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         assert_eq!(output.stdout, b"first\n");
         let policy = cli_policy(&mut workspace_peer).await;
         let mut wait_policy = policy;
-        wait_policy.agent.read = true;
-        wait_policy.agent.control = false;
+        wait_policy.control = false;
         assert!(matches!(
             change_cli(&mut workspace_peer, &wait_policy).await,
             Reply::Ok(_)
@@ -9616,7 +9621,7 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
         fs::remove_file(token_file).unwrap();
         let mut policy = cli_policy(&mut workspace_peer).await;
         policy.enabled = true;
-        policy.agent.control = false;
+        policy.control = false;
         assert!(matches!(
             change_cli(&mut workspace_peer, &policy).await,
             Reply::Ok(_)
@@ -9634,7 +9639,7 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
         ));
         drop(caller);
-        policy.agent.control = true;
+        policy.control = true;
         assert!(matches!(
             change_cli(&mut workspace_peer, &policy).await,
             Reply::Ok(_)
@@ -11223,8 +11228,7 @@ fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.read = true;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -11420,7 +11424,7 @@ fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations
         // Read access does not imply control, and a cached mutation is reauthorized.
         let policy = cli_policy(&mut ui).await;
         let mut read_only = policy.clone();
-        read_only.terminal.control = false;
+        read_only.control = false;
         assert!(matches!(
             change_cli(&mut ui, &read_only).await,
             Reply::Ok(_)
@@ -11434,15 +11438,11 @@ fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations
         ));
         let policy = cli_policy(&mut ui).await;
         let mut control_only = policy.clone();
-        control_only.terminal.read = false;
-        control_only.terminal.control = true;
+        control_only.control = true;
         assert!(matches!(
             change_cli(&mut ui, &control_only).await,
             Reply::Ok(_)
         ));
-        assert!(
-            matches!(caller_terminal::<api::InspectTerminal>(&mut caller, &inspect).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
-        );
         assert!(matches!(
             caller_terminal::<api::TerminalCursor>(&mut caller, &()).await,
             Reply::Ok(_)
@@ -11545,8 +11545,7 @@ fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_recei
         let policy = cli_policy(&mut peer).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.panels.read = true;
-        allow.panels.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let session = session_catalog(&mut peer)
             .await
@@ -11732,7 +11731,9 @@ fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_recei
         let after = presence::Poll::decode_output(value).unwrap();
         assert_eq!(before.cursor, after.cursor);
         assert_eq!(before.entries, after.entries);
-        allow.panels.read = false;
+        // Selecting a target only changes this caller's own state, so it
+        // stays allowed while control is off.
+        allow.control = false;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let state = target_state(&mut observer).await;
         assert!(state.target.is_none());
@@ -11744,6 +11745,8 @@ fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_recei
             target_change(&mut observer, &select).await,
             Reply::Ok(_)
         ));
+        allow.enabled = false;
+        assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         assert!(
             matches!(panel_get(&mut observer,&automatic).await,Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
@@ -11811,10 +11814,9 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
         // A fresh workspace follows the catalog: the CLI is on with
-        // passwords, terminal input and the rewrite-only areas closed.
+        // control, and passwords are closed.
         let initial = cli_policy(&mut peer).await;
-        assert!(initial.enabled && initial.panels.read && initial.panels.control);
-        assert!(!initial.passwords && !initial.terminal.control && !initial.canvas.read);
+        assert!(initial.enabled && initial.control && !initial.passwords);
         let closed = CliPolicy::default();
         assert!(matches!(change_cli(&mut peer, &closed).await, Reply::Ok(_)));
         refused_caller(&config, token.clone(), false).await;
@@ -11830,13 +11832,6 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
             after: None,
             limit: 1,
         };
-        assert!(
-            matches!(panels_api(&mut caller, &page).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
-        );
-        let policy = cli_policy(&mut peer).await;
-        let mut allow = policy.clone();
-        allow.panels.read = true;
-        assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let devices = fs::read(config.runtime.directory().join("devices.json")).unwrap();
         let Reply::Ok(value) = panels_api(&mut caller, &page).await else {
             panic!("panel API failed")
@@ -11939,8 +11934,7 @@ fn cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_cred
         let policy = cli_policy(&mut peer).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.panels.read = true;
-        allow.panels.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let marker = fixture.root().join("real-cli");
@@ -12015,22 +12009,20 @@ fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
         let mut allow = cli_policy(&mut peer).await;
-        allow.panels.read = true;
-        allow.canvas.read = true;
+        allow.passwords = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let mut stored: serde_json::Value =
             serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
         assert_eq!(stored["cliEnabled"], true);
-        assert_eq!(stored["cliCanvasReadEnabled"], true);
-        assert_eq!(stored["cliTerminalInputEnabled"], false);
+        assert_eq!(stored["cliBrowserPasswordsEnabled"], true);
         let mut caller = caller_peer(&config, token.clone(), false).await;
         let page = api::PanelsRequest {
             after: None,
             limit: 64,
         };
         assert!(matches!(panels_api(&mut caller, &page).await, Reply::Ok(_)));
-        // A hand edit closing panel reads reaches the open caller connection.
-        stored["cliPanelReadEnabled"] = false.into();
+        // A hand edit closing the CLI reaches the open caller connection.
+        stored["cliEnabled"] = false.into();
         fs::write(&settings_path, serde_json::to_vec(&stored).unwrap()).unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while matches!(panels_api(&mut caller, &page).await, Reply::Ok(_)) {
@@ -12043,7 +12035,7 @@ fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
         assert!(
             matches!(panels_api(&mut caller, &page).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
-        allow.panels.read = false;
+        allow.enabled = false;
         assert_eq!(cli_policy(&mut peer).await, allow);
         assert_eq!(caller_identity(&handle, &token).await.unwrap(), session);
         drop((caller, peer));
@@ -12527,8 +12519,7 @@ fn terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty() {
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.read = true;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let target = catalog
@@ -12649,7 +12640,7 @@ async fn legacy_cli_socket_results(
     };
     let mut policy = cli_policy(&mut peer).await;
     policy.enabled = true;
-    policy.terminal.read = true;
+    policy.control = false;
     assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
     let target_marker = fixture.root().join("socket-cli-target");
     let launch = wire_launch(
@@ -12665,9 +12656,8 @@ async fn legacy_cli_socket_results(
     caller_wire_launch(&mut peer, session_id("socket-caller"), &marker).await;
     let token = captured_caller(&marker, &config).await;
     let allowed = legacy_cli_terminal_call(&config, &token, args).await;
-    policy.terminal.read = false;
-    assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
-    let denied = legacy_cli_terminal_call(&config, &token, args).await;
+    let send = ["terminal", "send", "--target", "socket-t", "--text", "x"];
+    let denied = legacy_cli_terminal_call(&config, &token, &send).await;
     let forged = CallerToken::from_bytes([31; 32]);
     let unknown = legacy_cli_terminal_call(&config, &forged, args).await;
     drop(peer);
@@ -12677,7 +12667,7 @@ async fn legacy_cli_socket_results(
 }
 
 #[test]
-fn cli_socket_resolves_the_requested_terminal_and_reports_the_live_read_policy() {
+fn cli_socket_resolves_the_requested_terminal_and_refuses_control() {
     run(async {
         let (allowed, denied, unknown) =
             legacy_cli_socket_results(&["terminal", "inspect", "--target", "socket-t", "--json"])
@@ -12694,7 +12684,7 @@ fn cli_socket_resolves_the_requested_terminal_and_reports_the_live_read_policy()
         assert_eq!(denied.status.code(), Some(1), "{denied_message}");
         assert!(denied.stdout.is_empty());
         assert!(
-            denied_message.contains("API request rejected (Unauthorized)"),
+            denied_message.contains("cli-control-disabled:"),
             "{denied_message}"
         );
         assert!(!unknown.status.success());
@@ -12720,7 +12710,7 @@ fn legacy_cli_socket_reads_terminal_lines_by_panel_prefix() {
 }
 
 #[test]
-fn legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial() {
+fn cli_socket_reports_the_terminal_method_and_policy_denial() {
     run(async {
         let (_, denied, _) =
             legacy_cli_socket_results(&["terminal", "read", "--panel", "socket-t"]).await;
@@ -12728,9 +12718,32 @@ fn legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial() {
         assert!(denied.stdout.is_empty());
         assert_eq!(denied.status.code(), Some(1), "{message}");
         assert!(
-            message.starts_with("cate: cate.terminal.read: terminal-read-disabled"),
+            message.contains("cli-control-disabled: enable Allow control in Cate Settings → CLI"),
             "{message}"
         );
+    });
+}
+
+#[test]
+fn every_kind_of_control_command_names_the_control_switch_that_refuses_it() {
+    run(async {
+        for args in [
+            &["browser", "back"][..],
+            &["browser", "goto", "https://example.invalid"],
+            &["agent", "start", "--agent", "codex", "fixture"],
+            &["agent", "interrupt", "socket-t"],
+            &["terminal", "stop", "--target", "socket-t"],
+            &["terminal", "cursor"],
+        ] {
+            let (refused, _, _) = legacy_cli_socket_results(args).await;
+            let message = String::from_utf8_lossy(&refused.stderr);
+            assert_eq!(refused.status.code(), Some(1), "{args:?}: {message}");
+            assert!(refused.stdout.is_empty(), "{args:?}");
+            assert!(
+                message.contains("cli-control-disabled:"),
+                "{args:?}: {message}"
+            );
+        }
     });
 }
 
@@ -12833,8 +12846,7 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
         let mut ui = ScreenPeer::open(&config, Some(106), false).await;
         create_caller_panels(&mut ui, &epoch, &["caller", "child"]).await;
         let mut allow = cli_policy(&mut ui).await;
-        allow.terminal.control = true;
-        allow.terminal.read = false; // Deliberately no content read grant.
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller_id = session_catalog(&mut ui)
             .await
@@ -12860,9 +12872,10 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
             panic!("bound session");
         };
         assert_eq!(session.state, rpc::SessionState::Idle);
-        assert!(
-            matches!(caller_terminal::<api::InspectTerminal>(&mut caller, &prepare).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
-        );
+        assert!(matches!(
+            caller_terminal::<api::InspectTerminal>(&mut caller, &prepare).await,
+            Reply::Ok(_)
+        ));
         let child_marker = fixture.root().join("caller-launched-child");
         let launch = wire_launch(session.id.clone(), &child_marker, "caller-credentials");
         let Reply::Ok(value) = caller_terminal::<api::LaunchTerminal>(&mut caller, &launch).await
@@ -12908,8 +12921,7 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
         );
         let policy = cli_policy(&mut ui).await;
         let mut deny = policy.clone();
-        deny.terminal.control = false;
-        deny.terminal.read = true;
+        deny.control = false;
         assert!(matches!(change_cli(&mut ui, &deny).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::LaunchTerminal>(&mut caller, &launch).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
@@ -12934,7 +12946,7 @@ fn caller_lifecycle_launch_and_joined_stop_share_actual_session_receipts() {
         );
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let joined = loop {
             let Reply::Ok(value) = caller_terminal::<api::StopTerminal>(&mut caller, &stop).await
@@ -13015,7 +13027,7 @@ fn lifecycle_cli_launches_explicit_program_and_observes_actual_joined_exit() {
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller = session_catalog(&mut ui)
             .await
@@ -13337,7 +13349,7 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.read = true;
+        allow.control = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -13390,12 +13402,12 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
         );
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
-        allow.terminal.read = false;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
-        assert!(
-            matches!(caller_terminal::<api::ShellProfile>(&mut caller,&()).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
-        );
+        assert!(matches!(
+            caller_terminal::<api::ShellProfile>(&mut caller, &()).await,
+            Reply::Ok(_)
+        ));
         let Reply::Ok(value) = caller_terminal::<api::LaunchShell>(&mut caller, &request).await
         else {
             panic!("configured shell launch")
@@ -13431,7 +13443,7 @@ fn caller_shell_wire_reuses_owner_receipts_and_separates_profile_read_from_execu
         );
         let policy = cli_policy(&mut ui).await;
         let mut deny = policy.clone();
-        deny.terminal.control = false;
+        deny.control = false;
         assert!(matches!(change_cli(&mut ui, &deny).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::LaunchShell>(&mut caller,&request).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
@@ -13483,8 +13495,7 @@ fn configured_shell_cli_uses_frozen_runtime_profile_and_real_joined_stop() {
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.read = true;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller = session_catalog(&mut ui)
             .await
@@ -14050,7 +14061,7 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.read = true;
+        allow.control = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -14089,8 +14100,7 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         assert!(!count.exists());
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
-        allow.terminal.read = false;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let Reply::Ok(value) = caller_terminal::<api::CaptureLogin>(&mut caller, &command).await
         else {
@@ -14129,8 +14139,7 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         assert!(!encoded.contains(home.to_str().unwrap()));
         let policy = cli_policy(&mut ui).await;
         let mut deny = policy.clone();
-        deny.terminal.control = false;
-        deny.terminal.read = true;
+        deny.control = false;
         assert!(matches!(change_cli(&mut ui, &deny).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::CaptureLogin>(&mut caller,&command).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
@@ -14215,7 +14224,7 @@ fn login_capture_cli_polls_exact_intent_and_shell_receipt_reports_capture_summar
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let caller = session_catalog(&mut ui)
             .await
@@ -16385,7 +16394,7 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.read = true;
+        allow.control = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let caller_id = catalog
@@ -16424,12 +16433,12 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
         assert!(
             matches!(caller_terminal::<api::ContinueShell>(&mut caller, &request).await, Reply::Error(e) if e.code == E::Unauthorized)
         );
-        allow.terminal.read = false;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
-        assert!(
-            matches!(caller_terminal::<api::InspectTerminal>(&mut caller, &resolve).await, Reply::Error(e) if e.code == E::Unauthorized)
-        );
+        assert!(matches!(
+            caller_terminal::<api::InspectTerminal>(&mut caller, &resolve).await,
+            Reply::Ok(_)
+        ));
         let Reply::Ok(value) = caller_terminal::<api::PrepareTerminal>(&mut caller, &resolve).await
         else {
             panic!("control-only preparation");
@@ -16471,7 +16480,7 @@ fn caller_continuation_prepares_control_only_sources_and_reauthorizes_exact_rece
         assert!(
             matches!(caller_terminal::<api::ContinueShell>(&mut recovered, &changed).await, Reply::Error(e) if e.code == E::Gone)
         );
-        allow.terminal.control = false;
+        allow.control = false;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         assert!(
             matches!(caller_terminal::<api::ContinueShell>(&mut recovered, &request).await, Reply::Error(e) if e.code == E::Unauthorized)
@@ -16507,7 +16516,7 @@ fn real_caller_continuation_cli_retries_original_source_and_joins_the_new_shell(
         let policy = cli_policy(&mut ui).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.terminal.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
         let catalog = session_catalog(&mut ui).await;
         let controller = catalog
@@ -16685,7 +16694,7 @@ fn caller_continuation_waits_for_startup_login_before_freezing_shell_environment
                 let policy = cli_policy(&mut ui).await;
                 let mut allow = policy.clone();
                 allow.enabled = true;
-                allow.terminal.control = true;
+                allow.control = true;
                 assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
                 let caller_id = catalog
                     .sessions

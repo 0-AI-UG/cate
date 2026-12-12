@@ -103,9 +103,11 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         };
 
         // Start closed: only the areas granted below are open.
-        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
-        allow.enabled = true;
-        allow.browser.read = true;
+        let mut allow = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            control: false,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token.clone(), false).await;
         let mut reader = caller_peer(&config, token, false).await;
@@ -114,7 +116,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             "Browser read must not grant page operations"
         );
         let state = cli_policy(&mut peer).await;
-        allow.browser.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let _ = state;
 

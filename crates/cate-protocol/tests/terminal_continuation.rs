@@ -54,7 +54,7 @@ fn continuation_contracts_bind_a_distinct_resource_and_separate_operation_head()
 }
 
 #[test]
-fn caller_continuation_metadata_and_preparation_bind_source_without_read_permission() {
+fn caller_continuation_metadata_and_preparation_bind_source_under_control() {
     use cate_protocol::{cli_rpc::*, external_api as api};
     assert_eq!(api::ContinueShell::SPEC.scope, MethodScope::ExternalApi);
     let command = api::TERMINAL_CONTINUE;
@@ -65,9 +65,9 @@ fn caller_continuation_metadata_and_preparation_bind_source_without_read_permiss
         enabled: true,
         ..CliPolicy::default()
     };
-    policy.terminal.control = true;
-    assert!(policy.allows(command.area, command.access, command.extra));
-    assert!(!policy.allows(ApiArea::Terminal, ApiAccess::Read, ApiExtra::None));
+    assert!(!policy.allows(command.access, command.opt_in));
+    policy.control = true;
+    assert!(policy.allows(command.access, command.opt_in));
     let epoch = EpochId::new("source").unwrap();
     let id = SessionId {
         epoch: epoch.clone(),

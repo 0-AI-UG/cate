@@ -9,6 +9,7 @@ mod browser_session;
 mod browser_tabs;
 mod browser_traversal;
 mod canvas;
+mod cli_settings;
 mod connection_blocker;
 mod connection_problem;
 mod design;
@@ -1378,6 +1379,7 @@ impl Render for WorkspacesView {
                 .cloned();
             let open_pages = shell::OpenPages {
                 skills: skills.sources.open,
+                cli: workspace_settings.viewing(workspace_settings::SettingsViewer::Cli),
                 terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(workspace_settings::SettingsViewer::Browser),
@@ -1393,6 +1395,9 @@ impl Render for WorkspacesView {
                         window,
                         cx,
                     ),
+                    shell::SettingsPage::Cli => {
+                        Some(cli_settings::render(workspace_settings, folder, cx))
+                    }
                     shell::SettingsPage::Terminal => {
                         let scrollback = Some(workspace_settings::render_terminal(
                             workspace_settings,

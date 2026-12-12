@@ -243,8 +243,7 @@ done
         let policy = cli_policy(&mut peer).await;
         let mut allow = policy.clone();
         allow.enabled = true;
-        allow.agent.read = true;
-        allow.agent.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
 
         let session = session_catalog(&mut peer)
@@ -747,7 +746,7 @@ fn an_oversized_agent_prompt_never_places_or_starts_a_review_terminal() {
 
         let mut allow = cli_policy(&mut peer).await;
         allow.enabled = true;
-        allow.agent.control = true;
+        allow.control = true;
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let mut sessions = session_catalog(&mut peer).await.sessions;
         assert_eq!(sessions.len(), 1);

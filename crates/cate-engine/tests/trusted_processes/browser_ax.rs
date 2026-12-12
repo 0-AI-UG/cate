@@ -71,9 +71,11 @@ fn authenticated_ax_snapshot_preserves_the_reported_page_failure() {
         let marker = fixture.root().join("ax-caller");
         caller_wire_launch(&mut desktop, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
-        let mut policy = cate_protocol::cli_rpc::CliPolicy::default();
-        policy.enabled = true;
-        policy.browser.read = true;
+        let policy = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            control: false,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
         assert!(matches!(
             change_cli(&mut desktop, &policy).await,
             Reply::Ok(_)

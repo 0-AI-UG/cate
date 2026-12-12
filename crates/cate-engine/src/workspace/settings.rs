@@ -644,15 +644,15 @@ mod tests {
             policy,
             CliPolicy::from_settings(&SettingsTable::workspace().defaults())
         );
-        assert!(policy.enabled && policy.panels.control && policy.skills);
-        assert!(!policy.passwords && !policy.terminal.control);
+        assert!(policy.enabled && policy.control && policy.skills);
+        assert!(!policy.passwords);
         settings
-            .set(set("cliTerminalInputEnabled", json!(true)))
+            .set(set("cliBrowserPasswordsEnabled", json!(true)))
             .await
             .unwrap();
-        assert!(view.cli_policy().terminal.control);
+        assert!(view.cli_policy().passwords);
         let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
-        assert_eq!(stored["cliTerminalInputEnabled"], json!(true));
+        assert_eq!(stored["cliBrowserPasswordsEnabled"], json!(true));
     }
 
     #[tokio::test]
@@ -824,7 +824,7 @@ mod tests {
     async fn a_corrupt_file_refuses_every_api_area_until_a_valid_file_returns() {
         let fixture = Fixture::new();
         // A corrupt file that would grant terminal input never widens access.
-        fixture.write(br#"{"cliTerminalInputEnabled":true,"defaultShellPath":"#);
+        fixture.write(br#"{"cliBrowserPasswordsEnabled":true,"defaultShellPath":"#);
         let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
         let settings =
             WorkspaceSettings::open_reporting(fixture.endpoint.clone(), warnings.clone())
@@ -872,14 +872,14 @@ mod tests {
     #[tokio::test]
     async fn corruption_while_running_closes_the_api_and_a_later_write_keeps_it_closed() {
         let fixture = Fixture::new();
-        fixture.write(br#"{"cliTerminalInputEnabled":true}"#);
+        fixture.write(br#"{"cliBrowserPasswordsEnabled":true}"#);
         let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
         let settings =
             WorkspaceSettings::open_reporting(fixture.endpoint.clone(), warnings.clone())
                 .await
                 .unwrap();
         let view = settings.view();
-        assert!(view.cli_policy().terminal.control);
+        assert!(view.cli_policy().passwords);
 
         fixture.write(b"{not json");
         assert!(settings.refresh_external().await.unwrap());
@@ -911,7 +911,7 @@ mod tests {
             .await
             .unwrap();
         settings
-            .set(set("cliTerminalInputEnabled", json!(true)))
+            .set(set("cliBrowserPasswordsEnabled", json!(true)))
             .await
             .unwrap();
         let view = settings.view();
@@ -921,7 +921,7 @@ mod tests {
         assert!(fixture.path().exists());
         fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o600)).unwrap();
         assert!(settings.refresh_external().await.unwrap());
-        assert!(view.cli_policy().terminal.control);
+        assert!(view.cli_policy().passwords);
     }
 
     #[tokio::test(start_paused = true)]

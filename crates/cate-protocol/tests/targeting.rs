@@ -322,17 +322,8 @@ fn target_receipts_bind_caller_revision_and_control_only_callers_can_observe_the
     assert!(reply.matches(&request));
     reply.state.cursor.revision = 4;
     assert!(!reply.matches(&request));
-    let policy = CliPolicy {
-        enabled: true,
-        panels: AreaPolicy {
-            read: false,
-            control: true,
-        },
-        ..CliPolicy::default()
-    };
-    assert!(policy.allows(ApiArea::Panels, ApiAccess::ReadOrControl, ApiExtra::None));
-    assert!(!policy.allows(ApiArea::Panels, ApiAccess::Read, ApiExtra::None));
-    assert_eq!(TARGET_READ.access, ApiAccess::ReadOrControl);
-    assert_eq!(TARGET_CHANGE.access, ApiAccess::Control);
+    // Both only touch the caller's own selection.
+    assert_eq!(TARGET_READ.access, ApiAccess::Read);
+    assert_eq!(TARGET_CHANGE.access, ApiAccess::Read);
     assert_eq!(PANEL_GET.target, ApiTarget::Panel);
 }

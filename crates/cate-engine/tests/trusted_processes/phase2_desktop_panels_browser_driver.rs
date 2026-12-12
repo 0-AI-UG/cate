@@ -70,10 +70,11 @@ impl BrowserCallerFixture {
         let marker = fixture.root().join("unmounted-browser-caller");
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
-        let mut allow = cate_protocol::cli_rpc::CliPolicy::default();
-        allow.enabled = true;
-        allow.browser.read = true;
-        allow.browser.control = true;
+        let allow = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            control: true,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
         let caller = caller_peer(&config, token, false).await;
         Self {

@@ -2014,7 +2014,7 @@ mod tests {
                     .unwrap();
                 let mut policy = settings.view().cli_policy();
                 policy.enabled = true;
-                policy.terminal.control = control;
+                policy.control = control;
                 settings.set_cli_policy(&policy).await;
                 let sessions = if configured {
                     let shell = crate::TerminalShellProfile {

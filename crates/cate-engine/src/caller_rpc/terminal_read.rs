@@ -1,16 +1,13 @@
 //! `cate terminal read [--panel <id>] [--lines <n>]` (legacy
 //! `cate.terminal.read`): the screen and scrollback of a resolved terminal as
 //! text.
-use super::{CallerService, auth_error, error, policy_denial};
+use super::{CallerService, auth_error, error};
 use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api};
 
 impl CallerService {
     pub(super) async fn read_terminal(&self, request: api::TerminalReadRequest) -> Reply {
         if !request.valid() {
             return error(RpcErrorCode::InvalidRequest);
-        }
-        if let Some(denied) = policy_denial(&self.trust, api::TERMINAL_READ) {
-            return denied;
         }
         let (selection, observed) = match self
             .terminal_selection(

@@ -4,7 +4,7 @@
 //! belongs to.
 //!
 //! An explicit position reveals once in the connected views of this Editor.
-use super::{CallerService, policy_denial};
+use super::CallerService;
 use cate_model::{
     EDITOR_DEFINITION, FilePath, Panel, PanelId, PanelKind, WorktreeId, WorktreeStatus,
 };
@@ -25,9 +25,6 @@ impl CallerService {
                 Code::InvalidRequest,
                 "editor open needs an absolute path".into(),
             );
-        }
-        if let Some(denied) = policy_denial(&self.trust, api::EDITOR_OPEN) {
-            return denied;
         }
         let caller = match self
             .trust

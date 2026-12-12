@@ -4,7 +4,7 @@
 //! operation to the client that renders it (see
 //! `browser_data_rpc::page_operations`). The reply reports the driving
 //! client's result; it never claims a page effect the host did not accept.
-use super::{CallerService, auth_error, error};
+use super::{CallerService, auth_error, error, policy_denial};
 use cate_model::BrowserPanelState;
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod, browser_data_rpc::DrivenPage, browser_data_rpc::PageAction,
@@ -41,6 +41,9 @@ impl CallerService {
             PageAction::Console { .. } => api::BROWSER_CONSOLE,
             PageAction::Network { .. } => api::BROWSER_NETWORK,
         };
+        if let Some(denied) = policy_denial(&self.trust, command) {
+            return denied;
+        }
         let state = match self.trust.caller_target(&self.token, command).await {
             Ok(state) => state,
             Err(cause) => return auth_error(cause),

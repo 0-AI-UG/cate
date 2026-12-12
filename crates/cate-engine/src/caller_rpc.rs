@@ -203,11 +203,11 @@ fn error(code: RpcErrorCode) -> Reply {
 fn policy_denial(trust: &TrustHandle, command: api::ApiCommand) -> Option<Reply> {
     trust
         .cli_policy()
-        .denial(command.area, command.access, command.extra)
+        .denial(command.access, command.opt_in)
         .map(|message| {
             Reply::Error(RpcError {
                 code: RpcErrorCode::Unauthorized,
-                message,
+                message: message.into(),
             })
         })
 }
@@ -245,10 +245,21 @@ impl RpcService for CallerService {
         if self.hook_only && request.method != api::REPORT_AGENT_HOOK {
             return error(RpcErrorCode::Unauthorized);
         }
-        let request = match api::Call::decode(request.method, request.params) {
+        let method = request.method;
+        let request = match api::Call::decode(method, request.params) {
             Ok(request) => request,
             Err(error) => return Reply::Error(error),
         };
+        // Names the setting to change. Each operation authorizes again when
+        // it takes effect, and one whose commands differ in access does so here.
+        let denials: Option<Vec<_>> = api::COMMANDS
+            .iter()
+            .filter(|command| command.method.name == method)
+            .map(|command| policy_denial(&self.trust, *command))
+            .collect();
+        if let Some(denied) = denials.and_then(|denials| denials.into_iter().next()) {
+            return denied;
+        }
         match request {
             api::Call::ListAgents(()) => agent_reply::<api::ListAgents>(
                 self.agent_runs(api::AGENT_LIST)

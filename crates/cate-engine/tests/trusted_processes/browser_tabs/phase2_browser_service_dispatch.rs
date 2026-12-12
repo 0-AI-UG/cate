@@ -71,10 +71,11 @@ fn an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods() {
         let marker = fixture.root().join("driver-caller");
         caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
-        let mut policy = CliPolicy::default();
-        policy.enabled = true;
-        policy.browser.read = true;
-        policy.browser.control = true;
+        let policy = CliPolicy {
+            enabled: true,
+            control: true,
+            ..CliPolicy::default()
+        };
         assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
         let mut caller = caller_peer(&config, token, false).await;
         let request = api::BrowserTabsRequest { target: None };
@@ -201,10 +202,11 @@ fn a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords() {
         let marker = fixture.root().join("passwords-caller");
         caller_wire_launch(&mut owner, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
-        let mut policy = CliPolicy::default();
-        policy.enabled = true;
-        policy.browser.read = true;
-        policy.browser.control = true;
+        let policy = CliPolicy {
+            enabled: true,
+            control: true,
+            ..CliPolicy::default()
+        };
         assert!(matches!(
             change_cli(&mut owner, &policy).await,
             Reply::Ok(_)
@@ -368,10 +370,11 @@ fn an_authenticated_browser_controller_cannot_read_the_saved_login_secret() {
         let evidence = fixture.root().join("login-caller");
         caller_wire_launch(&mut owner, session.clone(), &evidence).await;
         let token = captured_caller(&evidence, &config).await;
-        let mut policy = CliPolicy::default();
-        policy.enabled = true;
-        policy.browser.read = true;
-        policy.browser.control = true;
+        let policy = CliPolicy {
+            enabled: true,
+            control: true,
+            ..CliPolicy::default()
+        };
         assert!(matches!(
             change_cli(&mut owner, &policy).await,
             Reply::Ok(_)

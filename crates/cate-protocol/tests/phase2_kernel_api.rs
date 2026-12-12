@@ -1,22 +1,15 @@
-use cate_model::{PanelKind, settings::SettingsTable};
-use cate_protocol::{
-    MethodScope, RpcErrorCode, RpcMethod,
-    cli_rpc::{ApiAccess, ApiArea, ApiExtra, CliPolicy},
-    external_api as api,
-};
+use cate_model::PanelKind;
+use cate_protocol::{MethodScope, RpcErrorCode, RpcMethod, cli_rpc::ApiOptIn, external_api as api};
 use serde_json::json;
 use std::collections::BTreeSet;
 
 #[test]
-fn the_external_catalog_keeps_wire_names_areas_and_typed_panel_targets() {
+fn the_external_catalog_keeps_wire_names_and_typed_panel_targets() {
     assert_eq!(api::Panels::SPEC.name, "api.panels");
     assert_eq!(api::PANEL_LIST.target, api::ApiTarget::None);
-    assert_eq!(api::PANEL_LIST.area, ApiArea::Panels);
     assert_eq!(api::InspectTerminal::SPEC.name, "api.terminal.inspect");
     assert_eq!(api::TERMINAL_INSPECT.target, api::ApiTarget::Terminal);
-    assert_eq!(api::TERMINAL_INSPECT.area, ApiArea::Terminal);
     assert_eq!(api::BROWSER_TABS_LIST.target, api::ApiTarget::Panel);
-    assert_eq!(api::BROWSER_TABS_LIST.area, ApiArea::Browser);
     let params = api::BrowserTabs::decode_params(json!({"target": "example-browser"})).unwrap();
     let target = params.panel_request();
     assert_eq!(target.kind, Some(PanelKind::Browser));
@@ -129,54 +122,12 @@ fn only_a_declared_opaque_payload_accepts_unregistered_argument_keys() {
 }
 
 #[test]
-fn cli_permission_catalog_requires_master_area_and_opt_in_cells_independently() {
-    let catalog = SettingsTable::workspace();
-    let mut values = CliPolicy::default().to_settings();
-    for key in [
-        "cliEnabled",
-        "cliTerminalReadEnabled",
-        "cliTerminalInputEnabled",
-        "cliBrowserPasswordsEnabled",
-        "cliSkillInstallEnabled",
-    ] {
-        assert!(catalog.validate(key, &values[key]), "{key}");
-    }
-
-    values["cliTerminalReadEnabled"] = true.into();
-    let policy = CliPolicy::from_settings(&values);
-    assert!(!policy.allows(ApiArea::Terminal, ApiAccess::Read, ApiExtra::None));
-    values["cliEnabled"] = true.into();
-    let policy = CliPolicy::from_settings(&values);
-    assert!(policy.allows(ApiArea::Terminal, ApiAccess::Read, ApiExtra::None));
-    assert!(!policy.allows(ApiArea::Terminal, ApiAccess::Control, ApiExtra::None));
-    assert!(!policy.allows(ApiArea::Terminal, ApiAccess::Read, ApiExtra::Passwords));
-
-    values["cliBrowserPasswordsEnabled"] = true.into();
-    let policy = CliPolicy::from_settings(&values);
-    assert!(policy.allows(ApiArea::Terminal, ApiAccess::Read, ApiExtra::Passwords));
-    assert!(!policy.allows(ApiArea::Browser, ApiAccess::Read, ApiExtra::Passwords));
-}
-
-#[test]
 #[ignore = "gap: external-api-command-opt-ins"]
-fn browser_password_and_skill_commands_declare_their_opt_in_areas() {
-    let password_commands: Vec<_> = api::COMMANDS
-        .iter()
-        .filter(|command| command.extra == ApiExtra::Passwords)
-        .collect();
-    let skill_commands: Vec<_> = api::COMMANDS
-        .iter()
-        .filter(|command| command.extra == ApiExtra::Skills)
-        .collect();
+fn browser_password_commands_declare_their_opt_in() {
     assert!(
-        !password_commands.is_empty() && !skill_commands.is_empty(),
-        "expected catalogued password and skill opt-ins, found {} password and {} skill commands",
-        password_commands.len(),
-        skill_commands.len()
-    );
-    assert!(
-        password_commands
+        api::COMMANDS
             .iter()
-            .all(|command| command.area == ApiArea::Browser)
+            .any(|command| command.opt_in == Some(ApiOptIn::BrowserPasswords)),
+        "expected browser login and signup with the password opt-in"
     );
 }

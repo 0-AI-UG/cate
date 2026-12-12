@@ -2052,18 +2052,15 @@ selecting API-only admission. Callers never register devices, presence or
 document/bulk sessions and never receive workspace methods. Every API operation
 rechecks live caller identity, trust, root and CLI policy.
 
-CLI policy lives in a private format-1 `cli-policy.json`, loaded strictly with
-the trust owner and serialized on its worker. Defaults disable master access,
-each area's independent read and control permission, and password/skill
-opt-ins. Workspace `cli.snapshot` and `cli.change` use epoch/revision
-compare-and-set with one exact last-change receipt, durable before ACK.
-Malformed or unsafe policy blocks CLI until operator repair or restart, never
-silently repaired. Policy never grants workspace trust. CLI settings are a typed
-slice of workspace settings.
+CLI policy is the `cliEnabled`, `cliControlEnabled`, `cliBrowserPasswordsEnabled`
+and `cliSkillInstallEnabled` workspace settings. The CLI and its control methods
+are on in a fresh workspace. A method can declare an opt-in of its own, which is
+off until the person turns it on. Malformed or unsafe settings refuse the CLI
+until a valid file exists. Policy never grants workspace trust.
 
 `api.panels` returns bounded point-in-time pages by panel ID (at most 128) with
 epoch, document sequence, calling session, title, kind and next-page marker. It
-does not change focus. Shared command metadata declares area, access, target,
+does not change focus. Shared command metadata declares access, opt-in, target,
 timeout, CLI words/arguments and formatting; the `cate` CLI uses it for help,
 selection and typed validation. The CLI accepts only the injected endpoint and
 token, starts no runtime, and refuses host `serve` inside a PTY context.
@@ -2107,7 +2104,7 @@ KiB, tracks confirmed prefixes, sends suffixes pinned to the first binding with
 bounded zero-progress and deadline limits, and reports uncertainty without
 reconnecting.
 
-**Prepare, launch, stop.** Preparation needs terminal control and returns only
+**Prepare, launch, stop.** Preparation is a control method and returns only
 session identity, lifecycle state, operation heads and an optional observed native
 cursor (zero viewport, validated against the bound session). The mutation names
 the exact generation and does not resolve the target again. Launch takes the same
@@ -2423,8 +2420,7 @@ final native cursor.
   uncertain outcome offers an explicit retry of the same request. The desktop
   has no Continue in Shell, as in Electron.
 
-The caller API exposes continuation under terminal control policy; control-only
-callers need no read permission. The native spawn reauthorizes the initiating
+The caller API exposes continuation as a control method. The native spawn reauthorizes the initiating
 token, and a stored receipt is readable only by a currently authorized caller.
 `cate terminal continue [--target ...]` prepares once (requiring an eligible
 exited command with a source cursor), freezes operation and source, and retries

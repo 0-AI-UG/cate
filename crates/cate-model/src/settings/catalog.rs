@@ -162,32 +162,13 @@ pub static CATALOG: &[SettingDef] = &[
     // Cate API permissions (workspace).
     def!("cliEnabled", Workspace, true),
     def!("cliSkillInstallEnabled", Workspace, true),
-    def!("cliBrowserReadEnabled", Workspace, true),
-    def!("cliBrowserControlEnabled", Workspace, true),
+    def!("cliControlEnabled", Workspace, true),
     def!("cliBrowserPasswordsEnabled", Workspace, false),
-    def!("cliTerminalReadEnabled", Workspace, true),
-    def!("cliTerminalInputEnabled", Workspace, false),
-    def!("cliPanelReadEnabled", Workspace, true),
-    def!("cliPanelControlEnabled", Workspace, true),
-    def!("cliEditorReadEnabled", Workspace, true),
-    def!("cliEditorControlEnabled", Workspace, true),
-    def!("cliAgentReadEnabled", Workspace, true),
-    def!("cliAgentControlEnabled", Workspace, true),
-    // Rewrite-only API areas with no legacy key; closed like the native policy.
-    def!("cliCanvasReadEnabled", Workspace, false),
-    def!("cliCanvasControlEnabled", Workspace, false),
-    def!("cliNotificationReadEnabled", Workspace, false),
-    def!("cliNotificationControlEnabled", Workspace, false),
     // Runtime (workspace).
-    def!(
-        "keepRunningWhile",
-        Workspace,
-        ["clients"],
-        |v| every_item(v, |item| one_of(
-            item,
-            &["agents", "commands", "clients", "always"]
-        ))
-    ),
+    def!("keepRunningWhile", Workspace, ["clients"], |v| every_item(
+        v,
+        |item| one_of(item, &["agents", "commands", "clients", "always"])
+    )),
     def!("runtimeNetwork", Workspace, "off", |v| one_of(
         v,
         &["off", "sameNetwork", "cateConnect"]
