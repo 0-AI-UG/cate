@@ -35,11 +35,15 @@ const SYSTEM_DIALOGS: [&str; 4] = [
     "coreautha",
 ];
 
-/// Shows the alert, when this process is its helper.
+/// Shows the alert, when this process is its helper. It then always has a
+/// status: `main` takes none for an app that opens.
 pub(in crate::native_ui) fn run() -> Option<ExitCode> {
-    let alert = std::env::var(ALERT_ENV).ok()?;
+    std::env::var_os(ALERT_ENV).map(|alert| help(&alert.to_string_lossy()))
+}
+
+fn help(alert: &str) -> ExitCode {
     let Some(main) = MainThreadMarker::new() else {
-        return Some(ExitCode::FAILURE);
+        return ExitCode::FAILURE;
     };
     // The alert has no one to answer to once the app is gone.
     let app = rustix::process::getppid();
@@ -55,13 +59,13 @@ pub(in crate::native_ui) fn run() -> Option<ExitCode> {
         while system_dialog() {
             std::thread::sleep(CHECK);
         }
-        return Some(ExitCode::SUCCESS);
+        return ExitCode::SUCCESS;
     }
-    Some(if show(&alert, main) == NSAlertSecondButtonReturn {
+    if show(alert, main) == NSAlertSecondButtonReturn {
         ExitCode::from(RELOAD)
     } else {
         ExitCode::SUCCESS
-    })
+    }
 }
 
 /// Whether an app that keeps crashing starts once more.

@@ -253,11 +253,17 @@ pub(super) fn update(cx: &App) {
     }
 }
 
-/// Supervises, when this process is the supervisor.
+/// Supervises, when this process is the supervisor. It then always has a
+/// status: `main` takes none for an app that opens.
 pub(super) fn run() -> Option<ExitCode> {
-    std::env::var_os(SUPERVISOR_ENV)?;
+    std::env::var_os(SUPERVISOR_ENV).map(|_| supervise())
+}
+
+fn supervise() -> ExitCode {
     let app = rustix::process::getppid();
-    let windows = crashed_windows(io::stdin().lock())?;
+    let Some(windows) = crashed_windows(io::stdin().lock()) else {
+        return ExitCode::SUCCESS;
+    };
     let deadline = std::time::Instant::now() + GONE;
     while rustix::process::getppid() == app && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -266,16 +272,16 @@ pub(super) fn run() -> Option<ExitCode> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |now| now.as_millis() as u64);
     let Some(windows) = after_crash(windows, now, unresponsive::ask_about_crashes) else {
-        return Some(ExitCode::SUCCESS);
+        return ExitCode::SUCCESS;
     };
     let started = std::env::current_exe().and_then(|executable| launch(&executable, &windows));
-    Some(match started {
+    match started {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("cate-desktop: starting again: {error}");
             ExitCode::FAILURE
         }
-    })
+    }
 }
 
 /// Follows an app until it ends. Its last windows when it crashed.
