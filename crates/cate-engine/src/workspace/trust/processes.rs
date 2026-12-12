@@ -1378,7 +1378,7 @@ impl TrustHandle {
             .is_some_and(|event| event.kind == cate_model::AgentHookKind::PermissionCheck)
         {
             let probe = self
-                .process_work(move |inner, state| {
+                .process_work_with_capacity(true, move |inner, state| {
                     let entry = agent_entry(inner, state, digest, peer)?;
                     Ok::<_, TrustedProcessError>(
                         entry
@@ -1404,8 +1404,9 @@ impl TrustHandle {
         } else {
             None
         };
+        // An agent reports a moment once, so it waits for a busy worker.
         let (mut reply, relation_panel) = self
-            .process_work(move |inner, state| {
+            .process_work_with_capacity(true, move |inner, state| {
                 let mut relation_panel = None;
                 let entry = agent_entry(inner, state, digest, peer)?;
                 let ProcessKind::Agent(provider) = entry.kind else {
