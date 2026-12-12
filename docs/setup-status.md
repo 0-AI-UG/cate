@@ -595,6 +595,9 @@ in Git history and the sibling checkout.
 - Work started in a worktree's panels while Git removes it is not blocked, as in
   Electron. Such a panel stays open, but its files are gone. Electron's menus
   stop offering the worktree meanwhile; these still do.
+- A worktree that Git removes is offered in no menu meanwhile. The Worktrees
+  menu keeps its row, marked "Working…". A runtime that stopped during the
+  removal offers it again.
 - The worktree toolbar menu has no primary row in a direct workspace. The
   menu's rows, cleanup and dragged launch buttons have no native acceptance test
   yet.

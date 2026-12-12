@@ -482,6 +482,12 @@ impl TrustHandle {
             }
             let observed = reservation.clone();
             let (worktree, agreed) = (request.worktree.clone(), request.discard.clone());
+            // Clients stop offering it until Git is done. A removal without
+            // this mark is still right, so a failure does not stop it.
+            let _ = document
+                .set_worktree_status(&worktree, cate_model::WorktreeStatus::Removing)
+                .await;
+            let removed = async {
             let (mut receipt, retirement) = trust
                 .worktree_operation(move |root, storage, _| {
                     let running = AtomicBool::new(false);
@@ -518,6 +524,13 @@ impl TrustHandle {
                     .map_err(|_| conflict(kept))?;
             }
             Ok(receipt)
+            }
+            .await;
+            // Its record is gone, unless something kept it.
+            let _ = document
+                .set_worktree_status(&worktree, cate_model::WorktreeStatus::Ready)
+                .await;
+            removed
         })
         .await
         .map_err(|_| RpcError {

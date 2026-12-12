@@ -137,15 +137,20 @@ pub(super) fn checkout_rows(
         })
         .into_iter()
         .collect();
-    choices.extend(linked_ready(document, root).map(|(id, worktree)| {
-        let name = worktree
-            .label
-            .clone()
-            .filter(|label| !label.is_empty())
-            .unwrap_or_else(|| folder_name(&worktree.path));
-        (Some(id.clone()), name)
-    }));
+    choices.extend(
+        linked_ready(document, root)
+            .map(|(id, worktree)| (Some(id.clone()), checkout_name(worktree))),
+    );
     choices
+}
+
+/// A linked worktree's label, else its folder's name.
+pub(super) fn checkout_name(worktree: &Worktree) -> String {
+    worktree
+        .label
+        .clone()
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| folder_name(&worktree.path))
 }
 
 /// The workspace folder on its runtime machine, which the primary

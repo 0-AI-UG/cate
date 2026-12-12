@@ -5,6 +5,7 @@ use cate_foundation::{External, JsonStore, Load, StoreError};
 use cate_model::{
     Batch, BrowserPanelState, BrowserTabOperation, Change, ClientId, Discard, Document,
     DocumentError, EpochId, FilePath, Operation, Panel, PanelId, PanelKind, WorktreeId,
+    WorktreeStatus,
 };
 use cate_protocol::{
     CloseBlocker, DocumentAck, DocumentChanges, DocumentCommandError as CommandError,
@@ -248,6 +249,12 @@ enum Command {
         commit: bool,
         reply: oneshot::Sender<Result<BTreeSet<PanelId>, CommandError>>,
     },
+    /// Say that Git starts to remove a worktree, or that it did not.
+    SetWorktreeStatus {
+        worktree: WorktreeId,
+        status: WorktreeStatus,
+        reply: oneshot::Sender<Result<(), CommandError>>,
+    },
     PublishWorktree(
         Box<(
             WorktreeBindingReservation,
@@ -463,7 +470,7 @@ impl Stored {
         let worktree = panel.worktree.as_ref();
         let path = worktree
             .and_then(|id| self.document.worktrees.get(id))
-            .filter(|tree| tree.status == cate_model::WorktreeStatus::Ready)
+            .filter(|tree| tree.status != WorktreeStatus::Creating)
             .map(|tree| tree.path.as_str());
         Some((worktree, path))
     }
@@ -524,6 +531,13 @@ impl RuntimeEndpoint {
                 Load::Missing => (Stored::default(), None),
                 Load::Value(mut state) => {
                     state.retire_idle_clients(unix_now());
+                    // A runtime that stopped during a removal. The checkout is
+                    // there, or missing like any other that went without Cate.
+                    for worktree in state.document.worktrees.values_mut() {
+                        if worktree.status == WorktreeStatus::Removing {
+                            worktree.status = WorktreeStatus::Ready;
+                        }
+                    }
                     (state, None)
                 }
                 Load::Quarantined { path, .. } => (Stored::default(), Some(path)),
@@ -786,6 +800,22 @@ impl DocumentHandle {
                 result => return result,
             }
         }
+    }
+
+    /// Show every client whether `worktree` is being removed. For the holder
+    /// of the worktree reservation.
+    pub(crate) async fn set_worktree_status(
+        &self,
+        worktree: &WorktreeId,
+        status: WorktreeStatus,
+    ) -> Result<(), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::SetWorktreeStatus {
+            worktree: worktree.clone(),
+            status,
+            reply,
+        })?;
+        receive.await.map_err(|_| CommandError::Stopped)?
     }
 
     pub(crate) async fn publish_worktree(
@@ -1087,7 +1117,7 @@ impl Owner {
             document
                 .worktrees
                 .get(id)
-                .is_some_and(|worktree| worktree.status == cate_model::WorktreeStatus::Ready)
+                .is_some_and(|worktree| worktree.status == WorktreeStatus::Ready)
         });
         if document.panels.get(&panel) != Some(&before) || !ready {
             return Err(CommandError::Gone("the Editor or worktree changed".into()));
@@ -1122,6 +1152,33 @@ impl Owner {
             .checked_add(1)
             .ok_or(CommandError::LimitExceeded)?;
         Ok(OperationKey { client, counter })
+    }
+
+    fn set_worktree_status(
+        &mut self,
+        id: WorktreeId,
+        status: WorktreeStatus,
+    ) -> Result<(), CommandError> {
+        let Some(current) = self.state.document.worktrees.get(&id) else {
+            return Ok(());
+        };
+        if current.status == status {
+            return Ok(());
+        }
+        let worktree = cate_model::Worktree {
+            status,
+            ..current.clone()
+        };
+        let mutation = DocumentMutation {
+            epoch: self.epoch.clone(),
+            base_sequence: self.state.sequence,
+            key: self.next_key(REPOSITORY_CLIENT)?,
+            batch: Batch {
+                operations: vec![Operation::SetWorktree { id, worktree }],
+                discard: Default::default(),
+            },
+        };
+        self.apply(mutation, false, true, None).map(|_| ())
     }
 
     async fn publish_worktree(
@@ -1846,6 +1903,13 @@ impl Owner {
                         Some(Command::ReleaseWorktreePanels { worktree, close, agreed, commit, reply }) => {
                             let result = self.release_worktree_panels(&worktree, close, agreed, commit);
                             if commit && result.is_ok() {
+                                due.get_or_insert(Instant::now() + FLUSH_DELAY);
+                            }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::SetWorktreeStatus { worktree, status, reply }) => {
+                            let result = self.set_worktree_status(worktree, status);
+                            if result.is_ok() {
                                 due.get_or_insert(Instant::now() + FLUSH_DELAY);
                             }
                             let _ = reply.send(result);

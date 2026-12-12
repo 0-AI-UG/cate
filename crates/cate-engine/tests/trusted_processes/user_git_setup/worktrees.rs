@@ -1,12 +1,12 @@
 //! Discarding a worktree with the user's Git, its panels and its records.
 use super::super::{
-    caption_snapshot, panel_change, session_catalog, terminal_catalog, terminal_command,
-    terminal_options,
+    ScreenPeer, caption_snapshot, panel_change, session_catalog, terminal_catalog,
+    terminal_command, terminal_options,
 };
 use super::{Workspace, call, refused};
 use cate_model::{
     Batch, Discard, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-    WindowId, WorktreeId,
+    WindowId, WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{
     ClosePreparation, DocumentRpcResult, Reply, RpcErrorCode, RpcMethod,
@@ -589,6 +589,61 @@ fn a_program_started_while_git_runs_keeps_its_panel() {
     });
 }
 
+#[test]
+fn clients_see_a_worktree_as_removing_until_git_is_done() {
+    run_with(async |workspace| {
+        let checkout = checkout(workspace, "gone").await;
+        let shell = open(
+            workspace,
+            1,
+            "shell",
+            PanelKind::Terminal,
+            Some(&checkout.id),
+        )
+        .await;
+        type_into_shell(workspace, 1, &shell, "/bin/sleep 60\n").await;
+        let [waits, go] =
+            ["waits", "go"].map(|name| workspace.home.join(name).to_str().unwrap().to_owned());
+        let hook = workspace.root.join(".git/hooks/reference-transaction");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\n: > '{waits}'\nfor _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -e '{go}' ] && exit 0; sleep 0.2; done\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut observer = ScreenPeer::open(&workspace.config, Some(232), false).await;
+        let running = session_catalog(&mut observer).await.sessions;
+        assert_eq!(running[0].state, terminal::SessionState::Running);
+
+        // Refused: it is offered again, and its terminals went on.
+        let mut asked = request(&checkout, Some(CheckoutSummary::default()));
+        asked.discard = agree(workspace, &[&shell]).await;
+        refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        let now = document(workspace).await;
+        assert_eq!(now.worktrees[&checkout.id].status, WorktreeStatus::Ready);
+        assert_eq!(session_catalog(&mut observer).await.sessions, running);
+
+        asked.shown = Some(summary(workspace, &checkout).await);
+        let removal = call::<DiscardWorktree>(&mut workspace.peer, &asked);
+        let watch = async {
+            wait_for(&waits).await;
+            let seen = caption_snapshot(&mut observer).await.document;
+            fs::write(&go, b"").unwrap();
+            seen
+        };
+        let (_, seen) = tokio::join!(removal, watch);
+        assert_eq!(
+            seen.worktrees[&checkout.id].status,
+            WorktreeStatus::Removing
+        );
+        let now = document(workspace).await;
+        assert!(now.worktrees.is_empty() && now.panels.is_empty());
+    });
+}
+
 /// Closes `panel` and answers the edit that undoes it.
 async fn close(workspace: &mut Workspace, counter: u64, panel: &PanelId) -> Operation {
     let open = caption_snapshot(&mut workspace.peer).await;
@@ -630,7 +685,8 @@ fn undo_opens_a_closed_running_shell_in_its_last_folder() {
         fs::create_dir(&deep).unwrap();
         let shell = open(workspace, 1, "shell", PanelKind::Terminal, None).await;
         type_into_shell(workspace, 1, &shell, "cd deep\n").await;
-        let saved = workspace.data.join("terminal-directories.json");
+        let directory = workspace.config.runtime.directory();
+        let saved = directory.join("terminal-directories.json");
         timeout(Duration::from_secs(15), async {
             while !fs::read_to_string(&saved).is_ok_and(|text| text.contains("deep")) {
                 terminal_catalog(&mut workspace.peer).await;

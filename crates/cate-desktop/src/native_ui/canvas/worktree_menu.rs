@@ -18,7 +18,7 @@ use super::{
     WorkspaceCanvas,
     tools::SpawnKind,
     worktree_lens::LensSource,
-    worktree_tint::{checkout_rows, is_root},
+    worktree_tint::{checkout_name, checkout_rows, is_root},
 };
 use crate::native_ui::{
     bind_button_action,
@@ -28,6 +28,7 @@ use crate::native_ui::{
 };
 use cate_model::{
     Document, Operation, PRIMARY_WORKTREE_COLOR, PanelId, WORKTREE_COLORS, Worktree, WorktreeId,
+    WorktreeStatus,
 };
 use gpui_kit::{
     AnyElement, AnyWindowHandle, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
@@ -103,6 +104,8 @@ pub(super) struct MenuRow {
     /// The label a rename starts from.
     pub label: String,
     pub primary: bool,
+    /// Git is removing it: the row stays, and offers nothing.
+    pub removing: bool,
     pub color: String,
     /// How many panels of each launchable kind are bound to this checkout's
     /// record (legacy counts only bound panels, so unbound ones in the primary
@@ -120,8 +123,14 @@ pub(super) fn menu_rows(document: &Document, root: Option<&str>) -> Vec<MenuRow>
             .find(|(_, worktree)| is_root(&worktree.path, Some(root)))
             .map(|(id, _)| id.clone())
     });
+    let removing = document
+        .worktrees
+        .iter()
+        .filter(|(_, worktree)| worktree.status == WorktreeStatus::Removing)
+        .map(|(id, worktree)| (Some(id.clone()), checkout_name(worktree)));
     checkout_rows(document, root)
         .into_iter()
+        .chain(removing)
         .map(|(key, name)| {
             let primary = key.is_none();
             let record = key.clone().or_else(|| root_record.clone());
@@ -142,6 +151,8 @@ pub(super) fn menu_rows(document: &Document, root: Option<&str>) -> Vec<MenuRow>
                 name,
                 label,
                 primary,
+                removing: worktree
+                    .is_some_and(|worktree| worktree.status == WorktreeStatus::Removing),
                 open,
             }
         })
@@ -349,7 +360,7 @@ impl WorkspaceCanvas {
             .filter(|rename| Some(&rename.id) == row.record.as_ref());
         let recoloring = row.record.is_some() && menu.recoloring == row.record;
         let more_open = menu.more.as_ref() == Some(&row.key);
-        let busy = menu.busy(&row.key);
+        let busy = row.removing || menu.busy(&row.key);
 
         let dot = {
             let record = row.record.clone();

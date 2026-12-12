@@ -233,7 +233,8 @@ impl WorkspaceCanvas {
                     cx.notify();
                 }))
         });
-        let items = rows.into_iter().enumerate().map(|(index, row)| {
+        let offered = rows.into_iter().filter(|row| !row.removing);
+        let items = offered.enumerate().map(|(index, row)| {
             let checked = &row.key == current;
             let target = row.key.clone();
             let preview = row.key.clone();

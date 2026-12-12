@@ -1,5 +1,5 @@
 use super::*;
-use cate_model::{Panel, PanelId, PanelKind, WorktreeStatus};
+use cate_model::{Panel, PanelId, PanelKind};
 
 fn worktree(path: &str, color: &str, label: Option<&str>) -> Worktree {
     Worktree {
@@ -88,6 +88,31 @@ fn rows_list_the_primary_first_with_open_terminal_counts() {
             "New Terminal in hotfix",
         ]
     );
+}
+
+/// Electron keeps the row, marked busy, and offers the checkout nowhere.
+#[test]
+fn a_worktree_being_removed_keeps_its_row_and_is_offered_nowhere() {
+    let (mut document, feature, hotfix) = fixture();
+    document.worktrees.get_mut(&feature).unwrap().status = WorktreeStatus::Removing;
+    let root = Some("/work/repo");
+    let rows: Vec<_> = menu_rows(&document, root)
+        .into_iter()
+        .map(|row| (row.key, row.removing))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (None, false),
+            (Some(hotfix.clone()), false),
+            (Some(feature), true)
+        ]
+    );
+    let offered: Vec<_> = super::super::worktree_tint::worktree_choices(&document, root)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    assert_eq!(offered, [None, Some(hotfix)]);
 }
 
 #[test]

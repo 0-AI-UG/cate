@@ -1658,7 +1658,8 @@ fn terminal_binding<'a>(
     let path = document
         .worktrees
         .get(id)
-        .filter(|record| record.status == WorktreeStatus::Ready)
+        // One being removed keeps its terminals: Git can still refuse.
+        .filter(|record| record.status != WorktreeStatus::Creating)
         .map(|record| record.path.as_str());
     Some((id, path))
 }

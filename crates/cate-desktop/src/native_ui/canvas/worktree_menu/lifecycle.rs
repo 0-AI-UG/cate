@@ -41,7 +41,7 @@ pub(super) fn discard_targets(
         return vec![own];
     }
     rows.iter()
-        .filter(|candidate| menu.is_selected(&candidate.key))
+        .filter(|candidate| menu.is_selected(&candidate.key) && !candidate.removing)
         .filter_map(|candidate| candidate.key.clone())
         .collect()
 }

@@ -2046,6 +2046,38 @@ fn client_projection_converges_with_the_runtime_owner_and_rebases_a_queued_edit(
 }
 
 #[test]
+fn a_removal_the_runtime_did_not_finish_leaves_the_worktree_ready() {
+    use cate_model::{Worktree, WorktreeId, WorktreeStatus};
+
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let id = WorktreeId::new("linked").unwrap();
+        let running = start(&workspace, &data, "before").await;
+        let set = Operation::SetWorktree {
+            id: id.clone(),
+            worktree: Worktree {
+                path: "/work/linked".into(),
+                color: "blue".into(),
+                label: None,
+                pr_number: None,
+                status: WorktreeStatus::Removing,
+            },
+        };
+        let request = mutation("before", "client", 1, 0, set);
+        running.handle.apply(request).await.unwrap();
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+        drop((running.endpoint, running.handle));
+
+        let running = start(&workspace, &data, "after").await;
+        let document = &running.handle.snapshot().await.unwrap().document;
+        assert_eq!(document.worktrees[&id].status, WorktreeStatus::Ready);
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+#[test]
 fn native_epoch_is_shared_by_the_endpoint_and_document_and_changes_on_restart() {
     run(async {
         let (_fixture, workspace, data) = fixture();
