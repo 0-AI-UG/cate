@@ -212,6 +212,71 @@ fn stage_converts_line_endings_as_the_users_git_does() {
     });
 }
 
+/// Runs `work` within one second of the clock and waits for the next. Git
+/// cannot tell an edit of the same length from its index by time then.
+async fn within_a_second(mut work: impl FnMut()) {
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+    };
+    let rest = |part: u32| std::time::Duration::from_nanos(u64::from(1_000_000_000 - part));
+    loop {
+        tokio::time::sleep(rest(now().subsec_nanos())).await;
+        let started = now().as_secs();
+        work();
+        let ended = now();
+        tokio::time::sleep(rest(ended.subsec_nanos())).await;
+        if ended.as_secs() == started {
+            return;
+        }
+    }
+}
+
+#[test]
+fn an_edit_of_the_same_length_right_after_git_add_is_seen() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let (root, home) = (workspace.root.clone(), workspace.home.clone());
+        fs::write(root.join("other.txt"), "other").unwrap();
+        within_a_second(|| {
+            fs::write(root.join(NOTES), "one\n").unwrap();
+            git(&root, &home, &["add", "--", NOTES]);
+            fs::write(root.join(NOTES), "two\n").unwrap();
+        })
+        .await;
+        // Staging another file keeps this edit visible.
+        let other = IndexEditRequest {
+            path: FilePath::Utf8("other.txt".into()),
+            ..Workspace::request()
+        };
+        let plan = call::<PrepareIndexEdit>(&mut workspace.peer, &other).await;
+        call::<ApplyIndexEdit>(&mut workspace.peer, &plan).await;
+        let status = workspace.git(&["status", "--porcelain", "--", NOTES]);
+        assert_eq!(status, "MM notes.txt\n");
+        workspace.stage().await;
+        assert_eq!(workspace.staged_text(), "two\n");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn an_edit_of_the_same_length_is_staged_through_the_users_git() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let (root, home) = (workspace.root.clone(), workspace.home.clone());
+        within_a_second(|| {
+            fs::write(root.join(NOTES), "one\n").unwrap();
+            git(&root, &home, &["add", "--", NOTES]);
+            fs::write(root.join(NOTES), "two\n").unwrap();
+        })
+        .await;
+        workspace.stage().await;
+        assert_eq!(workspace.staged_text(), "two\n");
+        workspace.stop().await;
+    });
+}
+
 #[test]
 fn stage_runs_a_filter_from_an_included_config_on_the_shell_path() {
     run(async {

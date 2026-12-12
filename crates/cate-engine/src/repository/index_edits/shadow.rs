@@ -106,7 +106,12 @@ pub(super) fn converted(
     let deadline = Instant::now() + PREPARE_TIMEOUT;
     let shadow = Shadow::new(&git.storage, hash)?;
     if let Some(bytes) = index {
-        shadow.write("index", bytes).map_err(|_| storage_error())?;
+        let copy = shadow.write("index", bytes).map_err(|_| storage_error())?;
+        // Git compares the content of a file that is not older than its index.
+        // A copy with a later time would hide an edit of the same length.
+        fs::metadata(read.layout.admin.join("index"))
+            .and_then(|index| copy.set_modified(index.modified()?))
+            .map_err(|_| storage_error())?;
     }
     let input = |name: &str, bytes: &[u8]| {
         let mut file = shadow.write(name, bytes)?;

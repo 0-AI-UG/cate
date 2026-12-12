@@ -86,6 +86,9 @@ impl IndexDirectory {
         if let Some(current) = &current {
             lock.file
                 .set_permissions(Permissions::from_mode(current.metadata.mode() & 0o777))?;
+            // Git compares the content of a file that is not older than its
+            // index. A later time would hide its edit of the same length.
+            lock.file.set_modified(current.metadata.modified()?)?;
         }
         lock.file.sync_all()?;
         let staged_stamp = file_stamp(&lock.file.metadata()?);
