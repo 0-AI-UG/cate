@@ -79,8 +79,6 @@ pub(super) struct DockState {
     pub node_order: super::node_menu::NodeOrder,
     /// A new panel waiting in the placement picker.
     pub placement: Option<super::placement_picker::PendingPlacement>,
-    /// The open choice of a docked terminal for a review agent.
-    pub review_terminal: Option<super::review_terminal::ReviewTerminalMenu>,
     /// The panel picker of a relation grip dropped on empty canvas.
     pub relation_drop: Option<super::relation_drop::RelationDrop>,
     /// The open connection targets or connection options menu.

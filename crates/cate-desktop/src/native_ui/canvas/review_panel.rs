@@ -50,7 +50,6 @@ impl WorkspaceCanvas {
                 },
                 cx,
             ))
-            .children(self.render_review_terminal(panel))
             .into_any_element()
     }
 

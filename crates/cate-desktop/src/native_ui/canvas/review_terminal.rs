@@ -8,7 +8,10 @@ use super::{
     placement_picker::{ExistingPanels, Spot},
     tab_menu::collect_panels,
 };
-use crate::native_ui::worker::Request;
+use crate::native_ui::{
+    design::{At, Menu, MenuRow, Picked, show_menu},
+    worker::Request,
+};
 use cate_model::{
     AgentProvider, Document, EpochId, NodeId, Operation, PanelId, PanelKind, Placement,
     PlacementTarget, TERMINAL_DEFINITION, WorktreeId, canvas::PlacementPlan,
@@ -17,22 +20,7 @@ use cate_protocol::{
     agent_rpc::{EditCheckout, ReviewPromptRequest},
     terminal_rpc::SessionId,
 };
-use gpui_kit::{
-    AnyElement, Context, DismissEvent, Entity, Focusable, Pixels, Point, Subscription, Window,
-    anchored,
-    component::menu::{PopupMenu, PopupMenuItem},
-    deferred,
-    prelude::*,
-    px,
-};
-
-/// The open menu of a docked Review panel.
-pub(super) struct ReviewTerminalMenu {
-    review: PanelId,
-    at: Point<Pixels>,
-    menu: Entity<PopupMenu>,
-    _dismiss: Subscription,
-}
+use gpui_kit::{Context, Window};
 
 /// A review that still needs a terminal.
 #[derive(Clone)]
@@ -261,76 +249,39 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = window.mouse_position();
-        let review = review.clone();
-        let titled: Vec<_> = panels
-            .into_iter()
-            .filter_map(|panel| {
-                let record = self.document.panels.get(&panel)?;
-                let title = self.terminal_tab_title(&panel, &record.title).into_owned();
-                Some((panel, title))
-            })
-            .collect();
-        // The agent menu closes after its click and hands the focus back, so
-        // this one opens once that is done.
-        cx.defer_in(window, move |view, window, cx| {
-            let canvas = cx.entity().downgrade();
-            let owner = review.clone();
-            let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
-                let (view, new) = (canvas.clone(), pending.clone());
-                menu = menu.item(PopupMenuItem::new("New Terminal").on_click(
-                    move |_, window, cx| {
-                        let (new, review) = (new.clone(), owner.clone());
-                        let _ = view.update(cx, |view, cx| {
-                            view.review_beside(new, &review, window, cx);
-                            cx.notify();
-                        });
-                    },
-                ));
-                for (panel, title) in titled {
-                    let (view, reuse) = (canvas.clone(), pending.clone());
-                    menu = menu.item(PopupMenuItem::new(title).on_click(move |_, _, cx| {
-                        let reuse = reuse.clone();
-                        let _ = view.update(cx, |view, cx| {
-                            view.layout_send_failed = !reuse.reuse(view, &panel);
-                            cx.notify();
-                        });
-                    }));
-                }
-                menu
-            });
-            let dismiss = cx.subscribe(&menu, |view, _, _: &DismissEvent, cx| {
-                view.dock_state.review_terminal = None;
+        let owner = review.clone();
+        let new = pending.clone();
+        let mut rows = vec![MenuRow::new(
+            "new",
+            "New Terminal",
+            cx.listener(move |view, _: &Picked, window, cx| {
+                view.review_beside(new.clone(), &owner, window, cx);
                 cx.notify();
-            });
-            menu.focus_handle(cx).focus(window, cx);
-            view.dock_state.review_terminal = Some(ReviewTerminalMenu {
-                review,
-                at,
-                menu,
-                _dismiss: dismiss,
-            });
-            cx.notify();
-        });
-    }
-
-    /// The open menu of the docked Review panel `review`.
-    pub(super) fn render_review_terminal(&self, review: &PanelId) -> Option<AnyElement> {
-        let open = self
-            .dock_state
-            .review_terminal
-            .as_ref()
-            .filter(|open| &open.review == review)?;
-        Some(
-            deferred(
-                anchored()
-                    .position(open.at)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(open.menu.clone()),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
+            }),
+        )];
+        for panel in panels {
+            let Some(record) = self.document.panels.get(&panel) else {
+                continue;
+            };
+            let title = self.terminal_tab_title(&panel, &record.title).into_owned();
+            let reuse = pending.clone();
+            rows.push(MenuRow::new(
+                panel.as_str().to_owned(),
+                title,
+                cx.listener(move |view, _: &Picked, _, cx| {
+                    view.layout_send_failed = !reuse.clone().reuse(view, &panel);
+                    cx.notify();
+                }),
+            ));
+        }
+        let menu = Menu {
+            id: "review-terminal-menu".into(),
+            label: "Review in".into(),
+            groups: vec![rows],
+            at: At::Pointer(window.mouse_position()),
+        };
+        // The agent menu closes after its click and hands the keyboard back.
+        window.defer(cx, move |window, cx| show_menu(menu, window, cx));
     }
 }
 
