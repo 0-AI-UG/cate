@@ -2,7 +2,7 @@
 //! workspaces (architecture 7.4).
 
 use super::{super::leaving::StoppingWorkspace, *};
-use cate_desktop::OpenWorkspaces;
+use cate_desktop::{OpenWorkspace, OpenWorkspaces};
 use tokio::sync::oneshot;
 
 #[derive(Default)]
@@ -12,7 +12,25 @@ pub(super) struct KeptWorkspaces {
     scopes: Vec<(DesktopWorkspace, ssh_prompt::Scope)>,
 }
 
+/// Keeps the window snapshot's `kept` workspaces current.
+pub(super) async fn observe(
+    mut open: watch::Receiver<BTreeMap<u64, OpenWorkspace>>,
+    updates: watch::Sender<Snapshot>,
+) -> std::convert::Infallible {
+    loop {
+        let kept = Arc::new(open.borrow_and_update().clone());
+        updates.send_modify(|snapshot| snapshot.kept = kept);
+        if open.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 impl KeptWorkspaces {
+    pub fn subscribe(&self) -> watch::Receiver<BTreeMap<u64, OpenWorkspace>> {
+        self.open.subscribe()
+    }
+
     /// Keeps a workspace connected while the window shows another.
     pub async fn keep(
         &mut self,

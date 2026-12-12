@@ -639,6 +639,8 @@ pub(super) struct Snapshot {
     pub agent_activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
     /// The palette's latest file name search in the shown workspace.
     pub palette_files: Option<Arc<super::palette::FileHits>>,
+    /// The workspaces this window has open and does not show.
+    pub kept: Arc<BTreeMap<u64, cate_desktop::OpenWorkspace>>,
 }
 
 impl Snapshot {
@@ -664,6 +666,7 @@ impl Snapshot {
             agents: Arc::default(),
             agent_activity: None,
             palette_files: None,
+            kept: Arc::default(),
         }
     }
 }
@@ -1040,9 +1043,11 @@ impl Owner {
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
         let mut open = KeptWorkspaces::default();
+        let kept = kept::observe(open.subscribe(), self.updates.clone());
         let result = tokio::select! {
             result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},
+            never = kept => match never {},
         };
         result.and(open.finish(self.quit_blockers.restarting()).await)
     }

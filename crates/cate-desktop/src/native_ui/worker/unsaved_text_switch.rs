@@ -1,4 +1,5 @@
-//! Unsaved Editor text across a workspace switch.
+//! Unsaved Editor text across a workspace switch, and the kept workspace in
+//! the window snapshot meanwhile.
 
 use super::{super::lifecycle_test::phase2_desktop_app_opening::open_after_trust, *};
 
@@ -115,6 +116,15 @@ async fn unsaved_editor_text_survives_showing_another_workspace_and_coming_back(
                     if *shown == DesktopWorkspace::Local(other.clone()) && doc.layout.is_some()
             )).await;
             assert_eq!(fs::read_to_string(project.join("note.md")).unwrap(), original);
+            wait_for_snapshot(&mut snapshots, "the first workspace kept open with its document", |snapshot| {
+                let mut kept = snapshot.kept.values();
+                kept.next().is_some_and(|open| {
+                    open.workspace == folder
+                        && open.connection == cate_desktop::OpenConnection::Connected
+                        && open.document.as_ref().is_some_and(|document| document.panels.contains_key(&panel))
+                        && open.activity.is_some()
+                }) && kept.next().is_none()
+            }).await;
 
             requests.send(Request::Open(project.clone())).await.unwrap();
             let returned = wait_for_snapshot(&mut snapshots, "the unsaved text in the reopened Editor", |snapshot| matches!(
@@ -122,6 +132,10 @@ async fn unsaved_editor_text_survives_showing_another_workspace_and_coming_back(
                     if state.text.as_deref() == Some(edited) && state.dirty && !state.busy
             )).await;
             assert!(matches!(&returned.screen, Screen::Workspace { folder: shown, .. } if *shown == folder));
+            wait_for_snapshot(&mut snapshots, "only the other workspace kept", |snapshot| {
+                snapshot.kept.len() == 1
+                    && snapshot.kept.values().all(|open| open.workspace == DesktopWorkspace::Local(other.clone()))
+            }).await;
             assert_eq!(fs::read_to_string(project.join("note.md")).unwrap(), original);
             shutdown.send_replace(true);
         });

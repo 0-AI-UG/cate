@@ -899,9 +899,7 @@ impl WorkspacesView {
             )),
             _ => None,
         };
-        // The window snapshot does not carry the kept workspaces yet.
-        let kept = std::collections::BTreeMap::new();
-        let next = self.threads.read(shown, &kept, now);
+        let next = self.threads.read(shown, &self.snapshot.kept, now);
         if self.thread_wake.as_ref().map(|(at, _)| *at) == next {
             return;
         }
