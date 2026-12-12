@@ -3254,7 +3254,19 @@ import Vision
                 }
                 let point = CGPoint(x: frame.minX + min(32, frame.width / 2),
                                     y: frame.minY + min(12, frame.height / 2))
-                for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+                let system = AXUIElementCreateSystemWide()
+                try boundMessaging(system)
+                var hit: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success
+                else { throw ProbeError("the mounted Editor had no Accessibility hit target") }
+                for _ in 0..<12 {
+                    if let target = hit, CFEqual(target, editor) { break }
+                    hit = hit.flatMap { ownedElement($0, kAXParentAttribute, pid: pid) }
+                }
+                guard let hit, CFEqual(hit, editor) else {
+                    throw ProbeError("the click did not hit the mounted Editor")
+                }
+                for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
                     try DisplayState().requireInputSession()
                     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                           focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
@@ -3265,21 +3277,27 @@ import Vision
                     }
                     event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
                     event.setIntegerValueField(.mouseEventClickState, value: 1)
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(owned))
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(owned))
                     event.post(tap: .cghidEventTap)
+                    if kind == .mouseMoved {
+                        try await clock.sleep(for: .milliseconds(60))
+                    }
                 }
-            } else if AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) != .success {
-                throw ProbeError("the mounted Editor rejected the Accessibility focus request")
-            }
-            let _: Bool = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(6))), failure: "the mounted Editor did not take keyboard focus"
-            ) {
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                      focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
-                      let live = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
-                                            expectedValue: original) else { return nil }
-                return attribute(live, kAXFocusedAttribute) as? Bool == true
-                    || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, live) } == true
-                    ? true : nil
+            } else {
+                guard AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+                else { throw ProbeError("the mounted Editor rejected the Accessibility focus request") }
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(6))), failure: "the mounted Editor did not take keyboard focus"
+                ) {
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                          focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                          let live = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                                                expectedValue: original) else { return nil }
+                    return attribute(live, kAXFocusedAttribute) as? Bool == true
+                        || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, live) } == true
+                        ? true : nil
+                }
             }
             try postKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: window, pid: pid)
             for character in draft.dropLast() {
