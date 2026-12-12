@@ -125,7 +125,7 @@ in Git history and the sibling checkout.
   closes of panels and detached windows of any kind (a running terminal
   comes back as a new one), and recoverable close of finished terminals
   (up to four final screens). A runtime-rejected
-  edit is withdrawn with a short notice.
+  edit is withdrawn without a message.
 - Dock: split stacks, tab bars, dividers, Electron's panel menu, "+" and
   split buttons that open the "Open a surface" picker, an empty-window
   chooser, edge drop strips, detached windows and per-client maximize of
@@ -156,8 +156,8 @@ in Git history and the sibling checkout.
   there becomes a draft with its text. Unsaved edits ask first.
 - Browser viewport settings persist per panel (Mobile, Desktop or Custom
   up to 4096 px). Presence groups collaborators by device.
-- Save-blocking and quarantine warnings show a banner and disable layout
-  edits.
+- Save-blocking and quarantine warnings post a system notification and
+  disable layout edits.
 
 ### Terminal
 
@@ -337,14 +337,16 @@ in Git history and the sibling checkout.
 
 ### App shell, windows and settings
 
-- Questions and notices are drawn in the window instead of as native alerts.
+- Questions and errors are drawn in the window instead of as native alerts,
+  one at a time. There are no toasts: agent and workspace alerts are system
+  notifications, and success and progress show no message.
   VoiceOver reading them and a question over a live Browser panel are not
   checked on screen. There is no prompt for a window that keeps crashing.
 - An app that stops responding for 15 seconds asks in a native alert to keep
   waiting or reload. Reload starts the app again with its last workspace; other
   windows do not reopen, and an uncommitted commit message is lost; the alert
   says so only while the Repository overlay shows it.
-- The legacy shell: theme tokens, sidebar, toasts, settings overlay and
+- The legacy shell: theme tokens, sidebar, settings overlay and
   Welcome. No header bar: Show Sidebar sits beside the window controls, and
   a workspace that cannot be used shows Electron's ConnectionBlocker card
   (Try again, Close Workspace, Update and Stop Work…) over its main area. All 19 legacy themes load,

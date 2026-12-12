@@ -141,7 +141,7 @@ impl WorkspacesView {
             }
             Screen::Welcome | Screen::Workspace { .. } | Screen::Unavailable => return None,
         };
-        let notice = self.input_error.as_ref().or(self.snapshot.notice.as_ref());
+        let notice = self.snapshot.notice.as_ref();
         Some(
             div()
                 .id("workspace-opening")

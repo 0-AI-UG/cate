@@ -232,6 +232,8 @@ pub(super) enum Request {
     /// Reopen the last opened workspace still in the sidebar (the launch
     /// window, legacy `restoreLastWorkspace`); Welcome stays otherwise.
     OpenLastWorkspace,
+    /// The window showed this notice; the same one can be reported again.
+    NoticeSeen(String),
     ToggleCanvasSnapping,
     ToggleCanvasPlacementPicker,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
@@ -846,17 +848,14 @@ fn update_progress(stage: IdleUpdateProgress) -> String {
     .into()
 }
 
-fn update_outcome(result: io::Result<Option<IdleUpdateResult>>) -> Option<String> {
+/// Why an engine update did not happen. A finished one says nothing.
+fn update_failure(result: io::Result<Option<IdleUpdateResult>>) -> Option<String> {
     match result {
-        Ok(Some(IdleUpdateResult::Updated)) => Some("Workspace engine updated.".into()),
-        Ok(Some(IdleUpdateResult::Shared)) => {
-            Some("Other connected clients are using this workspace runtime.".into())
-        }
         Ok(Some(IdleUpdateResult::RepairUnsupported)) => {
             Some("The workspace runtime could not be repaired from this device.".into())
         }
         Err(error) => Some(format!("The workspace engine update failed. {error}")),
-        _ => None,
+        Ok(_) => None,
     }
 }
 
@@ -1792,6 +1791,7 @@ impl Owner {
         let mut displayed = None;
         let mut update: Option<(RuntimeUpdateControl, cate_desktop::BusyUpdatePrompt)> = None;
         let mut update_notice = None;
+        let mut update_failed = None;
         let history_notice = loop {
             opening.enable_presence().map_err(io::Error::other)?;
             // A connection that stopped retrying would otherwise wait here
@@ -1869,7 +1869,8 @@ impl Owner {
                                 "Update the workspace runtime to open this workspace.",
                             )),
                             Err(error) => {
-                                update_notice = Some(format!("Could not confirm the engine update. {error}"));
+                                update_failed = Some(format!("Could not confirm the engine update. {error}"));
+                                update_notice.clone_from(&update_failed);
                             }
                         }
                         continue;
@@ -1883,13 +1884,14 @@ impl Owner {
                 result = Box::pin(opening.step(workspaces.host())) => {
                     match result.map_err(io::Error::other)? {
                     Some(SelectedWorkspaceProgress::HistoryRecorded(result)) => {
-                        break result.err().map(|error| format!("Saving workspace history: {error}")).or(update_notice);
+                        break result.err().map(|error| format!("Saving workspace history: {error}")).or(update_failed);
                     }
                     Some(SelectedWorkspaceProgress::Updating(stage)) => {
                         update_notice = Some(update_progress(stage));
                     }
                     Some(SelectedWorkspaceProgress::UpdateFinished(result)) if !matches!(result, Ok(None)) => {
-                        update_notice = update_outcome(result);
+                        update_failed = update_failure(result);
+                        update_notice.clone_from(&update_failed);
                     }
                     Some(SelectedWorkspaceProgress::Connection(
                         LocalReconnectProgress::RuntimeStopped,
@@ -2199,13 +2201,10 @@ impl Owner {
             let runtime_update = update_prompt.as_ref().map(|(control, _)| control);
             relation_writes.reconcile(connection.client_mut());
             terminal_caption_writes.reconcile(connection.client_mut());
-            if let Some(message) = layout_writes.reconcile(connection.client_mut()) {
-                notice = Some(message.into());
-            }
+            // An undo the runtime refuses changes nothing and says nothing.
+            let _ = layout_writes.reconcile(connection.client_mut());
             closing.reconcile(connection.client_mut());
-            if let Some(message) = layout_edits.reconcile(connection.client_mut()) {
-                notice = Some(message.into());
-            }
+            layout_edits.reconcile(connection.client_mut());
             let layout = connection
                 .client()
                 .and_then(|client| layout_writes.controls(client));
@@ -2381,38 +2380,15 @@ impl Owner {
                     if let Some(probe) = &mut terminal_startup_probe {
                         probe.receive(&result);
                     }
+                    // The terminal itself says that it did not start.
                     let launch_failed = terminals.launch_failed(client, &result);
-                    match result.result {
-                        Ok(cate_client::SessionActionOutcome::Shell {
-                            outcome: cate_protocol::terminal_rpc::LaunchOutcome::Rejected { reason },
-                            ..
-                        }) => notice = Some(format!("The terminal could not start ({reason:?}).")),
-                        Err(failure) => {
-                            notice = Some(if launch_failed {
-                                "The terminal could not start.".into()
-                            } else {
-                                format!("Starting the terminal failed ({failure:?}).")
-                            });
-                        }
-                        _ => {}
+                    if !launch_failed && let Err(failure) = result.result {
+                        notice = Some(format!("The terminal did not answer ({failure:?})."));
                     }
                 }
-                while let Some(result) = client.take_terminal_result() {
-                    if result.result.is_err() {
-                        notice = match result.kind {
-                            cate_client::TerminalIntentKind::Input => {
-                                Some("Terminal input did not reach the runtime.".into())
-                            }
-                            cate_client::TerminalIntentKind::Resize => {
-                                Some("The runtime did not confirm the terminal resize.".into())
-                            }
-                            // A shell that exits while its colors change has
-                            // nothing to report; a live one is retried on the
-                            // next theme change.
-                            cate_client::TerminalIntentKind::Palette => notice,
-                        };
-                    }
-                }
+                // Input that did not arrive, a size or colors of a shell that
+                // ended: nothing the person has to answer.
+                while client.take_terminal_result().is_some() {}
                 if let Some(palette) = terminal_palette {
                     terminals.set_launch_palette(palette.borrow().clone());
                 }
@@ -2720,11 +2696,8 @@ impl Owner {
                     }
                     result = Box::pin(connection.step(workspaces.host())) => {
                         match result.map_err(io::Error::other)? {
-                            SelectedWorkspaceProgress::Updating(stage) => {
-                                notice = Some(update_progress(stage));
-                            }
                             SelectedWorkspaceProgress::UpdateFinished(result) if !matches!(result, Ok(None)) => {
-                                notice = update_outcome(result);
+                                notice = update_failure(result);
                             }
                             _ => {}
                         }
@@ -2898,9 +2871,7 @@ impl Owner {
                     notice =
                         match connection.answer_busy_update(workspaces.host(), displayed, approved)
                         {
-                            Ok(()) => {
-                                approved.then(|| update_progress(IdleUpdateProgress::Checking))
-                            }
+                            Ok(()) => None,
                             Err(error) => {
                                 Some(format!("Could not confirm the engine update. {error}"))
                             }
@@ -3050,6 +3021,18 @@ impl Owner {
                 }) if requested == folder => {
                     terminal_caption_writes.submit(connection.client_mut(), *change, reply);
                 }
+                Some(Request::NoticeSeen(seen)) => {
+                    if notice.as_ref() == Some(&seen) {
+                        notice = None;
+                    }
+                    self.updates.send_if_modified(|snapshot| {
+                        let shown = snapshot.notice.as_ref() == Some(&seen);
+                        if shown {
+                            snapshot.notice = None;
+                        }
+                        shown
+                    });
+                }
                 Some(Request::ToggleCanvasSnapping) => {
                     notice = self.toggle_canvas_snapping(workspaces).await;
                 }
@@ -3095,28 +3078,21 @@ impl Owner {
                     epoch,
                     direction,
                 }) if requested == folder => {
-                    notice = layout_writes
-                        .submit(connection.client_mut(), epoch, direction)
-                        .err()
-                        .map(str::to_owned);
+                    let _ = layout_writes.submit(connection.client_mut(), epoch, direction);
                 }
                 Some(Request::EditCanvasGeometry {
                     folder: requested,
                     change,
                 }) if requested == folder => {
-                    notice = layout_edits.track(
-                        change_canvas_geometry(connection.client_mut(), *change),
-                        "The node could not be moved or resized.",
-                    );
+                    notice = layout_edits
+                        .track(change_canvas_geometry(connection.client_mut(), *change));
                 }
                 Some(Request::ResizeSharedBorder {
                     folder: requested,
                     change,
                 }) if requested == folder => {
-                    notice = layout_edits.track(
-                        change_shared_border(connection.client_mut(), *change),
-                        "The shared border could not be resized.",
-                    );
+                    notice =
+                        layout_edits.track(change_shared_border(connection.client_mut(), *change));
                 }
                 Some(Request::PrepareClose {
                     folder: requested,
@@ -3143,10 +3119,8 @@ impl Owner {
                     epoch,
                     operation,
                 }) if requested == folder => {
-                    notice = layout_edits.track(
-                        edit_dock(connection.client_mut(), &epoch, *operation),
-                        "The panel layout could not be changed.",
-                    );
+                    notice =
+                        layout_edits.track(edit_dock(connection.client_mut(), &epoch, *operation));
                 }
                 Some(Request::CreateRelatedPanel {
                     folder: requested,
@@ -3154,19 +3128,18 @@ impl Owner {
                     create,
                     relation,
                 }) if requested == folder => {
-                    notice = layout_edits.track(
-                        create_related_panel(connection.client_mut(), &epoch, *create, *relation),
-                        "The panel could not be created.",
-                    );
+                    notice = layout_edits.track(create_related_panel(
+                        connection.client_mut(),
+                        &epoch,
+                        *create,
+                        *relation,
+                    ));
                 }
                 Some(Request::ArrangeCanvas {
                     folder: requested,
                     request,
                 }) if requested == folder => {
-                    notice = layout_edits.track(
-                        arrange_canvas(connection.client_mut(), *request),
-                        "The canvas could not be arranged.",
-                    );
+                    notice = layout_edits.track(arrange_canvas(connection.client_mut(), *request));
                 }
                 Some(Request::ReviewLayout {
                     folder: requested,
@@ -3198,7 +3171,6 @@ impl Owner {
                                         discard: Default::default(),
                                     })
                                     .map_err(|_| "The Review panel change could not be queued."),
-                                "The Review panel could not change.",
                             );
                         }
                     }
@@ -3396,9 +3368,7 @@ impl Owner {
                         });
                     }
                     notice = match result {
-                        Ok(Some(edit)) => {
-                            layout_edits.track(Ok(edit), "The Browser panel could not change.")
-                        }
+                        Ok(Some(edit)) => layout_edits.track(Ok(edit)),
                         Ok(_) => None,
                         Err(error) => Some(error),
                     };
@@ -3634,15 +3604,13 @@ impl Owner {
                             {
                                 *engine_recovery = None;
                             }
-                            snapshot.notice = Some("Restoring previous engine…".into());
                         });
-                        match Box::pin(workspace.recover_engine(workspaces.host(), &prompt)).await {
-                            Ok(()) => notice = Some("Previous engine restored.".into()),
-                            Err(error) => {
-                                notice = Some(format!(
-                                    "Engine recovery could not reopen the workspace. {error}"
-                                ))
-                            }
+                        if let Err(error) =
+                            Box::pin(workspace.recover_engine(workspaces.host(), &prompt)).await
+                        {
+                            notice = Some(format!(
+                                "Engine recovery could not reopen the workspace. {error}"
+                            ));
                         }
                     }
                 }
@@ -3740,9 +3708,7 @@ impl Owner {
                     size,
                 }) => {
                     if let Some(client) = connection.client_mut() {
-                        notice = terminals
-                            .resize(client, wanted, &panel, &cursor, size)
-                            .err();
+                        terminals.resize(client, wanted, &panel, &cursor, size);
                     }
                 }
                 Some(Request::Repository {
@@ -3871,17 +3837,16 @@ impl Owner {
                         }
                         paths = copy;
                     }
-                    if let Some((result, imported)) =
-                        Box::pin(super::files_session::import_dropped(
-                            client,
-                            FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
-                            None,
-                            paths,
-                        ))
-                        .await
-                    {
-                        notice = Some(result);
-                        open.extend(imported);
+                    let (imported, failed) = Box::pin(super::files_session::import_dropped(
+                        client,
+                        FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
+                        None,
+                        paths,
+                    ))
+                    .await;
+                    open.extend(imported);
+                    if failed.is_some() {
+                        notice = failed;
                     }
                     let _ = opened.send(open);
                 }
@@ -3947,7 +3912,7 @@ impl Owner {
                             names,
                             page,
                         }) => {
-                            notice = match Box::pin(session.copy_files(
+                            Box::pin(session.copy_files(
                                 client,
                                 &folder,
                                 &parent,
@@ -3955,16 +3920,7 @@ impl Owner {
                                 &page,
                                 file_clipboard,
                             ))
-                            .await
-                            {
-                                Some(1) => {
-                                    Some("File copied. Open another workspace to paste it.".into())
-                                }
-                                Some(count) => Some(format!(
-                                    "{count} files copied. Open another workspace to paste them."
-                                )),
-                                None => notice,
-                            };
+                            .await;
                         }
                         FilesIntent::Action(FilesAction::CaptureDrag {
                             parent,
@@ -3972,9 +3928,10 @@ impl Owner {
                             page,
                             transfer,
                         }) => {
-                            Box::pin(session.capture_drag(
-                                client, &folder, &parent, names, &page, transfer,
-                            ))
+                            Box::pin(
+                                session
+                                    .capture_drag(client, &folder, &parent, names, &page, transfer),
+                            )
                             .await;
                         }
                         FilesIntent::Action(FilesAction::CopyDrop {
@@ -3984,22 +3941,21 @@ impl Owner {
                             copy_here,
                         }) => {
                             let _copying = self.quit_blockers.hold("Copying dropped files");
-                            notice = match Box::pin(session.copy_dropped(
-                                client, &folder, parent, &page, transfer, copy_here,
-                            ))
-                            .await
+                            if let Some(failed) =
+                                Box::pin(session.copy_dropped(
+                                    client, &folder, parent, &page, transfer, copy_here,
+                                ))
+                                .await
                             {
-                                1 => Some("File copied.".into()),
-                                count if count > 1 => Some(format!("{count} files copied.")),
-                                _ => notice,
-                            };
+                                notice = Some(failed);
+                            }
                         }
                         FilesIntent::Action(FilesAction::PasteFile {
                             parent,
                             page,
                             revision,
                         }) => {
-                            notice = match Box::pin(session.paste_files(
+                            if let Some(failed) = Box::pin(session.paste_files(
                                 client,
                                 &folder,
                                 parent,
@@ -4009,10 +3965,8 @@ impl Owner {
                             ))
                             .await
                             {
-                                0 => notice,
-                                1 => Some("File pasted.".into()),
-                                count => Some(format!("{count} files pasted.")),
-                            };
+                                notice = Some(failed);
+                            }
                         }
                         FilesIntent::Action(FilesAction::ImportDropped {
                             parent,
@@ -4021,19 +3975,18 @@ impl Owner {
                         }) => {
                             // Quitting would cut the copy off: ask first.
                             let _copying = self.quit_blockers.hold("Copying dropped files");
-                            if let Some((result, _)) =
+                            if let Some(failed) =
                                 Box::pin(session.import_dropped_files(client, parent, &page, paths))
                                     .await
                             {
-                                notice = Some(result);
+                                notice = Some(failed);
                             }
                         }
                         FilesIntent::Action(action) => {
                             session.browse_action(client, action, &mut self.editor_generation);
                             match files.remember_editor_file(client, &panel) {
                                 Ok(Some(edit)) => {
-                                    notice = layout_edits
-                                        .track(Ok(edit), "The Editor file could not be kept.");
+                                    layout_edits.track(Ok(edit));
                                 }
                                 Ok(None) => {}
                                 Err(error) => {

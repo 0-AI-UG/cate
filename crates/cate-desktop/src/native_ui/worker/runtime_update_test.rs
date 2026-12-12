@@ -154,17 +154,22 @@ async fn run() {
         requests.send(answer(approved, true)).await.unwrap();
         requests.send(answer(approved, true)).await.unwrap();
         {
+            // The replacement has an epoch of its own.
             let updated = snapshots
-                .wait_for(|state| state.notice.as_deref() == Some("Workspace engine updated."))
+                .wait_for(|state| {
+                    matches!(&state.screen, Screen::Workspace {
+                        document: Some(document), runtime_update: None, ..
+                    } if document.layout.as_ref().is_some_and(|layout| layout.epoch != old_epoch))
+                })
                 .await
                 .unwrap();
+            assert_eq!(updated.notice, None);
             let Screen::Workspace {
                 document: Some(document),
-                runtime_update: None,
                 ..
             } = &updated.screen
             else {
-                panic!("updated engine did not publish a synchronized workspace");
+                unreachable!()
             };
             assert!(document.document.panels.contains_key(&panel));
         }

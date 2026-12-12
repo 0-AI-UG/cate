@@ -1114,7 +1114,7 @@ impl WorkspacesView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
-        let notice = self.input_error.as_ref().or(self.snapshot.notice.as_ref());
+        let notice = self.snapshot.notice.as_ref();
         let welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
         let update_dialog = welcome.then(|| self.update_ready_dialog(cx)).flatten();
         let palette = welcome
@@ -1386,67 +1386,6 @@ impl WorkspacesView {
                 .into_any_element(),
         )
     }
-}
-
-/// What a click on a toast does (legacy toast `onClick`).
-pub(super) type ToastClick = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App)>;
-
-/// A floating toast at the bottom right of the main area. With `open`, its
-/// text is a button that runs it; the X beside it only dismisses.
-pub(super) fn toast(
-    id: SharedString,
-    title: String,
-    body: String,
-    dismiss: Button,
-    open: Option<ToastClick>,
-    cx: &gpui_kit::App,
-) -> AnyElement {
-    let theme = &cx.cate().app;
-    let hover = theme.hover;
-    let label = SharedString::from(format!("Show {title}"));
-    div()
-        .id(id.clone())
-        .w_full()
-        .flex()
-        .items_start()
-        .gap_2()
-        .p_3()
-        .rounded(ui_px(RADIUS_LG))
-        .border_1()
-        .border_color(theme.border_strong)
-        .bg(theme.surface[2])
-        .shadow_lg()
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}-open")))
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .when_some(open, |text, open| {
-                    text.role(Role::Button)
-                        .aria_label(label)
-                        .cursor_pointer()
-                        .rounded(ui_px(design::metrics::RADIUS))
-                        .hover(move |text| text.bg(hover))
-                        .on_click(open)
-                })
-                .child(
-                    div()
-                        .text_size(ui_px(TEXT_MD))
-                        .text_color(theme.text_primary)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(ui_px(TEXT_XS))
-                        .text_color(theme.text_secondary)
-                        .child(body),
-                ),
-        )
-        .child(dismiss)
-        .into_any_element()
 }
 
 #[cfg(test)]

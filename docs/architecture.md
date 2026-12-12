@@ -1567,7 +1567,7 @@ checkout cannot be applied to another.
 The runtime publishes typed agent and workspace-warning events. Retain warnings
 raised before a client connects. Clients apply one notification gate using their
 settings, focus, cancellation and per-panel collapse identity. An agent resuming
-work cancels its pending notification. Shells show native alerts or in-app banners.
+work cancels its pending notification. The shell shows what passes as native alerts.
 
 Desktop permission and turn-completion alerts require current admitted
 activity and the matching live terminal incarnation from the same workspace
@@ -1575,8 +1575,12 @@ connection. The runtime advances a terminal's completion sequence only for
 an authenticated turn-end event that finishes an active turn. It publishes
 that completion while the terminal is waiting for input. A new
 connection establishes a quiet baseline. The desktop evaluates device-local
-notification preferences and application focus at delivery, using a native
-alert when inactive and an in-app banner when active.
+notification preferences and application focus at delivery and posts a native
+alert, in front or not. A click reveals the alert's panel.
+
+An error the window runs into shows once in a message dialog. A copy that
+misses files names them. Finished work, progress and layout edits the runtime
+refuses show no message; a refused edit rolls back on screen.
 
 Away devices receive device-sealed pushes through Cate Connect. Keep registration,
 revocation, collapse and failed-target cleanup separate from display. Delivery
@@ -1586,8 +1590,6 @@ The desktop polls retained workspace warnings on the current admitted
 document connection, including restricted workspaces. It shares the
 notification settings and delivery policy for agent alerts. A held poll
 cannot update a different attachment or postpone agent activity.
-Dismiss applies to the exact in-app banner the user saw. A newer warning
-or alert keeps its own dismissal action, including after reconnect.
 
 The iOS workspace shows retained storage warnings in the active scene after
 admission, including in a restricted workspace. It polls on the existing

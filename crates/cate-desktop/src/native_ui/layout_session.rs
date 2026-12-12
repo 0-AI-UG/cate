@@ -574,50 +574,40 @@ impl EditJournal for LocalReconnectSession {
 /// without a reply of their own. A rejected edit would otherwise stay at the
 /// head of the journal, hold every later edit back and keep its optimistic
 /// state on screen; it is withdrawn instead, which rolls the view back to
-/// what the runtime confirmed, and its notice is shown.
+/// what the runtime confirmed. Like Electron, that needs no message.
 #[derive(Default)]
-pub(super) struct LayoutEdits(Vec<(LocalEditId, &'static str)>);
+pub(super) struct LayoutEdits(Vec<LocalEditId>);
 
 impl LayoutEdits {
     /// Watches a submitted edit and returns the notice of one that could not
     /// be queued at all.
-    pub fn track(
-        &mut self,
-        submitted: Result<LocalEditId, &'static str>,
-        rejected: &'static str,
-    ) -> Option<String> {
+    pub fn track(&mut self, submitted: Result<LocalEditId, &'static str>) -> Option<String> {
         match submitted {
             Ok(edit) => {
-                self.0.push((edit, rejected));
+                self.0.push(edit);
                 None
             }
             Err(error) => Some(error.into()),
         }
     }
 
-    pub fn reconcile(
-        &mut self,
-        client: Option<&mut LocalReconnectSession>,
-    ) -> Option<&'static str> {
+    pub fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
         match client {
             Some(client) => self.settle(client),
-            None => {
-                self.0.clear();
-                None
-            }
+            None => self.0.clear(),
         }
     }
 
     /// Forgets confirmed edits and withdraws rejected ones. An edit the
     /// journal cannot withdraw yet (still in flight) is retried next time.
-    fn settle(&mut self, journal: &mut impl EditJournal) -> Option<&'static str> {
+    fn settle(&mut self, journal: &mut impl EditJournal) {
         let Some(projection) = journal.projection() else {
             self.0.clear();
-            return None;
+            return;
         };
         let mut rejected = Vec::new();
         self.0.retain(
-            |(edit, _)| match projection.pending().find(|entry| entry.id == *edit) {
+            |edit| match projection.pending().find(|entry| entry.id == *edit) {
                 Some(entry) => {
                     if entry.issue.is_some() {
                         rejected.push(*edit);
@@ -627,15 +617,11 @@ impl LayoutEdits {
                 None => false,
             },
         );
-        let mut notice = None;
         for edit in rejected {
-            if journal.withdraw_edit(edit)
-                && let Some(index) = self.0.iter().position(|(id, _)| *id == edit)
-            {
-                notice = Some(self.0.remove(index).1);
+            if journal.withdraw_edit(edit) {
+                self.0.retain(|id| *id != edit);
             }
         }
-        notice
     }
 }
 
@@ -1055,24 +1041,24 @@ mod rejected_edit_tests {
         )
         .unwrap();
         let mut edits = LayoutEdits::default();
-        let notice = "The panel layout could not be changed.";
         assert_eq!(
             edits
-                .track(Err("The layout change could not be queued."), notice)
+                .track(Err("The layout change could not be queued."))
                 .as_deref(),
             Some("The layout change could not be queued.")
         );
         assert!(edits.0.is_empty());
 
         let rejected = runtime.submit(rename("a", "Moved")).unwrap();
-        assert_eq!(edits.track(Ok(rejected), notice), None);
+        assert_eq!(edits.track(Ok(rejected)), None);
         let later = runtime.submit(rename("b", "Later")).unwrap();
-        assert_eq!(edits.track(Ok(later), notice), None);
+        assert_eq!(edits.track(Ok(later)), None);
         assert_eq!(title(&runtime, "a"), "Moved");
 
         let request = runtime.next_request().unwrap().unwrap();
         assert_eq!(request.batch, rename("a", "Moved"));
-        assert_eq!(edits.settle(&mut runtime), None, "in flight, not settled");
+        edits.settle(&mut runtime);
+        assert_eq!(edits.0, [rejected, later], "in flight, not settled");
         runtime
             .reject(
                 &request.key,
@@ -1082,14 +1068,10 @@ mod rejected_edit_tests {
         // Unwithdrawn, the rejected head holds every later edit back.
         assert!(runtime.next_request().unwrap().is_none());
 
-        assert_eq!(edits.settle(&mut runtime), Some(notice));
-        assert_eq!(edits.settle(&mut runtime), None, "the notice shows once");
+        edits.settle(&mut runtime);
         assert_eq!(title(&runtime, "a"), "initial");
         assert_eq!(title(&runtime, "b"), "Later");
-        assert_eq!(
-            edits.0.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            [later]
-        );
+        assert_eq!(edits.0, [later]);
         let next = runtime.next_request().unwrap().unwrap();
         assert_eq!(next.batch, rename("b", "Later"));
         assert_eq!(next.key.counter, 1);

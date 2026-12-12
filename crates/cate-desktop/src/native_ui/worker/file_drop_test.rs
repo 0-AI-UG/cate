@@ -103,7 +103,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             };
             requests.send(canvas_drop(canvas, vec![dropped.join("canvas.bin"), dropped.join("link")])).await.unwrap();
             snapshots.wait_for(|state| state.notice.as_deref().is_some_and(|notice|
-                notice.starts_with("Confirmed 1 of 2 imports into .cate/tmp.")
+                notice.starts_with("Could not copy 1 of 2 files: link. ")
             )).await.unwrap();
             assert_eq!(fs::read(project.join(".cate/tmp/canvas.bin")).unwrap(), bytes);
             assert!(!project.join(".cate/tmp/link").exists());
@@ -162,12 +162,13 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             };
             requests.send(listing_drop(inbox.clone(), page, vec![dropped.join("stale")])).await.unwrap();
             requests.send(listing_drop(
-                inbox.clone(), refreshed, vec![dropped.join("row.bin"), dropped.join("second-row.bin")],
+                inbox.clone(), refreshed.clone(), vec![dropped.join("row.bin"), dropped.join("second-row.bin")],
             )).await.unwrap();
             snapshots.wait_for(|state| matches!(
                 files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
-                    if files.directory == root && files.entry_actions_allowed && files.page.is_some(),
-            ) && state.notice.as_deref() == Some("Imported 2 files.")).await.unwrap();
+                    if files.directory == root && files.entry_actions_allowed
+                        && files.page.as_ref().is_some_and(|page| !Arc::ptr_eq(page, &refreshed)),
+            )).await.unwrap();
             assert_eq!(fs::read(project.join("inbox/row.bin")).unwrap(), bytes);
             assert_eq!(fs::read(project.join("inbox/second-row.bin")).unwrap(), b"second");
             assert_eq!(fs::read(dropped.join("row.bin")).unwrap(), bytes);
@@ -251,7 +252,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                         |entry| entry.name == FilePath::UnixBytes(b"inbox.bin".to_vec())
                     )),
             ) && state.notice.as_deref().is_some_and(|notice| notice.starts_with(
-                "Confirmed 1 of 2 imports."
+                "Could not copy 1 of 2 files: occupied. "
             ))).await.unwrap();
             assert_eq!(fs::read(project.join("inbox/inbox.bin")).unwrap(), bytes);
             assert_eq!(fs::read(project.join("inbox/occupied")).unwrap(), b"keep");
@@ -273,7 +274,12 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             requests.send(listing_drop(
                 inbox, destination_page, vec![project.join("copy-only.bin")],
             )).await.unwrap();
-            snapshots.wait_for(|state| state.notice.as_deref() == Some("Imported 1 file.")).await.unwrap();
+            snapshots.wait_for(|state| matches!(
+                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    if files.page.as_ref().is_some_and(|page| page.entries.iter().any(
+                        |entry| entry.name == FilePath::UnixBytes(b"copy-only.bin".to_vec())
+                    )),
+            )).await.unwrap();
             assert_eq!(fs::read(project.join("copy-only.bin")).unwrap(), copy_only);
             assert_eq!(fs::read(project.join("inbox/copy-only.bin")).unwrap(), copy_only);
             shutdown.send_replace(true);

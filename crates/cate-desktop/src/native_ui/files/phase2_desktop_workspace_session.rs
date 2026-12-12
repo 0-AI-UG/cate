@@ -381,19 +381,17 @@ async fn large_files_folder_loads_an_actionable_tail_after_its_first_group() {
     assert!(first.entries.iter().all(|entry| &entry.name != tail));
     let mut clipboard = FileClipboard::default();
     let folder = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
-    assert_eq!(
-        files
-            .copy_files(
-                &mut client,
-                &folder,
-                &parent,
-                vec![tail.clone()],
-                page,
-                &mut clipboard
-            )
-            .await,
-        Some(1)
-    );
+    files
+        .copy_files(
+            &mut client,
+            &folder,
+            &parent,
+            vec![tail.clone()],
+            page,
+            &mut clipboard,
+        )
+        .await;
+    assert_eq!(clipboard.copied.unwrap().files.len(), 1);
     workspace.stop(client).await;
 }
 
@@ -806,13 +804,12 @@ async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
         panic!("expected the source page before an OS file drop");
     };
     let observed = view.page.as_ref().unwrap();
-    let (notice, paths) = timeout(
+    let missing = timeout(
         Duration::from_secs(8),
         files.import_dropped_files(&mut client, file("."), observed, vec![dropped, spare]),
     )
     .await
-    .expect("import must finish")
-    .expect("the current root page must admit the drop");
+    .expect("import must finish");
     let original = fs::read(workspace.paths.workspace().join("note.txt")).unwrap();
     let copy = fs::read(workspace.paths.workspace().join("note (2).txt"));
     let control = fs::read(workspace.paths.workspace().join("spare.txt"));
@@ -820,14 +817,14 @@ async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
 
     assert_eq!(original, b"old", "the drop overwrote the source");
     assert_eq!(
-        control
-            .unwrap_or_else(|error| panic!("the unoccupied name must import: {error}. {notice}")),
+        control.unwrap_or_else(|error| panic!(
+            "the unoccupied name must import: {error}. {missing:?}"
+        )),
         b"control",
     );
     assert_eq!(
-        paths,
-        [file("note (2).txt"), file("spare.txt")],
-        "the drop must allocate a free name after a collision. Files reported {notice}",
+        missing, None,
+        "the drop must allocate a free name after a collision",
     );
     assert_eq!(copy.expect("the suffixed file must exist"), b"new");
 }
@@ -848,8 +845,8 @@ async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
         .unwrap();
     let owner = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
     let mut clipboard = FileClipboard::default();
-    let (count, pasted) = timeout(Duration::from_secs(8), async {
-        let count = files
+    let missing = timeout(Duration::from_secs(8), async {
+        files
             .copy_files(
                 &mut client,
                 &owner,
@@ -859,7 +856,7 @@ async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
                 &mut clipboard,
             )
             .await;
-        let pasted = files
+        files
             .paste_files(
                 &mut client,
                 &owner,
@@ -868,8 +865,7 @@ async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
                 clipboard.revision,
                 &mut clipboard,
             )
-            .await;
-        (count, pasted)
+            .await
     })
     .await
     .expect("copy and paste must finish");
@@ -877,9 +873,11 @@ async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
     let copied = fs::read(workspace.paths.workspace().join("a copy.ts"));
     workspace.stop(client).await;
 
-    assert_eq!(count, Some(1), "the admitted source must copy");
     assert_eq!(original, b"original");
-    assert_eq!(pasted, 1, "same-workspace paste must publish a new file");
+    assert_eq!(
+        missing, None,
+        "same-workspace paste must publish a new file"
+    );
     assert_eq!(copied.expect("the free copy name must exist"), original);
 }
 
@@ -1209,13 +1207,14 @@ async fn option_drag_copies_within_the_same_workspace_and_keeps_the_source() {
                 false
             )
             .await,
-        0
+        None
     );
+    assert!(!workspace.paths.workspace().join("inbox/a.txt").exists());
     assert_eq!(
         files
             .copy_dropped(&mut client, &workspace_id, inbox, page, transfer, true)
             .await,
-        1
+        None
     );
     let root = workspace.paths.workspace();
     assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"copy");
@@ -1242,19 +1241,16 @@ async fn cross_workspace_drag_copies_once_without_changing_the_clipboard_or_sour
     let target_workspace = DesktopWorkspace::Local(to.paths.workspace().to_owned());
     let name = |name: &str| FilePath::UnixBytes(name.as_bytes().to_vec());
     let mut clipboard = FileClipboard::default();
-    assert_eq!(
-        source_files
-            .copy_files(
-                &mut source,
-                &source_workspace,
-                &file("."),
-                vec![name("clip.txt")],
-                source_page,
-                &mut clipboard,
-            )
-            .await,
-        Some(1)
-    );
+    source_files
+        .copy_files(
+            &mut source,
+            &source_workspace,
+            &file("."),
+            vec![name("clip.txt")],
+            source_page,
+            &mut clipboard,
+        )
+        .await;
     let transfer = FilesDragTransfer::default();
     let (copied, ()) = tokio::join!(
         target_files.copy_dropped(
@@ -1279,7 +1275,7 @@ async fn cross_workspace_drag_copies_once_without_changing_the_clipboard_or_sour
                 .await;
         },
     );
-    assert_eq!(copied, 1);
+    assert_eq!(copied, None);
     let refreshed = advance(&mut target_files, &mut target, |tree| {
         tree.page
             .as_ref()
@@ -1297,7 +1293,7 @@ async fn cross_workspace_drag_copies_once_without_changing_the_clipboard_or_sour
                 false,
             )
             .await,
-        0
+        None
     );
     assert_eq!(clipboard.revision, 1);
     assert_eq!(
@@ -1316,6 +1312,49 @@ async fn cross_workspace_drag_copies_once_without_changing_the_clipboard_or_sour
         b"\0private\xff"
     );
     assert!(!to.paths.workspace().join("other/drag.bin").exists());
+
+    // Files that could not all be read, and files that only partly fit.
+    let unread = FilesDragTransfer::default();
+    unread.0.send_replace(DragCapture::Failed);
+    let partly = FilesDragTransfer::default();
+    partly.0.send_replace(DragCapture::Ready(CopiedFiles {
+        workspace: source_workspace.clone(),
+        epoch: source_files.epoch.clone().unwrap(),
+        files: ["first.txt", "drag.bin", "last.txt"]
+            .map(|file| (name(file), b"new".to_vec()))
+            .into(),
+    }));
+    let mut reported = Vec::new();
+    for transfer in [unread, partly] {
+        let page = advance(&mut target_files, &mut target, |tree| tree.page.is_some())
+            .await
+            .page
+            .clone()
+            .unwrap();
+        let missing = target_files
+            .copy_dropped(
+                &mut target,
+                &target_workspace,
+                name("inbox"),
+                &page,
+                transfer,
+                false,
+            )
+            .await;
+        reported.push(missing.unwrap());
+    }
+    assert_eq!(
+        reported[0],
+        "Could not read the dragged files. Nothing was copied."
+    );
+    assert!(
+        reported[1].starts_with("Could not copy 2 of 3 files: drag.bin, last.txt. "),
+        "{}",
+        reported[1]
+    );
+    let inbox = to.paths.workspace().join("inbox");
+    assert_eq!(fs::read(inbox.join("first.txt")).unwrap(), b"new");
+    assert_eq!(fs::read(inbox.join("drag.bin")).unwrap(), b"\0private\xff");
     from.stop(source).await;
     to.stop(target).await;
 }
@@ -1352,8 +1391,8 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
     let source_workspace = DesktopWorkspace::Local(from.paths.workspace().to_owned());
     let target_workspace = DesktopWorkspace::Local(to.paths.workspace().to_owned());
     let mut clipboard = FileClipboard::default();
-    let (copied, pasted) = timeout(Duration::from_secs(8), async {
-        let copied = source_files
+    let missing = timeout(Duration::from_secs(8), async {
+        source_files
             .copy_files(
                 &mut source,
                 &source_workspace,
@@ -1363,7 +1402,7 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
                 &mut clipboard,
             )
             .await;
-        let pasted = target_files
+        target_files
             .paste_files(
                 &mut target,
                 &target_workspace,
@@ -1372,8 +1411,7 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
                 clipboard.revision,
                 &mut clipboard,
             )
-            .await;
-        (copied, pasted)
+            .await
     })
     .await
     .expect("copy and paste must finish");
@@ -1394,11 +1432,9 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
     to.stop(target).await;
 
     assert_eq!(
-        copied,
-        Some(2),
+        missing, None,
         "directory and binary must both be eligible for cross-workspace copy"
     );
-    assert_eq!(pasted, 2);
     assert_eq!(copied_nested.unwrap(), b"x");
     assert!(
         copied_empty,
@@ -1449,35 +1485,31 @@ async fn unavailable_source_cannot_publish_a_copy_in_another_workspace() {
     );
 
     let mut clipboard = FileClipboard::default();
-    let (copied, pasted) = timeout(Duration::from_secs(8), async {
-        let copied = from
-            .copy_files(
-                &mut source,
-                &source_owner,
-                &file("."),
-                vec![selected],
-                source_page,
-                &mut clipboard,
-            )
-            .await;
-        let pasted = to
-            .paste_files(
-                &mut target,
-                &target_owner,
-                file("."),
-                destination_page,
-                clipboard.revision,
-                &mut clipboard,
-            )
-            .await;
-        (copied, pasted)
+    let missing = timeout(Duration::from_secs(8), async {
+        from.copy_files(
+            &mut source,
+            &source_owner,
+            &file("."),
+            vec![selected],
+            source_page,
+            &mut clipboard,
+        )
+        .await;
+        to.paste_files(
+            &mut target,
+            &target_owner,
+            file("."),
+            destination_page,
+            clipboard.revision,
+            &mut clipboard,
+        )
+        .await
     })
     .await
     .expect("an unreachable source must fail without holding the target open");
-    assert_eq!(copied, None);
     assert_eq!(clipboard.revision, 0);
     assert!(clipboard.copied.is_none());
-    assert_eq!(pasted, 0);
+    assert_eq!(missing, None);
     assert_eq!(
         fs::read_dir(destination.paths.workspace()).unwrap().count(),
         0,
@@ -1507,7 +1539,7 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
     let epoch = connected_epoch(&source).unwrap().clone();
     let mut clipboard = FileClipboard::default();
 
-    let pasted = timeout(Duration::from_secs(8), async {
+    let missing = timeout(Duration::from_secs(8), async {
         let mut captured_refs = Vec::new();
         for relative in ["one/x.ts", "two/x.ts"] {
             let bytes = source.capture_workspace_file(file(relative)).await.unwrap();
@@ -1554,7 +1586,7 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
         "the first reference must successfully publish into the selected folder",
     );
     assert_eq!(
-        pasted, 2,
+        missing, None,
         "the second reference must get its own destination name"
     );
     assert_eq!(published, [b"1".to_vec(), b"2".to_vec()]);
@@ -1574,8 +1606,8 @@ async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_sourc
     let owner = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
     let mut clipboard = FileClipboard::default();
 
-    let pasted = timeout(Duration::from_secs(8), async {
-        let captured = files
+    let missing = timeout(Duration::from_secs(8), async {
+        files
             .copy_files(
                 &mut client,
                 &owner,
@@ -1585,9 +1617,8 @@ async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_sourc
                 &mut clipboard,
             )
             .await;
-        assert_eq!(
-            captured,
-            Some(1),
+        assert!(
+            clipboard.copied.is_some(),
             "the file row must copy to the workspace clipboard"
         );
         let mut generation = 0;
@@ -1626,7 +1657,7 @@ async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_sourc
 
     assert_eq!(source, b"copy");
     assert_eq!(
-        pasted, 1,
+        missing, None,
         "same-workspace paste must publish under the displayed destination"
     );
     assert_eq!(target_copy.unwrap(), source);

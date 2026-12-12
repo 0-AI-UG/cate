@@ -187,25 +187,19 @@ fn an_unfocused_native_alert_retains_its_terminal_tag_and_display_text() {
         fixture.observer.record_system_alert(alert).as_deref(),
         Some("cate-agent-notification-epoch:p1")
     );
-    assert!(fixture.observer.toasts.is_empty());
 }
 
 #[test]
-fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert() {
+fn a_removed_terminal_or_replaced_workspace_retires_its_posted_alert() {
     let mut fixture = ActivityFixture::new();
     fixture.observe(
         0,
-        &[
-            ("p1", AgentStatus::Running),
-            ("p2", AgentStatus::Running),
-            ("p3", AgentStatus::Running),
-        ],
+        &[("p1", AgentStatus::Running), ("p3", AgentStatus::Running)],
     );
     fixture.observe(
         1,
         &[
             ("p1", AgentStatus::AwaitingApproval),
-            ("p2", AgentStatus::AwaitingApproval),
             ("p3", AgentStatus::AwaitingApproval),
         ],
     );
@@ -214,23 +208,18 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
         NotificationSettings::default(),
         false,
     );
-    assert_eq!(alerts.len(), 3);
+    assert_eq!(alerts.len(), 2);
     let mut posted = None;
     let mut removed_posted = None;
-    let mut shown = None;
     for alert in alerts {
         match alert.source_panel().unwrap().as_str() {
             "p1" => posted = fixture.observer.record_system_alert(&alert),
-            "p2" => shown = Some(fixture.observer.show_banner(alert)),
             "p3" => removed_posted = fixture.observer.record_system_alert(&alert),
             panel => panic!("unexpected notification from {panel}"),
         }
     }
     let posted = posted.unwrap();
     let removed_posted = removed_posted.unwrap();
-    let shown = shown.unwrap();
-    assert_eq!(fixture.observer.toasts.len(), 1);
-    assert_eq!(shown.source_panel().unwrap().as_str(), "p2");
     let first_panel = PanelId::new("p1").unwrap();
     assert_eq!(
         fixture.observer.posted_alert(&posted),
@@ -248,8 +237,6 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
     );
 
     fixture.observe(1100, &[("p1", AgentStatus::AwaitingApproval)]);
-    assert!(fixture.observer.toasts.is_empty());
-    assert!(!fixture.observer.dismiss_banner(&shown));
     assert_eq!(fixture.observer.posted_alert(&removed_posted), None);
     assert_eq!(
         fixture.observer.posted_alert(&posted),
@@ -265,44 +252,5 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
         [posted.as_str()]
     );
     assert_eq!(fixture.observer.posted_alert(&posted), None);
-    assert!(fixture.observer.toasts.is_empty());
     assert!(fixture.observer.deadline().is_none());
-}
-
-#[test]
-fn dismissing_one_visible_toast_keeps_the_other_until_its_own_removal() {
-    use AgentStatus::{AwaitingApproval, Idle, Running};
-
-    let mut fixture = ActivityFixture::new();
-    let settings = NotificationSettings {
-        enabled: true,
-        only_when_unfocused: false,
-    };
-    fixture.observe(0, &[("first", Running), ("second", Running)]);
-    fixture.observe(1, &[("first", AwaitingApproval), ("second", Idle)]);
-    let alerts = fixture
-        .observer
-        .take_due(Duration::from_secs(2), settings, true);
-    let shown: Vec<_> = alerts
-        .into_iter()
-        .map(|alert| fixture.observer.show_banner(alert))
-        .collect();
-    let [first, second] = shown.as_slice() else {
-        panic!("both focused workspace toasts should be shown");
-    };
-    assert_eq!(first.title, "Codex needs permission");
-    assert_eq!(second.title, "Codex needs input");
-
-    assert!(fixture.observer.dismiss_banner(first));
-    assert!(!fixture.observer.dismiss_banner(first));
-    assert_eq!(fixture.observer.toasts.len(), 1);
-    assert!(Arc::ptr_eq(&fixture.observer.toasts[0], second));
-
-    assert_eq!(
-        super::super::TOAST_LIFETIME,
-        Duration::from_secs(8),
-        "the shell schedules expiry using the legacy default lifetime"
-    );
-    assert!(fixture.observer.dismiss_banner(second));
-    assert!(fixture.observer.toasts.is_empty());
 }

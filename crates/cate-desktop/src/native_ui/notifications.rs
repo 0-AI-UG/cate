@@ -27,13 +27,8 @@ pub(super) struct Notifications {
     gate: NotificationGate<()>,
     warnings_gate: NotificationGate<()>,
     observed_warnings: Vec<WorkspaceWarning>,
-    /// The in-app toasts, oldest first: at most [`MAX_TOASTS`].
-    pub toasts: Vec<Arc<Banner>>,
     posted: Vec<(String, AlertTarget)>,
 }
-
-/// Legacy `MAX_TOASTS`: a fifth toast pushes out the oldest.
-pub(super) const MAX_TOASTS: usize = 4;
 
 #[derive(Clone)]
 enum AlertTarget {
@@ -60,25 +55,19 @@ impl AlertTarget {
     }
 }
 
-pub(super) struct Banner {
+pub(super) struct Alert {
     target: AlertTarget,
     pub title: String,
     pub body: String,
 }
 
-impl Banner {
-    /// The terminal a click on the toast shows (legacy toast `onClick`).
+impl Alert {
+    /// The terminal a click on the alert shows.
+    #[cfg(test)]
     pub fn source_panel(&self) -> Option<&cate_model::PanelId> {
         match &self.target {
             AlertTarget::Agent { terminal, .. } => Some(&terminal.session.panel),
             AlertTarget::Warning(_) => None,
-        }
-    }
-
-    pub fn warning_key(&self) -> Option<&'static str> {
-        match self.target {
-            AlertTarget::Agent { .. } => None,
-            AlertTarget::Warning(warning) => Some(warning_key(warning)),
         }
     }
 }
@@ -91,7 +80,7 @@ fn warning_key(warning: WorkspaceWarning) -> &'static str {
     }
 }
 
-fn warning_banner(warning: WorkspaceWarning) -> Banner {
+fn warning_alert(warning: WorkspaceWarning) -> Alert {
     let (title, body) = match warning {
         WorkspaceWarning::DocumentQuarantined => (
             "Workspace document quarantined",
@@ -112,7 +101,7 @@ fn warning_banner(warning: WorkspaceWarning) -> Banner {
             "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
         ),
     };
-    Banner {
+    Alert {
         target: AlertTarget::Warning(warning),
         title: title.into(),
         body: body.into(),
@@ -131,7 +120,6 @@ impl Notifications {
             self.gate.clear_workspace(&());
             self.warnings_gate.clear_workspace(&());
             self.observed_warnings.clear();
-            self.toasts.clear();
             retired.extend(self.posted.drain(..).map(|(tag, _)| tag));
             self.connection = feed.map(|feed| feed.connection.clone());
             self.activity = None;
@@ -152,9 +140,6 @@ impl Notifications {
         } else if self.activity.take().is_some() {
             self.gate.clear_workspace(&());
         }
-        let activity = self.activity.as_ref();
-        self.toasts
-            .retain(|banner| banner.target.is_current(activity));
         retired.extend(
             self.posted
                 .extract_if(.., |(_, target)| !target.is_current(self.activity.as_ref()))
@@ -188,7 +173,7 @@ impl Notifications {
         now: Duration,
         settings: NotificationSettings,
         focused: bool,
-    ) -> Vec<Banner> {
+    ) -> Vec<Alert> {
         self.gate
             .take_due(now, settings, focused)
             .into_iter()
@@ -202,14 +187,14 @@ impl Notifications {
                         (panel, title, body, AgentStatus::Idle)
                     }
                     NotificationEvent::WorkspaceWarning(warning) => {
-                        return Some(warning_banner(warning));
+                        return Some(warning_alert(warning));
                     }
                 };
                 let terminal = self
                     .activity
                     .as_ref()?
                     .notification_terminal(&panel, status)?;
-                Some(Banner {
+                Some(Alert {
                     target: AlertTarget::Agent { terminal, status },
                     title,
                     body,
@@ -218,28 +203,24 @@ impl Notifications {
             .collect()
     }
 
-    /// Sends due system alerts and returns in-app banners for timed dismissal.
+    /// Posts what is due as system alerts (Electron `createNotificationDisplay`).
     pub fn deliver_due(
         &mut self,
         now: Duration,
         settings: NotificationSettings,
         focused: bool,
-        mut send_system: impl FnMut(SystemNotification),
-    ) -> Vec<Arc<Banner>> {
-        let mut shown = Vec::new();
-        for notification in self.take_due(now, settings, focused) {
-            if focused {
-                shown.push(self.show_banner(notification));
-            } else if let Some(tag) = self.record_system_alert(&notification) {
-                send_system(SystemNotification {
+        mut post: impl FnMut(SystemNotification),
+    ) {
+        for alert in self.take_due(now, settings, focused) {
+            if let Some(tag) = self.record_system_alert(&alert) {
+                post(SystemNotification {
                     tag: tag.into(),
-                    title: notification.title.into(),
-                    body: notification.body.into(),
+                    title: alert.title.into(),
+                    body: alert.body.into(),
                     actions: Vec::new(),
                 });
             }
         }
-        shown
     }
 
     /// Whether this view posted the system alert `tag`, and the terminal a
@@ -252,7 +233,7 @@ impl Notifications {
         })
     }
 
-    pub fn record_system_alert(&mut self, alert: &Banner) -> Option<String> {
+    pub fn record_system_alert(&mut self, alert: &Alert) -> Option<String> {
         let connection = self.connection.as_ref()?;
         let epoch = connection.1.as_str();
         let tag = match &alert.target {
@@ -266,26 +247,6 @@ impl Notifications {
         self.posted.retain(|(posted, _)| *posted != tag);
         self.posted.push((tag.clone(), alert.target.clone()));
         Some(tag)
-    }
-
-    /// Shows `alert` as the newest toast; it replaces an older one about the
-    /// same warning or terminal. The returned handle dismisses exactly it.
-    pub fn show_banner(&mut self, alert: Banner) -> Arc<Banner> {
-        let alert = Arc::new(alert);
-        self.toasts.retain(|prior| match alert.warning_key() {
-            Some(key) => prior.warning_key() != Some(key),
-            None => prior.source_panel() != alert.source_panel(),
-        });
-        self.toasts.push(alert.clone());
-        let over = self.toasts.len().saturating_sub(MAX_TOASTS);
-        self.toasts.drain(..over);
-        alert
-    }
-
-    pub fn dismiss_banner(&mut self, displayed: &Arc<Banner>) -> bool {
-        let len = self.toasts.len();
-        self.toasts.retain(|banner| !Arc::ptr_eq(banner, displayed));
-        self.toasts.len() != len
     }
 }
 
@@ -374,7 +335,7 @@ mod tests {
         notifications.observe(Some(&attached), Duration::ZERO);
 
         let mut posted = Vec::new();
-        let banners = notifications.deliver_due(
+        notifications.deliver_due(
             Duration::from_secs(2),
             NotificationSettings::default(),
             false,
@@ -389,8 +350,6 @@ mod tests {
             notifications.posted_alert(&alert.tag),
             Some(Some(PanelId::new("agent").unwrap()))
         );
-        assert!(banners.is_empty());
-        assert!(notifications.toasts.is_empty());
     }
 
     #[test]
@@ -427,62 +386,13 @@ mod tests {
                 "cate-warning-epoch:document-persistence",
             ]
         );
-        for alert in due {
-            view.show_banner(alert);
-        }
-        assert_eq!(view.toasts.len(), 2);
         assert!(view.observe(Some(&attached), now).is_empty());
         assert!(view.deadline().is_none());
         assert_eq!(view.observe(None, now), tags);
-        assert!(view.toasts.is_empty());
     }
 
     #[test]
-    fn at_most_four_toasts_show_and_each_agent_toast_names_its_terminal() {
-        use cate_protocol::terminal_rpc::SessionId;
-        let agent = |panel: &str| Banner {
-            target: AlertTarget::Agent {
-                terminal: TerminalResource {
-                    session: SessionId {
-                        epoch: EpochId::new("epoch").unwrap(),
-                        panel: PanelId::new(panel).unwrap(),
-                        generation: 1,
-                    },
-                    terminal: 1,
-                },
-                status: AgentStatus::Idle,
-            },
-            title: panel.into(),
-            body: String::new(),
-        };
-        let mut view = Notifications::default();
-        view.show_banner(warning_banner(WorkspaceWarning::DocumentQuarantined));
-        for panel in ["one", "two", "three", "four"] {
-            view.show_banner(agent(panel));
-        }
-        let titles = |view: &Notifications| {
-            view.toasts
-                .iter()
-                .map(|toast| toast.title.clone())
-                .collect::<Vec<_>>()
-        };
-        // The oldest leaves for the fifth, like legacy.
-        assert_eq!(titles(&view), ["one", "two", "three", "four"]);
-        // A newer toast about the same terminal replaces its older one.
-        view.show_banner(agent("two"));
-        assert_eq!(titles(&view), ["one", "three", "four", "two"]);
-        assert_eq!(
-            view.toasts[0].source_panel(),
-            Some(&PanelId::new("one").unwrap())
-        );
-        assert_eq!(
-            warning_banner(WorkspaceWarning::DocumentQuarantined).source_panel(),
-            None
-        );
-    }
-
-    #[test]
-    fn an_in_app_input_toast_carries_its_live_terminal_action_and_retires_once() {
+    fn an_alert_posts_while_the_app_is_focused_when_the_setting_allows_it() {
         let mut attached = feed();
         let mut view = Notifications::default();
         observation(&mut attached, 1, AgentStatus::Running);
@@ -507,78 +417,19 @@ mod tests {
             enabled: true,
             only_when_unfocused: false,
         };
-        let alert = view
-            .take_due(now, settings, true)
-            .pop()
-            .expect("an idle transition must display an input notification");
-        let displayed = view.show_banner(alert);
-        assert_eq!(displayed.title, "Codex needs input");
-        assert_eq!(displayed.body, "Codex is waiting for your response.");
-        let session = &attached.observation.as_ref().unwrap().sessions.sessions[0];
-        assert_eq!(displayed.source_panel(), Some(&session.id.panel));
-        let AlertTarget::Agent { terminal, status } = &displayed.target else {
-            panic!("the input toast must carry a live terminal target");
+        let panel = &attached.observation.as_ref().unwrap().sessions.sessions[0]
+            .id
+            .panel;
+        let mut posted = Vec::new();
+        view.deliver_due(now, settings, true, |alert| posted.push(alert));
+        let [alert] = posted.as_slice() else {
+            panic!("an idle transition posts one alert");
         };
-        assert_eq!(
-            (*status, &terminal.session),
-            (AgentStatus::Idle, &session.id)
-        );
-        assert_eq!(Some(terminal.terminal), session.terminal);
-
-        assert!(view.dismiss_banner(&displayed));
-        assert!(!view.dismiss_banner(&displayed));
-        assert!(view.toasts.is_empty());
+        assert_eq!(alert.title.as_str(), "Codex needs input");
+        assert_eq!(alert.body.as_str(), "Codex is waiting for your response.");
+        assert_eq!(view.posted_alert(&alert.tag), Some(Some(panel.clone())));
         view.observe(Some(&attached), now);
         assert!(view.take_due(now, settings, true).is_empty());
-    }
-
-    #[test]
-    fn dismiss_only_retires_the_exact_displayed_banner() {
-        let mut view = Notifications::default();
-        let warning = WorkspaceWarning::DocumentQuarantined;
-        view.show_banner(warning_banner(warning));
-        let old_warning = view.toasts[0].clone();
-        view.show_banner(warning_banner(warning));
-        assert_eq!(view.toasts.len(), 1);
-        let current_warning = view.toasts[0].clone();
-        assert!(!view.dismiss_banner(&old_warning));
-        assert!(view.dismiss_banner(&current_warning));
-        assert!(view.toasts.is_empty());
-
-        let mut attached = feed();
-        observation(&mut attached, 1, AgentStatus::Running);
-        view.observe(Some(&attached), Duration::ZERO);
-        observation(&mut attached, 2, AgentStatus::AwaitingApproval);
-        view.observe(Some(&attached), Duration::ZERO);
-        let alert = view
-            .take_due(
-                Duration::from_secs(2),
-                NotificationSettings::default(),
-                false,
-            )
-            .pop()
-            .unwrap();
-        view.show_banner(alert);
-        let old_agent = view.toasts.last().unwrap().clone();
-
-        attached.connection = Arc::new((*attached.connection).clone());
-        observation(&mut attached, 1, AgentStatus::Running);
-        view.observe(Some(&attached), Duration::from_secs(2));
-        observation(&mut attached, 2, AgentStatus::AwaitingApproval);
-        view.observe(Some(&attached), Duration::from_secs(2));
-        let alert = view
-            .take_due(
-                Duration::from_secs(4),
-                NotificationSettings::default(),
-                false,
-            )
-            .pop()
-            .unwrap();
-        view.show_banner(alert);
-        let current_agent = view.toasts.last().unwrap().clone();
-        assert!(!view.dismiss_banner(&old_agent));
-        assert!(view.dismiss_banner(&current_agent));
-        assert!(view.toasts.is_empty());
     }
 
     #[test]
@@ -695,7 +546,7 @@ mod tests {
                 sequence: 1,
             });
         view.observe(Some(&attached), Duration::ZERO);
-        let mut due = view.take_due(
+        let due = view.take_due(
             Duration::from_secs(2),
             NotificationSettings::default(),
             false,
@@ -705,10 +556,9 @@ mod tests {
         assert!(
             matches!(&due[0].target, AlertTarget::Agent { terminal, .. } if terminal.terminal == 17)
         );
-        view.show_banner(due.pop().unwrap());
+        let tag = view.record_system_alert(&due[0]).unwrap();
         observation(&mut attached, 3, AgentStatus::Idle);
-        view.observe(Some(&attached), Duration::from_secs(2));
-        assert!(view.toasts.is_empty());
+        assert_eq!(view.observe(Some(&attached), Duration::from_secs(2)), [tag]);
     }
 
     #[test]
@@ -738,16 +588,18 @@ mod tests {
         view.observe(Some(&reattached), Duration::from_secs(2));
         observation(&mut reattached, 4, AgentStatus::AwaitingApproval);
         view.observe(Some(&reattached), Duration::from_secs(2));
-        let mut due = view.take_due(
+        let due = view.take_due(
             Duration::from_secs(4),
             NotificationSettings::default(),
             false,
         );
         assert_eq!(due.len(), 1);
-        view.show_banner(due.pop().unwrap());
+        let tag = view.record_system_alert(&due[0]).unwrap();
         observation(&mut reattached, 5, AgentStatus::Running);
-        view.observe(Some(&reattached), Duration::from_secs(4));
-        assert!(view.toasts.is_empty());
+        assert_eq!(
+            view.observe(Some(&reattached), Duration::from_secs(4)),
+            [tag]
+        );
     }
 }
 

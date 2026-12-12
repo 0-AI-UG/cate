@@ -255,10 +255,12 @@ impl WorkspacesView {
                 let mut choice = design::selected(cx);
                 match source.and_then(|source| design::import_custom_themes(&mut choice, &source)) {
                     Ok(warning) => {
-                        view.input_error = warning;
+                        if let Some(warning) = warning {
+                            view.show_error(warning, cx);
+                        }
                         view.choose_theme(choice, window, cx);
                     }
-                    Err(error) => view.input_error = Some(error),
+                    Err(error) => view.show_error(error, cx),
                 }
                 cx.notify();
             });
@@ -270,8 +272,7 @@ impl WorkspacesView {
         let (filename, bytes) = match design::export_theme(&design::selected(cx), theme) {
             Ok(export) => export,
             Err(error) => {
-                self.input_error = Some(error);
-                cx.notify();
+                self.show_error(error, cx);
                 return;
             }
         };
@@ -293,8 +294,9 @@ impl WorkspacesView {
                 Ok(Ok(None)) | Err(_) => return,
             };
             let _ = view.update_in(cx, |view, _, cx| {
-                view.input_error = result.err().map(|error| format!("Export failed: {error}"));
-                cx.notify();
+                if let Err(error) = result {
+                    view.show_error(format!("Export failed: {error}"), cx);
+                }
             });
         })
         .detach();

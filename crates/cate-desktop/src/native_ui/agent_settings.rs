@@ -184,10 +184,11 @@ impl WorkspacesView {
             _ => false,
         };
         if !started {
-            self.input_error = Some(format!(
-                "A setup terminal for {} could not be opened.",
-                provider.definition().display_name
-            ));
+            let name = provider.definition().display_name;
+            self.show_error(
+                format!("A setup terminal for {name} could not be opened."),
+                cx,
+            );
         }
         cx.notify();
     }

@@ -19,6 +19,7 @@ mod editor_markdown;
 mod editor_preview_resources;
 mod editor_session;
 mod editor_settings;
+mod errors;
 mod file_drop;
 mod file_export;
 mod files;
@@ -90,11 +91,10 @@ use cate_desktop::DesktopWorkspace;
 use design::ActiveCateTheme;
 use files_session::FilesScreen;
 use gpui_kit::{
-    AccessibleAction, AnyElement, Bounds, ClipboardItem, Context, Entity, InteractiveElement,
-    Interactivity, IntoElement, PathPromptOptions, QuitMode, Render, Role,
-    StatefulInteractiveElement, Subscription, Task, TitlebarOptions, Window, WindowBounds,
-    WindowOptions,
-    component::{Sizable, button::Button, input::InputState},
+    AccessibleAction, Bounds, ClipboardItem, Context, Entity, InteractiveElement, Interactivity,
+    IntoElement, PathPromptOptions, QuitMode, Render, Role, StatefulInteractiveElement,
+    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    component::{button::Button, input::InputState},
     div,
     prelude::*,
     px, size,
@@ -121,9 +121,6 @@ impl InteractiveElement for StatefulButton {
 }
 
 impl StatefulInteractiveElement for StatefulButton {}
-
-/// How long an in-app notification toast stays (legacy `TOAST_LIFETIME_MS`).
-const TOAST_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Bounces the Dock icon once (`NSInformationalRequest`), as legacy did for
 /// every system notification.
@@ -546,8 +543,7 @@ struct WorkspacesView {
     /// (legacy `GRACE_MS`), and when the current open began.
     opening_grace: Option<Task<()>>,
     opening_started: Option<std::time::Instant>,
-    /// The notice whose toast the person dismissed.
-    dismissed_notice: Option<String>,
+    errors: errors::Errors,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
     /// The picker's Add an SSH machine… field, while it is open.
     machine_form: Option<workspace_picker::InlineForm>,
@@ -558,7 +554,6 @@ struct WorkspacesView {
     join_prefill: Option<zeroize::Zeroizing<String>>,
     machine_folder_inputs: Option<machine_folder::MachineFolderInputs>,
     ssh_prompt_input: Option<ssh_prompt::PromptInput>,
-    input_error: Option<String>,
 }
 
 impl WorkspacesView {
@@ -810,14 +805,13 @@ impl WorkspacesView {
             theme_removal: None,
             opening_grace: None,
             opening_started: None,
-            dismissed_notice: None,
+            errors: Default::default(),
             workspace_picker_trigger: Default::default(),
             machine_form: None,
             join_form: None,
             join_prefill: None,
             machine_folder_inputs: None,
             ssh_prompt_input: None,
-            input_error: None,
         };
         view.sync_canvas(cx);
         view.sync_repository(cx);
@@ -938,6 +932,11 @@ impl WorkspacesView {
         }
         let state_arrived = self.snapshot.ui_state.is_none() && snapshot.ui_state.is_some();
         self.snapshot = snapshot;
+        // Screens without an open workspace say it in place.
+        if matches!(self.snapshot.screen, Screen::Workspace { .. }) {
+            let notice = self.snapshot.notice.take();
+            self.take_notice(notice);
+        }
         if state_arrived {
             self.record_whats_new_launch(cx);
             self.start_tour_once();
@@ -950,7 +949,6 @@ impl WorkspacesView {
         self.sync_repository(cx);
         self.sync_files(cx);
         self.sync_files_views(cx);
-        self.input_error = None;
         cx.notify();
     }
 
@@ -1004,8 +1002,7 @@ impl WorkspacesView {
                     .unwrap_or(true)
             });
             let mut posted = false;
-            let shown = self
-                .notifications
+            self.notifications
                 .deliver_due(now, settings, focused, |notification| {
                     cx.show_system_notification(notification);
                     posted = true;
@@ -1014,18 +1011,6 @@ impl WorkspacesView {
             // Dock icon once.
             if posted {
                 bounce_dock_icon();
-            }
-            for shown in shown {
-                // Toasts leave on their own after legacy's 8 seconds.
-                cx.spawn(async move |view, cx| {
-                    cx.background_executor().timer(TOAST_LIFETIME).await;
-                    let _ = view.update(cx, |view, cx| {
-                        if view.notifications.dismiss_banner(&shown) {
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
             }
         }
         self.sync_notifications(cx);
@@ -1256,11 +1241,9 @@ impl WorkspacesView {
         if self.update_restart_requested {
             return;
         }
-        self.input_error = self
-            .requests
-            .try_send(request)
-            .err()
-            .map(|_| "The desktop could not accept the request.".into());
+        if self.requests.try_send(request).is_err() {
+            self.show_error("The desktop could not accept the request.", cx);
+        }
         cx.notify();
     }
 
@@ -1279,10 +1262,10 @@ impl WorkspacesView {
         cx.spawn(async move |view, cx| {
             let result = pending.await.unwrap_or(Ok(None));
             let _ = view.update(cx, |view, cx| {
-                if let Some(request) =
-                    finish_folder_pick(&mut view.picker_open, &mut view.input_error, result)
-                {
-                    view.request(request, cx);
+                match finish_folder_pick(&mut view.picker_open, result) {
+                    Ok(Some(request)) => view.request(request, cx),
+                    Ok(None) => {}
+                    Err(error) => view.show_error(error, cx),
                 }
                 cx.notify();
             });
@@ -1349,18 +1332,15 @@ impl WorkspacesView {
 
 fn finish_folder_pick(
     picker_open: &mut bool,
-    input_error: &mut Option<String>,
     result: gpui_kit::Result<Option<Vec<PathBuf>>>,
-) -> Option<Request> {
+) -> Result<Option<Request>, String> {
     *picker_open = false;
-    match result {
-        Ok(Some(paths)) => paths.into_iter().next().map(Request::Open),
-        Ok(None) => None,
-        Err(error) => {
-            *input_error = Some(error.to_string());
-            None
-        }
-    }
+    result
+        .map(|paths| {
+            let path = paths?.into_iter().next()?;
+            Some(Request::Open(path))
+        })
+        .map_err(|error| error.to_string())
 }
 
 impl Render for WorkspacesView {
@@ -1410,6 +1390,9 @@ impl Render for WorkspacesView {
         if let Some(code) = self.join_prefill.take() {
             self.open_picker_form(Some(code), window, cx);
         }
+        if !self.errors.is_empty() {
+            cx.defer_in(window, Self::show_next_error);
+        }
         // Legacy `MachinePromptDialog` and `MachineFolderDialog`: dialogs over
         // whatever the window shows.
         let ssh_prompt = match self.snapshot.ssh_prompt.clone() {
@@ -1444,12 +1427,6 @@ impl Render for WorkspacesView {
         } = &self.snapshot.screen
         {
             let usage = self.snapshot.historical_usage.as_ref();
-            let notice = self
-                .input_error
-                .as_ref()
-                .or(self.snapshot.notice.as_ref())
-                .filter(|notice| self.dismissed_notice.as_ref() != Some(*notice))
-                .cloned();
             let open_pages = shell::OpenPages {
                 skills: skills.sources.open,
                 cli: workspace_settings.viewing(workspace_settings::SettingsViewer::Cli),
@@ -1668,70 +1645,6 @@ impl Render for WorkspacesView {
             let theme = cx.cate().app.clone();
             let sidebar = (!self.sidebar_hidden).then(|| self.sidebar(folder, cx));
             let blocker = self.connection_blocker(cx);
-            let mut toasts: Vec<AnyElement> = Vec::new();
-            // An error this window ran into (legacy `showError` toast).
-            if let Some(notice) = notice {
-                let dismissed = notice.clone();
-                toasts.push(shell::toast(
-                    "workspace-notice".into(),
-                    notice,
-                    String::new(),
-                    bind_button_action(
-                        design::icon_button(
-                            "dismiss-workspace-notice",
-                            design::Glyph::Close,
-                            "Dismiss",
-                        )
-                        .xsmall(),
-                        cx,
-                        move |view, _, cx| {
-                            view.dismissed_notice = Some(dismissed.clone());
-                            cx.notify();
-                        },
-                    ),
-                    None,
-                    cx,
-                ));
-            }
-            for (index, banner) in self.notifications.toasts.iter().enumerate() {
-                let key = banner.warning_key();
-                let id = key.map_or_else(
-                    || format!("agent-notification-{index}"),
-                    |key| format!("warning-notification-{key}"),
-                );
-                let displayed = banner.clone();
-                let dismiss = bind_button_action(
-                    design::icon_button(format!("dismiss-{id}"), design::Glyph::Close, "Dismiss")
-                        .xsmall(),
-                    cx,
-                    move |view, _, cx| {
-                        if view.notifications.dismiss_banner(&displayed) {
-                            cx.notify();
-                        }
-                    },
-                );
-                // Legacy: a click on the toast shows its terminal and
-                // dismisses it.
-                let open = banner.source_panel().cloned().map(|panel| {
-                    let folder = folder.clone();
-                    let displayed = banner.clone();
-                    Box::new(
-                        cx.listener(move |view, _: &gpui_kit::ClickEvent, window, cx| {
-                            view.notifications.dismiss_banner(&displayed);
-                            view.reveal_panel(&folder, &panel, window, cx);
-                            cx.notify();
-                        }),
-                    ) as shell::ToastClick
-                });
-                toasts.push(shell::toast(
-                    id.into(),
-                    banner.title.clone(),
-                    banner.body.clone(),
-                    dismiss,
-                    open,
-                    cx,
-                ));
-            }
             let main = div()
                 .flex_1()
                 .min_w_0()
@@ -1792,19 +1705,6 @@ impl Render for WorkspacesView {
                                     cx.notify();
                                 },
                             )),
-                    )
-                })
-                .when(!toasts.is_empty(), |view| {
-                    view.child(
-                        div()
-                            .absolute()
-                            .bottom_3()
-                            .right_3()
-                            .w(px(360.0))
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(toasts),
                     )
                 });
             return div()

@@ -160,7 +160,10 @@ pub(super) struct FilesDragTransfer(watch::Sender<DragCapture>);
 
 enum DragCapture {
     Pending,
-    Ready(Option<CopiedFiles>),
+    Ready(CopiedFiles),
+    /// The source could not read every dragged file.
+    Failed,
+    Taken,
 }
 
 impl Default for FilesDragTransfer {
@@ -170,28 +173,38 @@ impl Default for FilesDragTransfer {
 }
 
 impl FilesDragTransfer {
-    async fn take(&self, matches: impl Fn(&CopiedFiles) -> bool) -> Option<CopiedFiles> {
+    /// The dragged files, when `matches` takes them here; an error when they
+    /// could not be read where the drag began.
+    async fn take(
+        &self,
+        matches: impl Fn(&CopiedFiles) -> bool,
+    ) -> Result<Option<CopiedFiles>, &'static str> {
+        const UNREAD: &str = "Could not read the dragged files. Nothing was copied.";
         // A drop in another main window can reach its worker before the
         // source worker finishes reading the listed files.
         let mut captured = self.0.subscribe();
         drop(
             timeout(
                 DRAG_CAPTURE_DEADLINE,
-                captured.wait_for(|state| matches!(state, DragCapture::Ready(_))),
+                captured.wait_for(|state| !matches!(state, DragCapture::Pending)),
             )
             .await
-            .ok()?
-            .ok()?,
+            .map_err(|_| UNREAD)?
+            .map_err(|_| UNREAD)?,
         );
-        let mut copied = None;
-        self.0.send_if_modified(|state| {
-            if let DragCapture::Ready(source) = state
-                && source.as_ref().is_some_and(matches)
-            {
-                copied = source.take();
-                return true;
+        let mut copied = Ok(None);
+        self.0.send_if_modified(|state| match state {
+            DragCapture::Ready(files) if matches(files) => {
+                if let DragCapture::Ready(files) = std::mem::replace(state, DragCapture::Taken) {
+                    copied = Ok(Some(files));
+                }
+                true
             }
-            false
+            DragCapture::Failed => {
+                copied = Err(UNREAD);
+                false
+            }
+            _ => false,
         });
         copied
     }
@@ -942,7 +955,7 @@ impl FilesSession {
     }
 
     /// Captures the named files of one listed folder; the clipboard takes
-    /// them only when every capture succeeded. Answers how many were copied.
+    /// them only when every capture succeeded.
     pub async fn copy_files(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -951,15 +964,17 @@ impl FilesSession {
         names: Vec<FilePath>,
         page: &Arc<ListedDirectory>,
         clipboard: &mut FileClipboard,
-    ) -> Option<usize> {
-        let revision = clipboard.revision.checked_add(1)?;
-        let copied = self
+    ) {
+        let Some(revision) = clipboard.revision.checked_add(1) else {
+            return;
+        };
+        if let Some(copied) = self
             .capture_files(client, workspace, parent, names, page, true)
-            .await?;
-        let count = copied.files.len();
-        clipboard.revision = revision;
-        clipboard.copied = Some(copied);
-        Some(count)
+            .await
+        {
+            clipboard.revision = revision;
+            clipboard.copied = Some(copied);
+        }
     }
 
     async fn capture_files(
@@ -1016,7 +1031,7 @@ impl FilesSession {
     }
 
     /// Pastes the copied files in order and stops at the first refusal;
-    /// pasted files leave the clipboard. Answers how many were pasted.
+    /// pasted files leave the clipboard. Answers which files are missing.
     pub async fn paste_files(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -1025,14 +1040,12 @@ impl FilesSession {
         page: &Arc<ListedDirectory>,
         revision: u64,
         clipboard: &mut FileClipboard,
-    ) -> usize {
+    ) -> Option<String> {
         if !self.allows_transfer_into(client, &parent, page) || clipboard.revision != revision {
-            return 0;
+            return None;
         }
-        let Some(copied) = clipboard.available_in(workspace, self.epoch.as_ref()) else {
-            return 0;
-        };
-        let pasted = self
+        let copied = clipboard.available_in(workspace, self.epoch.as_ref())?;
+        let (pasted, missing) = self
             .import_copied_files(
                 client,
                 parent,
@@ -1051,7 +1064,7 @@ impl FilesSession {
             // The remaining files are new clipboard contents.
             clipboard.revision = clipboard.revision.saturating_add(1);
         }
-        pasted
+        missing
     }
 
     pub async fn capture_drag(
@@ -1068,13 +1081,15 @@ impl FilesSession {
             .await;
         transfer.0.send_if_modified(|state| {
             if matches!(state, DragCapture::Pending) {
-                *state = DragCapture::Ready(captured);
+                *state = captured.map_or(DragCapture::Failed, DragCapture::Ready);
                 return true;
             }
             false
         });
     }
 
+    /// Copies files dragged here from another workspace, or with Option in
+    /// the same one. Answers which files are missing.
     pub async fn copy_dropped(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -1083,9 +1098,9 @@ impl FilesSession {
         page: &Arc<ListedDirectory>,
         transfer: FilesDragTransfer,
         copy_here: bool,
-    ) -> usize {
+    ) -> Option<String> {
         if !self.allows_transfer_into(client, &parent, page) {
-            return 0;
+            return None;
         }
         let epoch = self.epoch.as_ref();
         let copied = transfer
@@ -1095,10 +1110,14 @@ impl FilesSession {
                 (!same_workspace && !same_epoch) || (copy_here && same_workspace && same_epoch)
             })
             .await;
-        let Some(copied) = copied.filter(|_| self.allows_transfer_into(client, &parent, page))
-        else {
-            return 0;
+        let copied = match copied {
+            Ok(copied) => copied?,
+            Err(error) => return Some(error.into()),
         };
+        if !self.allows_transfer_into(client, &parent, page) {
+            let names = file_labels(&copied.files);
+            return Some(missing_files(&names, names.len(), "The folder changed."));
+        }
         self.import_copied_files(
             client,
             parent,
@@ -1107,8 +1126,11 @@ impl FilesSession {
             "Could not confirm the copy. Check the refreshed listing before trying again.",
         )
         .await
+        .1
     }
 
+    /// Copies `files` in order up to the first refusal. Answers how many
+    /// arrived, and which did not.
     async fn import_copied_files(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -1116,49 +1138,55 @@ impl FilesSession {
         page: &Arc<ListedDirectory>,
         files: Vec<(FilePath, Vec<u8>)>,
         failure: &str,
-    ) -> usize {
-        let mut pasted = 0;
-        let mut result = Ok(parent.clone());
+    ) -> (usize, Option<String>) {
+        let names = file_labels(&files);
+        let mut copied = 0;
+        let mut missing = None;
         for (name, bytes) in files {
             let request = CreateEntryRequest {
                 parent: parent.clone(),
                 name,
             };
-            result = client
+            if let Err(error) = client
                 .import_workspace_file(request, bytes, Some(source_page(page)))
-                .await;
-            if result.is_err() {
+                .await
+            {
+                let reason = entry_action_error(error, failure);
+                missing = Some(missing_files(&names[copied..], names.len(), &reason));
                 break;
             }
-            pasted += 1;
+            copied += 1;
         }
         if connected_epoch(client) == self.epoch.as_ref() {
-            self.finish_entry_action(client, result, failure);
+            self.refresh_listing(client);
+            if let Some(browser) = &mut self.browser {
+                Arc::make_mut(browser).entry_error = None;
+            }
         }
-        pasted
+        (copied, missing)
     }
 
-    /// Copies dropped local files into the listed folder `parent`; answers
-    /// the notice and the workspace paths the runtime confirmed.
+    /// Copies dropped local files into the listed folder `parent`. Answers
+    /// which files are missing.
     pub async fn import_dropped_files(
         &mut self,
         client: &mut LocalReconnectSession,
         parent: FilePath,
         page: &Arc<ListedDirectory>,
         paths: Vec<PathBuf>,
-    ) -> Option<(String, Vec<FilePath>)> {
+    ) -> Option<String> {
         if paths.is_empty() || !self.allows_transfer_into(client, &parent, page) {
             return None;
         }
         let epoch = self.epoch.clone()?;
-        let imported = import_dropped(client, parent, Some(source_page(page)), paths).await;
+        let (_, missing) = import_dropped(client, parent, Some(source_page(page)), paths).await;
         if connected_epoch(client) == Some(&epoch) {
             self.refresh_listing(client);
             if let Some(browser) = &mut self.browser {
                 Arc::make_mut(browser).entry_error = None;
             }
         }
-        imported
+        missing
     }
 
     /// Copies land in the live folder or a folder listed on its page.
@@ -1841,83 +1869,92 @@ fn entry_action_error(error: DocumentTransportError, fallback: &str) -> String {
 }
 
 /// Copies dropped local files under `parent` (into a listed folder when
-/// `observed` names its page, else a canvas drop into `.cate/tmp`); answers
-/// the notice and the workspace paths the runtime confirmed.
+/// `observed` names its page, else a canvas drop into `.cate/tmp`). Answers
+/// the workspace paths the runtime confirmed and which files are missing.
 pub(super) async fn import_dropped(
     client: &mut LocalReconnectSession,
     parent: FilePath,
     observed: Option<FileSourcePage>,
     paths: Vec<PathBuf>,
-) -> Option<(String, Vec<FilePath>)> {
+) -> (Vec<FilePath>, Option<String>) {
+    const DISCONNECTED: &str = "The workspace connection changed.";
+    let mut confirmed = Vec::new();
     if paths.is_empty() {
-        return None;
-    }
-    let epoch = connected_epoch(client)?.clone();
-    let attachment = client.session().files().attachment()?;
-    let connected = |client: &LocalReconnectSession| {
-        connected_epoch(client) == Some(&epoch)
-            && client.session().files().attachment() == Some(attachment)
-    };
-    if !connected(client) {
-        return None;
+        return (confirmed, None);
     }
     if paths.len() > file_drop::MAX_DROP_FILES {
-        return Some((
-            format!("Drop up to {} files at a time.", file_drop::MAX_DROP_FILES),
-            Vec::new(),
-        ));
+        let most = file_drop::MAX_DROP_FILES;
+        return (
+            confirmed,
+            Some(format!("Drop up to {most} files at a time.")),
+        );
     }
+    let epoch = connected_epoch(client).cloned();
+    let attachment = client.session().files().attachment();
+    let connected = |client: &LocalReconnectSession| {
+        epoch.is_some()
+            && attachment.is_some()
+            && connected_epoch(client) == epoch.as_ref()
+            && client.session().files().attachment() == attachment
+    };
     let total = paths.len();
-    let mut confirmed = Vec::new();
-    let mut first_refusal = None;
+    let mut missing = Vec::new();
+    let mut reason = None;
     for path in paths {
-        if !connected(client) {
-            first_refusal.get_or_insert_with(|| "The workspace connection changed.".into());
-            break;
-        }
-        let (name, bytes) = match file_drop::capture(path).await {
-            Ok(file) => file,
-            Err(error) => {
-                first_refusal
-                    .get_or_insert_with(|| format!("Could not read a dropped file. {error}"));
-                continue;
-            }
+        let dropped = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let captured = if connected(client) {
+            file_drop::capture(path)
+                .await
+                .map_err(|error| format!("Could not read a dropped file. {error}"))
+        } else {
+            Err(DISCONNECTED.into())
         };
-        if !connected(client) {
-            first_refusal.get_or_insert_with(|| "The workspace connection changed.".into());
-            break;
-        }
-        match client
-            .import_workspace_file(
-                CreateEntryRequest {
-                    parent: parent.clone(),
-                    name,
-                },
-                bytes,
-                observed,
-            )
-            .await
-        {
+        let imported = match captured {
+            Ok(_) if !connected(client) => Err(DISCONNECTED.into()),
+            Ok((name, bytes)) => client
+                .import_workspace_file(
+                    CreateEntryRequest {
+                        parent: parent.clone(),
+                        name,
+                    },
+                    bytes,
+                    observed,
+                )
+                .await
+                .map_err(|error| {
+                    entry_action_error(error, "Could not confirm an import. Check the destination.")
+                }),
+            Err(error) => Err(error),
+        };
+        match imported {
             Ok(path) => confirmed.push(path),
             Err(error) => {
-                first_refusal.get_or_insert_with(|| {
-                    entry_action_error(error, "Could not confirm an import. Check the destination.")
-                });
+                missing.push(dropped);
+                reason.get_or_insert(error);
             }
         }
     }
-    let suffix = if observed.is_some() {
-        ""
-    } else {
-        " into .cate/tmp"
-    };
-    let imported = confirmed.len();
-    let noun = if imported == 1 { "file" } else { "files" };
-    let notice = match first_refusal {
-        Some(reason) => format!("Confirmed {imported} of {total} imports{suffix}. {reason}"),
-        None => format!("Imported {imported} {noun}{suffix}."),
-    };
-    Some((notice, confirmed))
+    let missing = reason.map(|reason| missing_files(&missing, total, &reason));
+    (confirmed, missing)
+}
+
+fn file_labels(files: &[(FilePath, Vec<u8>)]) -> Vec<String> {
+    files
+        .iter()
+        .map(|(name, _)| super::repository::file_path_label(name))
+        .collect()
+}
+
+/// Says which of `total` files were not copied, and why.
+fn missing_files(names: &[String], total: usize, reason: &str) -> String {
+    let list = names.join(", ");
+    match (names.len(), total) {
+        (_, 1) => format!("Could not copy {list}. {reason}"),
+        (missing, _) => format!("Could not copy {missing} of {total} files: {list}. {reason}"),
+    }
 }
 
 fn connected_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {

@@ -1077,6 +1077,7 @@ impl TerminalViews {
         }
     }
 
+    /// A frame that changed meanwhile asks again with its own size.
     pub fn resize(
         &self,
         client: &mut LocalReconnectSession,
@@ -1084,7 +1085,7 @@ impl TerminalViews {
         panel: &PanelId,
         observed: &Cursor,
         size: Size,
-    ) -> Result<(), String> {
+    ) {
         let frame = self
             .panes
             .get(panel)
@@ -1095,14 +1096,10 @@ impl TerminalViews {
                     && frame.cursor.terminal == observed.terminal
                     && frame.cursor.viewport == 0
                     && observed.viewport == 0
-            })
-            .ok_or_else(|| "The terminal selection changed before resizing.".to_owned())?;
-        if frame.size != size {
-            client
-                .resize_terminal(observed.terminal, size)
-                .map_err(|error| format!("Terminal resize failed. {error}"))?;
+            });
+        if frame.is_some_and(|frame| frame.size != size) {
+            let _ = client.resize_terminal(observed.terminal, size);
         }
-        Ok(())
     }
 }
 

@@ -123,22 +123,6 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     })
                     .await
                     .unwrap();
-                {
-                    let copied = snapshots
-                        .wait_for(|state| {
-                            state.notice.as_deref()
-                                == Some("2 files copied. Open another workspace to paste them.")
-                                || matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files)) if files.entry_error.is_some())
-                        })
-                        .await
-                        .unwrap();
-                    if let Some(FilesScreen::Browse(files)) =
-                        files_panel_test::shown_files(&copied.screen)
-                    {
-                        assert_eq!(files.entry_error, None);
-                    }
-                }
-                eprintln!("Captured the selected source file.");
                 requests.send(Request::Back).await.unwrap();
                 snapshots
                     .wait_for(|state| matches!(state.screen, Screen::Welcome))
@@ -167,10 +151,17 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     .await
                     .unwrap();
                 requests.send(paste(revision, page)).await.unwrap();
-                let (_, retained) = displayed(&mut snapshots, &target_folder, |files| {
-                    files.entry_error.is_some()
-                })
-                .await;
+                snapshots
+                    .wait_for(|state| {
+                        state.notice.as_deref().is_some_and(|notice| {
+                            notice.starts_with(
+                                "Could not copy 2 of 2 files: capture.raw, second.txt. ",
+                            )
+                        })
+                    })
+                    .await
+                    .unwrap();
+                let (_, retained) = displayed(&mut snapshots, &target_folder, |_| true).await;
                 // The first paste was refused: nothing was pasted or dropped.
                 assert_eq!(
                     retained,
@@ -189,7 +180,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     .await
                     .unwrap();
                 let (page, _) = displayed(&mut snapshots, &target_folder, |files| {
-                    files.entry_error.is_none() && files.page.as_ref().unwrap().entries.is_empty()
+                    files.page.as_ref().unwrap().entries.is_empty()
                 })
                 .await;
                 assert!(!target.join("capture.raw").exists());

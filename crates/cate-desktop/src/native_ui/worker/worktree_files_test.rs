@@ -169,16 +169,6 @@ async fn bound_panel(
         page: files.page.clone().unwrap(),
     };
     worker.act(&folder, &panel, copy).await;
-    worker
-        .snapshots
-        .wait_for(|state| {
-            state
-                .notice
-                .as_deref()
-                .is_some_and(|notice| notice.starts_with("File copied."))
-        })
-        .await
-        .unwrap();
     worker.requests.send(Request::Back).await.unwrap();
     worker
         .snapshots

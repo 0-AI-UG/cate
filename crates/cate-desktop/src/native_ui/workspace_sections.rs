@@ -378,8 +378,7 @@ impl WorkspacesView {
         cx.spawn_in(window, async move |view, cx| {
             let Ok(Ok(work)) = work.await else {
                 let _ = view.update(cx, |view, cx| {
-                    view.snapshot.notice = Some(format!("Could not stop {name}."));
-                    cx.notify();
+                    view.show_error(format!("Could not stop {name}."), cx);
                 });
                 return;
             };
