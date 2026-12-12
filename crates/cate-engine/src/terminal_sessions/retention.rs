@@ -156,7 +156,14 @@ pub(super) fn commit(
     retired: &[Arc<Slot>],
 ) {
     for slot in retired {
+        let panel = &slot.id.panel;
+        let returning = slot.returning.load(Ordering::Acquire);
+        let ended = slot.stop_requested.load(Ordering::Acquire);
         let status = slot.take_retired();
+        let runs_agent = matches!(&status, Status::Resource(process) if process.runs_agent());
+        if !next.contains_key(panel) && !ended && (runs_agent || returning) {
+            returns::closed(state, panel);
+        }
         if let (
             Status::Resource(process),
             Some(Retention::Archive {

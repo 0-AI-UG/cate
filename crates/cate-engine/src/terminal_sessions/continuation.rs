@@ -44,13 +44,13 @@ pub(super) fn eligible(slot: &Slot) -> bool {
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
-        .is_some_and(|r| {
+        .map_or(slot.restored_command, |r| {
             !matches!(r.kind, super::LaunchKind::Shell)
                 && r.reply.as_ref().is_some_and(|reply| {
                     matches!(reply.outcome, rpc::LaunchOutcome::Started { .. })
                 })
         });
-    (command || slot.restored_command)
+    command
         && !slot
             .continuation
             .lock()
@@ -198,6 +198,17 @@ impl TerminalSessions {
             request,
             outcome: reply.outcome,
         })
+    }
+
+    /// Resumes the agent of a terminal that Undo brought back.
+    pub(super) async fn resume_agent_from(
+        &self,
+        request: rpc::ContinueShellRequest,
+    ) -> Result<rpc::LaunchOutcome, TerminalSessionError> {
+        let reply = self
+            .continue_authorized(request, Kind::ResumeAgent, None)
+            .await?;
+        Ok(reply.outcome)
     }
 
     async fn continue_authorized(

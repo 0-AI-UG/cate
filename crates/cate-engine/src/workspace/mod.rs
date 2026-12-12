@@ -33,4 +33,5 @@ pub use trust::{
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
+pub(crate) use trust::{KEPT_AGENT, ReturnedAgent};
 pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch, TerminalWork};

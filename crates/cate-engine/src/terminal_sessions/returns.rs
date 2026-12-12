@@ -1,0 +1,113 @@
+//! Undo of a closed agent terminal: the agent that ran at the close continues
+//! its session by itself, as in Electron. The terminal shows as starting
+//! meanwhile. Without a session to continue it becomes an idle terminal, which
+//! opens a shell like any other.
+
+use super::*;
+use crate::workspace::{KEPT_AGENT, ReturnedAgent};
+use std::time::{Duration, Instant};
+
+/// How long the old process may take to end, and the runtime to be free.
+const WAIT: Duration = Duration::from_secs(10);
+const RETRY: Duration = Duration::from_millis(25);
+
+/// Remembers that `panel` was closed with an agent in it.
+pub(super) fn closed(state: &mut State, panel: &PanelId) {
+    state
+        .closed_agents
+        .retain(|_, closed| closed.elapsed() < KEPT_AGENT);
+    state.closed_agents.insert(panel.clone(), Instant::now());
+}
+
+/// Whether `panel`, which is new in the document, was closed with an agent.
+pub(super) fn expected(state: &State, panel: &PanelId) -> bool {
+    state
+        .closed_agents
+        .get(panel)
+        .is_some_and(|closed| closed.elapsed() < KEPT_AGENT)
+}
+
+impl TerminalSessions {
+    /// Continues the agents of the `returned` panels, each on its own.
+    pub(super) fn continue_returned(&self, returned: Vec<Arc<Slot>>) {
+        for slot in returned {
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                slot.returning.store(false, Ordering::Release);
+                continue;
+            };
+            let sessions = self.clone();
+            runtime.spawn(async move {
+                if sessions.resume_returned(&slot).await.is_none() {
+                    let mut status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
+                    if matches!(*status, Status::Resource(_)) {
+                        *status = Status::Idle;
+                    }
+                }
+                slot.returning.store(false, Ordering::Release);
+            });
+        }
+    }
+
+    /// `None` leaves no process in the terminal.
+    async fn resume_returned(&self, slot: &Arc<Slot>) -> Option<()> {
+        let deadline = Instant::now() + WAIT;
+        let source = loop {
+            if let Some(ready) = self.returned_source(slot).await? {
+                break ready;
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(RETRY).await;
+        };
+        loop {
+            let request = rpc::ContinueShellRequest {
+                session: slot.id.clone(),
+                operation: continuation::head(slot).checked_add(1)?,
+                source: source.clone(),
+            };
+            match self.resume_agent_from(request).await {
+                Ok(rpc::LaunchOutcome::Started { .. }) => return Some(()),
+                Err(TerminalSessionError::Busy) if Instant::now() < deadline => {
+                    tokio::time::sleep(RETRY).await;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// The finished terminal to resume from, `Some(None)` to ask again, or
+    /// `None` when there is nothing to continue.
+    async fn returned_source(
+        &self,
+        slot: &Arc<Slot>,
+    ) -> Option<Option<cate_protocol::terminal_screen::Cursor>> {
+        let (trust, profiles) = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let trust = ready(&state).ok()?.clone();
+            let Some(profiles) = state.agent_profiles().cloned() else {
+                return Some(None);
+            };
+            (trust, profiles)
+        };
+        let worktree = match self.bind_launch_worktree(slot).await {
+            Ok(worktree) => worktree,
+            Err(TerminalSessionError::Busy) => return Some(None),
+            Err(_) => return None,
+        };
+        let caller = self.durable_caller(slot, true).await;
+        match trust.return_closed_agent(profiles, caller, worktree).await {
+            Ok(ReturnedAgent::Ready(process, cursor)) => {
+                let mut status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
+                if !slot.open.load(Ordering::Acquire) || slot.stop_requested.load(Ordering::Acquire)
+                {
+                    return None;
+                }
+                *status = Status::Resource(process);
+                Some(Some(cursor))
+            }
+            Ok(ReturnedAgent::Ending) | Err(TrustError::Capacity) => Some(None),
+            Ok(ReturnedAgent::Gone) | Err(_) => None,
+        }
+    }
+}

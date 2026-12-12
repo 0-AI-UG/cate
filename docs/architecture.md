@@ -1443,6 +1443,9 @@ Resume and usage retain their active-rollout rules.
 Restoring a worktree agent requires the durable terminal incarnation and trust
 grant, verified transcript, and the original repository checkout observation.
 Recovery never starts a child, and the explicit resume revalidates the checkout.
+Undo of a closed panel is the one resume without its own request (section 13.6):
+the runtime keeps the session of an agent that still ran when its panel was
+closed in memory for a day, and applies the same checks before it resumes it.
 
 A hook uses the registered PTY session identity. A supported provider that
 starts its hook in a detached Unix session can also prove live ancestry back
@@ -1879,8 +1882,11 @@ Closing panels of any kind can be reversed from retained document records, as
 one step for one removal: a Canvas comes back with everything on it. The inverse
 restores affected docks and available relations. It brings back records, not
 work: a program that ran or text that was discarded stays gone, and a restored
-terminal starts as a new one. Only a finished terminal closed on its own, or in
-a window of such panels, also gets its final screen back. Redo is a removal
+terminal starts a new shell in the last known folder. An agent that still ran
+at the close continues its session in the restored terminal; when that session
+cannot be continued, the terminal starts a shell. Only a finished terminal
+closed on its own, or in a window of such panels, also gets its final screen
+back. Redo is a removal
 without answers, so the runtime refuses it while a program runs or text is
 unsaved. Undoing the creation of a panel that owns a resource is not offered.
 Newer panel or dock changes can block undo and redo.

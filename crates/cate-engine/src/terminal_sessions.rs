@@ -26,6 +26,7 @@ mod agent_setup;
 mod continuation;
 mod login;
 mod retention;
+mod returns;
 pub use login::{
     LoginCaptureFailure, LoginCaptureOutcome, LoginCaptureRequest, LoginCaptureSummary,
 };
@@ -100,6 +101,8 @@ struct Slot {
     /// Created by `cate agent start`: only its agent may launch here, so a
     /// viewer's automatic shell start cannot take the new terminal first.
     agent_reserved: AtomicBool,
+    /// Undo brought the panel back and the agent that ran in it continues.
+    returning: AtomicBool,
 }
 impl Slot {
     fn caller(&self) -> crate::workspace::CallerScope {
@@ -126,6 +129,7 @@ impl Slot {
             restored_from: None,
             restored_command: false,
             agent_reserved: AtomicBool::new(false),
+            returning: AtomicBool::new(false),
             status: Mutex::new(if unsupported {
                 Status::Unsupported
             } else {
@@ -180,6 +184,8 @@ struct State {
     document: Option<crate::DocumentHandle>,
     sessions: BTreeMap<PanelId, Arc<Slot>>,
     removed: BTreeMap<PanelId, retention::RemovedTerminal>,
+    /// When each panel was closed with an agent running in it.
+    closed_agents: BTreeMap<PanelId, std::time::Instant>,
     next: u64,
     busy: bool,
     stopped: bool,
@@ -751,6 +757,7 @@ impl TerminalSessions {
             document: None,
             sessions: BTreeMap::new(),
             removed: BTreeMap::new(),
+            closed_agents: BTreeMap::new(),
             next: 0,
             busy: false,
             stopped: false,
@@ -957,7 +964,10 @@ impl TerminalSessions {
             .map(|slot| {
                 let status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
                 let mut terminal = None;
+                let returning = slot.returning.load(Ordering::Acquire)
+                    && !slot.stop_requested.load(Ordering::Acquire);
                 let kind = match &*status {
+                    _ if returning => TerminalSessionState::Starting,
                     Status::Idle => {
                         if slot.stop_requested.load(Ordering::Acquire) {
                             TerminalSessionState::Stopped
@@ -1300,6 +1310,9 @@ impl TerminalSessions {
             if matches!(*status, Status::Unsupported) {
                 return Err(TerminalSessionError::NotReady);
             }
+            if slot.returning.load(Ordering::Acquire) {
+                return Err(TerminalSessionError::Busy);
+            }
             if slot.agent_reserved.load(Ordering::Acquire)
                 && !matches!(kind, LaunchKind::Agent { .. })
             {
@@ -1527,6 +1540,7 @@ impl TerminalSessions {
         }
         state.sessions.clear();
         state.removed.clear();
+        state.closed_agents.clear();
         state.trust = None;
         state.shell = None;
         // The document task owns these sessions through its guard; holding
@@ -1872,6 +1886,16 @@ impl DocumentCommit for Prepared {
             }
             self.next.clear();
         }
+        let returned: Vec<_> = self
+            .next
+            .values()
+            .filter(|slot| {
+                slot.returning.load(Ordering::Acquire)
+                    && state.closed_agents.remove(&slot.id.panel).is_some()
+            })
+            .cloned()
+            .collect();
+        self.owner.continue_returned(returned);
         state.sessions = std::mem::take(&mut self.next);
         state.next = self.generation;
         state.overflow = self.overflow;
@@ -1979,6 +2003,13 @@ impl TerminalSessions {
                     .is_some_and(|m| m.key.client.as_str() == crate::workspace::AGENT_START_CLIENT)
                 {
                     slot.agent_reserved = AtomicBool::new(true);
+                }
+                if slot.restored_from.is_none()
+                    && !change.before.panels.contains_key(id)
+                    && returns::expected(&state, id)
+                {
+                    slot.returning = AtomicBool::new(true);
+                    slot.restored_command = true;
                 }
                 Arc::new(slot)
             };

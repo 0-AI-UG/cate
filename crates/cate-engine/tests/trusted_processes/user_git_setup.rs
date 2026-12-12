@@ -98,6 +98,8 @@ async fn call<M: RpcMethod>(peer: &mut ScreenPeer, params: &M::Params) -> M::Out
 /// fixture's.
 struct Workspace {
     root: PathBuf,
+    /// The runtime's private directory.
+    data: PathBuf,
     home: PathBuf,
     peer: ScreenPeer,
     texts: cate_engine::TextBuffers,
@@ -137,6 +139,7 @@ impl Workspace {
             peer: ScreenPeer::open(&config, Some(231), false).await,
             texts,
             root,
+            data: config.runtime.directory().to_owned(),
             home,
             shutdown,
             serving,

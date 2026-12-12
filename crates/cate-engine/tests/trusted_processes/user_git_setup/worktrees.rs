@@ -624,6 +624,35 @@ async fn undo(workspace: &mut Workspace, counter: u64, undo: Operation) {
 }
 
 #[test]
+fn undo_opens_a_closed_running_shell_in_its_last_folder() {
+    run_with(async |workspace| {
+        let deep = workspace.root.join("deep");
+        fs::create_dir(&deep).unwrap();
+        let shell = open(workspace, 1, "shell", PanelKind::Terminal, None).await;
+        type_into_shell(workspace, 1, &shell, "cd deep\n").await;
+        let saved = workspace.data.join("terminal-directories.json");
+        timeout(Duration::from_secs(15), async {
+            while !fs::read_to_string(&saved).is_ok_and(|text| text.contains("deep")) {
+                terminal_catalog(&mut workspace.peer).await;
+                sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the runtime saves the shell's folder");
+        let reopen = close(workspace, 2, &shell).await;
+        undo(workspace, 3, reopen).await;
+
+        let marker = workspace.home.join("folder");
+        let text = format!("pwd > '{0}.new'; mv '{0}.new' '{0}'\n", marker.display());
+        type_into_shell(workspace, 2, &shell, &text).await;
+        wait_for(marker.to_str().unwrap()).await;
+        let folder = fs::read_to_string(&marker).unwrap();
+        let deep = deep.canonicalize().unwrap();
+        assert_eq!(folder.trim_end(), deep.to_str().unwrap());
+    });
+}
+
+#[test]
 fn undo_after_a_discard_opens_the_terminal_in_the_workspace_root() {
     run_with(async |workspace| {
         let gone = checkout(workspace, "gone").await;

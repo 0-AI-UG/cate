@@ -18,6 +18,7 @@ pub(crate) use processes::TerminalWork;
 pub(crate) use processes::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };
+pub(crate) use processes::{KEPT_AGENT, ReturnedAgent};
 pub use processes::{
     MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,

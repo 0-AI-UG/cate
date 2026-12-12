@@ -27,6 +27,12 @@ pub(super) struct Checkout {
 }
 
 impl Binding {
+    /// The same grant, workspace and checkout, in whatever terminal.
+    pub(super) fn same_place(&self, other: &Self) -> bool {
+        (&self.grant, &self.workspace, &self.checkout)
+            == (&other.grant, &other.workspace, &other.checkout)
+    }
+
     pub(super) fn matches_grant(&self, state: &State) -> bool {
         state
             .stored
@@ -93,6 +99,10 @@ impl Stamp {
             palette: options.palette.clone(),
             history_lines: options.history_lines,
         }
+    }
+
+    pub(super) fn panel(&self) -> &PanelId {
+        &self.panel
     }
 
     pub(super) fn screen(&self, workspace_history: Option<u16>) -> Option<TerminalScreen> {

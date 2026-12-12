@@ -24,8 +24,10 @@ use tokio::sync::watch;
 mod boot;
 mod caller;
 mod capture;
+mod closed_agents;
 mod conversation;
 mod directories;
+pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
@@ -140,8 +142,14 @@ pub struct TrustedProcess {
     activity: watch::Sender<usize>,
     cleanup_requested: Arc<AtomicBool>,
     screen_open: Option<ScreenLifetime>,
+    agent: bool,
 }
 impl TrustedProcess {
+    /// Runs an agent CLI in place of a shell.
+    pub(crate) fn runs_agent(&self) -> bool {
+        self.agent
+    }
+
     pub(crate) fn reopen_screen(&self, open: watch::Receiver<bool>) {
         if let Some(current) = &self.screen_open {
             *current.lock().unwrap_or_else(|p| p.into_inner()) = open;
@@ -248,6 +256,28 @@ fn resume_binding(
             .ok()?,
     )
 }
+
+/// Whether the workspace lets `provider` continue a session: without its hooks
+/// a resumed agent could not prove it.
+fn resumes(state: &State, provider: AgentProvider) -> bool {
+    RESUME_PROVIDERS.contains(&provider)
+        && state
+            .agent_hooks
+            .mode(provider)
+            .is_ok_and(|mode| mode != AgentHookMode::Off)
+}
+
+fn profile_spec(profile: crate::AgentLaunchProfile) -> TrustedProcessSpec {
+    TrustedProcessSpec {
+        program: profile.executable,
+        args: Vec::new(),
+        environment: profile
+            .environment
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect(),
+    }
+}
 enum NativeContinuation {
     Shell(cate_protocol::terminal_screen::Cursor),
     ResumeAgent(cate_protocol::terminal_screen::Cursor),
@@ -288,6 +318,8 @@ struct Entry {
     status: TrustedProcessStatus,
     stop: Arc<AtomicBool>,
     leased: Arc<AtomicBool>,
+    /// Its closed panel's agent was kept, or had none to keep.
+    kept: bool,
 }
 /// The relation context to compile for the turn `agent` starts, unless the
 /// workspace turned relations off.
@@ -381,14 +413,12 @@ impl AgentEntry {
     }
 }
 impl Entry {
-    fn save_resume_stamp(&self, root: &std::path::Path) {
-        if !self.leased.load(Ordering::Acquire) {
-            return;
-        }
-        let (ProcessKind::Agent(provider), Some(agent)) = (&self.kind, self.agent.as_ref()) else {
-            return;
+    /// What another start needs to continue this agent's session.
+    fn resume_stamp(&self) -> Option<(AgentProvider, resume::Stamp)> {
+        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_ref()) else {
+            return None;
         };
-        let Some((binding, transcript, screen)) = agent
+        let ((binding, transcript), screen) = agent
             .resume_binding
             .clone()
             .zip(
@@ -397,14 +427,23 @@ impl Entry {
                     .as_ref()
                     .and_then(conversation::Transcript::resume_evidence),
             )
-            .zip(self.screen.as_ref())
-            .map(|((binding, transcript), screen)| (binding, transcript, screen))
-        else {
+            .zip(self.screen.as_ref())?;
+        let panel = agent.session.panel.clone();
+        Some((
+            provider,
+            resume::Stamp::new(panel, binding, transcript, screen),
+        ))
+    }
+
+    fn save_resume_stamp(&self, root: &std::path::Path) {
+        if !self.leased.load(Ordering::Acquire) {
+            return;
+        }
+        let Some((provider, stamp)) = self.resume_stamp() else {
             return;
         };
-        let panel = &agent.session.panel;
-        let stamp = resume::Stamp::new(panel.clone(), binding, transcript, screen);
-        if resume::Stamps::replace(root, *provider, panel, Some(stamp)).is_err() {
+        let panel = stamp.panel().clone();
+        if resume::Stamps::replace(root, provider, &panel, Some(stamp)).is_err() {
             eprintln!("Could not persist the verified agent resume stamp");
         }
     }
@@ -637,6 +676,7 @@ pub(super) struct Processes {
     entries: BTreeMap<TrustedProcessId, Entry>,
     programs: programs::ForegroundNames,
     shell_directories: shell_directories::ShellDirectories,
+    closed_agents: closed_agents::ClosedAgents,
 }
 
 /// What closing a terminal would end.
@@ -783,6 +823,7 @@ impl Processes {
         }
     }
     fn reap(&mut self, root: &std::path::Path) -> io::Result<()> {
+        self.keep_closed_agents();
         for entry in self.entries.values_mut() {
             let requested_stop = entry.stop.load(Ordering::Acquire);
             let previously_finished = entry.finished;
@@ -813,6 +854,86 @@ impl Processes {
     }
 }
 impl Inner {
+    /// A finished terminal that can resume the session `stamp` names, without
+    /// a child. `None` when the checkout, the trust grant, the transcript or
+    /// the provider's profile is another than the stamp's.
+    fn recover_agent(
+        &self,
+        state: &mut State,
+        (provider, spec): (AgentProvider, &TrustedProcessSpec),
+        stamp: &resume::Stamp,
+        caller: CallerScope,
+        worktree: Option<&crate::WorktreeBindingReservation>,
+        same_binding: impl FnOnce(&resume::Binding) -> bool,
+    ) -> Option<(cate_protocol::terminal_rpc::SessionId, TrustedProcess)> {
+        let checkout = worktree
+            .map(|worktree| TerminalCheckout::open(self, worktree, &caller.session.panel))
+            .transpose()
+            .ok()?;
+        let binding = resume_binding(self, state, &caller, checkout.as_ref())
+            .filter(|binding| same_binding(binding))?;
+        let cwd = checkout
+            .as_ref()
+            .map_or(self._endpoint.paths().workspace(), |checkout| {
+                checkout.cwd.as_path()
+            });
+        let transcript = stamp.transcript.recover(provider, spec, cwd)?;
+        let screen = stamp.screen(Some(self.settings.terminal_scrollback()))?;
+        let next = state.processes.next.checked_add(1)?;
+        let id = TrustedProcessId(next);
+        let mut activity = cate_model::AgentActivity::new(provider);
+        activity.process_exited();
+        let screen_open = caller.screen_open.map(|open| Arc::new(Mutex::new(open)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let leased = Arc::new(AtomicBool::new(true));
+        state.processes.entries.insert(
+            id,
+            Entry {
+                credential: None,
+                child: None,
+                kind: ProcessKind::Agent(provider),
+                agent: Some(AgentEntry {
+                    session: caller.session.clone(),
+                    activity,
+                    prompts: prompts::Queue::default(),
+                    boot: boot::Boot::new(provider, false, None),
+                    receivable: false,
+                    confirm_interrupt: None,
+                    transcript: Some(transcript),
+                    resume_binding: Some(binding),
+                    steps: Default::default(),
+                    steps_since: step_time(),
+                    codex_hooks: None,
+                }),
+                pty: None,
+                checkout: checkout.map(|checkout| checkout.directory),
+                directory: None,
+                capture: None,
+                screen: Some(screen),
+                screen_open: screen_open.clone(),
+                finished: true,
+                status: TrustedProcessStatus { pid: 0, exit: None },
+                stop: stop.clone(),
+                leased: leased.clone(),
+                kept: false,
+            },
+        );
+        state.processes.next = next;
+        Some((
+            caller.session,
+            TrustedProcess {
+                id,
+                pid: 0,
+                stop,
+                leased,
+                activity: self.process_activity.clone(),
+                cleanup_requested: self.cleanup_requested.clone(),
+                screen_open,
+                agent: true,
+            },
+        ))
+    }
+
     pub(super) fn verify_process_root(&self, state: &mut State) -> Result<(), TrustedProcessError> {
         let root = self._endpoint.paths().workspace();
         let root_matches = fs::symlink_metadata(root).is_ok_and(|metadata| {
@@ -1952,27 +2073,13 @@ impl TrustHandle {
             let evidence: Vec<_> = profiles
                 .into_iter()
                 .filter_map(|(provider, profile)| {
-                    if !RESUME_PROVIDERS.contains(&provider)
-                        || !state
-                            .agent_hooks
-                            .mode(provider)
-                            .is_ok_and(|mode| mode != AgentHookMode::Off)
-                    {
+                    if !resumes(state, provider) {
                         return None;
                     }
                     let stamps =
                         resume::Stamps::load(inner._endpoint.paths().directory(), provider)
                             .ok()??;
-                    let spec = TrustedProcessSpec {
-                        program: profile.executable,
-                        args: Vec::new(),
-                        environment: profile
-                            .environment
-                            .into_iter()
-                            .map(|(key, value)| (key.into(), value.into()))
-                            .collect(),
-                    };
-                    Some((provider, spec, stamps))
+                    Some((provider, profile_spec(profile), stamps))
                 })
                 .collect();
             let mut recovered = Vec::new();
@@ -1991,81 +2098,13 @@ impl TrustHandle {
                 if matching.next().is_some() {
                     continue;
                 }
-                let Ok(checkout) = worktree
-                    .as_ref()
-                    .map(|worktree| TerminalCheckout::open(inner, worktree, &caller.session.panel))
-                    .transpose()
-                else {
-                    continue;
-                };
-                let Some(binding) = resume_binding(inner, state, &caller, checkout.as_ref())
-                    .filter(|binding| binding == &stamp.binding)
-                else {
-                    continue;
-                };
-                let cwd = checkout
-                    .as_ref()
-                    .map_or(inner._endpoint.paths().workspace(), |checkout| {
-                        checkout.cwd.as_path()
-                    });
-                let Some(transcript) = stamp.transcript.recover(provider, spec, cwd) else {
-                    continue;
-                };
-                let Some(screen) = stamp.screen(Some(inner.settings.terminal_scrollback())) else {
-                    continue;
-                };
-                let Some(next) = state.processes.next.checked_add(1) else {
-                    break;
-                };
-                let id = TrustedProcessId(next);
-                let mut activity = cate_model::AgentActivity::new(provider);
-                activity.process_exited();
-                let screen_open = caller.screen_open.map(|open| Arc::new(Mutex::new(open)));
-                let stop = Arc::new(AtomicBool::new(false));
-                let leased = Arc::new(AtomicBool::new(true));
-                state.processes.entries.insert(
-                    id,
-                    Entry {
-                        credential: None,
-                        child: None,
-                        kind: ProcessKind::Agent(provider),
-                        agent: Some(AgentEntry {
-                            session: caller.session.clone(),
-                            activity,
-                            prompts: prompts::Queue::default(),
-                            boot: boot::Boot::new(provider, false, None),
-                            receivable: false,
-                            confirm_interrupt: None,
-                            transcript: Some(transcript),
-                            resume_binding: Some(binding),
-                            steps: Default::default(),
-                            steps_since: step_time(),
-                            codex_hooks: None,
-                        }),
-                        pty: None,
-                        checkout: checkout.map(|checkout| checkout.directory),
-                        directory: None,
-                        capture: None,
-                        screen: Some(screen),
-                        screen_open: screen_open.clone(),
-                        finished: true,
-                        status: TrustedProcessStatus { pid: 0, exit: None },
-                        stop: stop.clone(),
-                        leased: leased.clone(),
-                    },
-                );
-                state.processes.next = next;
-                recovered.push((
-                    caller.session,
-                    TrustedProcess {
-                        id,
-                        pid: 0,
-                        stop,
-                        leased,
-                        activity: inner.process_activity.clone(),
-                        cleanup_requested: inner.cleanup_requested.clone(),
-                        screen_open,
-                    },
+                recovered.extend(inner.recover_agent(
+                    state,
+                    (provider, spec),
+                    stamp,
+                    caller,
+                    worktree.as_ref(),
+                    |current| current == &stamp.binding,
                 ));
             }
             inner.process_activity_changed(state);
@@ -2596,6 +2635,7 @@ impl TrustHandle {
                     _ => (None, None),
                 };
                 if let Some(panel) = durable_panel {
+                    state.processes.closed_agents.forget(&panel);
                     let root = inner._endpoint.paths().directory();
                     for provider in RESUME_PROVIDERS {
                         if resume::Stamps::load(root, provider)
@@ -2686,6 +2726,7 @@ impl TrustHandle {
                         status,
                         stop: stop.clone(),
                         leased: leased.clone(),
+                        kept: false,
                     },
                 );
                 state.processes.next = id.0;
@@ -2705,6 +2746,7 @@ impl TrustHandle {
                     activity: inner.process_activity.clone(),
                     cleanup_requested: inner.cleanup_requested.clone(),
                     screen_open,
+                    agent: matches!(kind, ProcessKind::Agent(_)),
                 })
             })();
             complete(result)
