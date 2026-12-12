@@ -39,19 +39,14 @@ impl PanelClosure {
             .filter_map(|panel| panel.canvas.as_ref())
             .collect();
         !self.panels.is_empty()
-            && if terminal {
-                self.terminal_panels().next().is_some()
+            && (!terminal
+                || self.terminal_panels().next().is_some()
                     && self.panels.values().all(|p| {
                         matches!(
                             p.kind,
                             PanelKind::Surface | PanelKind::Canvas | PanelKind::Terminal
                         )
-                    })
-            } else {
-                self.panels
-                    .values()
-                    .all(|panel| matches!(panel.kind, PanelKind::Surface | PanelKind::Canvas))
-            }
+                    }))
             && canvases.len() == self.canvases.len()
             && self.canvases.keys().all(|id| canvases.contains(id))
             && !self.roots.is_empty()
@@ -88,7 +83,8 @@ impl PanelClosure {
 }
 
 impl Document {
-    /// Capture the exact layout and metadata removed by a confirmed stateless close.
+    /// Capture the exact layout and records a confirmed close removed, without
+    /// the state of any session.
     pub fn stateless_closure(&self, closed: &Self) -> Option<PanelClosure> {
         self.capture_closure(closed, false)
     }

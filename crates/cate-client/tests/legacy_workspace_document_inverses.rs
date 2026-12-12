@@ -264,6 +264,35 @@ fn undoing_a_stateless_removal_restores_its_split_ratio() {
 }
 
 #[test]
+fn undoing_a_close_restores_every_kind_of_panel_in_one_step() {
+    let mut client = fixture();
+    let on_canvas = |id: &str, kind, x| Operation::CreatePanel {
+        id: panel_id(id),
+        panel: panel(id, kind),
+        target: PlacementTarget::CanvasNode {
+            canvas: CanvasId::new("canvas").unwrap(),
+            node: NodeId::new(id).unwrap(),
+            stack: dock_id(&format!("{id}-tabs")),
+            rect: rect(x, 0.0),
+        },
+    };
+    apply_peer(
+        &mut client,
+        vec![
+            on_canvas("editor", PanelKind::Editor, 1000.0),
+            on_canvas("terminal", PanelKind::Terminal, 1500.0),
+        ],
+    );
+    let after = assert_undo_round_trip(
+        &mut client,
+        ["tab", "show-canvas"]
+            .map(|id| Operation::RemovePanel { id: panel_id(id) })
+            .into(),
+    );
+    assert!(after.panels.is_empty() && after.canvases.is_empty());
+}
+
+#[test]
 fn undoing_a_recoverable_terminal_close_restores_its_split_ratio_and_relation() {
     let mut client = split_and_detached_fixture(PanelKind::Terminal);
     apply_peer(

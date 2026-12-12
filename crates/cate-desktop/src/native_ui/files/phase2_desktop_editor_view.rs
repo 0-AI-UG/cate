@@ -1,5 +1,15 @@
 use super::{FilesAction, FilesScreen, FilesSession, LocalReconnectSession, Workspace, advance};
 use crate::native_ui::editor::{EditorAction, EditorDraftInput, EditorSnapshot};
+use crate::native_ui::{
+    files_panels::FilesPanels,
+    layout_session::editable_epoch,
+    worker::{CloseOutcome, Closing},
+};
+use cate_client::LayoutHistoryDirection;
+use cate_model::{
+    Batch, CanvasId, Discard, DockId, Document, NodeId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, Rect, WindowId,
+};
 use cate_protocol::file_rpc::FilePath;
 use std::{fs, process::Command, sync::Arc, time::Duration};
 use tokio::time::timeout;
@@ -114,6 +124,268 @@ async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer(
         b"base\n"
     );
     peer.stop();
+    workspace.stop(client).await;
+}
+
+async fn document(
+    client: &mut LocalReconnectSession,
+    ready: impl Fn(&Document) -> bool,
+) -> Document {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let confirmed = client
+                .session()
+                .core()
+                .projection()
+                .map(|projection| &projection.confirmed().document);
+            if let Some(document) = confirmed.filter(|document| ready(document)) {
+                return document.clone();
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("the runtime must confirm the requested document")
+}
+
+fn create(id: &str, kind: PanelKind, target: PlacementTarget) -> Operation {
+    Operation::CreatePanel {
+        id: PanelId::new(id).unwrap(),
+        panel: Panel {
+            kind,
+            title: id.into(),
+            canvas: (kind == PanelKind::Canvas).then(|| CanvasId::new("board").unwrap()),
+            worktree: None,
+            fields: if kind == PanelKind::Editor {
+                let path = serde_json::to_value(path("note.txt")).unwrap();
+                [("filePath".into(), path)].into()
+            } else {
+                Default::default()
+            },
+        },
+        target,
+    }
+}
+
+fn main_window(stack: &str) -> PlacementTarget {
+    PlacementTarget::Window {
+        window: WindowId::main(),
+        stack: DockId::new(stack).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_reconnect() {
+    let workspace = Workspace::start(&[("note.txt", b"base\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let panel = PanelId::new("note").unwrap();
+    client
+        .submit(Batch {
+            operations: vec![create("note", PanelKind::Editor, main_window("tabs"))],
+            discard: Default::default(),
+        })
+        .unwrap();
+    document(&mut client, |document| document.panels.contains_key(&panel)).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(path("note.txt")),
+        &mut generation,
+    );
+    let opened = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("base\n") && view.draft_basis.is_some() && !view.busy
+    })
+    .await;
+    files.draft(
+        generation,
+        &EditorDraftInput {
+            revision: 1,
+            basis: opened.draft_basis.clone().unwrap(),
+            text: Some("first\n".into()),
+        },
+    );
+    let drafted = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("first\n") && view.dirty && !view.busy
+    })
+    .await;
+
+    // This Editor's session is `files`; the close itself delivers no drafts.
+    let mut panels = FilesPanels::new(false);
+    let mut closing = Closing::default();
+    let epoch = editable_epoch(&client).unwrap().clone();
+    let remove = |stamp: &str| Batch {
+        operations: vec![Operation::RemovePanel { id: panel.clone() }],
+        discard: [(panel.clone(), Discard::Work(stamp.into()))].into(),
+    };
+    let shown = |client: &LocalReconnectSession| {
+        let projection = client.session().core().projection().unwrap();
+        (
+            projection.visible().panels.contains_key(&panel),
+            projection.pending().count(),
+        )
+    };
+    let asked = vec![panel.clone()];
+    let first = Closing::prepare(Some(&mut client), &mut panels, &epoch, asked.clone())
+        .await
+        .unwrap();
+    let [first] = first.as_slice() else {
+        panic!("the unsaved file must be reported once");
+    };
+
+    // Answered just before the connection ended, and again after it.
+    let (reply, interrupted) = tokio::sync::oneshot::channel();
+    closing
+        .submit(
+            Some(&mut client),
+            &mut panels,
+            &epoch,
+            remove(&first.stamp),
+            reply,
+        )
+        .await;
+    client.stop();
+    closing.reconcile(Some(&mut client));
+    assert_eq!(interrupted.await.unwrap(), CloseOutcome::Unconfirmed);
+    assert!(shown(&client).0);
+    let refused = Closing::prepare(Some(&mut client), &mut panels, &epoch, asked.clone()).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "The workspace cannot change its layout right now. Everything stays open."
+    );
+    let (reply, offline) = tokio::sync::oneshot::channel();
+    closing
+        .submit(
+            Some(&mut client),
+            &mut panels,
+            &epoch,
+            remove(&first.stamp),
+            reply,
+        )
+        .await;
+    assert_eq!(offline.await.unwrap(), CloseOutcome::Unconfirmed);
+    assert!(shown(&client).0);
+    files.reconcile(&mut client);
+    files.draft(
+        generation,
+        &EditorDraftInput {
+            revision: 2,
+            basis: drafted.draft_basis.clone().unwrap(),
+            text: Some("second\n".into()),
+        },
+    );
+
+    client.retry().unwrap();
+    editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("second\n")
+            && view.dirty
+            && !view.busy
+            && view.save_source.is_some()
+    })
+    .await;
+    while editable_epoch(&client).is_none() {
+        client.step().await.unwrap();
+    }
+    // The interrupted removal is gone, not sent again.
+    assert_eq!(shown(&client), (true, 0));
+    let epoch = editable_epoch(&client).unwrap().clone();
+    let mut answer = first.stamp.clone();
+    for expected in [CloseOutcome::Refused, CloseOutcome::Closed] {
+        let (reply, mut outcome) = tokio::sync::oneshot::channel();
+        closing
+            .submit(
+                Some(&mut client),
+                &mut panels,
+                &epoch,
+                remove(&answer),
+                reply,
+            )
+            .await;
+        let outcome = timeout(Duration::from_secs(8), async {
+            loop {
+                closing.reconcile(Some(&mut client));
+                if let Ok(outcome) = outcome.try_recv() {
+                    return outcome;
+                }
+                client.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("the runtime must answer the close");
+        assert_eq!(outcome, expected);
+        assert_eq!(shown(&client).0, expected == CloseOutcome::Refused);
+        if expected == CloseOutcome::Refused {
+            let again = Closing::prepare(Some(&mut client), &mut panels, &epoch, asked.clone())
+                .await
+                .unwrap();
+            assert_ne!(again[0].stamp, answer);
+            answer.clone_from(&again[0].stamp);
+        }
+    }
+    assert_eq!(
+        fs::read(workspace.paths.workspace().join("note.txt")).unwrap(),
+        b"base\n"
+    );
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
+async fn undo_brings_back_a_closed_canvas_with_every_kind_of_panel_on_it() {
+    let workspace = Workspace::start(&[("note.txt", b"base\n")]).await;
+    let (mut client, _files) = workspace.open(true).await;
+    let mut operations = vec![create("canvas", PanelKind::Canvas, main_window("tabs"))];
+    let kinds = [
+        ("note", PanelKind::Editor),
+        ("web", PanelKind::Browser),
+        ("changes", PanelKind::Review),
+        ("shell", PanelKind::Terminal),
+        ("blank", PanelKind::Surface),
+    ];
+    for (index, (id, kind)) in kinds.into_iter().enumerate() {
+        operations.push(create(
+            id,
+            kind,
+            PlacementTarget::CanvasNode {
+                canvas: CanvasId::new("board").unwrap(),
+                node: NodeId::new(format!("{id}-node")).unwrap(),
+                stack: DockId::new(format!("{id}-tabs")).unwrap(),
+                rect: Rect {
+                    x: 700.0 * index as f64,
+                    y: 0.0,
+                    width: 600.0,
+                    height: 500.0,
+                },
+            },
+        ));
+    }
+    client
+        .submit(Batch {
+            operations,
+            discard: Default::default(),
+        })
+        .unwrap();
+    let before = document(&mut client, |document| document.panels.len() == 6).await;
+    client
+        .submit_held(Batch {
+            operations: vec![Operation::RemovePanel {
+                id: PanelId::new("canvas").unwrap(),
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    let closed = document(&mut client, |document| document.panels.is_empty()).await;
+    assert!(closed.canvases.is_empty());
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .unwrap();
+    let restored = document(&mut client, |document| !document.panels.is_empty()).await;
+    assert_eq!(restored, before);
+    client
+        .submit_layout_history(LayoutHistoryDirection::Redo)
+        .unwrap();
+    assert_eq!(
+        document(&mut client, |document| document.panels.is_empty()).await,
+        closed
+    );
     workspace.stop(client).await;
 }
 

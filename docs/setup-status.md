@@ -122,8 +122,9 @@ in Git history and the sibling checkout.
 - Clients keep confirmed and optimistic state with a recovery journal and
   durable checkpoints.
 - Undo and redo cover geometry, moves, split sizing, titles, relations,
-  closes of stateless panels and detached windows, and recoverable close
-  of finished terminals (up to four final screens). A runtime-rejected
+  closes of panels and detached windows of any kind (a running terminal
+  comes back as a new one), and recoverable close of finished terminals
+  (up to four final screens). A runtime-rejected
   edit is withdrawn with a short notice.
 - Dock: split stacks, tab bars, dividers, Electron's panel menu, "+" and
   split buttons that open the "Open a surface" picker, an empty-window

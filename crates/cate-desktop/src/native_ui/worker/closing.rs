@@ -23,7 +23,7 @@ pub(in crate::native_ui) enum CloseOutcome {
 
 /// Removals waiting for the runtime's verdict.
 #[derive(Default)]
-pub(super) struct Closing(Vec<(LocalEditId, oneshot::Sender<CloseOutcome>)>);
+pub(in crate::native_ui) struct Closing(Vec<(LocalEditId, oneshot::Sender<CloseOutcome>)>);
 
 impl Closing {
     pub async fn prepare(

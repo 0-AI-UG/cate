@@ -1843,9 +1843,15 @@ A relation is restored only while both endpoints exist.
 Panel move batches also retain conditional inverses. Their source and destination
 dock roots are compared and restored together. A changed dock root invalidates
 the batch inverse without changing panel resources or unrelated roots.
-Closing stateless panels can be reversed from retained document records. The
-inverse restores affected docks and available relations without starting work.
-Newer panel or dock changes can block redo.
+Closing panels of any kind can be reversed from retained document records, as
+one step for one removal: a Canvas comes back with everything on it. The inverse
+restores affected docks and available relations. It brings back records, not
+work: a program that ran or text that was discarded stays gone, and a restored
+terminal starts as a new one. Only a finished terminal closed on its own, or in
+a window of such panels, also gets its final screen back. Redo is a removal
+without answers, so the runtime refuses it while a program runs or text is
+unsaved. Undoing the creation of a panel that owns a resource is not offered.
+Newer panel or dock changes can block undo and redo.
 If the runtime rejects a terminal inverse because its close receipt is no
 longer valid, the client reports the rejection and drops that history entry.
 The document and other history entries are preserved.

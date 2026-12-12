@@ -89,8 +89,7 @@ pub(super) use browser_page::{
 #[cfg(test)]
 mod canvas_drop_test;
 mod closing;
-use closing::Closing;
-pub(super) use closing::{CloseOutcome, Prepared};
+pub(super) use closing::{CloseOutcome, Closing, Prepared};
 #[cfg(test)]
 mod directory_creation_test;
 #[cfg(test)]

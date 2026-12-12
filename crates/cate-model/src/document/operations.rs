@@ -97,6 +97,8 @@ pub enum Operation {
         receipt: TerminalCloseReceipt,
         reopen: bool,
     },
+    /// Puts back the records one removal took, of any kind, or removes them
+    /// again. It carries no session state: a restored terminal starts anew.
     CompareStatelessClosure {
         closure: Box<PanelClosure>,
         reopen: bool,

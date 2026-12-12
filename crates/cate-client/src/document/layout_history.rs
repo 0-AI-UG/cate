@@ -1,7 +1,7 @@
 use super::{DocumentProjection, EditState, LocalEditId, ProjectionError};
 use cate_model::{
-    Batch, CanvasId, CanvasRectChange, Document, EpochId, Operation, Panel, ResizeAnchors,
-    TerminalCloseReceipt,
+    Batch, CanvasId, CanvasRectChange, Document, EpochId, Operation, Panel, PanelKind,
+    ResizeAnchors, TerminalCloseReceipt,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -248,14 +248,15 @@ fn invert(
     }
     let closure = match operations {
         [Operation::CompareStatelessClosure { reopen, .. }] if direction.is_some() => Some(!reopen),
-        // Undoing a stateless creation closes it conditionally. Panels
+        // Undoing a stateless creation closes it conditionally. Other panels
         // that own a resource have no creation inverse: undo never stops
         // resource execution.
         operations
             if direction.is_none()
-                && operations
-                    .iter()
-                    .all(|operation| matches!(operation, Operation::CreatePanel { .. })) =>
+                && operations.iter().all(|operation| {
+                    matches!(operation, Operation::CreatePanel { panel, .. }
+                        if matches!(panel.kind, PanelKind::Surface | PanelKind::Canvas))
+                }) =>
         {
             Some(false)
         }

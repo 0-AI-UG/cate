@@ -541,7 +541,7 @@ fn a_move_between_canvas_nodes_preserves_the_destination_and_records_new_geometr
 }
 
 #[test]
-fn stateless_close_history_excludes_canvas_removal_with_a_terminal_child() {
+fn a_closed_canvas_comes_back_with_its_terminal_record() {
     let mut document = canvas_document();
     apply(
         &mut document,
@@ -555,7 +555,13 @@ fn stateless_close_history_excludes_canvas_removal_with_a_terminal_child() {
         &mut document,
         vec![Operation::RemovePanel { id: p("owner") }],
     );
-    assert!(before.stateless_closure(&document).is_none());
+    let closure = before.stateless_closure(&document).unwrap();
+    let restore = Operation::CompareStatelessClosure {
+        closure: Box::new(closure),
+        reopen: true,
+    };
+    apply(&mut document, vec![restore]);
+    assert_eq!(document, before);
 }
 
 #[test]
