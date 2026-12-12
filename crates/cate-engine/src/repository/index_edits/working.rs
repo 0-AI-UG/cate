@@ -66,14 +66,13 @@ pub(super) fn capture(
     }
 }
 
-/// The working file Discard replaces. Without the user's Git it has to be
-/// stored and checked out without any conversion.
+/// The working file Discard replaces on a host without a login shell. It has
+/// to be stored and checked out without any conversion.
 pub(super) fn capture_discarded(
     read: &RepositoryRead<'_>,
     path: &[u8],
-    conversion: Option<&Conversion<'_>>,
 ) -> Result<WorkingCapture, RpcError> {
-    capture_mode(read, path, true, conversion)?.ok_or_else(unverifiable)
+    capture_mode(read, path, true, None)?.ok_or_else(unverifiable)
 }
 
 fn capture_mode(
@@ -116,23 +115,8 @@ fn capture_mode(
             "Discard requires a regular file with one link and ordinary permissions",
         ));
     }
-    if let Some(conversion) = conversion {
-        let Some((raw, metadata)) = &captured else {
-            let parent = missing_parent.ok_or_else(unverifiable)?;
-            read.verify()?;
-            return Ok(Some(WorkingCapture::Missing {
-                parent,
-                observation: Sha256::digest(b"cate-git-missing-file-v1").into(),
-            }));
-        };
-        let mut working = convert(read, &checkout, path, raw, metadata, conversion)?;
-        if discarded {
-            let mut proof = Sha256::new();
-            proof.update(working.observation);
-            proof.update(metadata.ctime().to_le_bytes());
-            proof.update(metadata.ctime_nsec().to_le_bytes());
-            working.observation = proof.finalize().into();
-        }
+    if let (Some(conversion), Some((raw, metadata))) = (conversion, &captured) {
+        let working = convert(read, &checkout, path, raw, metadata, conversion)?;
         return Ok(Some(WorkingCapture::Present(working)));
     }
     let repo = &read.repo;

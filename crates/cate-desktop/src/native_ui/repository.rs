@@ -350,14 +350,15 @@ impl RepositorySnapshot {
             let row = self.files.iter().find(|row| &row.path == key)?;
             (&row.path, row.kind, self.diff.as_ref()?)
         };
-        let eligible = match (kind, &diff.old, &diff.new) {
-            (ChangeKind::Modified, DiffSide::Text { .. }, DiffSide::Text { .. }) => {
-                diff.old != diff.new
-            }
-            (ChangeKind::Deleted, DiffSide::Text { .. }, DiffSide::Missing) => true,
-            _ => false,
-        };
-        if !eligible {
+        // Git lists the file as changed, so its sides can look alike: they
+        // leave out the mode and the content of links and large files.
+        if !matches!(
+            kind,
+            ChangeKind::Modified
+                | ChangeKind::TypeChanged
+                | ChangeKind::Deleted
+                | ChangeKind::Untracked
+        ) {
             return None;
         }
         Some((
@@ -1716,15 +1717,6 @@ impl RepositoryPane {
             Some(RepositoryDiscard::Confirming(plan))
                 if plan.request == request && &plan.diff == diff.as_ref() =>
             {
-                let checkout = request.checkout.as_ref().map_or_else(
-                    || "the primary checkout".to_owned(),
-                    |checkout| file_path_label(&checkout.registration),
-                );
-                let action = if matches!(diff.new, DiffSide::Missing) {
-                    "Recreate"
-                } else {
-                    "Restore"
-                };
                 let confirm = Arc::clone(plan);
                 let cancel = Arc::clone(plan);
                 Some(
@@ -1733,7 +1725,7 @@ impl RepositoryPane {
                             div()
                                 .flex_1()
                                 .text_sm()
-                                .child(format!("{action} {path} from the index in {checkout}?")),
+                                .child(discard_question(&path, &plan.diff)),
                         )
                         .child(bind_button_action(
                             Button::new("repository-discard-cancel").label("Cancel Discard"),
@@ -2549,6 +2541,15 @@ fn commit_draft_problem(message: &str) -> Option<&'static str> {
     None
 }
 
+/// Electron's questions. The index has no side of an untracked file.
+fn discard_question(path: &str, diff: &FileDiff) -> String {
+    if matches!(diff.old, DiffSide::Missing) {
+        format!("Delete untracked file {path}?")
+    } else {
+        format!("Discard working changes to {path}? Staged changes will be preserved.")
+    }
+}
+
 /// The compact status badge beside a changed file name. Like the legacy
 /// changes list, plain working-tree modifications carry no badge; the name
 /// keeps the row's width.
@@ -2703,6 +2704,23 @@ mod tests {
         assert_eq!(change_badge(None, ChangeKind::Modified), None);
         assert_eq!(change_badge(None, ChangeKind::Untracked), Some("New"));
         assert_eq!(change_badge(None, ChangeKind::Deleted), Some("Deleted"));
+    }
+
+    #[test]
+    fn discard_asks_whether_a_file_is_restored_or_deleted() {
+        let text = || DiffSide::Text { text: "a".into() };
+        let question = |old, new| {
+            let hunks = None;
+            discard_question("a.txt", &FileDiff { old, new, hunks })
+        };
+        assert_eq!(
+            question(text(), DiffSide::Missing),
+            "Discard working changes to a.txt? Staged changes will be preserved."
+        );
+        assert_eq!(
+            question(DiffSide::Missing, DiffSide::Binary),
+            "Delete untracked file a.txt?"
+        );
     }
 
     #[test]

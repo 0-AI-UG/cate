@@ -1,4 +1,6 @@
-use super::{Checkout, comparison, decode, error, index, index_path, part, shadow, working};
+use super::{
+    Checkout, RepositoryRead, comparison, decode, error, index, index_path, part, working,
+};
 use crate::repository::user_git::HostedGit;
 use crate::{TextBufferError, TextBuffers};
 use cate_foundation::{ConfinedFileWriter, FileContentVersion, FileReplacementState};
@@ -20,8 +22,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-/// Of the file Git checks out, which a filter can make larger.
-const MAX_RESTORED_BYTES: usize = 16 * 1024 * 1024;
+mod native;
 
 pub(in crate::repository) fn prepare(
     root: &Path,
@@ -36,7 +37,10 @@ pub(in crate::repository) fn prepare(
         return Err(unsupported());
     }
     let checkout = Checkout::open(root, storage, request.checkout.as_ref())?;
-    let observed = observe(&checkout, authority, git, &request, cancelled)?;
+    if let Some(git) = git {
+        return native::prepare(root, &checkout, authority, texts, git, &request, cancelled);
+    }
+    let observed = observe(&checkout, authority, &request, cancelled)?;
     texts
         .with_unbuffered_file(
             observed.path.strip_prefix(root).unwrap_or(&observed.path),
@@ -63,10 +67,12 @@ pub(in crate::repository) fn apply(
     if !plan.request.valid() {
         return Err(unsupported());
     }
+    if let Some(git) = git {
+        return native::apply(root, storage, authority, texts, git, &plan, cancelled);
+    }
     let checkout =
         Checkout::open(root, storage, plan.request.checkout.as_ref()).map_err(|_| stale())?;
-    let observed =
-        observe(&checkout, authority, git, &plan.request, cancelled).map_err(|_| stale())?;
+    let observed = observe(&checkout, authority, &plan.request, cancelled).map_err(|_| stale())?;
     if observed.observation != plan.observation || observed.diff != plan.diff {
         return Err(stale());
     }
@@ -75,18 +81,8 @@ pub(in crate::repository) fn apply(
     let DiffSide::Text { text: stored } = &observed.diff.old else {
         return Err(stale());
     };
-    let restored = match git.as_deref() {
-        Some(git) => shadow::checked_out(
-            git,
-            &checkout.repository().map_err(|_| stale())?,
-            &observed.index_file.bytes,
-            relative.as_os_str().as_bytes(),
-            MAX_RESTORED_BYTES,
-            cancelled,
-        )?,
-        None => stored.as_bytes().to_vec(),
-    };
-    let content = FileContentVersion::of(&restored);
+    let restored = stored.as_bytes();
+    let content = FileContentVersion::of(restored);
     let replacement = match (&observed.diff.new, observed.target) {
         (
             DiffSide::Text { .. },
@@ -122,14 +118,14 @@ pub(in crate::repository) fn apply(
                 observed
                     .index
                     .with_locked_index(&observed.index_file, |locked| {
-                        if writer.stage(&replacement, &restored).is_err() {
+                        if writer.stage(&replacement, restored).is_err() {
                             return abandon(&writer, &replacement);
                         }
                         // Staging may change the linked checkout directory's
                         // timestamp. Reopen the original registered selection.
                         let current = Checkout::open(root, storage, plan.request.checkout.as_ref())
                             .and_then(|checkout| {
-                                observe(&checkout, authority, git, &plan.request, cancelled)
+                                observe(&checkout, authority, &plan.request, cancelled)
                             });
                         if !current.is_ok_and(|current| {
                             current.observation == plan.observation && current.diff == plan.diff
@@ -178,7 +174,6 @@ struct Observation {
 enum Target {
     Existing {
         identity: (u64, u64),
-        /// The file itself. The patch shows what Git would store of it.
         content: FileContentVersion,
     },
     Missing {
@@ -199,7 +194,6 @@ impl Target {
 fn observe(
     checkout: &Checkout<'_>,
     authority: &TrustCursor,
-    git: &HostedGit,
     request: &DiscardRequest,
     cancelled: &AtomicBool,
 ) -> Result<Observation, RpcError> {
@@ -223,12 +217,7 @@ fn observe(
     if !matches!(previous, DiffSide::Text { .. }) {
         return Err(unsupported());
     }
-    let conversion = git.as_deref().map(|git| working::Conversion {
-        git,
-        index: Some(&index_file.bytes),
-        cancelled,
-    });
-    let captured = working::capture_discarded(&read, path, conversion.as_ref())?;
+    let captured = working::capture_discarded(&read, path)?;
     let (target, current, working_observation) = match captured {
         working::WorkingCapture::Present(working) if entry.mode == working.mode => {
             let current = comparison::classify(working.bytes);
@@ -257,6 +246,38 @@ fn observe(
         ),
         _ => return Err(unsupported()),
     };
+    let mut digest = context(checkout, authority, &read, path, Some(&index_file))?;
+    if let Target::Missing {
+        parent: (device, inode),
+        ..
+    } = target
+    {
+        digest.update(b"missing\0");
+        digest.update(device.to_le_bytes());
+        digest.update(inode.to_le_bytes());
+    }
+    digest.update(working_observation);
+    read.verify()?;
+    checkout.verify()?;
+    Ok(Observation {
+        observation: digest.finalize().into(),
+        diff: comparison::diff_sides(previous, current),
+        checkout_root: read.root.to_owned(),
+        path: read.root.join(relative),
+        target,
+        index,
+        index_file,
+    })
+}
+
+/// The trust, checkout, branch, commit and index a confirmation is bound to.
+fn context(
+    checkout: &Checkout<'_>,
+    authority: &TrustCursor,
+    read: &RepositoryRead<'_>,
+    path: &[u8],
+    index_file: Option<&index::IndexFile>,
+) -> Result<Sha256, RpcError> {
     let mut digest = Sha256::new();
     digest.update(b"cate-git-discard-v1\0");
     part(&mut digest, authority.epoch.as_str().as_bytes());
@@ -291,6 +312,10 @@ fn observe(
         part(&mut digest, &[]);
     }
     part(&mut digest, path);
+    let Some(index_file) = index_file else {
+        digest.update(b"no index\0");
+        return Ok(digest);
+    };
     part(&mut digest, &index_file.bytes);
     let (device, inode, size, seconds, nanos) = index_file.stamp();
     for value in [device, inode, size] {
@@ -298,27 +323,7 @@ fn observe(
     }
     digest.update(seconds.to_le_bytes());
     digest.update(nanos.to_le_bytes());
-    if let Target::Missing {
-        parent: (device, inode),
-        ..
-    } = target
-    {
-        digest.update(b"missing\0");
-        digest.update(device.to_le_bytes());
-        digest.update(inode.to_le_bytes());
-    }
-    digest.update(working_observation);
-    read.verify()?;
-    checkout.verify()?;
-    Ok(Observation {
-        observation: digest.finalize().into(),
-        diff: comparison::diff_sides(previous, current),
-        checkout_root: read.root.to_owned(),
-        path: read.root.join(relative),
-        target,
-        index,
-        index_file,
-    })
+    Ok(digest)
 }
 
 fn abandon(

@@ -230,8 +230,9 @@ in Git history and the sibling checkout.
   diff, Word differences, Wrap lines, Ignore whitespace, Full file
   context), with image comparisons.
 - Stage, Unstage (per file, all files and paired renames) and confirmed
-  Discard. Commits run hooks and can sign with SSH, OpenPGP or X.509 keys
-  from host-private files.
+  Discard of every kind of tracked change. Untracked files go to the trash.
+  Commits run hooks and can sign with SSH, OpenPGP or X.509 keys from
+  host-private files.
 - Branch create, switch, track, delete and merged cleanup. Fetch,
   Pull and Push through the user's own Git. The commit card has Electron's Stash changes
   and Pop latest stash icon buttons.

@@ -1026,20 +1026,22 @@ identities through the usual destination admission. The destination file
 owner checks both identities in its confined capture before opening an
 editor buffer or publishing a file capture.
 Discard is an explicit, confirmed working-tree action in the raw comparison.
-Preparation binds a regular tracked file to the selected checkout, its index
-entry, and the observed working file and patch. Apply revalidates those inputs
-and restores the indexed file through confined atomic publication. The user's
-Git writes that file to private runtime storage first, with their filters and
-line endings, so the checkout receives the bytes `git checkout` would write.
-The patch shows what Git stores, while the confirmation binds the exact working
-bytes: a change Git would convert away still invalidates it. The operation
-preserves working permissions, the Git index, unrelated paths, and retained
-editor drafts. An ambiguous publication retains the displaced file for
-recovery.
-For deleted tracked text, preparation binds the observed absence and the
-identity of its existing parent directory. Apply recreates the indexed file
-through no-replace publication and restores its Git executable bit. A new
-entry or a replaced parent invalidates the confirmation.
+Preparation binds the selected checkout, its index, the observed working file
+and the displayed patch; a change Git would convert away also invalidates it.
+Apply checks those inputs again. The index, unrelated paths and retained editor
+drafts stay as they are.
+The user's Git restores a tracked change of any kind: text, binary and large
+files, symlinks, modes and deleted files, with their filters and line endings.
+It writes the file to a private folder in Git's administration folder first. The
+runtime then moves the working file there, checks that it is the confirmed one
+and moves the restored file into place. No rename overwrites, so any other file
+it meets goes back or stays. If neither is possible, the private folder keeps
+the user's file and the error names it.
+An untracked file moves to the trash of the login shell's user under a free
+name. It is deleted only when that trash is on another disk, and stays when the
+trash refuses it.
+A host without a login shell discards only tracked text files that need no
+conversion, through confined atomic publication.
 A combined Repository comparison groups staged and working rows from one
 status observation. It keeps exact paths for each area's index action and
 retains partially staged rows when their net text change cancels. The inventory

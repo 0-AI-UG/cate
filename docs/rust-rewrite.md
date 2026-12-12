@@ -4216,12 +4216,10 @@ Pull Requests list:
   are compared before publishing.
 - `repository.prepareDiscard` / `repository.applyDiscard`: confirmation binds one
   displayed patch and checkout; Cancel or a changed observation retires the
-  plan. A modified tracked text file is restored from its index entry through
-  confined atomic exchange with ordinary permissions. A deleted tracked text
-  file is recreated by no-replace publication in its existing verified parent,
-  owner-private, keeping the Git executable bit. Both hold the index lock,
-  serialize with the text owner, require identity working-tree conversion, keep
-  the index intact, and require an existing target to have a single link.
+  plan. Tracked changes of every kind come back as `git checkout` writes them,
+  and untracked files go to the user's trash. Both serialize with the text owner
+  and hold the index lock where there is an index. Without a login shell only
+  tracked text with an identity conversion and a single link is restored.
 
 ### Opening files from Review
 

@@ -2957,6 +2957,25 @@ mod tests {
     }
 
     #[test]
+    fn discard_is_offered_for_every_kind_git_restores_and_for_untracked_files() {
+        for (kind, offered) in [
+            (ChangeKind::Modified, true),
+            (ChangeKind::TypeChanged, true),
+            (ChangeKind::Deleted, true),
+            (ChangeKind::Untracked, true),
+            (ChangeKind::Added, false),
+            (ChangeKind::Renamed, false),
+            (ChangeKind::Conflicted, false),
+        ] {
+            let (session, _, _) = text_selection(Comparison::Working, kind, None);
+            let RepositoryScreen::Open(snapshot) = &session.screen else {
+                panic!("open review");
+            };
+            assert_eq!(snapshot.visible_discard().is_some(), offered, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn deleted_text_discard_binds_the_index_patch_and_linked_observation() {
         let (mut session, _, _) = text_selection(Comparison::Working, ChangeKind::Deleted, None);
         let checkout = WorktreeRepositorySelection {

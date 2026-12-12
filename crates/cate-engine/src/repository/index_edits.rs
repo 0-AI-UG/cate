@@ -28,10 +28,12 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+mod aside;
 pub(super) mod commit;
 pub(super) mod discard;
 mod index;
 mod shadow;
+mod trash;
 mod working;
 
 type Entry = (ObjectId, entry::Mode);

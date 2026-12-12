@@ -7,11 +7,11 @@ use super::{
     },
     index::IndexDirectory,
 };
-use cate_foundation::{ConfinedDirectory, fill_random, prepare_private_directory};
+use cate_foundation::{fill_random, prepare_private_directory};
 use cate_protocol::{RpcError, RpcErrorCode, file_rpc::MAX_FILE_PATH_UNITS};
 use gix::{ObjectId, hash::Kind, index::entry::Mode};
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, Seek, Write},
     os::unix::{ffi::OsStrExt, fs::DirBuilderExt, fs::OpenOptionsExt, process::CommandExt},
@@ -158,27 +158,26 @@ pub(super) fn converted(
         .collect()
 }
 
-/// The indexed file as `git checkout` would write it to the working tree. The
-/// user's Git writes it to the private folder, so their filters and line
-/// endings apply while the checkout stays unchanged.
-pub(super) fn checked_out(
+/// Write the indexed file beneath `into` as `git checkout` would write it to
+/// the working tree. The user's Git does it, so their filters and line endings
+/// apply while the checkout stays unchanged.
+pub(super) fn check_out(
     git: &UserGit,
     read: &RepositoryRead<'_>,
     index: &[u8],
-    path: &[u8],
-    limit: usize,
+    path: &Path,
+    into: &Path,
     cancelled: &AtomicBool,
-) -> Result<Vec<u8>, RpcError> {
+) -> Result<(), RpcError> {
     let shadow = Shadow::new(&git.storage, read.repo.object_hash())?;
     shadow.write("index", index).map_err(|_| storage_error())?;
     let mut selected = shadow
-        .write("paths", &[path, b"\0"].concat())
+        .write("paths", &[path.as_os_str().as_bytes(), b"\0"].concat())
         .map_err(|_| storage_error())?;
     selected.rewind().map_err(|_| storage_error())?;
-    let files = shadow.path.join("files");
-    fs::create_dir(&files).map_err(|_| storage_error())?;
+    fs::create_dir(into).map_err(|_| storage_error())?;
     let mut prefix = OsString::from("--prefix=");
-    prefix.push(files.join(""));
+    prefix.push(into.join(""));
     let mut command = shadow.user_command(git, read);
     command
         .arg("checkout-index")
@@ -192,17 +191,7 @@ pub(super) fn checked_out(
         cancelled,
         "Git could not restore this file. Check its filters and attributes.",
     )?;
-    ConfinedDirectory::open(&files)
-        .and_then(|files| {
-            files.read_unaliased_with_metadata(Path::new(OsStr::from_bytes(path)), limit)
-        })
-        .map(|(bytes, _)| bytes)
-        .map_err(|_| {
-            error(
-                RpcErrorCode::Conflict,
-                "Git did not restore this file, or it is too large.",
-            )
-        })
+    Ok(())
 }
 
 struct Shadow {
@@ -352,7 +341,7 @@ impl Drop for Shadow {
     }
 }
 
-fn storage_error() -> RpcError {
+pub(super) fn storage_error() -> RpcError {
     error(
         RpcErrorCode::Conflict,
         "private Git index preparation is unavailable",

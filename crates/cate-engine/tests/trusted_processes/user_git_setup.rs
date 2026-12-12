@@ -24,6 +24,8 @@ use std::{
 mod branches;
 #[path = "user_git_setup/commits.rs"]
 mod commits;
+#[path = "user_git_setup/discards.rs"]
+mod discards;
 #[path = "user_git_setup/remotes.rs"]
 mod remotes;
 
