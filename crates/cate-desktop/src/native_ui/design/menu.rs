@@ -13,8 +13,8 @@ use super::{
 use gpui_kit::{
     Action, Anchor, AnyElement, App, AsKeystroke, Bounds, Context, Entity, EntityId, FocusHandle,
     Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, Pixels, Point, Role,
-    SharedString, Subscription, Window, WindowId, anchored, canvas, component::kbd::Kbd, deferred,
-    div, point, prelude::*, px,
+    SharedString, Subscription, Window, WindowId, anchored, base::Button, canvas,
+    component::kbd::Kbd, deferred, div, point, prelude::*, px, relative,
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
@@ -433,17 +433,20 @@ impl Render for MenuList {
                 .map(|(_, sub)| sub.clone());
             let keys = row.keys.as_ref().and_then(|keys| keys.label(window));
             rows.push(
-                div()
-                    .id(row.id.clone())
+                // A button, so that a row that is off says so; the keyboard
+                // stays with the list.
+                Button::new(row.id.clone())
+                    .focusable(false)
+                    .disabled(!enabled)
                     .role(Role::MenuItem)
-                    .aria_label(row.label.clone())
+                    .accessibility_label(row.label.clone())
                     .when(opens, |row| row.aria_expanded(sub.is_some()))
                     .relative()
                     .flex_none()
                     .h(ui_px(ROW_HEIGHT))
                     .px_2()
-                    .flex()
-                    .items_center()
+                    .justify_start()
+                    .line_height(relative(1.5))
                     .gap_3()
                     .rounded_md()
                     .text_xs()
