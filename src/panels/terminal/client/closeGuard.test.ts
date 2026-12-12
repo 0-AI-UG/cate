@@ -31,3 +31,10 @@ it('keeps the terminal when the person cancels', async () => {
   const session = sessionAnswering(() => { throw new RpcError('dirty', 'busy', { processName: null }) })
   await expect(terminalCloseGuard({ workspaceId: 'ws', record, session, closing: new Set(['t']) })).resolves.toBe(false)
 })
+
+it('leaves the decision to the removal when an earlier runtime does not know the op', async () => {
+  const ui = installMockClientUi({ confirmCloseTerminal: vi.fn(async () => 'cancel' as const) })
+  const session = sessionAnswering(() => { throw new RpcError('rejected', 'terminal has no op "prepareClose"') })
+  await expect(terminalCloseGuard({ workspaceId: 'ws', record, session, closing: new Set(['t']) })).resolves.toBe(true)
+  expect(ui.confirmCloseTerminal).not.toHaveBeenCalled()
+})

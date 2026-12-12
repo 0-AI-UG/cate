@@ -44,6 +44,9 @@ export function sessionCloseGuard(onDirty: DirtyCloseAnswer): CloseGuard {
       await session.send({ kind: 'prepareClose', closing: [...context.closing] } satisfies PrepareCloseOp)
       return true
     } catch (err) {
+      // A compatible runtime of an earlier release does not know the op; it
+      // still refuses a removal that would lose work.
+      if (isRpcError(err, 'rejected')) return true
       if (!isRpcError(err, 'dirty')) throw err
       return onDirty({ ...context, session }, err)
     }
