@@ -1,5 +1,5 @@
 //! A Files panel bound to a worktree changes that worktree and never the
-//! workspace's own checkout.
+//! workspace's own checkout, also after its worktree is removed.
 
 use super::{
     super::{
@@ -17,27 +17,30 @@ use cate_protocol::file_rpc::{
 use cate_test_support::TestRun;
 use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
 
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .current_dir(root)
+        .args(["-c", "user.name=Cate Fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
 fn repository(root: &Path) {
     fs::create_dir(root).unwrap();
     fs::write(root.join("notes.txt"), "main").unwrap();
-    for args in [
-        &["init", "--quiet", "-b", "main"][..],
-        &["add", "--", "notes.txt"],
+    git(root, &["init", "--quiet", "-b", "main"]);
+    git(root, &["add", "--", "notes.txt"]);
+    git(
+        root,
         &["commit", "--quiet", "--no-gpg-sign", "-m", "Baseline"],
-    ] {
-        let output = Command::new("/usr/bin/git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .current_dir(root)
-            .args(["-c", "user.name=Cate Fixture"])
-            .args(["-c", "user.email=fixture@example.invalid"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "git {args:?}: {output:?}");
-    }
+    );
 }
 
 /// The files directly in `root`, apart from Git's and Cate's own.
@@ -139,7 +142,13 @@ fn lists(files: &FilesSnapshot, name: &str) -> bool {
         .is_some_and(|page| page.entries.iter().any(|entry| entry.name == name))
 }
 
-async fn change_worktree_files(mut worker: Worker, source: &Path, project: &Path) {
+/// Copies a file in `source`, then opens `project` with a Files panel bound to
+/// a new worktree. Answers its workspace, panel and checkout.
+async fn bound_panel(
+    worker: &mut Worker,
+    source: &Path,
+    project: &Path,
+) -> (DesktopWorkspace, PanelId, PathBuf) {
     let folder = worker.open(source).await;
     let panel = open_files_panel(&worker.requests, &mut worker.snapshots, &folder).await;
     let files = worker
@@ -210,7 +219,6 @@ async fn change_worktree_files(mut worker: Worker, source: &Path, project: &Path
         .find(|(_, record)| managed(project, &record.path))
         .unwrap();
     let checkout = PathBuf::from(&record.path);
-    let untouched = listing(project);
     let panel = open_worktree_files_panel(
         &worker.requests,
         &mut worker.snapshots,
@@ -218,7 +226,12 @@ async fn change_worktree_files(mut worker: Worker, source: &Path, project: &Path
         Some(worktree.clone()),
     )
     .await;
+    (folder, panel, checkout)
+}
 
+async fn change_worktree_files(mut worker: Worker, source: &Path, project: &Path) {
+    let untouched = listing(project);
+    let (folder, panel, checkout) = bound_panel(&mut worker, source, project).await;
     let files = worker
         .files(&panel, |files| {
             lists(files, "notes.txt") && files.paste_file.is_some()
@@ -293,8 +306,87 @@ async fn change_worktree_files(mut worker: Worker, source: &Path, project: &Path
     assert_eq!(untouched, [("notes.txt".to_owned(), b"main".to_vec())]);
 }
 
-#[tokio::test]
-async fn a_worktree_files_panel_changes_only_its_checkout() {
+/// The panel still holds its last listing when the worktree goes away.
+async fn act_on_a_removed_worktree(mut worker: Worker, source: &Path, project: &Path) {
+    let untouched = listing(project);
+    let (folder, panel, checkout) = bound_panel(&mut worker, source, project).await;
+    let files = worker
+        .files(&panel, |files| {
+            lists(files, "notes.txt") && files.paste_file.is_some()
+        })
+        .await;
+    let page = files.page.clone().unwrap();
+    let revision = files.paste_file.as_ref().unwrap().0;
+    // Cate locks its worktrees, so Git wants the force twice.
+    let removed = checkout.to_str().unwrap();
+    git(
+        project,
+        &["worktree", "remove", "--force", "--force", removed],
+    );
+    let gone = |state: &Snapshot| {
+        matches!(panel_files(&state.screen, &panel), Some(FilesScreen::Browse(files))
+            if files.page.is_none() && files.cached.is_empty() && !files.listing_pending
+                && files.entry_error.is_none()
+                && files.listing_error.as_deref()
+                    == Some("This panel's worktree is not available here."))
+    };
+    worker.snapshots.wait_for(gone).await.unwrap();
+
+    // The checkout's own folder, and the workspace's with the same names.
+    for parent in [files.directory.clone(), FilePath::Utf8(".".into())] {
+        let entry = |name: &str| CreateEntryRequest {
+            parent: parent.clone(),
+            name: native(name),
+        };
+        for action in [
+            FilesAction::CreateEntry {
+                kind: CreateKind::File,
+                request: entry("draft.txt"),
+                page: page.clone(),
+            },
+            FilesAction::RenameEntry {
+                kind: FileEntryKind::File,
+                request: RenameEntryRequest {
+                    parent: parent.clone(),
+                    name: native("notes.txt"),
+                    new_name: FilePath::Utf8("final.txt".into()),
+                    observed: None,
+                },
+                page: page.clone(),
+            },
+            FilesAction::PasteFile {
+                parent: parent.clone(),
+                page: page.clone(),
+                revision,
+            },
+            FilesAction::RemoveEntry {
+                kind: FileEntryKind::File,
+                request: RemoveEntryRequest {
+                    entry: entry("notes.txt"),
+                    observed: None,
+                },
+                page: page.clone(),
+            },
+            FilesAction::OpenFile(parent.join_name(&native("notes.txt")).unwrap()),
+        ] {
+            worker.act(&folder, &panel, action).await;
+        }
+    }
+    // The worker takes requests in order, so this listing follows them all.
+    let primary = open_files_panel(&worker.requests, &mut worker.snapshots, &folder).await;
+    let files = worker
+        .files(&primary, |files| lists(files, "notes.txt"))
+        .await;
+    assert_eq!(files.paste_file.as_ref().unwrap().0, revision);
+    assert!(gone(&worker.snapshots.borrow()));
+    assert!(!checkout.exists());
+    assert_eq!(listing(project), untouched);
+}
+
+/// Runs `actions` against a worker, a folder to copy from and a repository.
+async fn with_worker<F: Future<Output = ()> + Send + 'static>(
+    actions: impl FnOnce(Worker, PathBuf, PathBuf) -> F,
+) {
     tokio::time::timeout(
         Duration::from_secs(60),
         Box::pin(async {
@@ -326,12 +418,13 @@ async fn a_worktree_files_panel_changes_only_its_checkout() {
                 closing,
                 quit_blockers: Default::default(),
             };
+            let worker = Worker {
+                requests,
+                snapshots,
+            };
+            let actions = actions(worker, source, project);
             let actions = tokio::spawn(async move {
-                let worker = Worker {
-                    requests,
-                    snapshots,
-                };
-                change_worktree_files(worker, &source, &project).await;
+                actions.await;
                 shutdown.send_replace(true);
             });
             Box::pin(owner.drive(device.workspaces())).await.unwrap();
@@ -346,4 +439,20 @@ async fn a_worktree_files_panel_changes_only_its_checkout() {
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn a_worktree_files_panel_changes_only_its_checkout() {
+    with_worker(|worker, source, project| async move {
+        change_worktree_files(worker, &source, &project).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_files_panel_whose_worktree_is_removed_refuses_every_action() {
+    with_worker(|worker, source, project| async move {
+        act_on_a_removed_worktree(worker, &source, &project).await;
+    })
+    .await;
 }

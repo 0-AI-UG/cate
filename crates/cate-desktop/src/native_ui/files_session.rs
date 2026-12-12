@@ -13,10 +13,10 @@ use super::{
     worker::BrowserCanvasDemand,
 };
 use cate_client::{
-    DirectoryAttachment, DirectoryConnection, DirectoryListingId, DirectoryState,
-    DocumentConnectionState, EditorCommand, EditorFailure, EditorIssue, EditorResult, EditorValue,
-    FileAttachment, FileConnectionIssue, FileReadId, FileReadResult, ListedDirectory, TrustState,
-    WorkspaceSearchId,
+    DirectoryAttachment, DirectoryConnection, DirectoryFailureReason, DirectoryListingId,
+    DirectoryState, DocumentConnectionState, EditorCommand, EditorFailure, EditorIssue,
+    EditorResult, EditorValue, FileAttachment, FileConnectionIssue, FileReadId, FileReadResult,
+    ListedDirectory, TrustState, WorkspaceSearchId,
 };
 use cate_desktop::{
     DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces, DocumentTransportError,
@@ -189,10 +189,12 @@ pub(super) enum FilesRoot {
 }
 
 impl FilesRoot {
-    fn source(&self) -> OpenSource {
+    /// Where the panel's files open from; none without its worktree.
+    fn source(&self) -> Option<OpenSource> {
         match self {
-            Self::Checkout { checkout, .. } => OpenSource::Worktree(checkout.clone()),
-            Self::Workspace | Self::Unavailable => OpenSource::Workspace(None),
+            Self::Workspace => Some(OpenSource::Workspace(None)),
+            Self::Checkout { checkout, .. } => Some(OpenSource::Worktree(checkout.clone())),
+            Self::Unavailable => None,
         }
     }
 }
@@ -416,8 +418,8 @@ impl FilesSession {
         editor_generation: &mut u64,
     ) {
         self.open(client);
-        if self.root != FilesRoot::Unavailable {
-            self.open_file(client, path, line, self.root.source(), editor_generation);
+        if let Some(source) = self.root.source() {
+            self.open_file(client, path, line, source, editor_generation);
         }
     }
 
@@ -428,10 +430,10 @@ impl FilesSession {
         editor_generation: &mut u64,
     ) {
         self.open(client);
-        if self.root != FilesRoot::Unavailable
+        if let Some(source) = self.root.source()
             && let Some(path) = path.filter(|path| file_export::extension(path).is_none())
         {
-            self.open_file(client, path, None, self.root.source(), editor_generation);
+            self.open_file(client, path, None, source, editor_generation);
         }
     }
 
@@ -591,8 +593,10 @@ impl FilesSession {
             {
                 return;
             }
-            if self.finish_file(client) {
-                self.open_file(client, path, None, self.root.source(), next_editor);
+            if let Some(source) = self.root.source()
+                && self.finish_file(client)
+            {
+                self.open_file(client, path, None, source, next_editor);
             }
             return;
         }
@@ -1161,10 +1165,12 @@ impl FilesSession {
                 // A worktree's file opens as its panel record names it.
                 let (path, source) = match (&self.root, observed) {
                     (FilesRoot::Checkout { .. }, None) => {
-                        let Some(local) = browser.local_path(&path) else {
+                        let (Some(local), Some(source)) =
+                            (browser.local_path(&path), self.root.source())
+                        else {
                             return;
                         };
-                        (local, self.root.source())
+                        (local, source)
                     }
                     (_, observed) => (path, OpenSource::Workspace(observed)),
                 };
@@ -1449,8 +1455,18 @@ impl FilesSession {
                 browser.collapse(&folder);
                 browser.directory = parent;
                 self.refresh_listing(client);
+            } else if matches!(&self.root, FilesRoot::Checkout { folder: root, .. } if *root == folder)
+                && matches!(&failure.reason, DirectoryFailureReason::Remote(error)
+                    if error.code == RpcErrorCode::Gone)
+            {
+                // The worktree itself was removed while the panel was open.
+                self.root = FilesRoot::Unavailable;
+                browser.cached.clear();
+                self.load_directory(client);
             }
-            if let Some(browser) = &mut self.browser {
+            if self.root != FilesRoot::Unavailable
+                && let Some(browser) = &mut self.browser
+            {
                 Arc::make_mut(browser).listing_error = Some(format!(
                     "Could not list this folder ({:?}).",
                     failure.reason
