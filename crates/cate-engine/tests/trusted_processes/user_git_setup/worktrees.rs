@@ -5,11 +5,12 @@ use super::super::{
 };
 use super::{Workspace, call, refused};
 use cate_model::{
-    Batch, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
-    WorktreeId,
+    Batch, Discard, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+    WindowId, WorktreeId,
 };
 use cate_protocol::{
-    DocumentRpcResult, RpcErrorCode,
+    ClosePreparation, DocumentRpcResult, Reply, RpcErrorCode, RpcMethod,
+    document_rpc::PrepareClose,
     file_rpc::FilePath,
     repository_rpc::{
         AdoptWorktree, AdoptWorktreeRequest, CheckoutSummary, CreateWorktree,
@@ -20,7 +21,14 @@ use cate_protocol::{
     runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
     terminal_rpc as terminal,
 };
-use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 use tokio::time::{sleep, timeout};
 
 /// A worktree made in a terminal on a new branch `name`, and adopted.
@@ -129,6 +137,43 @@ pub(super) async fn open(
 
 /// Starts the shell of `panel` and a program in it. Answers the terminal.
 async fn start_program(workspace: &mut Workspace, panel: &PanelId) -> u64 {
+    let terminal = type_into_shell(workspace, panel, "/bin/sleep 60\n").await;
+    timeout(Duration::from_secs(5), async {
+        while !terminal_catalog(&mut workspace.peer)
+            .await
+            .terminals
+            .iter()
+            .any(|entry| entry.cursor.terminal == terminal && entry.foreground.is_some())
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    terminal
+}
+
+/// The answers a person gives to lose everything `panels` hold now.
+async fn agree(workspace: &mut Workspace, panels: &[&PanelId]) -> BTreeMap<PanelId, Discard> {
+    let panels = panels.iter().map(|panel| (*panel).clone()).collect();
+    let reply = workspace
+        .peer
+        .call::<PrepareClose>(&ClosePreparation { panels })
+        .await;
+    let Reply::Ok(value) = reply else {
+        panic!("the close could not be prepared: {reply:?}");
+    };
+    let DocumentRpcResult::Value(blockers) = PrepareClose::decode_output(value).unwrap() else {
+        panic!("the close preparation was rejected");
+    };
+    let answers = blockers.into_iter();
+    answers
+        .map(|blocker| (blocker.panel, Discard::Work(blocker.stamp)))
+        .collect()
+}
+
+/// Starts the shell of `panel` and types `text`. Answers the terminal.
+async fn type_into_shell(workspace: &mut Workspace, panel: &PanelId, text: &str) -> u64 {
     let sessions = session_catalog(&mut workspace.peer).await.sessions;
     let session = sessions.into_iter().find(|item| item.id.panel == *panel);
     let session = session.unwrap().id;
@@ -157,23 +202,11 @@ async fn start_program(workspace: &mut Workspace, panel: &PanelId) -> u64 {
         sequence: 1,
         terminal,
         action: terminal::TerminalAction::Input {
-            bytes: b"/bin/sleep 60\n".to_vec(),
+            bytes: text.as_bytes().to_vec(),
         },
     };
     let sent = terminal_command(&mut workspace.peer, &input).await;
-    assert!(matches!(sent, cate_protocol::Reply::Ok(_)), "{sent:?}");
-    timeout(Duration::from_secs(5), async {
-        while !terminal_catalog(&mut workspace.peer)
-            .await
-            .terminals
-            .iter()
-            .any(|entry| entry.cursor.terminal == terminal && entry.foreground.is_some())
-        {
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    assert!(matches!(sent, Reply::Ok(_)), "{sent:?}");
     terminal
 }
 
@@ -205,7 +238,12 @@ fn discarding_deletes_the_checkout_its_branch_and_its_panels() {
         assert!(gone.path.join("new.txt").exists());
         assert_eq!(document(workspace).await.panels.len(), 4);
 
-        asked.discard.insert(program);
+        // Nor is a blanket permission an answer.
+        asked.discard = [(program.clone(), Discard::Anything)].into();
+        let error = refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert_eq!(error.code, RpcErrorCode::InvalidRequest);
+        asked.discard = agree(workspace, &[&program]).await;
+        assert_eq!(asked.discard.len(), 1);
         let receipt = call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
         assert_eq!(receipt, Default::default());
         assert!(!gone.path.exists());
@@ -295,7 +333,7 @@ fn panels_move_to_the_primary_checkout_when_the_setting_is_off() {
         let running = start_program(workspace, &shell).await;
         let mut asked = request(&checkout, Some(summary(workspace, &checkout).await));
         refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
-        asked.discard.insert(shell.clone());
+        asked.discard = agree(workspace, &[&shell]).await;
         call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
 
         let document = document(workspace).await;
@@ -431,6 +469,7 @@ fn records_git_lists_no_checkout_for_are_cleaned_up_with_their_panels() {
 
         let only = |worktree: &Checkout| ForgetMissingWorktreesRequest {
             worktree: Some(worktree.id.clone()),
+            discard: Default::default(),
         };
         let error = refused::<ForgetMissingWorktrees>(&mut workspace.peer, &only(&kept)).await;
         assert_eq!(error.code, RpcErrorCode::Conflict);
@@ -442,7 +481,10 @@ fn records_git_lists_no_checkout_for_are_cleaned_up_with_their_panels() {
         // A folder that lost its registration keeps its files.
         fs::write(moved.path.join("mine.txt"), "mine\n").unwrap();
         fs::remove_file(moved.path.join(".git")).unwrap();
-        let all = ForgetMissingWorktreesRequest { worktree: None };
+        let all = ForgetMissingWorktreesRequest {
+            worktree: None,
+            discard: Default::default(),
+        };
         call::<ForgetMissingWorktrees>(&mut workspace.peer, &all).await;
         let now = document(workspace).await;
         assert_eq!(now.worktrees.keys().collect::<Vec<_>>(), [&kept.id]);
@@ -460,13 +502,95 @@ fn one_running_program_keeps_every_missing_record() {
         start_program(workspace, &shell).await;
         fs::remove_dir_all(&busy.path).unwrap();
         fs::remove_dir_all(&idle.path).unwrap();
-        let all = ForgetMissingWorktreesRequest { worktree: None };
+        let mut all = ForgetMissingWorktreesRequest {
+            worktree: None,
+            discard: Default::default(),
+        };
         let error = refused::<ForgetMissingWorktrees>(&mut workspace.peer, &all).await;
         assert_eq!(error.code, RpcErrorCode::Conflict);
         let now = document(workspace).await;
         assert!(now.worktrees.contains_key(&busy.id) && now.worktrees.contains_key(&idle.id));
         assert!(now.panels.contains_key(&shell));
+
+        // The answer about that program lets both go.
+        all.discard = agree(workspace, &[&shell]).await;
+        call::<ForgetMissingWorktrees>(&mut workspace.peer, &all).await;
+        let now = document(workspace).await;
+        assert!(now.worktrees.is_empty() && now.panels.is_empty());
     });
+}
+
+/// A program that starts while Git removes the checkout was in nobody's
+/// answer: its panel stays, and its entry until it is cleaned up.
+#[test]
+fn a_program_started_while_git_runs_keeps_its_panel() {
+    run_with(async |workspace| {
+        let checkout = checkout(workspace, "topic").await;
+        let shell = open(
+            workspace,
+            1,
+            "shell",
+            PanelKind::Terminal,
+            Some(&checkout.id),
+        )
+        .await;
+        let quiet = open(workspace, 2, "quiet", PanelKind::Review, Some(&checkout.id)).await;
+        let [pipe, waits, runs] = ["go", "waits", "runs"]
+            .map(|name| workspace.home.join(name).to_str().unwrap().to_owned());
+        assert!(
+            Command::new("/usr/bin/mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // The shell itself waits for the hook, so nothing runs in it yet.
+        let typed = format!(
+            ": > '{waits}'; read -r line < '{pipe}'; /bin/sh -c ': > \"{runs}\"; exec /bin/sleep 60'\n"
+        );
+        type_into_shell(workspace, &shell, &typed).await;
+        wait_for(&waits).await;
+        let hook = workspace.root.join(".git/hooks/reference-transaction");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        // Git deletes the branch after the checkout.
+        fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\n[ -e '{runs}' ] && exit 0\necho go > '{pipe}'\nfor _ in 1 2 3 4 5 6 7 8 9 10; do [ -e '{runs}' ] && exit 0; sleep 0.5; done\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut asked = request(&checkout, Some(summary(workspace, &checkout).await));
+        asked.discard = agree(workspace, &[&shell, &quiet]).await;
+        assert!(asked.discard.is_empty(), "a waiting shell asks nothing");
+        let receipt = call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert_eq!((receipt.panels_kept, receipt.branch_error), (1, None));
+        assert!(!checkout.path.exists());
+        let now = document(workspace).await;
+        assert_eq!(now.panels.keys().collect::<Vec<_>>(), [&shell]);
+        assert!(now.worktrees.contains_key(&checkout.id));
+        assert_eq!(agree(workspace, &[&shell]).await.len(), 1, "it still runs");
+
+        let all = ForgetMissingWorktreesRequest {
+            worktree: None,
+            discard: agree(workspace, &[&shell]).await,
+        };
+        call::<ForgetMissingWorktrees>(&mut workspace.peer, &all).await;
+        let now = document(workspace).await;
+        assert!(now.worktrees.is_empty() && now.panels.is_empty());
+    });
+}
+
+async fn wait_for(path: &str) {
+    timeout(Duration::from_secs(5), async {
+        while !Path::new(path).exists() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
 }
 
 #[test]

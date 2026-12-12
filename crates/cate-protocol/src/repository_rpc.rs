@@ -266,6 +266,9 @@ pub struct WorktreeReports {
 pub struct ForgetMissingWorktreesRequest {
     /// Only this one; absent for every record Git lists no checkout for.
     pub worktree: Option<cate_model::WorktreeId>,
+    /// As in [`DiscardWorktreeRequest`].
+    #[serde(with = "cate_model::discards")]
+    pub discard: std::collections::BTreeMap<cate_model::PanelId, cate_model::Discard>,
 }
 
 /// Show an Editor's file in another checkout.
@@ -337,8 +340,10 @@ pub struct DiscardWorktreeRequest {
     /// What the confirmation showed; absent when the folder was missing or Git
     /// could not read it.
     pub shown: Option<CheckoutSummary>,
-    /// The bound panels whose running program or unsaved edits may be lost.
-    pub discard: std::collections::BTreeSet<cate_model::PanelId>,
+    /// The person's answers for the bound panels whose running program or
+    /// unsaved edits may be lost, never `Discard::Anything`.
+    #[serde(with = "cate_model::discards")]
+    pub discard: std::collections::BTreeMap<cate_model::PanelId, cate_model::Discard>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,6 +353,9 @@ pub struct DiscardedWorktree {
     pub folder_kept: bool,
     /// Why Git kept the branch.
     pub branch_error: Option<String>,
+    /// The panels that gained a program or edits while Git ran. They stay
+    /// open, and so does the worktree's record.
+    pub panels_kept: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

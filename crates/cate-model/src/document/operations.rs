@@ -221,7 +221,7 @@ pub struct Batch {
 
 /// Written as pairs, so a batch that discards nothing reads and hashes as it
 /// did when this was a list of panels: receipts and saved edits stay valid.
-mod discards {
+pub mod discards {
     use super::*;
     use serde::{Deserializer, Serializer, de::Error};
 

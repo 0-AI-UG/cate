@@ -4143,8 +4143,11 @@ inventory afterward.
 - `repository.discardWorktree` deletes a checkout and its branch with the
   user's Git, then closes its panels, or moves them to the primary checkout
   when `closeWorktreePanelsOnDelete` is off. The request carries the summary
-  the person saw and the panels whose running program or unsaved edit they
-  gave up; anything more to lose refuses it before Git starts. A folder Git no
+  the person saw and their answer for each panel with a running program or an
+  unsaved edit, as `document.prepareClose` stamped it; anything more to lose
+  refuses it before Git starts. `repository.forgetMissingWorktrees` takes the
+  same answers. A panel that gained work while Git ran stays open with the
+  worktree's record, and the receipt counts it. A folder Git no
   longer knows is kept and only its record goes. A branch Git keeps is
   reported. A moved terminal or editor starts again.
 

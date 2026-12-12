@@ -4,19 +4,18 @@
 //! error. The canvas only asks; the workspace's worktree lifecycle session
 //! calls the runtime.
 
-use super::{
-    super::{WorkspaceCanvas, terminal_close::close_asks},
-    MenuRow, RowKey, WorktreeMenu,
-};
+use super::{super::WorkspaceCanvas, MenuRow, RowKey, WorktreeMenu};
 use crate::native_ui::{
     bind_button_action,
     design::ActiveCateTheme,
     worker::Request,
-    worktree_lifecycle::{DiscardTargets, WorktreeBusy, WorktreeIntent, WorktreeLifecycleScreen},
+    worktree_lifecycle::{
+        CloseAnswers, PanelAnswers, WorktreeBusy, WorktreeIntent, WorktreeLifecycleScreen,
+    },
 };
 use cate_model::WorktreeId;
 use gpui_kit::{
-    AnyElement, Context, Role,
+    AnyElement, Context, Role, Window,
     base::Disableable,
     component::{
         Icon, Sizable,
@@ -109,29 +108,46 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Discarding `worktrees`, with their panels that ask before they close.
-    pub(super) fn discard_request(
-        &self,
-        worktrees: &[WorktreeId],
-        cx: &Context<Self>,
-    ) -> DiscardTargets {
-        let bound = self.document.panels.iter().filter(|(_, panel)| {
-            panel
-                .worktree
-                .as_ref()
-                .is_some_and(|id| worktrees.contains(id))
-        });
-        DiscardTargets {
-            worktrees: worktrees.to_vec(),
-            asking: bound
-                .map(|(panel, _)| panel)
-                .filter(|panel| {
-                    close_asks(self.terminals.get(*panel)).is_some()
-                        || self.unsaved_editor(panel, cx).is_some()
-                })
-                .cloned()
-                .collect(),
+    /// Asks about the panels of every one of `worktrees` before the first of
+    /// them goes (legacy `prepareWorktreeClose`), then hands over the answers.
+    /// One Cancel gives `None` and keeps them all.
+    pub(super) fn ask_then(
+        &mut self,
+        worktrees: Vec<WorktreeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<CloseAnswers>) + 'static,
+    ) {
+        if std::mem::replace(&mut self.dock_state.worktree_menu.asking, true) {
+            return;
         }
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let answers = async {
+                let mut answers = CloseAnswers::new();
+                for worktree in worktrees {
+                    let (edited, asked) = view
+                        .update_in(cx, |view, window, cx| {
+                            let edited = view.document.panels.iter().any(|(panel, record)| {
+                                record.worktree.as_ref() == Some(&worktree)
+                                    && view.unsaved_editor(panel, cx).is_some()
+                            });
+                            (edited, view.ask_worktree_close(&worktree, window, cx))
+                        })
+                        .ok()?;
+                    let discard = asked.await?;
+                    answers.insert(worktree, PanelAnswers { discard, edited });
+                }
+                Some(answers)
+            }
+            .await;
+            let _ = view.update(cx, |view, cx| {
+                view.dock_state.worktree_menu.asking = false;
+                then(view, answers);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(in crate::native_ui::canvas) fn send_worktree_intent(&mut self, intent: WorktreeIntent) {
@@ -228,15 +244,26 @@ impl WorkspaceCanvas {
                                 Button::new("canvas-worktree-confirm")
                                     .danger()
                                     .xsmall()
-                                    .label(confirmation.confirm),
+                                    .label(confirmation.confirm)
+                                    .disabled(self.dock_state.worktree_menu.asking),
                                 cx,
                                 move |view, window, cx| {
                                     cx.stop_propagation();
                                     view.focus_worktree_menu(window, cx);
-                                    view.send_worktree_intent(WorktreeIntent::Confirm(Arc::clone(
-                                        &confirm,
-                                    )));
-                                    cx.notify();
+                                    let confirmed = Arc::clone(&confirm);
+                                    view.ask_then(
+                                        confirm.discards(),
+                                        window,
+                                        cx,
+                                        move |view, answers| {
+                                            view.send_worktree_intent(match answers {
+                                                Some(answers) => {
+                                                    WorktreeIntent::Confirm(confirmed, answers)
+                                                }
+                                                None => WorktreeIntent::Cancel(confirmed),
+                                            });
+                                        },
+                                    );
                                 },
                             )),
                     )

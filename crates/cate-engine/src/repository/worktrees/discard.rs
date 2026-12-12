@@ -7,7 +7,7 @@ use crate::repository::{
     MAX_GIT_METADATA_BYTES,
     user_git::{HostedGit, UserGit},
 };
-use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId};
+use cate_model::{Discard, Document, Operation, PanelId, PanelKind, WorktreeId};
 use cate_protocol::repository_rpc::{CheckoutSummary, DiscardWorktreeRequest, DiscardedWorktree};
 use std::{
     ffi::{OsStr, OsString},
@@ -134,19 +134,32 @@ fn short_branch(summary: &CheckoutSummary) -> Result<Option<OsString>, RpcError>
         .transpose()
 }
 
-/// The edits that take every panel off worktree `id`: closed with `close`, else
-/// moved to the primary checkout. A terminal's session and an editor's unsaved
+/// A removal carries what the person was asked about, never a permission to
+/// lose whatever is there.
+pub(crate) fn answers_only(discard: &BTreeMap<PanelId, Discard>) -> Result<(), RpcError> {
+    if discard.values().any(|answer| *answer == Discard::Anything) {
+        return Err(error(
+            RpcErrorCode::InvalidRequest,
+            "Removing a worktree needs the answer given for each panel",
+        ));
+    }
+    Ok(())
+}
+
+/// The edits that take every panel but `kept` off worktree `id`: closed with
+/// `close`, else moved to the primary checkout. A terminal's session and an editor's unsaved
 /// edits belong to the checkout, so those panels start again.
 pub(crate) fn panel_operations(
     document: &Document,
     id: &WorktreeId,
     close: bool,
+    kept: &BTreeSet<PanelId>,
 ) -> (Vec<Operation>, BTreeSet<PanelId>) {
     let bound = || {
         document
             .panels
             .iter()
-            .filter(|(_, panel)| panel.worktree.as_ref() == Some(id))
+            .filter(|(name, panel)| panel.worktree.as_ref() == Some(id) && !kept.contains(*name))
     };
     let starts_again = |kind| matches!(kind, PanelKind::Terminal | PanelKind::Editor);
     let operations = bound()

@@ -290,7 +290,6 @@ impl WorkspaceCanvas {
     /// `worktree` before it is discarded. `None` means Cancel: the worktree
     /// stays, and a failure was already shown. Pass the map on to the removal
     /// unchanged, so that the runtime refuses when newer work turned up.
-    #[expect(dead_code, reason = "lane R's worktree discard asks through this")]
     pub(in crate::native_ui) fn ask_worktree_close(
         &mut self,
         worktree: &WorktreeId,

@@ -5,7 +5,7 @@ use super::{
     super::{
         files::{CreateKind, FilesSnapshot},
         files_session::FilesScreen,
-        worktree_lifecycle::{DiscardTargets, KeptEditor, WorktreeIntent},
+        worktree_lifecycle::{KeptEditor, WorktreeIntent},
     },
     files_panel_test::{open_files_panel, open_worktree_files_panel, panel_files},
     lifecycle_test::fixture_device,
@@ -441,11 +441,7 @@ async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
         folder: folder.clone(),
         intent,
     };
-    let targets = DiscardTargets {
-        worktrees: vec![worktree.clone()],
-        ..DiscardTargets::default()
-    };
-    let prepare = ask(WorktreeIntent::PrepareDiscard(targets));
+    let prepare = ask(WorktreeIntent::PrepareDiscard(vec![worktree.clone()]));
     worker.requests.send(prepare).await.unwrap();
     let settled = worker
         .snapshots
@@ -466,7 +462,7 @@ async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
          Its 1 open panel will be closed.\n\
          WARNING: uncommitted changes here will be lost."
     );
-    let confirm = ask(WorktreeIntent::Confirm(confirmation));
+    let confirm = ask(WorktreeIntent::Confirm(confirmation, Default::default()));
     worker.requests.send(confirm).await.unwrap();
     let settled = worker
         .snapshots

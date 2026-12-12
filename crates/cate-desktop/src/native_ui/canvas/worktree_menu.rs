@@ -77,6 +77,8 @@ pub(super) struct WorktreeMenu {
     window: Option<AnyWindowHandle>,
     /// What had the keyboard before: the focused element and its terminal.
     before: Option<(Option<FocusHandle>, Option<PanelId>)>,
+    /// Panels of worktrees that are about to go still ask.
+    asking: bool,
     /// The workspace's worktree lifecycle session, as last published.
     lifecycle: Arc<WorktreeLifecycleScreen>,
 }
@@ -670,8 +672,7 @@ impl WorkspaceCanvas {
                 .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
                     view.close_row_actions(window, cx);
-                    let targets = view.discard_request(&targets, cx);
-                    view.send_worktree_intent(WorktreeIntent::PrepareDiscard(targets));
+                    view.send_worktree_intent(WorktreeIntent::PrepareDiscard(targets.clone()));
                     cx.notify();
                 })),
             );

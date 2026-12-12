@@ -15,7 +15,7 @@ pub use document::{
     DockId, Document, DocumentError, EpochId, NodeId, Operation, PRIMARY_WORKTREE_COLOR, Panel,
     PanelClosure, PanelId, PanelKind, Placement, PlacementRootChange, PlacementTarget, Point, Rect,
     Relation, RelationId, ResizeAnchors, Side, SplitLayout, TerminalCloseReceipt, WORKTREE_COLORS,
-    Window, WindowId, Worktree, WorktreeId, WorktreeStatus,
+    Window, WindowId, Worktree, WorktreeId, WorktreeStatus, discards,
 };
 
 /// Dock geometry and drag-and-drop rules.

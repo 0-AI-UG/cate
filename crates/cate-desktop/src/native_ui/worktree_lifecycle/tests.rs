@@ -122,41 +122,45 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
     );
 }
 
-/// Legacy `prepareWorktreeClose`: one panel that asks keeps every entry.
 #[test]
-fn cleaning_up_runs_alone_and_stops_at_a_panel_that_asks() {
+fn cleaning_up_runs_alone() {
     let mut session = WorktreeLifecycle::default();
-    session.act(WorktreeIntent::ForgetMissing {
-        targets: DiscardTargets::default(),
-        all: true,
-    });
+    let all = ForgetMissingWorktreesRequest {
+        worktree: None,
+        discard: BTreeMap::new(),
+    };
+    session.act(WorktreeIntent::ForgetMissing(all.clone()));
     assert_eq!(session.screen().busy, Some(WorktreeBusy::Repository));
     session.act(WorktreeIntent::Initialize);
-    assert!(matches!(
-        session.job,
-        Some(Job::ForgetMissing { all: true, .. })
-    ));
+    assert!(matches!(&session.job, Some(Job::ForgetMissing(request)) if *request == all));
+}
 
-    let gone = WorktreeId::new("gone").unwrap();
-    let shell = PanelId::new("shell").unwrap();
-    let mut document = Document::default();
-    document.panels.insert(
-        shell.clone(),
-        Panel {
-            kind: PanelKind::Terminal,
-            title: "Terminal".into(),
-            canvas: None,
-            worktree: Some(gone.clone()),
-            fields: Default::default(),
-        },
-    );
-    let mut targets = DiscardTargets {
-        worktrees: vec![gone.clone()],
-        asking: BTreeSet::new(),
+/// Saving an Editor while its worktree closes changes the checkout. That file
+/// goes with it, as in legacy `discardWorktrees`; a new commit does not.
+#[test]
+fn a_file_saved_while_closing_goes_with_the_worktree() {
+    let shown = CheckoutSummary {
+        head: Some(LINKED_TIP.into()),
+        unshared: 1,
+        ..CheckoutSummary::default()
     };
-    assert!(nothing_asks(&document, &targets, &gone).is_ok());
-    targets.asking.insert(shell);
-    assert!(nothing_asks(&document, &targets, &gone).is_err());
+    let saved = CheckoutSummary {
+        unstaged: 1,
+        ..shown.clone()
+    };
+    assert_eq!(after_asking(shown.clone(), saved.clone()), saved);
+    for moved in [
+        CheckoutSummary {
+            head: Some(PRIMARY_TIP.into()),
+            ..saved.clone()
+        },
+        CheckoutSummary {
+            unshared: 2,
+            ..saved.clone()
+        },
+    ] {
+        assert_eq!(after_asking(shown.clone(), moved), shown);
+    }
 }
 
 /// The form shows the bases as they arrive, next to whatever else runs.
@@ -267,13 +271,6 @@ fn a_merge_needs_two_attached_distinct_branches() {
     );
 }
 
-fn targets(worktrees: &[&WorktreeId]) -> DiscardTargets {
-    DiscardTargets {
-        worktrees: worktrees.iter().map(|id| (*id).clone()).collect(),
-        ..DiscardTargets::default()
-    }
-}
-
 /// Legacy `discardWorktrees`: the confirmation names what is lost, and the
 /// request carries what was shown.
 #[test]
@@ -283,12 +280,12 @@ fn one_confirmation_names_everything_a_discard_loses() {
         branch: Some(FilePath::Utf8("refs/heads/feature".into())),
         ..CheckoutSummary::default()
     };
-    let confirm = |document: &Document, targets: &DiscardTargets, checkout, close| {
-        discard_confirmation(document, targets, vec![checkout], close).unwrap()
+    let confirm = |document: &Document, worktrees: &[WorktreeId], checkout, close| {
+        discard_confirmation(document, worktrees, vec![checkout], close).unwrap()
     };
     let shown = confirm(
         &document,
-        &targets(&[&id]),
+        std::slice::from_ref(&id),
         Checkout::Known(clean.clone()),
         true,
     );
@@ -305,7 +302,7 @@ fn one_confirmation_names_everything_a_discard_loses() {
             request: DiscardWorktreeRequest {
                 worktree: id.clone(),
                 shown: Some(clean.clone()),
-                discard: BTreeSet::new(),
+                discard: BTreeMap::new(),
             },
         }])
     );
@@ -324,36 +321,25 @@ fn one_confirmation_names_everything_a_discard_loses() {
         );
         panel
     };
-    let terminal = add("terminal", PanelKind::Terminal, Some(&id));
+    add("terminal", PanelKind::Terminal, Some(&id));
     add("editor", PanelKind::Editor, Some(&id));
-    let elsewhere = add("elsewhere", PanelKind::Terminal, None);
+    add("elsewhere", PanelKind::Terminal, None);
     let dirty = Checkout::Known(CheckoutSummary {
         untracked: 1,
         unshared: 2,
         ..clean
     });
-    let mut asked = DiscardTargets {
-        asking: [elsewhere].into(),
-        ..targets(&[&id])
-    };
     assert_eq!(
-        confirm(&document, &asked, dirty.clone(), true).detail,
+        confirm(&document, std::slice::from_ref(&id), dirty.clone(), true).detail,
         "This deletes the parallel branch and everything in it.\n\
          Its 2 open panels will be closed.\n\
          WARNING: uncommitted changes here will be lost.\n\
          WARNING: 2 unpublished commits will be lost."
     );
     assert!(
-        confirm(&document, &asked, dirty.clone(), false)
+        confirm(&document, std::slice::from_ref(&id), dirty, false)
             .detail
             .contains("Its 2 open panels will move to the primary checkout.")
-    );
-
-    // A running program or unsaved text is never ended by this answer.
-    asked.asking.insert(terminal);
-    assert_eq!(
-        discard_confirmation(&document, &asked, vec![dirty], true).unwrap_err(),
-        "Close the running programs and unsaved files in “Feature A” first."
     );
 }
 
@@ -367,7 +353,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
     document.worktrees.insert(other.clone(), record);
     let shown = discard_confirmation(
         &document,
-        &targets(&[&id, &other]),
+        &[id.clone(), other],
         vec![Checkout::Missing, Checkout::Unknown],
         true,
     )
@@ -386,7 +372,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
         panic!("{shown:?}");
     };
     assert!(entries.iter().all(|entry| entry.request.shown.is_none()));
-    assert!(discard_confirmation(&document, &targets(&[]), Vec::new(), true).is_err());
+    assert!(discard_confirmation(&document, &[], Vec::new(), true).is_err());
 }
 
 /// One operation at a time: a request while another runs or while a
@@ -397,10 +383,12 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     let (document, id, _) = fixture();
     let confirmation = || {
         let checkouts = vec![Checkout::Missing];
-        Arc::new(discard_confirmation(&document, &targets(&[&id]), checkouts, true).unwrap())
+        Arc::new(
+            discard_confirmation(&document, std::slice::from_ref(&id), checkouts, true).unwrap(),
+        )
     };
     let mut session = WorktreeLifecycle::default();
-    session.act(WorktreeIntent::PrepareDiscard(targets(&[&id])));
+    session.act(WorktreeIntent::PrepareDiscard(vec![id.clone()]));
     assert!(session.pending());
     assert_eq!(
         session.screen().busy,
@@ -420,13 +408,19 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     assert!(!session.pending());
 
     let stale = confirmation();
-    session.act(WorktreeIntent::Confirm(Arc::clone(&stale)));
+    session.act(WorktreeIntent::Confirm(
+        Arc::clone(&stale),
+        CloseAnswers::new(),
+    ));
     assert!(
         !session.pending(),
         "only the shown confirmation is answered"
     );
-    session.act(WorktreeIntent::Confirm(Arc::clone(&shown)));
-    assert!(matches!(&session.job, Some(Job::Apply(applied)) if Arc::ptr_eq(applied, &shown)));
+    session.act(WorktreeIntent::Confirm(
+        Arc::clone(&shown),
+        CloseAnswers::new(),
+    ));
+    assert!(matches!(&session.job, Some(Job::Apply(applied, _)) if Arc::ptr_eq(applied, &shown)));
     assert!(session.screen().confirmation.is_none());
 
     session.job = None;

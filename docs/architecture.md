@@ -1008,8 +1008,8 @@ pull request publishes the branch with an upstream, then asks `gh` to create one
 without `gh` the answer is GitHub's page for opening it by hand.
 The status answer also says whether the folder is a Git repository and names the
 Ready records whose checkout Git does not list. Cleaning up runs `git worktree
-prune` and retires those records with their panels, after checking that no
-panel would lose a program or an edit. It names none while a registration cannot
+prune` and retires those records with their panels, under the same answers as
+a discard. It names none while a registration cannot
 be verified. Starting a repository is `git init` with the user's Git.
 
 Discarding a worktree deletes its checkout and its branch, as legacy
@@ -1023,9 +1023,14 @@ agreed to lose changes, and `git branch -D`. A branch Git will not delete is
 reported and does not undo the removal.
 The runtime closes the bound panels after Git removed the checkout, or moves
 them to the primary checkout when `closeWorktreePanelsOnDelete` is off. A
-terminal that moves starts again there. Before Git runs, the runtime checks that
-every bound panel with a running program or unsaved edits was named in the
-request. The document record and the runtime's creation and adoption records of
+terminal that moves starts again there. The client asks about each running
+program and unsaved file in the bound panels first, as for any close, and for
+every worktree before the first one is removed; Cancel keeps them all. The
+request carries those answers as `document.prepareClose` stamped them, never a
+blanket permission, which the runtime refuses here. Before Git runs, the runtime
+checks that the answers cover everything the panels hold. It checks again once
+Git is done: a panel that gained a program or edits meanwhile stays open, as
+does the document record, and the receipt counts it. The document record and the runtime's creation and adoption records of
 the checkout go last, so a discard that was interrupted can be repeated.
 Missing Git registration does not authorize deleting a surviving folder or
 branch: only the record goes, and the receipt names the folder that stays. Permission

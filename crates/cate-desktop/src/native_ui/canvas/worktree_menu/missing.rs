@@ -8,6 +8,7 @@ use crate::native_ui::{
     worktree_lifecycle::WorktreeIntent,
 };
 use cate_model::{Document, WorktreeId};
+use cate_protocol::repository_rpc::ForgetMissingWorktreesRequest;
 use gpui_kit::{
     AnyElement, Context, Role,
     base::Disableable,
@@ -56,7 +57,8 @@ impl WorkspaceCanvas {
             return None;
         }
         let theme = &cx.cate().app;
-        let busy = self.dock_state.worktree_menu.lifecycle.busy.is_some();
+        let menu = &self.dock_state.worktree_menu;
+        let busy = menu.lifecycle.busy.is_some() || menu.asking;
         let forget = |button: Button, worktrees: Vec<WorktreeId>, all: bool| {
             bind_button_action(
                 button.ghost().xsmall().disabled(busy),
@@ -64,9 +66,19 @@ impl WorkspaceCanvas {
                 move |view, window, cx| {
                     cx.stop_propagation();
                     view.focus_worktree_menu(window, cx);
-                    let targets = view.discard_request(&worktrees, cx);
-                    view.send_worktree_intent(WorktreeIntent::ForgetMissing { targets, all });
-                    cx.notify();
+                    let only = worktrees.first().filter(|_| !all).cloned();
+                    view.ask_then(worktrees.clone(), window, cx, move |view, answers| {
+                        let Some(answers) = answers else { return };
+                        view.send_worktree_intent(WorktreeIntent::ForgetMissing(
+                            ForgetMissingWorktreesRequest {
+                                worktree: only,
+                                discard: answers
+                                    .into_values()
+                                    .flat_map(|answers| answers.discard)
+                                    .collect(),
+                            },
+                        ));
+                    });
                 },
             )
         };

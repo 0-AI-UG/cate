@@ -34,14 +34,16 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-/// The worktrees to discard, and what only the view knows of their panels.
+/// What the person answered for the panels of one worktree before it goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct DiscardTargets {
-    pub worktrees: Vec<WorktreeId>,
-    /// Terminals with a running program and editors with unsaved text. Closing
-    /// them asks first, so a worktree with one is not discarded yet.
-    pub asking: BTreeSet<PanelId>,
+pub(super) struct PanelAnswers {
+    /// Passed to the runtime unchanged, so that it refuses newer work.
+    pub discard: BTreeMap<PanelId, cate_model::Discard>,
+    /// An Editor had unsaved text, which may now be saved in the checkout.
+    pub edited: bool,
 }
+
+pub(super) type CloseAnswers = BTreeMap<WorktreeId, PanelAnswers>;
 
 /// What the Worktrees menu asks of the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,17 +61,14 @@ pub(super) enum WorktreeIntent {
     /// Bring the primary branch into worktree `id`; conflicts stay there.
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
-    PrepareDiscard(DiscardTargets),
-    /// Drop the entries of these worktrees, which Git no longer lists, or of
-    /// every such one.
-    ForgetMissing {
-        targets: DiscardTargets,
-        all: bool,
-    },
+    PrepareDiscard(Vec<WorktreeId>),
+    /// Drop the entries of worktrees Git no longer lists.
+    ForgetMissing(ForgetMissingWorktreesRequest),
     Initialize,
     /// Show an Editor's file in another checkout, from its tab.
     MoveEditor(MoveEditorRequest),
-    Confirm(Arc<WorktreeConfirmation>),
+    /// Confirmed, and every panel that asks before it closes was answered.
+    Confirm(Arc<WorktreeConfirmation>, CloseAnswers),
     Cancel(Arc<WorktreeConfirmation>),
     ShowError(String),
     DismissError,
@@ -163,6 +162,19 @@ pub(super) struct WorktreeConfirmation {
     action: Confirmed,
 }
 
+impl WorktreeConfirmation {
+    /// The worktrees that go, whose panels ask before they close.
+    pub fn discards(&self) -> Vec<WorktreeId> {
+        match &self.action {
+            Confirmed::Merge { .. } => Vec::new(),
+            Confirmed::Discard(entries) => entries
+                .iter()
+                .map(|entry| entry.request.worktree.clone())
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Confirmed {
     Merge {
@@ -194,10 +206,10 @@ enum Job {
     CreatePullRequest(Option<WorktreeId>),
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
-    PrepareDiscard(DiscardTargets),
-    ForgetMissing { targets: DiscardTargets, all: bool },
+    PrepareDiscard(Vec<WorktreeId>),
+    ForgetMissing(ForgetMissingWorktreesRequest),
     Initialize,
-    Apply(Arc<WorktreeConfirmation>),
+    Apply(Arc<WorktreeConfirmation>, CloseAnswers),
 }
 
 #[derive(Default)]
@@ -371,32 +383,17 @@ fn warnings(
     lines
 }
 
-fn nothing_asks(
-    document: &Document,
-    targets: &DiscardTargets,
-    id: &WorktreeId,
-) -> Result<(), String> {
-    if bound_panels(document, id).any(|panel| targets.asking.contains(panel)) {
-        return Err(format!(
-            "Close the running programs and unsaved files in “{}” first.",
-            worktree_label(document, id)
-        ));
-    }
-    Ok(())
-}
-
-/// One confirmation for every worktree in `targets`, whose `checkouts` were
+/// One confirmation for every one of `worktrees`, whose `checkouts` were
 /// read in the same order.
 fn discard_confirmation(
     document: &Document,
-    targets: &DiscardTargets,
+    worktrees: &[WorktreeId],
     checkouts: Vec<Checkout>,
     close_panels: bool,
 ) -> Result<WorktreeConfirmation, String> {
     let mut entries = Vec::new();
     let mut lost = Vec::new();
-    for (id, checkout) in targets.worktrees.iter().zip(checkouts) {
-        nothing_asks(document, targets, id)?;
+    for (id, checkout) in worktrees.iter().zip(checkouts) {
         lost.push(warnings(document, id, &checkout, close_panels));
         let shown = match checkout {
             Checkout::Known(summary) => Some(summary),
@@ -411,7 +408,7 @@ fn discard_confirmation(
             request: DiscardWorktreeRequest {
                 worktree: id.clone(),
                 shown,
-                discard: BTreeSet::new(),
+                discard: BTreeMap::new(),
             },
         });
     }
@@ -461,7 +458,7 @@ fn closes_panels(settings: &WorkspaceSettingsFeed) -> bool {
 async fn prepare_discard(
     client: &mut LocalReconnectSession,
     document: &Document,
-    targets: &DiscardTargets,
+    worktrees: &[WorktreeId],
 ) -> Result<WorktreeConfirmation, String> {
     let settings = client
         .read_workspace_settings()
@@ -472,10 +469,10 @@ async fn prepare_discard(
         .await
         .map_err(|error| failed("Reading the worktrees", &error))?;
     let mut checkouts = Vec::new();
-    for id in &targets.worktrees {
+    for id in worktrees {
         checkouts.push(read_checkout(client, document, &inventory, id).await);
     }
-    discard_confirmation(document, targets, checkouts, closes_panels(&settings))
+    discard_confirmation(document, worktrees, checkouts, closes_panels(&settings))
 }
 
 fn failed(what: &str, error: &DocumentTransportError) -> String {
@@ -539,7 +536,7 @@ impl WorktreeLifecycle {
                 }
                 return;
             }
-            WorktreeIntent::Confirm(confirmation) => {
+            WorktreeIntent::Confirm(confirmation, answers) => {
                 if self.job.is_some() || !self.shows(&confirmation) {
                     return;
                 }
@@ -550,7 +547,7 @@ impl WorktreeLifecycle {
                         .first()
                         .map(|entry| WorktreeBusy::Worktree(entry.request.worktree.clone())),
                 };
-                (Job::Apply(confirmation), busy)
+                (Job::Apply(confirmation, answers), busy)
             }
             _ if !idle => return,
             WorktreeIntent::Create(request) => (Job::Create(request), Some(WorktreeBusy::Creating)),
@@ -569,17 +566,16 @@ impl WorktreeLifecycle {
                 Job::PrepareMerge(id.clone()),
                 Some(WorktreeBusy::Worktree(id)),
             ),
-            WorktreeIntent::PrepareDiscard(targets) => {
-                let first = targets.worktrees.first().cloned();
+            WorktreeIntent::PrepareDiscard(worktrees) => {
+                let first = worktrees.first().cloned();
                 (
-                    Job::PrepareDiscard(targets),
+                    Job::PrepareDiscard(worktrees),
                     first.map(WorktreeBusy::Worktree),
                 )
             }
-            WorktreeIntent::ForgetMissing { targets, all } => (
-                Job::ForgetMissing { targets, all },
-                Some(WorktreeBusy::Repository),
-            ),
+            WorktreeIntent::ForgetMissing(request) => {
+                (Job::ForgetMissing(request), Some(WorktreeBusy::Repository))
+            }
             WorktreeIntent::Initialize => (Job::Initialize, Some(WorktreeBusy::Repository)),
         };
         self.screen.error = None;
@@ -707,19 +703,19 @@ impl WorktreeLifecycle {
                     Err(error) => Err(error),
                 }
             }
-            (Job::PrepareDiscard(targets), Some(document)) => {
-                prepare_discard(client, &document, &targets)
+            (Job::PrepareDiscard(worktrees), Some(document)) => {
+                prepare_discard(client, &document, &worktrees)
                     .await
                     .map(|confirmation| self.screen.confirmation = Some(Arc::new(confirmation)))
             }
-            (Job::ForgetMissing { targets, all }, Some(document)) => {
-                forget_missing(client, &document, &targets, all).await
-            }
+            (Job::ForgetMissing(request), Some(_)) => forget_missing(client, &request).await,
             (Job::Initialize, Some(_)) => client
                 .repository_initialize()
                 .await
                 .map_err(|error| format!("Couldn’t initialize git: {error}")),
-            (Job::Apply(confirmation), Some(_)) => apply(client, &confirmation).await,
+            (Job::Apply(confirmation, answers), Some(document)) => {
+                apply(client, &document, &confirmation, answers).await
+            }
         };
         // The row stays busy only while its confirmation is open.
         if self.screen.confirmation.is_none() {
@@ -813,24 +809,13 @@ async fn create_pull_request(
 /// `removeOrphanWorktree`. One refusal keeps them all.
 async fn forget_missing(
     client: &mut LocalReconnectSession,
-    document: &Document,
-    targets: &DiscardTargets,
-    all: bool,
+    request: &ForgetMissingWorktreesRequest,
 ) -> Result<(), String> {
-    for id in &targets.worktrees {
-        nothing_asks(document, targets, id)?;
-    }
-    let request = ForgetMissingWorktreesRequest {
-        worktree: targets.worktrees.first().filter(|_| !all).cloned(),
-    };
-    if !all && request.worktree.is_none() {
-        return Ok(());
-    }
     client
-        .repository_forget_missing_worktrees(&request)
+        .repository_forget_missing_worktrees(request)
         .await
         .map_err(|error| {
-            if all {
+            if request.worktree.is_none() {
                 format!("Cleanup failed: {error}")
             } else {
                 format!("Couldn’t remove this entry: {error}")
@@ -892,9 +877,21 @@ async fn prepare_merge(
     merge_confirmation(document, id, checkout, &primary, &linked)
 }
 
+/// What the person accepted to lose of a checkout that now holds `now`, after
+/// its panels asked: a file saved there goes with it, other commits do not.
+fn after_asking(shown: CheckoutSummary, now: CheckoutSummary) -> CheckoutSummary {
+    if now.branch == shown.branch && now.head == shown.head && now.unshared <= shown.unshared {
+        now
+    } else {
+        shown
+    }
+}
+
 async fn apply(
     client: &mut LocalReconnectSession,
+    document: &Document,
     confirmation: &WorktreeConfirmation,
+    mut answers: CloseAnswers,
 ) -> Result<(), String> {
     match &confirmation.action {
         Confirmed::Merge { request, .. } => client
@@ -913,8 +910,30 @@ async fn apply(
         Confirmed::Discard(entries) => {
             let mut errors = Vec::new();
             for entry in entries {
-                match client.repository_discard_worktree(&entry.request).await {
+                let mut request = entry.request.clone();
+                let closed = answers.remove(&request.worktree).unwrap_or_default();
+                request.discard = closed.discard;
+                if closed.edited
+                    && let Some(shown) = request.shown.take()
+                {
+                    let now = match selection(client, document, &request.worktree).await {
+                        Ok(checkout) => client.repository_worktree_summary(&checkout).await.ok(),
+                        Err(_) => None,
+                    };
+                    request.shown = Some(match now {
+                        Some(now) => after_asking(shown, now),
+                        None => shown,
+                    });
+                }
+                match client.repository_discard_worktree(&request).await {
                     Ok(receipt) => {
+                        if receipt.panels_kept > 0 {
+                            errors.push(format!(
+                                "“{}” was removed, but {} with newer work stayed open. Its entry is kept until you clean it up.",
+                                entry.label,
+                                plural(receipt.panels_kept as usize, "panel", "panels"),
+                            ));
+                        }
                         if let Some(error) = receipt.branch_error {
                             errors.push(format!(
                                 "Removed, but branch {} could not be deleted: {error}",

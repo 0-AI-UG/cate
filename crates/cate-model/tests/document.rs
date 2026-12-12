@@ -565,6 +565,47 @@ fn a_closed_canvas_comes_back_with_its_terminal_record() {
 }
 
 #[test]
+fn undo_does_not_bring_a_panel_back_to_a_worktree_that_is_gone() {
+    let mut document = two_panels();
+    let id = WorktreeId::new("checkout").unwrap();
+    let worktree = Worktree {
+        path: "/runtime-machine/checkout".into(),
+        color: "blue".into(),
+        label: None,
+        pr_number: None,
+        status: WorktreeStatus::Ready,
+    };
+    apply(
+        &mut document,
+        vec![
+            Operation::SetWorktree {
+                id: id.clone(),
+                worktree,
+            },
+            Operation::SetPanelWorktree {
+                id: p("a"),
+                worktree: Some(id.clone()),
+            },
+        ],
+    );
+    let before = document.clone();
+    apply(&mut document, vec![Operation::RemovePanel { id: p("a") }]);
+    let reopen = || Operation::CompareStatelessClosure {
+        closure: Box::new(before.stateless_closure(&document).unwrap()),
+        reopen: true,
+    };
+    let mut undone = document.clone();
+    apply(&mut undone, vec![reopen()]);
+    assert_eq!(undone.panels, before.panels);
+
+    let mut discarded = document.clone();
+    apply(&mut discarded, vec![Operation::RemoveWorktree { id }]);
+    let without = discarded.clone();
+    apply(&mut discarded, vec![reopen()]);
+    assert_eq!(discarded, without);
+}
+
+#[test]
 fn conditional_relation_restore_skips_a_removed_endpoint() {
     let mut document = canvas_document();
     let id = RelationId::new("relation").unwrap();

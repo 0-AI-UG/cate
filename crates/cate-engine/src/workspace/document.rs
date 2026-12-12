@@ -238,13 +238,15 @@ enum Command {
         oneshot::Sender<Result<Option<[u8; 16]>, CommandError>>,
     ),
     ReserveWorktreeBindings(oneshot::Sender<Result<WorktreeBindingReservation, CommandError>>),
-    /// Take the panels off a worktree that is being discarded, or with the
-    /// panels the person agreed to lose, only check that nothing else is lost.
+    /// Take the panels off a worktree that is being discarded, or without
+    /// `commit` only try it. Answers the panels with work `agreed` does not
+    /// cover; those stay.
     ReleaseWorktreePanels {
         worktree: WorktreeId,
         close: bool,
-        agreed: Option<BTreeSet<PanelId>>,
-        reply: oneshot::Sender<Result<(), CommandError>>,
+        agreed: BTreeMap<PanelId, Discard>,
+        commit: bool,
+        reply: oneshot::Sender<Result<BTreeSet<PanelId>, CommandError>>,
     },
     PublishWorktree(
         Box<(
@@ -736,40 +738,54 @@ impl DocumentHandle {
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
-    /// Whether closing (or moving, without `close`) the panels of `worktree`
-    /// loses only the running programs and unsaved edits of `agreed`.
+    /// Which panels of `worktree` hold a running program or unsaved edits that
+    /// `agreed` does not cover, if they were closed, or moved without `close`.
     pub(crate) async fn check_worktree_panels(
         &self,
-        worktree: WorktreeId,
+        worktree: &WorktreeId,
         close: bool,
-        agreed: BTreeSet<PanelId>,
-    ) -> Result<(), CommandError> {
-        self.worktree_panels(worktree, close, Some(agreed)).await
+        agreed: &BTreeMap<PanelId, Discard>,
+    ) -> Result<BTreeSet<PanelId>, CommandError> {
+        self.worktree_panels(worktree, close, agreed, false).await
     }
 
-    /// Close or move the panels of `worktree`, whose checkout is gone.
+    /// Close or move the panels of `worktree`, whose checkout is gone. Answers
+    /// those that stay because they gained work `agreed` does not cover.
     pub(crate) async fn release_worktree_panels(
         &self,
-        worktree: WorktreeId,
+        worktree: &WorktreeId,
         close: bool,
-    ) -> Result<(), CommandError> {
-        self.worktree_panels(worktree, close, None).await
+        agreed: &BTreeMap<PanelId, Discard>,
+    ) -> Result<BTreeSet<PanelId>, CommandError> {
+        self.worktree_panels(worktree, close, agreed, true).await
     }
 
     async fn worktree_panels(
         &self,
-        worktree: WorktreeId,
+        worktree: &WorktreeId,
         close: bool,
-        agreed: Option<BTreeSet<PanelId>>,
-    ) -> Result<(), CommandError> {
-        let (reply, receive) = oneshot::channel();
-        self.enqueue_mutation(Command::ReleaseWorktreePanels {
-            worktree,
-            close,
-            agreed,
-            reply,
-        })?;
-        receive.await.map_err(|_| CommandError::Stopped)?
+        agreed: &BTreeMap<PanelId, Discard>,
+        commit: bool,
+    ) -> Result<BTreeSet<PanelId>, CommandError> {
+        let deadline = Instant::now() + CLOSE_CHECK;
+        loop {
+            let (reply, receive) = oneshot::channel();
+            self.enqueue_mutation(Command::ReleaseWorktreePanels {
+                worktree: worktree.clone(),
+                close,
+                agreed: agreed.clone(),
+                commit,
+                reply,
+            })?;
+            match receive.await.map_err(|_| CommandError::Stopped)? {
+                Err(CommandError::InvalidBatch(reason))
+                    if reason == GUARD_BUSY && Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                result => return result,
+            }
+        }
     }
 
     pub(crate) async fn publish_worktree(
@@ -1014,47 +1030,50 @@ impl Owner {
         &mut self,
         worktree: &WorktreeId,
         close: bool,
-        agreed: Option<BTreeSet<PanelId>>,
-    ) -> Result<(), CommandError> {
-        let (operations, retired) = crate::repository::worktrees::discard::panel_operations(
-            &self.state.document,
-            worktree,
-            close,
-        );
+        mut agreed: BTreeMap<PanelId, Discard>,
+        commit: bool,
+    ) -> Result<BTreeSet<PanelId>, CommandError> {
+        use crate::repository::worktrees::discard::panel_operations;
+        let document = &self.state.document;
+        let (_, retired) = panel_operations(document, worktree, close, &BTreeSet::new());
+        let newer: BTreeSet<_> = self
+            .guard
+            .close_blockers(document, &retired)
+            .ok_or_else(|| CommandError::InvalidBatch(GUARD_BUSY.into()))?
+            .into_iter()
+            .filter(|blocker| {
+                !agreed
+                    .get(&blocker.panel)
+                    .is_some_and(|answer| answer.covers(&blocker.stamp))
+            })
+            .map(|blocker| blocker.panel)
+            .collect();
+        let (operations, retired) = panel_operations(document, worktree, close, &newer);
         if operations.is_empty() {
-            return Ok(());
+            return Ok(newer);
         }
-        let Some(agreed) = agreed else {
+        agreed.retain(|panel, _| retired.contains(panel));
+        let batch = Batch {
+            operations,
+            discard: agreed,
+        };
+        if commit {
             let key = self.next_key(REPOSITORY_CLIENT)?;
-            let batch = Batch {
-                operations,
-                discard: retired
-                    .into_iter()
-                    .map(|panel| (panel, Discard::Anything))
-                    .collect(),
-            };
             let mutation = DocumentMutation {
                 epoch: self.epoch.clone(),
                 base_sequence: self.state.sequence,
                 key,
                 batch,
             };
-            return self.apply(mutation, false, false, None).map(drop);
-        };
-        let batch = Batch {
-            operations,
-            discard: agreed
-                .intersection(&retired)
-                .map(|panel| (panel.clone(), Discard::Anything))
-                .collect(),
-        };
+            return self.apply(mutation, false, false, None).map(|_| newer);
+        }
         let guard = Arc::clone(&self.guard);
         self.state
             .document
             .clone()
             .apply_batch(&batch, |change| guard.check(change))
             .map_err(|error| CommandError::InvalidBatch(error.to_string()))
-            .map(drop)
+            .map(|_| newer)
     }
 
     fn move_editor(
@@ -1824,10 +1843,9 @@ impl Owner {
                             if result.is_ok() { due = None; }
                             let _ = reply.send(result);
                         }
-                        Some(Command::ReleaseWorktreePanels { worktree, close, agreed, reply }) => {
-                            let commits = agreed.is_none();
-                            let result = self.release_worktree_panels(&worktree, close, agreed);
-                            if commits && result.is_ok() {
+                        Some(Command::ReleaseWorktreePanels { worktree, close, agreed, commit, reply }) => {
+                            let result = self.release_worktree_panels(&worktree, close, agreed, commit);
+                            if commit && result.is_ok() {
                                 due.get_or_insert(Instant::now() + FLUSH_DELAY);
                             }
                             let _ = reply.send(result);

@@ -460,24 +460,24 @@ impl TrustHandle {
         };
         let trust = self.clone();
         let document = document.clone();
+        discard::answers_only(&request.discard)?;
         // Once Git has started, the records follow even if the RPC is canceled.
         tokio::spawn(async move {
             let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
-            document
-                .check_worktree_panels(
-                    request.worktree.clone(),
-                    close_panels,
-                    request.discard.clone(),
-                )
+            let newer = document
+                .check_worktree_panels(&request.worktree, close_panels, &request.discard)
                 .await
                 .map_err(|_| {
-                    conflict(
-                        "A program or unsaved edit in this worktree was not part of your answer. Nothing was removed.",
-                    )
+                    conflict("The worktree's panels could not be checked. Nothing was removed.")
                 })?;
+            if !newer.is_empty() {
+                return Err(conflict(
+                    "A program or unsaved edit in this worktree was not part of your answer. Nothing was removed.",
+                ));
+            }
             let observed = reservation.clone();
-            let worktree = request.worktree.clone();
-            let (receipt, retirement) = trust
+            let (worktree, agreed) = (request.worktree.clone(), request.discard.clone());
+            let (mut receipt, retirement) = trust
                 .worktree_operation(move |root, storage, _| {
                     let running = AtomicBool::new(false);
                     let receipt = discard::discard(
@@ -499,11 +499,14 @@ impl TrustHandle {
                 })
                 .await?;
             let kept = "The worktree was removed, but its panels and entry are still there. Discard it again.";
-            document
-                .release_worktree_panels(worktree, close_panels)
+            let stay = document
+                .release_worktree_panels(&worktree, close_panels, &agreed)
                 .await
                 .map_err(|_| conflict(kept))?;
-            if let Some(retirement) = retirement {
+            receipt.panels_kept = stay.len() as u32;
+            if let Some(retirement) = retirement
+                && stay.is_empty()
+            {
                 document
                     .publish_worktree(reservation, retirement)
                     .await
@@ -519,11 +522,11 @@ impl TrustHandle {
     }
 
     /// Let Git forget the checkouts that are gone, then retire every record it
-    /// lists none for, or only `only`, with its panels.
+    /// lists none for, or only the one asked for, with its panels.
     pub(crate) async fn forget_missing_worktrees(
         &self,
         document: &crate::DocumentHandle,
-        only: Option<cate_model::WorktreeId>,
+        request: cate_protocol::repository_rpc::ForgetMissingWorktreesRequest,
         git: crate::repository::HostedGit,
         close_panels: bool,
     ) -> Result<(), cate_protocol::RpcError> {
@@ -535,6 +538,7 @@ impl TrustHandle {
         };
         let trust = self.clone();
         let document = document.clone();
+        discard::answers_only(&request.discard)?;
         tokio::spawn(async move {
             let (operation, reservation) = trust.worktree_binding_reservation(&document).await?;
             let user_git = git.clone();
@@ -545,7 +549,7 @@ impl TrustHandle {
                 })
                 .await?;
             drop(operation);
-            if let Some(only) = only {
+            if let Some(only) = request.worktree {
                 if !missing.contains(&only) {
                     return Err(conflict(
                         "Git lists this worktree, or could not say. Its entry was kept.",
@@ -555,13 +559,17 @@ impl TrustHandle {
             }
             // One refusal keeps them all.
             for worktree in &missing {
-                document
-                    .check_worktree_panels(worktree.clone(), close_panels, Default::default())
+                let newer = document
+                    .check_worktree_panels(worktree, close_panels, &request.discard)
                     .await
-                    .map_err(|_| {
-                        conflict("A program or unsaved edit is still open in one of them.")
-                    })?;
+                    .map_err(|_| conflict("The panels in one of them could not be checked."))?;
+                if !newer.is_empty() {
+                    return Err(conflict(
+                        "A program or unsaved edit in one of them was not part of your answer.",
+                    ));
+                }
             }
+            let mut stayed = false;
             for worktree in missing {
                 let (_operation, reservation) =
                     trust.worktree_binding_reservation(&document).await?;
@@ -581,14 +589,23 @@ impl TrustHandle {
                     continue;
                 };
                 let kept = |_| conflict("An entry could not be removed. Clean up again.");
-                document
-                    .release_worktree_panels(worktree, close_panels)
+                let stay = document
+                    .release_worktree_panels(&worktree, close_panels, &request.discard)
                     .await
                     .map_err(kept)?;
+                if !stay.is_empty() {
+                    stayed = true;
+                    continue;
+                }
                 document
                     .publish_worktree(reservation, retirement)
                     .await
                     .map_err(kept)?;
+            }
+            if stayed {
+                return Err(conflict(
+                    "A panel with newer work stays open, and so does its entry. Clean up again.",
+                ));
             }
             Ok(())
         })

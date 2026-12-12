@@ -307,7 +307,7 @@ pub(crate) async fn call(
                 trust
                     .forget_missing_worktrees(
                         document,
-                        request.worktree,
+                        request,
                         git,
                         close_worktree_panels,
                     )

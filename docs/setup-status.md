@@ -580,12 +580,11 @@ in Git history and the sibling checkout.
   them. Commit hooks need Git 2.36. Stage still refuses files over 16 MiB.
 - More Git mutations in the Repository overlay and descriptor-bound Git
   metadata access. The worktree menu starts a worktree on a new branch from
-  any branch or open pull request. It refuses to discard a worktree with a
-  running program or unsaved file, where Electron asks about each first.
-- The worktree toolbar menu has no primary row in a direct workspace, and
-  cleaning up missing worktrees refuses while one has a running program or
-  unsaved file. The menu's rows, cleanup and dragged launch buttons have no
-  native acceptance test yet.
+  any branch or open pull request. Discard, Remove and Clean up ask about each
+  running program and unsaved file first.
+- The worktree toolbar menu has no primary row in a direct workspace. The
+  menu's rows, cleanup and dragged launch buttons have no native acceptance test
+  yet.
 - Live GitHub verification of PR link inspection.
 
 ### Agents and providers

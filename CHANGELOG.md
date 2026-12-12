@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Open in Cate shows what the pull request itself changed and opens a terminal in its worktree. It uses your own Git and the GitHub CLI.
 
+- Discarding a worktree in the Rust desktop, or cleaning up missing ones, asks about each running program and unsaved file first. A panel that starts new work meanwhile stays open.
+
 - Desktop browser status queries distinguish an answering control process from an available renderer.
 
 - The Unix desktop owns one browser host per workspace and reaps it on workspace close or device exit.
