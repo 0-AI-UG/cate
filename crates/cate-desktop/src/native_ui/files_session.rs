@@ -8,7 +8,8 @@ use super::{
     file_drop,
     file_export::{self, ExportFile},
     files::{
-        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, parent_folder, search_scope,
+        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, below, parent_folder,
+        search_scope,
     },
     worker::BrowserCanvasDemand,
 };
@@ -323,6 +324,41 @@ impl FilesSession {
             .then(|| self.browser.clone())
             .flatten();
         FilesPanelScreen { content, sidebar }
+    }
+
+    pub(super) fn cached_expanded_folders(&self) -> impl Iterator<Item = &FilePath> {
+        self.browser.as_ref().into_iter().flat_map(|browser| {
+            browser
+                .cached
+                .keys()
+                .filter(move |folder| **folder != browser.directory && browser.is_expanded(folder))
+        })
+    }
+
+    pub(super) fn refresh_cached_folder(&mut self, path: &FilePath, rows: Option<ListedDirectory>) {
+        let Some(browser) = self.browser.as_mut() else {
+            return;
+        };
+        if browser.directory == *path || !browser.is_expanded(path) {
+            return;
+        }
+        let Some(current) = browser.cached.get(path) else {
+            return;
+        };
+        if rows.as_ref().is_some_and(|rows| {
+            rows.entries == current.entries && rows.complete == current.complete
+        }) {
+            return;
+        }
+        let browser = Arc::make_mut(browser);
+        if let Some(rows) = rows {
+            browser.cached.insert(path.clone(), Arc::new(rows));
+        } else {
+            browser.cached.remove(path);
+            if below(&browser.directory, path).is_none() {
+                browser.collapse(path);
+            }
+        }
     }
 
     /// The Editor this session shows.

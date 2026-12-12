@@ -575,8 +575,8 @@ reads do not delay readiness.
 ### Paginated runtime directories
 
 `files.list` and `files.closeListing` give each connection up to
-`MAX_FILE_VIEWS` (8) directory cursors, one per Files view, each with one cached
-page. A request names a positive listing ID, a runtime-encoded
+`MAX_FILE_VIEWS` (8) live directory cursors and one extra cursor for advisory
+refreshes, each with one cached page. A request names a positive listing ID, a runtime-encoded
 relative path (`.` for root) and `after` (null or the previous page number). A
 page holds at most 128 entries and 32 KiB of names, with one lookahead entry; the
 directory is not capped or pre-scanned. Native order is kept. Types are file,
@@ -600,11 +600,11 @@ their targets cannot be opened.
   starts consume no ID and leave other cursors alone.
 - Completion closes iteration but keeps the final page for retries.
 - Close retires that cursor and cache and fences queued work for that ID, even
-  if no cursor opened yet. The last 16 closed IDs are fenced exactly and older
+  if no cursor opened yet. The last 18 closed IDs are fenced exactly and older
   ones fall below a floor, so a session holds bounded fence state. Closing one
   ID cannot affect another listing. The boolean reply reports whether close
   matched the cache, not whether the ID is reusable.
-- Disconnect retires the session. No expiry task: at most eight cursors per
+- Disconnect retires the session. No expiry task: at most nine cursors per
   session under the 64-session limit. Cursors sit outside the bulk budget.
 
 Listing work uses the capture permits. Iteration and cache publication happen in
@@ -3031,6 +3031,10 @@ editors that are opening or confirming an action two seconds to finish.
   until the caller opens a fresh cursor. Closing, replacing or disconnecting
   retires the poll. Native Files starts watching after the first page while
   visible. It observes membership; open buffers reconcile contents.
+- Desktop refreshes other expanded folders through one serial advisory cursor
+  for the workspace. Its results can update cached rows, but never replace the
+  active listing or its mutation receipt. An action on a cached row must still
+  obtain a live listing of that folder.
 - A disappeared directory or an ancestor replaced by a regular file
   invalidates the listing. An exact page retry uses the cached page while the
   listing is current; after a confirmed change, cached-page retry and

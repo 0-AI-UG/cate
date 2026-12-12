@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_ui::files::SearchDismissals;
+use crate::native_ui::files_panels::FilesPanels;
 use crate::native_ui::repository::file_path_label;
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
@@ -234,6 +235,112 @@ async fn editor_result(client: &mut LocalReconnectSession, view: FilesView) -> E
     })
     .await
     .expect("Editor view must receive its result")
+}
+
+#[tokio::test]
+async fn expanded_folders_refresh_without_replacing_the_active_listing() {
+    let workspace = Workspace::start(&[
+        (".gitignore", b"quiet/\n"),
+        ("quiet/old.txt", b"old"),
+        ("working/current.txt", b"current"),
+    ])
+    .await;
+    for args in [["init", "--quiet"], ["check-ignore", "quiet/old.txt"]] {
+        let output = Command::new("/usr/bin/git")
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(workspace.paths.workspace())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+    let (mut client, mut initial_files) = workspace.open(true).await;
+    assert_eq!(client.new_files_view(), initial_files.view());
+    assert!(initial_files.close(&mut client));
+    client.release_files_view(initial_files.view());
+    let panel = PanelId::new("cached-tree-refresh").unwrap();
+    client
+        .submit(cate_model::Batch {
+            operations: vec![cate_model::Operation::CreatePanel {
+                id: panel.clone(),
+                panel: cate_model::Panel {
+                    kind: cate_model::PanelKind::Editor,
+                    title: "Files".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: cate_model::PlacementTarget::Window {
+                    window: cate_model::WindowId::main(),
+                    stack: cate_model::DockId::new("cached-tree-refresh").unwrap(),
+                },
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    let mut panels = FilesPanels::new(false);
+    async fn shown(
+        panel: &PanelId,
+        panels: &mut FilesPanels,
+        client: &mut LocalReconnectSession,
+        ready: impl Fn(&FilesSnapshot) -> bool,
+    ) -> Arc<FilesSnapshot> {
+        timeout(Duration::from_secs(8), async {
+            loop {
+                panels.follow_document(client, &mut None, &mut 0).await;
+                panels.reconcile(client);
+                if let Some(screen) = panels.screens().remove(panel)
+                    && let FilesScreen::Browse(snapshot) = screen.content
+                    && ready(&snapshot)
+                {
+                    return snapshot;
+                }
+                let retry = panels.retry_deadline();
+                tokio::select! {
+                    result = client.step() => { result.unwrap(); }
+                    () = tokio::time::sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => {}
+                }
+            }
+        })
+        .await
+        .expect("Files tree did not refresh")
+    }
+
+    shown(&panel, &mut panels, &mut client, |view| view.page.is_some()).await;
+    for folder in [b"quiet".as_slice(), b"working".as_slice()] {
+        let folder = FilePath::UnixBytes(folder.to_vec());
+        panels.get_mut(&panel).unwrap().browse_action(
+            &mut client,
+            FilesAction::Expand(folder.clone()),
+            &mut 0,
+        );
+        shown(&panel, &mut panels, &mut client, |view| {
+            view.directory == folder && view.page.is_some()
+        })
+        .await;
+    }
+    let quiet = FilePath::UnixBytes(b"quiet".to_vec());
+    let active = shown(&panel, &mut panels, &mut client, |view| {
+        view.folder_page(&quiet).is_some()
+    })
+    .await
+    .page
+    .clone()
+    .unwrap();
+    fs::remove_file(workspace.paths.workspace().join("quiet/old.txt")).unwrap();
+    fs::write(workspace.paths.workspace().join("quiet/new.txt"), b"new").unwrap();
+    let refreshed = shown(&panel, &mut panels, &mut client, |view| {
+        view.folder_page(&quiet).is_some_and(|page| {
+            page.entries.len() == 1
+                && page.entries[0].name == FilePath::UnixBytes(b"new.txt".to_vec())
+        })
+    })
+    .await;
+    assert!(Arc::ptr_eq(refreshed.page.as_ref().unwrap(), &active));
+    assert!(refreshed.observes_entry_page(&refreshed.directory, &active));
+    workspace.stop(client).await;
 }
 
 #[tokio::test]

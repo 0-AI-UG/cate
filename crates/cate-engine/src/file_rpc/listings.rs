@@ -17,10 +17,12 @@ use std::{
 };
 use tokio::sync::watch;
 
+/// One extra cursor lets Files refresh cached rows without closing a live listing.
+const MAX_LISTINGS: usize = rpc::MAX_FILE_VIEWS + 1;
 /// Closed listing IDs fenced exactly; older ones fall below the floor.
-const MAX_FENCED_LISTINGS: usize = 2 * rpc::MAX_FILE_VIEWS;
+const MAX_FENCED_LISTINGS: usize = 2 * MAX_LISTINGS;
 
-/// The connection's directory listings: up to `MAX_FILE_VIEWS` live at once,
+/// The connection's directory listings: up to `MAX_LISTINGS` live at once,
 /// each with its own cursor, cached page, observed entries and watch.
 pub(super) struct Listings {
     open: AtomicBool,
@@ -284,7 +286,7 @@ impl Listings {
                 listing.clone()
             } else if registry.is_fenced(request.listing) {
                 return error(RpcErrorCode::Gone, "directory listing retired");
-            } else if registry.listings.len() >= rpc::MAX_FILE_VIEWS {
+            } else if registry.listings.len() >= MAX_LISTINGS {
                 return error(
                     RpcErrorCode::ResourceExhausted,
                     "too many open directory listings",
@@ -912,11 +914,11 @@ mod tests {
                 .is_ok(),
             "closing one listing retired another"
         );
-        for listing in 3..=rpc::MAX_FILE_VIEWS as u64 + 1 {
+        for listing in 3..=MAX_LISTINGS as u64 + 1 {
             assert!(matches!(open(listing, "left"), Reply::Ok(_)));
         }
         assert!(matches!(
-            open(rpc::MAX_FILE_VIEWS as u64 + 2, "left"),
+            open(MAX_LISTINGS as u64 + 2, "left"),
             Reply::Error(ref failure) if failure.code == RpcErrorCode::ResourceExhausted
         ));
     }

@@ -10,18 +10,25 @@ use super::{
     terminal_file_link::files_root,
     worker::admitted_epoch,
 };
-use cate_client::{DocumentConnectionIssue, FileAttachment, LocalEditId};
-use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
+use cate_client::{
+    DirectoryFailureReason, DirectoryListingId, DocumentConnectionIssue, FileAttachment,
+    LocalEditId,
+};
+use cate_desktop::{DesktopWorkspace, FilesView, LocalReconnectSession};
 use cate_model::{
     Batch, Document, EpochId, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus,
 };
-use cate_protocol::file_rpc::{FileHandoff, FilePath, MAX_FILE_VIEWS};
+use cate_protocol::{
+    RpcErrorCode,
+    file_rpc::{FileHandoff, FilePath, MAX_FILE_VIEWS},
+};
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::time::{Instant, sleep_until, timeout};
 
 /// How long leaving a workspace waits for editors to finish their actions.
 const SETTLE_DEADLINE: Duration = Duration::from_secs(2);
+const TREE_REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 
 /// The worktree a panel is bound to and where its record says it is.
 type Binding = Option<(WorktreeId, Option<(String, WorktreeStatus)>)>;
@@ -42,6 +49,7 @@ pub(super) struct FilesPanels {
     revealed_editors: BTreeMap<PanelId, u64>,
     wants_runtime_root: bool,
     runtime_root: Option<(FileAttachment, Option<String>)>,
+    tree_refresh: TreeRefresh,
 }
 
 impl FilesPanels {
@@ -54,6 +62,7 @@ impl FilesPanels {
             revealed_editors: BTreeMap::new(),
             wants_runtime_root: false,
             runtime_root: None,
+            tree_refresh: TreeRefresh::default(),
         }
     }
 
@@ -187,6 +196,7 @@ impl FilesPanels {
     pub fn retry_deadline(&self) -> Option<Instant> {
         self.sessions()
             .filter_map(FilesSession::retry_deadline)
+            .chain(self.tree_refresh.deadline)
             .min()
     }
 
@@ -247,6 +257,7 @@ impl FilesPanels {
         if !self.can_leave_editor() {
             return false;
         }
+        self.tree_refresh.retire(client);
         for session in self.sessions_mut() {
             if !session.leave_workspace(client).await {
                 return false;
@@ -310,6 +321,7 @@ impl FilesPanels {
             }
             !retired
         });
+        self.tree_refresh.step(client, &mut self.panels);
     }
 
     /// Follows the confirmed document: a removed or retargeted Files panel
@@ -463,6 +475,112 @@ impl FilesPanels {
         session.set_pdf_preview_available(self.pdf_preview_available);
         session.reconcile(client);
         session
+    }
+}
+
+/// One advisory listing per workspace updates cached rows without taking the
+/// live listing from the panel that owns it.
+#[derive(Default)]
+struct TreeRefresh {
+    view: Option<FilesView>,
+    flight: Option<RefreshingFolder>,
+    previous: Option<(PanelId, FilePath)>,
+    deadline: Option<Instant>,
+}
+
+struct RefreshingFolder {
+    listing: DirectoryListingId,
+    panel: PanelId,
+    owner: FilesView,
+    path: FilePath,
+}
+
+impl TreeRefresh {
+    fn retire(&mut self, client: &mut LocalReconnectSession) {
+        if let Some(view) = self.view {
+            client.close_directory(view);
+            client.release_files_view(view);
+        }
+        *self = Self::default();
+    }
+
+    fn step(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        panels: &mut BTreeMap<PanelId, FilesPanel>,
+    ) {
+        if admitted_epoch(client).is_none() {
+            if self.view.is_some() {
+                self.retire(client);
+            }
+            return;
+        }
+        if let Some(view) = self.view
+            && let Some(flight) = &self.flight
+        {
+            let page = client.take_directory_page(view);
+            let failure = client.take_directory_failure(view);
+            if page.is_none() && failure.is_none() {
+                return;
+            }
+            if let Some(panel) = panels
+                .get_mut(&flight.panel)
+                .filter(|panel| panel.session.view() == flight.owner)
+            {
+                if let Some(page) = page.filter(|page| page.listing == flight.listing) {
+                    panel
+                        .session
+                        .refresh_cached_folder(&flight.path, Some(page.page));
+                } else if failure.is_some_and(|failure| {
+                    failure.listing == flight.listing
+                        && matches!(failure.reason, DirectoryFailureReason::Remote(error)
+                            if error.code == RpcErrorCode::Gone)
+                }) {
+                    panel.session.refresh_cached_folder(&flight.path, None);
+                }
+            }
+            client.close_directory(view);
+            self.flight = None;
+            self.deadline = Some(Instant::now() + TREE_REFRESH_INTERVAL);
+            return;
+        }
+        if self
+            .deadline
+            .is_some_and(|deadline| Instant::now() < deadline)
+        {
+            return;
+        }
+        self.deadline = None;
+        let candidates = || {
+            panels.iter().flat_map(|(panel, files)| {
+                files
+                    .session
+                    .cached_expanded_folders()
+                    .map(move |path| (panel, path, files.session.view()))
+            })
+        };
+        let next = candidates()
+            .find(|(panel, path, _)| {
+                self.previous
+                    .as_ref()
+                    .is_none_or(|(previous, folder)| (*panel, *path) > (previous, folder))
+            })
+            .or_else(|| candidates().next());
+        if let Some((panel, path, owner)) = next {
+            self.previous = Some((panel.clone(), path.clone()));
+            let view = *self.view.get_or_insert_with(|| client.new_files_view());
+            match client.open_directory(view, path.clone()) {
+                Ok(listing) => {
+                    self.flight = Some(RefreshingFolder {
+                        listing,
+                        panel: panel.clone(),
+                        owner,
+                        path: path.clone(),
+                    })
+                }
+                Err(_) => self.deadline = Some(Instant::now() + TREE_REFRESH_INTERVAL),
+            }
+        }
     }
 }
 
