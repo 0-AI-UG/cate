@@ -9737,14 +9737,6 @@
             "line": 86,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu.rs",
-          "test": "tab_menus_follow_the_legacy_order_and_scope"
-        },
-        {
-          "source": {
-            "line": 86,
-            "column": 3
-          },
           "path": "crates/cate-desktop/src/native_ui/app_menu.rs",
           "test": "the_window_menu_moves_the_focused_panel_into_the_dock"
         },
@@ -25107,15 +25099,6 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
           "test": "claude_explicit_clear_and_following_session_start_reset_the_feed_only_once",
           "gap": "claude-explicit-clear-and-replacement-start-advance-separately"
-        },
-        {
-          "source": {
-            "line": 47,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
-          "test": "owned_codex_session_is_visible_before_its_first_authenticated_hook",
-          "gap": "codex-process-session-discovery-before-hook"
         }
       ],
       "targets": [
@@ -28284,8 +28267,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/codex_rollout_binding.rs",
-          "test": "root_rollout_binds_when_owned_codex_holds_duplicate_root_and_child_descriptors",
-          "gap": "codex-process-root-rollout-binding"
+          "test": "root_rollout_binds_when_owned_codex_holds_duplicate_root_and_child_descriptors"
         },
         {
           "source": {
@@ -31390,8 +31372,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
-          "test": "claude_pending_prompt_accepts_enter_from_another_client",
-          "gap": "agent-terminal-external-enter-before-deadline"
+          "test": "claude_pending_prompt_accepts_enter_from_another_client"
         },
         {
           "source": {
@@ -31407,8 +31388,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
-          "test": "claude_slash_command_delivery_settles_without_a_provider_turn",
-          "gap": "native-agent-slash-command-awaits-a-turn"
+          "test": "claude_slash_command_delivery_settles_without_a_provider_turn"
         },
         {
           "source": {
@@ -31416,8 +31396,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
-          "test": "owned_codex_session_is_visible_before_its_first_authenticated_hook",
-          "gap": "codex-process-session-discovery-before-hook"
+          "test": "owned_codex_session_is_visible_before_its_first_authenticated_hook"
         },
         {
           "source": {
@@ -31531,7 +31510,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
-          "test": "a_codex_terminal_that_exits_before_authentication_cannot_publish_its_transcript"
+          "test": "a_codex_terminal_that_exits_before_authentication_stops_publishing_its_transcript"
         }
       ],
       "targets": [
@@ -50356,10 +50335,6 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/editor.rs",
-          "test": "save_shortcuts_resolve_only_inside_the_workspace_editor"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/editor.rs",
           "test": "save_as_paths_preserve_names_and_reject_absolute_and_alias_components"
         },
         {
@@ -56930,10 +56905,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
           "test": "fresh_panels_have_no_state_and_only_terminals_keep_a_checkout"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu.rs",
-          "test": "tab_menus_follow_the_legacy_order_and_scope"
         }
       ]
     },
