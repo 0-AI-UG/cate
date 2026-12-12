@@ -1,12 +1,5 @@
-//! Legacy node appear and disappear animation (`useCanvasNodeStyle`): a new
-//! node fades in over 150 ms (ease-out); a node whose panels were closed
-//! leaves a frame that fades out over 150 ms while shrinking to 90% with
-//! legacy's 200 ms overshoot curve, and is gone after 200 ms. A node whose
-//! panels moved elsewhere leaves at once, like legacy.
-//!
-//! Legacy also scales an entering node up from 85%. Here a new node only
-//! fades: scaling its live content would resize terminal grids and browser
-//! surfaces measured from the drawn bounds.
+//! A new node fades in and scales up from 85%. A node whose panels were
+//! closed leaves a fading frame that shrinks to 90%. Moved nodes leave at once.
 
 use cate_model::{Canvas, CanvasId, Dock, Document, NodeId, PanelId, Rect};
 use std::{
@@ -15,8 +8,8 @@ use std::{
 };
 
 const FADE: Duration = Duration::from_millis(150);
-/// Legacy `EXIT_KEEP_MS`, also its transform transition.
-const EXIT_KEEP: Duration = Duration::from_millis(200);
+const TRANSFORM: Duration = Duration::from_millis(200);
+const ENTER_SCALE: f64 = 0.85;
 const EXIT_SCALE: f64 = 0.9;
 
 /// An exiting node's frame as drawn now.
@@ -77,9 +70,9 @@ impl NodeMotion {
         }
         self.known = current;
         self.entering
-            .retain(|_, started| now.saturating_duration_since(*started) < FADE);
+            .retain(|_, started| now.saturating_duration_since(*started) < TRANSFORM);
         self.exiting
-            .retain(|(_, started)| now.saturating_duration_since(*started) < EXIT_KEEP);
+            .retain(|(_, started)| now.saturating_duration_since(*started) < TRANSFORM);
     }
 
     /// How opaque `node` draws now: below 1 while it fades in.
@@ -89,23 +82,24 @@ impl NodeMotion {
         })
     }
 
+    /// Bounds of the visible frame. The mounted dock keeps its layout size.
+    pub fn frame(&self, node: &NodeId, rect: Rect, now: Instant) -> Rect {
+        self.entering.get(node).map_or(rect, |started| {
+            let grow = overshoot(progress(*started, now, TRANSFORM));
+            centered_scale(rect, ENTER_SCALE + (1.0 - ENTER_SCALE) * grow)
+        })
+    }
+
     /// The frames of closed nodes still leaving.
     pub fn exits(&self, now: Instant) -> Vec<Exit> {
         self.exiting
             .iter()
             .map(|(rect, started)| {
                 let fade = ease_out(progress(*started, now, FADE));
-                let shrink = overshoot(progress(*started, now, EXIT_KEEP));
+                let shrink = overshoot(progress(*started, now, TRANSFORM));
                 let scale = 1.0 - (1.0 - EXIT_SCALE) * shrink;
-                let width = rect.width * scale;
-                let height = rect.height * scale;
                 Exit {
-                    rect: Rect {
-                        x: rect.x + (rect.width - width) / 2.0,
-                        y: rect.y + (rect.height - height) / 2.0,
-                        width,
-                        height,
-                    },
+                    rect: centered_scale(*rect, scale),
                     opacity: (1.0 - fade) as f32,
                 }
             })
@@ -115,6 +109,17 @@ impl NodeMotion {
     /// True while a node still animates.
     pub fn running(&self) -> bool {
         !self.entering.is_empty() || !self.exiting.is_empty()
+    }
+}
+
+fn centered_scale(rect: Rect, scale: f64) -> Rect {
+    let width = rect.width * scale;
+    let height = rect.height * scale;
+    Rect {
+        x: rect.x + (rect.width - width) / 2.0,
+        y: rect.y + (rect.height - height) / 2.0,
+        width,
+        height,
     }
 }
 
@@ -214,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_node_fades_in_over_150_ms_but_a_shown_canvas_does_not() {
+    fn a_new_node_fades_and_scales_about_its_center() {
         let id = CanvasId::new("canvas").unwrap();
         let start = Instant::now();
         let mut motion = NodeMotion::default();
@@ -232,12 +237,30 @@ mod tests {
         motion.observe(Some(&id), Some(&both), &document(&["p", "q"]), start);
         let b = NodeId::new("b").unwrap();
         assert_eq!(motion.opacity(&b, start), 0.0);
+        assert_eq!(
+            motion.frame(&b, rect(), start),
+            Rect {
+                x: 115.0,
+                y: 107.5,
+                width: 170.0,
+                height: 85.0,
+            }
+        );
         let half = motion.opacity(&b, start + Duration::from_millis(75));
         assert!(half > 0.5 && half < 1.0, "ease-out is past halfway: {half}");
         assert_eq!(motion.opacity(&b, start + FADE), 1.0);
         assert_eq!(motion.opacity(&NodeId::new("a").unwrap(), start), 1.0);
         motion.observe(Some(&id), Some(&both), &document(&["p", "q"]), start + FADE);
+        assert!(motion.running(), "the transform outlasts the fade");
+        assert!(motion.frame(&b, rect(), start + FADE).width > rect().width);
+        motion.observe(
+            Some(&id),
+            Some(&both),
+            &document(&["p", "q"]),
+            start + TRANSFORM,
+        );
         assert!(!motion.running());
+        assert_eq!(motion.frame(&b, rect(), start + TRANSFORM), rect());
     }
 
     #[test]
@@ -261,7 +284,7 @@ mod tests {
             panic!("one leaving frame");
         };
         assert_eq!((first.rect, first.opacity), (rect(), 1.0));
-        let [end] = motion.exits(start + EXIT_KEEP)[..] else {
+        let [end] = motion.exits(start + TRANSFORM)[..] else {
             panic!("one leaving frame");
         };
         assert!(end.opacity == 0.0 && (end.rect.width - 180.0).abs() < 1e-6);
@@ -270,7 +293,7 @@ mod tests {
             Some(&id),
             Some(&canvas(&[])),
             &document(&["p"]),
-            start + EXIT_KEEP,
+            start + TRANSFORM,
         );
         assert!(!motion.running());
     }

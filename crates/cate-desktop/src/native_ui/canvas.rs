@@ -1500,6 +1500,7 @@ impl WorkspaceCanvas {
                 let dimmed = emphasis != node_dock::NodeEmphasis::Active;
                 let peeked = self
                     .dock_state
+                let frame = self.dock_state.node_motion.frame(id, rect, now);
                     .peek
                     .as_ref()
                     .and_then(|peek| peek.node.as_ref());
@@ -1550,10 +1551,10 @@ impl WorkspaceCanvas {
                     div()
                         .id(format!("canvas-node-{}", id.as_str()))
                         .absolute()
-                        .left(px(rect.x as f32))
-                        .top(px(rect.y as f32))
-                        .w(px(rect.width as f32))
-                        .h(px(rect.height as f32))
+                        .left(px(frame.x as f32))
+                        .top(px(frame.y as f32))
+                        .w(px(frame.width as f32))
+                        .h(px(frame.height as f32))
                         .overflow_hidden()
                         .rounded(px(node_dock::NODE_RADIUS))
                         .border_1()
@@ -1584,14 +1585,24 @@ impl WorkspaceCanvas {
                             cx.stop_propagation();
                             cx.notify();
                         }))
-                        .children(self.render_node_dock(id, node, rect, &bodies, cx))
-                        .when(dimmed, |frame| {
-                            frame.child(node_dock::dim_overlay(
-                                matches!(node.dock, Dock::Split { .. }),
-                                node_dim,
-                            ))
-                        })
-                        .children(self.node_resize_handles(id, rect, cx)),
+                        // Keep terminal grids and browser viewport dimensions stable
+                        // while the outer frame grows around the mounted dock.
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(((frame.width - rect.width) / 2.0) as f32))
+                                .top(px(((frame.height - rect.height) / 2.0) as f32))
+                                .w(px(rect.width as f32))
+                                .h(px(rect.height as f32))
+                                .children(self.render_node_dock(id, node, rect, &bodies, cx))
+                                .when(dimmed, |dock| {
+                                    dock.child(node_dock::dim_overlay(
+                                        matches!(node.dock, Dock::Split { .. }),
+                                        node_dim,
+                                    ))
+                                })
+                                .children(self.node_resize_handles(id, rect, cx)),
+                        ),
                 )
             }));
             // Closed nodes' frames, leaving.
