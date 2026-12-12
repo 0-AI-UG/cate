@@ -1450,16 +1450,20 @@ and recorded provider charges when the transcript supplies them.
 Pi history reads bounded JSONL from an explicitly configured separate store.
 The checkout bucket and session header must agree with the admitted native
 path. Inherited entries in a fork are skipped using the recorded creation
-time. Usage groups tokens by upstream provider and model, and uses a
-reported charge when Pi marks it as supplied by the provider.
+time. Usage groups tokens by upstream provider and model, uses the model last
+chosen for a record that names none, and uses Pi's recorded cost when it is
+above zero.
 The historical usage RPC reads a bounded day range for one configured
 provider. The desktop supplies calendar-day boundaries resolved in its
 device time zone. The runtime groups timestamps against those boundaries.
 Each workspace connection holds one scan, and an opaque
 continuation resumes the exact provider, range, and boundaries. The desktop
 displays per-day, per-model totals after the scan finishes.
-Historical cost estimates use a snapshot of the workspace's configured USD
-rates and model overrides. A scan applies that snapshot across continuation.
+Historical cost estimates use LiteLLM's public model rates, with the
+workspace's configured USD rates and model overrides over them. The runtime
+downloads the public table at most once a day when usage is read, sends
+nothing about the workspace, and keeps a compact copy in private data for use
+offline. A scan applies one snapshot of these prices across continuation.
 Totals identify incomplete pricing, and missing prices leave token totals
 available.
 

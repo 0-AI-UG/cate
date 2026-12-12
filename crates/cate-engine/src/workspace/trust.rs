@@ -100,6 +100,8 @@ struct Inner {
     /// The workspace settings: the `cli*` caller policy, the terminal
     /// scrollback and the usage price overrides.
     settings: crate::workspace::SettingsView,
+    /// Set where the runtime may download public model rates.
+    model_rates: std::sync::OnceLock<Arc<crate::agent_usage::ModelRates>>,
     _endpoint: Arc<RuntimeEndpoint>,
 }
 
@@ -125,6 +127,15 @@ impl TrustHandle {
     /// The Cate API policy callers are admitted under now.
     pub(crate) fn cli_policy(&self) -> cate_protocol::cli_rpc::CliPolicy {
         self.inner.settings.cli_policy()
+    }
+
+    /// Prices usage with public model rates, downloaded once a day.
+    pub(crate) fn enable_model_rates(&self) {
+        let directory = self.inner._endpoint.paths().directory();
+        let _ = self
+            .inner
+            .model_rates
+            .set(crate::agent_usage::ModelRates::new(directory));
     }
 
     /// Agents observe the Cate API policy; tell them it moved.
@@ -782,6 +793,7 @@ impl RuntimeEndpoint {
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
                 root_identity,
                 settings,
+                model_rates: std::sync::OnceLock::new(),
                 _endpoint: self,
             }),
         })

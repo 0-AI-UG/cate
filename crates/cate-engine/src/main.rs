@@ -582,6 +582,7 @@ fn serve(
                     .and_then(|engine| Some(engine.parent()?.join("cate")));
                 runtime.enable_agent_discovery(bridge)?;
             }
+            runtime.enable_model_rates();
             if let Some(program)=login_program {
                 let sessions=runtime.terminal_sessions().expect("composed terminal owner");
                 sessions.configure_startup_login(program.clone(),std::time::Duration::from_secs(8))?;

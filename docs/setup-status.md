@@ -584,8 +584,7 @@ in Git history and the sibling checkout.
   their installed CLIs.
 - Threads from every open workspace, hover peek, completion age and a
   Snooze custom date picker.
-- Historical usage for more providers, subscription limits beyond Claude
-  Code and Codex, a bundled price catalog, and Grok production billing.
+- Refreshing model prices on demand, and Grok production billing.
 - Skills: automated index publication and hosted runs, credential-backed
   previews, private GitHub sources, unsupported filename collation in
   mirror digests and the 2 MiB mirror member limit.

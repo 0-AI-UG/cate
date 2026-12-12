@@ -1,7 +1,7 @@
-//! Workspace usage prices: the known model rates in `agent-usage-prices.json`
-//! and the person's `usagePriceOverrides` workspace setting.
+//! Workspace usage prices: the downloaded model rates, those of
+//! `agent-usage-prices.json` over them, and the person's `usagePriceOverrides` workspace setting.
 
-use super::{UsagePrices, UsageRate};
+use super::{RateTable, UsagePrices, UsageRate};
 use cate_foundation::{JsonStore, StoreError};
 use cate_protocol::agent_rpc::{UsagePriceRate, valid_usage_price_model};
 use serde::{Deserialize, Serialize};
@@ -39,9 +39,14 @@ impl PriceFile {
 }
 
 impl UsagePrices {
-    /// The known rates of `directory` with the `usagePriceOverrides` setting
-    /// on top. An override entry that is not a price is skipped.
-    pub(crate) fn load_workspace(directory: &Path, overrides: &Value) -> Result<Self, StoreError> {
+    /// The downloaded rates, the known rates of `directory` and the
+    /// `usagePriceOverrides` setting, the later ones first. An override entry
+    /// that is not a price is skipped.
+    pub(crate) fn load_workspace(
+        directory: &Path,
+        downloaded: Option<&RateTable>,
+        overrides: &Value,
+    ) -> Result<Self, StoreError> {
         let known = JsonStore::new(&directory.join(FILE_NAME), MAX_FILE_BYTES, PriceFile::valid)?
             .read_only()?
             .unwrap_or_default()
@@ -55,7 +60,9 @@ impl UsagePrices {
                 valid_usage_price_model(model).then(|| (model.clone(), rate))
             })
             .collect();
-        Ok(Self::new(rates(known), rates(overrides)))
+        let mut all = downloaded.cloned().unwrap_or_default();
+        all.extend(rates(known));
+        Ok(Self::new(all, rates(overrides)))
     }
 }
 

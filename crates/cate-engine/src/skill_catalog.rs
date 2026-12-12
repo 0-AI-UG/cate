@@ -14,7 +14,7 @@ const SKILL_RECORD: &str = ".cate-skill.json";
 const MAX_SKILL_RECORD_BYTES: usize = 1024 * 1024;
 mod curated;
 mod external;
-mod http;
+pub(crate) mod http;
 mod legacy;
 mod mirror;
 mod preview;

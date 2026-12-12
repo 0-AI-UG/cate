@@ -42,6 +42,11 @@ pub(crate) use opencode::{
 #[cfg(unix)]
 pub(crate) use pi::HistoricalPiUsage;
 #[cfg(unix)]
+#[path = "agent_usage/model_rates.rs"]
+mod model_rates;
+#[cfg(unix)]
+pub(crate) use model_rates::{ModelRates, RateTable};
+#[cfg(unix)]
 #[path = "agent_usage/price_file.rs"]
 pub(crate) mod price_file;
 

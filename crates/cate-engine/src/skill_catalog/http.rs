@@ -4,14 +4,14 @@ use std::time::{Duration, SystemTime};
 const NETWORK_DEADLINE: Duration = Duration::from_secs(8);
 
 #[derive(Debug)]
-pub(super) enum DownloadError {
+pub(crate) enum DownloadError {
     Unavailable,
     Status(StatusCode),
     RateLimited(Duration),
     TooLarge,
 }
 
-pub(super) fn client() -> Result<Client, DownloadError> {
+pub(crate) fn client() -> Result<Client, DownloadError> {
     Client::builder()
         .https_only(true)
         .no_proxy()
@@ -42,7 +42,7 @@ pub(super) async fn github_get(url: Url, accept: &str) -> Result<Response, Downl
         .map_err(|_| DownloadError::Unavailable)
 }
 
-pub(super) async fn read_body(
+pub(crate) async fn read_body(
     mut response: Response,
     limit: usize,
 ) -> Result<Vec<u8>, DownloadError> {

@@ -279,6 +279,10 @@ impl LocalRuntime {
             .0
             .enable_agent_discovery(hook_bridge)
     }
+    /// Price agent usage with public model rates, downloaded once a day.
+    pub fn enable_model_rates(&self) {
+        self.trust().enable_model_rates();
+    }
     /// Clear an exact deliberate stop after restoration and before readiness.
     pub async fn complete_explicit_start(&mut self) -> io::Result<()> {
         let Some(epoch) = self.resume_stop.clone() else {
