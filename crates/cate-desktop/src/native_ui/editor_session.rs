@@ -575,9 +575,11 @@ impl EditorSession {
 
     fn publish_snapshot(&mut self, client: &LocalReconnectSession, view: FilesView) {
         let head = self.head.as_ref();
-        let read_only = !self.ready
-            || self.buffer_read_only
-            || head.is_none_or(|head| head.persistence_blocked);
+        // A verified, previously writable buffer can take a local draft
+        // while offline. Writing still requires the current attachment.
+        let read_only = self.buffer_read_only
+            || self.snapshot.draft_basis.is_none()
+            || head.is_some_and(|head| head.persistence_blocked);
         let dirty = self.desired.is_some() || head.is_some_and(|head| head.dirty);
         let conflict = self.competing_draft || head.is_some_and(|head| head.external.is_some());
         let busy = self.in_flight || self.retry.is_some() || (self.open && self.ready);

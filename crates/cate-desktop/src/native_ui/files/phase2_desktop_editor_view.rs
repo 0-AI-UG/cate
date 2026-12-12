@@ -34,6 +34,84 @@ async fn editor_snapshot(
 }
 
 #[tokio::test]
+async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer() {
+    let workspace = Workspace::start(&[("note.txt", b"base\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let (mut peer, mut peer_files) = workspace.open_as("peer-files-draft", false).await;
+    let (mut generation, mut peer_generation) = (0, 0);
+    for (client, files, generation) in [
+        (&mut client, &mut files, &mut generation),
+        (&mut peer, &mut peer_files, &mut peer_generation),
+    ] {
+        files.browse_action(client, FilesAction::OpenFile(path("note.txt")), generation);
+    }
+    let original = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.text.as_deref() == Some("base\n") && view.draft_basis.is_some() && !view.busy
+    })
+    .await;
+    let peer_original = editor_snapshot(&mut peer_files, &mut peer, peer_generation, |view| {
+        view.text.as_deref() == Some("base\n") && view.draft_basis.is_some() && !view.busy
+    })
+    .await;
+
+    client.stop();
+    files.reconcile(&mut client);
+    let FilesScreen::Editor(offline_id, offline) = files.screen() else {
+        panic!("disconnect retired the editor");
+    };
+    assert_eq!(offline_id, generation);
+    assert!(
+        !offline.read_only,
+        "an admitted buffer can take a local draft"
+    );
+    assert!(offline.save_source.is_none());
+    files.draft(
+        generation,
+        &EditorDraftInput {
+            revision: 1,
+            basis: original.draft_basis.clone().unwrap(),
+            text: Some("offline draft\n".into()),
+        },
+    );
+    files.reconcile(&mut client);
+    assert!(
+        matches!(files.screen(), FilesScreen::Editor(current, ref view)
+        if current == generation && view.dirty && view.text.as_deref() == Some("offline draft\n"))
+    );
+
+    peer_files.draft(
+        peer_generation,
+        &EditorDraftInput {
+            revision: 1,
+            basis: peer_original.draft_basis.clone().unwrap(),
+            text: Some("peer draft\n".into()),
+        },
+    );
+    editor_snapshot(&mut peer_files, &mut peer, peer_generation, |view| {
+        view.text.as_deref() == Some("peer draft\n") && view.dirty && !view.busy
+    })
+    .await;
+
+    client.retry().unwrap();
+    let conflicted = editor_snapshot(&mut files, &mut client, generation, |view| {
+        view.conflict && view.resolution.is_some() && !view.busy
+    })
+    .await;
+    assert_eq!(conflicted.text.as_deref(), Some("offline draft\n"));
+    assert!(conflicted.save_source.is_none());
+    assert!(
+        matches!(peer_files.screen(), FilesScreen::Editor(_, ref view)
+        if view.text.as_deref() == Some("peer draft\n"))
+    );
+    assert_eq!(
+        fs::read(workspace.paths.workspace().join("note.txt")).unwrap(),
+        b"base\n"
+    );
+    peer.stop();
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 #[ignore = "gap: files-editor-accepts-preview-intent-for-a-plain-source-file"]
 async fn preview_mode_actions_stay_with_the_current_markdown_file_and_reject_plain_source() {
     let workspace = Workspace::start(&[
