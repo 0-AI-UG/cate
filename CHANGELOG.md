@@ -6,6 +6,59 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.4] - 2026-12-12
+
+This beta gives panel relations a direction, reworks how agents start and take their first prompt, and cuts background CPU use. Cursor, Grok and Kiro are no longer supported agents. Connection compatibility version remains 2. Cate Mobile stays at 0.1.3 (build 24).
+
+### Before you update
+
+- **Cursor, Grok and Kiro** are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Agent Review under the agent's id.
+- **Relations keep the direction they were drawn in.** One that was drawn from a panel into a terminal gives that terminal no context until you redraw it starting at the terminal.
+
+### Added
+
+- **Directional relations**: a relation goes from its source to its target, shown by an arrowhead on the canvas. A terminal gets everything its relations lead to as context, through other panels, up to and including the next terminal. Connected editors, the terminal footer and the canvas highlight follow the same path. (#872)
+- **Start an agent in an existing terminal**: `cate agent start --panel <id>` runs the agent in an idle terminal. A terminal with a running program is refused with `terminal-busy`. (#877)
+- **Agents that wait for a person say why**: `cate agent list` shows whether Cate integration is off, needs approval or is not confirmed, and `cate agent wait` returns at once instead of running into its timeout. Panels show the new "Cate integration not confirmed" state. (#877)
+- **Close All Tabs** in the tab bar menu closes every tab of that stack. (#877)
+
+### Changed
+
+- **Supported agents** are Claude Code, Codex, OpenCode and Pi. (#877)
+- **Starting an agent** opens its interactive session, and the first prompt goes through the same queue as every later one. `cate agent send` queues prompts while the agent is still starting. Cate does not type into an agent until it is at its prompt, so a startup dialog such as Claude Code's folder trust no longer swallows the first prompt. (#877)
+- **Threads** in the desktop sidebar contain agents only. Plain terminals no longer appear under Needs attention when a command finishes. (#873)
+- **Peeking at panels** from the sidebar glides the canvas from one panel to the next, and leaving puts your tabs and view back. (#877)
+- **Context in the terminal footer**: click the context state to preview what is sent, right-click it to change the mode. (#872)
+- **Loading states** use a spinner instead of a trailing ellipsis. (#869)
+- **`cate` exit codes**: a command the runtime refuses exits with 1. Code 3 now only means that Cate could not be reached. (#877)
+
+### Performance
+
+- **Browser panels** that are off screen or in a minimized window stop drawing. A busy page used 8 to 10% CPU there and now uses almost none. Pages an agent works on stay awake until two minutes after its last command. (#871)
+- **Idle windows** no longer redraw every frame for the activity shimmer, busy icons, the agent cursor or background blurs. (#869)
+- **Claude Code titles** are read from the new part of a transcript only, not from the whole file on every event. (#871)
+
+### Fixed
+
+- **Duplicated output in long agent sessions**: zooming the canvas no longer resizes the terminal, which made Claude Code redraw and leave old frames in the scrollback. (#875)
+- **Canvas zoom**: panels that come into view while zooming out appear right away instead of popping in later. (#876)
+- **Closing terminals and editors**: Cate checks for running programs and unsaved work at the moment you close, so a program started just before is no longer missed. (#877)
+- **Prompts to agents**: a prompt sent while the agent still draws its screen is submitted instead of staying in its input unsent. (#877)
+- **Opening files**: a file opens in one editor, also when it is reached through a symlink. (#877)
+- **Dragging between windows**: dropping a panel on another Cate window that cannot take it cancels the drag instead of opening a new window on top. (#874)
+- **Menus** take keyboard focus when they open and give it back when they close, which fixes missing digit keys in the footer and keep-awake menus. A menu also stays open while a confirmation it opened is showing. (#872, #877)
+- **Sidebar**: rows behind the bottom utility bar react to hover and clicks. (#868)
+- **macOS computer name**: a running workspace no longer makes macOS report that the computer's name is already in use and rename it.
+- **Same-network connections** are announced again when the computer's addresses change.
+- **Agent detection on Linux** recognizes CLIs whose process reports a generic thread name.
+- **Copying a terminal's working directory** copies where the terminal is now. (#873)
+- **Agent browser network log**: a request keeps its HTTP status when its body is cancelled, and such requests no longer count as failed. (#877)
+- **GitHub actions in Cate** no longer wait on a hidden `gh` prompt. (#877)
+
+### Security
+
+- Update `dompurify` to 3.5.1 and `ws` to 8.23.0. (#865, #867)
+
 ## [2.2.0-beta.3] - 2026-12-08
 
 This redesign beta updates the desktop sidebar and ships Cate Mobile 0.1.3 (build 24). Connection compatibility version remains 2.
