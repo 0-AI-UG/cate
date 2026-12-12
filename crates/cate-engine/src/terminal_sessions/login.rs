@@ -316,9 +316,17 @@ impl TerminalSessions {
                 (trust, retry, initializing)
             };
             if let Some(retry) = retry {
-                let summary = self
+                let started = self
                     .capture_login_authorized(retry, authorized_by.clone())
-                    .await?;
+                    .await;
+                let summary = match started {
+                    // The trust worker had other work, such as a file listing.
+                    Err(TerminalSessionError::Busy) => {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
+                    started => started?,
+                };
                 match summary.outcome {
                     LoginCaptureOutcome::Failed {
                         reason: LoginCaptureFailure::Untrusted,

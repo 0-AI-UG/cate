@@ -395,4 +395,83 @@ mod tests {
                 .unwrap();
             });
     }
+
+    /// Other work on the trust worker, such as a file listing, does not make a
+    /// Git request fail with a shell that is not ready.
+    #[test]
+    fn waiting_for_the_login_shell_outlasts_a_busy_worker() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+                let root = fixture.root().join("p");
+                std::fs::create_dir(&root).unwrap();
+                let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+                let mut runtime = config
+                    .start_local_terminals_with_shell(crate::TerminalShellProfile {
+                        preferred: Some(crate::ShellCandidate {
+                            program: "/bin/sh".into(),
+                            args: vec![],
+                        }),
+                        fallbacks: vec![],
+                        home: fixture.root().to_owned(),
+                        terminal_type: "xterm-256color".into(),
+                        environment: BTreeMap::new(),
+                    })
+                    .await
+                    .unwrap();
+                runtime.enable_agent_discovery(None).unwrap();
+                let sessions = runtime.terminal_sessions().unwrap();
+                sessions
+                    .configure_startup_login("/usr/bin/env".into(), MAX_CAPTURE_TIME)
+                    .unwrap();
+                let trust = runtime.trust();
+                trust
+                    .change(cate_protocol::trust_rpc::TrustChange {
+                        expected: trust.current().cursor,
+                        trusted: true,
+                    })
+                    .await
+                    .unwrap();
+                let (entered, entry) = std::sync::mpsc::channel();
+                let (release, released) = std::sync::mpsc::channel();
+                let worker = trust.clone();
+                let blocking = tokio::spawn(async move {
+                    worker
+                        .process_work(move |_, _| {
+                            entered.send(()).unwrap();
+                            released.recv_timeout(Duration::from_secs(10)).unwrap();
+                        })
+                        .await
+                });
+                tokio::task::spawn_blocking(move || {
+                    entry.recv_timeout(Duration::from_secs(10)).unwrap()
+                })
+                .await
+                .unwrap();
+                let mut waiting = std::pin::pin!(sessions.agent_providers_after_login());
+                let early = tokio::time::timeout(Duration::from_millis(250), &mut waiting).await;
+                assert!(early.is_err(), "gave up on a busy worker: {early:?}");
+                release.send(()).unwrap();
+                blocking.await.unwrap().unwrap();
+                let pump = async {
+                    loop {
+                        let _ = trust.reap_processes().await;
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                };
+                tokio::select! {
+                    providers = waiting => { providers.unwrap(); }
+                    () = pump => unreachable!(),
+                    () = tokio::time::sleep(Duration::from_secs(20)) => panic!("still waiting"),
+                }
+                let captured = sessions.login_capture_status().unwrap().unwrap();
+                assert!(matches!(
+                    captured.outcome,
+                    crate::LoginCaptureOutcome::Captured { .. }
+                ));
+            });
+    }
 }
