@@ -979,8 +979,32 @@ extension MacOSProbeInput {
                 try press(close, until: deadline, name: "Close detached dirty Editor window")
                 try await answerDockDialog("OK", in: detached, pid: pid, titled: "Close this window and its 1 panel?",
                                            offering: ["OK", "Cancel"], until: deadline)
-                try await answerDockDialog(answer, in: detached, pid: pid,
-                                           offering: ["Save", "Don't Save", "Cancel"], until: deadline)
+                do {
+                    try await answerDockDialog(answer, in: detached, pid: pid,
+                                               offering: ["Save", "Don't Save", "Cancel"], until: deadline)
+                } catch {
+                    let current = try? recorded()
+                    let editors = try? JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable))
+                        .document.panels
+                    trace("after confirming close: \(ownedWindowIDs(pid: pid).count) native windows, "
+                          + "detached record \(current?.windows[detachedID] != nil), "
+                          + "panel record \(editors?[items[1]] != nil), "
+                          + "original bytes \((try? Data(contentsOf: file)) == Data(originalText.utf8))")
+                    for window in (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []) where owns(window, pid: pid) {
+                        var pending = [window]
+                        var dialogs: [String] = []
+                        for _ in 0..<8192 {
+                            guard let element = pending.popLast() else { break }
+                            guard owns(element, pid: pid) else { continue }
+                            if attribute(element, kAXSubroleAttribute) as? String == kAXDialogSubrole {
+                                dialogs.append(attribute(element, kAXTitleAttribute) as? String ?? "<untitled>")
+                            }
+                            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+                        }
+                        trace("owned window \(attribute(window, kAXTitleAttribute) as? String ?? "<untitled>") dialogs \(dialogs)")
+                    }
+                    throw error
+                }
             }
             try await requestDirtyWindowClose(answer: "Cancel")
             let _: Bool = try await waitFor(until: deadline, failure: "Cancel lost the detached window, Editor, or draft") {
