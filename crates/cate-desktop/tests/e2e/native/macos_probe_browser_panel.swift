@@ -1508,6 +1508,7 @@ extension MacOSProbeInput {
               (attribute(mounted, kAXValueAttribute) as? String ?? "") == current else {
             throw ProbeError("the owned Browser address changed before its focus action")
         }
+        try auditInputFocus("Browser address focus request", pid: pid, expectedWindow: owner)
         let status = AXUIElementSetAttributeValue(mounted, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         guard status == .success else {
             throw ProbeError("the Browser Web address field did not accept focus (AXError \(status.rawValue))")

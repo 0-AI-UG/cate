@@ -535,6 +535,7 @@ import Vision
             }
             return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal")
         }
+        keyboardStage("terminal control found")
         try DisplayState().requireInputSession()
         guard let window = focusedWindow(app, pid: pid),
               let current = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal"),
@@ -545,9 +546,15 @@ import Vision
             guard let terminalFrame = screenBounds(screen) else {
                 throw ProbeError("the keyboard fixture has no owned terminal bounds")
             }
+            var reportReadinessFrame = mode == .keyboard && marker == "CATEPTYREADY"
             do {
                 try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent(name),
                     until: deadline, desktop: true, expectedLabels: [], pixelWitness: { image, window in
+                        let firstReadinessFrame = reportReadinessFrame
+                        if firstReadinessFrame {
+                            keyboardStage("first readiness frame received")
+                            reportReadinessFrame = false
+                        }
                         let scale = CGFloat(image.width) / window.width
                         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
                         let markerArea = CGRect(x: (terminalFrame.minX - window.minX) * scale,
@@ -555,8 +562,12 @@ import Vision
                             width: min(terminalFrame.width, 360) * scale,
                             height: min(terminalFrame.height, 120) * scale).intersection(bounds)
                         guard !markerArea.isEmpty, let raster = image.cropping(to: markerArea) else { return false }
-                        return try MacOSWindowProbe.desktopLabels(in: raster, expected: [marker] + (mismatch.map { [$0] } ?? []),
+                        let matched = try MacOSWindowProbe.desktopLabels(in: raster, expected: [marker] + (mismatch.map { [$0] } ?? []),
                             matchWords: true, textRegion: nil) == [marker]
+                        if firstReadinessFrame {
+                            keyboardStage(matched ? "first readiness OCR matched" : "first readiness OCR missed")
+                        }
+                        return matched
                     })
             } catch {
                 throw ProbeError("the owned terminal did not show the expected marker \(marker): \(error)")
@@ -575,6 +586,7 @@ import Vision
             captureWindowID = nil
         }
         if mode == .keyboard {
+            keyboardStage("readiness capture entered")
             try await captureMarker("CATEPTYREADY", to: "window.png")
             keyboardStage("PTY readiness receipt read")
         } else {
@@ -1385,6 +1397,7 @@ import Vision
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                 throw ProbeError("the owned Cate window lost the foreground before the right-click")
             }
+            try auditInputFocus("context-menu click", pid: pid, expectedWindow: window)
             event.post(tap: .cghidEventTap)
         }
         trace("posted context-menu right-click at \(location) in AX bounds \(area)")
@@ -1474,9 +1487,27 @@ import Vision
             down.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
             up.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
         }
-        down.postToPid(pid)
-        up.postToPid(pid)
+        try postAuditedKeys(down, up, pid: pid, in: window)
         if traceKey { trace("posted key code \(code) to Cate pid \(pid)") }
+    }
+
+    static func postAuditedKeys(_ down: CGEvent, _ up: CGEvent, pid: Int32, in window: AXUIElement) throws {
+        try auditInputFocus("key down", pid: pid, expectedWindow: window)
+        down.postToPid(pid)
+        try auditInputFocus("key up", pid: pid, expectedWindow: window)
+        up.postToPid(pid)
+    }
+
+    static func auditInputFocus(_ action: String, pid: Int32, expectedWindow: AXUIElement? = nil) throws {
+        guard ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_INPUT_AUDIT"] == "1" else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        let key = focusedWindow(AXUIElementCreateApplication(pid), pid: pid)
+        let title = key.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "unavailable"
+        let expected = expectedWindow.map { window in key.map { CFEqual($0, window) } == true } ?? (key != nil)
+        trace("input audit before \(action): frontmost \(front?.bundleIdentifier ?? "unavailable") pid \(front?.processIdentifier ?? 0), Cate key window \(title), expected window \(expected)")
+        guard front?.processIdentifier == pid, expected else {
+            throw ProbeError("signed focus audit interrupted: Cate lost foreground or its expected key window")
+        }
     }
 
     /// Waits until the file editor offers (or no longer offers) the shortcut
@@ -3350,11 +3381,11 @@ import Vision
                                              app: app, pid: pid, until: deadline, activate: true)
                 return
             }
-            guard ["tagged", "untagged", "clicked"].contains(keys),
+            guard ["tagged", "untagged", "clicked", "clicked-save"].contains(keys),
                   let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
                                           expectedValue: original)
             else { throw ProbeError("the mounted Editor did not accept the focus request for the typing comparison") }
-            if keys == "clicked" {
+            if keys == "clicked" || keys == "clicked-save" {
                 guard let frame = screenBounds(editor), !frame.isEmpty,
                       let owned = ownedWindowIDs(pid: pid).first else {
                     throw ProbeError("the mounted Editor did not expose a click target")
@@ -3386,6 +3417,7 @@ import Vision
                     event.setIntegerValueField(.mouseEventClickState, value: 1)
                     event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(owned))
                     event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(owned))
+                    try auditInputFocus("Editor click", pid: pid, expectedWindow: window)
                     event.post(tap: .cghidEventTap)
                     if kind == .mouseMoved {
                         try await clock.sleep(for: .milliseconds(60))
@@ -3438,6 +3470,21 @@ import Vision
                 return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: label)
             }
             try press(button, until: deadline, name: label)
+        }
+
+        if keys == "clicked-save" {
+            let window = try await openEditor()
+            try await editDraft(in: window)
+            guard try Data(contentsOf: file) == Data(original.utf8) else {
+                throw ProbeError("the Editor wrote the draft before Command-S")
+            }
+            try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+            try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
+            let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not write the typed draft") {
+                try Data(contentsOf: file) == Data(draft.utf8) ? true : nil
+            }
+            try MacOSWindowProbe.printJSON(["clickToType": true, "commandSSavedExactDraft": true])
+            return
         }
 
         let clean = try await openEditor()
@@ -4576,6 +4623,14 @@ import Vision
         let started = clock.now
         guard started.advanced(by: .seconds(1)) < deadline else {
             throw ProbeError("the input deadline leaves no time to press \(name)")
+        }
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_INPUT_AUDIT"] == "1" {
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(target, &pid) == .success else {
+                throw ProbeError("signed focus audit interrupted: input target had no owning app")
+            }
+            try auditInputFocus("Accessibility \(action)", pid: pid,
+                                expectedWindow: ownedElement(target, kAXWindowAttribute, pid: pid))
         }
         let status = AXUIElementPerformAction(target, action as CFString)
         trace("\(action) on \(name) returned AXError \(status.rawValue) after \(started.duration(to: clock.now))")

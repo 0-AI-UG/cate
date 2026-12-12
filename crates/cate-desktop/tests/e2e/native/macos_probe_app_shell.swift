@@ -33,6 +33,24 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
         let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_APP_SHELL_BROWSER_ADDRESS"] == "1" {
+            let origin = try AppShellBrowserOrigin()
+            defer { origin.stop() }
+            let clock = ContinuousClock()
+            let port: NWEndpoint.Port = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the private Browser origin did not open"
+            ) {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.port
+            }
+            let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
+            let browser = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
+            try await captureAppShellPage("browser-address.png", window: browser, address: address,
+                                          changed: false, origin: origin, pid: pid, report: report,
+                                          until: min(deadline, clock.now.advanced(by: .seconds(20))))
+            try MacOSWindowProbe.printJSON(["browserAddressEnteredAndLoaded": true])
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_MESSAGE_DIALOG"] == "1" {
             try await verifyMessageDialog(app: app, pid: pid, report: report, workspace: workspace, until: deadline)
             return
@@ -758,9 +776,14 @@ extension MacOSProbeInput {
             try await clock.sleep(for: .milliseconds(300))
             try requireNoFilesPanel(in: first, count: before, pid: pid)
         }
-        let sharedMenu = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_SHARED_MENU"] == "1"
+        let menuMode = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_SHARED_MENU"]
+        let sharedMenu = menuMode == "1" || menuMode == "only"
         if sharedMenu {
             try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline)
+            if menuMode == "only" {
+                try MacOSWindowProbe.printJSON(["sharedContextMenuAccepted": true])
+                return
+            }
             try await pressDesktopControl("Focus terminal", app: app, pid: pid, until: deadline)
         }
         let closeQuestion = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
@@ -1228,8 +1251,7 @@ extension MacOSProbeInput {
         if var character {
             down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
         }
-        down.postToPid(pid)
-        up.postToPid(pid)
+        try postAuditedKeys(down, up, pid: pid, in: window)
     }
 
     // MARK: Terminal close guard
