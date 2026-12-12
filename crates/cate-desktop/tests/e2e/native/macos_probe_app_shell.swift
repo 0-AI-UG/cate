@@ -33,6 +33,10 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
         let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_APP_SHELL_MESSAGE_DIALOG"] == "1" {
+            try await verifyMessageDialog(app: app, pid: pid, report: report, workspace: workspace, until: deadline)
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_CLI_SETTINGS"] == "1" {
             try await verifyCliSettings(app: app, pid: pid, until: deadline)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
@@ -544,24 +548,7 @@ extension MacOSProbeInput {
         }
         let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
 
-        let first = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
-                                             until: deadline, activate: true).window
-        try await pressDesktopControl("Add Browser Panel", app: app, pid: pid, until: deadline)
-        let position = "Create new browser at position 1"
-        let needsPlacement: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(6))),
-            failure: "the Canvas neither offered a Browser placement nor showed the new address"
-        ) {
-            if try unique(in: first, pid: pid, role: kAXButtonRole, label: position) != nil { return true }
-            if try unique(in: first, pid: pid, role: kAXTextFieldRole, label: "Web address",
-                          expectedValue: "") != nil { return false }
-            return nil
-        }
-        if needsPlacement {
-            try await pressDesktopControl(position, app: app, pid: pid, until: deadline)
-        }
-        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
-        try await openBrowserAddress(address, from: "", app: app, pid: pid, until: deadline)
+        let first = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
         try await captureAppShellPage("browser-window-a.png", window: first, address: address, changed: false,
                                       origin: origin, pid: pid, report: report,
                                       until: min(deadline, clock.now.advanced(by: .seconds(20))))
@@ -624,6 +611,29 @@ extension MacOSProbeInput {
         trace("window B kept and repainted its Browser page after window A closed (\(requests) document requests)")
     }
 
+    private static func openAppShellBrowser(_ address: String, app: AXUIElement, pid: Int32,
+                                            until deadline: ContinuousClock.Instant) async throws -> AXUIElement {
+        let window = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true).window
+        try await pressDesktopControl("Add Browser Panel", app: app, pid: pid, until: deadline)
+        let position = "Create new browser at position 1"
+        let needsPlacement: Bool = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(6))),
+            failure: "the Canvas neither offered a Browser placement nor showed the new address"
+        ) {
+            if try unique(in: window, pid: pid, role: kAXButtonRole, label: position) != nil { return true }
+            if try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
+                          expectedValue: "") != nil { return false }
+            return nil
+        }
+        if needsPlacement {
+            try await pressDesktopControl(position, app: app, pid: pid, until: deadline)
+        }
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        try await openBrowserAddress(address, from: "", app: app, pid: pid, until: deadline)
+        return window
+    }
+
     /// Captures `window` until its Browser page shows the fixture's colors:
     /// blue then amber, or swapped once `changed`. An unfocused Canvas node
     /// dims the page by 22%.
@@ -655,7 +665,7 @@ extension MacOSProbeInput {
     }
 
     private static func appShellPageColors(_ image: CGImage, window: CGRect, region: CGRect,
-                                           left: [Int], right: [Int]) -> Bool {
+                                           left: [Int], right: [Int], brightness: [Double] = [1.0, 0.78]) -> Bool {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let canvas = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                                      bytesPerRow: image.width * 4, space: space,
@@ -682,9 +692,169 @@ extension MacOSProbeInput {
             }
             return correct >= 7
         }
-        return [1.0, 0.78].contains { dim in
+        return brightness.contains { dim in
             matches([0.20, 0.25, 0.30], left, dim: dim) && matches([0.70, 0.75, 0.80], right, dim: dim)
         }
+    }
+
+    @MainActor
+    private static func verifyMessageDialog(app: AXUIElement, pid: Int32, report: URL, workspace: URL,
+                                             until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        try await enableQuitWarning(app: app, pid: pid, until: deadline)
+        let first = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                             until: deadline).window
+        let terminalsBefore = try appShellCount(in: first, pid: pid, role: kAXButtonRole, label: "Focus terminal")
+        try await openRunningTerminal(in: first, after: terminalsBefore, app: app, pid: pid, until: deadline)
+        let closeQuestion = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
+        let closeKey = try layoutKeyCode(for: "w")
+        let interruptKey = try layoutKeyCode(for: "c")
+        let quitKey = try layoutKeyCode(for: "q")
+        let quitQuestion = "Quit Cate?"
+        func send(_ code: CGKeyCode, _ flags: CGEventFlags = [], to window: AXUIElement? = nil) throws {
+            try postAppShellKey(code, flags: flags, to: window ?? first, app: app, pid: pid, until: deadline)
+        }
+        func sleeping() throws -> Bool {
+            try !appShellElements(in: first, pid: pid, { hasLabel($0, "sleep") }).isEmpty
+        }
+        func answer(_ question: String, _ button: String) async throws {
+            let control = try await appShellPromptButton(question, button: button, app: app, pid: pid, until: deadline)
+            try press(control, until: deadline, name: button)
+        }
+        func wait(_ failure: String, _ condition: () throws -> Bool) async throws {
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: failure) {
+                try condition() ? true : nil
+            }
+        }
+
+        try send(closeKey, .maskCommand)
+        _ = try await appShellPromptButton(closeQuestion, button: "Cancel", app: app, pid: pid, until: deadline)
+        try send(interruptKey, .maskControl)
+        try await clock.sleep(for: .milliseconds(300))
+        try send(53) // Escape
+        try await wait("Escape did not dismiss the terminal close dialog") {
+            messageDialog(in: first, pid: pid, titled: closeQuestion, offering: ["Close", "Cancel"]) == nil
+        }
+        try await clock.sleep(for: .milliseconds(300))
+        guard try sleeping() else { throw ProbeError("Control-C reached the terminal under the dialog") }
+        // The same key must interrupt the same PTY once the dialog releases focus.
+        try send(interruptKey, .maskControl)
+        try await wait("Control-C did not reach the terminal after Escape") { try !sleeping() }
+        try await runTerminalSleep(in: first, app: app, pid: pid, until: deadline)
+
+        try send(closeKey, .maskCommand)
+        _ = try await appShellPromptButton(closeQuestion, button: "Close", app: app, pid: pid, until: deadline)
+        // A system quit event can ask while the dialog holds keyboard focus.
+        guard let running = NSRunningApplication(processIdentifier: pid), running.terminate() else {
+            throw ProbeError("could not send a quit Apple Event while the terminal question was open")
+        }
+        let cancelQuit: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(10))),
+            failure: "the quit question did not cover the terminal close question"
+        ) {
+            let quit = messageDialog(in: first, pid: pid, titled: quitQuestion, offering: ["Quit", "Cancel"])
+                ?? messageDialog(in: first, pid: pid, titled: "Quitting stops \(workspace.lastPathComponent)",
+                                 offering: ["Stop and Quit", "Cancel"])
+            guard let quit else { return nil }
+            return try unique(in: quit, pid: pid, role: kAXButtonRole, label: "Cancel")
+        }
+        try press(cancelQuit, until: deadline, name: "Cancel quit")
+        try await answer(closeQuestion, "Close")
+        try await wait("answering the restored question did not close the terminal") {
+            try appShellCount(in: first, pid: pid, role: kAXButtonRole, label: "Focus terminal") == terminalsBefore
+        }
+
+        let origin = try AppShellBrowserOrigin()
+        defer { origin.stop() }
+        let port: NWEndpoint.Port = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the private Browser origin did not open"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.port
+        }
+        let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
+        let browserWindow = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
+        try await captureAppShellPage("dialog-browser-before.png", window: browserWindow, address: address,
+                                      changed: false, origin: origin, pid: pid, report: report,
+                                      until: min(deadline, clock.now.advanced(by: .seconds(20))))
+        guard let newWindow = appShellMenuItem("File", "New Window", app: app) else {
+            throw ProbeError("the File menu has no New Window command")
+        }
+        try press(newWindow, until: deadline, name: "File > New Window")
+        let second = try await newWelcomeWindow(besides: browserWindow, app: app, pid: pid, until: deadline)
+        let name = workspace.lastPathComponent
+        let row: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: "the second window did not list the workspace"
+        ) {
+            try appShellButtons(in: second, pid: pid) { $0 == name || $0.hasSuffix("/" + name) }.first
+        }
+        try press(row, until: deadline, name: "Open the workspace in the second window")
+        try await wait("the second window did not open the workspace") {
+            try unique(in: second, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") != nil
+        }
+        _ = AXUIElementPerformAction(browserWindow, kAXRaiseAction as CFString)
+        try await wait("the Browser window did not regain focus") {
+            focusedWindow(app, pid: pid).map { CFEqual($0, browserWindow) } == true
+        }
+        try send(quitKey, .maskCommand, to: browserWindow)
+        let cancel = try await appShellPromptButton(quitQuestion, button: "Cancel", app: app, pid: pid, until: deadline)
+        try await captureDialogAboveBrowser(in: browserWindow, cancel: cancel, pid: pid, report: report,
+                                           until: min(deadline, clock.now.advanced(by: .seconds(12))))
+
+        try closeAppShellWindow(browserWindow, pid: pid, until: deadline)
+        try await wait("the asking window did not close without quitting the app") {
+            !running.isTerminated && ownedWindowIDs(pid: pid).count == 1
+                && focusedWindow(app, pid: pid).map { CFEqual($0, second) } == true
+        }
+        try send(quitKey, .maskCommand, to: second)
+        try await answer(quitQuestion, "Quit")
+        try await wait("answering Quit in the surviving window did not end Cate") { running.isTerminated }
+        try MacOSWindowProbe.printJSON([
+            "escapeCanceledClose": true, "dialogKeptKeysFromTerminal": true,
+            "bothStackedPromptsAnswered": true, "quitAskedAgainAfterWindowClosed": true,
+            "dialogVisibleAboveBrowser": true,
+        ])
+    }
+
+    @MainActor
+    private static func captureDialogAboveBrowser(in window: AXUIElement, cancel: AXUIElement, pid: Int32,
+                                                  report: URL, until deadline: ContinuousClock.Instant) async throws {
+        guard let id = appShellWindowID(window, pid: pid),
+              let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
+              let pageBounds = screenBounds(page), let cancelBounds = screenBounds(cancel),
+              let dialog = messageDialog(in: window, pid: pid, titled: "Quit Cate?", offering: ["Quit", "Cancel"]),
+              let card = screenBounds(dialog) else {
+            throw ProbeError("the Browser page and quit dialog did not have screen bounds in the same window")
+        }
+        let buttonOverlap = pageBounds.intersection(cancelBounds.insetBy(dx: 4, dy: 3))
+        let cardOverlap = pageBounds.intersection(card.insetBy(dx: 4, dy: 4))
+        let halfWidth = min(pageBounds.midX - cardOverlap.minX, cardOverlap.maxX - pageBounds.midX)
+        let beneath = CGRect(x: pageBounds.midX - halfWidth, y: cardOverlap.minY,
+                             width: halfWidth * 2, height: cardOverlap.height)
+        let belowTop = max(pageBounds.minY, card.maxY + 8)
+        let below = CGRect(x: pageBounds.minX, y: belowTop,
+                           width: pageBounds.width, height: pageBounds.maxY - belowTop)
+        guard buttonOverlap.width >= 8, buttonOverlap.height >= 8, halfWidth >= 16,
+              beneath.height >= 12, pageBounds.maxY - belowTop >= 24 else {
+            throw ProbeError("the quit dialog did not overlap the Browser page with painted page left below it")
+        }
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(buttonOverlap.midX), Float(buttonOverlap.midY), &hit) == .success,
+              let hit, owns(hit, pid: pid), hasLabel(hit, "Cancel") else {
+            throw ProbeError("the Browser obscured hit testing on the quit dialog's Cancel button")
+        }
+        let blue = [29, 103, 187]
+        let amber = [241, 169, 43]
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("dialog-above-browser.png"),
+            emitSummary: false, until: deadline, desktop: true, expectedLabels: [], windowID: id,
+            pixelWitness: { image, frame in
+                let visible = Array(stride(from: 0.30, through: 1.0, by: 0.05))
+                return frame.contains(beneath) && frame.contains(below)
+                    && appShellPageColors(image, window: frame, region: below, left: blue, right: amber, brightness: visible)
+                    && !appShellPageColors(image, window: frame, region: beneath, left: blue, right: amber, brightness: visible)
+            })
     }
 
     private static func appShellWindowID(_ window: AXUIElement, pid: Int32) -> CGWindowID? {
@@ -732,35 +902,7 @@ extension MacOSProbeInput {
         let window = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                               until: deadline, activate: true).window
         let terminalsBefore = try appShellCount(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal")
-        try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline, activate: true)
-        if let spot = try? await desktopControl("Create new terminal at position 1", role: kAXButtonRole,
-                                                app: app, pid: pid, until: deadline,
-                                                maximumWait: .seconds(3)) {
-            try press(spot.element, until: deadline, name: "Create new terminal at position 1")
-        }
-        let focus: AXUIElement = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(15))),
-            failure: "Add Terminal did not show a new terminal"
-        ) {
-            guard try appShellCount(in: window, pid: pid, role: kAXButtonRole,
-                                    label: "Focus terminal") == terminalsBefore + 1 else { return nil }
-            return try appShellElements(in: window, pid: pid) { element in
-                attribute(element, kAXRoleAttribute) as? String == kAXButtonRole && hasLabel(element, "Focus terminal")
-            }.last
-        }
-        try press(focus, until: deadline, name: "Focus terminal")
-        try await clock.sleep(for: .seconds(2))
-        for character in "sleep 600" {
-            let code: CGKeyCode = character == " " ? 49 : try layoutKeyCode(for: character)
-            try postAppShellKey(code, character: character.utf16.first, to: window, app: app, pid: pid,
-                                until: deadline)
-        }
-        try postAppShellKey(36, to: window, app: app, pid: pid, until: deadline)
-        // The tab of a default-titled terminal names its foreground program.
-        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(15))),
-                              failure: "the new terminal's tab did not name its running sleep") {
-            try appShellElements(in: window, pid: pid) { hasLabel($0, "sleep") }.first
-        }
+        try await openRunningTerminal(in: window, after: terminalsBefore, app: app, pid: pid, until: deadline)
         let question = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
         try postAppShellKey(try layoutKeyCode(for: "w"), flags: .maskCommand, to: window, app: app, pid: pid,
                             until: deadline)
@@ -783,6 +925,46 @@ extension MacOSProbeInput {
         }
     }
 
+    private static func openRunningTerminal(in window: AXUIElement, after terminalsBefore: Int,
+                                            app: AXUIElement, pid: Int32,
+                                            until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline, activate: true)
+        if let spot = try? await desktopControl("Create new terminal at position 1", role: kAXButtonRole,
+                                                app: app, pid: pid, until: deadline,
+                                                maximumWait: .seconds(3)) {
+            try press(spot.element, until: deadline, name: "Create new terminal at position 1")
+        }
+        let focus: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(15))),
+            failure: "Add Terminal did not show a new terminal"
+        ) {
+            guard try appShellCount(in: window, pid: pid, role: kAXButtonRole,
+                                    label: "Focus terminal") == terminalsBefore + 1 else { return nil }
+            return try appShellElements(in: window, pid: pid) { element in
+                attribute(element, kAXRoleAttribute) as? String == kAXButtonRole && hasLabel(element, "Focus terminal")
+            }.last
+        }
+        try press(focus, until: deadline, name: "Focus terminal")
+        try await clock.sleep(for: .seconds(2))
+        try await runTerminalSleep(in: window, app: app, pid: pid, until: deadline)
+    }
+
+    private static func runTerminalSleep(in window: AXUIElement, app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        for character in "sleep 600" {
+            let code: CGKeyCode = character == " " ? 49 : try layoutKeyCode(for: character)
+            try postAppShellKey(code, character: character.utf16.first, to: window, app: app, pid: pid,
+                                until: deadline)
+        }
+        try postAppShellKey(36, to: window, app: app, pid: pid, until: deadline)
+        // The tab of a default-titled terminal names its foreground program.
+        _ = try await waitFor(until: min(deadline, ContinuousClock().now.advanced(by: .seconds(15))),
+                              failure: "the new terminal's tab did not name its running sleep") {
+            try appShellElements(in: window, pid: pid) { hasLabel($0, "sleep") }.first
+        }
+    }
+
     // MARK: Cancel, then Quit
 
     /// Turns on Settings › General Warn before quit. Command-Q asks; Cancel
@@ -790,6 +972,28 @@ extension MacOSProbeInput {
     private static func verifyCancelThenQuit(app: AXUIElement, pid: Int32,
                                              until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
+        try await enableQuitWarning(app: app, pid: pid, until: deadline)
+        let quitKey = try layoutKeyCode(for: "q")
+        try await pressShortcut(quitKey, app: app, pid: pid, until: deadline)
+        try press(try await appShellPromptButton("Quit Cate?", button: "Cancel", app: app, pid: pid,
+                                                 until: deadline), until: deadline, name: "Cancel")
+        try await clock.sleep(for: .seconds(1))
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        guard kill(pid, 0) == 0 else { throw ProbeError("Cancel on the quit question still quit Cate") }
+
+        try await pressShortcut(quitKey, app: app, pid: pid, until: deadline)
+        try press(try await appShellPromptButton("Quit Cate?", button: "Quit", app: app, pid: pid,
+                                                 until: deadline), until: deadline, name: "Quit")
+        let running = NSRunningApplication(processIdentifier: pid)
+        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                              failure: "Quit after an earlier Cancel did not end Cate") {
+            running?.isTerminated != false ? true : nil
+        }
+    }
+
+    private static func enableQuitWarning(app: AXUIElement, pid: Int32,
+                                          until deadline: ContinuousClock.Instant) async throws {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
@@ -814,24 +1018,6 @@ extension MacOSProbeInput {
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
-
-        let quitKey = try layoutKeyCode(for: "q")
-        try await pressShortcut(quitKey, app: app, pid: pid, until: deadline)
-        try press(try await appShellPromptButton("Quit Cate?", button: "Cancel", app: app, pid: pid,
-                                                 until: deadline), until: deadline, name: "Cancel")
-        try await clock.sleep(for: .seconds(1))
-        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline, activate: true)
-        guard kill(pid, 0) == 0 else { throw ProbeError("Cancel on the quit question still quit Cate") }
-
-        try await pressShortcut(quitKey, app: app, pid: pid, until: deadline)
-        try press(try await appShellPromptButton("Quit Cate?", button: "Quit", app: app, pid: pid,
-                                                 until: deadline), until: deadline, name: "Quit")
-        let running = NSRunningApplication(processIdentifier: pid)
-        _ = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
-                              failure: "Quit after an earlier Cancel did not end Cate") {
-            running?.isTerminated != false ? true : nil
-        }
     }
 
     /// The `button` of the prompt asking `question`, once it shows.
