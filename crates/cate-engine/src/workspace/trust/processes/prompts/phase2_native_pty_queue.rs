@@ -139,7 +139,11 @@ fn a_ready_native_terminal_takes_one_text_attachment_prompt_and_confirms_consump
     let directory = ConfinedDirectory::open(&workspace).unwrap();
     let mut terminal = Terminal::open(&workspace);
     let provider = AgentProvider::Pi;
-    let mut queue = Queue::new(watch::channel(()).0, Some(&workspace), provider);
+    let mut queue = Queue::new(
+        watch::channel(()).0,
+        Some(&workspace),
+        FileRoute::of(provider, true),
+    );
     let receipt = change(
         &mut queue,
         PromptAction::EnqueueWithFiles {

@@ -82,10 +82,8 @@ async fn owned_providers_advertise_and_enforce_their_native_file_context_capabil
             )
             .await;
 
-            let supports_files = matches!(
-                provider,
-                AgentProvider::ClaudeCode | AgentProvider::Codex | AgentProvider::Pi
-            );
+            // OpenCode's plugin reports first that it can take files.
+            let supports_files = provider != AgentProvider::OpenCode;
             let initial =
                 check_file_capability(&mut peer, &target, &workspace, supports_files).await;
             if provider == AgentProvider::OpenCode {

@@ -124,6 +124,18 @@ pub fn valid_prompt_text(text: &str) -> bool {
             .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'))
 }
 
+/// Queued for a prompt that is only files (legacy `ATTACHMENTS_ONLY_PROMPT`).
+pub const FILES_ONLY_PROMPT: &str = "See the attached files.";
+
+/// The text queued for a prompt that goes with files.
+pub fn prompt_text_with_files(text: &str) -> &str {
+    if text.trim().is_empty() {
+        FILES_ONLY_PROMPT
+    } else {
+        text
+    }
+}
+
 pub fn valid_prompt_files(files: &[String]) -> bool {
     !files.is_empty()
         && files.len() <= MAX_PROMPT_FILES

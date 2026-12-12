@@ -217,7 +217,7 @@ fn valid_action(queue: &PromptQueue, action: &PromptAction) -> bool {
         PromptAction::EnqueueWithFiles { text, files } => {
             queue.text_files
                 && queue.prompts.len() < MAX_QUEUED_PROMPTS
-                && valid_prompt_text(text)
+                && valid_prompt_text(rpc::prompt_text_with_files(text))
                 && cate_protocol::agent_rpc::valid_prompt_files(files)
         }
         PromptAction::Edit { id, text } => {
@@ -261,7 +261,7 @@ fn valid_receipt(queue: &PromptQueue, change: &TerminalPromptChange) -> bool {
         PromptAction::EnqueueWithFiles { text, files } => {
             item(queue.revision).is_some_and(|prompt| {
                 prompt.state == PromptState::Queued
-                    && &prompt.text == text
+                    && prompt.text == rpc::prompt_text_with_files(text)
                     && usize::from(prompt.files) == files.len()
             })
         }

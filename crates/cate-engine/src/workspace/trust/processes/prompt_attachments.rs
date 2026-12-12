@@ -108,13 +108,7 @@ impl PromptAttachments {
             receipt: None,
         };
         for (index, path) in files.iter().enumerate() {
-            let bytes = source.read_unaliased(path, FILE_BYTES)?;
-            if !std::str::from_utf8(&bytes).is_ok_and(|text| {
-                text.chars()
-                    .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'))
-            }) {
-                return Err(invalid());
-            }
+            let bytes = read_text(source, path)?;
             let file = Attachment::create(&stage.directory, attachment_name(index))?;
             stage.files.push(file);
             stage
@@ -208,6 +202,18 @@ impl PromptAttachments {
         self.validate()?;
         serde_json::to_string(&contents).map_err(io::Error::other)
     }
+}
+
+/// The text file `path` of the checkout, refused when it is none.
+pub(super) fn read_text(source: &ConfinedDirectory, path: &Path) -> io::Result<Vec<u8>> {
+    let bytes = source.read_unaliased(path, FILE_BYTES)?;
+    std::str::from_utf8(&bytes)
+        .is_ok_and(|text| {
+            text.chars()
+                .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'))
+        })
+        .then_some(bytes)
+        .ok_or_else(invalid)
 }
 
 impl Drop for PromptAttachments {

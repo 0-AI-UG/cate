@@ -186,7 +186,6 @@ async fn claude_slash_command_attachments_are_not_given_to_a_subsequent_unmatche
 }
 
 #[tokio::test]
-#[ignore = "gap: claude-attachment-only-prompt-loses-placeholder-and-browser-context"]
 async fn claude_attachment_only_prompt_supplies_the_file_and_browser_to_the_exact_turn() {
     check_delivery(DeliveryCase::AttachmentsOnly).await;
 }

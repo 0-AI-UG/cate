@@ -23,7 +23,7 @@ async fn cursor_prompt_attachment_child() {
         };
         let (mut read, mut write) = hook_peer().await;
         call::<api::ReportAgentHook>(&mut read, &mut write, 1, &report("sessionStart", "")).await;
-        print!("\x1b[?2004hReady\n");
+        println!("\x1b[?2004hReady");
         std::io::stdout().flush().unwrap();
         fs::write("cursor-ready", b"").unwrap();
         let attachment = cwd.join("photo.txt");
@@ -67,7 +67,6 @@ async fn cursor_prompt_attachment_child() {
 }
 
 #[tokio::test]
-#[ignore = "gap: cursor-native-prompt-cannot-fall-back-to-typing-attachment-paths"]
 async fn cursor_without_attachment_context_receives_the_file_path_after_the_prompt() {
     timeout(Duration::from_secs(18), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();

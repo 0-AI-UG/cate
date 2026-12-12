@@ -1470,6 +1470,7 @@ impl TrustHandle {
                         && agent.activity.is_running()
                     {
                         let submitted = (pi_submit
+                            || matches!(provider, AgentProvider::Cursor | AgentProvider::Kiro)
                             || (matches!(
                                 provider,
                                 AgentProvider::Codex | AgentProvider::ClaudeCode
@@ -2466,14 +2467,9 @@ impl TrustHandle {
                             checkout_identity.unwrap_or(inner.root_identity),
                         )?
                         .map(|activity| {
-                            let attachment_source = if matches!(
-                                provider,
-                                AgentProvider::Codex
-                                    | AgentProvider::ClaudeCode
-                                    | AgentProvider::Pi
-                                    | AgentProvider::OpenCode
-                            ) && hook_bridge.is_some()
-                            {
+                            let file_route =
+                                prompts::FileRoute::of(provider, hook_bridge.is_some());
+                            let attachment_source = if file_route != prompts::FileRoute::None {
                                 let expected = checkout_identity.unwrap_or(inner.root_identity);
                                 cate_foundation::ConfinedDirectory::open(cwd).ok().filter(
                                     |directory| {
@@ -2492,7 +2488,7 @@ impl TrustHandle {
                                 prompts: prompts::Queue::new(
                                     inner.agent_changes.clone(),
                                     attachment_source.as_ref().map(|_| cwd),
-                                    provider,
+                                    file_route,
                                 ),
                                 attachment_source,
                                 confirm_interrupt: None,
