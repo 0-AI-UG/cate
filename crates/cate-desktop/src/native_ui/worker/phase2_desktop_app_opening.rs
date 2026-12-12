@@ -36,7 +36,7 @@ pub(super) async fn start_fixture_runtime(
     runtime
 }
 
-pub(super) async fn open_after_trust(
+pub(in crate::native_ui::worker) async fn open_after_trust(
     requests: &mpsc::Sender<Request>,
     snapshots: &mut watch::Receiver<Snapshot>,
     path: PathBuf,

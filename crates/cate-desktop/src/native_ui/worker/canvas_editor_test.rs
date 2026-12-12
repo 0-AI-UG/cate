@@ -22,6 +22,9 @@ mod phase2_save_path_dialog;
 #[path = "phase4_connected_editors.rs"]
 mod phase4_connected_editors;
 
+#[path = "unsaved_text_switch.rs"]
+mod unsaved_text_switch;
+
 #[tokio::test]
 async fn canvas_editor_opens_configured_markdown_and_saves_through_the_shared_buffer() {
     tokio::time::timeout(Duration::from_secs(30), Box::pin(async {

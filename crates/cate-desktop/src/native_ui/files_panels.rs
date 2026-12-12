@@ -243,6 +243,9 @@ impl FilesPanels {
     /// confirming an action get a short while to finish; false while one
     /// still needs to.
     pub async fn leave_workspace(&mut self, client: &mut LocalReconnectSession) -> bool {
+        // Sends a draft typed just before leaving; only then is there an
+        // answer to wait for.
+        self.reconcile(client);
         let _ = timeout(SETTLE_DEADLINE, async {
             while self.sessions().any(FilesSession::editor_pending) {
                 let retry = self.retry_deadline();

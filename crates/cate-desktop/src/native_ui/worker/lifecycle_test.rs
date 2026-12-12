@@ -1,7 +1,7 @@
 #[path = "phase2_connection_blocker.rs"]
 mod phase2_connection_blocker;
 #[path = "phase2_desktop_app_opening.rs"]
-mod phase2_desktop_app_opening;
+pub(super) mod phase2_desktop_app_opening;
 #[path = "phase2_desktop_quit.rs"]
 mod phase2_desktop_quit;
 #[path = "phase2_workspace_transitions.rs"]
