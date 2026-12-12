@@ -70,6 +70,7 @@ use gpui_kit::{
 mod address_suggestions;
 use address_suggestions::AddressSuggestions;
 mod browser_data;
+mod ime;
 pub(super) use browser_data::BrowserChrome;
 use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
 
@@ -219,6 +220,8 @@ struct BrowserVisual {
     focused_generation: Option<u64>,
     pressed_generation: Option<u64>,
     keyboard_focus: Option<Arc<BrowserKeyboardFocus>>,
+    ime: ime::BrowserIme,
+    ime_anchor: Option<Point<Pixels>>,
 }
 
 struct BrowserFrame {
@@ -320,9 +323,17 @@ impl BrowserVisual {
     }
 
     fn retire_keyboard_focus(&mut self) {
+        self.ime.discard();
         if let Some(focus) = self.keyboard_focus.take() {
             focus.retire();
         }
+    }
+
+    fn ensure_keyboard_focus(&mut self) -> Arc<BrowserKeyboardFocus> {
+        Arc::clone(
+            self.keyboard_focus
+                .get_or_insert_with(|| Arc::new(BrowserKeyboardFocus::new())),
+        )
     }
 }
 
@@ -1036,6 +1047,9 @@ impl WorkspaceCanvas {
         let click_focus = surface.focus.clone();
         let key_focus = surface.focus.clone();
         let scroll_focus = surface.focus.clone();
+        let ime_focus = surface.focus.clone();
+        let ime_canvas = cx.weak_entity();
+        let ime_reset = self.terminal_ime.reset();
         let press_panel = target.panel.clone();
         let click_panel = target.panel.clone();
         let key_panel = target.panel.clone();
@@ -1111,14 +1125,21 @@ impl WorkspaceCanvas {
                 view.terminal_focus = None;
                 view.terminal_keys.observe(None);
                 view.retire_terminal_ime();
-                click_visual.borrow_mut().focused_generation = Some(page.generation);
+                {
+                    let mut visual = click_visual.borrow_mut();
+                    visual.retire_keyboard_focus();
+                    visual.focused_generation = Some(page.generation);
+                    visual.ime_anchor = Some(event.position());
+                }
                 click_focus.focus(window, cx);
+                if page.keyboard_input {
+                    let _ = view.browser_keyboard_focus(&click_panel, window, cx);
+                }
                 if page.primary_click
                     && pressed_here
                     && window.is_window_active()
                     && !event.modifiers().modified()
                 {
-                    click_visual.borrow_mut().retire_keyboard_focus();
                     let _ = view.requests.try_send(Request::BrowserPageClick {
                         folder: view.folder.clone(),
                         demand,
@@ -1145,6 +1166,17 @@ impl WorkspaceCanvas {
                     return;
                 };
                 let stroke = &event.keystroke;
+                if key_visual.borrow().ime.composing()
+                    && !stroke.modifiers.control
+                    && !stroke.modifiers.platform
+                    && !stroke.modifiers.function
+                {
+                    if stroke.key == "escape" && !stroke.modifiers.modified() {
+                        key_visual.borrow_mut().ime.discard();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if stroke.key == "tab" && stroke.modifiers == gpui_kit::Modifiers::shift() {
                     key_visual.borrow_mut().retire_keyboard_focus();
                     window.focus_prev(cx);
@@ -1311,7 +1343,7 @@ impl WorkspaceCanvas {
                         }
                         demand
                     },
-                    move |bounds, demand, window, _| {
+                    move |bounds, demand, window, cx| {
                         painted.set(None);
                         let visual = painting.borrow();
                         let Some(frame) = &visual.frame else {
@@ -1338,6 +1370,31 @@ impl WorkspaceCanvas {
                                     keyboard_input: frame.keyboard_input,
                                 }));
                             }
+                            if frame.keyboard_input
+                                && window.is_window_active()
+                                && ime_focus.is_focused(window)
+                                && visual.focused_generation == Some(key.generation)
+                                && let Some(discard) =
+                                    super::terminal_ime::capture_discard(window, cx)
+                            {
+                                let anchor = visual.ime_anchor.unwrap_or(geometry.bounds.origin);
+                                let demand = key.clone();
+                                drop(visual);
+                                let owner = painting.borrow_mut().ensure_keyboard_focus();
+                                window.handle_input(
+                                    &ime_focus,
+                                    ime::Handler {
+                                        canvas: ime_canvas.clone(),
+                                        demand,
+                                        focus: ime_focus.clone(),
+                                        owner,
+                                        anchor: Bounds::new(anchor, size(px(1.0), px(18.0))),
+                                        discard,
+                                        reset: ime_reset.clone(),
+                                    },
+                                    cx,
+                                );
+                            }
                         }
                     },
                 )
@@ -1357,6 +1414,9 @@ impl WorkspaceCanvas {
             return None;
         }
         let surface = self.browser_surface.in_window(panel, window)?;
+        if !surface.in_viewport || !window.is_visible() {
+            return None;
+        }
         let visual = surface.visual.borrow();
         let demand = visual.demand.as_ref()?;
         (demand.generation == generation && visual.target == self.browser_target(&demand.panel))
@@ -1399,10 +1459,7 @@ impl WorkspaceCanvas {
                 }),
             ]);
         }
-        let mut visual = surface.visual.borrow_mut();
-        Some(Arc::clone(visual.keyboard_focus.get_or_insert_with(|| {
-            Arc::new(BrowserKeyboardFocus::new())
-        })))
+        Some(surface.visual.borrow_mut().ensure_keyboard_focus())
     }
 
     pub(super) fn render_browser(

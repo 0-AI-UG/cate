@@ -15,19 +15,37 @@ use std::{cell::Cell, ops::Range, ptr, rc::Rc};
 /// One AppKit text client is shared by the canvases in a desktop window.
 #[derive(Clone, Default)]
 pub(in crate::native_ui) struct CompositionReset {
-    pending: Rc<Cell<bool>>,
+    pending: Rc<Cell<usize>>,
+}
+
+impl CompositionReset {
+    pub(super) fn discarding(&self) -> bool {
+        self.pending.get() != 0
+    }
+
+    pub(super) fn discard(&self, discard: &DiscardComposition) {
+        self.pending.set(self.pending.get() + 1);
+        (discard.0)(PendingReset(self.clone()));
+    }
 }
 
 struct PendingReset(CompositionReset);
 
 impl Drop for PendingReset {
     fn drop(&mut self) {
-        self.0.pending.set(false);
+        self.0.pending.set(self.0.pending.get() - 1);
     }
 }
 
 #[derive(Clone)]
 pub(super) struct DiscardComposition(Rc<dyn Fn(PendingReset)>);
+
+#[cfg(test)]
+impl DiscardComposition {
+    pub(super) fn without_window() -> Self {
+        Self(Rc::new(drop))
+    }
+}
 
 pub(super) struct TerminalIme {
     scope: Option<Rc<TerminalResource>>,
@@ -53,15 +71,18 @@ impl TerminalIme {
     pub(super) fn observe(&mut self, target: Option<TerminalResource>) {
         if self.scope.as_deref() != target.as_ref() {
             if let Some(marked) = self.marked.take() {
-                self.reset.pending.set(true);
-                (marked.discard.0)(PendingReset(self.reset.clone()));
+                self.reset.discard(&marked.discard);
             }
             self.scope = target.map(Rc::new);
         }
     }
 
+    pub(super) fn reset(&self) -> CompositionReset {
+        self.reset.clone()
+    }
+
     pub(super) fn scope(&self) -> Option<&Rc<TerminalResource>> {
-        self.scope.as_ref().filter(|_| !self.reset.pending.get())
+        self.scope.as_ref().filter(|_| !self.reset.discarding())
     }
 
     fn owns(&self, scope: &Rc<TerminalResource>) -> bool {
