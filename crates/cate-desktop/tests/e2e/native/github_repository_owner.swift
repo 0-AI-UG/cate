@@ -89,6 +89,7 @@ struct GitHubRepositoryOwnerProbe {
             return self.foreground ? self.button("Repository") : nil
         }
         if mode == "settings" { return try await settings() }
+        if mode == "settings-header" { return try await settingsHeader() }
         try await press("Repository")
         let _: AXUIElement = try await wait(.seconds(5), "the native repository toolbar") {
             self.button("Working Tree")
@@ -200,7 +201,7 @@ struct GitHubRepositoryOwnerProbe {
             if self.button("Appearance") == nil, self.button("Hide Appearance") != nil { return false }
             return nil as Bool?
         }
-        if found, let entry = button("GitHub Settings") ?? button("GitHub Account Settings") {
+        if found, let entry = githubAccountButton() {
             try press(entry)
         }
         return [
@@ -213,6 +214,37 @@ struct GitHubRepositoryOwnerProbe {
             "accountCheckVisible": text(containing: "Checking GitHub") != nil,
             "signInVisible": button("Sign in to GitHub") != nil,
         ]
+    }
+
+    private func settingsHeader() async throws -> [String: Any] {
+        var result = try await settings()
+        guard result["accountSettingsFound"] as? Bool == true else {
+            throw RepositoryProbeError("Settings search did not expose the GitHub account page")
+        }
+        let account = "Authenticated as cate-fixture"
+        let _: String = try await wait(.seconds(8), "the authenticated fixture account") {
+            self.text(containing: account)
+        }
+        result["fixtureAccountShown"] = true
+        try key(53, flags: [])
+        let _: Bool = try await wait(.seconds(6), "Settings to close") {
+            self.control("Search settings", role: kAXTextFieldRole) == nil ? true : nil
+        }
+        try await press("Repository")
+        let headerSettings: AXUIElement = try await wait(.seconds(8), "the fixture GitHub remote and its actions") {
+            guard self.control("Repository remote", role: kAXGroupRole) != nil,
+                  self.text(containing: "cate-test/workspace-origin") != nil,
+                  ["GitHub", "Issues", "Actions", "New pull request"].allSatisfy({ self.button($0) != nil })
+            else { return nil }
+            return self.button("GitHub settings")
+        }
+        result["fixtureRemoteAndActionsShown"] = true
+        try press(headerSettings)
+        let _: String = try await wait(.seconds(8), "the same account page from the Repository header") {
+            self.text(containing: account)
+        }
+        result["repositoryHeaderOpenedSameAccount"] = true
+        return result
     }
 
     private var foreground: Bool {

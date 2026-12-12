@@ -193,7 +193,7 @@ async fn run(mode: &str) -> Value {
         .arg("--shell-arg=-c")
         // Every terminal notes the folder it started in.
         .arg("--shell-arg=pwd -P >> \"$HOME/terminals\"; exec /bin/sleep 120");
-    if opens || mode == "overview" {
+    if opens || matches!(mode, "overview" | "settings-header") {
         let bin = fixture_gh(root);
         engine_command.arg("--shell-env").arg(if opens {
             format!("PATH={}:/usr/bin:/bin", bin.display())
@@ -303,6 +303,23 @@ async fn native_settings_exposes_github_account_check_before_enrollment() {
     );
     assert_eq!(row["accountCheckVisible"], true);
     assert_eq!(row["signInVisible"], false);
+}
+
+#[tokio::test]
+#[ignore = "requires a matching signed Desktop, Engine and document-owner fixture on an idle Mac console"]
+async fn native_github_settings_and_repository_header_show_the_fixture_account() {
+    let row = run("settings-header").await;
+    for label in [
+        "accountSettingsFound",
+        "fixtureAccountShown",
+        "fixtureRemoteAndActionsShown",
+        "repositoryHeaderOpenedSameAccount",
+    ] {
+        assert_eq!(
+            row[label], true,
+            "missing {label} in signed fixture result: {row}"
+        );
+    }
 }
 
 #[tokio::test]
