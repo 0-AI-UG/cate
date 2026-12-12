@@ -1,4 +1,4 @@
-use super::{WorkspaceCanvas, panel_of_kind};
+use super::{WorkspaceCanvas, panel_of_kind, surface_picker::panel_opening};
 use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
@@ -15,7 +15,7 @@ use cate_desktop::MacosPageFrameCopy;
 use cate_model::{
     BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation,
     BrowserViewport, BrowserZoom, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE,
-    NodeId, Operation, PanelClaim, PanelId, PanelKind, WindowId,
+    NodeId, Operation, PanelClaim, PanelId, PanelKind, PanelOpen, WindowId,
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, valid_page_key_text,
@@ -2128,13 +2128,22 @@ impl WorkspaceCanvas {
             self.layout_send_failed = true;
             return;
         }
-        if self.canvas().is_none()
+        let definition = if url.is_some() {
+            let Some(opener) = panel_opening(PanelOpen::Url) else {
+                return;
+            };
+            opener
+        } else {
+            &BROWSER_DEFINITION
+        };
+        if url.is_none()
+            && self.canvas().is_none()
             && let Some(browser) = self
                 .document
                 .windows
                 .get(&WindowId::main())
                 .and_then(|window| window.dock.as_ref())
-                .and_then(|dock| panel_of_kind(&self.document, dock, PanelKind::Browser))
+                .and_then(|dock| panel_of_kind(&self.document, dock, definition.kind))
                 .cloned()
         {
             let sent = self.submit_browser_with_page(
@@ -2151,7 +2160,7 @@ impl WorkspaceCanvas {
                 .map(|url| ("url".into(), serde_json::Value::String(url)))
                 .collect();
             self.layout_send_failed = !self.create_panel(
-                &BROWSER_DEFINITION,
+                definition,
                 fields,
                 |view, operation| view.queue_browser(operation, source, None).is_some(),
                 window,

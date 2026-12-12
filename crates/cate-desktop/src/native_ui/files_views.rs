@@ -3,12 +3,11 @@
 
 use super::{
     WorkspacesView,
-    canvas::CanvasCommand,
     editor::{EditorAction, EditorPane},
     files::FilesPane,
     files_session::{FilesPanelScreen, FilesScreen},
     image_viewer::ImageViewer,
-    palette, pdf_viewer,
+    pdf_viewer,
     worker::{EditorDraft, FilesIntent, Request, Screen},
 };
 use cate_desktop::DesktopWorkspace;
@@ -204,6 +203,7 @@ impl WorkspacesView {
         let (workspace, files_panel) = (folder.clone(), panel.clone());
         let owner = cx.entity().downgrade();
         let canvas_owner = owner.clone();
+        let (terminal_workspace, terminal_source) = (folder.clone(), panel.clone());
         let (canvas_workspace, canvas_panel) = (folder.clone(), panel.clone());
         cx.new(|_| {
             let mut pane = FilesPane::new(Arc::clone(snapshot), move |action| {
@@ -214,16 +214,20 @@ impl WorkspacesView {
                 });
             });
             pane.on_open_terminal(move |window, cx| {
-                let owner = owner.clone();
+                let (owner, folder, panel) = (
+                    owner.clone(),
+                    terminal_workspace.clone(),
+                    terminal_source.clone(),
+                );
                 window.defer(cx, move |window, cx| {
                     let _ = owner.update(cx, |view, cx| {
-                        view.run_palette_entry(
-                            palette::Entry::Command(palette::ShellCommand::Canvas(
-                                CanvasCommand::NewTerminal,
-                            )),
-                            window,
-                            cx,
-                        );
+                        if let Some((_, canvas)) =
+                            view.canvas.as_ref().filter(|(shown, _)| shown == &folder)
+                        {
+                            canvas.update(cx, |canvas, cx| {
+                                canvas.open_terminal_for_files(&panel, window, cx);
+                            });
+                        }
                     });
                 });
             });

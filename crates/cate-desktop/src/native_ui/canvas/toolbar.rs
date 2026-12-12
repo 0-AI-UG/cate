@@ -10,7 +10,7 @@
 use super::{
     WorkspaceCanvas,
     node_dock::active_panels,
-    surface_picker::creatable_surfaces,
+    surface_picker::{creatable_surfaces, panel_opening},
     tools::{CanvasTool, SpawnKind},
 };
 use crate::native_ui::{
@@ -20,8 +20,8 @@ use crate::native_ui::{
     worker::Request,
 };
 use cate_model::{
-    Dock, DockId, Document, EDITOR_DEFINITION, PanelId, PanelKind, Point, Rect,
-    TERMINAL_DEFINITION, canvas::Minimap,
+    Dock, DockId, Document, EDITOR_DEFINITION, PanelDefinition, PanelId, PanelKind, PanelOpen,
+    Point, Rect, TERMINAL_DEFINITION, WorktreeId, WorktreeStatus, canvas::Minimap,
 };
 use gpui_kit::{
     AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role,
@@ -49,6 +49,21 @@ pub(super) fn toolbar_spawns() -> impl Iterator<Item = SpawnKind> {
             PanelKind::Review => Some(SpawnKind::Review),
             PanelKind::Canvas | PanelKind::Surface => None,
         })
+}
+
+fn file_tree_terminal_worktree(
+    document: &Document,
+    source: &PanelId,
+) -> Option<Option<WorktreeId>> {
+    let panel = document
+        .panels
+        .get(source)
+        .filter(|panel| panel.kind == PanelKind::Editor)?;
+    let Some(checkout) = &panel.worktree else {
+        return Some(None);
+    };
+    (document.worktrees.get(checkout)?.status == WorktreeStatus::Ready)
+        .then(|| Some(checkout.clone()))
 }
 
 /// Legacy hover intent: open after a short rest, close after a short grace
@@ -656,11 +671,38 @@ impl WorkspaceCanvas {
     }
 
     pub(super) fn create_terminal(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.create_terminal_panel(&TERMINAL_DEFINITION, window, cx);
+    }
+
+    /// Opens a terminal in the checkout shown by the Files tree's root.
+    pub(in crate::native_ui) fn open_terminal_for_files(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(definition) = panel_opening(PanelOpen::Directory) else {
+            return;
+        };
+        let Some(checkout) = file_tree_terminal_worktree(&self.document, panel) else {
+            return;
+        };
+        self.in_checkout(Some(checkout), |view| {
+            view.create_terminal_panel(definition, window, cx);
+        });
+    }
+
+    fn create_terminal_panel(
+        &mut self,
+        definition: &'static PanelDefinition,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };
         self.layout_send_failed = !self.create_panel(
-            &TERMINAL_DEFINITION,
+            definition,
             Default::default(),
             move |view, operation| {
                 view.requests
@@ -934,6 +976,40 @@ mod phase2_desktop_canvas_minimap;
 #[cfg(test)]
 mod tests {
     use super::{super::tools::MinimapCorner, *};
+
+    #[test]
+    fn a_files_tree_terminal_uses_that_panels_ready_checkout() {
+        let mut document = Document::default();
+        let source = PanelId::new("files").unwrap();
+        let checkout = WorktreeId::new("checkout").unwrap();
+        document.panels.insert(
+            source.clone(),
+            cate_model::Panel {
+                kind: PanelKind::Editor,
+                title: "Files".into(),
+                canvas: None,
+                worktree: None,
+                fields: Default::default(),
+            },
+        );
+        assert_eq!(file_tree_terminal_worktree(&document, &source), Some(None));
+        document.panels.get_mut(&source).unwrap().worktree = Some(checkout.clone());
+        assert_eq!(file_tree_terminal_worktree(&document, &source), None);
+        document.worktrees.insert(
+            checkout.clone(),
+            cate_model::Worktree {
+                path: "/workspace/tree".into(),
+                color: cate_model::PRIMARY_WORKTREE_COLOR.into(),
+                label: None,
+                pr_number: None,
+                status: WorktreeStatus::Ready,
+            },
+        );
+        assert_eq!(
+            file_tree_terminal_worktree(&document, &source),
+            Some(Some(checkout))
+        );
+    }
 
     #[test]
     fn the_toolbar_offers_only_declared_canvas_creations_in_order() {
