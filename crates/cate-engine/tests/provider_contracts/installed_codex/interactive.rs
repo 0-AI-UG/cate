@@ -188,7 +188,7 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
             reasoning: 0,
         };
         assert!(usage.valid());
-        assert_eq!(usage.models, [tokens.clone()]);
+        assert_eq!(usage.models, std::slice::from_ref(&tokens));
         let request = agent_rpc::HistoricalUsageRequest {
             provider: AgentProvider::Codex,
             end_day: jiff::Timestamp::now().as_second().div_euclid(86_400) + 1,

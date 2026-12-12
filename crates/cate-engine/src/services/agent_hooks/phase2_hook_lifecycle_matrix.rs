@@ -18,7 +18,12 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
     use AgentHookKind::*;
     use AgentProvider::*;
 
-    let cases: [(AgentProvider, &str, &[(&str, &str, AgentHookKind)]); 5] = [
+    type ProviderHooks = (
+        AgentProvider,
+        &'static str,
+        &'static [(&'static str, &'static str, AgentHookKind)],
+    );
+    let cases: [ProviderHooks; 5] = [
         (
             ClaudeCode,
             ".claude/settings.local.json",
