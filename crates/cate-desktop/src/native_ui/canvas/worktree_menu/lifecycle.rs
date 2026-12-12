@@ -60,6 +60,7 @@ impl WorktreeMenu {
     pub(super) fn busy(&self, key: &RowKey) -> bool {
         match (&self.lifecycle.busy, key) {
             (Some(WorktreeBusy::Worktree(busy)), Some(id)) => busy == id,
+            (Some(WorktreeBusy::Primary), None) => true,
             _ => false,
         }
     }
@@ -76,10 +77,22 @@ impl WorkspaceCanvas {
         let menu = &mut self.dock_state.worktree_menu;
         if !Arc::ptr_eq(&menu.lifecycle, screen) {
             let created = menu.lifecycle.created != screen.created;
+            // The work this menu waited for is over.
+            let finished = menu.lifecycle.busy.is_some() && screen.busy.is_none();
+            let page = (menu.lifecycle.busy.is_some()
+                && menu.lifecycle.pull_request != screen.pull_request)
+                .then(|| screen.pull_request.as_ref().map(|(_, page)| page.clone()))
+                .flatten();
             menu.lifecycle = Arc::clone(screen);
             // A created worktree closes the form, as legacy `onSubmit`.
             if created {
                 menu.create = None;
+            }
+            if let Some(page) = page {
+                cx.open_url(&page);
+            }
+            if finished && self.dock_state.toolbar_worktrees {
+                self.load_worktree_reports();
             }
             cx.notify();
         }

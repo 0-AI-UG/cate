@@ -19,12 +19,16 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest, LinkedCheckout,
-        MergeWorktreeRequest, StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest,
-        WorktreeBases, WorktreeInventory, WorktreeRepositorySelection,
+        MergeWorktreeRequest, PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome,
+        UpdateWorktreeRequest, WorktreeBases, WorktreeInventory, WorktreePullRequest,
+        WorktreePullRequestsRequest, WorktreeReport, WorktreeRepositorySelection,
     },
     runtime_rpc::WorkspaceSettingsFeed,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[cfg(test)]
 mod tests;
@@ -45,13 +49,19 @@ pub(super) enum WorktreeIntent {
     LoadBases {
         fetch: bool,
     },
+    /// Read the status and pull request of every checkout.
+    LoadReports(WorktreePullRequestsRequest),
     Create(StartWorktreeRequest),
+    /// Push the checkout's branch to origin; `None` is the primary checkout.
+    Publish(Option<WorktreeId>),
+    CreatePullRequest(Option<WorktreeId>),
     /// Bring the primary branch into worktree `id`; conflicts stay there.
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
     PrepareDiscard(DiscardTargets),
     Confirm(Arc<WorktreeConfirmation>),
     Cancel(Arc<WorktreeConfirmation>),
+    ShowError(String),
     DismissError,
 }
 
@@ -59,6 +69,7 @@ pub(super) enum WorktreeIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WorktreeBusy {
     Creating,
+    Primary,
     Worktree(WorktreeId),
 }
 
@@ -71,6 +82,39 @@ pub(super) struct WorktreeLifecycleScreen {
     pub bases: BasesScreen,
     /// How many worktrees were created, so that the form knows it is done.
     pub created: u64,
+    pub reports: Arc<Reports>,
+    /// The page of the last pull request created, and how many there were.
+    pub pull_request: Option<(u64, String)>,
+}
+
+/// What is known of the checkouts, by path; `None` is the primary.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Reports {
+    pub summaries: BTreeMap<Option<String>, CheckoutSummary>,
+    pub pull_requests: BTreeMap<String, WorktreePullRequest>,
+}
+
+impl Reports {
+    fn summarize(&mut self, reports: Vec<WorktreeReport>) {
+        self.summaries = reports
+            .into_iter()
+            .filter_map(|report| match report.path {
+                None => Some((None, report.summary)),
+                Some(FilePath::Utf8(path)) => Some((Some(path), report.summary)),
+                Some(_) => None,
+            })
+            .collect();
+    }
+
+    fn find_pull_requests(&mut self, found: Vec<WorktreePullRequest>) {
+        self.pull_requests = found
+            .into_iter()
+            .filter_map(|found| match &found.path {
+                FilePath::Utf8(path) => Some((path.clone(), found)),
+                _ => None,
+            })
+            .collect();
+    }
 }
 
 /// What a new worktree can start from, as far as it is known.
@@ -118,6 +162,8 @@ enum Checkout {
 #[derive(Debug)]
 enum Job {
     Create(StartWorktreeRequest),
+    Publish(Option<WorktreeId>),
+    CreatePullRequest(Option<WorktreeId>),
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
     PrepareDiscard(DiscardTargets),
@@ -130,6 +176,7 @@ pub(super) struct WorktreeLifecycle {
     job: Option<Job>,
     /// The bases to ask for, and whether to fetch first.
     bases_wanted: Option<bool>,
+    reports_wanted: Option<WorktreePullRequestsRequest>,
 }
 
 /// The short name of a full branch ref (`refs/heads/main` is `main`).
@@ -421,6 +468,14 @@ impl WorktreeLifecycle {
                 self.screen.error = None;
                 return;
             }
+            WorktreeIntent::ShowError(error) => {
+                self.screen.error = Some(error);
+                return;
+            }
+            WorktreeIntent::LoadReports(request) => {
+                self.reports_wanted = Some(request);
+                return;
+            }
             WorktreeIntent::LoadBases { fetch } => {
                 self.bases_wanted = Some(fetch);
                 let bases = &mut self.screen.bases;
@@ -454,6 +509,14 @@ impl WorktreeLifecycle {
             }
             _ if !idle => return,
             WorktreeIntent::Create(request) => (Job::Create(request), Some(WorktreeBusy::Creating)),
+            WorktreeIntent::Publish(id) => {
+                let busy = busy_checkout(&id);
+                (Job::Publish(id), Some(busy))
+            }
+            WorktreeIntent::CreatePullRequest(id) => {
+                let busy = busy_checkout(&id);
+                (Job::CreatePullRequest(id), Some(busy))
+            }
             WorktreeIntent::Update(id) => {
                 (Job::Update(id.clone()), Some(WorktreeBusy::Worktree(id)))
             }
@@ -477,6 +540,17 @@ impl WorktreeLifecycle {
     /// Asks for the bases the form wants and takes the answer, which can wait
     /// for the remote and for GitHub.
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession) {
+        if let Some(reports) = client.take_worktree_summaries() {
+            Arc::make_mut(&mut self.screen.reports).summarize(reports);
+        }
+        if let Some(found) = client.take_worktree_pull_requests() {
+            Arc::make_mut(&mut self.screen.reports).find_pull_requests(found);
+        }
+        if let Some(request) = &self.reports_wanted
+            && client.request_worktree_reports(request)
+        {
+            self.reports_wanted = None;
+        }
         let answer = client.take_worktree_bases();
         self.settle_bases(answer, client.worktree_bases_requested());
         if let Some(fetch) = self.bases_wanted {
@@ -548,6 +622,21 @@ impl WorktreeLifecycle {
                 }
                 Err(error) => Err(error),
             },
+            (Job::Publish(id), Some(document)) => publish(client, &document, id.as_ref()).await,
+            (Job::CreatePullRequest(id), Some(document)) => {
+                match create_pull_request(client, &document, id.as_ref()).await {
+                    Ok(url) => {
+                        let count = self
+                            .screen
+                            .pull_request
+                            .as_ref()
+                            .map_or(0, |(count, _)| *count);
+                        self.screen.pull_request = Some((count + 1, url));
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             (Job::Update(id), Some(document)) => update(client, &document, &id).await,
             (Job::PrepareMerge(id), Some(document)) => {
                 match prepare_merge(client, &document, &id).await {
@@ -596,6 +685,61 @@ async fn selection(
         .map_err(|error| failed("Reading the worktrees", &error))?;
     worktree_selection(document, &inventory, id)
         .ok_or_else(|| format!("Cate could not verify “{}”.", worktree_label(document, id)))
+}
+
+fn busy_checkout(id: &Option<WorktreeId>) -> WorktreeBusy {
+    id.clone()
+        .map_or(WorktreeBusy::Primary, WorktreeBusy::Worktree)
+}
+
+/// The branch and commit checkout `id` is on now; `None` is the primary.
+async fn displayed(
+    client: &mut LocalReconnectSession,
+    document: &Document,
+    id: Option<&WorktreeId>,
+) -> Result<PushBranchRequest, String> {
+    let checkout = match id {
+        Some(id) => Some(selection(client, document, id).await?),
+        None => None,
+    };
+    let inventory = match &checkout {
+        Some(checkout) => client.repository_worktree_branches(checkout).await,
+        None => client.repository_branches().await,
+    }
+    .map_err(|error| failed("Reading the branches", &error))?;
+    let branch =
+        attached_branch(&inventory).ok_or("This checkout is not on a branch with a commit.")?;
+    Ok(PushBranchRequest {
+        checkout,
+        expected_head: branch.commit.clone(),
+        expected_branch: branch.name.clone(),
+    })
+}
+
+async fn publish(
+    client: &mut LocalReconnectSession,
+    document: &Document,
+    id: Option<&WorktreeId>,
+) -> Result<(), String> {
+    let request = displayed(client, document, id).await?;
+    client
+        .repository_publish_branch(&request)
+        .await
+        .map_err(|error| failed("Publish", &error))
+}
+
+/// Answers the page to open.
+async fn create_pull_request(
+    client: &mut LocalReconnectSession,
+    document: &Document,
+    id: Option<&WorktreeId>,
+) -> Result<String, String> {
+    let request = displayed(client, document, id).await?;
+    client
+        .repository_create_pull_request(&request)
+        .await
+        .map(|created| created.url)
+        .map_err(|error| failed("Creating the pull request", &error))
 }
 
 async fn update(

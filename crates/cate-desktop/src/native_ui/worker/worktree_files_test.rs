@@ -238,6 +238,17 @@ async fn bound_panel(
         .find(|(_, record)| managed(project, &record.path))
         .unwrap();
     let checkout = PathBuf::from(&record.path);
+    let load = ask(WorktreeIntent::LoadReports(Default::default()));
+    worker.requests.send(load).await.unwrap();
+    worker
+        .snapshots
+        .wait_for(|state| {
+            matches!(&state.screen, Screen::Workspace { worktree_lifecycle, .. }
+                if worktree_lifecycle.reports.summaries.len() == 2
+                    && worktree_lifecycle.reports.summaries.contains_key(&Some(record.path.clone())))
+        })
+        .await
+        .unwrap();
     let panel = open_worktree_files_panel(
         &worker.requests,
         &mut worker.snapshots,

@@ -15,6 +15,10 @@ crate::rpc::methods! {
     ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 120000;
     StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 150000;
     WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
+    WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => Vec<WorktreeReport>, Workspace, 60000;
+    WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => Vec<WorktreePullRequest>, Workspace, 120000;
+    PublishBranch, PUBLISH_BRANCH, "repository.publishBranch", PushBranchRequest => (), Workspace, 120000;
+    CreatePullRequest, CREATE_PULL_REQUEST, "repository.createPullRequest", PushBranchRequest => CreatedPullRequest, Workspace, 200000;
     DiscardWorktree, DISCARD_WORKTREE, "repository.discardWorktree", DiscardWorktreeRequest => DiscardedWorktree, Workspace, 120000;
     VerifyWorktreeArchive, VERIFY_WORKTREE_ARCHIVE, "repository.verifyWorktreeArchive", VerifyWorktreeArchiveRequest => WorktreeArchive, Workspace, 30000;
     RestoreWorktree, RESTORE_WORKTREE, "repository.restoreWorktree", RestoreWorktreeRequest => LinkedWorktree, Workspace, 30000;
@@ -241,6 +245,49 @@ impl CheckoutSummary {
             && self.unshared >= now.unshared
             && (self.dirty() || !now.dirty())
     }
+}
+
+/// The status of one ready checkout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeReport {
+    /// Absent for the primary checkout.
+    pub path: Option<FilePath>,
+    pub summary: CheckoutSummary,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreePullRequestsRequest {
+    /// The pull request each checkout at this path was made for. The others
+    /// are looked up by their branch.
+    pub numbers: std::collections::BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreePullRequest {
+    /// The linked checkout it belongs to.
+    pub path: FilePath,
+    pub number: u32,
+    pub state: PullRequestState,
+    pub draft: bool,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestState {
+    Open,
+    Closed,
+    Merged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreatedPullRequest {
+    /// The pull request, or GitHub's page for opening one by hand.
+    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

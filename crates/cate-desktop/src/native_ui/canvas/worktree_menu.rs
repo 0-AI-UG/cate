@@ -38,10 +38,12 @@ use gpui_kit::{
     div,
     prelude::*,
 };
+use report::PullRequestItem;
 use std::{collections::BTreeSet, sync::Arc};
 
 mod create_form;
 mod lifecycle;
+mod report;
 #[cfg(test)]
 mod tests;
 
@@ -468,22 +470,10 @@ impl WorkspaceCanvas {
             .when(renaming.is_none() && !busy, |line| {
                 line.child(launch).child(more)
             });
-        let counts = (row.terminals > 0 && renaming.is_none()).then(|| {
-            div()
-                .flex()
-                .justify_end()
-                .gap_1()
-                .pl(ui_px(20.0))
-                .text_color(muted)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(ui_px(2.0))
-                        .child(Icon::default().path("icons/square-terminal.svg").xsmall())
-                        .child(row.terminals.to_string()),
-                )
-        });
+        let report = renaming
+            .is_none()
+            .then(|| self.render_row_report(index, &row, primary, cx))
+            .flatten();
         let swatches = recoloring.then(|| {
             let record = row.record.clone().expect("recoloring rows have a record");
             let current = row.color.clone();
@@ -534,7 +524,7 @@ impl WorkspaceCanvas {
             .when(selected, |item| item.bg(color.opacity(0.16)))
             .when(more_open, |item| item.border_1().border_color(border))
             .child(line)
-            .children(counts)
+            .children(report)
             .children(swatches)
             .children(actions)
             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
@@ -554,7 +544,8 @@ impl WorkspaceCanvas {
     }
 
     /// A row's "More actions" list (legacy `runWorktreeContextMenu`):
-    /// Update from and Merge into the primary for a linked worktree, then
+    /// Publish branch and the pull request, then Update from and Merge into
+    /// the primary for a linked worktree, then
     /// Rename… and Change color…, then Discard for a linked worktree.
     fn worktree_row_actions(
         &self,
@@ -589,6 +580,33 @@ impl WorkspaceCanvas {
             .mt_1()
             .flex()
             .flex_col();
+        let publish = row.key.clone();
+        let pull = PullRequestItem::of(row, &self.document, self.row_pull_request(row));
+        list = list
+            .child(
+                item(
+                    format!("canvas-worktree-publish-{index}"),
+                    "Publish branch".into(),
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.dock_state.worktree_menu.more = None;
+                    view.send_worktree_intent(WorktreeIntent::Publish(publish.clone()));
+                    cx.notify();
+                })),
+            )
+            .child(
+                item(
+                    format!("canvas-worktree-pull-request-item-{index}"),
+                    pull.label().into(),
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.dock_state.worktree_menu.more = None;
+                    view.run_pull_request_item(&pull, cx);
+                    cx.notify();
+                })),
+            );
         if let Some(id) = row.key.clone() {
             let merge = id.clone();
             list = list
@@ -615,13 +633,13 @@ impl WorkspaceCanvas {
                         view.send_worktree_intent(WorktreeIntent::PrepareMerge(merge.clone()));
                         cx.notify();
                     })),
-                )
-                .child(separator());
+                );
         }
         if let Some(record) = row.record.clone() {
             let seed = row.label.clone();
             let rename_record = record.clone();
             list = list
+                .child(separator())
                 .child(
                     item(format!("canvas-worktree-rename-{index}"), "Rename…".into()).on_click(
                         cx.listener(move |view, _, window, cx| {
@@ -740,6 +758,7 @@ impl WorkspaceCanvas {
         let focused = self.focused_checkout();
         self.dock_state.worktree_menu.open(focused);
         self.dock_state.toolbar_worktrees = true;
+        self.load_worktree_reports();
     }
 
     pub(super) fn close_worktree_menu(&mut self) {

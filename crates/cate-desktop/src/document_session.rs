@@ -764,6 +764,24 @@ impl LocalDocumentSession {
     pub(crate) fn request_worktree_bases(&mut self, fetch: bool) -> bool {
         self.agent_notification_connection().is_some() && self.github_requests.bases(fetch)
     }
+    pub(crate) fn request_worktree_reports(
+        &mut self,
+        request: &cate_protocol::repository_rpc::WorktreePullRequestsRequest,
+    ) -> bool {
+        self.agent_notification_connection().is_some() && self.github_requests.reports(request)
+    }
+    pub(crate) fn take_worktree_summaries(
+        &mut self,
+    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreeReport>> {
+        self.agent_notification_connection()?;
+        self.github_requests.take_summaries()
+    }
+    pub(crate) fn take_worktree_pull_requests(
+        &mut self,
+    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreePullRequest>> {
+        self.agent_notification_connection()?;
+        self.github_requests.take_worktree_pulls()
+    }
     pub(crate) fn worktree_bases_requested(&self) -> bool {
         self.github_requests.bases_requested()
     }

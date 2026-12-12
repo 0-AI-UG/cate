@@ -1,0 +1,291 @@
+//! A row's second line (legacy `worktreeStatuses`): how the checkout stands,
+//! its pull request and what is open in it; and the menu's items for both.
+
+use super::{super::WorkspaceCanvas, MenuRow};
+use crate::native_ui::{
+    design::{self, ActiveCateTheme, Glyph, ui_px},
+    worktree_lifecycle::WorktreeIntent,
+};
+use cate_model::{Document, WorktreeId};
+use cate_protocol::repository_rpc::{
+    CheckoutSummary, PullRequestState, WorktreePullRequest, WorktreePullRequestsRequest,
+};
+use gpui_kit::{AnyElement, App, Context, Hsla, Role, component::Icon, div, prelude::*};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tone {
+    Changed,
+    Ahead,
+    Behind,
+    Quiet,
+}
+
+/// A checkout's state in a few words (legacy `humanStatus`).
+pub(super) fn status_line(summary: &CheckoutSummary, primary: &str) -> (String, Tone) {
+    let files = summary.staged + summary.unstaged + summary.untracked;
+    let (ahead, behind) = (summary.ahead, summary.behind);
+    match (files, ahead, behind) {
+        (1, ..) => ("1 unsaved change".into(), Tone::Changed),
+        (2.., ..) => (format!("{files} unsaved changes"), Tone::Changed),
+        (_, 1.., 1..) => (
+            format!("{ahead} to publish · {behind} behind"),
+            Tone::Behind,
+        ),
+        (_, 1.., _) => (format!("{ahead} to publish"), Tone::Ahead),
+        (_, _, 1..) => (format!("{behind} behind {primary}"), Tone::Behind),
+        _ => ("in sync".into(), Tone::Quiet),
+    }
+}
+
+/// `#7 draft`, or the pull request's state.
+pub(super) fn pull_request_label(pull: &WorktreePullRequest) -> String {
+    let state = match (pull.draft, pull.state) {
+        (true, _) => "draft",
+        (_, PullRequestState::Open) => "open",
+        (_, PullRequestState::Closed) => "closed",
+        (_, PullRequestState::Merged) => "merged",
+    };
+    format!("#{} {state}", pull.number)
+}
+
+/// What a row's pull request item does.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PullRequestItem {
+    Create(Option<WorktreeId>),
+    Open(String),
+    /// The checkout belongs to this one, but its page is not known.
+    Unknown(u32),
+}
+
+impl PullRequestItem {
+    pub(super) fn of(
+        row: &MenuRow,
+        document: &Document,
+        pull: Option<&WorktreePullRequest>,
+    ) -> Self {
+        let number = row
+            .record
+            .as_ref()
+            .and_then(|id| document.worktrees.get(id)?.pr_number);
+        match (pull, number) {
+            (Some(pull), _) => Self::Open(pull.url.clone()),
+            (None, Some(number)) => Self::Unknown(number),
+            (None, None) => Self::Create(row.key.clone()),
+        }
+    }
+
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            Self::Create(_) => "Create pull request",
+            _ => "Open pull request",
+        }
+    }
+}
+
+/// Which pull request each checkout was made for.
+pub(super) fn report_request(document: &Document) -> WorktreePullRequestsRequest {
+    WorktreePullRequestsRequest {
+        numbers: document
+            .worktrees
+            .values()
+            .filter_map(|worktree| Some((worktree.path.clone(), worktree.pr_number?)))
+            .collect(),
+    }
+}
+
+impl WorkspaceCanvas {
+    pub(super) fn load_worktree_reports(&mut self) {
+        let request = report_request(&self.document);
+        self.send_worktree_intent(WorktreeIntent::LoadReports(request));
+    }
+
+    /// The path of a linked row's checkout; the primary has none here.
+    fn row_path(&self, row: &MenuRow) -> Option<String> {
+        let worktree = self.document.worktrees.get(row.key.as_ref()?)?;
+        Some(worktree.path.clone())
+    }
+
+    pub(super) fn row_pull_request(&self, row: &MenuRow) -> Option<&WorktreePullRequest> {
+        let reports = &self.dock_state.worktree_menu.lifecycle.reports;
+        reports.pull_requests.get(&self.row_path(row)?)
+    }
+
+    pub(super) fn run_pull_request_item(&mut self, item: &PullRequestItem, cx: &mut Context<Self>) {
+        match item {
+            PullRequestItem::Open(page) => cx.open_url(page),
+            PullRequestItem::Create(id) => {
+                self.send_worktree_intent(WorktreeIntent::CreatePullRequest(id.clone()));
+            }
+            PullRequestItem::Unknown(number) => {
+                self.send_worktree_intent(WorktreeIntent::ShowError(format!(
+                    "Couldn’t load PR #{number}. Check your GitHub connection and try again."
+                )));
+            }
+        }
+    }
+
+    fn tone(&self, tone: Tone, cx: &App) -> Hsla {
+        let theme = &cx.cate().app;
+        match tone {
+            Tone::Changed => theme.git_modified,
+            Tone::Ahead => theme.git_added,
+            Tone::Behind => theme.accent,
+            Tone::Quiet => theme.text_muted,
+        }
+    }
+
+    pub(super) fn render_row_report(
+        &self,
+        index: usize,
+        row: &MenuRow,
+        primary: &str,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &cx.cate().app;
+        let reports = &self.dock_state.worktree_menu.lifecycle.reports;
+        let path = self.row_path(row);
+        // A linked row whose record is gone has no report.
+        let summary = (row.primary || path.is_some())
+            .then(|| reports.summaries.get(&path))
+            .flatten();
+        let status = summary.map(|summary| {
+            let (text, tone) = status_line(summary, primary);
+            div().text_color(self.tone(tone, cx)).child(text)
+        });
+        let pull = self.row_pull_request(row).map(|pull| {
+            let color = match pull.state {
+                PullRequestState::Merged => theme.git_renamed,
+                PullRequestState::Closed => theme.git_deleted,
+                PullRequestState::Open => theme.git_added,
+            };
+            let (label, page) = (pull_request_label(pull), pull.url.clone());
+            div()
+                .id(format!("canvas-worktree-pull-request-{index}"))
+                .role(Role::Link)
+                .aria_label(label.clone())
+                .flex()
+                .items_center()
+                .gap(ui_px(3.0))
+                .text_color(color)
+                .cursor_pointer()
+                .hover(|pill| pill.underline())
+                .child(design::icon(Glyph::GitPullRequest).size(ui_px(10.0)))
+                .child(label)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&page);
+                }))
+        });
+        let terminals = (row.terminals > 0).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(ui_px(2.0))
+                .text_color(theme.text_muted)
+                .child(
+                    Icon::default()
+                        .path("icons/square-terminal.svg")
+                        .size(ui_px(10.0)),
+                )
+                .child(row.terminals.to_string())
+        });
+        if status.is_none() && pull.is_none() && terminals.is_none() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl(ui_px(20.0))
+                .children(status)
+                .children(pull)
+                .child(div().flex_1())
+                .children(terminals)
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_protocol::file_rpc::FilePath;
+
+    /// Legacy `worktreeStatuses.test.ts`.
+    #[test]
+    fn a_status_names_the_most_pressing_thing_first() {
+        let line = |files: [u32; 3], ahead, behind| {
+            let [staged, unstaged, untracked] = files;
+            let summary = CheckoutSummary {
+                staged,
+                unstaged,
+                untracked,
+                ahead,
+                behind,
+                ..CheckoutSummary::default()
+            };
+            status_line(&summary, "main")
+        };
+        let says = |text: &str, tone| (text.to_owned(), tone);
+        assert_eq!(
+            line([0, 1, 0], 4, 4),
+            says("1 unsaved change", Tone::Changed)
+        );
+        assert_eq!(
+            line([1, 1, 1], 0, 0),
+            says("3 unsaved changes", Tone::Changed)
+        );
+        assert_eq!(
+            line([0; 3], 2, 1),
+            says("2 to publish · 1 behind", Tone::Behind)
+        );
+        assert_eq!(line([0; 3], 2, 0), says("2 to publish", Tone::Ahead));
+        assert_eq!(line([0; 3], 0, 3), says("3 behind main", Tone::Behind));
+        assert_eq!(line([0; 3], 0, 0), says("in sync", Tone::Quiet));
+    }
+
+    #[test]
+    fn a_checkout_of_a_pull_request_never_creates_another() {
+        let id = WorktreeId::new("review").unwrap();
+        let mut document = Document::default();
+        document.worktrees.insert(
+            id.clone(),
+            cate_model::Worktree {
+                path: "/w/review".into(),
+                color: "cyan".into(),
+                label: None,
+                pr_number: None,
+                status: cate_model::WorktreeStatus::Ready,
+            },
+        );
+        let rows = super::super::menu_rows(&document, Some("/w"));
+        let row = rows.iter().find(|row| !row.primary).unwrap();
+        let item = |document: &Document, pull| PullRequestItem::of(row, document, pull);
+        let create = item(&document, None);
+        assert_eq!(create, PullRequestItem::Create(Some(id.clone())));
+        assert_eq!(create.label(), "Create pull request");
+        assert!(report_request(&document).numbers.is_empty());
+
+        document.worktrees.get_mut(&id).unwrap().pr_number = Some(7);
+        let unknown = item(&document, None);
+        assert_eq!(unknown, PullRequestItem::Unknown(7));
+        assert_eq!(unknown.label(), "Open pull request");
+        assert_eq!(report_request(&document).numbers["/w/review"], 7);
+
+        let mut pull = WorktreePullRequest {
+            path: FilePath::Utf8("/w/review".into()),
+            number: 7,
+            state: PullRequestState::Merged,
+            draft: false,
+            url: "https://github.com/o/r/pull/7".into(),
+        };
+        assert_eq!(pull_request_label(&pull), "#7 merged");
+        assert_eq!(
+            item(&document, Some(&pull)),
+            PullRequestItem::Open(pull.url.clone())
+        );
+        pull.draft = true;
+        assert_eq!(pull_request_label(&pull), "#7 draft");
+    }
+}

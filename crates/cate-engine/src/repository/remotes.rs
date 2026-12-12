@@ -57,6 +57,22 @@ pub(super) fn read(root: &Path) -> Result<Vec<RepositoryRemote>, RpcError> {
         .collect()
 }
 
+/// GitHub's page for opening a pull request of `branch` (legacy
+/// `compareUrlFor`), when `origin` is on GitHub.
+pub(super) fn compare_page(root: &Path, branch: &str) -> Option<String> {
+    let origin = read(root).ok()?.into_iter().find(|remote| {
+        matches!(&remote.name, cate_protocol::file_rpc::FilePath::Utf8(name) if name == "origin")
+    })?;
+    let mut page = reqwest::Url::parse("https://github.com").ok()?;
+    let name = origin.github?;
+    page.path_segments_mut()
+        .ok()?
+        .extend(name.split('/'))
+        .extend(["compare", branch]);
+    page.set_query(Some("expand=1"));
+    Some(page.into())
+}
+
 /// `owner/name` of a github.com address (legacy `githubRepositoryUrl`).
 fn github_name(address: &str) -> Option<String> {
     let address = address.trim();

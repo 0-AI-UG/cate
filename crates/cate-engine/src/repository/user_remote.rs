@@ -8,7 +8,13 @@ use super::{
 };
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::PullFastForwardRequest};
 use reqwest::Url;
-use std::{path::Path, process::Command, sync::atomic::AtomicBool, time::Instant};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::AtomicBool,
+    time::Instant,
+};
 
 const MAX_URL_BYTES: usize = 4096;
 
@@ -34,7 +40,9 @@ impl Transfer<'_> {
         storage: &Path,
         displayed: &PullFastForwardRequest,
     ) -> Result<(), RpcError> {
-        self.in_checkout(root, storage, displayed, "pull", "Git could not pull.")
+        let arguments = ["pull", "origin"].map(OsStr::new);
+        self.in_checkout(root, storage, displayed, &arguments, "Git could not pull.")
+            .map(drop)
     }
 
     pub(super) fn push(
@@ -43,7 +51,33 @@ impl Transfer<'_> {
         storage: &Path,
         displayed: &PullFastForwardRequest,
     ) -> Result<(), RpcError> {
-        self.in_checkout(root, storage, displayed, "push", "Git could not push.")
+        let arguments = ["push", "origin"].map(OsStr::new);
+        self.in_checkout(root, storage, displayed, &arguments, "Git could not push.")
+            .map(drop)
+    }
+
+    /// Push the displayed branch to `origin` under its own name, also one that
+    /// has no upstream yet. Answers where its checkout is.
+    pub(super) fn publish(
+        &self,
+        root: &Path,
+        storage: &Path,
+        displayed: &PullFastForwardRequest,
+        set_upstream: bool,
+    ) -> Result<PathBuf, RpcError> {
+        let branch = crate::workspace::native_path(displayed.expected_branch.clone())
+            .ok()
+            .filter(|branch| branch.starts_with("refs/heads"))
+            .ok_or_else(|| error(RpcErrorCode::InvalidRequest, "invalid Git branch"))?;
+        let mut refspec = branch.clone().into_os_string();
+        refspec.push(":");
+        refspec.push(&branch);
+        let mut arguments = vec![OsStr::new("push")];
+        if set_upstream {
+            arguments.push(OsStr::new("--set-upstream"));
+        }
+        arguments.extend([OsStr::new("origin"), &refspec]);
+        self.in_checkout(root, storage, displayed, &arguments, "Git could not push.")
     }
 
     /// Start only while the checkout still shows the displayed branch and commit.
@@ -52,9 +86,9 @@ impl Transfer<'_> {
         root: &Path,
         storage: &Path,
         displayed: &PullFastForwardRequest,
-        operation: &str,
+        arguments: &[&OsStr],
         refusal: &str,
-    ) -> Result<(), RpcError> {
+    ) -> Result<PathBuf, RpcError> {
         check_ready(self.deadline, self.cancelled)?;
         let selected = displayed
             .checkout
@@ -65,19 +99,20 @@ impl Transfer<'_> {
             Some(selected) => selected.repository()?,
             None => open(root)?,
         };
-        let address: &[&str] = match operation {
-            "push" => &["get-url", "--push", "origin"],
+        let address: &[&str] = match arguments.first() {
+            Some(operation) if *operation == "push" => &["get-url", "--push", "origin"],
             _ => &["get-url", "origin"],
         };
         let mut command = self.command(&read, address)?;
-        command.args([operation, "origin"]);
+        command.args(arguments);
         if let Some(selected) = &selected {
             selected.verify()?;
         }
         read.verify()?;
         let expected = commit_id(&read.repo, &displayed.expected_head)?;
         verify_head(&read, &displayed.expected_branch, expected)?;
-        self.run(command, refusal)
+        self.run(command, refusal)?;
+        Ok(read.root.to_owned())
     }
 
     /// Git, with the runtime's own GitHub credential when it was given one for

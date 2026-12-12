@@ -4106,6 +4106,9 @@ inventory afterward.
   repository's open pull requests, after a fetch when asked.
   `repository.startWorktree` creates a branch and worktree from one of them with
   the user's Git and `gh`, and publishes it under the typed name.
+- `repository.worktreeSummaries` and `repository.worktreePullRequests` report on
+  every ready checkout by path. `repository.publishBranch` and
+  `repository.createPullRequest` act on the displayed branch of one.
 - `repository.worktreeSummary` reads what a checkout holds: branch, commit,
   ahead and behind counts, changed files, and commits that no other branch,
   remote branch or tag has.

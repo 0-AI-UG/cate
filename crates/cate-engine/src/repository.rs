@@ -259,6 +259,85 @@ pub(crate) async fn call(
                     .await,
             )
         }
+        Ok(rpc::Call::WorktreeSummaries(())) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            let interruption = status::Interruption::default();
+            let cancelled = interruption.flag();
+            bounded_reply::<rpc::WorktreeSummaries>(
+                trust
+                    .repository_index_operation(move |root, storage, _| {
+                        worktrees::overview::summaries(root, storage, &git, &cancelled)
+                    })
+                    .await,
+            )
+        }
+        Ok(rpc::Call::WorktreePullRequests(request)) => {
+            let checkouts = trust
+                .repository_index_operation(move |root, storage, _| {
+                    Ok((
+                        root.to_owned(),
+                        worktrees::overview::branches(root, storage)?,
+                    ))
+                })
+                .await;
+            let found = match checkouts {
+                Ok((root, checkouts)) => {
+                    let named = checkouts
+                        .into_iter()
+                        .filter_map(|(path, branch)| {
+                            let number = match &path {
+                                FilePath::Utf8(path) => request.numbers.get(path),
+                                _ => None,
+                            };
+                            let name = number.map(u32::to_string).or(branch)?;
+                            Some((path, name))
+                        })
+                        .collect();
+                    Ok(match github_cli(sessions).await {
+                        Some(github) => github.checkout_pull_requests(&root, named).await,
+                        None => Vec::new(),
+                    })
+                }
+                Err(error) => Err(error),
+            };
+            bounded_reply::<rpc::WorktreePullRequests>(found)
+        }
+        Ok(rpc::Call::PublishBranch(request)) => bounded_reply::<rpc::PublishBranch>(
+            publish_branch(trust, sessions, credential, request, false)
+                .await
+                .map(drop),
+        ),
+        Ok(rpc::Call::CreatePullRequest(request)) => {
+            let published = publish_branch(trust, sessions, credential, request, true).await;
+            let created = match published {
+                Ok((checkout, branch)) => {
+                    let created = match github_cli(sessions).await {
+                        Some(github) => github.create_pull_request(&checkout, &branch).await,
+                        None => None,
+                    };
+                    match created {
+                        Some(url) => Some(url),
+                        None => trust
+                            .read_repository(move |root| Ok(remotes::compare_page(root, &branch)))
+                            .await
+                            .ok()
+                            .flatten(),
+                    }
+                    .map(|url| rpc::CreatedPullRequest { url })
+                    .ok_or_else(|| {
+                        error(
+                            RpcErrorCode::Gone,
+                            "Pushed, but could not determine the GitHub URL (no origin remote?).",
+                        )
+                    })
+                }
+                Err(error) => Err(error),
+            };
+            bounded_reply::<rpc::CreatePullRequest>(created)
+        }
         Ok(rpc::Call::DiscardWorktree(request)) => {
             let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
@@ -859,6 +938,40 @@ pub(crate) async fn call(
 /// The user's Git, or none on a host whose runtime has no login shell.
 async fn github_cli(sessions: Option<&crate::TerminalSessions>) -> Option<github::GitHubCli> {
     sessions?.github_cli().await.ok().flatten()
+}
+
+/// Pushes the displayed branch and answers its checkout and short name.
+async fn publish_branch(
+    trust: &crate::TrustHandle,
+    sessions: Option<&crate::TerminalSessions>,
+    credential: Option<&Arc<pull_request::GitHubCredential>>,
+    request: rpc::PushBranchRequest,
+    set_upstream: bool,
+) -> Result<(PathBuf, String), RpcError> {
+    let branch = match &request.expected_branch {
+        FilePath::Utf8(name) => name.strip_prefix("refs/heads/").map(str::to_owned),
+        _ => None,
+    };
+    let Some(branch) = branch.filter(|_| request.valid()) else {
+        return Err(error(RpcErrorCode::InvalidRequest, "invalid Git branch"));
+    };
+    let git = user_git(trust, sessions).await?;
+    let interruption = status::Interruption::default();
+    let cancelled = interruption.flag();
+    let credential = credential.cloned();
+    let checkout = trust
+        .repository_index_operation(move |root, storage, _| {
+            let git = git.as_deref().ok_or_else(worktrees::discard::needs_git)?;
+            user_remote::Transfer {
+                git,
+                credential: credential.as_deref(),
+                deadline: std::time::Instant::now() + fetch::FETCH_TIMEOUT,
+                cancelled: &cancelled,
+            }
+            .publish(root, storage, &request, set_upstream)
+        })
+        .await?;
+    Ok((checkout, branch))
 }
 
 async fn user_git(

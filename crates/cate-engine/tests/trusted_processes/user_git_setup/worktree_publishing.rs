@@ -1,0 +1,238 @@
+//! What the worktree menu shows of every checkout, and publishing a branch
+//! with the user's Git and `gh`. `gh` is a fixture.
+use super::{NOTES, Workspace, call, install_program, refused, run};
+use cate_protocol::{
+    RpcErrorCode,
+    file_rpc::FilePath,
+    repository_rpc::{
+        CreatePullRequest, LinkedCheckout, LinkedWorktree, PublishBranch, PullRequestState,
+        PushBranchRequest, StartWorktree, StartWorktreeRequest, WorktreeBase, WorktreePullRequests,
+        WorktreePullRequestsRequest, WorktreeRepositorySelection, WorktreeSummaries,
+    },
+};
+use std::{collections::BTreeMap, fs, path::PathBuf};
+
+async fn start(workspace: &mut Workspace, name: &str) -> LinkedWorktree {
+    let request = StartWorktreeRequest {
+        name: name.into(),
+        from: WorktreeBase::Head,
+    };
+    call::<StartWorktree>(&mut workspace.peer, &request)
+        .await
+        .worktree
+}
+
+fn path(worktree: &LinkedWorktree) -> String {
+    match &worktree.checkout {
+        LinkedCheckout::Ready {
+            path: FilePath::Utf8(path),
+        } => path.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The displayed state of `worktree`, or of the primary checkout.
+fn displayed(
+    workspace: &Workspace,
+    worktree: Option<&LinkedWorktree>,
+    branch: &str,
+) -> PushBranchRequest {
+    let folder = worktree.map_or_else(|| workspace.root.to_str().unwrap().to_owned(), path);
+    PushBranchRequest {
+        checkout: worktree.map(|worktree| WorktreeRepositorySelection {
+            registration: worktree.registration.clone(),
+            observation: worktree.observation.clone().unwrap(),
+        }),
+        expected_head: workspace
+            .git(&["-C", &folder, "rev-parse", "HEAD"])
+            .trim()
+            .into(),
+        expected_branch: FilePath::Utf8(format!("refs/heads/{branch}")),
+    }
+}
+
+/// A bare `origin` beside the workspace.
+fn origin(workspace: &Workspace) -> PathBuf {
+    let server = workspace._fixture.root().join("server.git");
+    let address = server.to_str().unwrap();
+    workspace.git(&["init", "--quiet", "--bare", "-b", "main", address]);
+    workspace.git(&["remote", "add", "origin", address]);
+    server
+}
+
+#[test]
+fn every_ready_checkout_reports_its_status() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let topic = start(&mut workspace, "topic").await;
+        let other = start(&mut workspace, "other").await;
+        fs::write(PathBuf::from(path(&topic)).join(NOTES), "changed\n").unwrap();
+        fs::write(PathBuf::from(path(&topic)).join("new.txt"), "new\n").unwrap();
+        let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
+        assert_eq!(reports.len(), 3);
+        let of = |path: Option<String>| {
+            let path = path.map(FilePath::Utf8);
+            let report = reports.iter().find(|report| report.path == path);
+            report.unwrap().summary.clone()
+        };
+        let changed = of(Some(path(&topic)));
+        assert_eq!((changed.unstaged, changed.untracked), (1, 1));
+        assert!(!of(Some(path(&other))).dirty());
+        assert_eq!(
+            of(None).branch,
+            Some(FilePath::Utf8("refs/heads/main".into()))
+        );
+
+        fs::remove_dir_all(path(&other)).unwrap();
+        let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
+        assert_eq!(reports.len(), 2, "a missing checkout has no status");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_new_branch_is_published_under_its_own_name() {
+    run(async {
+        // What `git push` would do by itself is the user's business.
+        let mut workspace = Workspace::start("[push]\n\tdefault = nothing\n", true).await;
+        let server = origin(&workspace);
+        let topic = start(&mut workspace, "topic").await;
+        let request = displayed(&workspace, Some(&topic), "topic");
+        call::<PublishBranch>(&mut workspace.peer, &request).await;
+        let server = server.to_str().unwrap();
+        let on_server = |name: &str| workspace.git(&["-C", server, "rev-parse", name]);
+        assert_eq!(on_server("topic").trim(), request.expected_head);
+        assert!(
+            workspace
+                .git(&["-C", server, "branch", "--list", "main"])
+                .is_empty()
+        );
+
+        let stale = PushBranchRequest {
+            expected_branch: FilePath::Utf8("refs/heads/other".into()),
+            ..request.clone()
+        };
+        let error = refused::<PublishBranch>(&mut workspace.peer, &stale).await;
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        let tag = PushBranchRequest {
+            expected_branch: FilePath::Utf8("refs/tags/v1".into()),
+            ..request
+        };
+        let error = refused::<PublishBranch>(&mut workspace.peer, &tag).await;
+        assert_eq!(error.code, RpcErrorCode::InvalidRequest);
+        workspace.stop().await;
+    });
+}
+
+/// `gh` knows pull request 7 and the one of `topic`; it creates one unless
+/// `$HOME/exists` is there.
+const GH: &str = r#"echo "$GH_PROMPT_DISABLED $PWD $*" >> "$HOME/gh-ran"
+case "$1 $2 $3" in
+"pr view 7") echo '{"number":7,"state":"MERGED","url":"https://github.com/o/r/pull/7","isDraft":false}' ;;
+"pr view topic") case "$*" in
+*--jq*) echo 'https://github.com/o/r/pull/9' ;;
+*) echo '{"number":9,"state":"OPEN","url":"https://github.com/o/r/pull/9","isDraft":true}' ;;
+esac ;;
+"pr create --fill") [ -e "$HOME/exists" ] && exit 1
+printf 'Creating pull request\nhttps://github.com/o/r/pull/8\n' ;;
+*) exit 1 ;;
+esac"#;
+
+#[test]
+fn the_users_gh_finds_the_pull_request_of_each_checkout() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let topic = start(&mut workspace, "topic").await;
+        let review = start(&mut workspace, "review").await;
+        start(&mut workspace, "plain").await;
+        let request = WorktreePullRequestsRequest {
+            numbers: BTreeMap::from([(path(&review), 7)]),
+        };
+        let none = call::<WorktreePullRequests>(&mut workspace.peer, &request).await;
+        assert!(none.is_empty(), "no gh, no answer");
+
+        install_program(&workspace.home.join("bin"), "gh", GH);
+        let mut found = call::<WorktreePullRequests>(&mut workspace.peer, &request).await;
+        found.sort_by_key(|found| found.number);
+        let [seven, nine] = found.as_slice() else {
+            panic!("{found:?}");
+        };
+        assert_eq!(seven.path, FilePath::Utf8(path(&review)));
+        assert_eq!(
+            (seven.state, seven.draft),
+            (PullRequestState::Merged, false)
+        );
+        assert_eq!(nine.path, FilePath::Utf8(path(&topic)));
+        assert_eq!((nine.state, nine.draft), (PullRequestState::Open, true));
+        assert_eq!(nine.url, "https://github.com/o/r/pull/9");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn creating_a_pull_request_publishes_the_branch_first() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let server = origin(&workspace);
+        let topic = start(&mut workspace, "topic").await;
+        let request = displayed(&workspace, Some(&topic), "topic");
+        let server = server.to_str().unwrap().to_owned();
+        // Without gh and a GitHub address there is nothing to open.
+        let error = refused::<CreatePullRequest>(&mut workspace.peer, &request).await;
+        assert!(error.message.starts_with("Pushed, but"), "{error:?}");
+        assert_eq!(
+            workspace.git(&["-C", &server, "rev-parse", "topic"]).trim(),
+            request.expected_head
+        );
+        assert_eq!(
+            workspace.git(&["rev-parse", "--abbrev-ref", "topic@{upstream}"]),
+            "origin/topic\n"
+        );
+
+        // The address is GitHub's; Git is sent to the fixture.
+        workspace.git(&["remote", "set-url", "origin", "git@github.com:o/r.git"]);
+        workspace.git(&[
+            "config",
+            &format!("url.{server}.insteadOf"),
+            "git@github.com:o/r.git",
+        ]);
+        let page = call::<CreatePullRequest>(&mut workspace.peer, &request).await;
+        assert_eq!(page.url, "https://github.com/o/r/compare/topic?expand=1");
+
+        install_program(&workspace.home.join("bin"), "gh", GH);
+        let created = call::<CreatePullRequest>(&mut workspace.peer, &request).await;
+        assert_eq!(created.url, "https://github.com/o/r/pull/8");
+        fs::write(workspace.home.join("exists"), "").unwrap();
+        let known = call::<CreatePullRequest>(&mut workspace.peer, &request).await;
+        assert_eq!(known.url, "https://github.com/o/r/pull/9");
+        let ran = fs::read_to_string(workspace.home.join("gh-ran")).unwrap();
+        let folder = path(&topic);
+        assert!(
+            ran.lines()
+                .all(|line| line.starts_with(&format!("1 {folder} "))),
+            "{ran}"
+        );
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn an_untrusted_workspace_publishes_and_reports_nothing() {
+    run(async {
+        let mut workspace = Workspace::start("", false).await;
+        origin(&workspace);
+        install_program(&workspace.home.join("bin"), "gh", GH);
+        let request = displayed(&workspace, None, "main");
+        let peer = &mut workspace.peer;
+        for error in [
+            refused::<WorktreeSummaries>(peer, &()).await,
+            refused::<WorktreePullRequests>(peer, &WorktreePullRequestsRequest::default()).await,
+            refused::<PublishBranch>(peer, &request).await,
+            refused::<CreatePullRequest>(peer, &request).await,
+        ] {
+            assert_eq!(error.code, RpcErrorCode::Unauthorized);
+        }
+        assert!(!workspace.home.join("gh-ran").exists());
+        workspace.stop().await;
+    });
+}

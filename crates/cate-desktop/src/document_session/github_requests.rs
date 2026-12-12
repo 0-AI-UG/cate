@@ -9,6 +9,8 @@ use cate_protocol::{
     },
     repository_rpc::{
         ReadWorktreeBases, Remotes, RepositoryRemote, WorktreeBases, WorktreeBasesRequest,
+        WorktreePullRequest, WorktreePullRequests, WorktreePullRequestsRequest, WorktreeReport,
+        WorktreeSummaries,
     },
 };
 
@@ -23,6 +25,10 @@ pub(super) struct GitHubRequests {
     remotes_result: Option<Result<Vec<RepositoryRemote>, RpcErrorCode>>,
     bases: Option<u64>,
     bases_result: Option<Result<WorktreeBases, RpcError>>,
+    summaries: Option<u64>,
+    summaries_result: Option<Vec<WorktreeReport>>,
+    worktree_pulls: Option<u64>,
+    worktree_pulls_result: Option<Vec<WorktreePullRequest>>,
     login: Option<u64>,
     login_result: Option<Result<GitHubLoginState, RpcErrorCode>>,
 }
@@ -81,6 +87,25 @@ impl GitHubRequests {
         self.bases_result.take()
     }
 
+    /// Asks how every checkout stands and for its pull request, in place of
+    /// unanswered questions. The two are answered apart, since `gh` is slow.
+    pub(super) fn reports(&mut self, request: &WorktreePullRequestsRequest) -> bool {
+        for previous in [self.summaries.take(), self.worktree_pulls.take()] {
+            self.drop_request(previous);
+        }
+        self.summaries = self.queue::<WorktreeSummaries>(&());
+        self.worktree_pulls = self.queue::<WorktreePullRequests>(request);
+        self.summaries.is_some() && self.worktree_pulls.is_some()
+    }
+
+    pub(super) fn take_summaries(&mut self) -> Option<Vec<WorktreeReport>> {
+        self.summaries_result.take()
+    }
+
+    pub(super) fn take_worktree_pulls(&mut self) -> Option<Vec<WorktreePullRequest>> {
+        self.worktree_pulls_result.take()
+    }
+
     /// Whether an answer about the bases is still to come or to be taken. A
     /// disconnect takes the request with it.
     pub(super) fn bases_requested(&self) -> bool {
@@ -121,6 +146,8 @@ impl GitHubRequests {
             self.list.take(),
             self.remotes.take(),
             self.bases.take(),
+            self.summaries.take(),
+            self.worktree_pulls.take(),
             self.login.take(),
         ] {
             self.drop_request(id);
@@ -128,6 +155,8 @@ impl GitHubRequests {
         self.list_result = None;
         self.remotes_result = None;
         self.bases_result = None;
+        self.summaries_result = None;
+        self.worktree_pulls_result = None;
         self.login_result = None;
     }
 
@@ -157,6 +186,13 @@ impl GitHubRequests {
                 }),
                 Reply::Error(error) => Err(error),
             });
+        } else if self.summaries == Some(id) {
+            // A view that gets no answer shows none.
+            self.summaries = None;
+            self.summaries_result = decode::<WorktreeSummaries>(reply).ok();
+        } else if self.worktree_pulls == Some(id) {
+            self.worktree_pulls = None;
+            self.worktree_pulls_result = decode::<WorktreePullRequests>(reply).ok();
         } else if self.login == Some(id) {
             self.login = None;
             self.login_result = Some(decode::<Login>(reply));
@@ -222,6 +258,24 @@ mod tests {
         requests.cancel();
         assert!(!requests.bases_requested());
         assert_eq!(requests.take_bases(), None);
+    }
+
+    #[test]
+    fn newer_questions_about_the_worktrees_replace_the_older_ones() {
+        let mut requests = GitHubRequests::default();
+        let ask = WorktreePullRequestsRequest::default();
+        assert!(requests.reports(&ask));
+        let (summaries, pulls) = (id(requests.take_request()), id(requests.take_request()));
+        requests.receive(summaries, WorktreeSummaries::reply(&Vec::new()).unwrap());
+        assert_eq!(requests.take_summaries(), Some(Vec::new()));
+        // `gh` has not answered yet.
+        assert_eq!(requests.take_worktree_pulls(), None);
+        assert!(requests.reports(&ask));
+        assert_eq!(requests.take_request(), Some(Message::Cancel { id: pulls }));
+        requests.receive(pulls, WorktreePullRequests::reply(&Vec::new()).unwrap());
+        assert_eq!(requests.take_worktree_pulls(), None);
+        requests.cancel();
+        assert!(requests.summaries.is_none() && requests.worktree_pulls.is_none());
     }
 
     #[test]

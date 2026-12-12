@@ -990,6 +990,11 @@ the checkout and publishes its Ready record. A checkout that Git or `gh` could
 not finish is taken back; one whose post-checkout hook failed is kept and the
 hook's message shown. `.cate/.gitignore` is written once and never replaced. A
 host without a login shell refuses to start a worktree this way.
+While the menu is open, the runtime reports each checkout's Git status and, in a
+separate answer, the pull request `gh` finds for its branch or recorded number.
+Publishing a branch pushes it to `origin` by name with the user's Git. Creating a
+pull request publishes the branch with an upstream, then asks `gh` to create one;
+without `gh` the answer is GitHub's page for opening it by hand.
 
 Discarding a worktree deletes its checkout and its branch, as legacy
 `discardWorktrees`. The client first reads a summary of the checkout: its branch

@@ -567,9 +567,10 @@ in Git history and the sibling checkout.
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. It refuses to discard a worktree with a
   running program or unsaved file, where Electron asks about each first.
-- The rest of the legacy worktree toolbar menu (git and PR
-  status), worktree choice for new Files and Review panels, and worktree
-  submenus on "+" menus. A direct workspace has no primary row.
+- The rest of the legacy worktree toolbar menu: cleaning up missing
+  worktrees, starting Git in a plain folder, the menu with a single checkout,
+  and the Files and Review launch buttons. A direct workspace has no primary
+  row.
 - Live GitHub verification of PR link inspection.
 
 ### Agents and providers

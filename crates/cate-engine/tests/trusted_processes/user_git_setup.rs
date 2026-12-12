@@ -28,6 +28,8 @@ mod commits;
 mod discards;
 #[path = "user_git_setup/remotes.rs"]
 mod remotes;
+#[path = "user_git_setup/worktree_publishing.rs"]
+mod worktree_publishing;
 #[path = "user_git_setup/worktree_starts.rs"]
 mod worktree_starts;
 #[path = "user_git_setup/worktrees.rs"]

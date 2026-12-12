@@ -26,7 +26,7 @@ fn changed() -> RpcError {
     )
 }
 
-pub(super) fn needs_git() -> RpcError {
+pub(crate) fn needs_git() -> RpcError {
     error(
         RpcErrorCode::Gone,
         "This needs Git on your login shell's PATH.",

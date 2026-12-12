@@ -4,12 +4,13 @@
 
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
+    file_rpc::FilePath,
     github_rpc::{
         self as rpc, GitHubConnection, GitHubConnectionStatus, GitHubLoginOperation,
         GitHubLoginState, GitHubLoginStatus, PullRequestInvolvement, PullRequestItem,
         PullRequestsResult,
     },
-    repository_rpc::OpenPullRequest,
+    repository_rpc::{OpenPullRequest, PullRequestState, WorktreePullRequest},
 };
 use serde::Deserialize;
 use std::{
@@ -32,6 +33,8 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const LIST_LIFETIME: Duration = Duration::from_secs(60);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Pull requests looked up at the same time.
+const PARALLEL_LOOKUPS: usize = 8;
 const MAX_LOGIN_OUTPUT: usize = 4096;
 const HOST: [&str; 2] = ["--hostname", "github.com"];
 
@@ -52,6 +55,14 @@ fragment pr on PullRequest {
   repository { nameWithOwner } author { login }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }";
+
+/// An address the client may open in a browser.
+fn web_page(address: &str) -> Option<String> {
+    let address = address.trim();
+    reqwest::Url::parse(address)
+        .is_ok_and(|url| url.scheme() == "https")
+        .then(|| address.to_owned())
+}
 
 /// GitHub as one client connection sees it.
 pub(crate) struct GitHubService {
@@ -224,6 +235,77 @@ impl GitHubCli {
                 })
                 .collect(),
         )
+    }
+
+    /// The pull request of each checkout, named by its branch or number. One
+    /// that `gh` cannot find is left out.
+    pub(super) async fn checkout_pull_requests(
+        &self,
+        root: &Path,
+        checkouts: Vec<(FilePath, String)>,
+    ) -> Vec<WorktreePullRequest> {
+        let mut found = Vec::new();
+        for checkouts in checkouts.chunks(PARALLEL_LOOKUPS) {
+            let mut lookups = tokio::task::JoinSet::new();
+            for (path, name) in checkouts.iter().cloned() {
+                let (github, root) = (self.clone(), root.to_owned());
+                lookups.spawn(async move { github.pull_request_of(&root, path, &name).await });
+            }
+            found.extend(lookups.join_all().await.into_iter().flatten());
+        }
+        found
+    }
+
+    async fn pull_request_of(
+        &self,
+        root: &Path,
+        path: FilePath,
+        name: &str,
+    ) -> Option<WorktreePullRequest> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Viewed {
+            number: u32,
+            state: String,
+            url: String,
+            is_draft: bool,
+        }
+        let mut command = self.command(&["pr", "view", name, "--json", "number,state,url,isDraft"]);
+        command.current_dir(root);
+        let viewed: Viewed = serde_json::from_str(&self.read(command).await?).ok()?;
+        Some(WorktreePullRequest {
+            path,
+            number: viewed.number,
+            state: match viewed.state.as_str() {
+                "OPEN" => PullRequestState::Open,
+                "CLOSED" => PullRequestState::Closed,
+                "MERGED" => PullRequestState::Merged,
+                _ => return None,
+            },
+            draft: viewed.is_draft,
+            url: web_page(&viewed.url)?,
+        })
+    }
+
+    /// The address of a pull request of the published `branch`, which `gh`
+    /// creates unless there is one.
+    pub(super) async fn create_pull_request(
+        &self,
+        checkout: &Path,
+        branch: &str,
+    ) -> Option<String> {
+        let mut create = self.command(&["pr", "create", "--fill", "--head", branch]);
+        create.current_dir(checkout);
+        if let Some(printed) = self.read(create).await {
+            return printed
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .and_then(web_page);
+        }
+        let mut view = self.command(&["pr", "view", branch, "--json", "url", "--jq", ".url"]);
+        view.current_dir(checkout);
+        web_page(&self.read(view).await?)
     }
 
     async fn version(&self) -> Option<String> {

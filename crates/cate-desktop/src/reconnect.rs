@@ -564,6 +564,24 @@ impl LocalReconnectSession {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_worktree_bases(fetch)
     }
+    /// Asks how every checkout stands, and which pull request it has.
+    pub fn request_worktree_reports(
+        &mut self,
+        request: &cate_protocol::repository_rpc::WorktreePullRequestsRequest,
+    ) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.request_worktree_reports(request)
+    }
+    pub fn take_worktree_summaries(
+        &mut self,
+    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreeReport>> {
+        self.session.take_worktree_summaries()
+    }
+    pub fn take_worktree_pull_requests(
+        &mut self,
+    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreePullRequest>> {
+        self.session.take_worktree_pull_requests()
+    }
     /// Whether the last request for them still has an answer to come.
     pub fn worktree_bases_requested(&self) -> bool {
         self.session.worktree_bases_requested()
@@ -1669,6 +1687,26 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::repository_rpc::CheckoutSummary, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::WorktreeSummary>(checkout)
+            .await
+    }
+
+    /// Pushes the displayed branch to `origin` under its own name.
+    pub async fn repository_publish_branch(
+        &mut self,
+        request: &cate_protocol::repository_rpc::PushBranchRequest,
+    ) -> Result<(), DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::PublishBranch>(request)
+            .await
+    }
+
+    /// Publishes the displayed branch and opens a pull request for it.
+    pub async fn repository_create_pull_request(
+        &mut self,
+        request: &cate_protocol::repository_rpc::PushBranchRequest,
+    ) -> Result<cate_protocol::repository_rpc::CreatedPullRequest, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::CreatePullRequest>(request)
             .await
     }
 

@@ -58,6 +58,58 @@ fn selection() -> WorktreeRepositorySelection {
     }
 }
 
+/// Reports arrive apart and block nothing; publishing the primary checkout
+/// marks the primary row busy.
+#[test]
+fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
+    let mut session = WorktreeLifecycle::default();
+    session.act(WorktreeIntent::LoadReports(
+        WorktreePullRequestsRequest::default(),
+    ));
+    assert!(!session.pending() && session.reports_wanted.is_some());
+    let mut reports = Reports::default();
+    let path = FilePath::Utf8("/w/topic".into());
+    reports.summarize(vec![
+        WorktreeReport {
+            path: None,
+            summary: CheckoutSummary::default(),
+        },
+        WorktreeReport {
+            path: Some(path.clone()),
+            summary: CheckoutSummary {
+                ahead: 2,
+                ..CheckoutSummary::default()
+            },
+        },
+    ]);
+    let pull = WorktreePullRequest {
+        path,
+        number: 7,
+        state: cate_protocol::repository_rpc::PullRequestState::Open,
+        draft: false,
+        url: "https://github.com/o/r/pull/7".into(),
+    };
+    reports.find_pull_requests(vec![pull]);
+    assert_eq!(reports.summaries[&Some("/w/topic".to_owned())].ahead, 2);
+    assert!(reports.summaries.contains_key(&None));
+    assert_eq!(reports.pull_requests["/w/topic"].number, 7);
+    // A later answer replaces the earlier one.
+    reports.summarize(Vec::new());
+    assert!(reports.summaries.is_empty() && reports.pull_requests.len() == 1);
+
+    session.act(WorktreeIntent::ShowError("no".into()));
+    assert_eq!(session.screen().error.as_deref(), Some("no"));
+    session.act(WorktreeIntent::Publish(None));
+    assert_eq!(session.screen().busy, Some(WorktreeBusy::Primary));
+    assert_eq!(session.screen().error, None);
+    let topic = WorktreeId::new("topic").unwrap();
+    session.act(WorktreeIntent::CreatePullRequest(Some(topic)));
+    assert!(
+        matches!(session.job, Some(Job::Publish(None))),
+        "one at a time"
+    );
+}
+
 /// The form shows the bases as they arrive, next to whatever else runs.
 #[test]
 fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
