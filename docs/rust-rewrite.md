@@ -5392,10 +5392,14 @@ process outcome, discarded bytes).
 - Use typed queries for document/session state, presented-frame generations,
   focus, bounds and resource lifetime. Setup may seed through ordinary
   operations; assertions about clicking or typing use the real UI path.
-- Dispatch clicks, drags, scrolling and keys through native OS drivers:
-  accessibility/CoreGraphics on macOS, UI Automation/SendInput on Windows, X11
-  injection and controlled Wayland compositor input on Linux. Translate
-  semantic bounds to screen coordinates and assert expected focus first.
+- Deliver clicks, drags, scrolling and keys inside the app as events of the
+  platform's own toolkit, at the point where the toolkit receives real ones. On
+  macOS the app builds an `NSEvent` and passes it to `NSApplication sendEvent:`,
+  so window hit testing, the first responder, menu key equivalents, GPUI key
+  bindings and `NSTextInputContext` run as for a real event. Never call a
+  feature's handler, and never post to the global event stream, move the
+  pointer, activate the app or make its window key. Assert the expected focus
+  first. Windows and Linux need an equivalent before their gates can pass.
 - On failure capture the application window, semantic tree, process tree, logs
   and frame timeline. A state change alone does not prove visible pixels.
 - Wait for specific state/revision/frame outcomes with deadlines. No fixed
@@ -5405,8 +5409,8 @@ process outcome, discarded bytes).
   policy, and remove only fixture-owned resources.
 
 Example: an editor-save scenario opens a fixture file through the file tree,
-finds its editor by panel ID, focuses it with a native click, types through the
-OS keyboard driver, presses the Save shortcut, and waits for matching file
+finds its editor by panel ID, focuses it with a click event, types with key
+events, presses the Save shortcut, and waits for matching file
 contents and the presented clean state. A two-client version checks the other
 window's text and dirty state before and after. The test never calls the save
 handler directly.
@@ -5415,7 +5419,8 @@ Build the instrumented entry point only with the explicit `e2e` Cargo feature
 and a distinct binary name. Declare `required-features = ["e2e"]` on the test
 binary and its integration-test target so headless tests do not launch it. The
 private channel uses a fixture-owned local endpoint and launch nonce and exposes
-no shell evaluation or unrestricted file API. Release packaging rejects that
+no shell evaluation or unrestricted file API. The app connects to the fixture's
+endpoint and opens none of its own. Release packaging rejects that
 binary and feature. Physical permission prompts, IME, clipboard, passkeys and
 accessibility run on configured graphical runners with the required OS
 permissions. Missing runner support fails the gate; it is never a passed
@@ -5428,8 +5433,39 @@ fails explicitly before the fixture starts. Run Linux X11 and Wayland in
 separate jobs, Windows in an interactive desktop session and macOS in a
 logged-in GUI session. Containers alone do not prove native focus or IME.
 
-Pending: Servo presentation and native input in the E2E harness. The graphical
-`test-e2e` gate fails after the startup checks above until they land.
+#### Focus emulation and what it cannot prove
+
+Driver tests run while a person keeps using the Mac. `cate-desktop-e2e` runs the
+same `native_ui` and session code as `cate-desktop`; only its entry point, the
+driver and the AppKit emulation differ. The emulation lives beside the driver
+and patches no vendored source. Inside that process only:
+
+- The app is an accessory app and activation requests do nothing.
+- Windows open behind all others and ignore the real pointer.
+- `isKeyWindow`, `isMainWindow`, `keyWindow`, `mainWindow`, `isActive` and
+  `occlusionState` answer as for a visible window the person is using.
+  AppKit routes key events by its private `_keyWindow`, which is answered too;
+  without it `sendEvent:` offers a key only as a key equivalent and beeps.
+- Window levels stay normal, and the general pasteboard is a private one, so a
+  test neither covers the person's windows nor replaces what they copied.
+
+Queries read the app's own accessibility tree, so they see what an assistive
+tool sees. Capture reads the app's own window, also while it is covered.
+
+The driver therefore proves nothing about the following. They stay with the
+signed native probes, which need an unlocked console and send real input:
+
+- real window activation, key window changes, window ordering and the
+  first click into an inactive window;
+- occlusion, frame pacing while hidden, Spaces and full screen;
+- system input methods, dead keys and keyboard layouts;
+- the shared clipboard, its privacy prompt and other permission prompts;
+- drags to or from another app, the pointer image and real hover;
+- VoiceOver and other assistive tools as separate processes;
+- signing, sandboxing and the packaged app's entry point.
+
+Pending: Servo presentation in the E2E harness, the process tree and frame
+timeline in failure evidence, and the drivers for Windows and Linux.
 
 ### Coverage of existing tests
 
