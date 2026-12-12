@@ -32,7 +32,10 @@ fn checking_a_submission_does_not_write_either_a_new_login_or_a_replacement() {
     );
     let unchanged = store.reveal(&saved.credential).unwrap().unwrap();
     assert!(*unchanged == *draft.password);
-    assert_eq!(store.list().unwrap(), [saved.credential.clone()]);
+    assert_eq!(
+        store.list().unwrap(),
+        std::slice::from_ref(&saved.credential)
+    );
 
     let updated = store.save(&replacement).unwrap();
     assert_eq!(updated.disposition, SaveDisposition::Update);
@@ -54,9 +57,12 @@ fn suggestions_and_explicit_fill_use_the_selected_workspace_profile() {
 
     assert_eq!(
         selected.suggestions(page).unwrap(),
-        [selected_login.clone()]
+        std::slice::from_ref(&selected_login)
     );
-    assert_eq!(other.suggestions(page).unwrap(), [other_login.clone()]);
+    assert_eq!(
+        other.suggestions(page).unwrap(),
+        std::slice::from_ref(&other_login)
+    );
     assert!(selected.for_fill(&other_login, page).unwrap().is_none());
     assert!(other.for_fill(&selected_login, page).unwrap().is_none());
     let fill = selected.for_fill(&selected_login, page).unwrap().unwrap();
@@ -71,7 +77,10 @@ fn a_selected_login_releases_no_secret_for_a_different_or_missing_origin() {
     let mut draft = input(original, "fixture-account", "fixture value");
     draft.username_element = "username-first".into();
     let login = store.save(&draft).unwrap().credential;
-    assert_eq!(store.suggestions(original).unwrap(), [login.clone()]);
+    assert_eq!(
+        store.suggestions(original).unwrap(),
+        std::slice::from_ref(&login)
+    );
     for moved in [
         "",
         "https://other.example.test/login",

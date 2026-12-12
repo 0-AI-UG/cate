@@ -156,7 +156,7 @@ fn an_exact_origin_update_keeps_the_other_hosts_credential() {
 
     assert_eq!(
         store.suggestions(mail_origin).unwrap(),
-        [updated.credential.clone()]
+        std::slice::from_ref(&updated.credential)
     );
     assert_eq!(
         store
@@ -194,7 +194,7 @@ fn private_public_suffix_tenants_cannot_suggest_or_fill_each_others_credentials(
         store
             .suggestions("https://alice.github.io/projects")
             .unwrap(),
-        [saved.credential.clone()]
+        std::slice::from_ref(&saved.credential)
     );
     assert!(
         store
@@ -218,7 +218,7 @@ fn suggestions_expose_usernames_for_the_exact_origin_only() {
         .unwrap();
     assert_eq!(
         store.suggestions("https://example.com/account").unwrap(),
-        [saved.credential.clone()]
+        std::slice::from_ref(&saved.credential)
     );
     for url in [
         "http://example.com",
@@ -292,7 +292,10 @@ fn usernames_with_line_breaks_round_trip() {
     let saved = store
         .save(&input("https://example.com", "first\nsecond", "x"))
         .unwrap();
-    assert_eq!(store.list().unwrap(), [saved.credential.clone()]);
+    assert_eq!(
+        store.list().unwrap(),
+        std::slice::from_ref(&saved.credential)
+    );
     assert!(store.remove(&saved.credential).unwrap());
 }
 
