@@ -94,7 +94,7 @@ fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity()
             &ThreadSources {
                 document: &document,
                 activity: Some(activity),
-                hook_mode: &|_| None,
+                hooks: None,
                 needs_approval: &[],
             },
             Duration::ZERO,

@@ -5,9 +5,10 @@ use super::terminal_session::TerminalViews;
 use cate_client::LocalEditId;
 use cate_desktop::AgentNotificationSnapshot;
 use cate_desktop::LocalReconnectSession;
+use cate_desktop::{AgentHookTrustReads, agent_hook_mode};
 use cate_model::{AgentHookMode, AgentProvider, Batch, EpochId, Operation, PanelId, PanelKind};
 use cate_protocol::RpcErrorCode;
-use cate_protocol::agent_rpc::{AgentHookTrust, HookModeChange, HookPolicySnapshot, SourceLines};
+use cate_protocol::agent_rpc::{HookModeChange, HookPolicySnapshot, SourceLines};
 use cate_protocol::external_api::TerminalResource;
 use cate_protocol::screen_rpc::ScreenExit;
 use cate_protocol::terminal_rpc::{
@@ -25,10 +26,6 @@ const LAUNCH_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 /// How long a busy runtime is asked before the launch fails.
 const LAUNCH_ABANDON: std::time::Duration = std::time::Duration::from_secs(10);
 const LINES_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
-/// How often a silent Codex agent's hook trust is read again (legacy 15 s).
-const HOOK_TRUST_REFRESH: std::time::Duration = std::time::Duration::from_secs(15);
-/// A trust read without an answer by then is given up (its connection went).
-const HOOK_TRUST_ABANDON: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// An install or sign-in terminal started from Settings › Providers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,8 +127,7 @@ pub(super) struct AgentSpawnScreen {
 
 impl AgentSpawnScreen {
     pub fn hook_mode(&self, provider: AgentProvider) -> Option<AgentHookMode> {
-        let hooks = self.hooks.as_ref()?;
-        Some(hooks.overrides.get(&provider).copied().unwrap_or_default())
+        Some(agent_hook_mode(self.hooks.as_ref()?, provider))
     }
 
     /// The lines an agent terminal session changed, when it changed any.
@@ -192,10 +188,7 @@ pub(super) struct AgentSpawn {
     refresh_setups: Option<tokio::time::Instant>,
     /// Read the changed lines again then, after the watch failed.
     retry_lines: Option<tokio::time::Instant>,
-    /// Silent Codex agents and when to read their hook trust next.
-    hook_trust_due: Vec<(TerminalResource, tokio::time::Instant)>,
-    /// The trust read in flight, given up at the instant.
-    hook_trust_pending: Option<(TerminalResource, tokio::time::Instant)>,
+    hook_trust: AgentHookTrustReads,
     /// An agent terminal whose launch the runtime confirmed before the
     /// session catalog shows it; no shell auto-starts there meanwhile.
     launched: Option<PanelId>,
@@ -230,11 +223,7 @@ impl AgentSpawn {
                     .and_then(|opening| opening.busy)
                     .map(|busy| busy.retry),
             )
-            // While a trust read waits, the next one waits for its answer.
-            .chain(match &self.hook_trust_pending {
-                Some((_, until)) => Some(*until),
-                None => self.hook_trust_due.iter().map(|(_, due)| *due).min(),
-            })
+            .chain(self.hook_trust.deadline())
             .min()
     }
 
@@ -458,9 +447,11 @@ impl AgentSpawn {
             self.refresh_setups = Some(now + SETUP_REFRESH);
         }
         self.reconcile_changed_lines(client, epoch.is_some(), now);
-        let silent =
-            activity.map_or_else(Vec::new, |activity| silent_codex(activity, &self.screen));
-        self.reconcile_hook_trust(client, &silent, now);
+        self.hook_trust
+            .reconcile(client, activity, self.screen.hooks.as_ref(), now);
+        if self.screen.hooks_need_approval != self.hook_trust.need_approval() {
+            self.screen.hooks_need_approval = self.hook_trust.need_approval().to_vec();
+        }
         self.reconcile_setup(client, terminals);
         let mut notice = None;
         match client.take_agent_hooks() {
@@ -561,92 +552,13 @@ impl AgentSpawn {
         notice
     }
 
-    /// The changed lines behind each agent's changes button, watched while
-    /// a workspace is open.
-    /// Read each silent Codex agent's hook trust, one at a time, again
-    /// every 15 seconds while it stays silent.
-    fn reconcile_hook_trust(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        silent: &[TerminalResource],
-        now: tokio::time::Instant,
-    ) {
-        if let Some((target, result)) = client.take_agent_hook_trust() {
-            if self
-                .hook_trust_pending
-                .as_ref()
-                .is_some_and(|(pending, _)| *pending == target)
-            {
-                self.hook_trust_pending = None;
-            }
-            let retry = match result {
-                Err(RpcErrorCode::ResourceExhausted | RpcErrorCode::Conflict) => {
-                    Some(PROVIDER_RETRY)
-                }
-                Ok(trust) => {
-                    let listed = self.screen.hooks_need_approval.contains(&target);
-                    if trust == AgentHookTrust::ApprovalRequired && !listed {
-                        self.screen.hooks_need_approval.push(target.clone());
-                    } else if trust != AgentHookTrust::ApprovalRequired && listed {
-                        self.screen.hooks_need_approval.retain(|t| *t != target);
-                    }
-                    None
-                }
-                // The runtime cannot say: show no claim either way.
-                Err(_) => {
-                    self.screen.hooks_need_approval.retain(|t| *t != target);
-                    None
-                }
-            };
-            if let Some(due) = self
-                .hook_trust_due
-                .iter_mut()
-                .find(|(tracked, _)| *tracked == target)
-            {
-                due.1 = now + retry.unwrap_or(HOOK_TRUST_REFRESH);
-            }
-        }
-        if self
-            .hook_trust_pending
-            .as_ref()
-            .is_some_and(|(_, until)| *until <= now)
-        {
-            self.hook_trust_pending = None;
-        }
-        self.hook_trust_due
-            .retain(|(target, _)| silent.contains(target));
-        self.screen
-            .hooks_need_approval
-            .retain(|target| silent.contains(target));
-        for target in silent {
-            if !self
-                .hook_trust_due
-                .iter()
-                .any(|(tracked, _)| tracked == target)
-            {
-                self.hook_trust_due.push((target.clone(), now));
-            }
-        }
-        if self.hook_trust_pending.is_some() {
-            return;
-        }
-        let Some(due) = self.hook_trust_due.iter_mut().find(|(_, due)| *due <= now) else {
-            return;
-        };
-        if client.request_agent_hook_trust(due.0.clone()) {
-            self.hook_trust_pending = Some((due.0.clone(), now + HOOK_TRUST_ABANDON));
-            due.1 = now + HOOK_TRUST_REFRESH;
-        } else {
-            due.1 = now + PROVIDER_RETRY;
-        }
-    }
-
     fn forget_hook_trust(&mut self) {
-        self.hook_trust_due.clear();
-        self.hook_trust_pending = None;
+        self.hook_trust.forget();
         self.screen.hooks_need_approval.clear();
     }
 
+    /// The changed lines behind each agent's changes button, watched while
+    /// a workspace is open.
     fn reconcile_changed_lines(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -777,36 +689,6 @@ impl AgentSpawn {
     }
 }
 
-/// Current Codex agents no hook has spoken for, in a workspace whose
-/// Codex hooks are not off: the agents whose hook trust is worth reading.
-fn silent_codex(
-    activity: &AgentNotificationSnapshot,
-    screen: &AgentSpawnScreen,
-) -> Vec<TerminalResource> {
-    if screen
-        .hook_mode(AgentProvider::Codex)
-        .is_none_or(|mode| mode == AgentHookMode::Off)
-    {
-        return Vec::new();
-    }
-    activity
-        .activity
-        .entries
-        .iter()
-        .filter(|entry| {
-            entry.provider == AgentProvider::Codex
-                && entry.status == cate_model::AgentStatus::Unknown
-                && activity.sessions.sessions.iter().any(|session| {
-                    session.id == entry.session && session.terminal == Some(entry.terminal)
-                })
-        })
-        .map(|entry| TerminalResource {
-            session: entry.session.clone(),
-            terminal: entry.terminal,
-        })
-        .collect()
-}
-
 macro_rules! logo {
     ($file:literal) => {
         LazyLock::new(|| {
@@ -843,84 +725,6 @@ pub(super) fn agent_logo(provider: AgentProvider) -> Arc<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hook_trust_is_read_only_for_current_silent_codex_agents_with_hooks_on() {
-        use cate_model::{AgentStatus, EpochId};
-        use cate_protocol::{
-            agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot, HookPolicyCursor},
-            terminal_rpc::{SessionCatalog, SessionId},
-        };
-        let epoch = EpochId::new("fixture-epoch").unwrap();
-        let session = |panel: &str| SessionId {
-            epoch: epoch.clone(),
-            panel: PanelId::new(panel).unwrap(),
-            generation: 1,
-        };
-        let entry = |panel: &str, terminal, provider, status| ActivityEntry {
-            session: session(panel),
-            terminal,
-            provider,
-            status,
-        };
-        let snapshot = AgentNotificationSnapshot {
-            activity: ActivitySnapshot {
-                cursor: ActivityCursor {
-                    epoch: epoch.clone(),
-                    revision: 1,
-                },
-                entries: vec![
-                    entry("silent", 1, AgentProvider::Codex, AgentStatus::Unknown),
-                    entry("working", 2, AgentProvider::Codex, AgentStatus::Running),
-                    entry("claude", 3, AgentProvider::ClaudeCode, AgentStatus::Unknown),
-                    // A previous incarnation of a reopened terminal.
-                    entry("replaced", 4, AgentProvider::Codex, AgentStatus::Unknown),
-                ],
-                turn_completions: Vec::new(),
-                permissions: Vec::new(),
-            },
-            sessions: SessionCatalog {
-                epoch: epoch.clone(),
-                sessions: [
-                    ("silent", 1),
-                    ("working", 2),
-                    ("claude", 3),
-                    ("replaced", 5),
-                ]
-                .into_iter()
-                .map(|(panel, terminal)| SessionInfo {
-                    id: session(panel),
-                    state: SessionState::Running,
-                    terminal: Some(terminal),
-                    launch_operation: 1,
-                    stop_operation: 0,
-                    continue_operation: 0,
-                    can_continue: false,
-                    can_resume_agent: false,
-                })
-                .collect(),
-            },
-        };
-        let mut screen = AgentSpawnScreen::default();
-        // Without the policy, or with Codex hooks off, there is nothing to ask.
-        assert!(silent_codex(&snapshot, &screen).is_empty());
-        screen.hooks = Some(HookPolicySnapshot {
-            cursor: HookPolicyCursor {
-                epoch: epoch.clone(),
-                revision: 1,
-            },
-            overrides: [(AgentProvider::Codex, AgentHookMode::Off)].into(),
-        });
-        assert!(silent_codex(&snapshot, &screen).is_empty());
-        screen.hooks.as_mut().unwrap().overrides.clear();
-        assert_eq!(
-            silent_codex(&snapshot, &screen),
-            [TerminalResource {
-                session: session("silent"),
-                terminal: 1,
-            }]
-        );
-    }
 
     #[test]
     fn every_provider_has_a_bundled_svg_logo() {

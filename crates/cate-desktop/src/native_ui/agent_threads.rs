@@ -12,9 +12,12 @@ use super::{
 };
 use crate::native_ui::design::ui_px;
 use cate_client::AGENT_WAIT_SETTLE;
-use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
+use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace, agent_hook_mode};
 use cate_model::{AgentHookMode, AgentProvider, AgentStatus, Document, PanelId};
-use cate_protocol::{agent_rpc::ActivityEntry, external_api::TerminalResource};
+use cate_protocol::{
+    agent_rpc::{ActivityEntry, HookPolicySnapshot},
+    external_api::TerminalResource,
+};
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, SharedString, Window, div, img, prelude::*,
 };
@@ -40,19 +43,19 @@ pub(super) struct WorkspaceThreads {
 pub(super) struct ThreadSources<'a> {
     pub document: &'a Document,
     pub activity: Option<&'a AgentNotificationSnapshot>,
-    pub hook_mode: &'a dyn Fn(AgentProvider) -> Option<AgentHookMode>,
+    /// The saved hook modes, once read.
+    pub hooks: Option<&'a HookPolicySnapshot>,
     pub needs_approval: &'a [TerminalResource],
 }
 
 impl<'a> ThreadSources<'a> {
-    /// A workspace the window keeps open but does not show. Its hook modes
-    /// and approvals are not read, so its silent agents are not counted.
+    /// A workspace the window keeps open but does not show.
     fn kept(open: &'a OpenWorkspace) -> Option<Self> {
         Some(Self {
             document: open.document.as_deref()?,
             activity: open.activity.as_deref(),
-            hook_mode: &|_| None,
-            needs_approval: &[],
+            hooks: open.hooks.as_deref(),
+            needs_approval: &open.hooks_need_approval,
         })
     }
 }
@@ -106,7 +109,9 @@ impl ThreadWatch {
             let Some(entry) = sources.activity.and_then(|activity| agent(activity, id)) else {
                 continue;
             };
-            let mode = (sources.hook_mode)(entry.provider);
+            let mode = sources
+                .hooks
+                .map(|hooks| agent_hook_mode(hooks, entry.provider));
             if hooks_issue(entry, mode, sources.needs_approval).is_some() {
                 read.unreported += 1;
                 continue;

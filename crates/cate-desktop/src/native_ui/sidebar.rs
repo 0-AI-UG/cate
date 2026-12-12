@@ -882,7 +882,6 @@ impl WorkspacesView {
     pub(super) fn watch_threads(&mut self, cx: &mut Context<Self>) {
         let now = self.thread_clock.elapsed();
         let agents = &self.snapshot.agents;
-        let hook_mode = |provider| agents.hook_mode(provider);
         let shown = match &self.snapshot.screen {
             Screen::Workspace {
                 folder,
@@ -893,7 +892,7 @@ impl WorkspacesView {
                 agent_threads::ThreadSources {
                     document: &document.document,
                     activity: self.snapshot.agent_activity.as_deref(),
-                    hook_mode: &hook_mode,
+                    hooks: agents.hooks.as_ref(),
                     needs_approval: &agents.hooks_need_approval,
                 },
             )),

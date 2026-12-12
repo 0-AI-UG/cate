@@ -1,7 +1,7 @@
 use super::*;
 use cate_model::{EpochId, Panel, PanelKind};
 use cate_protocol::{
-    agent_rpc::{ActivityCursor, ActivitySnapshot},
+    agent_rpc::{ActivityCursor, ActivitySnapshot, HookPolicyCursor},
     terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
 };
 
@@ -28,11 +28,22 @@ fn session(id: &str) -> SessionInfo {
     }
 }
 
+/// The hook modes of a workspace that saved `mode` for Codex.
+fn hooks(mode: AgentHookMode) -> HookPolicySnapshot {
+    HookPolicySnapshot {
+        cursor: HookPolicyCursor {
+            epoch: EpochId::new("epoch").unwrap(),
+            revision: 1,
+        },
+        overrides: [(AgentProvider::Codex, mode)].into(),
+    }
+}
+
 /// A workspace whose panels are terminals; `agents` run in some of them.
 struct Fixture {
     document: Document,
     activity: Option<AgentNotificationSnapshot>,
-    mode: Option<AgentHookMode>,
+    hooks: Option<HookPolicySnapshot>,
     needs_approval: Vec<TerminalResource>,
     watch: ThreadWatch,
 }
@@ -55,7 +66,7 @@ impl Fixture {
         let mut fixture = Self {
             document,
             activity: None,
-            mode: Some(AgentHookMode::Auto),
+            hooks: Some(hooks(AgentHookMode::Auto)),
             needs_approval: Vec::new(),
             watch: ThreadWatch::default(),
         };
@@ -92,12 +103,11 @@ impl Fixture {
 
     /// The titles listed at `now`, the warning's count and the next wake.
     fn read(&mut self, now: u64) -> (Vec<String>, usize, Option<Duration>) {
-        let mode = self.mode;
         let (read, next) = self.watch.read(
             &ThreadSources {
                 document: &self.document,
                 activity: self.activity.as_ref(),
-                hook_mode: &|_| mode,
+                hooks: self.hooks.as_ref(),
                 needs_approval: &self.needs_approval,
             },
             MS(now),
@@ -160,10 +170,10 @@ fn a_panel_without_an_agent_is_never_a_thread() {
 fn agents_without_a_status_are_counted_not_listed() {
     let mut fixture = Fixture::new(&["one", "two"]);
     fixture.agents(&[("one", AgentStatus::Unknown), ("two", AgentStatus::Unknown)]);
-    fixture.mode = Some(AgentHookMode::Off);
+    fixture.hooks = Some(hooks(AgentHookMode::Off));
     assert_eq!(fixture.read(0), (vec![], 2, None));
 
-    fixture.mode = Some(AgentHookMode::Auto);
+    fixture.hooks = Some(hooks(AgentHookMode::Auto));
     fixture.needs_approval = vec![TerminalResource {
         session: session("one").id,
         terminal: 1,
@@ -171,7 +181,7 @@ fn agents_without_a_status_are_counted_not_listed() {
     assert_eq!(fixture.read(10), (vec![], 1, Some(MS(1_510))));
 
     // Until the hook modes are read, a silent agent is neither.
-    fixture.mode = None;
+    fixture.hooks = None;
     fixture.needs_approval.clear();
     assert_eq!(fixture.read(20), (vec![], 0, None));
 }
@@ -216,6 +226,8 @@ fn kept(path: &str, fixture: &Fixture) -> OpenWorkspace {
             .into()
         }),
         terminals: None,
+        hooks: fixture.hooks.clone().map(Into::into),
+        hooks_need_approval: fixture.needs_approval.clone(),
     }
 }
 
@@ -247,6 +259,25 @@ fn threads_of_every_open_workspace_list_in_sidebar_order() {
         ]
     );
 
+    // Agents whose hooks are off or wait for approval are counted, not listed.
+    let unreported = |watches: &ThreadWatches| {
+        let order = [local("/first"), local("/second")];
+        let counts = watches.in_order(&order).map(|(_, read)| read.unreported);
+        counts.collect::<Vec<_>>()
+    };
+    let mut off = Fixture::new(&["a"]);
+    off.agents(&[("a", AgentStatus::Unknown)]);
+    off.hooks = Some(hooks(AgentHookMode::Off));
+    let mut waiting = Fixture::new(&["b"]);
+    waiting.agents(&[("b", AgentStatus::Unknown)]);
+    waiting.needs_approval = vec![TerminalResource {
+        session: session("b").id,
+        terminal: 1,
+    }];
+    let open = BTreeMap::from([(0, kept("/second", &waiting)), (1, kept("/first", &off))]);
+    watches.read(None, &open, MS(5));
+    assert_eq!(unreported(&watches), [1, 1]);
+
     // A workspace that is disconnected lists nothing; a closed one is gone.
     let mut gone = kept("/second", &second);
     gone.activity = None;
@@ -267,7 +298,7 @@ fn showing_another_workspace_keeps_a_held_wait_running() {
         ThreadSources {
             document: &fixture.document,
             activity: fixture.activity.as_ref(),
-            hook_mode: &|_| Some(AgentHookMode::Auto),
+            hooks: fixture.hooks.as_ref(),
             needs_approval: &[],
         }
     }

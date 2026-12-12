@@ -1,3 +1,5 @@
+mod agent_hook_trust;
+pub use agent_hook_trust::{AgentHookTrustReads, agent_hook_mode};
 mod appearance_preferences;
 pub use appearance_preferences::AppearancePreferences;
 mod ui_state;

@@ -3,12 +3,13 @@
 //! showing another workspace never looks like leaving. Nothing here starts a
 //! runtime.
 
-use super::{DesktopWorkspace, DesktopWorkspaceConnection};
+use super::{AgentHookTrustReads, DesktopWorkspace, DesktopWorkspaceConnection};
 use crate::{AgentNotificationSnapshot, LocalReconnectSession};
 use cate_client::{PresenceView, ReconnectState};
 use cate_model::Document;
 use cate_protocol::{
-    presence_rpc::Attention, runtime_rpc::LeaveOutcome, terminal_rpc::TerminalCatalog,
+    agent_rpc::HookPolicySnapshot, external_api::TerminalResource, presence_rpc::Attention,
+    runtime_rpc::LeaveOutcome, terminal_rpc::TerminalCatalog,
 };
 use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 use tokio::{
@@ -46,6 +47,10 @@ pub struct OpenWorkspace {
     pub activity: Option<Arc<AgentNotificationSnapshot>>,
     /// Terminals with their foreground programs; none while disconnected.
     pub terminals: Option<Arc<TerminalCatalog>>,
+    /// The saved agent hook modes; none until read on this connection.
+    pub hooks: Option<Arc<HookPolicySnapshot>>,
+    /// Silent Codex agents that wait for Cate's hooks to be approved.
+    pub hooks_need_approval: Vec<TerminalResource>,
 }
 
 enum Command {
@@ -129,6 +134,8 @@ impl OpenWorkspaces {
                     document: None,
                     activity: None,
                     terminals: None,
+                    hooks: None,
+                    hooks_need_approval: Vec::new(),
                 },
             );
         });
@@ -223,15 +230,20 @@ async fn drive(
         .ok_or_else(|| io::Error::other("an open workspace lost its connection"))?;
     let mut refresh = tokio::time::interval(TERMINAL_REFRESH);
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut hook_trust = AgentHookTrustReads::default();
     let mut failed = false;
     loop {
         publish(client, states, id);
+        read_hooks(client, &mut hook_trust, states, id);
         let command = tokio::select! {
             biased;
             // The window is gone without a close or quit.
             command = commands.recv() => command.unwrap_or(Command::End { leave: false }),
             _ = refresh.tick() => {
                 let _ = client.refresh_terminals();
+                if states.borrow().get(&id).is_some_and(|state| state.hooks.is_none()) {
+                    client.request_agent_hooks(None);
+                }
                 continue;
             }
             result = client.step(), if !failed => {
@@ -323,7 +335,42 @@ fn publish(
         } else {
             changed |= state.activity.take().is_some();
             changed |= state.terminals.take().is_some();
+            changed |= state.hooks.take().is_some();
+            changed |= !std::mem::take(&mut state.hooks_need_approval).is_empty();
         }
         changed
     });
+}
+
+/// Keeps a connected workspace's hook modes and the agents that wait for
+/// approval current.
+fn read_hooks(
+    client: &mut LocalReconnectSession,
+    trust: &mut AgentHookTrustReads,
+    states: &watch::Sender<BTreeMap<u64, OpenWorkspace>>,
+    id: u64,
+) {
+    let Some(state) = states.borrow().get(&id).cloned() else {
+        return;
+    };
+    if state.connection != OpenConnection::Connected {
+        trust.forget();
+        return;
+    }
+    let read = client.take_agent_hooks().and_then(Result::ok).map(Arc::new);
+    let hooks = read.clone().or(state.hooks);
+    trust.reconcile(
+        client,
+        state.activity.as_deref(),
+        hooks.as_deref(),
+        Instant::now(),
+    );
+    if read.is_some() || state.hooks_need_approval != trust.need_approval() {
+        states.send_modify(|states| {
+            if let Some(state) = states.get_mut(&id) {
+                state.hooks = hooks;
+                state.hooks_need_approval = trust.need_approval().to_vec();
+            }
+        });
+    }
 }
