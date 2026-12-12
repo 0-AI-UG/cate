@@ -1634,6 +1634,11 @@ file. Removing or retargeting the last Editor of a file with unsaved edits
 requires explicit discard, which retires that draft; without it the runtime
 refuses the change.
 
+Moving an Editor to another checkout keeps its relative path when that
+checkout holds the file. Otherwise the runtime writes the text to a new draft
+under the target's `.cate/tmp` and the Editor shows that. Both are one
+document change under the same discard rule.
+
 Files exists only as Editor panels, like the legacy EditorView: the file
 tree and search are the panel's own sidebar, shown by the Files and Search
 toggles in its header, and images and PDFs preview inside the panel. Find in

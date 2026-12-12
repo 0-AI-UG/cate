@@ -24,13 +24,13 @@ use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 use tokio::time::{sleep, timeout};
 
 /// A worktree made in a terminal on a new branch `name`, and adopted.
-struct Checkout {
-    id: WorktreeId,
-    path: PathBuf,
+pub(super) struct Checkout {
+    pub(super) id: WorktreeId,
+    pub(super) path: PathBuf,
     selection: WorktreeRepositorySelection,
 }
 
-async fn document(workspace: &mut Workspace) -> Document {
+pub(super) async fn document(workspace: &mut Workspace) -> Document {
     caption_snapshot(&mut workspace.peer).await.document
 }
 
@@ -54,7 +54,7 @@ async fn select(workspace: &mut Workspace, name: &str) -> WorktreeRepositorySele
     }
 }
 
-async fn checkout(workspace: &mut Workspace, name: &str) -> Checkout {
+pub(super) async fn checkout(workspace: &mut Workspace, name: &str) -> Checkout {
     let path = workspace.root.join(".cate/worktrees").join(name);
     let text = path.to_str().unwrap().to_owned();
     workspace.git(&["worktree", "add", "--quiet", "-b", name, &text]);
@@ -88,7 +88,7 @@ fn request(checkout: &Checkout, shown: Option<CheckoutSummary>) -> DiscardWorktr
 
 /// Opens a panel of `kind` named `id` in `worktree`, each as its own client
 /// edit number `counter`.
-async fn open(
+pub(super) async fn open(
     workspace: &mut Workspace,
     counter: u64,
     id: &str,
@@ -494,7 +494,7 @@ fn a_plain_folder_becomes_a_repository_with_the_users_settings() {
     });
 }
 
-fn run_with(test: impl AsyncFnOnce(&mut Workspace)) {
+pub(super) fn run_with(test: impl AsyncFnOnce(&mut Workspace)) {
     super::run(async {
         let mut workspace = Workspace::start("", true).await;
         test(&mut workspace).await;

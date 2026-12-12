@@ -4,7 +4,7 @@ use crate::{RuntimeEndpoint, browser_data_rpc::LeasedPageTitle};
 use cate_foundation::{External, JsonStore, Load, StoreError};
 use cate_model::{
     Batch, BrowserPanelState, BrowserTabOperation, Change, ClientId, Document, DocumentError,
-    EpochId, FilePath, Operation, PanelId, PanelKind, WorktreeId,
+    EpochId, FilePath, Operation, Panel, PanelId, PanelKind, WorktreeId,
 };
 use cate_protocol::{
     DocumentAck, DocumentChanges, DocumentCommandError as CommandError, DocumentEvent,
@@ -187,6 +187,13 @@ enum Command {
         path: FilePath,
         line: u32,
         column: Option<u32>,
+        reply: oneshot::Sender<Result<(), CommandError>>,
+    },
+    /// Replace an Editor's record while it still is the expected one.
+    MoveEditor {
+        panel: PanelId,
+        records: Box<(Panel, Panel)>,
+        discard: bool,
         reply: oneshot::Sender<Result<(), CommandError>>,
     },
     CreateAgentPanel(
@@ -655,6 +662,24 @@ impl DocumentHandle {
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
+    /// Replace the Editor record `before` with `after`.
+    pub(crate) async fn move_editor(
+        &self,
+        panel: PanelId,
+        before: Panel,
+        after: Panel,
+        discard: bool,
+    ) -> Result<(), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::MoveEditor {
+            panel,
+            records: Box::new((before, after)),
+            discard,
+            reply,
+        })?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
     pub(crate) async fn publish_browser_title(
         &self,
         title: LeasedPageTitle,
@@ -973,6 +998,37 @@ impl Owner {
             .apply_batch(&batch, |change| guard.check(change))
             .map_err(|error| CommandError::InvalidBatch(error.to_string()))
             .map(drop)
+    }
+
+    fn move_editor(
+        &mut self,
+        panel: PanelId,
+        (before, after): (Panel, Panel),
+        discard: bool,
+    ) -> Result<(), CommandError> {
+        let document = &self.state.document;
+        let ready = after.worktree.as_ref().is_none_or(|id| {
+            document
+                .worktrees
+                .get(id)
+                .is_some_and(|worktree| worktree.status == cate_model::WorktreeStatus::Ready)
+        });
+        if document.panels.get(&panel) != Some(&before) || !ready {
+            return Err(CommandError::Gone("the Editor or worktree changed".into()));
+        }
+        let mutation = DocumentMutation {
+            epoch: self.epoch.clone(),
+            base_sequence: self.state.sequence,
+            key: self.next_key(REPOSITORY_CLIENT)?,
+            batch: Batch {
+                discard: discard.then(|| panel.clone()).into_iter().collect(),
+                operations: vec![Operation::ReplacePanel {
+                    id: panel,
+                    panel: after,
+                }],
+            },
+        };
+        self.apply(mutation, false, false, None).map(drop)
     }
 
     /// The next operation key of a reserved author.
@@ -1669,6 +1725,11 @@ impl Owner {
                         Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
                         Some(Command::RevealEditor { panel, path, line, column, reply }) => {
                             let _ = reply.send(self.reveal_editor(panel, path, line, column));
+                        }
+                        Some(Command::MoveEditor { panel, records, discard, reply }) => {
+                            let result = self.move_editor(panel, *records, discard);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
                         }
                         Some(Command::CreateAgentPanel(plan, reply)) => {
                             let result = self.create_agent_panel(plan);

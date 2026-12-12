@@ -17,6 +17,7 @@ crate::rpc::methods! {
     WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
     WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => WorktreeReports, Workspace, 60000;
     ForgetMissingWorktrees, FORGET_MISSING_WORKTREES, "repository.forgetMissingWorktrees", ForgetMissingWorktreesRequest => (), Workspace, 60000;
+    MoveEditor, MOVE_EDITOR, "repository.moveEditor", MoveEditorRequest => MoveEditorOutcome, Workspace, 15000;
     InitializeRepository, INITIALIZE_REPOSITORY, "repository.initialize", () => (), Workspace, 30000;
     WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => Vec<WorktreePullRequest>, Workspace, 120000;
     PublishBranch, PUBLISH_BRANCH, "repository.publishBranch", PushBranchRequest => (), Workspace, 120000;
@@ -264,6 +265,25 @@ pub struct WorktreeReports {
 pub struct ForgetMissingWorktreesRequest {
     /// Only this one; absent for every record Git lists no checkout for.
     pub worktree: Option<cate_model::WorktreeId>,
+}
+
+/// Show an Editor's file in another checkout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MoveEditorRequest {
+    pub panel: cate_model::PanelId,
+    /// Absent for the primary checkout.
+    pub worktree: Option<cate_model::WorktreeId>,
+    /// The person agreed to lose the edits only this Editor shows.
+    pub discard: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveEditorOutcome {
+    Moved,
+    /// Nothing changed: the move would lose unsaved edits.
+    Unsaved,
 }
 
 /// The status of one ready checkout.

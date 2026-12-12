@@ -26,6 +26,8 @@ mod branches;
 mod commits;
 #[path = "user_git_setup/discards.rs"]
 mod discards;
+#[path = "user_git_setup/editor_moves.rs"]
+mod editor_moves;
 #[path = "user_git_setup/remotes.rs"]
 mod remotes;
 #[path = "user_git_setup/worktree_publishing.rs"]
@@ -94,6 +96,7 @@ struct Workspace {
     root: PathBuf,
     home: PathBuf,
     peer: ScreenPeer,
+    texts: cate_engine::TextBuffers,
     shutdown: tokio::sync::oneshot::Sender<()>,
     serving: tokio::task::JoinHandle<std::io::Result<cate_engine::LocalServeReport>>,
     _fixture: TestRun,
@@ -121,12 +124,14 @@ impl Workspace {
         if trusted {
             grant(&runtime.trust()).await;
         }
+        let texts = runtime.text_buffers();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stopped.await;
         }));
         Self {
             peer: ScreenPeer::open(&config, Some(231), false).await,
+            texts,
             root,
             home,
             shutdown,

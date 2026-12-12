@@ -5,7 +5,7 @@ use super::{
     super::{
         files::{CreateKind, FilesSnapshot},
         files_session::FilesScreen,
-        worktree_lifecycle::{DiscardTargets, WorktreeIntent},
+        worktree_lifecycle::{DiscardTargets, KeptEditor, WorktreeIntent},
     },
     files_panel_test::{open_files_panel, open_worktree_files_panel, panel_files},
     lifecycle_test::fixture_device,
@@ -14,7 +14,7 @@ use super::{
 use cate_protocol::file_rpc::{
     CreateEntryRequest, FileEntryKind, FilePath, RemoveEntryRequest, RenameEntryRequest,
 };
-use cate_protocol::repository_rpc::{StartWorktreeRequest, WorktreeBase};
+use cate_protocol::repository_rpc::{MoveEditorRequest, StartWorktreeRequest, WorktreeBase};
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
 
@@ -117,6 +117,14 @@ impl Worker {
         };
         assert_eq!(files.entry_error, None);
         Arc::clone(files)
+    }
+
+    async fn until(&mut self, step: &str, ready: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        let shown = self.snapshots.wait_for(ready);
+        match tokio::time::timeout(Duration::from_secs(15), shown).await {
+            Ok(state) => state.unwrap().clone(),
+            Err(_) => panic!("waited for {step}"),
+        }
     }
 
     async fn act(&self, folder: &DesktopWorkspace, panel: &PanelId, action: FilesAction) {
@@ -482,6 +490,72 @@ async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
     assert_eq!(listing(project), untouched);
 }
 
+/// The tab's switch: unsaved text holds the panel back until the person agrees,
+/// then it shows the same file of the primary checkout.
+async fn move_an_unsaved_editor(mut worker: Worker, source: &Path, project: &Path) {
+    let (folder, panel, checkout) = bound_panel(&mut worker, source, project).await;
+    fs::write(project.join("notes.txt"), "primary").unwrap();
+    let files = worker
+        .files(&panel, |files| lists(files, "notes.txt"))
+        .await;
+    let file = files.directory.join_name(&native("notes.txt")).unwrap();
+    let open = FilesAction::OpenFile(file);
+    worker.act(&folder, &panel, open).await;
+    let shows = |state: &Snapshot, text: &str, dirty: bool| {
+        matches!(panel_files(&state.screen, &panel), Some(FilesScreen::Editor(_, editor))
+            if editor.text.as_deref() == Some(text) && editor.dirty == dirty
+                && !editor.busy && editor.draft_basis.is_some())
+    };
+    let opened = worker
+        .until("the opened file", |state| shows(state, "main", false))
+        .await;
+    let Some(FilesScreen::Editor(id, editor)) = panel_files(&opened.screen, &panel) else {
+        unreachable!();
+    };
+    let draft = EditorAction::Draft(EditorDraftInput {
+        revision: 1,
+        basis: editor.draft_basis.clone().unwrap(),
+        text: Some("typed".into()),
+    });
+    let typed = Request::CanvasFiles {
+        folder: folder.clone(),
+        panel: panel.clone(),
+        intent: FilesIntent::Editor(*id, draft),
+    };
+    worker.requests.send(typed).await.unwrap();
+    worker
+        .until("the typed text", |state| shows(state, "typed", true))
+        .await;
+
+    let request = |discard| MoveEditorRequest {
+        panel: panel.clone(),
+        worktree: None,
+        discard,
+    };
+    let ask = |discard| Request::WorktreeLifecycle {
+        folder: folder.clone(),
+        intent: WorktreeIntent::MoveEditor(request(discard)),
+    };
+    worker.requests.send(ask(false)).await.unwrap();
+    let kept = KeptEditor {
+        request: request(false),
+        error: None,
+    };
+    worker
+        .until("the refusal", |state| {
+            matches!(&state.screen, Screen::Workspace { worktree_lifecycle, .. }
+                if worktree_lifecycle.kept_editor == Some((1, kept.clone())))
+        })
+        .await;
+    assert!(shows(&worker.snapshots.borrow(), "typed", true));
+    worker.requests.send(ask(true)).await.unwrap();
+    worker
+        .until("the primary file", |state| shows(state, "primary", false))
+        .await;
+    assert_eq!(fs::read(checkout.join("notes.txt")).unwrap(), b"main");
+    assert_eq!(fs::read(project.join("notes.txt")).unwrap(), b"primary");
+}
+
 /// The runtime of `project`, whose shell and Git use a home folder of its own.
 async fn start_runtime(root: &Path, project: &Path) -> FixtureProcess {
     let home = root.join("home");
@@ -582,6 +656,14 @@ async fn a_files_panel_whose_worktree_is_removed_refuses_every_action() {
 async fn discarding_a_worktree_deletes_its_checkout_panel_and_record() {
     with_worker(|worker, source, project| async move {
         discard_a_worktree(worker, &source, &project).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_editor_with_unsaved_text_moves_to_another_checkout_once_agreed() {
+    with_worker(|worker, source, project| async move {
+        move_an_unsaved_editor(worker, &source, &project).await;
     })
     .await;
 }

@@ -1709,6 +1709,15 @@ impl LocalReconnectSession {
             .await
     }
 
+    pub async fn repository_move_editor(
+        &mut self,
+        request: &cate_protocol::repository_rpc::MoveEditorRequest,
+    ) -> Result<cate_protocol::repository_rpc::MoveEditorOutcome, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::MoveEditor>(request)
+            .await
+    }
+
     pub async fn repository_initialize(&mut self) -> Result<(), DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::InitializeRepository>(&())

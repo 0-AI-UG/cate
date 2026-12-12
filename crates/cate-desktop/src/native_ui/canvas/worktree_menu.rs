@@ -69,6 +69,8 @@ pub(super) struct WorktreeMenu {
     create: Option<create_form::CreateForm>,
     /// A terminal tab's open Worktree switch list.
     pub tab_switch: Option<super::worktree_tab_switch::TabSwitchMenu>,
+    /// The Editor move this window asked for last.
+    pub editor_move: Option<super::worktree_tab_switch::EditorMove>,
     /// The workspace's worktree lifecycle session, as last published.
     lifecycle: Arc<WorktreeLifecycleScreen>,
 }

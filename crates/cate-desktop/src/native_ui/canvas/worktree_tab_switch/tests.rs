@@ -120,3 +120,33 @@ fn the_tab_list_puts_the_lens_on_its_checkout_and_takes_it_off() {
     );
     assert_eq!(focus_label("feature", true), "Clear focus");
 }
+
+#[test]
+fn a_files_tab_switches_and_asks_only_for_edits_no_other_panel_shows() {
+    let (mut document, _, _, panel) = document();
+    let editor = |file: &str| Panel {
+        kind: PanelKind::Editor,
+        title: file.into(),
+        canvas: None,
+        worktree: None,
+        fields: [(
+            "filePath".into(),
+            serde_json::json!({"encoding": "utf8", "path": file}),
+        )]
+        .into(),
+    };
+    document.panels.insert(panel.clone(), editor("a.rs"));
+    let root = Some("/work/repo");
+    assert_eq!(current_checkout(&document, root, &panel), Some(None));
+    let other = PanelId::new("other").unwrap();
+    document.panels.insert(other.clone(), editor("b.rs"));
+    assert!(!shown_elsewhere(&document, &panel));
+    document.panels.insert(other.clone(), editor("a.rs"));
+    assert!(shown_elsewhere(&document, &panel));
+    document.panels.get_mut(&other).unwrap().worktree = Some(WorktreeId::new("feature").unwrap());
+    assert!(!shown_elsewhere(&document, &panel));
+    assert_eq!(
+        unsaved_question("a.rs"),
+        "a.rs has unsaved changes. Switch the worktree anyway?"
+    );
+}

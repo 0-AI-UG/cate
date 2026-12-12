@@ -1027,6 +1027,20 @@ impl TextBuffers {
         .await
     }
 
+    /// Write `text` to the new file `path`, whose folders may be missing.
+    pub(crate) async fn create_draft(&self, path: PathBuf, text: String) -> Result<()> {
+        self.work(move |inner, _| {
+            let plan = inner
+                .writer
+                .prepare_new_file(&path, text.as_bytes(), true)?;
+            inner
+                .writer
+                .publish_prepared_new_file(&plan, text.as_bytes())?;
+            Ok(())
+        })
+        .await
+    }
+
     async fn relocate_entry(
         &self,
         source: PathBuf,

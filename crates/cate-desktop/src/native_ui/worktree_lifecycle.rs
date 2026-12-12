@@ -19,15 +19,15 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest,
-        ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, PushBranchRequest,
-        StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
-        WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest, WorktreeReports,
-        WorktreeRepositorySelection,
+        ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome,
+        MoveEditorRequest, PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome,
+        UpdateWorktreeRequest, WorktreeBases, WorktreeInventory, WorktreePullRequest,
+        WorktreePullRequestsRequest, WorktreeReports, WorktreeRepositorySelection,
     },
     runtime_rpc::WorkspaceSettingsFeed,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -67,6 +67,8 @@ pub(super) enum WorktreeIntent {
         all: bool,
     },
     Initialize,
+    /// Show an Editor's file in another checkout, from its tab.
+    MoveEditor(MoveEditorRequest),
     Confirm(Arc<WorktreeConfirmation>),
     Cancel(Arc<WorktreeConfirmation>),
     ShowError(String),
@@ -95,6 +97,15 @@ pub(super) struct WorktreeLifecycleScreen {
     pub reports: Arc<Reports>,
     /// The page of the last pull request created, and how many there were.
     pub pull_request: Option<(u64, String)>,
+    /// The last Editor that did not move, and how many there were.
+    pub kept_editor: Option<(u64, KeptEditor)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct KeptEditor {
+    pub request: MoveEditorRequest,
+    /// Absent when only its unsaved edits held it back.
+    pub error: Option<String>,
 }
 
 /// What is known of the checkouts, by path; `None` is the primary.
@@ -196,6 +207,7 @@ pub(super) struct WorktreeLifecycle {
     /// The bases to ask for, and whether to fetch first.
     bases_wanted: Option<bool>,
     reports_wanted: Option<WorktreePullRequestsRequest>,
+    editor_moves: VecDeque<MoveEditorRequest>,
 }
 
 /// The short name of a full branch ref (`refs/heads/main` is `main`).
@@ -476,7 +488,7 @@ impl WorktreeLifecycle {
     }
 
     pub fn pending(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || !self.editor_moves.is_empty()
     }
 
     /// Whether `confirmation` is the one shown, not an older equal one.
@@ -502,6 +514,11 @@ impl WorktreeLifecycle {
             }
             WorktreeIntent::LoadReports(request) => {
                 self.reports_wanted = Some(request);
+                return;
+            }
+            // A tab does not wait for the menu's confirmations.
+            WorktreeIntent::MoveEditor(request) => {
+                self.editor_moves.push_back(request);
                 return;
             }
             WorktreeIntent::LoadBases { fetch } => {
@@ -638,6 +655,16 @@ impl WorktreeLifecycle {
 
     /// Runs the queued request to its end.
     pub async fn step(&mut self, client: &mut LocalReconnectSession) {
+        if let Some(request) = self.editor_moves.pop_front() {
+            let error = match client.repository_move_editor(&request).await {
+                Ok(MoveEditorOutcome::Moved) => return,
+                Ok(MoveEditorOutcome::Unsaved) => None,
+                Err(error) => Some(error.to_string()),
+            };
+            let count = self.screen.kept_editor.as_ref().map_or(0, |kept| kept.0);
+            self.screen.kept_editor = Some((count + 1, KeptEditor { request, error }));
+            return;
+        }
         let Some(job) = self.job.take() else {
             return;
         };

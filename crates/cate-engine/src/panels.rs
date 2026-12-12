@@ -155,7 +155,7 @@ impl EditorFile {
 
 /// The shared buffer an Editor shows. A worktree's Editor names its file
 /// relative to that checkout; buffers are relative to the workspace.
-fn buffer_path(
+pub(crate) fn buffer_path(
     workspace: &Path,
     document: &cate_model::Document,
     panel: &cate_model::Panel,

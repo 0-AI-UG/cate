@@ -151,6 +151,8 @@ in Git history and the sibling checkout.
   to `.cate/tmp`.
 - With two or more ready worktrees, tabs take the worktree color and "New
   Terminal" offers a worktree list.
+- Terminal, Review and Files tabs switch to another worktree. A file missing
+  there becomes a draft with its text. Unsaved edits ask first.
 - Browser viewport settings persist per panel (Mobile, Desktop or Custom
   up to 4096 px). Presence groups collaborators by device.
 - Save-blocking and quarantine warnings show a banner and disable layout
@@ -496,8 +498,6 @@ in Git history and the sibling checkout.
   Electron.
 - Legacy 85% node scale-in, worktree wash setting,
   screenshot toolbar item, grid style setting, New Canvas.
-- Electron's worktree switch on a Files or Editor tab. Terminal and Review
-  tabs have it.
 - The desktop does not use the `toolbar`, `inWorktree`, `opens` or
   `onPullRequest` panel definition fields.
 - OS notification presentation for document warnings.

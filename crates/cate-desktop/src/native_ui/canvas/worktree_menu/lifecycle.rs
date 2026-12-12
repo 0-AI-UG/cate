@@ -83,10 +83,16 @@ impl WorkspaceCanvas {
                 && menu.lifecycle.pull_request != screen.pull_request)
                 .then(|| screen.pull_request.as_ref().map(|(_, page)| page.clone()))
                 .flatten();
+            let kept = (menu.lifecycle.kept_editor != screen.kept_editor)
+                .then(|| screen.kept_editor.as_ref().map(|(_, kept)| kept.clone()))
+                .flatten();
             menu.lifecycle = Arc::clone(screen);
             // A created worktree closes the form, as legacy `onSubmit`.
             if created {
                 menu.create = None;
+            }
+            if let Some(kept) = kept {
+                self.editor_kept(kept, cx);
             }
             if let Some(page) = page {
                 cx.open_url(&page);
@@ -123,7 +129,7 @@ impl WorkspaceCanvas {
         }
     }
 
-    pub(super) fn send_worktree_intent(&mut self, intent: WorktreeIntent) {
+    pub(in crate::native_ui::canvas) fn send_worktree_intent(&mut self, intent: WorktreeIntent) {
         self.layout_send_failed = self
             .requests
             .try_send(Request::WorktreeLifecycle {

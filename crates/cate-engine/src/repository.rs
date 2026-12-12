@@ -302,6 +302,9 @@ pub(crate) async fn call(
                     .await,
             )
         }
+        Ok(rpc::Call::MoveEditor(request)) => bounded_reply::<rpc::MoveEditor>(
+            worktrees::editor::switch(trust.workspace_root(), document, &texts, request).await,
+        ),
         Ok(rpc::Call::InitializeRepository(())) => {
             let git = match user_git(trust, sessions).await {
                 Ok(git) => git,

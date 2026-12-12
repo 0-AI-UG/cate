@@ -1,8 +1,9 @@
-//! The worktree switch on a terminal or Review tab, ported from the legacy
+//! The worktree switch on a terminal, Review or Files tab, ported from the legacy
 //! `WorktreeTabSwitch`: with two or more ready checkouts, the tab shows a fork glyph and its checkout's name in that checkout's color. A
 //! click opens the checkouts, the current one checked and not pickable;
 //! picking another moves the same panel there (`SetPanelWorktree`; the
-//! primary checkout binds no worktree).
+//! primary checkout binds no worktree). The runtime moves a Files panel, which
+//! shows the same file of the other checkout or a draft with its text.
 
 use super::{
     WorkspaceCanvas, terminal_close::close_asks, worktree_lens::LensSource,
@@ -11,11 +12,13 @@ use super::{
 use crate::native_ui::{
     design::{ActiveCateTheme, ui_px},
     worker::Request,
+    worktree_lifecycle::{KeptEditor, WorktreeIntent},
 };
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
+use cate_protocol::repository_rpc::MoveEditorRequest;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Hsla, MouseButton, Pixels, Point, PromptLevel, Role,
-    Window, anchored,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Hsla, MouseButton, Pixels, Point,
+    PromptLevel, Role, Window, anchored,
     component::{Icon, Sizable},
     deferred, div,
     prelude::*,
@@ -33,17 +36,25 @@ pub(super) struct TabSwitchMenu {
     preview: Option<Option<WorktreeId>>,
 }
 
+/// A request to move an Editor, and the window to ask in.
+pub(super) struct EditorMove {
+    request: MoveEditorRequest,
+    window: AnyWindowHandle,
+}
+
 /// The checkout `panel` works in, as a menu row key (`None` is the
-/// primary), when its tab shows a switch: a terminal or Review, with two or
-/// more ready checkouts, bound to a ready one or to none.
+/// primary), when its tab shows a switch: a terminal, Review or Files panel,
+/// with two or more ready checkouts, bound to a ready one or to none.
 pub(super) fn current_checkout(
     document: &Document,
     root: Option<&str>,
     panel: &PanelId,
 ) -> Option<Option<WorktreeId>> {
     let record = document.panels.get(panel)?;
-    if !matches!(record.kind, PanelKind::Terminal | PanelKind::Review)
-        || worktree_choices(document, root).is_empty()
+    if !matches!(
+        record.kind,
+        PanelKind::Terminal | PanelKind::Review | PanelKind::Editor
+    ) || worktree_choices(document, root).is_empty()
     {
         return None;
     }
@@ -74,6 +85,24 @@ pub(super) fn switch_question(program: Option<&str>) -> String {
         }
         None => "This terminal is still running. Switch the worktree anyway?".to_owned(),
     }
+}
+
+/// Legacy asks with the Editor's `dirty` refusal the same way.
+fn unsaved_question(title: &str) -> String {
+    format!("{title} has unsaved changes. Switch the worktree anyway?")
+}
+
+/// Whether another Editor shows the same file, so that moving `panel` loses
+/// none of its edits.
+fn shown_elsewhere(document: &Document, panel: &PanelId) -> bool {
+    let Some(record) = document.panels.get(panel) else {
+        return false;
+    };
+    let file = record.editor_file_path();
+    file.is_some()
+        && document.panels.iter().any(|(id, other)| {
+            id != panel && other.worktree == record.worktree && other.editor_file_path() == file
+        })
 }
 
 /// The edit moving `panel` to checkout `target`, or none when it is
@@ -302,6 +331,21 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let record = self.document.panels.get(panel);
+        if record.is_some_and(|record| record.kind == PanelKind::Editor) {
+            let request = MoveEditorRequest {
+                panel: panel.clone(),
+                worktree: target,
+                discard: false,
+            };
+            // Text typed just now may not have reached the runtime.
+            if self.unsaved_editor(panel, cx).is_some() && !shown_elsewhere(&self.document, panel) {
+                self.ask_move_unsaved_editor(request, window, cx);
+            } else {
+                self.move_editor(request, window);
+            }
+            return;
+        }
         let Some(program) = close_asks(self.terminals.get(panel)) else {
             self.switch_panel_worktree(panel, target);
             return;
@@ -321,6 +365,67 @@ impl WorkspaceCanvas {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+    }
+
+    fn move_editor(&mut self, request: MoveEditorRequest, window: &Window) {
+        self.dock_state.worktree_menu.editor_move = Some(EditorMove {
+            request: request.clone(),
+            window: window.window_handle(),
+        });
+        self.send_worktree_intent(WorktreeIntent::MoveEditor(request));
+    }
+
+    fn ask_move_unsaved_editor(
+        &mut self,
+        request: MoveEditorRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(record) = self.document.panels.get(&request.panel) else {
+            return;
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &unsaved_question(&record.title),
+            None,
+            &["Switch", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |view, cx| {
+            if answer.await == Ok(0) {
+                let _ = view.update_in(cx, |view, window, cx| {
+                    let discard = true;
+                    view.move_editor(MoveEditorRequest { discard, ..request }, window);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The runtime kept an Editor where it was. The window that asked for the
+    /// move says why, or asks about the unsaved edits.
+    pub(super) fn editor_kept(&mut self, kept: KeptEditor, cx: &mut Context<Self>) {
+        let menu = &mut self.dock_state.worktree_menu;
+        let asked = menu.editor_move.as_ref();
+        if asked.is_none_or(|asked| asked.request != kept.request) {
+            return;
+        }
+        let Some(EditorMove { window, .. }) = menu.editor_move.take() else {
+            return;
+        };
+        cx.spawn(async move |view, cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |view, cx| match &kept.error {
+                    None => view.ask_move_unsaved_editor(kept.request, window, cx),
+                    Some(error) => {
+                        let title = "Could not switch the worktree";
+                        drop(window.prompt(PromptLevel::Warning, title, Some(error), &["OK"], cx));
+                    }
+                });
+            });
         })
         .detach();
     }
