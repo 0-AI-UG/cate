@@ -582,6 +582,9 @@ in Git history and the sibling checkout.
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. Discard, Remove and Clean up ask about each
   running program and unsaved file first.
+- Work started in a worktree's panels while Git removes it is not blocked, as in
+  Electron. Such a panel stays open, but its files are gone. Electron's menus
+  stop offering the worktree meanwhile; these still do.
 - The worktree toolbar menu has no primary row in a direct workspace. The
   menu's rows, cleanup and dragged launch buttons have no native acceptance test
   yet.
