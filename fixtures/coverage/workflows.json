@@ -7,7 +7,8 @@
     "97315bf67446bbf2e7afd82debdb44a673ae2218",
     "4ccb5120f4e92b869bfad79887470033a30c3a4b",
     "c4990dfe3e89a73e0542b0c63e246696f64c11b5",
-    "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944"
+    "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
+    "4db0a83285051fdd283fc43cc893e760901d29c5"
   ],
   "note": "Source scenarios record static declarations, including repeated and dynamic cases that need review. Replacement references and product-scope exclusions are tracked independently.",
   "workflows": [
@@ -38,7 +39,24 @@
       "status": "pending",
       "owner": "cate-desktop agent chrome and cate-engine agent start",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 88,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "typed_claude_prompt_receives_connected_browser_context_once"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "cli_sent_claude_prompt_receives_connected_browser_context_once"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -6273,6 +6291,23 @@
       ]
     },
     {
+      "id": "e2e/terminal-zoom-grid.spec.ts",
+      "source_sha256": "fe887c3aa21b0be8f0620f193d8ac3c5388eed575a8c784a16f747fd8e86a2ca",
+      "status": "pending",
+      "scenarios": [],
+      "targets": [],
+      "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
+      "source_scenarios": [
+        {
+          "line": 11,
+          "column": 1,
+          "title": "zooming the canvas does not resize the PTY",
+          "suites": [],
+          "registration": "test"
+        }
+      ]
+    },
+    {
       "id": "e2e/three-way-split.spec.ts",
       "source_sha256": "fca32e192896d520c9681a5ece48b57f279b4baa7fe05229974e45b50fa53f11",
       "status": "covered",
@@ -6467,7 +6502,7 @@
     {
       "id": "e2e/window-material-profile.spec.ts",
       "source_sha256": "9cac719e3ffae85530579a2d97128f2b4a0ed2d21aa17f32a32e3dd49253365d",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-desktop",
       "suite": "performance/soak",
       "scenarios": [
@@ -6476,17 +6511,7 @@
             "line": 7,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_window_material_profile.rs",
-          "test": "profiles_fresh_native_windows_for_both_persisted_sidebar_opacities"
-        },
-        {
-          "source": {
-            "line": 7,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_window_material_profile.rs",
-          "test": "native_translucent_sidebar_reveals_its_windowserver_backdrop",
-          "gap": "native-sidebar-material-backdrop"
+          "exclusion": "The legacy profiling scenario compares two sidebar opacity settings. Electron main removed the opacity setting, and Rust removed its controls in a94104865."
         }
       ],
       "targets": [],
@@ -6501,7 +6526,8 @@
           "registration": "test",
           "repeated": true
         }
-      ]
+      ],
+      "reason": "The legacy profiling scenario compares two sidebar opacity settings. Electron main removed the opacity setting, and Rust removed its controls in a94104865."
     },
     {
       "id": "e2e/workspace-close.spec.ts",
@@ -6525,23 +6551,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/leaving.rs",
           "test": "closing_the_shown_workspace_shows_its_nearest_neighbour_left"
-        },
-        {
-          "source": {
-            "line": 18,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
-          "test": "closing_the_shown_workspace_keeps_the_close_request_during_successor_open",
-          "gap": "desktop-workspace-close-dropped-during-successor-open"
-        },
-        {
-          "source": {
-            "line": 18,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
-          "test": "closing_a_workspace_after_the_successor_mounts_persists_through_device_restart"
         }
       ],
       "targets": [],
@@ -18794,7 +18803,7 @@
     },
     {
       "id": "src/runtime/daemon/desktop/startLocal.test.ts",
-      "source_sha256": "ecf84f86fbb1125f0afc4a5d73a6f48e14adf2c996dc65b7268cb7b95c7872d6",
+      "source_sha256": "8ee3c4a93e6dbb7f4827826305ff56d09fbc3ca74c12f369a9e608a648ca87f5",
       "status": "pending",
       "owner": "cate-desktop local workspace startup",
       "suite": "integration",
@@ -18802,10 +18811,10 @@
       "targets": [
         "macOS"
       ],
-      "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
+      "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
       "source_scenarios": [
         {
-          "line": 30,
+          "line": 33,
           "column": 1,
           "title": "starts the runtime when nothing answers, then reuses it",
           "suites": [],
@@ -22063,23 +22072,56 @@
     },
     {
       "id": "src/services/agents/client/threads.test.ts",
-      "source_sha256": "a18c79ac49e96ca359a00cf61784da0979d853042c1ad8122499650c82e08c15",
+      "source_sha256": "da50ac8d02c4a36d94595df2fe7d8f3013067d3ea98bb75c65547bcc0e8ed698",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "a_panel_without_an_agent_is_never_a_thread"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "only_agents_that_wait_on_the_person_are_threads"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "agents_without_a_status_are_counted_not_listed"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "one_warning_counts_every_open_workspace_and_names_the_first"
+        }
+      ],
       "targets": [],
-      "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
+      "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
       "source_scenarios": [
         {
-          "line": 18,
+          "line": 14,
           "column": 3,
-          "title": "a finished command waits on the person; a running one is no thread",
+          "title": "a panel without an agent is never a thread",
           "suites": [
             "threads"
           ],
           "registration": "it"
         },
         {
-          "line": 28,
+          "line": 18,
           "column": 3,
           "title": "an agent waits on the person when its turn is over or it asks something",
           "suites": [
@@ -22088,7 +22130,7 @@
           "registration": "it"
         },
         {
-          "line": 38,
+          "line": 28,
           "column": 3,
           "title": "agents without status are no threads and add up to one warning",
           "suites": [
@@ -22097,9 +22139,9 @@
           "registration": "it"
         },
         {
-          "line": 54,
+          "line": 43,
           "column": 3,
-          "title": "builds a workspace's threads from its panels, agents and terminals",
+          "title": "builds a workspace's threads from its panels and agents",
           "suites": [
             "threads"
           ],
@@ -27634,7 +27676,48 @@
       "status": "pending",
       "owner": "cate-engine workspace relation prompt context",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_preserves_always_on_context_through_two_turns"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_leaves_the_receiver_off_for_both_turns"
+        },
+        {
+          "source": {
+            "line": 81,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_does_not_consume_context_with_workspace_relations_off"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_sends_the_graph_up_to_the_next_terminal"
+        },
+        {
+          "source": {
+            "line": 153,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_sends_nothing_for_a_connection_drawn_toward_the_terminal"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -27790,14 +27873,6 @@
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/prompts.rs",
           "test": "legacy_prompt_refused_before_any_bytes_returns_to_the_queue_head"
-        },
-        {
-          "source": {
-            "line": 45,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/processes/prompts/phase2_native_pty_queue.rs",
-          "test": "a_ready_native_terminal_takes_one_text_attachment_prompt_and_confirms_consumption"
         },
         {
           "source": {
@@ -29192,7 +29267,48 @@
       "id": "src/services/agents/runtime/settle.test.ts",
       "source_sha256": "2ca2ce1cd3983fb11e65533a16cb2e65cdc52c9957ad6c7cf5dfb3fe8652fc2d",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 39,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "a_new_wait_shows_once_it_lasted_and_a_turn_within_that_time_hides_it"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "a_new_wait_shows_once_it_lasted_and_a_turn_within_that_time_hides_it"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "a_new_wait_shows_once_it_lasted_and_a_turn_within_that_time_hides_it"
+        },
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "a_new_wait_shows_once_it_lasted_and_a_turn_within_that_time_hides_it"
+        },
+        {
+          "source": {
+            "line": 125,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "a_new_wait_shows_once_it_lasted_and_a_turn_within_that_time_hides_it"
+        }
+      ],
       "targets": [],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
@@ -35257,7 +35373,7 @@
     {
       "id": "src/services/terminal/client/binding.test.ts",
       "source_sha256": "a5fb349eb2d95d1cf1585778d6fa58b2471a30b57f240639af468263c2d6fc92",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine native terminal screen",
       "suite": "unit",
       "scenarios": [
@@ -35300,8 +35416,7 @@
           ],
           "registration": "it"
         }
-      ],
-      "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
+      ]
     },
     {
       "id": "src/services/terminal/contract/links.test.ts",
@@ -35977,14 +36092,6 @@
             "line": 67,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
-          "test": "legacy_ps_rows_keep_their_parent_links_when_the_command_contains_spaces"
-        },
-        {
-          "source": {
-            "line": 67,
-            "column": 3
-          },
           "path": "crates/cate-engine/src/workspace/trust/processes/programs.rs",
           "test": "legacy_process_names_keep_spaces_and_parentheses_from_the_separate_name_lookup"
         }
@@ -36069,38 +36176,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 19,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
-          "test": "legacy_procfs_decodes_ipv6_listening_inodes_and_rejects_malformed_stat"
-        },
-        {
-          "source": {
-            "line": 5,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
-          "test": "legacy_proc_stat_names_do_not_change_the_decoded_parent"
-        },
-        {
-          "source": {
-            "line": 10,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
-          "test": "legacy_proc_stat_names_do_not_change_the_decoded_parent"
-        },
-        {
-          "source": {
-            "line": 14,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
-          "test": "legacy_proc_stat_names_do_not_change_the_decoded_parent"
-        },
-        {
-          "source": {
             "line": 5,
             "column": 3
           },
@@ -36166,12 +36241,7 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
-          "test": "trees_map_every_descendant_to_its_terminal_once"
-        }
-      ],
+      "foundation_tests": [],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
     },
     {
@@ -37898,24 +37968,7 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "native desktop",
-      "scenarios": [
-        {
-          "source": {
-            "line": 21,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/app_menu.rs",
-          "test": "quit_asks_once_while_warning_and_proceeds_after_the_answer"
-        },
-        {
-          "source": {
-            "line": 26,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/quit_blockers.rs",
-          "test": "the_prompt_names_in_progress_work_before_the_generic_warning"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -40453,14 +40506,14 @@
     },
     {
       "id": "src/shells/desktop/ui/app/actions/workspace.test.ts",
-      "source_sha256": "500b428864db0e17868c698b77305f283566e5d49af3762fa03b2bdf2552636c",
+      "source_sha256": "b09e5d9eb48124f7cc91570af78ea808117c05c3edddd10d17ac96cf65f3cf2b",
       "status": "pending",
       "scenarios": [],
       "targets": [],
-      "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
+      "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
       "source_scenarios": [
         {
-          "line": 15,
+          "line": 23,
           "column": 3,
           "title": "are offered in the workspace menu, closing marked destructive",
           "suites": [
@@ -40469,7 +40522,7 @@
           "registration": "it"
         },
         {
-          "line": 22,
+          "line": 30,
           "column": 3,
           "title": "rename asks the named workspace row to edit its name, showing the sidebar",
           "suites": [
@@ -40478,7 +40531,16 @@
           "registration": "it"
         },
         {
-          "line": 29,
+          "line": 37,
+          "column": 3,
+          "title": "copies the focused terminal directory on first use with no status snapshot",
+          "suites": [
+            "workspace actions"
+          ],
+          "registration": "it"
+        },
+        {
+          "line": 74,
           "column": 3,
           "title": "needs a workspace, and an open one for its panels and settings",
           "suites": [
@@ -42407,76 +42469,95 @@
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/ThreadList.test.tsx",
-      "source_sha256": "27a357df5e2c7da9d5616336c0c54516c8b5fa20b6ab6251c9dfa65369e26033",
+      "source_sha256": "95c66342e06e188f064a9f708660c29bad5144be90abcad479e096f2448d631a",
       "status": "pending",
       "scenarios": [],
       "targets": [],
-      "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
+      "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
       "source_scenarios": [
         {
-          "line": 48,
+          "line": 42,
           "column": 1,
           "title": "lists questions and ready prompts in one section and leaves working agents to the tree",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 60,
+          "line": 54,
           "column": 1,
           "title": "lists a just opened agent like any other ready agent, fading its row in",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 67,
+          "line": 61,
           "column": 1,
           "title": "keeps an identified resume ready while delivery is gated",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 74,
+          "line": 68,
           "column": 1,
           "title": "shows no popover on hover",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 87,
+          "line": 81,
           "column": 1,
-          "title": "surfaces a finished command, not an idle or running shell",
+          "title": "lists no terminal without an agent",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 96,
+          "line": 86,
           "column": 1,
           "title": "leaves out exited agents and removes stale rows when disconnected or closed",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 107,
+          "line": 97,
           "column": 1,
           "title": "aggregates open workspaces and removes a workspace when it closes",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 118,
+          "line": 108,
           "column": 1,
           "title": "shows one warning for all agents without status instead of a row each",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 130,
+          "line": 120,
           "column": 1,
           "title": "searches across open workspaces",
           "suites": [],
           "registration": "it"
         }
-      ]
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "only_agents_that_wait_on_the_person_are_threads"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "a_panel_without_an_agent_is_never_a_thread"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "threads_of_every_open_workspace_list_in_sidebar_order"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/agent_threads/tests.rs",
+          "test": "one_warning_counts_every_open_workspace_and_names_the_first"
+        }
+      ],
+      "foundation_scope": "The Threads model covers attention, filtering, workspaces and warning counts. Mounted sidebar behavior remains pending."
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/agentTitles.test.tsx",
@@ -44041,7 +44122,7 @@
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/CanvasView.test.tsx",
-      "source_sha256": "c8046af8f9a2902b91c5b4dc61e739a145c94a011acbe8ea6b730e7393f2d014",
+      "source_sha256": "778bb33fd08da89ac7b4093e66c52e5e0f23e3e4cfc548e7dd0157e36d9ccbc7",
       "status": "pending",
       "owner": "cate-desktop canvas",
       "suite": "native desktop",
@@ -44056,7 +44137,7 @@
         },
         {
           "source": {
-            "line": 112,
+            "line": 135,
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
@@ -44064,7 +44145,7 @@
         },
         {
           "source": {
-            "line": 132,
+            "line": 155,
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
@@ -44072,7 +44153,7 @@
         },
         {
           "source": {
-            "line": 76,
+            "line": 99,
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
@@ -44080,7 +44161,7 @@
         },
         {
           "source": {
-            "line": 132,
+            "line": 155,
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
@@ -44088,7 +44169,7 @@
         },
         {
           "source": {
-            "line": 104,
+            "line": 127,
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/sidebar.rs",
@@ -44104,7 +44185,7 @@
         },
         {
           "source": {
-            "line": 132,
+            "line": 155,
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
@@ -44113,7 +44194,7 @@
         },
         {
           "source": {
-            "line": 158,
+            "line": 181,
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
@@ -44121,7 +44202,7 @@
         },
         {
           "source": {
-            "line": 180,
+            "line": 203,
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
@@ -44131,7 +44212,7 @@
       "targets": [
         "macOS"
       ],
-      "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
+      "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
       "source_scenarios": [
         {
           "line": 52,
@@ -44154,6 +44235,15 @@
         {
           "line": 76,
           "column": 3,
+          "title": "mounts a panel exposed by fast zoom-out before the next staging frame",
+          "suites": [
+            "CanvasView"
+          ],
+          "registration": "it"
+        },
+        {
+          "line": 99,
+          "column": 3,
           "title": "a node offers Move into Dock instead of maximize: its tab goes after the canvas panel",
           "suites": [
             "CanvasView"
@@ -44161,7 +44251,7 @@
           "registration": "it"
         },
         {
-          "line": 89,
+          "line": 112,
           "column": 3,
           "title": "e2e moves and worktree seeding are document ops",
           "suites": [
@@ -44170,7 +44260,7 @@
           "registration": "it"
         },
         {
-          "line": 104,
+          "line": 127,
           "column": 3,
           "title": "lists the panels on a client without canvas",
           "suites": [
@@ -44179,35 +44269,35 @@
           "registration": "it"
         },
         {
-          "line": 112,
+          "line": 135,
           "column": 1,
           "title": "applies the first trackpad delta immediately and drops pending movement on app blur",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 132,
+          "line": 155,
           "column": 1,
           "title": "starts a fresh pan after idle even when the previous frame and quiet timer were delayed",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 158,
+          "line": 181,
           "column": 1,
           "title": "coalesces high-rate drag input and flushes the final movement on release",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 180,
+          "line": 203,
           "column": 1,
           "title": "releases temporary compositor layers after canvas interaction settles",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 192,
+          "line": 215,
           "column": 1,
           "title": "preserves the restored camera across initial and sidebar resize observations",
           "suites": [],
@@ -45223,50 +45313,25 @@
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/visibleNodes.test.tsx",
-      "source_sha256": "34ea1e29df703fecdd0dcb3b2c9f847368dbe85a8bece302cb7d33e5c7c35f13",
+      "source_sha256": "ceff986d65d771e434dfcbfed655c835b448ac437477036e081a20c01fab7e4e",
       "status": "pending",
       "owner": "cate-desktop canvas",
       "suite": "native desktop",
-      "scenarios": [
-        {
-          "source": {
-            "line": 37,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
-          "test": "panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge"
-        },
-        {
-          "source": {
-            "line": 8,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
-          "test": "the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap"
-        },
-        {
-          "source": {
-            "line": 37,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
-          "test": "a_pan_keeps_the_trailing_node_mounted_until_settling"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
-      "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
+      "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
       "source_scenarios": [
         {
-          "line": 8,
+          "line": 30,
           "column": 1,
-          "title": "budgets new mounts after both expansion and equal-sized visibility swaps",
+          "title": "budgets offscreen mounts and lets exposed nodes jump the queue in creation order",
           "suites": [],
           "registration": "it"
         },
         {
-          "line": 37,
+          "line": 48,
           "column": 1,
           "title": "prefetches new nodes during pan and prunes trailing nodes after settling",
           "suites": [],
@@ -49956,14 +50021,6 @@
         },
         {
           "source": {
-            "line": 315,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
-          "test": "backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it"
-        },
-        {
-          "source": {
             "line": 340,
             "column": 3
           },
@@ -49997,28 +50054,11 @@
         },
         {
           "source": {
-            "line": 295,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
-          "test": "tree_only_files_can_take_one_fifth_of_the_left_side",
-          "gap": "editor-tree-only-docking"
-        },
-        {
-          "source": {
             "line": 356,
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
           "test": "retrying_a_failed_save_preserves_the_shared_draft_and_its_revision"
-        },
-        {
-          "source": {
-            "line": 304,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
-          "test": "retired_markdown_file_actions_are_inert_while_only_the_files_tree_is_open"
         },
         {
           "source": {
@@ -50043,6 +50083,27 @@
           },
           "path": "xtask/tests/phase2_desktop_panels.rs",
           "test": "closing_a_native_editor_handles_clean_cancel_and_discard"
+        },
+        {
+          "source": {
+            "line": 295,
+            "column": 3
+          },
+          "exclusion": "Electron main removed tree-only Files panels. The current Editor and Files surfaces have independent panel actions."
+        },
+        {
+          "source": {
+            "line": 304,
+            "column": 3
+          },
+          "exclusion": "Electron main removed tree-only Files panels. The current Editor and Files surfaces have independent panel actions."
+        },
+        {
+          "source": {
+            "line": 315,
+            "column": 3
+          },
+          "exclusion": "Electron main removed tree-only Files panels. The current Editor and Files surfaces have independent panel actions."
         }
       ],
       "targets": [
@@ -50716,8 +50777,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
-          "test": "files_sidebar_replaces_its_listing_when_mounted_in_a_linked_checkout",
-          "gap": "editor-sidebar-does-not-follow-worktree-checkout"
+          "test": "files_sidebar_replaces_its_listing_when_mounted_in_a_linked_checkout"
         }
       ],
       "targets": [
@@ -56410,35 +56470,7 @@
       "status": "pending",
       "owner": "cate-desktop repository UI and cate-engine GitHub",
       "suite": "unit",
-      "scenarios": [
-        {
-          "source": {
-            "line": 19,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
-          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
-          "gap": "native-account-pull-requests-overview"
-        },
-        {
-          "source": {
-            "line": 46,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
-          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
-          "gap": "native-account-pull-requests-overview"
-        },
-        {
-          "source": {
-            "line": 56,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/tests/phase2_desktop_github_repository.rs",
-          "test": "native_repository_exposes_the_account_scoped_pull_requests_overview",
-          "gap": "native-account-pull-requests-overview"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -56489,7 +56521,8 @@
           "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
           "test": "pull_request_accepts_only_a_direct_https_github_url"
         }
-      ]
+      ],
+      "reason": "The signed fixture verifies the mounted account list and exact fixture PR title and number. Sign-in, external opening, Open in Cate errors, repository filter changes and loading feedback still need scenario-level witnesses."
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/RepositoryOverview.test.tsx",
@@ -56538,14 +56571,6 @@
           },
           "path": "crates/cate-engine/src/repository/pull_request/tests.rs",
           "test": "workspace_origin_uses_one_exact_github_remote"
-        },
-        {
-          "source": {
-            "line": 23,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/repository.rs",
-          "test": "pull_requests_tab_asks_for_the_checkout_inventory"
         }
       ],
       "targets": [
@@ -70978,8 +71003,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
-          "test": "a_renamed_catalog_update_retires_the_previous_destination_and_uninstalls_by_receipt",
-          "gap": "skill-update-cannot-relocate-renamed-catalog-install"
+          "test": "a_renamed_catalog_update_retires_the_previous_destination_and_uninstalls_by_receipt"
         }
       ],
       "targets": [
