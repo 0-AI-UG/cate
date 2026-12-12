@@ -205,10 +205,13 @@ in Git history and the sibling checkout.
   toggles show the tree and search, as do Toggle File Explorer
   (Shift-Command-X) and Find in Files (Shift-Command-F) while it is focused. Repository's Open File and workspace handoffs
   open the file in a Files panel.
-- Files: watched listings that load a folder whole, an expandable tree,
-  multi-selection, New File, New Folder, Rename, drag Move, permanent
-  Delete and Copy Path. Row menus offer Open on Canvas, Copy, Paste,
-  Rename, Copy Path, Copy Relative Path, Copy Name and Delete.
+- Files: watched listings that refresh cached expanded folders, an
+  expandable tree, multi-selection, New File, New Folder, Rename, drag
+  Move, permanent Delete and Copy Path. A folder loads up to 80 runtime
+  pages (10,240 entries) at a time. More files continues the same listing,
+  and entries beyond the first group support normal file actions. Row
+  menus offer Open on Canvas, Copy, Paste, Rename, Copy Path, Copy Relative
+  Path, Copy Name and Delete.
   Linked and adopted worktree files open through their own owners.
 - OS drops of up to 16 files (8 MiB each), Copy N Items and Paste across
   workspaces, and Open on Canvas. Clicking a PDF opens the PDF preview.
@@ -541,11 +544,7 @@ in Git history and the sibling checkout.
 - A restricted workspace cannot create Files panels (document edits need
   trust); its existing Files panels still open.
 - `cate editor open` does not reveal the line yet.
-- A folder lists at most 80 runtime pages (10,240 entries); a larger one
-  shows "Showing the first N entries" where Electron reads the whole
-  folder.
 - Electron's Files row menu also has Open, New File and New Folder.
-- A non-live expanded folder misses external changes.
 - Option-drag copy, drag between workspaces and folder copy in Copy N Items.
   Legacy Shift-arrow selection
   and multi-path copy are intentionally left out.
