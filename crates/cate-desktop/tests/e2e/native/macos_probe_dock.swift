@@ -41,7 +41,7 @@ extension MacOSProbeInput {
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
             if ["active-canvas-shortcut", "active-canvas-camera", "canvas-close-move",
-                "canvas-close-running", "canvas-close-running-undo"].contains(mode) {
+                "canvas-close-running", "canvas-close-running-undo", "canvas-close-running-shell-undo"].contains(mode) {
                 try await verifyActiveCanvasShortcut(pid: pid, report: report, mode: mode)
                 return
             }
@@ -303,22 +303,25 @@ extension MacOSProbeInput {
 
         let window = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                               until: deadline, activate: true).window
-        let tabs: [AXUIElement] = try await waitFor(until: deadline, failure: "two visible Canvas tabs did not settle") {
-            var pending = [window]
-            var visited = 0
-            var visible: [(AXUIElement, CGFloat)] = []
-            while let element = pending.popLast() {
-                guard owns(element, pid: pid) else { continue }
-                visited += 1
-                guard visited < 4096 else { throw ProbeError("the Canvas tab tree exceeded its probe budget") }
-                if attribute(element, kAXRoleAttribute) as? String == kAXRadioButtonRole,
-                   hasLabel(element, "Canvas"), let bounds = screenBounds(element), !bounds.isEmpty {
-                    visible.append((element, bounds.minX))
+        func canvasTabs() async throws -> [AXUIElement] {
+            try await waitFor(until: deadline, failure: "two visible Canvas tabs did not settle") {
+                var pending = [window]
+                var visited = 0
+                var visible: [(AXUIElement, CGFloat)] = []
+                while let element = pending.popLast() {
+                    guard owns(element, pid: pid) else { continue }
+                    visited += 1
+                    guard visited < 4096 else { throw ProbeError("the Canvas tab tree exceeded its probe budget") }
+                    if attribute(element, kAXRoleAttribute) as? String == kAXRadioButtonRole,
+                       hasLabel(element, "Canvas"), let bounds = screenBounds(element), !bounds.isEmpty {
+                        visible.append((element, bounds.minX))
+                    }
+                    pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
                 }
-                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+                return visible.count == 2 ? visible.sorted { $0.1 < $1.1 }.map(\.0) : nil
             }
-            return visible.count == 2 ? visible.sorted { $0.1 < $1.1 }.map(\.0) : nil
         }
+        let tabs = try await canvasTabs()
         func selectTab(_ tab: AXUIElement) async throws {
             // The native tab selects on physical mouse-down.
             guard let tabBounds = screenBounds(tab), let windowBounds = screenBounds(window),
@@ -451,17 +454,84 @@ extension MacOSProbeInput {
         }
         if mode.hasPrefix("canvas-close-running") {
             let workspace = try dockFixtureWorkspace()
+            func focusTerminal() async throws {
+                let focus = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
+                                                     until: deadline, activate: true)
+                guard CFEqual(focus.window, window) else { throw ProbeError("the Canvas Terminal was in another window") }
+                try press(focus.element, until: deadline, name: "Focus terminal")
+                try await Task.sleep(for: .seconds(1))
+            }
+            func runCommand(_ command: String) throws {
+                try typeDockText(command, app: app, window: window, pid: pid)
+                try postDockKey(36, app: app, window: window, pid: pid)
+            }
+            func requestRunningCanvasClose() async throws {
+                guard let close = try unique(in: tabs[1], pid: pid, role: kAXButtonRole, label: "Close panel") else {
+                    throw ProbeError("the selected Canvas tab offered no Close panel button")
+                }
+                try press(close, until: deadline, name: "Close Canvas containing the running terminal")
+                try await answerDockDialog("Delete All Panels", in: window, pid: pid, titled: "Close this canvas?",
+                                           offering: ["Move to Another Canvas", "Delete All Panels", "Cancel"], until: deadline)
+            }
+            if mode == "canvas-close-running-shell-undo" {
+                let directory = workspace.appendingPathComponent("dockcwd", isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+                let expected = directory.resolvingSymlinksInPath().path
+                let receipt = workspace.appendingPathComponent("dock-shell-pwd")
+                let quotedReceipt = "'" + receipt.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                // The child reports its inherited directory and the interactive shell's PID.
+                let script = Data("{ printf '%s\\n' \"$PPID\"; pwd -P; } > \(quotedReceipt)\npwd -P\n".utf8)
+                for folder in [workspace, directory] {
+                    try script.write(to: folder.appendingPathComponent("dockreport"), options: .withoutOverwriting)
+                }
+                func shellDirectory() async throws -> (Int32, String) {
+                    try runCommand("sh dockreport")
+                    return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(12))),
+                                             failure: "the Canvas shell did not print its directory") {
+                        guard let text = try? String(contentsOf: receipt, encoding: .utf8), text.hasSuffix("\n") else {
+                            return nil
+                        }
+                        let lines = text.split(separator: "\n")
+                        guard lines.count == 2, let shell = Int32(lines[0]), shell > 1, kill(shell, 0) == 0 else {
+                            return nil
+                        }
+                        return (shell, String(lines[1]))
+                    }
+                }
+                try await focusTerminal()
+                try runCommand("cd dockcwd")
+                let (oldShell, before) = try await shellDirectory()
+                guard before == expected else { throw ProbeError("cd reported \(before), expected \(expected)") }
+                trace("the Canvas shell printed \(before) before close")
+                try await Task.sleep(for: .seconds(6))
+                try FileManager.default.removeItem(at: receipt)
+                try await requestRunningCanvasClose()
+                let _: Bool = try await waitFor(until: deadline, failure: "Close did not remove the Canvas and stop its shell") {
+                    guard let document = try snapshot(), document.canvases.count == 1, document.canvases[secondary] == nil,
+                          kill(oldShell, 0) == -1, errno == ESRCH else { return nil }
+                    return true
+                }
+                try postDockKey(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, window: window, pid: pid)
+                let _: Bool = try await waitFor(until: deadline, failure: "one Undo did not restore both Canvas and Terminal") {
+                    try snapshot() == placed ? true : nil
+                }
+                try await selectTab(canvasTabs()[1])
+                try await focusTerminal()
+                let (newShell, after) = try await shellDirectory()
+                guard newShell != oldShell, after == expected else {
+                    throw ProbeError("Undo's shell pid \(newShell) printed \(after), expected a new shell in \(expected)")
+                }
+                trace("Undo restored the same Canvas and Terminal, and a new shell printed \(after)")
+                outcomes["oneUndoRestoredNewShellInItsLastDirectory"] = true
+                try MacOSWindowProbe.printJSON(outcomes)
+                return
+            }
             let script = workspace.appendingPathComponent("dockhold")
             let receipt = workspace.appendingPathComponent("dock-hold.pid")
             try Data("printf '%s\\n' \"$$\" > dock-hold.pid\nexec /bin/sleep 600\n".utf8)
                 .write(to: script, options: .withoutOverwriting)
-            let focus = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
-                                                 until: deadline, activate: true)
-            guard CFEqual(focus.window, window) else { throw ProbeError("the Canvas Terminal was in another window") }
-            try press(focus.element, until: deadline, name: "Focus terminal")
-            try await Task.sleep(for: .seconds(1))
-            try typeDockText("sh dockhold", app: app, window: window, pid: pid)
-            try postDockKey(36, app: app, window: window, pid: pid)
+            try await focusTerminal()
+            try runCommand("sh dockhold")
             let program: Int32 = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(12))),
                                                    failure: "the Canvas Terminal did not start its receipt-backed sleep") {
                 guard let text = try? String(contentsOf: receipt, encoding: .utf8),
@@ -472,14 +542,6 @@ extension MacOSProbeInput {
             }
             trace("the mounted Canvas Terminal started foreground sleep pid \(program)")
             let question = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
-            func requestRunningCanvasClose() async throws {
-                guard let close = try unique(in: tabs[1], pid: pid, role: kAXButtonRole, label: "Close panel") else {
-                    throw ProbeError("the selected Canvas tab offered no Close panel button")
-                }
-                try press(close, until: deadline, name: "Close Canvas containing the running program")
-                try await answerDockDialog("Delete All Panels", in: window, pid: pid, titled: "Close this canvas?",
-                                           offering: ["Move to Another Canvas", "Delete All Panels", "Cancel"], until: deadline)
-            }
             try await requestRunningCanvasClose()
             try await answerDockDialog("Cancel", in: window, pid: pid, titled: question,
                                        offering: ["Close", "Cancel"], until: deadline)
