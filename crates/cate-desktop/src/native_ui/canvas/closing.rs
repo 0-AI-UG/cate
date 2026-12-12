@@ -103,10 +103,11 @@ fn removal(document: &Document, target: &Target, moves: &Moves) -> Option<Remova
     })
 }
 
-/// The edits that close `removal`, in order. Finished terminals go in their
-/// own recoverable close, so Undo can bring them back, unless the runtime
-/// refused that before (`recover`).
-fn batches(
+/// The one edit that closes `removal`, so that one Undo brings all of it back.
+/// A finished terminal on its own, or with only such panels in its window,
+/// also gets its last screen back, unless the runtime refused to keep it
+/// before (`recover`).
+fn batch(
     document: &Document,
     target: &Target,
     removal: &Removal,
@@ -114,14 +115,9 @@ fn batches(
     discard: BTreeMap<PanelId, Discard>,
     finished: impl Fn(&PanelId) -> bool,
     recover: bool,
-) -> Vec<Batch> {
+) -> Batch {
     let kind = |panel: &PanelId| document.panels.get(panel).map(|record| record.kind);
-    let finished =
-        |panel: &PanelId| recover && kind(panel) == Some(PanelKind::Terminal) && finished(panel);
-    let alone = |operation| Batch {
-        operations: vec![operation],
-        discard: BTreeMap::new(),
-    };
+    let finished = |panel: &PanelId| kind(panel) == Some(PanelKind::Terminal) && finished(panel);
     let mut operations: Vec<_> = moves
         .iter()
         .filter(|(panel, _)| document.panels.contains_key(panel))
@@ -130,48 +126,39 @@ fn batches(
             target: target.clone(),
         })
         .collect();
+    let recover = recover && operations.is_empty() && discard.is_empty();
     match target {
         Target::Window(window) => {
+            let window = window.clone();
             let terminals = removal
                 .removed
                 .iter()
                 .filter(|panel| kind(panel) == Some(PanelKind::Terminal));
-            let restorable = operations.is_empty()
-                && discard.is_empty()
-                && terminals.count() <= RECOVERABLE_TERMINALS
+            let restorable = terminals.count() <= RECOVERABLE_TERMINALS
                 && removal.removed.iter().all(|panel| {
                     matches!(kind(panel), Some(PanelKind::Surface | PanelKind::Canvas))
                         || finished(panel)
                 });
-            let window = window.clone();
-            if restorable && recover {
-                return vec![alone(Operation::CloseRecoverableWindow { window })];
-            }
-            operations.push(Operation::CloseWindow { window });
-            vec![Batch {
-                operations,
-                discard,
-            }]
-        }
-        Target::Panels(_) => {
-            let (kept, gone): (Vec<_>, Vec<_>) = removal
-                .roots
-                .iter()
-                .cloned()
-                .partition(|panel| finished(panel));
-            operations.extend(gone.into_iter().map(|id| Operation::RemovePanel { id }));
-            let first = (!operations.is_empty()).then_some(Batch {
-                operations,
-                discard,
+            operations.push(if recover && restorable {
+                Operation::CloseRecoverableWindow { window }
+            } else {
+                Operation::CloseWindow { window }
             });
-            first
-                .into_iter()
-                .chain(
-                    kept.into_iter()
-                        .map(|id| alone(Operation::CloseRecoverableTerminal { id })),
-                )
-                .collect()
         }
+        Target::Panels(_) => match removal.roots.as_slice() {
+            [id] if recover && finished(id) => {
+                operations.push(Operation::CloseRecoverableTerminal { id: id.clone() });
+            }
+            roots => operations.extend(
+                roots
+                    .iter()
+                    .map(|id| Operation::RemovePanel { id: id.clone() }),
+            ),
+        },
+    }
+    Batch {
+        operations,
+        discard,
     }
 }
 
@@ -377,9 +364,9 @@ async fn run(
         if left(&moves, cx).as_ref() != Some(&removal) {
             continue;
         }
-        let batches = view
+        let batch = view
             .update(cx, |view, _| {
-                batches(
+                batch(
                     &view.document,
                     target,
                     &removal,
@@ -390,28 +377,18 @@ async fn run(
                 )
             })
             .map_err(|_| Stop::Kept)?;
-        let mut refused = false;
-        for batch in batches {
-            let kept = batch.operations.iter().any(|operation| {
-                matches!(
-                    operation,
-                    Operation::CloseRecoverableTerminal { .. }
-                        | Operation::CloseRecoverableWindow { .. }
-                )
-            });
-            match send(view, &epoch, batch, cx).await {
-                CloseOutcome::Closed => {}
-                CloseOutcome::Refused => {
-                    refused = true;
-                    // The runtime keeps no more than it can restore.
-                    recover &= !kept;
-                    break;
-                }
-                CloseOutcome::Unconfirmed => return Err(UNREACHABLE),
-            }
-        }
-        if !refused {
-            return Ok(());
+        let kept = batch.operations.iter().any(|operation| {
+            matches!(
+                operation,
+                Operation::CloseRecoverableTerminal { .. }
+                    | Operation::CloseRecoverableWindow { .. }
+            )
+        });
+        match send(view, &epoch, batch, cx).await {
+            CloseOutcome::Closed => return Ok(()),
+            // The runtime keeps no more than it can restore.
+            CloseOutcome::Refused => recover &= !kept,
+            CloseOutcome::Unconfirmed => return Err(UNREACHABLE),
         }
         cx.background_executor().timer(REFUSED_PAUSE).await;
     }

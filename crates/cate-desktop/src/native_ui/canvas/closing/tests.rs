@@ -214,13 +214,13 @@ fn edits(
     discard: &[&str],
     finished: &[&str],
     recover: bool,
-) -> Vec<(Vec<Operation>, usize)> {
+) -> (Vec<Operation>, usize) {
     let left = removal(document, target, moves).unwrap();
     let discard = discard
         .iter()
         .map(|name| (id(name), Discard::Work("work".into())))
         .collect();
-    batches(
+    let batch = batch(
         document,
         target,
         &left,
@@ -228,43 +228,41 @@ fn edits(
         discard,
         |panel| finished.contains(&panel.as_str()),
         recover,
-    )
-    .into_iter()
-    .map(|batch| (batch.operations, batch.discard.len()))
-    .collect()
+    );
+    (batch.operations, batch.discard.len())
 }
 
 #[test]
-fn one_removal_carries_every_answer_and_finished_terminals_stay_restorable() {
+fn one_removal_takes_every_panel_and_carries_every_answer() {
     let document = document();
     let remove = |name: &str| Operation::RemovePanel { id: id(name) };
     let target = Target::Panels(ids(&["file", "plan", "shell"]));
     let moves = vec![(id("build"), on_canvas("side", "moved"))];
     assert_eq!(
         edits(&document, &target, &moves, &["file"], &["shell"], true),
-        vec![
-            (
-                vec![
-                    Operation::MovePanel {
-                        id: id("build"),
-                        target: on_canvas("side", "moved"),
-                    },
-                    remove("file"),
-                    remove("plan"),
-                ],
-                1
-            ),
-            (
-                vec![Operation::CloseRecoverableTerminal { id: id("shell") }],
-                0
-            ),
-        ]
+        (
+            vec![
+                Operation::MovePanel {
+                    id: id("build"),
+                    target: on_canvas("side", "moved"),
+                },
+                remove("file"),
+                remove("plan"),
+                remove("shell"),
+            ],
+            1
+        )
     );
-    // Once the runtime refused to keep one, it goes with the others.
-    assert_eq!(
-        edits(&document, &target, &Moves::new(), &[], &["shell"], false),
-        vec![(vec![remove("file"), remove("plan"), remove("shell")], 0)]
-    );
+    // Alone, a finished terminal keeps its last screen for Undo, until the
+    // runtime refuses that.
+    let shell = Target::Panels(ids(&["shell"]));
+    let alone = |finished: &[&str], recover| {
+        edits(&document, &shell, &Moves::new(), &[], finished, recover)
+    };
+    let kept = Operation::CloseRecoverableTerminal { id: id("shell") };
+    assert_eq!(alone(&["shell"], true), (vec![kept], 0));
+    assert_eq!(alone(&["shell"], false), (vec![remove("shell")], 0));
+    assert_eq!(alone(&[], true), (vec![remove("shell")], 0));
 }
 
 #[test]
@@ -281,11 +279,11 @@ fn a_window_is_restorable_only_while_nothing_in_it_is_lost() {
             recover,
         )
     };
-    let kept = vec![(
+    let kept = (
         vec![Operation::CloseRecoverableWindow { window: window() }],
         0,
-    )];
-    let closed = |answers| vec![(vec![Operation::CloseWindow { window: window() }], answers)];
+    );
+    let closed = |answers| (vec![Operation::CloseWindow { window: window() }], answers);
     assert_eq!(close(&[], &["watch", "logs"], true), kept);
     assert_eq!(close(&[], &["watch", "logs"], false), closed(0));
     assert_eq!(close(&[], &["watch"], true), closed(0));
