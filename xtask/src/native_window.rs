@@ -1034,6 +1034,11 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 ) => Duration::from_secs(60),
                 // Covers Markdown, pagination, editor actions, and the final native drop, including diagnostics.
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => Duration::from_secs(210),
+                WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices)
+                    if std::env::var_os("CATE_NATIVE_MULTI_EDITOR_CLOSE").is_some() =>
+                {
+                    Duration::from_secs(70)
+                }
                 WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => Duration::from_secs(45),
                 WindowMode::DesktopFiles(FilesProbe::EditorConflict) => Duration::from_secs(78),
                 WindowMode::DesktopFiles(FilesProbe::SearchGroups) => Duration::from_secs(35),

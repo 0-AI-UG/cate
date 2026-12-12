@@ -202,8 +202,13 @@ struct MacOSWindowProbe {
                     try await MacOSProbeInput.verifySavePathDialog(
                         pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-editor-close-choices" {
-                    try await MacOSProbeInput.verifyEditorCloseChoices(
-                        pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
+                    let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
+                    if let multi = ProcessInfo.processInfo.environment["CATE_NATIVE_MULTI_EDITOR_CLOSE"] {
+                        try await MacOSProbeInput.verifyMultiEditorClose(
+                            pid: pid, workspace: workspace, report: report, undo: multi == "undo")
+                    } else {
+                        try await MacOSProbeInput.verifyEditorCloseChoices(pid: pid, workspace: workspace)
+                    }
                 } else if args[0] == "desktop-files" {
                     let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
                     try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)

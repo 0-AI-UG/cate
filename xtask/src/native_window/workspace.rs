@@ -1388,7 +1388,11 @@ int main(void) {
                 .args(["--shell", "/bin/sh", "--shell-home"])
                 .arg(&self.root)
                 .arg("--shell-env=PATH=/usr/bin:/bin");
-        } else if self.kind == FixtureKind::Canvas {
+        } else if self.kind == FixtureKind::Canvas
+            || (self.kind == FixtureKind::EmptyDock
+                && std::env::var("CATE_NATIVE_DOCK_LAYOUT_CASE")
+                    .is_ok_and(|case| case.starts_with("canvas-close-running")))
+        {
             // A runtime without a shell profile refuses every terminal launch
             // (ShellUnavailable), so a new terminal never goes live.
             command

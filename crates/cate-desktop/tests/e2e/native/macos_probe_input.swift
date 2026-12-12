@@ -3213,6 +3213,113 @@ import Vision
         try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
     }
 
+    static func verifyMultiEditorClose(pid: Int32, workspace: URL, report: URL, undo: Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(67))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let window = try await desktopControl("Add Files Panel", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true).window
+        let names = ["close-first.txt", "close-second.txt"]
+        func original(_ name: String) -> String { "original \(name)\n" }
+        func draft(_ name: String) -> String { "unsaved \(name)\n" }
+        for name in names {
+            try Data(original(name).utf8).write(to: workspace.appendingPathComponent(name), options: .withoutOverwriting)
+        }
+
+        for name in names {
+            try await addFilesPanel(app: app, pid: pid, until: deadline)
+            try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+            let idle: (panel: AXUIElement, toggle: AXUIElement) = try await waitFor(
+                until: deadline, failure: "the new empty Files panel did not mount"
+            ) {
+                try filesPanels(in: window, pid: pid).first { try !showsFile($0.panel, pid: pid) }
+            }
+            if try !showsFilesTree(idle.panel, pid: pid) {
+                try press(idle.toggle, until: deadline, name: "Open the empty panel's Files sidebar")
+            }
+            let file: AXUIElement = try await waitFor(until: deadline, failure: "the new Files panel did not list \(name)") {
+                try unique(in: idle.panel, pid: pid, role: kAXButtonRole, label: name)
+            }
+            try press(file, until: deadline, name: name)
+            let input: AXUIElement = try await waitFor(until: deadline, failure: "\(name) did not open in an Editor") {
+                try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                           expectedValue: original(name))
+            }
+            guard AXUIElementSetAttributeValue(input, kAXValueAttribute as CFString, draft(name) as CFString) == .success
+            else { throw ProbeError("the Editor rejected the draft for \(name)") }
+        }
+
+        func waitForEditors(holding text: (String) -> String) async throws {
+            let _: Bool = try await waitFor(until: deadline, failure: "both Editors did not show their expected text") {
+                try names.allSatisfy {
+                    try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                               expectedValue: text($0)) != nil
+                } ? true : nil
+            }
+        }
+        try await waitForEditors(holding: draft)
+        struct Runtime: Decodable { let socket: String }
+        let ready = try JSONDecoder().decode(Runtime.self, from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let documentURL = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
+        struct Snapshot: Decodable {
+            struct Document: Decodable {
+                struct Panel: Decodable { let kind: String }
+                let panels: [String: Panel]
+            }
+            let document: Document
+        }
+        func editorIDs() throws -> Set<String> {
+            let panels = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: documentURL)).document.panels
+            return Set(panels.filter { $0.value.kind == "editor" }.keys)
+        }
+        let before = try editorIDs()
+        guard before.count == 2 else { throw ProbeError("the fixture did not persist two Editor panels") }
+
+        let canvas = try await desktopControl("Fixture Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        guard CFEqual(canvas.window, window),
+              let close = try unique(in: canvas.element, pid: pid, role: kAXButtonRole, label: "Close panel")
+        else { throw ProbeError("the fixture Canvas did not expose its close button") }
+        try press(close, until: deadline, name: "Close the fixture Canvas")
+        let confirm: AXUIElement = try await waitFor(until: deadline, failure: "the Canvas did not ask before closing") {
+            guard let dialog = messageDialog(in: window, pid: pid, titled: "Close this canvas?", offering: ["Close", "Cancel"])
+            else { return nil }
+            return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: "Close")
+        }
+        try press(confirm, until: deadline, name: "Close this canvas")
+
+        var asked: Set<String> = []
+        for answer in ["Don't Save", undo ? "Don't Save" : "Cancel"] {
+            let question: (String, AXUIElement) = try await waitFor(
+                until: deadline, failure: "closing the Canvas did not ask about both unsaved files"
+            ) {
+                for name in names where !asked.contains(name) {
+                    if let dialog = messageDialog(in: window, pid: pid, titled: "Save changes to \(name)?",
+                                                  offering: ["Save", "Don't Save", "Cancel"]),
+                       let button = try unique(in: dialog, pid: pid, role: kAXButtonRole, label: answer) {
+                        return (name, button)
+                    }
+                }
+                return nil
+            }
+            asked.insert(question.0)
+            try press(question.1, until: deadline, name: "\(answer) for \(question.0)")
+        }
+        if undo {
+            let _: Bool = try await waitFor(until: deadline, failure: "both Editors did not close") {
+                try editorIDs().isDisjoint(with: before) ? true : nil
+            }
+            try await pressShortcut(try layoutKeyCode(for: "z"), app: app, pid: pid, until: deadline)
+            try await waitForEditors(holding: original)
+        } else {
+            try await waitForEditors(holding: draft)
+        }
+        guard try editorIDs() == before,
+              try names.allSatisfy({ try Data(contentsOf: workspace.appendingPathComponent($0)) == Data(original($0).utf8) })
+        else { throw ProbeError("the close flow lost an Editor or changed an original file") }
+        try MacOSWindowProbe.printJSON(["twoEditors": true, "undoRestoredBoth": undo, "cancelPreservedBothDrafts": !undo])
+    }
+
     static func verifyEditorCloseChoices(pid: Int32, workspace: URL) async throws {
         if ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_ROW_MENU"] == "1" {
             try await verifyFilesRowActions(pid: pid, workspace: workspace)
