@@ -483,7 +483,12 @@ impl WorkspacesView {
                         .shadow_lg()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down_out(cx.listener(
-                            move |view, event: &MouseDownEvent, _, cx| {
+                            move |view, event: &MouseDownEvent, window, cx| {
+                                // A question the picker asked is not a press
+                                // elsewhere.
+                                if window.has_active_prompt() {
+                                    return;
+                                }
                                 if trigger
                                     .get()
                                     .is_some_and(|bounds| bounds.contains(&event.position))

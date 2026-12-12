@@ -613,6 +613,10 @@ impl WorkspaceCanvas {
             let card = self
                 .render_worktree_menu(cx)
                 .on_mouse_down_out(cx.listener(|view, _, window, cx| {
+                    // A question the list asked is not a press elsewhere.
+                    if window.has_active_prompt() {
+                        return;
+                    }
                     view.close_worktree_menu(window, cx);
                     cx.notify();
                 }))
