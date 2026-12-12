@@ -941,7 +941,8 @@ in each shell.
    session's `prepareClose`, which every session answers from its
    `closeBlocker` (after `refreshCloseBlocker`: a terminal looks at its
    processes afresh, since a periodic scan misses a program just started), and asks the person only on `dirty`
-   (`sessionCloseGuard`); the runtime checks the whole removal set and refuses one that
+   (`sessionCloseGuard`; a compatible runtime of an earlier release may not
+   know the op, then the guard reads the session's snapshot); the runtime checks the whole removal set and refuses one that
    would lose work outside `discard`, whoever sent it. A test fails on a
    native call outside the port and on `clientUi()` in runtime code.
 7. **Explicit lifecycle.** A session is disposed only when its panel is
