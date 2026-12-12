@@ -47,6 +47,8 @@ pub struct PageConnector {
     shared: Arc<SharedConnector>,
     #[cfg(all(target_os = "macos", feature = "native-ui"))]
     window: Arc<()>,
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    page_epoch: Option<cate_model::EpochId>,
 }
 
 struct SharedConnector {
@@ -68,6 +70,7 @@ pub struct PageLaunch {
     nonce: Arc<Zeroizing<[u8; 32]>>,
     connector: Weak<()>,
     window: Weak<()>,
+    page_epoch: Option<cate_model::EpochId>,
 }
 
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
@@ -93,6 +96,16 @@ impl PageLaunch {
 
     pub(super) fn same_connector(&self, other: &Self) -> bool {
         self.connector.ptr_eq(&other.connector)
+    }
+
+    pub(super) fn shares_pages(&self, other: &Self) -> bool {
+        self.page_epoch.is_some()
+            && self.page_epoch == other.page_epoch
+            && self.same_connector(other)
+    }
+
+    pub(super) fn retains_pages(&self) -> bool {
+        self.page_epoch.is_some()
     }
 }
 
@@ -125,6 +138,8 @@ impl PageConnector {
             }),
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
             window: Arc::new(()),
+            #[cfg(all(target_os = "macos", feature = "native-ui"))]
+            page_epoch: None,
         })
     }
 
@@ -134,7 +149,15 @@ impl PageConnector {
             shared: Arc::clone(&self.shared),
             #[cfg(all(target_os = "macos", feature = "native-ui"))]
             window: Arc::new(()),
+            #[cfg(all(target_os = "macos", feature = "native-ui"))]
+            page_epoch: self.page_epoch.clone(),
         }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) fn for_page_epoch(mut self, epoch: cate_model::EpochId) -> Self {
+        self.page_epoch = Some(epoch);
+        self
     }
 
     pub fn endpoint(&self) -> SocketAddr {
@@ -148,6 +171,7 @@ impl PageConnector {
             nonce: self.shared.nonce.clone(),
             connector: Arc::downgrade(&self.shared.lifetime),
             window: Arc::downgrade(&self.window),
+            page_epoch: self.page_epoch.clone(),
         }
     }
 
@@ -194,6 +218,8 @@ impl PageConnectors {
                 shared,
                 #[cfg(all(target_os = "macos", feature = "native-ui"))]
                 window: Arc::new(()),
+                #[cfg(all(target_os = "macos", feature = "native-ui"))]
+                page_epoch: None,
             });
         }
         let connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce).await?;

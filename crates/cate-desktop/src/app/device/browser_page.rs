@@ -60,7 +60,8 @@ impl DesktopBrowserPageSource {
 
     /// This window's lease on the profile connector all its windows share.
     pub async fn page_connector(&self) -> io::Result<crate::PageConnector> {
-        self.browsers.lease_connector(&self.profile).await
+        let connector = self.browsers.lease_connector(&self.profile).await?;
+        Ok(connector.for_page_epoch(self.attachment.epoch.clone()))
     }
 
     pub fn matches(&self, workspace: &DesktopWorkspaceConnection) -> bool {

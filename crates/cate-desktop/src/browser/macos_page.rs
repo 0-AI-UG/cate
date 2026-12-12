@@ -44,8 +44,8 @@ pub(super) struct PageProcess {
 impl PageProcess {
     /// Every live window leasing the profile's connector shares its host,
     /// and that connector routes every window's page network. One window
-    /// at a time keeps exclusive PDF and slotless pages; each window acts
-    /// only on its own page slots.
+    /// at a time keeps exclusive PDF and slotless pages. Slotted web pages
+    /// can have more than one view of the same workspace tab.
     pub(super) fn serves(&self, launch: &PageLaunch) -> bool {
         shares_host(&self.launch, launch)
     }
@@ -76,7 +76,7 @@ fn shares_host(host: &PageLaunch, requested: &PageLaunch) -> bool {
 enum WindowClose {
     /// The last window leasing the connector closed: stop the host.
     Host,
-    /// Other windows still show the profile: retire only this window's slots.
+    /// Other windows still show the profile: release only this window's views.
     Slots,
     /// The host belongs to another connector.
     Nothing,
@@ -97,16 +97,54 @@ struct RetainedPages(Vec<RetainedPage>);
 
 struct RetainedPage {
     id: NonZeroU64,
-    /// The window's connector whose view opened this slot. Several windows
-    /// showing one workspace share its host, each with its own slots.
+    /// The workspace attachment epoch and tab that opened this slot.
     launch: PageLaunch,
-    owner: (u64, PanelId, u64, u64),
+    panel: PanelId,
+    tab: u64,
+    views: Vec<PageView>,
     navigation: Option<(FrameDemand, u64)>,
     displayed: bool,
     history_observed: Option<(FrameDemand, PageHistoryState)>,
     favicon_observed: Option<(u64, u64)>,
     /// The page zoom in thousandths the host last applied to this slot.
     zoom: Option<u16>,
+}
+
+struct PageView {
+    launch: PageLaunch,
+    attachment: u64,
+    host: u64,
+}
+
+impl RetainedPage {
+    fn owns(&self, launch: &PageLaunch, demand: &FrameDemand) -> bool {
+        self.is_tab(demand)
+            && self.views.iter().any(|view| {
+                view.launch.matches(launch)
+                    && view.attachment == demand.attachment
+                    && view.host == demand.host
+            })
+    }
+
+    fn is_tab(&self, demand: &FrameDemand) -> bool {
+        self.panel == demand.panel && self.tab == demand.tab
+    }
+
+    fn add_view(&mut self, launch: &PageLaunch, demand: &FrameDemand) {
+        self.views
+            .retain(|view| view.launch.is_live() && !view.launch.matches(launch));
+        self.views.push(PageView {
+            launch: launch.clone(),
+            attachment: demand.attachment,
+            host: demand.host,
+        });
+    }
+
+    fn shared_with_another(&self, launch: &PageLaunch) -> bool {
+        self.views
+            .iter()
+            .any(|view| view.launch.is_live() && !view.launch.matches(launch))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -116,27 +154,13 @@ enum SlotRoute {
 }
 
 impl RetainedPages {
-    fn owner(demand: &FrameDemand) -> (u64, PanelId, u64, u64) {
-        (
-            demand.attachment,
-            demand.panel.clone(),
-            demand.tab,
-            demand.host,
-        )
-    }
-
     fn matching(&self, launch: &PageLaunch, demand: &FrameDemand) -> Option<&RetainedPage> {
-        let owner = Self::owner(demand);
-        self.0
-            .iter()
-            .find(|page| page.launch.matches(launch) && page.owner == owner)
+        self.0.iter().find(|page| page.owns(launch, demand))
     }
 
     /// Whether a window other than `launch`'s still shows a slot here.
     fn shared_with_another(&self, launch: &PageLaunch) -> bool {
-        self.0
-            .iter()
-            .any(|page| page.launch.is_live() && !page.launch.matches(launch))
+        self.0.iter().any(|page| page.shared_with_another(launch))
     }
 
     fn by_id_mut(&mut self, id: NonZeroU64) -> &mut RetainedPage {
@@ -153,14 +177,22 @@ impl RetainedPages {
         demand: &FrameDemand,
         adopt: bool,
     ) -> io::Result<SlotRoute> {
-        let owner = Self::owner(demand);
-        let id = if let Some(index) = self
-            .0
-            .iter()
-            .position(|page| page.launch.matches(launch) && page.owner == owner)
-        {
-            let page = self.0.remove(index);
+        let id = if let Some(index) = self.0.iter().position(|page| {
+            page.owns(launch, demand)
+                || (!adopt && page.launch.shares_pages(launch) && page.is_tab(demand))
+        }) {
+            let page = &self.0[index];
+            if page.launch.retains_pages()
+                && page
+                    .navigation
+                    .as_ref()
+                    .is_some_and(|(current, _)| current.navigation > demand.navigation)
+            {
+                return Ok(SlotRoute::Rejected(PageScrollOutcome::Stale));
+            }
+            let mut page = self.0.remove(index);
             let id = page.id;
+            page.add_view(launch, demand);
             self.0.push(page);
             id
         } else {
@@ -174,7 +206,7 @@ impl RetainedPages {
                 let Some(oldest) = self
                     .0
                     .iter()
-                    .position(|page| page.launch.matches(launch) || !page.launch.is_live())
+                    .position(|page| !page.shared_with_another(launch))
                 else {
                     return Ok(SlotRoute::Rejected(PageScrollOutcome::Busy));
                 };
@@ -198,16 +230,20 @@ impl RetainedPages {
                     "browser returned a duplicate slot ID",
                 ));
             }
-            self.0.push(RetainedPage {
+            let mut page = RetainedPage {
                 id,
                 launch: launch.clone(),
-                owner,
+                panel: demand.panel.clone(),
+                tab: demand.tab,
+                views: Vec::new(),
                 navigation: None,
                 displayed: false,
                 history_observed: None,
                 favicon_observed: None,
                 zoom: None,
-            });
+            };
+            page.add_view(launch, demand);
+            self.0.push(page);
             id
         };
         Ok(slot_route(
@@ -216,14 +252,21 @@ impl RetainedPages {
         ))
     }
 
-    /// Retire the slots `launch`'s window opened. A slot that cannot retire
-    /// now stays reclaimable once that window's connector is gone.
+    /// Release this window's views. Scoped tabs can be mounted in another
+    /// window and retain their slots until reclaimed or the profile closes.
     async fn retire_window(
         &mut self,
         control: &mut BrowserControl,
         launch: &PageLaunch,
     ) -> io::Result<()> {
-        while let Some(index) = self.0.iter().position(|page| page.launch.matches(launch)) {
+        for page in &mut self.0 {
+            page.views.retain(|view| !view.launch.matches(launch));
+        }
+        while let Some(index) = self
+            .0
+            .iter()
+            .position(|page| !page.launch.retains_pages() && page.launch.matches(launch))
+        {
             if control.retire_page_slot(self.0[index].id).await? != PageScrollOutcome::Applied {
                 break;
             }
@@ -664,11 +707,15 @@ impl BrowserHost {
         } else {
             None
         };
-        let (current, displayed) = if let Some(id) = slot {
+        let (current, displayed, shared_navigation) = if let Some(id) = slot {
             let page = process.retained.by_id_mut(id);
-            (&mut page.navigation, Some(&mut page.displayed))
+            (
+                &mut page.navigation,
+                Some(&mut page.displayed),
+                page.launch.retains_pages(),
+            )
         } else {
-            (&mut process.navigation, None)
+            (&mut process.navigation, None, false)
         };
         let previous_pdf = if slot.is_none() {
             process.pdf_navigation.as_ref()
@@ -694,7 +741,11 @@ impl BrowserHost {
             opcode = PULL_PAGE_FRAME;
         }
         let navigation = match &*current {
-            Some((last, sequence)) if same_page(last, demand) && previous_pdf == pdf => *sequence,
+            Some((last, sequence))
+                if same_page(last, demand, shared_navigation) && previous_pdf == pdf =>
+            {
+                *sequence
+            }
             Some((_, sequence)) => sequence
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("browser navigation sequence exhausted"))?,
@@ -1385,7 +1436,7 @@ impl BrowserHosts {
         match window_close(&process.launch, launch) {
             WindowClose::Host => close_host(&mut entry).await,
             // Other windows still show this profile, whichever window
-            // launched it: retire only the slots this window opened.
+            // launched it: release only this window's views.
             WindowClose::Slots => host.retire_window_slots(launch).await,
             WindowClose::Nothing => Ok(()),
         }
@@ -1399,12 +1450,11 @@ fn stages(pdf: Option<&Path>, diagram: Option<&Path>) -> ResourceStages {
     }
 }
 
-fn same_page(last: &FrameDemand, next: &FrameDemand) -> bool {
-    last.attachment == next.attachment
-        && last.panel == next.panel
+fn same_page(last: &FrameDemand, next: &FrameDemand, shared_navigation: bool) -> bool {
+    last.panel == next.panel
         && last.tab == next.tab
         && last.navigation == next.navigation
-        && last.host == next.host
+        && (shared_navigation || (last.attachment == next.attachment && last.host == next.host))
 }
 
 #[cfg(test)]
@@ -1614,6 +1664,118 @@ mod tests {
             assert!(retained.matching(&second, &other_tab).is_none());
             assert_eq!(retained.matching(&first, &other_tab).unwrap().id.get(), 4);
             assert_eq!(retained.0.len(), 1);
+        };
+        tokio::join!(fake_host, desktop);
+    }
+
+    #[tokio::test]
+    async fn a_second_window_keeps_the_same_loaded_workspace_tab_when_the_first_closes() {
+        let (client, host) = duplex(256);
+        let (reader, writer) = split(client);
+        let mut control = BrowserControl::accepted(Box::new(writer), Box::new(reader));
+        let (mut reader, mut writer) = split(host);
+        let fake_host = async {
+            assert_eq!(reader.read_u8().await.unwrap(), OPEN_PAGE_SLOT);
+            writer.write_u8(0).await.unwrap();
+            writer.write_u64(1).await.unwrap();
+            // Both views, including the surviving view after close, select
+            // the original slot without opening or retiring a WebView.
+            for _ in 0..3 {
+                assert_eq!(reader.read_u8().await.unwrap(), SELECT_PAGE_SLOT);
+                assert_eq!(reader.read_u64().await.unwrap(), 1);
+                writer.write_u8(0).await.unwrap();
+            }
+            assert_eq!(reader.read_u8().await.unwrap(), OPEN_PAGE_SLOT);
+            writer.write_u8(0).await.unwrap();
+            writer.write_u64(2).await.unwrap();
+            assert_eq!(reader.read_u8().await.unwrap(), SELECT_PAGE_SLOT);
+            assert_eq!(reader.read_u64().await.unwrap(), 2);
+            writer.write_u8(0).await.unwrap();
+        };
+        let first = PageConnector::bind((std::net::Ipv4Addr::LOCALHOST, 0).into(), [7; 32])
+            .await
+            .unwrap()
+            .for_page_epoch(cate_model::EpochId::new("workspace").unwrap());
+        let second = first.lease();
+        let later_epoch = second
+            .lease()
+            .for_page_epoch(cate_model::EpochId::new("workspace-restarted").unwrap());
+        let first_launch = first.page_launch();
+        let second_launch = second.page_launch();
+        let next_launch = later_epoch.page_launch();
+        let desktop = async {
+            let first_demand = FrameDemand {
+                attachment: 1,
+                panel: PanelId::new("browser").unwrap(),
+                tab: 1,
+                navigation: 2,
+                viewport: 1,
+                host: 1,
+            };
+            let second_demand = FrameDemand {
+                attachment: 3,
+                viewport: 9,
+                host: 2,
+                ..first_demand.clone()
+            };
+            let slot = NonZeroU64::new(1).unwrap();
+            let mut retained = RetainedPages::default();
+            assert_eq!(
+                retained
+                    .select(&mut control, &first_launch, &first_demand, false)
+                    .await
+                    .unwrap(),
+                SlotRoute::Selected(Some(slot))
+            );
+            retained.by_id_mut(slot).navigation = Some((first_demand.clone(), 42));
+            retained.by_id_mut(slot).displayed = true;
+            assert!(retained.matching(&second_launch, &second_demand).is_none());
+            assert_eq!(
+                retained
+                    .select(&mut control, &second_launch, &second_demand, false)
+                    .await
+                    .unwrap(),
+                SlotRoute::Selected(Some(slot))
+            );
+            let page = retained.matching(&second_launch, &second_demand).unwrap();
+            let (loaded, sequence) = page.navigation.as_ref().unwrap();
+            assert!(same_page(
+                loaded,
+                &second_demand,
+                page.launch.retains_pages()
+            ));
+            assert_eq!(*sequence, 42);
+            drop(first);
+            retained
+                .retire_window(&mut control, &first_launch)
+                .await
+                .unwrap();
+            assert!(retained.matching(&first_launch, &first_demand).is_none());
+            assert_eq!(
+                retained
+                    .select(&mut control, &second_launch, &second_demand, false)
+                    .await
+                    .unwrap(),
+                SlotRoute::Selected(Some(slot))
+            );
+            let stale = FrameDemand {
+                navigation: 1,
+                ..second_demand.clone()
+            };
+            assert_eq!(
+                retained
+                    .select(&mut control, &second_launch, &stale, false)
+                    .await
+                    .unwrap(),
+                SlotRoute::Rejected(PageScrollOutcome::Stale)
+            );
+            assert_eq!(
+                retained
+                    .select(&mut control, &next_launch, &second_demand, false)
+                    .await
+                    .unwrap(),
+                SlotRoute::Selected(NonZeroU64::new(2))
+            );
         };
         tokio::join!(fake_host, desktop);
     }
