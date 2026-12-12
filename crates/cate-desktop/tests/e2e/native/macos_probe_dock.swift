@@ -770,13 +770,13 @@ extension MacOSProbeInput {
         }
         let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app,
                                               pid: pid, until: deadline, activate: true, maximumWait: .seconds(18))
-        let main = picker.window
+        let setupWindow = picker.window
         guard let canvas = try unique(in: picker.element, pid: pid, role: kAXButtonRole, label: "Canvas") else {
             throw ProbeError("the empty main dock did not provide its Canvas")
         }
         try press(canvas, until: deadline, name: "main Canvas")
         _ = try await desktopControl("Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
-        if let sidebar = try unique(in: main, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
+        if let sidebar = try unique(in: setupWindow, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") {
             try press(sidebar, until: deadline, name: "Hide Sidebar")
             _ = try await desktopControl("Show Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         }
@@ -812,22 +812,33 @@ extension MacOSProbeInput {
             }
         }
         func dockTabs(in window: AXUIElement) throws -> [AXUIElement] {
-            var pending = [window]
+            // AXTabs exposes the tab list's ordered tabs. Read the entire
+            // child attribute while locating that list, as the label probes do.
+            var level = [window]
             var visited = 0
-            var mounted: [(AXUIElement, CGRect)] = []
-            while let element = pending.popLast() {
-                guard owns(element, pid: pid) else { continue }
-                visited += 1
-                guard visited < 4096 else { throw ProbeError("detached dock traversal exceeded its budget") }
-                if attribute(element, kAXRoleAttribute) as? String == kAXRadioButtonRole,
-                   let frame = screenBounds(element), !frame.isEmpty {
-                    mounted.append((element, frame))
+            while !level.isEmpty {
+                var next: [AXUIElement] = []
+                var matches: [[AXUIElement]] = []
+                for element in level where owns(element, pid: pid) {
+                    visited += 1
+                    guard visited < 4096 else { throw ProbeError("detached dock traversal exceeded its budget") }
+                    let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                    if attribute(element, kAXRoleAttribute) as? String == kAXTabGroupRole {
+                        let listed = attribute(element, kAXTabsAttribute) as? [AXUIElement] ?? []
+                        let tabs = (listed.isEmpty ? children : listed).filter { tab in
+                            owns(tab, pid: pid)
+                                && (attribute(tab, kAXRoleAttribute) as? String == kAXRadioButtonRole
+                                    || attribute(tab, kAXSubroleAttribute) as? String == "AXTabButton")
+                        }
+                        if !tabs.isEmpty { matches.append(tabs) }
+                    }
+                    next.append(contentsOf: children)
                 }
-                pending.append(contentsOf: elements(element, kAXChildrenAttribute))
+                guard matches.count <= 1 else { throw ProbeError("the detached fixture found multiple outer tab lists") }
+                if let tabs = matches.first { return tabs }
+                level = next
             }
-            guard let top = mounted.map({ $0.1.midY }).min() else { return [] }
-            return mounted.filter { abs($0.1.midY - top) <= 3 }
-                .sorted { $0.1.minX < $1.1.minX }.map(\.0)
+            return []
         }
         let expectedKind = switch kind {
         case "settings", "confirm-editor", "dirty-editor", "dirty-editor-undo": "editor"
@@ -838,36 +849,35 @@ extension MacOSProbeInput {
         let original: DockLayoutWitness.Document
         let items: [String]
         let source: AXUIElement
+        let main: AXUIElement
         var observed = "the durable document had not been created"
         do {
-            (original, items, source) = try await waitFor(
+            (original, items, source, main) = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(12))),
                 failure: "the main dock did not mount and save both panel tabs"
             ) {
-                let tabs = try dockTabs(in: main)
+                guard let window = focusedWindow(app, pid: pid), ownedWindowIDs(pid: pid).count == 1 else { return nil }
+                let tabs = try dockTabs(in: window)
                 guard let document = try recorded() else { return nil }
                 let leaves = document.windows["main"]?.dock?.leaves ?? []
                 let ids = leaves.first ?? []
                 let panels = try JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable)).document.panels
                 let kinds = ids.compactMap { panels[$0]?.kind }
-                observed = "AX dock tabs: \(tabs.count), durable window leaves: \(leaves), panel kinds: \(kinds)"
-                guard tabs.count == 2, leaves.count == 1, ids.count == 2, kinds == ["canvas", expectedKind] else { return nil }
-                return (document, ids, tabs[1])
+                let titles = tabs.map { attribute($0, kAXTitleAttribute) as? String ?? "" }
+                observed = "AX outer dock tabs: \(titles), durable window leaves: \(leaves), panel kinds: \(kinds)"
+                guard tabs.count == 2, hasLabel(tabs[0], "Canvas"),
+                      leaves.count == 1, ids.count == 2, kinds == ["canvas", expectedKind] else { return nil }
+                return (document, ids, tabs[1], window)
             }
         } catch {
             trace(observed)
             throw error
         }
         let oldWindows = Set(ownedWindowIDs(pid: pid))
-        guard oldWindows.count == 1, let windowFrame = screenBounds(main), let tab = screenBounds(source) else {
-            throw ProbeError("the detached panel test did not start with one owned window and a visible source tab")
+        guard oldWindows.count == 1, focusedWindow(app, pid: pid).map({ CFEqual($0, main) }) == true else {
+            throw ProbeError("the detached panel test did not start with one focused owned window")
         }
-        let grab = CGPoint(x: tab.midX, y: tab.midY)
-        let display = CGDisplayBounds(CGMainDisplayID())
-        guard let outside = [windowFrame.maxX + 80, windowFrame.minX - 80]
-            .map({ CGPoint(x: $0, y: grab.y + 44) }).first(where: { display.contains($0) }) else {
-            throw ProbeError("the fixture screen has no safe margin for a detached drop")
-        }
+        trace("the focused main window exposed both ordered dock tabs")
         let environment = ProcessInfo.processInfo.environment
         let pinnedPeer = environment["CATE_NATIVE_FIXTURE_ENGINE"].map { engine in
             URL(fileURLWithPath: engine).deletingLastPathComponent().appendingPathComponent("detached-panel-peer").path
@@ -879,6 +889,33 @@ extension MacOSProbeInput {
             // Legacy proposes the window placement directly from its main-window fixture.
             try editDetachedPanelFromPeer(peer, operation: "detach", panel: items[1], socket: ready.socket, report: report)
         } else {
+            guard let windowFrame = screenBounds(main), let tab = screenBounds(source),
+                  let windowID = oldWindows.first else {
+                throw ProbeError("the owned dock reported both real tabs, but the source tab had no native drag frame")
+            }
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            let grab = [tab.midX, tab.minX + tab.width / 4].map { CGPoint(x: $0, y: tab.midY) }.first { point in
+                guard windowFrame.contains(point), windowAt(point) == windowID else { return false }
+                var hit: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success else {
+                    return false
+                }
+                for _ in 0..<8 {
+                    guard let element = hit, owns(element, pid: pid) else { return false }
+                    if CFEqual(element, source) { return true }
+                    // The tab's Close button is not a valid drag handle.
+                    if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole { return false }
+                    hit = ownedElement(element, kAXParentAttribute, pid: pid)
+                }
+                return false
+            }
+            guard let grab else { throw ProbeError("the native pointer did not hit the source tab in its owned window") }
+            let display = CGDisplayBounds(CGMainDisplayID())
+            guard let outside = [windowFrame.maxX + 80, windowFrame.minX - 80]
+                .map({ CGPoint(x: $0, y: grab.y + 44) }).first(where: { display.contains($0) }) else {
+                throw ProbeError("the fixture screen has no safe margin for a detached drop")
+            }
             try await dragOutsideDock(app: app, window: main, pid: pid,
                                       from: grab, to: outside, windowBounds: windowFrame) {
                 try await Task.sleep(for: .milliseconds(150))
@@ -891,8 +928,8 @@ extension MacOSProbeInput {
                   document.windows["main"]?.dock?.leaves == [[items[0]]],
                   document.windows.first(where: { $0.key != "main" })?.value.dock?.leaves == [[items[1]]],
                   try dockTabs(in: main).count == 1 else { return nil }
-            return try elements(app, kAXWindowsAttribute).first { window in
-                guard !CFEqual(window, main) else { return false }
+            return try (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).first { window in
+                guard owns(window, pid: pid), !CFEqual(window, main) else { return false }
                 return try dockTabs(in: window).count == 1
             }
         }
