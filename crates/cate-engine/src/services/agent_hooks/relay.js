@@ -36,6 +36,16 @@ function post(payload, capture = false) {
   return delivery;
 }
 
+// The context the runtime answered for a prompt, if any.
+function promptContext(reply) {
+  try {
+    const context = JSON.parse(reply).hookSpecificOutput.additionalContext;
+    return typeof context === "string" && context ? context : undefined;
+  } catch {
+    // The hook adds context only when the runtime supplied a valid reply.
+  }
+}
+
 // What a chat step names (cate-model SUBJECT_FIELDS), each field cut short:
 // the runtime reads nothing else from a tool's input, and a whole file write
 // need not cross the bridge.

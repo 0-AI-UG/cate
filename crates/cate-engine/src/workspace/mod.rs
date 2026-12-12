@@ -25,7 +25,6 @@ pub(crate) use trust::ConversationFeeds;
 pub(crate) use trust::HookPeer;
 pub(crate) use trust::TerminalLaunchScope;
 pub(crate) use trust::TrustedHistoricalUsage;
-pub(crate) use trust::cleanup_prompt_attachment_stages;
 pub(crate) use trust::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };

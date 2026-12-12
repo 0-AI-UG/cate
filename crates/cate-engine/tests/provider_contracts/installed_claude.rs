@@ -42,7 +42,7 @@ const PROMPT: &str = "Return the Claude Code fixture marker.";
 const ANSWER: &str = "Cate Claude fixture ready.";
 const FOLLOW_UP: &str = "Continue the same Claude Code fixture conversation.";
 const FOLLOW_UP_ANSWER: &str = "Cate Claude fixture continued.";
-const ATTACHMENT_CONTEXT: &str = "The paths below are staged copies of files the user selected";
+const ATTACHMENT_CONTEXT: &str = "Files attached to this prompt:";
 const INTERRUPT_PROMPT: &str = "Hold this Claude Code fixture turn until interrupted.";
 const CLAUDE_TITLE: &str = "Cate Claude fixture title";
 const RECOVERY_PROMPT: &str = "Complete this manually submitted Claude Code recovery turn.";
@@ -396,8 +396,10 @@ fn attachment_path(input: &Value) -> Option<PathBuf> {
     match input {
         Value::String(text) if text.contains(ATTACHMENT_CONTEXT) => text
             .lines()
-            .find_map(|line| serde_json::from_str::<[PathBuf; 1]>(line.trim()).ok())
-            .map(|[path]| path),
+            .skip_while(|line| !line.ends_with(ATTACHMENT_CONTEXT))
+            .nth(1)
+            .and_then(|line| line.trim().strip_prefix("- "))
+            .map(PathBuf::from),
         Value::Array(values) => values.iter().find_map(attachment_path),
         Value::Object(values) => values.values().find_map(attachment_path),
         _ => None,
@@ -1125,7 +1127,6 @@ async fn verify_interruption(
     assert_eq!(pending.text, FOLLOW_UP);
     assert_eq!(pending.state, PromptState::Queued);
     assert_eq!(pending.files, 1);
-    fs::write(attachment, "changed after enqueue").unwrap();
     retry_rpc::<agent_rpc::Interrupt>(&mut peer, target, "interrupting the model turn").await;
     let disconnected = timeout(Duration::from_secs(8), model.read(&mut [0; 1]))
         .await
@@ -1203,7 +1204,7 @@ async fn verify_interruption(
     drop(peer);
     answer_model(recovery, "msg_04CateFixture", RECOVERY_ANSWER).await;
 
-    let (follow_up, staged) = timeout(
+    let (follow_up, attached) = timeout(
         Duration::from_secs(12),
         interactive_request_matching(listener, prompt, |messages, request| {
             (messages
@@ -1227,11 +1228,7 @@ async fn verify_interruption(
             .await;
     assert!(consumed.terminal == *target && consumed.revision > queued.revision);
     assert!(consumed.prompts.is_empty());
-    assert!(staged.starts_with(config.runtime.data_root()));
-    assert_eq!(
-        fs::read_to_string(&staged).unwrap(),
-        "original Claude fixture bytes"
-    );
+    assert_eq!(attached, attachment);
     answer_model(follow_up, "msg_05CateFixture", FOLLOW_UP_ANSWER).await;
     wait_activity(
         &mut peer,
@@ -1242,7 +1239,6 @@ async fn verify_interruption(
         root,
     )
     .await;
-    assert!(!staged.exists());
     let continued = verify_transcript(
         &mut peer,
         target,

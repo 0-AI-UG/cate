@@ -64,7 +64,8 @@ pub enum AgentHookTrust {
 
 pub const MAX_QUEUED_PROMPTS: usize = 16;
 pub const MAX_PROMPT_BYTES: usize = 4096;
-pub const MAX_PROMPT_FILES: usize = 4;
+/// Legacy `MAX_PROMPT_ATTACHMENTS`.
+pub const MAX_PROMPT_FILES: usize = 20;
 pub const MAX_LIVE_USAGE_MODELS: usize = 64;
 
 pub fn supports_live_usage(provider: AgentProvider) -> bool {
@@ -136,6 +137,7 @@ pub fn prompt_text_with_files(text: &str) -> &str {
     }
 }
 
+/// Paths in the checkout, or absolute ones on the runtime's machine.
 pub fn valid_prompt_files(files: &[String]) -> bool {
     !files.is_empty()
         && files.len() <= MAX_PROMPT_FILES
@@ -143,7 +145,11 @@ pub fn valid_prompt_files(files: &[String]) -> bool {
             path.len() <= 1024
                 && !path.contains('\\')
                 && !path.chars().any(char::is_control)
-                && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                && path
+                    .strip_prefix('/')
+                    .unwrap_or(path)
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
                 && !files[..index].contains(path)
         })
 }

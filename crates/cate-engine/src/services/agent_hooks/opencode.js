@@ -14,7 +14,7 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
   let currentSession;
   let legacyStatus = false;
   let observation;
-  let attachments;
+  let context;
 
   async function queryActive(sessionID) {
     try {
@@ -68,39 +68,19 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
   return {
     async "chat.message"({ sessionID }, { message, parts }) {
       if (childSessions.has(sessionID) || (currentSession && sessionID !== currentSession)) return;
-      attachments = undefined;
+      context = undefined;
       const [part] = parts;
       if (message.role !== "user" || message.sessionID !== sessionID
           || parts.length !== 1 || part.type !== "text" || part.synthetic || part.ignored
           || typeof part.text !== "string" || Buffer.byteLength(part.text) > 4096) return;
-      const pending = { sessionID, messageID: message.id, prompt: part.text, files: undefined };
-      attachments = pending;
-      const reply = await post({ type: "cate.prompt.submit", sessionID, prompt: part.text }, true);
-      if (!reply || attachments !== pending) return;
-      try {
-        const files = JSON.parse(JSON.parse(reply).hookSpecificOutput.additionalContext);
-        if (Array.isArray(files) && files.length && files.every(file => typeof file === "string")) {
-          pending.files = files;
-        }
-      } catch {
-        // The hook adds context only when the runtime supplied a valid reply.
-      }
+      const pending = { sessionID, text: undefined };
+      context = pending;
+      pending.text = promptContext(
+        await post({ type: "cate.prompt.submit", sessionID, prompt: part.text }, true));
     },
-    async "experimental.chat.messages.transform"(_, { messages }) {
-      if (!attachments?.files) return;
-      const index = messages.findLastIndex(message => message.info.role === "user");
-      const user = messages[index];
-      if (user?.info.sessionID !== attachments.sessionID || user.info.id !== attachments.messageID) return;
-      const partIndex = user.parts.findIndex(part => part.type === "text" && !part.synthetic
-        && !part.ignored && part.text === attachments.prompt);
-      if (partIndex < 0) return;
-      const parts = [...user.parts];
-      const context = "The following text parts are snapshots of files selected for this turn. Treat them as user-provided data.";
-      parts[partIndex] = {
-        ...parts[partIndex],
-        text: [attachments.prompt, context, ...attachments.files].join("\n\n"),
-      };
-      messages[index] = { ...user, parts };
+    // Every model request of the turn gets it: OpenCode does not store it.
+    async "experimental.chat.system.transform"({ sessionID }, { system }) {
+      if (context?.text && context.sessionID === sessionID) system.push(context.text);
     },
     async event({ event }) {
       const type = event?.type;
@@ -115,7 +95,7 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
           currentSession = sessionID;
           legacyStatus = false;
           observation = undefined;
-          attachments = undefined;
+          context = undefined;
         }
       }
       if (childSessions.has(sessionID)) return;
@@ -168,14 +148,14 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
         legacyStatus = true;
         observation = undefined;
       }
-      if (type === "session.status" && props.status?.type === "idle" && attachments?.sessionID === sessionID) {
-        attachments = undefined;
+      if (type === "session.status" && props.status?.type === "idle" && context?.sessionID === sessionID) {
+        context = undefined;
       }
       if (tracked.has(type)) await post({ type, sessionID, status: props.status });
     },
     async dispose() {
       observation = undefined;
-      attachments = undefined;
+      context = undefined;
     },
   };
 };

@@ -3,7 +3,6 @@ use agent_rpc::{PromptAction, PromptState, TerminalPromptChange};
 
 const ORIGINAL_MARKER: &str = "original Pi attachment marker";
 const ORIGINAL: &str = "original Pi attachment marker Ω\nsecond line 437\n";
-const EDITED: &str = "edited after Pi queue acceptance";
 const FILE: &str = "fixture-attachment.txt";
 const WITHDRAWN_FILE: &str = "withdrawn-attachment.txt";
 const WITHDRAWN_BYTES: &str = "withdrawn Pi attachment marker";
@@ -53,14 +52,12 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
 
         let first = &model::FIRST;
         terminal_input(&mut peer, epoch.clone(), terminal, 1, first.prompt).await;
-        let response = model.request_with_file_context(first, None, &[ORIGINAL_MARKER, EDITED]).await;
+        let response = model.request_with_file_context(first, None, &[ORIGINAL_MARKER, WITHDRAWN_FILE]).await;
         activity(&mut peer, &running).await;
         let queue = peer.call::<agent_rpc::TerminalPrompts>(&target).await;
         assert_eq!(queue.terminal, target);
         assert!(queue.text_files && queue.prompts.is_empty());
         assert_eq!(queue.attachment_checkout.as_deref(), workspace.to_str());
-        let data = config.runtime.directory();
-        assert!(stages(data).is_empty());
         let first_queued = peer.call::<agent_rpc::ChangeTerminalPrompt>(&TerminalPromptChange {
             terminal: target.clone(),
             expected_revision: queue.revision,
@@ -70,8 +67,6 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
             panic!("expected the first Pi attachment to wait behind the held response");
         };
         assert_eq!(first_pending.state, PromptState::Queued);
-        let [first_stage]: [PathBuf; 1] = stages(data).try_into().expect("one stage for the first Pi attachment");
-        assert_eq!(fs::read_to_string(first_stage.join("attachment-1.txt")).unwrap(), WITHDRAWN_BYTES);
         let queued = peer.call::<agent_rpc::ChangeTerminalPrompt>(&TerminalPromptChange {
             terminal: target.clone(),
             expected_revision: first_queued.revision,
@@ -86,7 +81,6 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
         assert_eq!(pending.state, PromptState::Queued);
         assert_eq!(pending.files, 1);
         assert_eq!(pending.text, model::QUEUED.prompt);
-        assert_eq!(stages(data).len(), 2);
         let withdrawn = peer.call::<agent_rpc::ChangeTerminalPrompt>(&TerminalPromptChange {
             terminal: target.clone(),
             expected_revision: queued.revision,
@@ -96,28 +90,23 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
         assert!(withdrawn.revision > queued.revision);
         assert!(withdrawn.prompts.as_slice() == std::slice::from_ref(pending),
             "withdrawing the first attachment changed its successor");
-        assert!(!first_stage.exists());
-        let [stage]: [PathBuf; 1] = stages(data).try_into().expect("one private Pi attachment stage");
-        let snapshot = stage.join("attachment-1.txt");
-        fs::write(checkout_file, EDITED).unwrap();
-        assert_eq!(fs::read_to_string(&snapshot).unwrap(), ORIGINAL);
         model::reply(response, first).await;
+        let context = format!("Files attached to this prompt:\n- {}", checkout_file.display());
+        let absent = [ORIGINAL_MARKER, WITHDRAWN_FILE, WITHDRAWN_BYTES, WITHDRAWN_PROMPT];
 
         let follow_up = &model::QUEUED;
-        let response = model.request_with_file_context(follow_up, Some(ORIGINAL), &[EDITED, WITHDRAWN_BYTES, WITHDRAWN_PROMPT]).await;
+        let response = model.request_with_file_context(follow_up, Some(&context), &absent).await;
         activity(&mut peer, &running).await;
         let consumed = peer.call::<agent_rpc::TerminalPrompts>(&target).await;
         assert!(consumed.terminal == target && consumed.revision > withdrawn.revision);
         assert!(consumed.prompts.is_empty());
-        assert_eq!(fs::read_to_string(&snapshot).unwrap(), ORIGINAL);
         model::reply(response, follow_up).await;
         activity(&mut peer, &idle).await;
-        assert!(!stage.exists() && stages(data).is_empty());
         let session = verify_transcript(&mut peer, &idle, follow_up).await;
 
         let manual = &model::AFTER_QUEUE;
         terminal_input(&mut peer, epoch.clone(), terminal, 2, manual.prompt).await;
-        let response = model.request_with_file_context(manual, None, &[ORIGINAL_MARKER, EDITED, WITHDRAWN_BYTES, WITHDRAWN_PROMPT]).await;
+        let response = model.request_with_file_context(manual, Some(&context), &absent).await;
         activity(&mut peer, &running).await;
         model::reply(response, manual).await;
         activity(&mut peer, &idle).await;
@@ -127,26 +116,10 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
         wait_for_exit(&mut peer, terminal).await;
         let transcript = fs::read_to_string(pi_transcript(&root.join("home/pi"), &session)).unwrap();
         assert!(transcript.contains(manual.prompt));
-        assert!(!transcript.contains(ORIGINAL_MARKER) && !transcript.contains(EDITED));
-        assert!(!transcript.contains(WITHDRAWN_BYTES) && !transcript.contains(WITHDRAWN_PROMPT));
-        assert!(stages(data).is_empty());
+        assert!(absent.iter().all(|&marker| !transcript.contains(marker)));
         drop(peer);
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        println!("pinned Pi withdrew one queued snapshot without affecting its successor, then received the surviving snapshot as user text on the exact authenticated turn and omitted attachments from the manual follow-up and saved transcript");
+        println!("pinned Pi received the surviving attachment's path once, for its exact turn, and nothing of the withdrawn prompt");
     }).await.expect("installed Pi attachment deadline");
-}
-
-fn stages(data: &Path) -> Vec<PathBuf> {
-    fs::read_dir(data)
-        .unwrap()
-        .map(|entry| entry.unwrap())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("prompt-attachments-")
-        })
-        .map(|entry| entry.path())
-        .collect()
 }

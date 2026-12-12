@@ -538,12 +538,10 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
             let hook = &response["hookSpecificOutput"];
             assert_eq!(hook["hookEventName"], "UserPromptSubmit");
             let context = hook["additionalContext"].as_str().unwrap();
-            let (summary, list) = context.split_once('\n').unwrap();
-            assert!(summary.contains("staged copies"));
-            let staged: Vec<PathBuf> = serde_json::from_str(list).unwrap();
-            assert_eq!(staged.len(), 1);
-            assert_ne!(staged[0], path);
-            assert_eq!(fs::read_to_string(&staged[0]).unwrap(), ATTACHED_CONTENT);
+            assert_eq!(
+                context,
+                format!("Files attached to this prompt:\n- {}", path.display())
+            );
             assert!(peer.call::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
             fs::write(workspace.join("complete-attached-turn"), b"").unwrap();
             wait_for_file(&workspace.join("attached-stop-replied")).await;

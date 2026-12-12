@@ -324,14 +324,14 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
                 &fs::read(workspace.join("attachment-only-reply.json")).unwrap()
             ).unwrap();
             let context = first.prompt_context.expect("native Claude returned no file attachment context");
-            assert!(context.contains("attachment-1.txt"));
+            assert!(context.contains(&format!("- {}", workspace.canonicalize().unwrap().join("prompt-attachment.txt").display())));
             assert!(peer.request::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
             fs::write(workspace.join("check-attachment-retirement"), b"").unwrap();
             marker(&workspace, "next-prompt-replied").await;
             let next: api::AgentHookReply = serde_json::from_slice(
                 &fs::read(workspace.join("next-prompt-reply.json")).unwrap()
             ).unwrap();
-            assert!(!next.prompt_context.is_some_and(|text| text.contains("attachment-1.txt")));
+            assert!(!next.prompt_context.is_some_and(|text| text.contains("prompt-attachment.txt")));
             let browser_in_context = context.contains("Attachment browser");
             fs::write(workspace.join("retire-delivery-child"), b"").unwrap();
             drop(peer);

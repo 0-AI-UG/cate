@@ -14,7 +14,6 @@ pub(crate) use processes::CallerScope;
 pub(crate) use processes::CallerTargetError;
 pub(crate) use processes::ConversationFeeds;
 pub(crate) use processes::TerminalLaunchScope;
-pub(crate) use processes::cleanup_prompt_attachment_stages;
 pub(crate) use processes::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };

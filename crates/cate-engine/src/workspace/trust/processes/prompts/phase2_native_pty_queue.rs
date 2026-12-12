@@ -1,5 +1,5 @@
 use super::*;
-use cate_foundation::{NativePty, NativePtySize, prepare_private_directory};
+use cate_foundation::{NativePty, NativePtySize};
 use cate_model::{EpochId, PanelId};
 use cate_test_support::TestRun;
 use std::{fs, process::Child, thread::sleep};
@@ -74,27 +74,20 @@ impl Drop for Terminal {
     }
 }
 
-fn change(
-    queue: &mut Queue,
-    action: PromptAction,
-    source: Option<(&Path, &ConfinedDirectory)>,
-) -> Result<PromptQueue, RpcError> {
-    queue.change(
-        PromptChange {
-            session: SessionId {
-                epoch: EpochId::new("queue-fixture").unwrap(),
-                panel: PanelId::new("agent").unwrap(),
-                generation: 1,
-            },
-            expected_revision: queue.revision,
-            action,
+fn change(queue: &mut Queue, action: PromptAction) -> Result<PromptQueue, RpcError> {
+    queue.change(PromptChange {
+        session: SessionId {
+            epoch: EpochId::new("queue-fixture").unwrap(),
+            panel: PanelId::new("agent").unwrap(),
+            generation: 1,
         },
-        source,
-    )
+        expected_revision: queue.revision,
+        action,
+    })
 }
 
 fn enqueue(queue: &mut Queue, text: &str) -> u64 {
-    change(queue, PromptAction::Enqueue { text: text.into() }, None)
+    change(queue, PromptAction::Enqueue { text: text.into() })
         .unwrap()
         .prompts
         .last()
@@ -128,15 +121,12 @@ fn expire_submitted(queue: &mut Queue, terminal: &mut Terminal) {
 }
 
 #[test]
-fn a_ready_native_terminal_takes_one_text_attachment_prompt_and_confirms_consumption() {
+fn a_ready_native_terminal_takes_one_attachment_prompt_and_confirms_consumption() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root().canonicalize().unwrap();
     let workspace = root.join("workspace");
-    let runtime = root.join("runtime");
     fs::create_dir(&workspace).unwrap();
-    prepare_private_directory(&runtime).unwrap();
     fs::write(workspace.join("context.txt"), b"Exact private text\n").unwrap();
-    let directory = ConfinedDirectory::open(&workspace).unwrap();
     let mut terminal = Terminal::open(&workspace);
     let provider = AgentProvider::Pi;
     let mut queue = Queue::new(
@@ -150,16 +140,19 @@ fn a_ready_native_terminal_takes_one_text_attachment_prompt_and_confirms_consump
             text: "fix it".into(),
             files: vec!["context.txt".into()],
         },
-        Some((&runtime, &directory)),
     )
     .unwrap();
     assert_eq!(receipt.prompts[0].files, 1);
     submit(&mut queue, &mut terminal, "fix it");
     let context = queue.started_turn(provider, Some("fix it")).unwrap();
-    assert!(context.contains("Exact private text"));
-    assert!(queue.items.is_empty());
-    queue.finish_turn();
-    assert_eq!(fs::read_dir(runtime).unwrap().count(), 0);
+    assert_eq!(
+        context,
+        format!(
+            "Files attached to this prompt:\n- {}",
+            workspace.join("context.txt").display()
+        )
+    );
+    assert!(queue.items.is_empty() && queue.files.is_empty());
 }
 
 #[test]
@@ -226,9 +219,9 @@ fn a_native_prompt_can_be_withdrawn_while_queued_or_failed_but_not_in_flight() {
     let next = enqueue(&mut queue, "last");
     submit(&mut queue, &mut terminal, "first");
     assert!(
-        matches!(change(&mut queue, PromptAction::Withdraw { id: first }, None), Err(error) if error.code == Code::Conflict)
+        matches!(change(&mut queue, PromptAction::Withdraw { id: first }), Err(error) if error.code == Code::Conflict)
     );
-    let receipt = change(&mut queue, PromptAction::Withdraw { id: discarded }, None).unwrap();
+    let receipt = change(&mut queue, PromptAction::Withdraw { id: discarded }).unwrap();
     assert_eq!(
         receipt
             .prompts
@@ -238,11 +231,11 @@ fn a_native_prompt_can_be_withdrawn_while_queued_or_failed_but_not_in_flight() {
         [first, next]
     );
     expire_submitted(&mut queue, &mut terminal);
-    let receipt = change(&mut queue, PromptAction::Withdraw { id: first }, None).unwrap();
+    let receipt = change(&mut queue, PromptAction::Withdraw { id: first }).unwrap();
     assert_eq!(receipt.prompts[0].state, PromptState::Queued);
     assert_eq!(receipt.prompts[0].id, next);
     assert!(
-        matches!(change(&mut queue, PromptAction::Withdraw { id: first }, None), Err(error) if error.code == Code::Gone)
+        matches!(change(&mut queue, PromptAction::Withdraw { id: first }), Err(error) if error.code == Code::Gone)
     );
     submit(&mut queue, &mut terminal, "last");
     queue.started_turn(AgentProvider::Pi, Some("last"));

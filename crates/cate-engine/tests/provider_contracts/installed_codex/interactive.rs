@@ -106,7 +106,6 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
         assert_eq!(next.state, PromptState::Queued);
         assert_eq!(next.text, AFTER_INTERRUPT.prompt);
         assert_eq!(next.files, 1);
-        fs::write(&attachment, "edited after enqueue").unwrap();
 
         let rename_sequence = match interrupt {
             InterruptInput::AgentAction => {
@@ -141,26 +140,23 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
         let consumed = prompts(&mut peer, &owner).await;
         assert!(consumed.prompts.is_empty());
         assert!(consumed.revision > queued.revision);
-        let paths: Vec<PathBuf> = request["input"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|message| message["role"] == "developer")
-            .filter_map(|message| message["content"].as_array())
-            .flatten()
-            .filter_map(|part| part["text"].as_str())
-            .flat_map(str::lines)
-            .find_map(|line| serde_json::from_str(line).ok())
-            .expect("pinned Codex delivered the attachment paths as hook context");
-        let [staged] = paths.as_slice() else {
-            panic!("expected exactly one staged attachment");
-        };
-        assert!(staged.starts_with(config.runtime.directory()));
-        assert_eq!(fs::read_to_string(staged).unwrap(), "the original attached text");
+        let path = attachment.to_str().unwrap();
+        assert!(
+            request["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "developer")
+                .filter_map(|message| message["content"].as_array())
+                .flatten()
+                .filter_map(|part| part["text"].as_str())
+                .flat_map(str::lines)
+                .any(|line| line.strip_prefix("- ") == Some(path)),
+            "pinned Codex received no attachment path as hook context"
+        );
         write_events(&mut next, &AFTER_INTERRUPT).await.unwrap();
         next.shutdown().await.unwrap();
         activity(&mut peer, &owner, AgentStatus::Idle, &root, "queued stop").await;
-        assert!(!staged.exists());
         let completed = authenticated_conversation(&mut peer, owner.clone(), &root).await;
         assert_eq!(completed.terminal, owner);
         assert_eq!(completed.provider_session, initial.provider_session);
@@ -243,7 +239,7 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
         drop(trust);
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        println!("pinned interactive Codex canceled its held request, received a private snapshot of the queued attachment through the authenticated submit hook, and exposed matching live and historical usage for the completed follow-up");
+        println!("pinned interactive Codex canceled its held request, received the path of the queued attachment through the authenticated submit hook, and exposed matching live and historical usage for the completed follow-up");
     })
     .await
     .expect("interactive Codex interrupt deadline");

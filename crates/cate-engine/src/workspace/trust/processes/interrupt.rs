@@ -114,7 +114,6 @@ impl Entry {
             );
             if !agent.activity.in_turn() {
                 agent.confirm_interrupt = None;
-                agent.prompts.finish_turn();
             }
         }
     }
@@ -159,7 +158,6 @@ impl Entry {
             return proven;
         }
         agent.confirm_interrupt = None;
-        agent.prompts.finish_turn();
         true
     }
 

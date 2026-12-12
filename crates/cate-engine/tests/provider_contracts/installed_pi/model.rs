@@ -148,38 +148,24 @@ impl ModelFixture {
     pub(super) async fn request_with_file_context(
         &self,
         turn: &Turn,
-        original: Option<&str>,
+        context: Option<&str>,
         absent: &[&str],
     ) -> TcpStream {
         let (request, mut body) = self.capture_request().await;
         let mut messages = body["messages"].take();
-        let wire = (!absent.is_empty() || original.is_some()).then(|| messages.to_string());
-        if let Some(wire) = &wire {
-            assert!(
-                absent.iter().all(|&marker| !wire.contains(marker)),
-                "Pi model request included unexpected attachment bytes"
-            );
-        }
+        let wire = messages.to_string();
+        assert!(
+            absent.iter().all(|&marker| !wire.contains(marker)),
+            "Pi model request included unexpected attachment text"
+        );
         let messages = messages.as_array_mut().unwrap();
-        if let Some(original) = original {
-            let user = messages
-                .last_mut()
-                .expect("Pi's current attached user message");
-            assert_eq!(user["role"], "user");
-            let [prompt, guidance, file] = user["content"].as_array().unwrap().as_slice() else {
-                panic!("expected Pi's prompt, guidance and one raw staged text part");
-            };
-            assert_eq!(*prompt, json!({"type": "text", "text": turn.prompt}));
-            assert_eq!(guidance["type"], "text");
-            assert!(
-                guidance["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.is_empty())
-            );
-            assert_eq!(*file, json!({"type": "text", "text": original}));
-            let serialized = serde_json::to_string(original).unwrap();
-            assert_eq!(wire.unwrap().matches(serialized.as_str()).count(), 1);
-            user["content"] = json!(turn.prompt);
+        // Pi keeps the hook context as a message of its own after the prompt.
+        if let Some(context) = context {
+            let before = messages.len();
+            messages.retain(|message| {
+                message["content"] != context && message["content"][0]["text"] != context
+            });
+            assert_eq!(before - messages.len(), 1, "Pi received no attachment context");
         }
         let observed = messages.iter().filter_map(|message| {
             let role = match message["role"].as_str() {

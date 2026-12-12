@@ -1,9 +1,7 @@
 use super::{
     Entry, Inner, ProcessKind, State, TrustHandle, TrustedProcessError, authorize_caller, caller,
-    prompt_attachments::{PromptAttachments, read_text},
 };
 use crate::terminal_sessions::CallerTerminalBinding;
-use cate_foundation::ConfinedDirectory;
 use cate_model::AgentProvider;
 use cate_protocol::{
     CallerToken, RpcError, RpcErrorCode as Code, agent_rpc::*, external_api as api,
@@ -11,13 +9,16 @@ use cate_protocol::{
 };
 use std::{
     collections::BTreeMap,
-    io,
+    fs, io,
     num::NonZeroU64,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
+
+/// Room for `MAX_PROMPT_FILES` paths of 400 bytes.
+const MAX_FILE_CONTEXT_BYTES: usize = 8 * 1024;
 
 /// How the files of a prompt reach the agent (legacy `agentPromptInput`).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -63,11 +64,9 @@ pub(super) struct Queue {
     delivery: Option<Delivery>,
     updates: Option<watch::Sender<()>>,
     agent_changes: Option<watch::Sender<()>>,
-    attachments: BTreeMap<u64, PromptAttachments>,
-    active_attachments: Option<PromptAttachments>,
+    /// The absolute paths of each prompt that has files.
+    files: BTreeMap<u64, Vec<String>>,
     file_route: FileRoute,
-    /// The absolute paths typed after each prompt that has files.
-    typed_files: BTreeMap<u64, Vec<String>>,
     text_files: bool,
     attachment_checkout: Option<String>,
     opencode_admitted: bool,
@@ -93,6 +92,37 @@ enum Delivery {
     Failed {
         submitted: bool,
     },
+}
+
+/// The paths an agent gets for `files`: those of the checkout, and absolute
+/// ones as they are (legacy `isPromptAttachments`).
+fn resolve_files(checkout: &str, files: &[String]) -> Result<Vec<String>, RpcError> {
+    let refused = |code, message: String| RpcError { code, message };
+    let mut paths = Vec::with_capacity(files.len());
+    for file in files {
+        let path = if file.starts_with('/') {
+            file.clone()
+        } else {
+            format!("{}/{file}", checkout.trim_end_matches('/'))
+        };
+        if !fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+            return Err(refused(Code::Gone, format!("no file to attach at {file}")));
+        }
+        paths.push(path);
+    }
+    if file_context(&paths).len() > MAX_FILE_CONTEXT_BYTES {
+        return Err(refused(
+            Code::InvalidRequest,
+            "the paths of the attached files are too long together; attach fewer".into(),
+        ));
+    }
+    Ok(paths)
+}
+
+/// What a submit hook gives the agent with the turn (legacy
+/// `agentPromptInput`).
+fn file_context(paths: &[String]) -> String {
+    format!("Files attached to this prompt:\n- {}", paths.join("\n- "))
 }
 
 fn error(code: Code) -> RpcError {
@@ -164,11 +194,7 @@ impl Queue {
         }
     }
 
-    fn change(
-        &mut self,
-        request: PromptChange,
-        attachment_source: Option<(&Path, &ConfinedDirectory)>,
-    ) -> Result<PromptQueue, RpcError> {
+    fn change(&mut self, request: PromptChange) -> Result<PromptQueue, RpcError> {
         if let Some((previous, receipt)) = &self.last
             && previous == &request
         {
@@ -200,37 +226,14 @@ impl Queue {
                         if !self.text_files {
                             return Err(error(Code::InvalidRequest));
                         }
-                        let (runtime, source) =
-                            attachment_source.ok_or_else(|| error(Code::InvalidRequest))?;
                         if !valid_prompt_files(files) {
                             return Err(error(Code::InvalidRequest));
                         }
-                        let paths = files.iter().map(PathBuf::from).collect::<Vec<_>>();
-                        let refused = |cause: io::Error| match cause.kind() {
-                            io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData => {
-                                error(Code::InvalidRequest)
-                            }
-                            io::ErrorKind::FileTooLarge => error(Code::ResourceExhausted),
-                            _ => error(Code::Gone),
-                        };
-                        if self.file_route == FileRoute::Typed {
-                            let checkout = self
-                                .attachment_checkout
-                                .as_deref()
-                                .ok_or_else(|| error(Code::InvalidRequest))?;
-                            for path in &paths {
-                                read_text(source, path).map_err(refused)?;
-                            }
-                            let typed = files
-                                .iter()
-                                .map(|path| format!("{}/{path}", checkout.trim_end_matches('/')))
-                                .collect();
-                            self.typed_files.insert(next, typed);
-                        } else {
-                            let captured = PromptAttachments::stage(runtime, source, &paths)
-                                .map_err(refused)?;
-                            self.attachments.insert(next, captured);
-                        }
+                        let checkout = self
+                            .attachment_checkout
+                            .as_deref()
+                            .ok_or_else(|| error(Code::InvalidRequest))?;
+                        self.files.insert(next, resolve_files(checkout, files)?);
                         files.len() as u8
                     }
                     _ => 0,
@@ -272,8 +275,7 @@ impl Queue {
                     self.delivery = None;
                     self.opencode_admitted = false;
                 }
-                self.attachments.remove(id);
-                self.typed_files.remove(id);
+                self.files.remove(id);
                 self.items.remove(index);
             }
         }
@@ -316,7 +318,11 @@ impl Queue {
         ) && let Some(revision) = self.revision.checked_add(1)
         {
             let head = &self.items[0];
-            let attachments = self.attachments.get(&head.id);
+            // Typed paths went with the text: there is nothing left to give.
+            let attachments = self
+                .files
+                .get(&head.id)
+                .filter(|_| self.file_route != FileRoute::Typed);
             let opencode_attachment = provider == AgentProvider::OpenCode && attachments.is_some();
             // After the deadline, a manual Pi turn can reach this hook.
             // Its reported text must confirm the failed submission.
@@ -341,21 +347,10 @@ impl Queue {
                 }
                 return None;
             }
-            let context = if let Some(files) = attachments.filter(|_| !opencode_attachment) {
-                let context = match provider {
-                    AgentProvider::Pi => files.inline_context(),
-                    _ => files.context(),
-                };
-                let Ok(context) = context else {
-                    self.fail(true);
-                    return None;
-                };
-                Some(context)
-            } else {
-                None
-            };
-            self.active_attachments = self.attachments.remove(&head.id);
-            self.typed_files.remove(&head.id);
+            let context = attachments
+                .filter(|_| !opencode_attachment)
+                .map(|files| file_context(files));
+            self.files.remove(&head.id);
             self.items.remove(0);
             self.delivery = None;
             self.opencode_admitted = false;
@@ -385,19 +380,19 @@ impl Queue {
             return None;
         }
         let head = self.items.first()?;
-        let files = self.attachments.get(&head.id)?;
+        let context = file_context(self.files.get(&head.id)?);
         if !matches_submitted(&head.text, prompt) {
             return None;
         }
-        let context = files.inline_context().ok()?;
         // Retain the submitted head until OpenCode reports that the turn has
         // started. Message admission alone must not advance the next prompt.
         self.opencode_admitted = true;
         Some(context)
     }
 
-    pub(super) fn finish_turn(&mut self) {
-        self.active_attachments = None;
+    /// Whether this agent's plugin may offer to take files.
+    pub(super) fn plugin_takes_files(&self) -> bool {
+        self.file_route == FileRoute::Plugin && self.attachment_checkout.is_some()
     }
 
     fn state(&mut self, state: PromptState) {
@@ -419,11 +414,13 @@ impl Queue {
             && let Some(head) = self.items.first()
         {
             let mut text = head.text.replace("\r\n", "\n");
-            if let Some(files) = self.typed_files.get(&head.id) {
+            if self.file_route == FileRoute::Typed
+                && let Some(files) = self.files.get(&head.id)
+            {
                 text = format!("{text}\n\n{}", files.join("\n"));
             }
             if (!bracketed && text.contains(['\r', '\n']))
-                || (!self.text_files && self.attachments.contains_key(&head.id))
+                || (!self.text_files && self.files.contains_key(&head.id))
             {
                 self.state(PromptState::Failed);
                 self.delivery = Some(Delivery::Failed { submitted: false });
@@ -693,14 +690,11 @@ impl TrustHandle {
             binding,
             api::AGENT_SEND,
             |queue, resource| {
-                let receipt = queue.change(
-                    PromptChange {
-                        session: resource.session.clone(),
-                        expected_revision: queue.revision,
-                        action: PromptAction::Enqueue { text: prompt },
-                    },
-                    None,
-                )?;
+                let receipt = queue.change(PromptChange {
+                    session: resource.session.clone(),
+                    expected_revision: queue.revision,
+                    action: PromptAction::Enqueue { text: prompt },
+                })?;
                 Ok(api::AgentPromptReceipt {
                     prompt_id: prompt_id(&resource, receipt.revision),
                 })
@@ -758,14 +752,11 @@ impl TrustHandle {
                     .find(|prompt| prompt.id == sequence)
                     .ok_or_else(|| error(Code::Gone))?;
                 let withdrawn = prompt_entry(&resource, prompt);
-                queue.change(
-                    PromptChange {
-                        session: resource.session,
-                        expected_revision: queue.revision,
-                        action: PromptAction::Withdraw { id: sequence },
-                    },
-                    None,
-                )?;
+                queue.change(PromptChange {
+                    session: resource.session,
+                    expected_revision: queue.revision,
+                    action: PromptAction::Withdraw { id: sequence },
+                })?;
                 Ok(withdrawn)
             },
         )
@@ -970,11 +961,7 @@ impl TrustHandle {
                 .agent
                 .as_mut()
                 .expect("verified agent");
-            let source = agent
-                .attachment_source
-                .as_ref()
-                .map(|source| (inner._endpoint.paths().directory(), source));
-            let result = agent.prompts.change(request, source);
+            let result = agent.prompts.change(request);
             inner.process_activity_changed(state);
             result
         })
@@ -1012,14 +999,11 @@ mod tests {
     }
 
     fn change(queue: &mut Queue, action: PromptAction) -> Result<PromptQueue, RpcError> {
-        queue.change(
-            PromptChange {
-                session: session(),
-                expected_revision: queue.revision,
-                action,
-            },
-            None,
-        )
+        queue.change(PromptChange {
+            session: session(),
+            expected_revision: queue.revision,
+            action,
+        })
     }
 
     fn enqueue(queue: &mut Queue, text: &str) -> u64 {
@@ -1082,44 +1066,107 @@ mod tests {
         assert!(FileRoute::of(Grok, true) == FileRoute::Typed);
     }
 
+    fn attach(queue: &mut Queue, text: &str, files: &[&str]) -> Result<PromptQueue, RpcError> {
+        let files = files.iter().map(|&file| file.to_owned()).collect();
+        change(
+            queue,
+            PromptAction::EnqueueWithFiles {
+                text: text.into(),
+                files,
+            },
+        )
+    }
+
     #[test]
     fn typed_file_paths_follow_the_prompt_and_go_with_it() {
         let run = cate_test_support::TestRun::new().unwrap();
         let checkout = run.root().canonicalize().unwrap();
-        std::fs::write(checkout.join("notes.txt"), "notes").unwrap();
-        std::fs::write(checkout.join("photo.png"), [0xff, 0x00]).unwrap();
-        let source = ConfinedDirectory::open(&checkout).unwrap();
+        fs::write(checkout.join("photo.png"), [0xff, 0x00]).unwrap();
         let mut queue = Queue::new(
             watch::channel(()).0,
             Some(&checkout),
             FileRoute::of(AgentProvider::Grok, true),
         );
-        let mut attach = |text: &str, file: &str| {
-            queue.change(
-                PromptChange {
-                    session: session(),
-                    expected_revision: queue.revision,
-                    action: PromptAction::EnqueueWithFiles {
-                        text: text.into(),
-                        files: vec![file.into()],
-                    },
-                },
-                Some((&checkout, &source)),
-            )
-        };
-        assert!(attach("No such file", "missing.txt").is_err());
-        assert!(attach("Not text", "photo.png").is_err());
-        let queued = attach("  ", "notes.txt").unwrap();
+        assert!(attach(&mut queue, "No such file", &["missing.txt"]).is_err());
+        let queued = attach(&mut queue, "  ", &["photo.png"]).unwrap();
         assert_eq!(queued.prompts[0].text, FILES_ONLY_PROMPT);
         assert_eq!(queued.prompts[0].files, 1);
-        let path = checkout.join("notes.txt").to_str().unwrap().to_owned();
-        assert_eq!(queue.typed_files[&queued.prompts[0].id], [path]);
+        let path = checkout.join("photo.png").to_str().unwrap().to_owned();
+        assert_eq!(queue.files[&queued.prompts[0].id], [path]);
 
         queue.delivery = Some(Delivery::Submitted {
             deadline: Instant::now() + Duration::from_secs(1),
         });
         assert!(queue.started_turn(AgentProvider::Grok, None).is_none());
-        assert!(queue.items.is_empty() && queue.typed_files.is_empty());
+        assert!(queue.items.is_empty() && queue.files.is_empty());
+    }
+
+    #[test]
+    fn a_submit_hook_gets_up_to_twenty_paths_from_the_checkout_or_outside() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let root = run.root().canonicalize().unwrap();
+        let checkout = root.join("checkout");
+        fs::create_dir(&checkout).unwrap();
+        let outside = root.join("photo.png");
+        fs::write(&outside, [0xff, 0x00]).unwrap();
+        let mut files: Vec<_> = (1..MAX_PROMPT_FILES)
+            .map(|index| format!("file-{index}.txt"))
+            .collect();
+        for file in &files {
+            fs::write(checkout.join(file), "text").unwrap();
+        }
+        files.push(outside.to_str().unwrap().into());
+        let files: Vec<_> = files.iter().map(String::as_str).collect();
+        let provider = AgentProvider::ClaudeCode;
+        let mut queue = Queue::new(
+            watch::channel(()).0,
+            Some(&checkout),
+            FileRoute::of(provider, true),
+        );
+        let mut many = files.clone();
+        many.push("file-1.txt");
+        assert!(attach(&mut queue, "Too many", &many).is_err());
+        assert!(attach(&mut queue, "A directory", &[checkout.to_str().unwrap()]).is_err());
+        attach(&mut queue, "Look", &files).unwrap();
+        queue.delivery = Some(Delivery::Submitted {
+            deadline: Instant::now() + Duration::from_secs(1),
+        });
+        let context = queue.started_turn(provider, Some("Look")).unwrap();
+        let mut lines = context.lines();
+        assert_eq!(lines.next(), Some("Files attached to this prompt:"));
+        let lines: Vec<_> = lines.collect();
+        assert_eq!(lines.len(), MAX_PROMPT_FILES);
+        assert_eq!(
+            lines[0],
+            format!("- {}", checkout.join("file-1.txt").display())
+        );
+        assert_eq!(lines[19], format!("- {}", outside.display()));
+        assert!(queue.files.is_empty());
+    }
+
+    #[test]
+    fn paths_too_long_together_are_refused_and_never_cut() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let checkout = run.root().canonicalize().unwrap();
+        let directory = ["d".repeat(200), "e".repeat(200)].join("/");
+        fs::create_dir_all(checkout.join(&directory)).unwrap();
+        let files: Vec<_> = (0..MAX_PROMPT_FILES)
+            .map(|index| format!("{directory}/{index}.txt"))
+            .collect();
+        for file in &files {
+            fs::write(checkout.join(file), "text").unwrap();
+        }
+        let files: Vec<_> = files.iter().map(String::as_str).collect();
+        let mut queue = Queue::new(
+            watch::channel(()).0,
+            Some(&checkout),
+            FileRoute::of(AgentProvider::Codex, true),
+        );
+        let refused = attach(&mut queue, "Look", &files).err().unwrap();
+        assert_eq!(refused.code, Code::InvalidRequest);
+        assert!(refused.message.contains("attach fewer"));
+        assert!(queue.items.is_empty() && queue.files.is_empty());
+        attach(&mut queue, "Look", &files[..5]).unwrap();
     }
 
     #[test]

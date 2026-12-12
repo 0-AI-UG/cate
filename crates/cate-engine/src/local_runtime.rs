@@ -143,7 +143,6 @@ impl EngineConfig {
         let (endpoint, git_identity) = tokio::task::spawn_blocking(move || {
             let directory = endpoint.paths().directory();
             cate_foundation::remove_stale_state_temporaries(directory).map_err(io::Error::other)?;
-            crate::workspace::cleanup_prompt_attachment_stages(directory)?;
             crate::repository::cleanup_signing_stages(directory)?;
             let device_directory = endpoint.paths().data_root().join("device");
             let git_identity = Arc::new(crate::repository::GitIdentity::load(&device_directory));

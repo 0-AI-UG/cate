@@ -28,8 +28,6 @@ pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
 mod programs;
-mod prompt_attachments;
-pub(crate) use prompt_attachments::cleanup_prompt_attachment_stages;
 mod prompts;
 mod resume;
 mod shell_directories;
@@ -283,11 +281,31 @@ struct Entry {
     stop: Arc<AtomicBool>,
     leased: Arc<AtomicBool>,
 }
+/// The relation context to compile for the turn `agent` starts, unless the
+/// workspace turned relations off.
+fn relation_request(
+    inner: &Inner,
+    agent: &AgentEntry,
+) -> Option<crate::workspace::RelationContextRequest> {
+    inner
+        .settings
+        .panel_relations_enabled()
+        .then(|| crate::workspace::RelationContextRequest {
+            panel: agent.session.panel.clone(),
+            workspace_root: inner
+                ._endpoint
+                .paths()
+                .workspace()
+                .to_string_lossy()
+                .into_owned(),
+            delivered: agent.prompts.relation_delivered.clone(),
+        })
+}
+
 struct AgentEntry {
     session: cate_protocol::terminal_rpc::SessionId,
     activity: cate_model::AgentActivity,
     prompts: prompts::Queue,
-    attachment_source: Option<cate_foundation::ConfinedDirectory>,
     confirm_interrupt: Option<interrupt::Confirmation>,
     transcript: Option<conversation::Transcript>,
     resume_binding: Option<resume::Binding>,
@@ -1398,14 +1416,16 @@ impl TrustHandle {
                     let agent = entry.agent.as_mut().expect("agent launch owns activity");
                     if let Some(session) = payload["sessionID"].as_str()
                         && agent.activity.session_id() == Some(session)
-                        && agent.attachment_source.is_some()
                         && let Some(prompt) = payload["prompt"].as_str()
                         && cate_protocol::agent_rpc::valid_prompt_text(prompt)
                     {
-                        agent.prompts.set_opencode_text_files(true);
-                        if agent.activity.can_receive_prompt() {
-                            reply.prompt_context =
-                                agent.prompts.confirm_opencode_attachment(prompt);
+                        relation_panel = relation_request(inner, agent);
+                        if agent.prompts.plugin_takes_files() {
+                            agent.prompts.set_opencode_text_files(true);
+                            if agent.activity.can_receive_prompt() {
+                                reply.prompt_context =
+                                    agent.prompts.confirm_opencode_attachment(prompt);
+                            }
                         }
                         inner.process_activity_changed(state);
                     }
@@ -1448,7 +1468,6 @@ impl TrustHandle {
                     }
                     if reset || !agent.activity.in_turn() {
                         agent.confirm_interrupt = None;
-                        agent.prompts.finish_turn();
                     }
                     if reset && provider == AgentProvider::OpenCode {
                         agent.prompts.set_opencode_text_files(false);
@@ -1481,18 +1500,7 @@ impl TrustHandle {
                         && provider != AgentProvider::OpenCode
                         && (provider != AgentProvider::Pi || pi_submit)
                     {
-                        relation_panel = inner.settings.panel_relations_enabled().then(|| {
-                            crate::workspace::RelationContextRequest {
-                                panel: agent.session.panel.clone(),
-                                workspace_root: inner
-                                    ._endpoint
-                                    .paths()
-                                    .workspace()
-                                    .to_string_lossy()
-                                    .into_owned(),
-                                delivered: agent.prompts.relation_delivered.clone(),
-                            }
-                        });
+                        relation_panel = relation_request(inner, agent);
                     }
                     // Hooks without a turn ID (Claude) name the turn by its
                     // ordinal, so a tool ID reused by a later turn stays distinct.
@@ -1972,7 +1980,6 @@ impl TrustHandle {
                             session: caller.session.clone(),
                             activity,
                             prompts: prompts::Queue::default(),
-                            attachment_source: None,
                             confirm_interrupt: None,
                             transcript: Some(transcript),
                             resume_binding: Some(binding),
@@ -2458,28 +2465,20 @@ impl TrustHandle {
                         .map(|activity| {
                             let file_route =
                                 prompts::FileRoute::of(provider, hook_bridge.is_some());
-                            let attachment_source = if file_route != prompts::FileRoute::None {
-                                let expected = checkout_identity.unwrap_or(inner.root_identity);
-                                cate_foundation::ConfinedDirectory::open(cwd).ok().filter(
-                                    |directory| {
-                                        directory
-                                            .durable_identity()
-                                            .ok()
-                                            .is_some_and(|(identity, _)| identity == expected)
-                                    },
-                                )
-                            } else {
-                                None
-                            };
+                            let takes_files = file_route != prompts::FileRoute::None
+                                && cate_foundation::ConfinedDirectory::open(cwd)
+                                    .and_then(|directory| directory.durable_identity())
+                                    .is_ok_and(|(identity, _)| {
+                                        identity == checkout_identity.unwrap_or(inner.root_identity)
+                                    });
                             AgentEntry {
                                 session,
                                 activity,
                                 prompts: prompts::Queue::new(
                                     inner.agent_changes.clone(),
-                                    attachment_source.as_ref().map(|_| cwd),
+                                    takes_files.then_some(cwd),
                                     file_route,
                                 ),
-                                attachment_source,
                                 confirm_interrupt: None,
                                 transcript: conversation::Transcript::configured(
                                     provider, &spec, cwd,
