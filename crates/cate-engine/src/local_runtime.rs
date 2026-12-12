@@ -180,6 +180,9 @@ impl EngineConfig {
                 .clone()
                 .open_trust(settings.view())
                 .await?;
+            if let Some(silence) = self.git_silence {
+                trust.handle().set_git_silence(silence);
+            }
             trust
                 .handle()
                 .recover_worktree_document(&document.handle)

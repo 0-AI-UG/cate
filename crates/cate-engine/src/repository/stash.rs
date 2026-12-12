@@ -6,7 +6,7 @@ use super::{
     },
     comparison::commit_id,
     error, unverifiable,
-    user_git::{HostedGit, UserGit},
+    user_git::{HostedGit, Patience, UserGit},
     verify_metadata_file,
     worktrees::SelectedIndexCheckout,
 };
@@ -47,9 +47,9 @@ pub(super) fn apply(
     if !request.valid() {
         return Err(invalid_request());
     }
-    let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
-    check_ready(deadline, cancelled)?;
     let git = git.as_deref();
+    let patience = Patience::new(git, GIT_MUTATION_TIMEOUT);
+    check_ready(patience.deadline, cancelled)?;
     let expected = &request.observation;
     with_checkout(root, storage, expected.checkout.as_ref(), |read| {
         verify_mutation_paths(read, git)?;
@@ -98,7 +98,7 @@ pub(super) fn apply(
                 "Git could not pop the stash. Refresh to check the stash and any working changes."
             }
         };
-        run_mutation(command, git, deadline, cancelled, refusal)
+        run_mutation(command, git, patience, cancelled, refusal)
     })
 }
 

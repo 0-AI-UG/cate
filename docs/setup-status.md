@@ -576,10 +576,13 @@ in Git history and the sibling checkout.
 ### Repository, Worktrees and Review
 
 - A conflicted file shows no comparison of its sides, and a rebase is continued
-  in a terminal. Switching branches, Stash, Pop, Commit and worktree merges and
-  updates stop after 30 to 35 seconds, hooks included, and other repository
-  reads wait for them. A merge stopped that way is not taken back. Commit hooks
-  need Git 2.36. Stage still refuses files over 16 MiB.
+  in a terminal. Commit hooks need Git 2.36. Stage still refuses files over 16
+  MiB.
+- While Git runs for Commit, a merge, an update, Pull, Push or a branch switch,
+  the runtime refuses terminal output, typing and launches in that workspace,
+  and other repository reads wait. The desktop takes no other input for that
+  workspace until Git ends. A slow hook now makes that last as long as the hook,
+  at most two minutes after its last output.
 - More Git mutations in the Repository overlay and descriptor-bound Git
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. Discard, Remove and Clean up ask about each

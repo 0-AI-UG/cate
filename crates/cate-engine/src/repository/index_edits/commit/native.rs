@@ -3,21 +3,24 @@
 //! caller decides which tree is committed and publishes the result.
 
 use super::{hooks::PrivateFolder, unverifiable};
-use crate::repository::{RepositoryRead, error, user_git::UserGit};
+use crate::repository::{
+    RepositoryRead, error,
+    user_git::{Patience, UserGit},
+};
 use cate_protocol::{
     RpcError, RpcErrorCode,
     repository_rpc::{MAX_COMMIT_MESSAGE_BYTES, valid_commit_message},
 };
 use gix::{ObjectId, actor::Signature, objs::Commit};
-use std::{process::Command, sync::atomic::AtomicBool, time::Instant};
+use std::{process::Command, sync::atomic::AtomicBool};
 
 const MAX_ANSWER_BYTES: usize = 16 * 1024;
 
-/// One commit with the user's Git. Everything but hooks ends at `deadline`.
+/// One commit with the user's Git, within one `patience` for all of it.
 pub(super) struct NativeCommit<'a> {
     pub(super) git: &'a UserGit,
     pub(super) read: &'a RepositoryRead<'a>,
-    pub(super) deadline: Instant,
+    pub(super) patience: Patience,
     pub(super) cancelled: &'a AtomicBool,
 }
 
@@ -25,7 +28,13 @@ impl NativeCommit<'_> {
     fn ask(&self, args: &[&str], limit: usize, refusal: &str) -> Result<Vec<u8>, RpcError> {
         let mut command = self.git.command(self.read);
         command.args(args);
-        UserGit::output(command, limit, self.deadline, self.cancelled, refusal)
+        UserGit::output(
+            command,
+            limit,
+            self.patience.clone(),
+            self.cancelled,
+            refusal,
+        )
     }
 
     fn setting(&self, args: &[&str]) -> Result<String, RpcError> {
@@ -69,7 +78,7 @@ impl NativeCommit<'_> {
         let cleaned = UserGit::output(
             command,
             MAX_COMMIT_MESSAGE_BYTES + 1,
-            self.deadline,
+            self.patience.clone(),
             self.cancelled,
             "Git could not prepare the commit message.",
         )?;
@@ -112,7 +121,7 @@ impl NativeCommit<'_> {
         let written = UserGit::output(
             command,
             MAX_ANSWER_BYTES,
-            self.deadline,
+            self.patience.clone(),
             self.cancelled,
             "Git could not create the commit.",
         )?;

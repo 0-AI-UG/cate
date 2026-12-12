@@ -26,7 +26,7 @@ impl Workspace {
         call::<PrepareCommit>(&mut self.peer, &request).await
     }
 
-    async fn commit_request(&mut self, message: &str) -> CreateCommitRequest {
+    pub(super) async fn commit_request(&mut self, message: &str) -> CreateCommitRequest {
         CreateCommitRequest {
             preparation: self.prepare_commit().await,
             message: message.into(),

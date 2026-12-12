@@ -127,6 +127,8 @@ pub struct EngineConfig {
     #[cfg(unix)]
     github_credential: Option<std::sync::Arc<repository::pull_request::GitHubCredential>>,
     #[cfg(unix)]
+    git_silence: Option<std::time::Duration>,
+    #[cfg(unix)]
     browser_passwords: Option<std::sync::Arc<browser_passwords::PasswordStore>>,
     #[cfg(target_os = "macos")]
     bonjour_helper: Option<std::path::PathBuf>,
@@ -142,6 +144,8 @@ impl EngineConfig {
             bundled_skill_root: None,
             #[cfg(unix)]
             github_credential: None,
+            #[cfg(unix)]
+            git_silence: None,
             #[cfg(unix)]
             browser_passwords: None,
             #[cfg(target_os = "macos")]
@@ -162,6 +166,14 @@ impl EngineConfig {
             repository::pull_request::GitHubCredential::from_file(path, self.runtime.workspace())?,
         ));
         Ok(self)
+    }
+
+    /// Stop Git that runs the user's hooks once it wrote nothing for `silence`,
+    /// instead of after two minutes.
+    #[cfg(unix)]
+    pub fn with_git_silence(mut self, silence: std::time::Duration) -> Self {
+        self.git_silence = Some(silence);
+        self
     }
 
     /// Keep saved Browser passwords in `vault`. Items are named by this

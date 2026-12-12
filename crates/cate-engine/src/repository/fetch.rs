@@ -62,7 +62,7 @@ pub(super) fn fetch(
         return Transfer {
             git,
             credential,
-            deadline,
+            patience: git.patience(),
             cancelled,
         }
         .fetch(root, remote);

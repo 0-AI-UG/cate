@@ -6,7 +6,7 @@ use super::{discard::listed, *};
 use crate::repository::{
     branches,
     github::GitHubCli,
-    user_git::{HostedGit, UserGit},
+    user_git::{HostedGit, Patience, UserGit},
 };
 use cate_foundation::ConfinedFileWriter;
 use cate_model::Document;
@@ -21,7 +21,8 @@ use std::{
 };
 
 const MANAGED_ROOT: &str = ".cate/worktrees";
-const START_TIMEOUT: Duration = Duration::from_secs(120);
+/// For `gh`, which fetches the pull request.
+const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(120);
 const SORT_TIMEOUT: Duration = Duration::from_secs(5);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REFERENCES_BYTES: usize = 4 * 1024 * 1024;
@@ -179,7 +180,7 @@ pub(crate) fn start(
         git: hosted,
         read: &read,
         path: &path,
-        deadline: Instant::now() + START_TIMEOUT,
+        patience: hosted.patience(),
         cancelled,
     };
     let warning = match pull_request {
@@ -216,7 +217,7 @@ struct Checkout<'a> {
     git: &'a UserGit,
     read: &'a RepositoryRead<'a>,
     path: &'a Path,
-    deadline: Instant,
+    patience: Patience,
     cancelled: &'a AtomicBool,
 }
 
@@ -242,7 +243,7 @@ impl Checkout<'_> {
             .args(["worktree", "add", "--quiet", "-b", branch])
             .arg(self.path)
             .arg(base);
-        match UserGit::mutate(command, self.deadline, self.cancelled) {
+        match UserGit::mutate(command, self.patience.clone(), self.cancelled) {
             Ok(Ok(())) => Ok(None),
             // Git takes a checkout it could not finish back, but not one whose
             // post-checkout hook failed.
@@ -264,7 +265,7 @@ impl Checkout<'_> {
         command
             .args(["worktree", "add", "--quiet", "--detach"])
             .arg(self.path);
-        let added = UserGit::mutate(command, self.deadline, self.cancelled);
+        let added = UserGit::mutate(command, self.patience.clone(), self.cancelled);
         if !matches!(added, Ok(Ok(()))) {
             self.remove(None);
             return Err(match added? {
@@ -278,14 +279,15 @@ impl Checkout<'_> {
             self.path,
             &["pr", "checkout", &number.to_string(), "--branch", &branch],
         );
-        let problem = match UserGit::transfer(command, self.deadline, self.cancelled) {
-            Ok(Ok(())) => return Ok(()),
-            Ok(Err(failed)) => error(
-                RpcErrorCode::Conflict,
-                &checkout_problem(number, &failed.everything("").message),
-            ),
-            Err(stopped) => stopped,
-        };
+        let problem =
+            match UserGit::transfer(command, Instant::now() + CHECKOUT_TIMEOUT, self.cancelled) {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err(failed)) => error(
+                    RpcErrorCode::Conflict,
+                    &checkout_problem(number, &failed.everything("").message),
+                ),
+                Err(stopped) => stopped,
+            };
         self.remove(Some(&branch));
         Err(problem)
     }

@@ -149,7 +149,7 @@ fn context(
     Transfer {
         git,
         credential,
-        deadline,
+        patience: deadline.into(),
         cancelled,
     }
     .fetch_commit(root, "origin", &context.base_ref_oid)?;

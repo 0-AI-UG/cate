@@ -1,28 +1,31 @@
 use crate::file_rpc::{FileHandoff, FilePath};
 use serde::{Deserialize, Serialize};
 
+// Calls that wait for the user's hooks, signing or transfers outlast the hour
+// the runtime gives Git for them, or a hook that still works would be reported
+// as failed. Git that wrote nothing for two minutes ends long before that.
 crate::rpc::methods! {
     include [];
     Worktrees, WORKTREES, "repository.worktrees", () => WorktreeInventory, Workspace, 10000;
     AdoptWorktree, ADOPT_WORKTREE, "repository.adoptWorktree", AdoptWorktreeRequest => LinkedWorktree, Workspace, 10000;
     ForgetWorktree, FORGET_WORKTREE, "repository.forgetWorktree", ForgetWorktreeRequest => (), Workspace, 10000;
     CreateWorktree, CREATE_WORKTREE, "repository.createWorktree", CreateWorktreeRequest => LinkedWorktree, Workspace, 30000;
-    MergeWorktree, MERGE_WORKTREE, "repository.mergeWorktree", MergeWorktreeRequest => (), Workspace, 45000;
-    UpdateWorktree, UPDATE_WORKTREE, "repository.updateWorktree", UpdateWorktreeRequest => UpdateWorktreeOutcome, Workspace, 45000;
+    MergeWorktree, MERGE_WORKTREE, "repository.mergeWorktree", MergeWorktreeRequest => (), Workspace, 3660000;
+    UpdateWorktree, UPDATE_WORKTREE, "repository.updateWorktree", UpdateWorktreeRequest => UpdateWorktreeOutcome, Workspace, 3660000;
     InspectPullRequest, INSPECT_PULL_REQUEST, "repository.inspectPullRequest", InspectPullRequestRequest => PullRequestHead, Workspace, 12000;
     CheckoutPullRequest, CHECKOUT_PULL_REQUEST, "repository.checkoutPullRequest", CheckoutPullRequestRequest => LinkedWorktree, Workspace, 45000;
-    OpenPullRequestWorktree, OPEN_PULL_REQUEST, "repository.openPullRequest", InspectPullRequestRequest => OpenedPullRequest, Workspace, 270000;
+    OpenPullRequestWorktree, OPEN_PULL_REQUEST, "repository.openPullRequest", InspectPullRequestRequest => OpenedPullRequest, Workspace, 3960000;
     RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
-    ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 120000;
-    StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 150000;
+    ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 3690000;
+    StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 3660000;
     WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
     WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => WorktreeReports, Workspace, 60000;
     ForgetMissingWorktrees, FORGET_MISSING_WORKTREES, "repository.forgetMissingWorktrees", ForgetMissingWorktreesRequest => (), Workspace, 60000;
     MoveEditor, MOVE_EDITOR, "repository.moveEditor", MoveEditorRequest => MoveEditorOutcome, Workspace, 15000;
     InitializeRepository, INITIALIZE_REPOSITORY, "repository.initialize", () => (), Workspace, 30000;
     WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => Vec<WorktreePullRequest>, Workspace, 120000;
-    PublishBranch, PUBLISH_BRANCH, "repository.publishBranch", PushBranchRequest => (), Workspace, 120000;
-    CreatePullRequest, CREATE_PULL_REQUEST, "repository.createPullRequest", PushBranchRequest => CreatedPullRequest, Workspace, 200000;
+    PublishBranch, PUBLISH_BRANCH, "repository.publishBranch", PushBranchRequest => (), Workspace, 3660000;
+    CreatePullRequest, CREATE_PULL_REQUEST, "repository.createPullRequest", PushBranchRequest => CreatedPullRequest, Workspace, 3740000;
     DiscardWorktree, DISCARD_WORKTREE, "repository.discardWorktree", DiscardWorktreeRequest => DiscardedWorktree, Workspace, 120000;
     VerifyWorktreeArchive, VERIFY_WORKTREE_ARCHIVE, "repository.verifyWorktreeArchive", VerifyWorktreeArchiveRequest => WorktreeArchive, Workspace, 30000;
     RestoreWorktree, RESTORE_WORKTREE, "repository.restoreWorktree", RestoreWorktreeRequest => LinkedWorktree, Workspace, 30000;
@@ -30,7 +33,7 @@ crate::rpc::methods! {
     PrepareIndexEdit, PREPARE_INDEX_EDIT, "repository.prepareIndexEdit", IndexEditRequest => IndexEditPlan, Workspace, 10000;
     ApplyIndexEdit, APPLY_INDEX_EDIT, "repository.applyIndexEdit", IndexEditPlan => (), Workspace, 15000;
     PrepareCommit, PREPARE_COMMIT, "repository.prepareCommit", CommitPreparationRequest => CommitPreparation, Workspace, 10000;
-    CreateCommit, CREATE_COMMIT, "repository.createCommit", CreateCommitRequest => CommitReceipt, Workspace, 45000;
+    CreateCommit, CREATE_COMMIT, "repository.createCommit", CreateCommitRequest => CommitReceipt, Workspace, 7320000;
     PrepareDiscard, PREPARE_DISCARD, "repository.prepareDiscard", DiscardRequest => DiscardPlan, Workspace, 10000;
     ApplyDiscard, APPLY_DISCARD, "repository.applyDiscard", DiscardPlan => (), Workspace, 15000;
     WorktreeStatus, WORKTREE_STATUS, "repository.worktreeStatus", WorktreeRepositorySelection => RepositoryStatus, Workspace, 10000;
@@ -49,16 +52,16 @@ crate::rpc::methods! {
     History, HISTORY, "repository.history", HistoryRequest => HistoryPage, Workspace, 10000;
     WorktreeHistory, WORKTREE_HISTORY, "repository.worktreeHistory", WorktreeHistoryRequest => HistoryPage, Workspace, 10000;
     Branches, BRANCHES, "repository.branches", () => BranchInventory, Workspace, 10000;
-    CreateBranch, CREATE_BRANCH, "repository.createBranch", CreateBranchRequest => (), Workspace, 45000;
-    SwitchBranch, SWITCH_BRANCH, "repository.switchBranch", SwitchBranchRequest => (), Workspace, 45000;
-    DeleteBranch, DELETE_BRANCH, "repository.deleteBranch", DeleteBranchRequest => (), Workspace, 45000;
-    CleanupBranches, CLEANUP_BRANCHES, "repository.cleanupBranches", CleanupBranchesRequest => BranchCleanupReceipt, Workspace, 45000;
+    CreateBranch, CREATE_BRANCH, "repository.createBranch", CreateBranchRequest => (), Workspace, 3660000;
+    SwitchBranch, SWITCH_BRANCH, "repository.switchBranch", SwitchBranchRequest => (), Workspace, 3660000;
+    DeleteBranch, DELETE_BRANCH, "repository.deleteBranch", DeleteBranchRequest => (), Workspace, 3660000;
+    CleanupBranches, CLEANUP_BRANCHES, "repository.cleanupBranches", CleanupBranchesRequest => BranchCleanupReceipt, Workspace, 3660000;
     ReadStash, READ_STASH, "repository.readStash", StashStateRequest => StashState, Workspace, 10000;
-    ApplyStash, APPLY_STASH, "repository.applyStash", StashRequest => (), Workspace, 45000;
+    ApplyStash, APPLY_STASH, "repository.applyStash", StashRequest => (), Workspace, 3660000;
     Remotes, REMOTES, "repository.remotes", () => Vec<RepositoryRemote>, Workspace, 10000;
-    FetchRemote, FETCH_REMOTE, "repository.fetchRemote", FetchRemoteRequest => (), Workspace, 120000;
-    PullFastForward, PULL_FAST_FORWARD, "repository.pullFastForward", PullFastForwardRequest => (), Workspace, 120000;
-    PushBranch, PUSH_BRANCH, "repository.pushBranch", PushBranchRequest => (), Workspace, 120000;
+    FetchRemote, FETCH_REMOTE, "repository.fetchRemote", FetchRemoteRequest => (), Workspace, 3660000;
+    PullFastForward, PULL_FAST_FORWARD, "repository.pullFastForward", PullFastForwardRequest => (), Workspace, 3660000;
+    PushBranch, PUSH_BRANCH, "repository.pushBranch", PushBranchRequest => (), Workspace, 3660000;
     WorktreeBranches, WORKTREE_BRANCHES, "repository.worktreeBranches", WorktreeRepositorySelection => BranchInventory, Workspace, 10000;
     BranchComparison, BRANCH_COMPARISON, "repository.branchComparison", BranchComparisonRequest => BranchComparisonSelection, Workspace, 10000;
     WorktreeBranchComparison, WORKTREE_BRANCH_COMPARISON, "repository.worktreeBranchComparison", WorktreeBranchComparisonRequest => BranchComparisonSelection, Workspace, 10000;

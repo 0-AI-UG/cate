@@ -43,7 +43,7 @@ pub(crate) use comparison::{diff_sides, read_images, verify_image_scope};
 pub(crate) use git_identity::GitIdentity;
 pub(crate) use index_edits::commit::cleanup_signing_stages;
 pub(crate) use monitor::RepositoryMonitor;
-pub(crate) use user_git::HostedGit;
+pub(crate) use user_git::{HostedGit, Limits as GitLimits, SILENCE as GIT_SILENCE};
 
 pub(crate) async fn open_worktree_text(
     trust: &crate::TrustHandle,
@@ -1073,7 +1073,7 @@ async fn publish_branch(
             user_remote::Transfer {
                 git,
                 credential: credential.as_deref(),
-                deadline: std::time::Instant::now() + fetch::FETCH_TIMEOUT,
+                patience: git.patience(),
                 cancelled: &cancelled,
             }
             .publish(root, storage, &request, set_upstream)
@@ -1100,6 +1100,7 @@ async fn user_git(
             executable,
             environment,
             storage: trust.storage().to_owned(),
+            limits: trust.git_limits(),
         }))),
         Err(crate::TerminalSessionError::Native(crate::TrustedProcessError::Untrusted)) => {
             Err(error(

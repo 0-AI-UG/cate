@@ -4,7 +4,7 @@ use super::{
     MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, RepositoryRead,
     comparison::commit_id,
     error, native, real_directory, unverifiable,
-    user_git::{FetchMapping, HostedGit, UserGit},
+    user_git::{FetchMapping, HostedGit, Patience, UserGit},
     worktrees::SelectedIndexCheckout,
 };
 use cate_foundation::ConfinedDirectory;
@@ -105,8 +105,8 @@ pub(super) fn delete(
             "invalid Git branch deletion request",
         ));
     }
-    let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
-    check_ready(deadline, cancelled)?;
+    let patience = Patience::new(git.as_deref(), GIT_MUTATION_TIMEOUT);
+    check_ready(patience.deadline, cancelled)?;
     let reference = deletion_ref(&request.target)?;
     let primary = prepare_deletion(
         root,
@@ -121,7 +121,7 @@ pub(super) fn delete(
         git.as_deref(),
         &request.target,
         &reference,
-        deadline,
+        patience,
         cancelled,
     )
 }
@@ -139,8 +139,8 @@ pub(super) fn cleanup(
             "invalid Git branch cleanup request",
         ));
     }
-    let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
-    check_ready(deadline, cancelled)?;
+    let patience = Patience::new(git.as_deref(), GIT_MUTATION_TIMEOUT);
+    check_ready(patience.deadline, cancelled)?;
     let references = request
         .targets
         .iter()
@@ -175,7 +175,7 @@ pub(super) fn cleanup(
         unconfirmed: request.targets.len() as u32,
     };
     for (index, (target, reference)) in request.targets.iter().zip(&references).enumerate() {
-        if check_ready(deadline, cancelled).is_err() {
+        if check_ready(patience.deadline, cancelled).is_err() {
             break;
         }
         if index != 0 {
@@ -194,7 +194,7 @@ pub(super) fn cleanup(
             git.as_deref(),
             target,
             reference,
-            deadline,
+            patience.clone(),
             cancelled,
         ) {
             Ok(()) => receipt.deleted += 1,
@@ -252,7 +252,7 @@ fn delete_target(
     git: Option<&UserGit>,
     target: &Branch,
     reference: &Path,
-    deadline: Instant,
+    patience: Patience,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
     let short = reference
@@ -269,7 +269,7 @@ fn delete_target(
     command.arg(OsStr::from_bytes(short));
     let refusal =
         "Git refused to delete the branch. Check whether it is fully merged or checked out.";
-    run_mutation(command, git, deadline, cancelled, refusal)
+    run_mutation(command, git, patience, cancelled, refusal)
 }
 
 fn execute(
@@ -280,8 +280,8 @@ fn execute(
     request: SwitchRequest<'_>,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
-    let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
-    check_ready(deadline, cancelled)?;
+    let patience = Patience::new(git, GIT_MUTATION_TIMEOUT);
+    check_ready(patience.deadline, cancelled)?;
     match selection {
         Some(selection) => {
             let selected = SelectedIndexCheckout::open(root, storage, selection)?;
@@ -291,14 +291,14 @@ fn execute(
                 git,
                 request,
                 || selected.verify(),
-                deadline,
+                patience,
                 cancelled,
             )
         }
         None => {
             let read = RepositoryRead::open(root)?
                 .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-            run_switch(&read, git, request, || Ok(()), deadline, cancelled)
+            run_switch(&read, git, request, || Ok(()), patience, cancelled)
         }
     }
 }
@@ -308,11 +308,11 @@ fn run_switch(
     git: Option<&UserGit>,
     request: SwitchRequest<'_>,
     verify_selection: impl FnOnce() -> Result<(), RpcError>,
-    deadline: Instant,
+    patience: Patience,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
     let mappings = match git {
-        Some(git) => git.fetch_mappings(read, deadline, cancelled)?,
+        Some(git) => git.fetch_mappings(read, patience.deadline, cancelled)?,
         None => builtin_fetch_mappings(read)?,
     };
     let (expected_head, expected_branch) = match &request {
@@ -366,9 +366,9 @@ fn run_switch(
         "Git refused to switch branches. Check the branch name, linked checkouts, and local changes."
     };
     if git.is_none() {
-        return run_git_mutation_command(command, deadline, cancelled, refusal);
+        return run_git_mutation_command(command, patience.deadline, cancelled, refusal);
     }
-    let Err(failed) = UserGit::mutate(command, deadline, cancelled)? else {
+    let Err(failed) = UserGit::mutate(command, patience, cancelled)? else {
         return Ok(());
     };
     // Git runs the hook after switching and ends with the hook's status.
@@ -393,14 +393,14 @@ pub(super) fn mutation_command(read: &RepositoryRead<'_>, git: Option<&UserGit>)
 pub(super) fn run_mutation(
     command: Command,
     git: Option<&UserGit>,
-    deadline: Instant,
+    patience: Patience,
     cancelled: &AtomicBool,
     refusal: &'static str,
 ) -> Result<(), RpcError> {
     if git.is_none() {
-        return run_git_mutation_command(command, deadline, cancelled, refusal);
+        return run_git_mutation_command(command, patience.deadline, cancelled, refusal);
     }
-    UserGit::mutate(command, deadline, cancelled)?.map_err(|failed| failed.refusal(refusal))
+    UserGit::mutate(command, patience, cancelled)?.map_err(|failed| failed.refusal(refusal))
 }
 
 pub(super) fn git_mutation_command(read: &RepositoryRead<'_>) -> Command {

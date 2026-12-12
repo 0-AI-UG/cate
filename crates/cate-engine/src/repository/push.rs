@@ -47,7 +47,7 @@ pub(super) fn push(
         return Transfer {
             git,
             credential,
-            deadline,
+            patience: git.patience(),
             cancelled,
         }
         .push(root, storage, &request);

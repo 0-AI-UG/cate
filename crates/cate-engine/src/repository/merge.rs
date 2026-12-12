@@ -8,7 +8,7 @@ use super::{
     error, metadata_limit,
     pull::{isolated_merge_command, merge_configs, verify_head, verify_merge_metadata},
     real_directory, status, unverifiable,
-    user_git::{Failed, HostedGit, UserGit},
+    user_git::{Failed, HostedGit, Patience, UserGit},
     worktrees::{SelectedIndexCheckout, merge_checkout_paths},
 };
 use cate_foundation::ConfinedDirectory;
@@ -54,7 +54,8 @@ pub(super) fn merge_worktree(
     if !request.valid() {
         return Err(invalid());
     }
-    let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
+    let patience = Patience::new(git.as_deref(), GIT_MUTATION_TIMEOUT);
+    let deadline = patience.deadline;
     check_ready(deadline, cancelled)?;
     let source = local_reference(&request.source.name)?;
     let destination = local_reference(&request.destination.name)?;
@@ -112,10 +113,11 @@ pub(super) fn merge_worktree(
     };
     verify(&primary, None)?;
     if let Some(git) = git {
-        let Err(failed) = merge_branch(git, &primary, &source, target, deadline, cancelled)? else {
+        let merge = Merge { expected, target };
+        let Err(ended) = merge.run(git, &primary, &source, patience, cancelled)? else {
             return Ok(());
         };
-        return Err(take_back_merge(git, root, target, &failed)?);
+        return Err(merge.take_back(git, root, &ended)?);
     }
     let source_commit = format!("{target}^{{commit}}");
     let (preview_tree, conflicts) =
@@ -154,7 +156,8 @@ pub(super) fn update_worktree(
     if !request.valid() {
         return Err(invalid());
     }
-    let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
+    let patience = Patience::new(git.as_deref(), GIT_MUTATION_TIMEOUT);
+    let deadline = patience.deadline;
     check_ready(deadline, cancelled)?;
     let source = local_reference(&request.primary.name)?;
     let destination = local_reference(&request.linked.name)?;
@@ -212,18 +215,30 @@ pub(super) fn update_worktree(
     };
     verify(&linked, None)?;
     if let Some(git) = git {
-        let Err(failed) = merge_branch(git, &linked, &source, target, deadline, cancelled)? else {
+        let merge = Merge { expected, target };
+        let Err(ended) = merge.run(git, &linked, &source, patience, cancelled)? else {
             return Ok(UpdateWorktreeOutcome::Updated);
         };
         // Conflicts change the folder's times. Open it again to look inside.
         let current = SelectedIndexCheckout::open(root, storage, &request.checkout)?;
-        return match stopped_merge(&current.repository()?, target)? {
-            Some(Stopped::Conflicts) => Ok(UpdateWorktreeOutcome::Conflicts),
-            Some(Stopped::Uncommitted) => Err(uncommitted(
+        let left = merge.left(git, &current.repository()?)?;
+        return match (left, &ended) {
+            (Some(Left::Conflicts { .. }), Ended::Refused(_)) => {
+                Ok(UpdateWorktreeOutcome::Conflicts)
+            }
+            (Some(Left::Conflicts { .. } | Left::Uncommitted), _) => Err(ended.because(
                 "The merge was not committed. Commit it in the worktree, or abort it in a terminal there.",
-                &failed,
             )),
-            None => Err(failed.refusal("Git could not update the worktree.")),
+            (Some(Left::Staged), _) => Err(ended.because(
+                "The merge was not finished. Its changes are still staged in the worktree; git reset --merge in a terminal there removes them.",
+            )),
+            (Some(Left::Done), _) => Err(ended.because("The worktree was updated, but a hook then failed.")),
+            (None, Ended::Refused(failed)) => {
+                Err(failed.refusal("Git could not update the worktree."))
+            }
+            (None, Ended::Stopped(_)) => {
+                Err(ended.because("The worktree was not updated. Check it in a terminal."))
+            }
         };
     }
     let source_commit = format!("{target}^{{commit}}");
@@ -260,110 +275,185 @@ pub(super) fn update_worktree(
     ))
 }
 
-/// Merge `branch`, which is at `commit`, as `git merge` does in a terminal.
-fn merge_branch(
-    git: &UserGit,
-    read: &RepositoryRead<'_>,
-    branch: &Path,
-    commit: gix::ObjectId,
-    deadline: Instant,
-    cancelled: &AtomicBool,
-) -> Result<Result<(), Failed>, RpcError> {
-    let full = branch.as_os_str();
-    let short = OsStr::from_bytes(&full.as_bytes()[LOCAL_PREFIX.len()..]);
-    // Git names the branch in its message and conflict markers as given here.
-    // A tag of the same name would win, so the full name must do then.
-    let found = std::str::from_utf8(short.as_bytes())
-        .ok()
-        .and_then(|short| read.repo.try_find_reference(short).ok().flatten());
-    let unique = found.is_some_and(|found| {
-        found.name().as_bstr() == full.as_bytes()
-            && found.try_id().is_some_and(|id| id.detach() == commit)
-    });
-    let mut command = git.command(read);
-    command
-        .args(["merge", "--no-edit", "--"])
-        .arg(if unique { short } else { full });
-    UserGit::mutate(command, deadline, cancelled)
+/// A merge of `target` into a checkout at `expected` with the user's Git.
+struct Merge {
+    expected: gix::ObjectId,
+    target: gix::ObjectId,
 }
 
-/// Why Git left a merge unfinished.
-enum Stopped {
-    Conflicts,
-    /// A hook, or signing, refused its commit.
+/// Why a merge did not finish.
+enum Ended {
+    Refused(Failed),
+    /// The runtime stopped Git, for the reason given.
+    Stopped(String),
+}
+
+impl Ended {
+    /// `what` happened, and the first line a hook or Git wrote about it.
+    fn because(&self, what: &str) -> RpcError {
+        let line = match self {
+            Self::Refused(failed) => failed
+                .first_line()
+                .filter(|line| !line.starts_with("Not committing merge")),
+            Self::Stopped(reason) => Some(reason.clone()),
+        };
+        error(
+            RpcErrorCode::Conflict,
+            &match line {
+                Some(line) => format!("{what} {line}"),
+                None => what.to_owned(),
+            },
+        )
+    }
+}
+
+/// What an unfinished merge left in its checkout.
+enum Left {
+    Conflicts {
+        /// Whether Git can abort it. A squash merge cannot be.
+        merging: bool,
+    },
+    /// A hook or signing kept Git from committing it.
     Uncommitted,
+    /// Git was stopped before it recorded that it was merging.
+    Staged,
+    /// The finished merge. Only a hook after it did not finish.
+    Done,
 }
 
-/// None when no merge of `target` is unfinished in this checkout.
-fn stopped_merge(
-    read: &RepositoryRead<'_>,
-    target: gix::ObjectId,
-) -> Result<Option<Stopped>, RpcError> {
-    let merging = merge_file_names(read, "MERGE_HEAD", target)?;
-    let conflicts = unmerged(read)?;
-    Ok(match (merging, conflicts) {
-        // A squash merge stops without MERGE_HEAD.
-        (_, true) => Some(Stopped::Conflicts),
-        (true, false) => Some(Stopped::Uncommitted),
-        (false, false) => None,
-    })
-}
+impl Merge {
+    /// Merge `branch`, which is at `target`, as `git merge` does in a terminal.
+    fn run(
+        &self,
+        git: &UserGit,
+        read: &RepositoryRead<'_>,
+        branch: &Path,
+        patience: Patience,
+        cancelled: &AtomicBool,
+    ) -> Result<Result<(), Ended>, RpcError> {
+        let full = branch.as_os_str();
+        let short = OsStr::from_bytes(&full.as_bytes()[LOCAL_PREFIX.len()..]);
+        // Git names the branch in its message and conflict markers as given
+        // here. A tag of the same name would win, so the full name must do then.
+        let found = std::str::from_utf8(short.as_bytes())
+            .ok()
+            .and_then(|short| read.repo.try_find_reference(short).ok().flatten());
+        let unique = found.is_some_and(|found| {
+            found.name().as_bstr() == full.as_bytes()
+                && found.try_id().is_some_and(|id| id.detach() == self.target)
+        });
+        let mut command = git.command(read);
+        command
+            .args(["merge", "--no-edit", "--"])
+            .arg(if unique { short } else { full });
+        // What is unfinished after this is from this merge, never the person's.
+        verify_no_operation(read)?;
+        match UserGit::mutate(command, patience, cancelled) {
+            Ok(Ok(())) => Ok(Ok(())),
+            Ok(Err(failed)) => Ok(Err(Ended::Refused(failed))),
+            Err(cause) if cause.code == RpcErrorCode::DeadlineExceeded => {
+                Ok(Err(Ended::Stopped(cause.message)))
+            }
+            Err(cause) => Err(cause),
+        }
+    }
 
-/// Abort the merge Git left unfinished in the primary checkout, and say why it
-/// stopped.
-fn take_back_merge(
-    git: &UserGit,
-    root: &Path,
-    target: gix::ObjectId,
-    failed: &Failed,
-) -> Result<RpcError, RpcError> {
-    let read = RepositoryRead::open(root)?.ok_or_else(unverifiable)?;
-    let Some(stopped) = stopped_merge(&read, target)? else {
-        return Ok(failed.refusal("Git could not complete the merge."));
-    };
-    let mut command = git.command(&read);
-    command.args(["merge", "--abort"]);
-    // Only this request's merge. The request's end does not stop the abort.
-    let aborted = merge_file_names(&read, "MERGE_HEAD", target)?
-        && matches!(
-            UserGit::mutate(
+    /// None when this merge neither finished nor left anything behind.
+    fn left(&self, git: &UserGit, read: &RepositoryRead<'_>) -> Result<Option<Left>, RpcError> {
+        let merging = merge_file(read, "MERGE_HEAD")? == Some(self.target);
+        let head = read.repo.head_id().map_err(|_| unverifiable())?.detach();
+        if head != self.expected {
+            let parents: Vec<_> = read
+                .repo
+                .find_commit(head)
+                .map_err(|_| unverifiable())?
+                .parent_ids()
+                .map(|id| id.detach())
+                .collect();
+            let done = head == self.target || parents == [self.expected, self.target];
+            if done && merging {
+                // Git forgets the merge only after its last hook.
+                let mut command = git.command(read);
+                command.args(["merge", "--quit"]);
+                let _ = UserGit::mutate(
+                    command,
+                    Instant::now() + ABORT_TIMEOUT,
+                    &AtomicBool::new(false),
+                )?;
+            }
+            return Ok(done.then_some(Left::Done));
+        }
+        if unmerged(read)? {
+            return Ok(Some(Left::Conflicts { merging }));
+        }
+        if merging {
+            return Ok(Some(Left::Uncommitted));
+        }
+        // Git names the merged tree before its hooks run. With exactly that
+        // tree staged, nothing the person staged is among it.
+        let Some(merged) = merge_file(read, "AUTO_MERGE")? else {
+            return Ok(None);
+        };
+        let mut command = git.command(read);
+        command
+            .args(["diff-index", "--cached", "--quiet"])
+            .arg(merged.to_string());
+        let staged = UserGit::output(
+            command,
+            0,
+            Instant::now() + ABORT_TIMEOUT,
+            &AtomicBool::new(false),
+            "Other changes are staged.",
+        );
+        Ok(staged.is_ok().then_some(Left::Staged))
+    }
+
+    /// Abort what is left of this merge in the primary checkout, and say why
+    /// it ended.
+    fn take_back(&self, git: &UserGit, root: &Path, ended: &Ended) -> Result<RpcError, RpcError> {
+        let read = RepositoryRead::open(root)?.ok_or_else(unverifiable)?;
+        let Some(left) = self.left(git, &read)? else {
+            return Ok(match ended {
+                Ended::Refused(failed) => failed.refusal("Git could not complete the merge."),
+                Ended::Stopped(_) => ended.because(
+                    "The merge was not completed. Check the primary checkout in a terminal.",
+                ),
+            });
+        };
+        let arguments = match left {
+            Left::Done => {
+                return Ok(ended.because("The branch was merged, but a hook then failed."));
+            }
+            Left::Conflicts { merging: false } => None,
+            Left::Conflicts { merging: true } | Left::Uncommitted => Some(["merge", "--abort"]),
+            Left::Staged => Some(["reset", "--merge"]),
+        };
+        let aborted = arguments.is_some_and(|arguments| {
+            let mut command = git.command(&read);
+            command.args(arguments);
+            // The request's end does not stop it.
+            let aborted = UserGit::mutate(
                 command,
                 Instant::now() + ABORT_TIMEOUT,
                 &AtomicBool::new(false),
+            );
+            matches!(aborted, Ok(Ok(())))
+        });
+        Ok(match (left, ended, aborted) {
+            (Left::Conflicts { .. }, Ended::Refused(_), true) => error(
+                RpcErrorCode::Conflict,
+                "The branches have conflicting changes. The merge was aborted.",
             ),
-            Ok(Ok(()))
-        );
-    Ok(match (stopped, aborted) {
-        (Stopped::Conflicts, true) => error(
-            RpcErrorCode::Conflict,
-            "The branches have conflicting changes. The merge was aborted.",
-        ),
-        (Stopped::Conflicts, false) => error(
-            RpcErrorCode::Conflict,
-            "The branches have conflicting changes. Open a terminal in the primary checkout to resolve or abort the merge.",
-        ),
-        (Stopped::Uncommitted, true) => {
-            uncommitted("The merge could not be committed and was aborted.", failed)
-        }
-        (Stopped::Uncommitted, false) => uncommitted(
-            "The merge could not be committed. Open a terminal in the primary checkout to finish or abort it.",
-            failed,
-        ),
-    })
-}
-
-/// `refusal` with the first line a hook or Git wrote about the commit.
-fn uncommitted(refusal: &str, failed: &Failed) -> RpcError {
-    let line = failed
-        .first_line()
-        .filter(|line| !line.starts_with("Not committing merge"));
-    error(
-        RpcErrorCode::Conflict,
-        &match line {
-            Some(line) => format!("{refusal} {line}"),
-            None => refusal.to_owned(),
-        },
-    )
+            (Left::Conflicts { .. }, Ended::Refused(_), false) => error(
+                RpcErrorCode::Conflict,
+                "The branches have conflicting changes. Open a terminal in the primary checkout to resolve or abort the merge.",
+            ),
+            (_, _, true) => ended.because("The merge could not be committed and was aborted."),
+            (_, _, false) => ended.because(
+                "The merge could not be committed. Open a terminal in the primary checkout to finish or abort it.",
+            ),
+        })
+    }
 }
 
 fn has_merge_conflicts(
@@ -371,22 +461,19 @@ fn has_merge_conflicts(
     expected: gix::ObjectId,
     target: gix::ObjectId,
 ) -> Result<bool, RpcError> {
-    Ok(merge_file_names(read, "MERGE_HEAD", target)?
-        && merge_file_names(read, "ORIG_HEAD", expected)?
+    Ok(merge_file(read, "MERGE_HEAD")? == Some(target)
+        && merge_file(read, "ORIG_HEAD")? == Some(expected)
         && unmerged(read)?)
 }
 
-/// Whether Git's file `name` holds exactly `id`.
-fn merge_file_names(
-    read: &RepositoryRead<'_>,
-    name: &str,
-    id: gix::ObjectId,
-) -> Result<bool, RpcError> {
+/// The one object that Git's file `name` names.
+fn merge_file(read: &RepositoryRead<'_>, name: &str) -> Result<Option<gix::ObjectId>, RpcError> {
     let admin = ConfinedDirectory::open(&read.layout.admin).map_err(|_| unverifiable())?;
-    let exact = format!("{id}\n");
+    let length = read.repo.object_hash().len_in_hex() + 1;
     Ok(admin
-        .read_unaliased(Path::new(name), exact.len())
-        .is_ok_and(|bytes| bytes == exact.as_bytes()))
+        .read_unaliased(Path::new(name), length)
+        .ok()
+        .and_then(|bytes| gix::ObjectId::from_hex(bytes.strip_suffix(b"\n")?).ok()))
 }
 
 fn unmerged(read: &RepositoryRead<'_>) -> Result<bool, RpcError> {

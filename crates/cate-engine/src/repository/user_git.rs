@@ -3,10 +3,7 @@
 //! their filters and hooks. Only a trusted workspace gets one.
 
 use super::{
-    RepositoryRead,
-    branch_mutation::{check_ready, wait_for_mutation},
-    error,
-    pull_request::GIT_AUTH_WRAPPER,
+    RepositoryRead, branch_mutation::check_ready, error, pull_request::GIT_AUTH_WRAPPER,
     unverifiable,
 };
 use cate_protocol::{RpcError, RpcErrorCode};
@@ -15,8 +12,11 @@ use std::{
     io::Read,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -26,8 +26,180 @@ const LAST_WORDS: Duration = Duration::from_millis(50);
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Git that wrote nothing for this long is stopped, as in Electron.
+pub(crate) const SILENCE: Duration = Duration::from_secs(120);
+/// However much it writes, Git is stopped after this long. The calls that wait
+/// for it wait longer.
+const LONGEST: Duration = Duration::from_secs(60 * 60);
+/// What Git still gets once its runtime stops.
+const LAST_CALL: Duration = Duration::from_secs(30);
+/// Between asking Git to end, so that it removes its locks, and ending it.
+const CLOSING: Duration = Duration::from_secs(2);
+
+/// When the runtime stops waiting for Git.
+#[derive(Clone)]
+pub(super) struct Patience {
+    pub(super) deadline: Instant,
+    /// Only for operations that run the user's hooks, signing or transfers.
+    hooks: Option<Limits>,
+}
+
+impl From<Instant> for Patience {
+    fn from(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            hooks: None,
+        }
+    }
+}
+
+impl Patience {
+    /// `isolated` is for Git without the user's setup, which runs no hooks.
+    pub(super) fn new(git: Option<&UserGit>, isolated: Duration) -> Self {
+        git.map_or_else(|| (Instant::now() + isolated).into(), UserGit::patience)
+    }
+
+    /// Why Git must stop now, having last written at `heard`.
+    fn over(&self, heard: Instant, stopping: &mut Option<Instant>) -> Option<String> {
+        let late = Instant::now() >= self.deadline;
+        let Some(limits) = &self.hooks else {
+            return late.then(|| {
+                "Git operation was interrupted. Refresh the repository to check the resulting state."
+                    .into()
+            });
+        };
+        if limits.stopping.load(Ordering::Acquire)
+            && stopping.get_or_insert_with(Instant::now).elapsed() >= LAST_CALL
+        {
+            return Some("Git was stopped because the workspace is stopping.".into());
+        }
+        if late {
+            return Some("Git ran for an hour and was stopped.".into());
+        }
+        (heard.elapsed() >= limits.silence).then(|| {
+            let seconds = limits.silence.as_secs();
+            let silence = match seconds / 60 {
+                0 => format!("{seconds} seconds"),
+                minutes => format!("{minutes} minutes"),
+            };
+            format!("Git wrote nothing for {silence} and was stopped.")
+        })
+    }
+}
+
+/// How the runtime limits Git that runs the user's hooks.
+#[derive(Clone)]
+pub(crate) struct Limits {
+    pub silence: Duration,
+    /// Set once the runtime stops.
+    pub stopping: Arc<AtomicBool>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            silence: SILENCE,
+            stopping: Arc::default(),
+        }
+    }
+}
+
+/// When one of Git's outputs last had something.
+#[derive(Clone)]
+struct Heard(Arc<Mutex<Instant>>);
+
+impl Heard {
+    fn now() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())))
+    }
+
+    fn last(&self) -> Instant {
+        *self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Hand what `output` yields to `keep` until it ends or `keep` has enough.
+    fn listen(
+        &self,
+        mut output: impl Read + Send + 'static,
+        mut keep: impl FnMut(&[u8]) -> bool + Send + 'static,
+    ) -> thread::JoinHandle<std::io::Result<()>> {
+        let heard = self.clone();
+        thread::spawn(move || {
+            let mut part = [0; 4096];
+            loop {
+                let read = match output.read(&mut part) {
+                    Ok(0) => return Ok(()),
+                    Ok(read) => read,
+                    Err(cause) if cause.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(cause) => return Err(cause),
+                };
+                *heard.0.lock().unwrap_or_else(|error| error.into_inner()) = Instant::now();
+                if !keep(&part[..read]) {
+                    return Ok(());
+                }
+            }
+        })
+    }
+}
+
+/// Bytes a listener keeps for the thread that waits.
+#[derive(Clone, Default)]
+struct Kept(Arc<Mutex<Vec<u8>>>);
+
+impl Kept {
+    /// Add `part` and answer how much there is now.
+    fn add(&self, part: &[u8]) -> usize {
+        let mut kept = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        kept.extend_from_slice(part);
+        kept.len()
+    }
+
+    /// Leave at most `limit` bytes, the last ones when `end`.
+    fn trim(&self, limit: usize, end: bool) {
+        let mut kept = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let excess = kept.len().saturating_sub(limit);
+        if end {
+            kept.drain(..excess);
+        } else {
+            kept.truncate(limit);
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+}
+
+/// Waits for Git and ends its whole process group when `patience` is over.
+fn wait(mut child: Child, patience: &Patience, heard: &Heard) -> Result<ExitStatus, RpcError> {
+    let group = rustix::process::Pid::from_child(&child);
+    let mut stopping = None;
+    let problem = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => match patience.over(heard.last(), &mut stopping) {
+                None => thread::sleep(Duration::from_millis(20)),
+                Some(reason) => break error(RpcErrorCode::DeadlineExceeded, &reason),
+            },
+            Err(_) => break error(RpcErrorCode::Gone, "Git operation was interrupted"),
+        }
+    };
+    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+    let asked = Instant::now();
+    while asked.elapsed() < CLOSING && matches!(child.try_wait(), Ok(None)) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(problem)
+}
+
 /// Enough for Git's own message, also after some output of a filter.
-const MAX_REASON_BYTES: u64 = 16 * 1024;
+const MAX_REASON_BYTES: usize = 16 * 1024;
 const MAX_REASON_CHARS: usize = 300;
 const MAX_TRANSFER_CHARS: usize = 1000;
 
@@ -125,9 +297,18 @@ pub(crate) struct UserGit {
     pub environment: BTreeMap<String, String>,
     /// The runtime's private folder, for files Git writes on the way.
     pub storage: PathBuf,
+    pub limits: Limits,
 }
 
 impl UserGit {
+    /// For an operation that runs hooks, signing or transfers.
+    pub(super) fn patience(&self) -> Patience {
+        Patience {
+            deadline: Instant::now() + LONGEST,
+            hooks: Some(self.limits.clone()),
+        }
+    }
+
     /// Git in `read`'s checkout. It never prompts and takes no lock it can do
     /// without. A `GIT_DIR` of the shell cannot point it at another repository.
     pub(super) fn command(&self, read: &RepositoryRead<'_>) -> Command {
@@ -177,11 +358,12 @@ impl UserGit {
     pub(super) fn output(
         mut command: Command,
         limit: usize,
-        deadline: Instant,
+        patience: impl Into<Patience>,
         cancelled: &AtomicBool,
         refusal: &str,
     ) -> Result<Vec<u8>, RpcError> {
-        check_ready(deadline, cancelled)?;
+        let patience = patience.into();
+        check_ready(patience.deadline, cancelled)?;
         let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -191,24 +373,22 @@ impl UserGit {
         let stdout = child.stdout.take().expect("piped Git output");
         let stderr = child.stderr.take().expect("piped Git errors");
         // Both end with the process group, which holds the pipes' other ends.
-        let reasons = thread::spawn(move || {
-            let mut kept = Vec::new();
-            let mut stderr = stderr;
-            let _ = stderr
-                .by_ref()
-                .take(MAX_REASON_BYTES)
-                .read_to_end(&mut kept);
-            // Git must not stall on a chatty filter or hook.
-            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
-            kept
+        let heard = Heard::now();
+        let (errors, output) = (Kept::default(), Kept::default());
+        // Git must not stall on a chatty filter or hook.
+        let reasons = heard.listen(stderr, {
+            let errors = errors.clone();
+            move |part| {
+                errors.add(part);
+                errors.trim(MAX_REASON_BYTES, false);
+                true
+            }
         });
-        let printed = thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stdout
-                .take(limit as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map(|_| bytes)
+        let printed = heard.listen(stdout, {
+            let output = output.clone();
+            move |part| output.add(part) <= limit
         });
+        let mut stopping = None;
         let finished = loop {
             match child.try_wait() {
                 Ok(Some(status)) if printed.is_finished() && reasons.is_finished() => {
@@ -217,8 +397,14 @@ impl UserGit {
                 Ok(_) => {}
                 Err(_) => break Err(error(RpcErrorCode::Gone, "Git operation was interrupted")),
             }
-            if let Err(stopped) = check_ready(deadline, cancelled) {
-                break Err(stopped);
+            if let Some(reason) = patience.over(heard.last(), &mut stopping) {
+                break Err(error(RpcErrorCode::DeadlineExceeded, &reason));
+            }
+            if cancelled.load(Ordering::Relaxed) {
+                break Err(error(
+                    RpcErrorCode::Cancelled,
+                    "Git operation was cancelled",
+                ));
             }
             thread::sleep(Duration::from_millis(5));
         };
@@ -228,11 +414,10 @@ impl UserGit {
             let _ = child.wait();
         }
         let status = finished?;
-        let bytes = printed
-            .join()
-            .ok()
-            .and_then(Result::ok)
-            .ok_or_else(|| error(RpcErrorCode::Gone, "Git output was interrupted"))?;
+        if !matches!(printed.join(), Ok(Ok(()))) {
+            return Err(error(RpcErrorCode::Gone, "Git output was interrupted"));
+        }
+        let bytes = output.bytes();
         if bytes.len() > limit {
             return Err(error(
                 RpcErrorCode::ResourceExhausted,
@@ -240,29 +425,29 @@ impl UserGit {
             ));
         }
         if !status.success() {
-            return Err(refused(refusal, &reasons.join().unwrap_or_default()));
+            return Err(refused(refusal, &errors.bytes()));
         }
         Ok(bytes)
     }
 
-    /// Let `command` change the repository. Once started, only the deadline
-    /// stops it. Programs its hooks leave behind keep running, also when they
-    /// hold its output open.
+    /// Let `command` change the repository. Once started, only `patience` stops
+    /// it. Programs its hooks leave behind keep running, also when they hold
+    /// its output open.
     pub(super) fn mutate(
         command: Command,
-        deadline: Instant,
+        patience: impl Into<Patience>,
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Failed>, RpcError> {
-        Self::change(command, false, deadline, cancelled)
+        Self::change(command, false, patience.into(), cancelled)
     }
 
     /// `mutate` for a command that also prints why it stopped.
     pub(super) fn transfer(
         command: Command,
-        deadline: Instant,
+        patience: impl Into<Patience>,
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Failed>, RpcError> {
-        Self::change(command, true, deadline, cancelled)
+        Self::change(command, true, patience.into(), cancelled)
     }
 
     /// `printed` also keeps what the command prints, and the end of a long
@@ -270,51 +455,50 @@ impl UserGit {
     fn change(
         mut command: Command,
         printed: bool,
-        deadline: Instant,
+        patience: Patience,
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Failed>, RpcError> {
-        check_ready(deadline, cancelled)?;
+        check_ready(patience.deadline, cancelled)?;
         let pipe = |_| error(RpcErrorCode::Internal, "could not read Git's output");
-        let (mut output, writer) = std::io::pipe().map_err(pipe)?;
-        if printed {
+        let (errors, writer) = std::io::pipe().map_err(pipe)?;
+        let other = if printed {
             command.stdout(writer.try_clone().map_err(pipe)?);
+            None
         } else {
-            command.stdout(Stdio::null());
-        }
+            let (other, writer) = std::io::pipe().map_err(pipe)?;
+            command.stdout(writer);
+            Some(other)
+        };
         let child = command
             .stderr(writer)
             .spawn()
             .map_err(|_| error(RpcErrorCode::Gone, "Git executable is unavailable"))?;
-        // It holds this end of the pipe.
+        // It holds these ends of the pipes.
         drop(command);
-        let kept = Arc::new(Mutex::new(Vec::new()));
-        let writing = Arc::clone(&kept);
-        // Reads on for a program left behind, which must not lose its output.
-        let reader = thread::spawn(move || {
-            let mut part = [0; 4096];
-            while let Ok(read @ 1..) = output.read(&mut part) {
-                let mut kept = writing.lock().unwrap_or_else(|error| error.into_inner());
-                kept.extend_from_slice(&part[..read]);
-                let excess = kept.len().saturating_sub(MAX_REASON_BYTES as usize);
-                if printed {
-                    kept.drain(..excess);
-                } else {
-                    kept.truncate(MAX_REASON_BYTES as usize);
-                }
+        let (heard, kept) = (Heard::now(), Kept::default());
+        // Both read on for a program left behind, which must not lose its output.
+        let reader = heard.listen(errors, {
+            let kept = kept.clone();
+            move |part| {
+                kept.add(part);
+                kept.trim(MAX_REASON_BYTES, printed);
+                true
             }
         });
-        if wait_for_mutation(child, deadline)?.success() {
+        if let Some(other) = other {
+            // It only shows that Git still works.
+            heard.listen(other, |_| true);
+        }
+        if wait(child, &patience, &heard)?.success() {
             return Ok(Ok(()));
         }
         let ended = Instant::now();
         while !reader.is_finished() && ended.elapsed() < LAST_WORDS {
             thread::sleep(Duration::from_millis(5));
         }
-        let output = kept
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone();
-        Ok(Err(Failed { output }))
+        Ok(Err(Failed {
+            output: kept.bytes(),
+        }))
     }
 
     /// The fetch mappings of every remote, with includes applied.
@@ -543,5 +727,37 @@ mod tests {
         // Without another content, only the mode and the other kinds stay.
         status.content = Some(b"0\t0\tmode\0".to_vec());
         assert_eq!(status.rows().unwrap().len(), 7);
+    }
+
+    #[test]
+    fn calls_that_wait_for_hooks_outlast_git() {
+        use cate_protocol::{RpcMethod, repository_rpc as rpc};
+
+        fn waits<M: RpcMethod>() -> Duration {
+            Duration::from_millis(M::SPEC.timeout_ms.into())
+        }
+        assert!(SILENCE < LONGEST);
+        for waits in [
+            waits::<rpc::MergeWorktree>(),
+            waits::<rpc::UpdateWorktree>(),
+            waits::<rpc::OpenPullRequestWorktree>(),
+            waits::<rpc::ReadWorktreeBases>(),
+            waits::<rpc::StartWorktree>(),
+            waits::<rpc::PublishBranch>(),
+            waits::<rpc::CreatePullRequest>(),
+            waits::<rpc::CreateBranch>(),
+            waits::<rpc::SwitchBranch>(),
+            waits::<rpc::DeleteBranch>(),
+            waits::<rpc::CleanupBranches>(),
+            waits::<rpc::ApplyStash>(),
+            waits::<rpc::FetchRemote>(),
+            waits::<rpc::PullFastForward>(),
+            waits::<rpc::PushBranch>(),
+        ] {
+            // Time to check before it and to take a merge back after it.
+            assert!(waits >= LONGEST + Duration::from_secs(60));
+        }
+        // The hook after the commit gets its own time.
+        assert!(waits::<rpc::CreateCommit>() >= 2 * LONGEST + Duration::from_secs(60));
     }
 }

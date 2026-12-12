@@ -1,7 +1,7 @@
 //! Git operations follow the Git setup of the user's login shell, as Git in
 //! their terminal does. The home folder and configuration are fixtures.
 use super::{ScreenPeer, config, grant, run};
-use cate_engine::{ShellCandidate, TerminalShellProfile};
+use cate_engine::{EngineConfig, ShellCandidate, TerminalShellProfile};
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
     file_rpc::FilePath,
@@ -18,6 +18,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 
 #[path = "user_git_setup/branches.rs"]
@@ -28,6 +29,8 @@ mod commits;
 mod discards;
 #[path = "user_git_setup/editor_moves.rs"]
 mod editor_moves;
+#[path = "user_git_setup/patience.rs"]
+mod patience;
 #[path = "user_git_setup/pull_request_opening.rs"]
 mod pull_request_opening;
 #[path = "user_git_setup/remotes.rs"]
@@ -113,9 +116,27 @@ impl Workspace {
         Self::start_with_path(gitconfig, trusted, ":/usr/bin:/bin").await
     }
 
+    /// Git that runs hooks may stay silent for `silence`.
+    async fn start_patient(gitconfig: &str, silence: Duration) -> Self {
+        Self::start_configured(gitconfig, true, ":/usr/bin:/bin", |config| {
+            config.with_git_silence(silence)
+        })
+        .await
+    }
+
     /// `path` follows the fixture's own programs on the shell's PATH.
     async fn start_with_path(gitconfig: &str, trusted: bool, path: &str) -> Self {
+        Self::start_configured(gitconfig, trusted, path, |config| config).await
+    }
+
+    async fn start_configured(
+        gitconfig: &str,
+        trusted: bool,
+        path: &str,
+        configure: impl FnOnce(EngineConfig) -> EngineConfig,
+    ) -> Self {
         let (fixture, config) = config();
+        let config = configure(config);
         let root = config.runtime.workspace().to_owned();
         let home = fixture.root().join("home");
         let profile = shell(&home, gitconfig, path);

@@ -41,12 +41,9 @@ use std::{
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
 };
 
 /// For the hooks before a commit and the signature together.
-const COMMIT_TIMEOUT: Duration = Duration::from_secs(35);
-
 mod hooks;
 mod native;
 mod reflog;
@@ -139,7 +136,7 @@ pub(in crate::repository) fn apply(
         let native = git.as_deref().map(|git| native::NativeCommit {
             git,
             read,
-            deadline: Instant::now() + COMMIT_TIMEOUT,
+            patience: git.patience(),
             cancelled,
         });
         let (signature, signing) = match &native {

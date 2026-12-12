@@ -91,6 +91,10 @@ struct Inner {
     worktree_binding_operations: Arc<tokio::sync::Mutex<()>>,
     conversation_readers: Arc<Semaphore>,
     accepting: AtomicBool,
+    /// Set when this owner stops, which also ends Git that runs hooks.
+    git_stopping: Arc<AtomicBool>,
+    /// Set where Git may stay silent for another time than usual.
+    git_silence: std::sync::OnceLock<std::time::Duration>,
     process_admission: AtomicBool,
     process_activity: watch::Sender<usize>,
     process_lifetime: watch::Sender<ProcessLifetime>,
@@ -747,6 +751,18 @@ impl TrustHandle {
     }
 
     /// The runtime's private folder.
+    pub(crate) fn git_limits(&self) -> crate::repository::GitLimits {
+        crate::repository::GitLimits {
+            silence: (self.inner.git_silence.get().copied())
+                .unwrap_or(crate::repository::GIT_SILENCE),
+            stopping: self.inner.git_stopping.clone(),
+        }
+    }
+
+    pub(crate) fn set_git_silence(&self, silence: std::time::Duration) {
+        let _ = self.inner.git_silence.set(silence);
+    }
+
     pub(crate) fn storage(&self) -> &std::path::Path {
         self.inner._endpoint.paths().directory()
     }
@@ -981,6 +997,8 @@ impl RuntimeEndpoint {
                 worktree_binding_operations: Arc::new(tokio::sync::Mutex::new(())),
                 conversation_readers: Arc::new(Semaphore::new(2)),
                 accepting: AtomicBool::new(true),
+                git_stopping: Arc::default(),
+                git_silence: std::sync::OnceLock::new(),
                 process_admission: AtomicBool::new(true),
                 process_activity: watch::channel(0).0,
                 process_lifetime: watch::channel(ProcessLifetime::default()).0,
@@ -1114,6 +1132,7 @@ impl Inner {
             return;
         }
         self.process_admission.store(false, Ordering::Release);
+        self.git_stopping.store(true, Ordering::Release);
         self.agent_activity.send_modify(|_| {});
         let mut stopped = self.changed.borrow().clone();
         stopped.trusted = false;

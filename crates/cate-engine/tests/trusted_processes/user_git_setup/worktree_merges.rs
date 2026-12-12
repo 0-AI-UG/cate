@@ -12,18 +12,18 @@ use cate_protocol::{
 use std::{fs, path::PathBuf};
 
 const TOPIC: &str = "topic";
-const HOOKED: &str = "[core]\n\thooksPath = ~/hooks\n";
+pub(super) const HOOKED: &str = "[core]\n\thooksPath = ~/hooks\n";
 
 /// A worktree on the branch `topic`, started at the primary checkout's commit.
-struct Topic {
-    path: PathBuf,
+pub(super) struct Topic {
+    pub(super) path: PathBuf,
     selection: WorktreeRepositorySelection,
 }
 
 impl Topic {
     /// Git ignores the checkout itself. Its ignore file is meant to be
     /// committed, and a merge asks for that like for any other new file.
-    async fn start(workspace: &mut Workspace) -> Self {
+    pub(super) async fn start(workspace: &mut Workspace) -> Self {
         fs::create_dir_all(workspace.root.join(".cate")).unwrap();
         commit(workspace, ".cate/.gitignore", "*\n!.gitignore\n");
         let request = StartWorktreeRequest {
@@ -48,19 +48,19 @@ impl Topic {
         }
     }
 
-    fn git(&self, workspace: &Workspace, args: &[&str]) -> String {
+    pub(super) fn git(&self, workspace: &Workspace, args: &[&str]) -> String {
         let mut all = vec!["-C", self.path.to_str().unwrap()];
         all.extend(args);
         workspace.git(&all)
     }
 
-    fn commit(&self, workspace: &Workspace, file: &str, text: &str) {
+    pub(super) fn commit(&self, workspace: &Workspace, file: &str, text: &str) {
         fs::write(self.path.join(file), text).unwrap();
         self.git(workspace, &["add", "--", file]);
         self.git(workspace, &["commit", "--quiet", "--no-verify", "-m", file]);
     }
 
-    fn merge(&self, workspace: &Workspace) -> MergeWorktreeRequest {
+    pub(super) fn merge(&self, workspace: &Workspace) -> MergeWorktreeRequest {
         MergeWorktreeRequest {
             source_checkout: self.selection.clone(),
             source: branch(workspace, TOPIC),
@@ -68,7 +68,7 @@ impl Topic {
         }
     }
 
-    fn update(&self, workspace: &Workspace) -> UpdateWorktreeRequest {
+    pub(super) fn update(&self, workspace: &Workspace) -> UpdateWorktreeRequest {
         UpdateWorktreeRequest {
             checkout: self.selection.clone(),
             primary: branch(workspace, "main"),
@@ -86,14 +86,14 @@ fn branch(workspace: &Workspace, name: &str) -> Branch {
     }
 }
 
-fn commit(workspace: &Workspace, file: &str, text: &str) {
+pub(super) fn commit(workspace: &Workspace, file: &str, text: &str) {
     fs::write(workspace.root.join(file), text).unwrap();
     workspace.git(&["add", "-f", "--", file]);
     workspace.git(&["commit", "--quiet", "--no-verify", "-m", file]);
 }
 
 /// Both branches changed the same line.
-async fn conflicting(workspace: &mut Workspace) -> Topic {
+pub(super) async fn conflicting(workspace: &mut Workspace) -> Topic {
     let topic = Topic::start(workspace).await;
     commit(workspace, NOTES, "primary side\n");
     topic.commit(workspace, NOTES, "topic side\n");
@@ -101,7 +101,7 @@ async fn conflicting(workspace: &mut Workspace) -> Topic {
 }
 
 /// Everything a refused merge into the primary checkout must leave alone.
-fn primary_state(workspace: &Workspace) -> (String, String, Vec<u8>, bool) {
+pub(super) fn primary_state(workspace: &Workspace) -> (String, String, Vec<u8>, bool) {
     (
         workspace.git(&["rev-parse", "HEAD"]),
         workspace.git(&["status", "--porcelain", "--untracked-files=no"]),

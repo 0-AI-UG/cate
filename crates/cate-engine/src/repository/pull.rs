@@ -51,7 +51,7 @@ pub(super) fn pull(
         return Transfer {
             git,
             credential,
-            deadline,
+            patience: git.patience(),
             cancelled,
         }
         .pull(root, storage, &request);

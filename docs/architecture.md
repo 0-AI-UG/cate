@@ -772,12 +772,19 @@ repository configuration: includes, attributes, line endings, filters and hooks.
 Status and working comparisons apply the same conversions, so a file they call
 unchanged is one Git calls unchanged. The runtime leaves conversions to native
 Git instead of reimplementing them. Each Git process runs in its own process
-group under a deadline and never prompts. A program that a hook leaves running
+group under a limit and never prompts. A program that a hook leaves running
 keeps running and does not hold up the operation. A hook that fails after the
 operation took effect is reported as that, not as a refused operation. Following
 the user's setup does not relax the checks below: an operation still binds what
 the client displayed, stays inside the checkout, and preserves staged changes.
 An untrusted workspace runs no Git program, filter or hook.
+
+Operations that can run the user's hooks, signing or transfers have the patience
+of Electron: the runtime stops Git once it wrote nothing for two minutes, not
+after a total time. An hour is the outer bound, and the calls that wait for such
+an operation wait longer than that, so a client never reports a failure while
+Git still works. A stopping runtime gives Git 30 seconds more. Stopping asks the
+whole process group to end, so that Git removes its locks, and then ends it.
 
 Create and switch branch is an explicit operation on the selected checkout.
 The request carries the displayed HEAD and the exact start commit. The trusted
@@ -872,16 +879,18 @@ another unfinished Git operation in either checkout. The runtime revalidates the
 source registration and both tips, refuses a branch that tracks files where a
 linked checkout lies, and then runs `git merge --no-edit` with the user's Git.
 Their configuration decides about fast-forwards, merge drivers, hooks, identity
-and signing. When the merge stops on conflicts, or a hook or signing refuses its
-commit, the runtime aborts it, so the primary checkout is as before. If Git
-cannot abort it, the refusal says so and leaves the merge to a terminal.
+and signing. When the merge stops on conflicts, a hook or signing refuses its
+commit, or the runtime stops Git, the runtime aborts it, so the primary checkout
+is as before. It aborts only what this request began: no merge was unfinished
+before, and Git's own files name this merge's commit or exactly the staged tree.
+If Git cannot abort it, the refusal says so and leaves the merge to a terminal.
 
 Update from Primary merges the confirmed local primary tip into a clean,
 verified linked checkout in the same way. Conflicts, and a merge whose commit
-was refused, stay in that checkout to be finished there. The runtime attributes
-a conflict to the exact merge source. Fetch remains an explicit action. The
-primary checkout supplies committed history and retains its branch, index, and
-working files.
+was refused or stopped, stay in that checkout, and the answer says so. The
+runtime attributes a conflict to the exact merge source. Fetch remains an
+explicit action. The primary checkout supplies committed history and retains its
+branch, index, and working files.
 
 On a host without a login shell, native Git runs isolated for both. It previews
 the merge using local objects first, and a conflicting preview leaves the

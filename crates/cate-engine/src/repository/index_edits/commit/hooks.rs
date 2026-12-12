@@ -5,7 +5,7 @@ use super::{
     native::{NativeCommit, as_author},
     real_directory, same_content,
 };
-use crate::repository::user_git::UserGit;
+use crate::repository::user_git::{Patience, UserGit};
 use cate_foundation::{fill_random, prepare_private_directory};
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -59,11 +59,11 @@ pub(super) fn prepare(
     prepared: &mut Prepared,
     cancelled: &AtomicBool,
 ) -> Result<String, RpcError> {
-    let deadline = native.map_or_else(
-        || Instant::now() + PREPARE_TIMEOUT,
-        |native| native.deadline,
+    let patience = native.map_or_else(
+        || (Instant::now() + PREPARE_TIMEOUT).into(),
+        |native| native.patience.clone(),
     );
-    check_deadline(deadline, cancelled)?;
+    check_deadline(patience.deadline, cancelled)?;
     let snapshot = PrivateFolder::new(storage)?;
     let index_path = snapshot.path.join("index");
     let message_path = snapshot.path.join(MESSAGE_FILE);
@@ -91,7 +91,7 @@ pub(super) fn prepare(
             native.map(|native| native.git),
             hook,
             Some(&index_path),
-            deadline,
+            patience.clone(),
             draft.author,
             cancelled,
         );
@@ -113,7 +113,7 @@ pub(super) fn prepare(
         outcome?;
         drop(snapshot.open_message()?);
     }
-    check_deadline(deadline, cancelled)?;
+    check_deadline(patience.deadline, cancelled)?;
     snapshot.read_message()
 }
 
@@ -128,7 +128,7 @@ pub(super) fn post_commit(
         git,
         Hook::PostCommit,
         None,
-        Instant::now() + POST_TIMEOUT,
+        Patience::new(git, POST_TIMEOUT),
         signature,
         cancelled,
     )
@@ -146,10 +146,11 @@ fn run(
     git: Option<&UserGit>,
     hook: Hook<'_>,
     index_path: Option<&Path>,
-    deadline: Instant,
+    patience: Patience,
     signature: &Signature,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
+    let deadline = patience.deadline;
     check_deadline(deadline, cancelled)?;
     read.verify()?;
     let mut command = match git {
@@ -184,7 +185,7 @@ fn run(
         Hook::PreCommit | Hook::PostCommit => {}
     }
     if git.is_some() {
-        return UserGit::mutate(command, deadline, cancelled)?.map_err(|failed| {
+        return UserGit::mutate(command, patience, cancelled)?.map_err(|failed| {
             let reason = failed
                 .first_line()
                 .map_or_else(|| ".".into(), |line| format!(": {line}"));

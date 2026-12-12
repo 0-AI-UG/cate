@@ -3,8 +3,14 @@
 //! remote named `origin` and leave the rest to Git's configuration.
 
 use super::{
-    RepositoryRead, branch_mutation::check_ready, comparison::commit_id, error, pull::verify_head,
-    pull_request::GitHubCredential, user_git::UserGit, worktrees::SelectedIndexCheckout,
+    RepositoryRead,
+    branch_mutation::check_ready,
+    comparison::commit_id,
+    error,
+    pull::verify_head,
+    pull_request::GitHubCredential,
+    user_git::{Patience, UserGit},
+    worktrees::SelectedIndexCheckout,
 };
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::PullFastForwardRequest};
 use reqwest::Url;
@@ -13,7 +19,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::AtomicBool,
-    time::Instant,
 };
 
 const MAX_URL_BYTES: usize = 4096;
@@ -21,7 +26,7 @@ const MAX_URL_BYTES: usize = 4096;
 pub(super) struct Transfer<'a> {
     pub(super) git: &'a UserGit,
     pub(super) credential: Option<&'a GitHubCredential>,
-    pub(super) deadline: Instant,
+    pub(super) patience: Patience,
     pub(super) cancelled: &'a AtomicBool,
 }
 
@@ -103,7 +108,7 @@ impl Transfer<'_> {
         arguments: &[&OsStr],
         refusal: &str,
     ) -> Result<PathBuf, RpcError> {
-        check_ready(self.deadline, self.cancelled)?;
+        check_ready(self.patience.deadline, self.cancelled)?;
         let selected = displayed
             .checkout
             .as_ref()
@@ -140,7 +145,7 @@ impl Transfer<'_> {
         let url = UserGit::output(
             command,
             MAX_URL_BYTES,
-            self.deadline,
+            self.patience.clone(),
             self.cancelled,
             "Git could not read the remote's address.",
         )?;
@@ -157,7 +162,7 @@ impl Transfer<'_> {
     }
 
     fn run(&self, command: Command, refusal: &str) -> Result<(), RpcError> {
-        UserGit::transfer(command, self.deadline, self.cancelled)?
+        UserGit::transfer(command, self.patience.clone(), self.cancelled)?
             .map_err(|failed| failed.everything(refusal))
     }
 }
