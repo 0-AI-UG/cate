@@ -4325,6 +4325,11 @@ Pull Requests list:
   all, as the prompt of "Review with…". The runtime builds it because a client
   holds only one history page. Scopes over 120,000 patch characters, or over the
   127 KiB a prompt takes, are refused whole.
+- After the agent is picked, the review asks where it runs: a Review panel on a
+  canvas offers new spots and the canvas's terminals in the placement picker, a
+  docked one offers a new tab and the docked terminals. An open terminal keeps
+  its panel and title; `ReplacePanel` ends its shell and moves it to the reviewed
+  checkout. The runtime refuses one that runs a program.
 - `agent.pollEditHistory` binds a page to an epoch and durable edit revision,
   wakes after persistence and rechecks trust before publishing. History and diff
   fetches run concurrently; a new page keeps the source filter and expanded

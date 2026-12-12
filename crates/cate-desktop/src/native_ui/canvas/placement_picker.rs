@@ -8,12 +8,12 @@
 use super::WorkspaceCanvas;
 use cate_desktop::CanvasViewport;
 use cate_model::{
-    CanvasId, Operation, PanelDefinition, PanelSize, Point, Rect, WorktreeId,
+    CanvasId, NodeId, Operation, PanelDefinition, PanelId, PanelSize, Point, Rect, WorktreeId,
     canvas::{PlacementContext, PlacementPlan, nudge_to_free, plan_placement},
 };
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, KeyDownEvent, MouseButton, MouseMoveEvent, Role, Window,
-    component::ActiveTheme, div, prelude::*, px,
+    AnyElement, Context, CursorStyle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, Role,
+    Window, component::ActiveTheme, div, prelude::*, px,
 };
 use std::collections::BTreeMap;
 
@@ -23,6 +23,9 @@ mod phase4_canvas_store;
 /// Hands the creating operation to its runtime request.
 pub(super) type Submit = Box<dyn FnOnce(&WorkspaceCanvas, Operation) -> bool>;
 
+/// Hands the picked open panel to its runtime request.
+type Choose = Box<dyn FnOnce(&WorkspaceCanvas, &PanelId) -> bool>;
+
 /// A new panel waiting for its spot.
 pub(super) struct PendingPlacement {
     pub definition: &'static PanelDefinition,
@@ -31,6 +34,8 @@ pub(super) struct PendingPlacement {
     pub submit: Submit,
     canvas: CanvasId,
     candidates: Vec<Rect>,
+    /// The open panels that can be picked instead of a new one.
+    existing: Option<ExistingPanels>,
     /// Free placement is armed, with the spot under the pointer.
     free: Option<Option<Rect>>,
     /// The camera before the picker framed the spots.
@@ -42,6 +47,28 @@ pub(super) struct PendingPlacement {
 impl PendingPlacement {
     fn cancelled_camera(&self, current_canvas: Option<&CanvasId>) -> Option<(Point, f64)> {
         (current_canvas == Some(&self.canvas)).then_some(self.camera)
+    }
+}
+
+/// Open panels offered next to the spots (Electron's availability "both").
+pub(super) struct ExistingPanels {
+    pub panels: Vec<(NodeId, PanelId)>,
+    pub choose: Choose,
+}
+
+/// What a number key or Enter picks: the spots count first.
+#[derive(Debug, PartialEq, Eq)]
+enum Choice {
+    New(usize),
+    Existing(usize),
+}
+
+fn numbered(number: usize, spots: usize, existing: usize) -> Option<Choice> {
+    let index = number.checked_sub(1).filter(|index| *index < 9)?;
+    if index < spots {
+        Some(Choice::New(index))
+    } else {
+        (index < spots + existing).then(|| Choice::Existing(index - spots))
     }
 }
 
@@ -102,6 +129,7 @@ impl WorkspaceCanvas {
         worktree: Option<WorktreeId>,
         submit: Submit,
         candidates: Vec<Rect>,
+        existing: Option<ExistingPanels>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -110,7 +138,14 @@ impl WorkspaceCanvas {
         };
         let camera = (self.origin, self.zoom);
         let view = self.viewport(window).map(CanvasViewport::canvas_bounds);
-        if let Some(bounds) = bounding(&candidates)
+        let mut framed = candidates.clone();
+        if let Some(board) = self.canvas()
+            && let Some(existing) = &existing
+        {
+            let nodes = existing.panels.iter().map(|(node, _)| node);
+            framed.extend(nodes.filter_map(|node| Some(board.nodes.get(node)?.rect)));
+        }
+        if let Some(bounds) = bounding(&framed)
             && view.is_none_or(|view| !inside(view, bounds))
         {
             self.fit_rect(window, bounds);
@@ -122,6 +157,7 @@ impl WorkspaceCanvas {
             submit,
             canvas,
             candidates,
+            existing,
             free: None,
             camera,
             wants_keys: true,
@@ -146,6 +182,41 @@ impl WorkspaceCanvas {
                 (self.origin, self.zoom) = camera;
             }
             cx.notify();
+        }
+    }
+
+    /// Whether the waiting picker offers a panel of `node`.
+    pub(super) fn placement_offers(&self, node: &NodeId) -> bool {
+        self.dock_state
+            .placement
+            .as_ref()
+            .filter(|pending| self.canvas.as_ref() == Some(&pending.canvas))
+            .and_then(|pending| pending.existing.as_ref())
+            .is_some_and(|existing| existing.panels.iter().any(|(offered, _)| offered == node))
+    }
+
+    /// Ends the picker with an open panel, restoring the camera.
+    fn pick_existing(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(panel) = self
+            .dock_state
+            .placement
+            .as_ref()
+            .and_then(|pending| pending.existing.as_ref()?.panels.get(index))
+            .map(|(_, panel)| panel.clone())
+            .filter(|panel| self.document.panels.contains_key(panel))
+        else {
+            return;
+        };
+        let Some(pending) = self.dock_state.placement.take() else {
+            return;
+        };
+        cx.notify();
+        let Some(camera) = pending.cancelled_camera(self.canvas.as_ref()) else {
+            return;
+        };
+        (self.origin, self.zoom) = camera;
+        if let Some(existing) = pending.existing {
+            self.layout_send_failed = !(existing.choose)(self, &panel);
         }
     }
 
@@ -208,15 +279,19 @@ impl WorkspaceCanvas {
                 cx.notify();
             }
             key => {
-                let count = pending.candidates.len().min(9);
-                let Some(number) = key
-                    .parse::<usize>()
+                let existing = pending
+                    .existing
+                    .as_ref()
+                    .map_or(0, |open| open.panels.len());
+                match key
+                    .parse()
                     .ok()
-                    .filter(|number| (1..=count).contains(number))
-                else {
-                    return false;
-                };
-                self.pick_placement(number - 1, window, cx);
+                    .and_then(|number| numbered(number, pending.candidates.len(), existing))
+                {
+                    Some(Choice::New(index)) => self.pick_placement(index, window, cx),
+                    Some(Choice::Existing(index)) => self.pick_existing(index, cx),
+                    None => return false,
+                }
             }
         }
         cx.stop_propagation();
@@ -273,6 +348,10 @@ impl WorkspaceCanvas {
             theme.muted_foreground,
         );
         let mut out = Vec::new();
+        let existing: &[_] = pending
+            .existing
+            .as_ref()
+            .map_or(&[], |existing| &existing.panels);
         if let Some(ghost) = pending.free {
             out.push(
                 div()
@@ -327,6 +406,7 @@ impl WorkspaceCanvas {
                         .role(Role::Button)
                         .aria_label(format!("Create new {label} at position {}", index + 1))
                         .border(px(if best { 2.5 } else { 1.5 }))
+                        .when(!existing.is_empty(), |ghost| ghost.border_dashed())
                         .border_color(accent.opacity(if best { 0.95 } else { 0.6 }))
                         .bg(accent.opacity(if best { 0.13 } else { 0.08 }))
                         .cursor_pointer()
@@ -337,15 +417,31 @@ impl WorkspaceCanvas {
                             view.pick_placement(index, window, cx);
                         }))
                         .child(badge(
-                            if best { "Best" } else { "New panel" },
+                            match (best, existing.is_empty()) {
+                                (true, true) => "Best",
+                                (true, false) => "New · Recommended",
+                                (false, _) => "New panel",
+                            },
                             Some(index + 1),
                         ))
                         .into_any_element(),
                 );
             }
         }
-        let count = pending.candidates.len().min(9);
+        out.extend(self.render_existing(existing, pending.candidates.len(), viewport, accent, cx));
+        let count = (pending.candidates.len() + existing.len()).min(9);
         let hint = match pending.free {
+            None if pending.existing.is_some() => {
+                let keys = if count > 1 {
+                    format!("1–{count}")
+                } else {
+                    "1".to_owned()
+                };
+                let kind = pending.definition.label.to_lowercase();
+                format!(
+                    "Choose a new or existing {kind} panel · {keys} · F anywhere · Esc to cancel"
+                )
+            }
             Some(_) => "Click anywhere to place · F to go back · Esc to cancel".to_owned(),
             None if count > 1 => {
                 format!("Pick a spot · 1–{count} or click a ghost · F anywhere · Esc to cancel")
@@ -378,6 +474,81 @@ impl WorkspaceCanvas {
                 .into_any_element(),
         );
         out
+    }
+}
+
+impl WorkspaceCanvas {
+    /// The "Use …" buttons over each node that holds an offered panel.
+    fn render_existing(
+        &self,
+        existing: &[(NodeId, PanelId)],
+        spots: usize,
+        viewport: CanvasViewport,
+        accent: Hsla,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(board) = self.canvas() else {
+            return Vec::new();
+        };
+        let mut nodes: Vec<(&NodeId, Vec<AnyElement>)> = Vec::new();
+        for (index, (node, panel)) in existing.iter().enumerate() {
+            let Some(record) = self.document.panels.get(panel) else {
+                continue;
+            };
+            let title = self.terminal_tab_title(panel, &record.title).into_owned();
+            let button = div()
+                .id(("canvas-placement-existing", index))
+                .role(Role::Button)
+                .aria_label(format!("Use {title}"))
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .max_w(px(280.0))
+                .px(px(9.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .bg(accent.opacity(0.92))
+                .text_color(gpui_kit::white())
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.pick_existing(index, cx);
+                }))
+                .child(
+                    div()
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .child((spots + index + 1).to_string()),
+                )
+                .child(div().truncate().child(format!("Use {title}")))
+                .into_any_element();
+            match nodes.iter_mut().find(|(offered, _)| *offered == node) {
+                Some((_, buttons)) => buttons.push(button),
+                None => nodes.push((node, vec![button])),
+            }
+        }
+        nodes
+            .into_iter()
+            .filter_map(|(node, buttons)| {
+                let rect = screen_rect(viewport, board.nodes.get(node)?.rect)?;
+                Some(
+                    frame(rect)
+                        .bg(accent.opacity(0.1))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(5.0))
+                                .p(px(7.0))
+                                .rounded(px(9.0))
+                                .bg(gpui_kit::black().opacity(0.72))
+                                .children(buttons),
+                        )
+                        .into_any_element(),
+                )
+            })
+            .collect()
     }
 }
 
@@ -499,6 +670,18 @@ mod tests {
         );
         let placed = PlacementPlan::Place(spot(280.0, 180.0));
         assert_eq!(usable_spots(placed.clone(), minimum), Some(placed));
+    }
+
+    #[test]
+    fn numbers_pick_the_spots_before_the_open_panels() {
+        assert_eq!(numbered(1, 2, 2), Some(Choice::New(0)));
+        assert_eq!(numbered(2, 2, 2), Some(Choice::New(1)));
+        assert_eq!(numbered(3, 2, 2), Some(Choice::Existing(0)));
+        assert_eq!(numbered(4, 2, 2), Some(Choice::Existing(1)));
+        assert_eq!(numbered(5, 2, 2), None);
+        assert_eq!(numbered(0, 2, 2), None);
+        assert_eq!(numbered(10, 2, 20), None);
+        assert_eq!(numbered(1, 0, 1), Some(Choice::Existing(0)));
     }
 
     #[test]

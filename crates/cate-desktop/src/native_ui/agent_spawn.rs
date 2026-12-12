@@ -9,11 +9,12 @@ use cate_protocol::RpcErrorCode;
 use cate_protocol::agent_rpc::{HookModeChange, HookPolicySnapshot, SourceLines};
 use cate_protocol::screen_rpc::ScreenExit;
 use cate_protocol::terminal_rpc::{
-    AgentSetup, AgentSetupAction, LaunchOutcome, SessionInfo, SessionState, StopRequest,
+    AgentSetup, AgentSetupAction, LaunchOutcome, SessionId, SessionInfo, SessionState, StopRequest,
 };
 use gpui_kit::{Image, ImageFormat};
 use std::sync::{Arc, LazyLock};
 
+const TERMINAL_BUSY: &str = "That terminal is busy. Choose another one or a new terminal.";
 const PROVIDER_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 /// How often open Providers settings re-probe the CLIs (legacy setup watch).
 const SETUP_REFRESH: std::time::Duration = std::time::Duration::from_secs(15);
@@ -126,6 +127,16 @@ impl AgentSpawnScreen {
         Some(saved.copied().unwrap_or_default())
     }
 
+    /// The agents that can take a prompt: their Cate integration is on.
+    pub fn integrated(&self) -> Option<Vec<AgentProvider>> {
+        let agents = self.agents.as_ref()?.iter().copied();
+        Some(
+            agents
+                .filter(|&provider| self.hook_mode(provider) != Some(AgentHookMode::Off))
+                .collect(),
+        )
+    }
+
     /// The lines an agent terminal session changed, when it changed any.
     pub fn changed_lines(
         &self,
@@ -137,6 +148,28 @@ impl AgentSpawnScreen {
     }
 }
 
+/// The session an agent may take over: one that is not starting or stopping.
+/// The runtime refuses a terminal that runs a program.
+fn idle_session(client: &LocalReconnectSession, panel: &PanelId) -> Result<SessionId, String> {
+    let session = client
+        .session()
+        .terminal_sessions()
+        .last_catalog()
+        .and_then(|(catalog, _)| {
+            catalog
+                .sessions
+                .iter()
+                .find(|session| &session.id.panel == panel)
+        })
+        .ok_or("That terminal is not ready. Try again.")?;
+    match session.state {
+        SessionState::Starting | SessionState::Continuing | SessionState::Stopping => {
+            Err(TERMINAL_BUSY.into())
+        }
+        _ => Ok(session.id.clone()),
+    }
+}
+
 struct Opening {
     edit: Option<LocalEditId>,
     epoch: EpochId,
@@ -145,6 +178,9 @@ struct Opening {
     setup: Option<AgentSetupAction>,
     /// What the agent starts with, such as a review of recorded edits.
     prompt: Option<String>,
+    /// The session of the terminal the agent takes over. It must be gone
+    /// before the agent starts in the panel.
+    replaced: Option<SessionId>,
     launched: bool,
     /// The runtime was too busy to take the launch.
     busy: Option<Busy>,
@@ -294,8 +330,13 @@ impl AgentSpawn {
         if setup.is_some() && self.screen.setup.is_some() {
             return Err("Another agent setup is still running.".into());
         }
-        let Operation::CreatePanel { id, panel, .. } = &mut operation else {
-            return Err(format!("{name} could not be started."));
+        let (id, panel, replaced) = match &mut operation {
+            Operation::CreatePanel { id, panel, .. } => (id, panel, None),
+            Operation::ReplacePanel { id, panel } if setup.is_none() => {
+                let session = idle_session(client, id)?;
+                (id, panel, Some(session))
+            }
+            _ => return Err(format!("{name} could not be started.")),
         };
         if let Some(action) = setup {
             // Legacy titled its setup terminals "Install Codex", "Sign in to Codex".
@@ -347,14 +388,16 @@ impl AgentSpawn {
             provider,
             setup,
             prompt: None,
+            replaced,
             launched: false,
             busy: None,
         });
         Ok(())
     }
 
-    /// Queue a new terminal whose agent starts with a review of recorded
-    /// edits (legacy "Review with…").
+    /// Queue an agent that starts with a review of recorded edits (legacy
+    /// "Review with…"), in a new terminal or in place of an idle one's shell.
+    /// A reused terminal keeps its title.
     pub fn pick_review(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -531,6 +574,10 @@ impl AgentSpawn {
                 .find(|pending| pending.id == edit)
                 .map(|pending| pending.issue.is_some());
             match pending {
+                Some(true) if opening.replaced.is_some() => {
+                    let _ = client.withdraw(edit);
+                    Some(TERMINAL_BUSY.into())
+                }
                 Some(true) => {
                     let _ = client.withdraw(edit);
                     Some(format!("A terminal for {name} could not be created."))
@@ -553,6 +600,7 @@ impl AgentSpawn {
             && opening.busy.is_none_or(|busy| busy.retry <= now)
             && let Some(mut request) =
                 terminals.agent_launch_request(&opening.panel, opening.provider)
+            && opening.replaced.as_ref() != Some(&request.terminal.session)
         {
             request.setup = opening.setup;
             request.prompt = opening.prompt.clone();
@@ -801,6 +849,7 @@ mod tests {
             provider: AgentProvider::Codex,
             setup: None,
             prompt: None,
+            replaced: None,
             launched: true,
             busy: None,
         };
@@ -822,6 +871,7 @@ mod tests {
                 provider: AgentProvider::Codex,
                 setup: None,
                 prompt: None,
+                replaced: None,
                 launched: false,
                 busy: None,
             }),

@@ -17,6 +17,7 @@ fn cancelling_placement_restores_the_original_camera_only_for_its_canvas() {
             width: 400.0,
             height: 300.0,
         }],
+        existing: None,
         free: None,
         camera: saved,
         wants_keys: true,

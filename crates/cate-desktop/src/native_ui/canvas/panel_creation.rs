@@ -56,6 +56,7 @@ impl WorkspaceCanvas {
                         worktree,
                         Box::new(submit),
                         candidates,
+                        None,
                         window,
                         cx,
                     );

@@ -73,6 +73,8 @@ pub(super) enum NodeEmphasis {
     Peeked,
     /// Of the checkout the canvas lens is on, in its color.
     Worktree(Hsla),
+    /// Offered by the placement picker.
+    Eligible,
     Idle,
 }
 
@@ -118,6 +120,10 @@ impl NodeEmphasis {
             Self::Worktree(color) => shadows.extend([
                 shadow(0.0, 0.0, 1.5, color.opacity(0.28)),
                 shadow(0.0, 18.0, -4.0, color.opacity(0.2)),
+            ]),
+            Self::Eligible => shadows.extend([
+                shadow(0.0, 0.0, 3.0, focus),
+                shadow(0.0, 0.0, 8.0, focus.opacity(0.2)),
             ]),
             Self::Idle => {}
         }

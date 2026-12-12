@@ -64,6 +64,7 @@ mod relation_drop;
 mod relations;
 mod reveal;
 mod review_panel;
+mod review_terminal;
 mod shortcuts;
 mod surface_picker;
 mod tab_menu;
@@ -1514,7 +1515,11 @@ impl WorkspaceCanvas {
                 let mut shown = Vec::new();
                 self.active_panels(&node.dock, &mut shown);
                 let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
-                let emphasis = outline.unwrap_or(emphasis);
+                let emphasis = if self.placement_offers(id) {
+                    node_dock::NodeEmphasis::Eligible
+                } else {
+                    outline.unwrap_or(emphasis)
+                };
                 let mut terminals = BTreeSet::new();
                 for panel in &shown {
                     if demanded.len() < cate_client::MAX_CLIENT_SCREENS

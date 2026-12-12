@@ -236,6 +236,22 @@ impl SetupWorkspace {
         );
     }
 
+    async fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let waited = tokio::time::timeout(Duration::from_secs(15), async {
+            while !done(self) {
+                self.step().await;
+            }
+        })
+        .await;
+        let states: Vec<_> = self
+            .terminals
+            .panes()
+            .values()
+            .map(|pane| &pane.session)
+            .collect();
+        assert!(waited.is_ok(), "{what} never came: {states:?}");
+    }
+
     fn setup(&self, provider: AgentProvider) -> &AgentSetup {
         self.owner
             .screen()
@@ -976,6 +992,97 @@ async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_cla
     })
     .await
     .expect("shared native agent roster refresh deadline");
+}
+
+/// Electron's "Review with…" in a terminal that is already open: its shell
+/// ends and the agent runs in its place. One that runs a program is refused.
+#[tokio::test]
+async fn a_review_takes_over_an_open_terminal_but_not_a_busy_one() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let provider = AgentProvider::Codex;
+        let bridge = std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI");
+        let mut workspace = SetupWorkspace::open(&[provider], Some(bridge.into())).await;
+        let codex = workspace.workspace.parent().unwrap().join("bin/codex");
+        fs::write(codex, TYPED_CODEX).unwrap();
+        // The first agent makes the terminal; it runs there, so it is busy.
+        let panel = workspace.start(provider, None);
+        workspace.wait_until_running(&panel).await;
+        workspace.wait_for_launch(provider).await;
+        let session = |workspace: &SetupWorkspace| {
+            workspace.terminals.panes()[&workspace.wanted[0]]
+                .session
+                .clone()
+        };
+        let first = session(&workspace);
+        let review = |workspace: &mut SetupWorkspace, prompt: &str| {
+            let epoch = super::super::layout_session::editable_epoch(&workspace.client)
+                .unwrap()
+                .clone();
+            let document = &workspace
+                .client
+                .session()
+                .core()
+                .projection()
+                .unwrap()
+                .confirmed()
+                .document;
+            let record = document.panels[&workspace.wanted[0]].clone();
+            workspace.owner.pick_review(
+                &mut workspace.client,
+                epoch,
+                provider,
+                prompt.into(),
+                Operation::ReplacePanel {
+                    id: workspace.wanted[0].clone(),
+                    panel: record,
+                },
+            )
+        };
+        review(&mut workspace, "Too early").unwrap();
+        let refused = loop {
+            workspace.step_runtime().await;
+            if let Some(notice) = workspace
+                .owner
+                .reconcile(Some(&mut workspace.client), &workspace.terminals)
+            {
+                break notice;
+            }
+        };
+        assert_eq!(refused, super::TERMINAL_BUSY);
+        assert_eq!(
+            session(&workspace).id,
+            first.id,
+            "the program keeps running"
+        );
+        assert_eq!(workspace.launches(provider).len(), 1);
+
+        // Stopped, the terminal is free again.
+        workspace.force_fixture_stop(&panel).await;
+        workspace
+            .until("the stop", |workspace| {
+                session(workspace).state == SessionState::Exited
+            })
+            .await;
+        review(&mut workspace, "Review the edits").unwrap();
+        workspace
+            .until("the second launch", |workspace| {
+                workspace.launches(provider).len() == 2
+            })
+            .await;
+        let typed = workspace.workspace.join("codex.typed");
+        workspace
+            .until("the prompt", |_| {
+                fs::read_to_string(&typed).unwrap_or_default() == "Review the edits\r"
+            })
+            .await;
+        assert_ne!(session(&workspace).id, first.id, "the shell was replaced");
+        let projection = workspace.client.session().core().projection().unwrap();
+        let panels = &projection.confirmed().document.panels;
+        assert_eq!(panels.len(), 1, "no other terminal was made");
+        assert_eq!(panels[&panel].title, "Terminal");
+    })
+    .await
+    .expect("reused terminal review deadline");
 }
 
 /// Legacy "starts a terminal review with the selected edits".

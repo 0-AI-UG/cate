@@ -864,7 +864,7 @@ fn render_diff(
 }
 
 /// Legacy "Review with…": the picked agent reviews the shown scope in a new
-/// terminal.
+/// terminal or one that is already open.
 fn review_with_menu(
     panel: &PanelId,
     screen: &ReviewScreen,
@@ -882,8 +882,9 @@ fn review_with_menu(
         .disabled(agents.is_none() || !recorded || screen.error.is_some())
         .dropdown_menu(move |mut menu, _, _| {
             if choices.is_empty() {
-                return menu
-                    .item(PopupMenuItem::new("No agent CLI is installed here").disabled(true));
+                return menu.item(
+                    PopupMenuItem::new("No agent CLI has Cate integration on").disabled(true),
+                );
             }
             for &provider in &choices {
                 let (canvas, panel, source) = (canvas.clone(), panel.clone(), source.clone());
