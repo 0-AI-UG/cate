@@ -399,18 +399,22 @@ impl Fixture {
     }
 
     fn seed_review(&mut self, report: &Path) -> Result {
-        let mut build = cargo();
-        build.args([
-            "test",
-            "--no-run",
-            "-p",
-            "cate-engine",
-            "--test",
-            "trusted_processes",
-        ]);
-        let harness = building::executables(build, None, "test", &["trusted_processes"])?
-            .remove("trusted_processes")
-            .ok_or("Cargo did not report the Review fixture producer")?;
+        let harness = if let Some(path) = std::env::var_os("CATE_NATIVE_FIXTURE_REVIEW_SEED") {
+            PathBuf::from(path).canonicalize()?
+        } else {
+            let mut build = cargo();
+            build.args([
+                "test",
+                "--no-run",
+                "-p",
+                "cate-engine",
+                "--test",
+                "trusted_processes",
+            ]);
+            building::executables(build, None, "test", &["trusted_processes"])?
+                .remove("trusted_processes")
+                .ok_or("Cargo did not report the Review fixture producer")?
+        };
         crate::run(
             std::process::Command::new(&harness)
                 .args([
