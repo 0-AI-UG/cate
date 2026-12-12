@@ -92,6 +92,18 @@ pub(in crate::native_ui) fn pull_request_intent(
     })
 }
 
+/// The checkout Cate made for a pull request of the workspace's origin.
+pub(in crate::native_ui) fn pull_request_checkout(
+    inventory: &WorktreeInventory,
+    number: u32,
+) -> Option<&LinkedWorktree> {
+    let prefix = format!("pr-{number}-");
+    inventory.linked.iter().find(|linked| {
+        matches!(&linked.registration, FilePath::Utf8(name) if name.starts_with(&prefix))
+            && can_review(inventory, linked)
+    })
+}
+
 /// A verified linked checkout Cate does not own yet. Showing its Changes
 /// adopts it first, since the runtime reads only owned checkouts.
 pub(in crate::native_ui) fn can_adopt(

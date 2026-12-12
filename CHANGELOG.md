@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The Rust desktop Repository overlay lists your GitHub pull requests with search, sort, filters and sign-in through the GitHub CLI, and opens one in its own worktree.
+
 - Desktop browser status queries distinguish an answering control process from an available renderer.
 
 - The Unix desktop owns one browser host per workspace and reaps it on workspace close or device exit.

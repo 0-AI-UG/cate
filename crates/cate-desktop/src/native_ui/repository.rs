@@ -1,6 +1,7 @@
 use super::{
     bind_button_action,
     design::{self, Glyph},
+    pull_requests::{PullRequestsIntent, PullRequestsScreen},
     repository_diff,
 };
 use crate::native_ui::design::ui_px;
@@ -39,6 +40,10 @@ use combined::{CombinedRepository, CombinedRow};
 #[path = "repository_worktrees.rs"]
 pub(super) mod worktrees;
 
+#[path = "repository_pull_requests.rs"]
+mod pull_request_list;
+use pull_request_list::PullRequestListView;
+
 #[path = "repository_images.rs"]
 pub(super) mod images;
 use images::{ImagePatch, ImagePreview, ImagePreviews, ImageSide};
@@ -73,6 +78,9 @@ pub(super) struct RepositorySnapshot {
     pub error: Option<String>,
     pub refresh_error: Option<String>,
     pub sources: Option<RepositorySources>,
+    pub pull_requests: Arc<PullRequestsScreen>,
+    /// The list row whose "Open in Cate" is running.
+    pub opening_pull_request: Option<InspectPullRequestRequest>,
 }
 
 /// The Display menu's "Copy apply command". The session reads the command and
@@ -195,6 +203,8 @@ impl Default for RepositorySnapshot {
             error: None,
             refresh_error: None,
             sources: None,
+            pull_requests: Arc::default(),
+            opening_pull_request: None,
         }
     }
 }
@@ -414,6 +424,10 @@ pub(super) enum RepositoryAction {
     ReviewWorktree(Box<LinkedWorktree>),
     ReviewPrimary,
     PreparePullRequestCheckout,
+    PullRequests(PullRequestsIntent),
+    /// The list's "Open in Cate": checks the pull request out, or shows the
+    /// checkout it already has.
+    OpenPullRequest(InspectPullRequestRequest),
     InspectPullRequest(InspectPullRequestRequest),
     CheckoutPullRequest(CheckoutPullRequestRequest),
     DismissPullRequestCheckout,
@@ -471,6 +485,7 @@ pub(super) struct RepositoryPane {
     wrap_diff: bool,
     diff_context: DiffContext,
     pull_request_url: Option<Entity<InputState>>,
+    pull_requests: PullRequestListView,
     commit_input: Option<RepositoryCommitInput>,
     branch_input: Option<RepositoryBranchInput>,
 }
@@ -519,6 +534,7 @@ impl RepositoryPane {
     ) -> Self {
         if tab == RepositoryTab::PullRequests {
             on_action(RepositoryAction::Worktrees);
+            on_action(RepositoryAction::PullRequests(PullRequestsIntent::Show));
         }
         Self {
             snapshot,
@@ -531,6 +547,7 @@ impl RepositoryPane {
             wrap_diff: false,
             diff_context: DiffContext::default(),
             pull_request_url: None,
+            pull_requests: PullRequestListView::default(),
             commit_input: None,
             branch_input: None,
         }
@@ -546,6 +563,9 @@ impl RepositoryPane {
             RepositoryTab::SourceControl => RepositoryAction::CompareCombined,
             RepositoryTab::PullRequests => RepositoryAction::Worktrees,
         });
+        if tab == RepositoryTab::PullRequests {
+            (self.on_action)(RepositoryAction::PullRequests(PullRequestsIntent::Show));
+        }
         cx.notify();
     }
 
@@ -609,6 +629,14 @@ impl RepositoryPane {
         if let Some(command) = copied_command(&self.snapshot.apply_command, &snapshot.apply_command)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
+        }
+        // "Open in Cate" ends by showing the checkout's Changes.
+        if self.tab == RepositoryTab::PullRequests
+            && self.snapshot.sources.is_some()
+            && snapshot.sources.is_none()
+            && snapshot.checkout.is_some()
+        {
+            self.tab = RepositoryTab::SourceControl;
         }
         self.snapshot = snapshot;
         cx.notify();
@@ -2458,6 +2486,7 @@ impl Render for RepositoryPane {
                         worktrees.pull_requests(self.pull_request_url.as_ref(), cx)
                     }),
                 )
+                .child(self.pull_request_list(window, cx))
                 .into_any_element();
         }
         let body = if let Some(RepositorySources::Worktrees(worktrees)) = &self.snapshot.sources {
@@ -2623,19 +2652,21 @@ mod tests {
     }
 
     #[test]
-    fn pull_requests_tab_asks_for_the_checkout_inventory() {
+    fn pull_requests_tab_asks_for_the_checkout_inventory_and_the_list() {
         use std::{cell::RefCell, rc::Rc};
         let actions = Rc::new(RefCell::new(Vec::new()));
         for tab in [RepositoryTab::SourceControl, RepositoryTab::PullRequests] {
             let received = Rc::clone(&actions);
             let pane = RepositoryPane::new(Arc::default(), tab, move |action| {
-                received
-                    .borrow_mut()
-                    .push(matches!(action, RepositoryAction::Worktrees));
+                received.borrow_mut().push(match action {
+                    RepositoryAction::Worktrees => "checkouts",
+                    RepositoryAction::PullRequests(PullRequestsIntent::Show) => "list",
+                    _ => "other",
+                });
             });
             assert_eq!(pane.tab, tab);
         }
-        assert_eq!(*actions.borrow(), [true]);
+        assert_eq!(*actions.borrow(), ["checkouts", "list"]);
     }
 
     #[test]

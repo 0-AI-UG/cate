@@ -43,6 +43,7 @@ crate::rpc::methods! {
     CleanupBranches, CLEANUP_BRANCHES, "repository.cleanupBranches", CleanupBranchesRequest => BranchCleanupReceipt, Workspace, 45000;
     ReadStash, READ_STASH, "repository.readStash", StashStateRequest => StashState, Workspace, 10000;
     ApplyStash, APPLY_STASH, "repository.applyStash", StashRequest => (), Workspace, 45000;
+    Remotes, REMOTES, "repository.remotes", () => Vec<RepositoryRemote>, Workspace, 10000;
     FetchRemote, FETCH_REMOTE, "repository.fetchRemote", FetchRemoteRequest => (), Workspace, 120000;
     PullFastForward, PULL_FAST_FORWARD, "repository.pullFastForward", PullFastForwardRequest => (), Workspace, 120000;
     PushBranch, PUSH_BRANCH, "repository.pushBranch", PushBranchRequest => (), Workspace, 120000;
@@ -995,6 +996,22 @@ pub struct BranchInventory {
     /// A full commit ID, including when HEAD is detached.
     pub head: Option<String>,
     pub branches: Vec<Branch>,
+}
+
+/// The most remotes `repository.remotes` lists, and the longest name in bytes.
+/// A checkout past either limit is an error, not a shortened list.
+pub const MAX_REMOTES: usize = 256;
+pub const MAX_REMOTE_NAME_BYTES: usize = 1024;
+
+/// A configured Git remote. Its address stays in the runtime, since it can
+/// contain credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryRemote {
+    pub name: FilePath,
+    /// `owner/name` as configured, or none for a remote outside github.com.
+    /// GitHub ignores its case.
+    pub github: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

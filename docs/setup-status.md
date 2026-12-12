@@ -221,7 +221,9 @@ in Git history and the sibling checkout.
 - Git reads use pinned Gitoxide, and repository watches follow refs.
 - The Repository overlay (sidebar button, Command-Shift-G, palette) has
   Source Control and Pull Requests tabs over the canvas. Pull Requests
-  holds the pull request checkout by URL.
+  lists the `gh` account's authored and review-requested pull requests with
+  search, sort, filters and device-code sign-in, and checks one out from its
+  row or by URL. Tested only against a fixture `gh`.
 - Repository Source Control shows Changes, Staged, Working Tree, the latest
   30 commits and branch comparisons in a virtualized diff viewer. Like
   Electron, the diff header has Collapse all and a Display menu (Split
@@ -539,17 +541,16 @@ in Git history and the sibling checkout.
 - A disconnect during return to Welcome can leave a read-only preview
   retained.
 - A Files panel bound to a checkout outside the workspace shows it as
-  unavailable; browsing it needs a separate admitted connection. Create,
-  rename, paste and trash in a bound panel have no live test yet.
+  unavailable; browsing it needs a separate admitted connection.
 - The shared-draft test for two Files views of one file fails most runs: the
   editor download ends early. The cause is unknown.
 
 ### Repository, Worktrees and Review
 
 - Installed Kiro acceptance for Review fragments.
-- The Repository Pull Requests list (legacy `PullRequestsOverview`: GitHub
-  authored and review-requested pull requests, search, sort, filters and
-  sign-in). Only the checkout by URL exists.
+- Pull Requests leftovers: GitHub settings, the Repository remote picker and
+  link, and opening a Review panel and the chosen agents after a checkout,
+  where the overlay shows the checkout's Changes instead.
 - More Git mutations in the Repository overlay and descriptor-bound Git
   metadata access. The worktree menu creates, updates, merges and discards
   checkouts, but has no base branch picker and refuses to discard a checkout

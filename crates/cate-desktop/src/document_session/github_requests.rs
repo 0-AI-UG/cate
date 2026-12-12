@@ -1,0 +1,184 @@
+//! The host's GitHub account, its pull requests and the checkout's remotes.
+//! `gh` may take a while, so answers are collected when they arrive.
+
+use cate_protocol::{
+    Message, Reply, RpcErrorCode, RpcMethod,
+    github_rpc::{
+        GitHubLoginOperation, GitHubLoginRequest, GitHubLoginState, Login, PullRequests,
+        PullRequestsRequest, PullRequestsResult,
+    },
+    repository_rpc::{Remotes, RepositoryRemote},
+};
+
+#[derive(Default)]
+pub(super) struct GitHubRequests {
+    next: u64,
+    queued: Vec<(u64, Message)>,
+    cancel: Vec<u64>,
+    list: Option<u64>,
+    list_result: Option<Result<PullRequestsResult, RpcErrorCode>>,
+    remotes: Option<u64>,
+    remotes_result: Option<Result<Vec<RepositoryRemote>, RpcErrorCode>>,
+    login: Option<u64>,
+    login_result: Option<Result<GitHubLoginState, RpcErrorCode>>,
+}
+
+impl GitHubRequests {
+    fn queue<M: RpcMethod>(&mut self, params: &M::Params) -> Option<u64> {
+        let id = self.next.checked_add(1)?;
+        let message = M::request(id, params).ok()?;
+        self.next = id;
+        self.queued.push((id, message));
+        Some(id)
+    }
+
+    /// Forgets a request whose answer no longer matters.
+    fn drop_request(&mut self, id: Option<u64>) {
+        let Some(id) = id else {
+            return;
+        };
+        let queued = self.queued.len();
+        self.queued.retain(|(other, _)| *other != id);
+        if self.queued.len() == queued {
+            self.cancel.push(id);
+        }
+    }
+
+    /// Asks for the list; an outstanding request already answers it.
+    pub(super) fn list(&mut self, refresh: bool) -> bool {
+        if self.list.is_none() {
+            self.list = self.queue::<PullRequests>(&PullRequestsRequest { refresh });
+        }
+        self.list.is_some()
+    }
+
+    /// Asks for the remotes; an outstanding request already answers it.
+    pub(super) fn remotes(&mut self) -> bool {
+        if self.remotes.is_none() {
+            self.remotes = self.queue::<Remotes>(&());
+        }
+        self.remotes.is_some()
+    }
+
+    pub(super) fn take_remotes(&mut self) -> Option<Result<Vec<RepositoryRemote>, RpcErrorCode>> {
+        self.remotes_result.take()
+    }
+
+    /// Asks about the sign-in. Starting or cancelling replaces an
+    /// unanswered question about its state.
+    pub(super) fn login(&mut self, operation: GitHubLoginOperation) -> bool {
+        if operation == GitHubLoginOperation::State && self.login.is_some() {
+            return true;
+        }
+        let previous = self.login.take();
+        self.drop_request(previous);
+        self.login_result = None;
+        self.login = self.queue::<Login>(&GitHubLoginRequest { operation });
+        self.login.is_some()
+    }
+
+    pub(super) fn take_list(&mut self) -> Option<Result<PullRequestsResult, RpcErrorCode>> {
+        self.list_result.take()
+    }
+
+    pub(super) fn take_login(&mut self) -> Option<Result<GitHubLoginState, RpcErrorCode>> {
+        self.login_result.take()
+    }
+
+    pub(super) fn take_request(&mut self) -> Option<Message> {
+        if let Some(id) = self.cancel.pop() {
+            return Some(Message::Cancel { id });
+        }
+        (!self.queued.is_empty()).then(|| self.queued.remove(0).1)
+    }
+
+    /// Disconnect: drop answers that would describe a previous runtime.
+    pub(super) fn cancel(&mut self) {
+        for id in [self.list.take(), self.remotes.take(), self.login.take()] {
+            self.drop_request(id);
+        }
+        self.list_result = None;
+        self.remotes_result = None;
+        self.login_result = None;
+    }
+
+    pub(super) fn expire(&mut self, id: u64) {
+        self.receive(
+            id,
+            Reply::Error(cate_protocol::RpcError {
+                code: RpcErrorCode::DeadlineExceeded,
+                message: String::new(),
+            }),
+        );
+    }
+
+    pub(super) fn receive(&mut self, id: u64, reply: Reply) {
+        if self.list == Some(id) {
+            self.list = None;
+            self.list_result = Some(decode::<PullRequests>(reply));
+        } else if self.remotes == Some(id) {
+            self.remotes = None;
+            self.remotes_result = Some(decode::<Remotes>(reply));
+        } else if self.login == Some(id) {
+            self.login = None;
+            self.login_result = Some(decode::<Login>(reply));
+        }
+    }
+}
+
+fn decode<M: RpcMethod>(reply: Reply) -> Result<M::Output, RpcErrorCode> {
+    match reply {
+        Reply::Ok(value) => M::decode_output(value).map_err(|_| RpcErrorCode::Internal),
+        Reply::Error(error) => Err(error.code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(message: Option<Message>) -> u64 {
+        match message {
+            Some(Message::Request { id, .. }) => id,
+            other => panic!("expected a request: {other:?}"),
+        }
+    }
+
+    fn state(code: &str) -> GitHubLoginState {
+        GitHubLoginState {
+            code: Some(code.into()),
+            ..GitHubLoginState::default()
+        }
+    }
+
+    #[test]
+    fn one_list_request_answers_everyone_who_asks_meanwhile() {
+        let mut requests = GitHubRequests::default();
+        assert!(requests.list(false) && requests.list(true));
+        let sent = id(requests.take_request());
+        assert!(requests.take_request().is_none());
+        requests.expire(sent);
+        assert_eq!(
+            requests.take_list(),
+            Some(Err(RpcErrorCode::DeadlineExceeded))
+        );
+        assert_eq!(requests.take_list(), None);
+    }
+
+    #[test]
+    fn starting_a_sign_in_drops_the_answer_to_an_older_question() {
+        let mut requests = GitHubRequests::default();
+        assert!(requests.login(GitHubLoginOperation::State));
+        let old = id(requests.take_request());
+        assert!(requests.login(GitHubLoginOperation::Start));
+        assert!(
+            matches!(requests.take_request(), Some(Message::Cancel { id }) if id == old),
+            "the older question was not withdrawn"
+        );
+        let start = id(requests.take_request());
+        requests.receive(old, Login::reply(&state("OLD")).unwrap());
+        assert_eq!(requests.take_login(), None);
+        requests.receive(start, Login::reply(&state("NEW")).unwrap());
+        assert_eq!(requests.take_login(), Some(Ok(state("NEW"))));
+    }
+}

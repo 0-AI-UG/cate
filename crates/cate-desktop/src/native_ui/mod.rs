@@ -35,6 +35,7 @@ mod palette;
 mod panel_commands;
 mod pdf_viewer;
 mod presence_chrome;
+mod pull_requests;
 mod quit_blockers;
 mod relation_session;
 mod repository;

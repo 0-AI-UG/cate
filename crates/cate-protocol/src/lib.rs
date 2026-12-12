@@ -22,6 +22,7 @@ mod document;
 pub mod document_rpc;
 pub mod external_api;
 pub mod file_rpc;
+pub mod github_rpc;
 pub mod machine_folders;
 pub mod notification_rpc;
 pub mod pairing;
@@ -54,7 +55,7 @@ pub use document::{
 pub use rpc::{Message, MethodScope, MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod};
 
 /// Compatibility for the native protocol. This is independent of product releases.
-pub const COMPATIBILITY_VERSION: u32 = 253;
+pub const COMPATIBILITY_VERSION: u32 = 254;
 /// The native protocol is separate from the TypeScript application's wire format.
 pub const PROTOCOL_NAME: &str = "cate-native";
 /// Identity marker in the engine executable's path-free metadata response.

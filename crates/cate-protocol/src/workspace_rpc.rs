@@ -1,7 +1,7 @@
 use crate::{
     MethodSpec, agent_rpc, api, browser_data_rpc, browser_history_rpc, browser_password_rpc,
-    document_rpc, file_rpc, notification_rpc, presence_rpc, repository_rpc, runtime_rpc,
-    screen_rpc, skill_rpc, terminal_rpc, trust_rpc, tunnel_rpc,
+    document_rpc, file_rpc, github_rpc, notification_rpc, presence_rpc, repository_rpc,
+    runtime_rpc, screen_rpc, skill_rpc, terminal_rpc, trust_rpc, tunnel_rpc,
 };
 
 // Composition reuses declarations rather than restating names or policies.
@@ -84,6 +84,12 @@ const fn methods<const N: usize>() -> [MethodSpec; N] {
         index += 1;
         repository += 1;
     }
+    let mut github = 0;
+    while github < github_rpc::METHODS.len() {
+        result[index] = github_rpc::METHODS[github];
+        index += 1;
+        github += 1;
+    }
     let mut notification = 0;
     while notification < notification_rpc::METHODS.len() {
         result[index] = notification_rpc::METHODS[notification];
@@ -114,6 +120,7 @@ pub const METHODS: &[MethodSpec] = &methods::<
             + agent_rpc::METHODS.len()
             + skill_rpc::METHODS.len()
             + repository_rpc::METHODS.len()
+            + github_rpc::METHODS.len()
             + notification_rpc::METHODS.len()
             + tunnel_rpc::METHODS.len()
     },

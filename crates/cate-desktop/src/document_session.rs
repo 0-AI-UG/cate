@@ -15,6 +15,7 @@ mod direct_access_requests;
 mod file_import;
 mod file_snapshot;
 mod files_lanes;
+mod github_requests;
 mod historical_usage_requests;
 mod path_watch;
 mod power_requests;
@@ -75,6 +76,7 @@ pub use direct_access_requests::{DirectAccessCommand, DirectAccessResponse};
 use file_snapshot::{FileDownload, FileSink};
 pub use files_lanes::FilesView;
 use files_lanes::{FilesLaneIssue, FilesLanes};
+use github_requests::GitHubRequests;
 use historical_usage_requests::HistoricalUsageRequests;
 use power_requests::{LifetimeRequests, PowerRequests, WorkspaceSettingsRequests};
 use skill_catalog_mutations::SkillCatalogMutations;
@@ -381,6 +383,7 @@ pub struct LocalDocumentSession {
     agent_notifications: AgentNotificationRequests,
     workspace_warnings: WorkspaceWarningRequests,
     agent_launch_requests: AgentLaunchRequests,
+    github_requests: GitHubRequests,
     historical_usage_requests: HistoricalUsageRequests,
     agent_review: cate_client::AgentReviewConnection,
     agent_conversation: cate_client::AgentConversationConnection,
@@ -545,6 +548,7 @@ impl LocalDocumentSession {
             agent_notifications: AgentNotificationRequests::default(),
             workspace_warnings: WorkspaceWarningRequests::default(),
             agent_launch_requests: AgentLaunchRequests::default(),
+            github_requests: GitHubRequests::default(),
             historical_usage_requests: HistoricalUsageRequests::default(),
             agent_review: cate_client::AgentReviewConnection::default(),
             agent_conversation: cate_client::AgentConversationConnection::default(),
@@ -735,6 +739,40 @@ impl LocalDocumentSession {
     {
         self.agent_notification_connection()?;
         self.agent_launch_requests.take_limits()
+    }
+    pub(crate) fn request_pull_requests(&mut self, refresh: bool) -> bool {
+        self.agent_notification_connection().is_some() && self.github_requests.list(refresh)
+    }
+    pub(crate) fn take_pull_requests(
+        &mut self,
+    ) -> Option<Result<cate_protocol::github_rpc::PullRequestsResult, cate_protocol::RpcErrorCode>>
+    {
+        self.agent_notification_connection()?;
+        self.github_requests.take_list()
+    }
+    pub(crate) fn request_repository_remotes(&mut self) -> bool {
+        self.agent_notification_connection().is_some() && self.github_requests.remotes()
+    }
+    pub(crate) fn take_repository_remotes(
+        &mut self,
+    ) -> Option<
+        Result<Vec<cate_protocol::repository_rpc::RepositoryRemote>, cate_protocol::RpcErrorCode>,
+    > {
+        self.agent_notification_connection()?;
+        self.github_requests.take_remotes()
+    }
+    pub(crate) fn request_github_login(
+        &mut self,
+        operation: cate_protocol::github_rpc::GitHubLoginOperation,
+    ) -> bool {
+        self.agent_notification_connection().is_some() && self.github_requests.login(operation)
+    }
+    pub(crate) fn take_github_login(
+        &mut self,
+    ) -> Option<Result<cate_protocol::github_rpc::GitHubLoginState, cate_protocol::RpcErrorCode>>
+    {
+        self.agent_notification_connection()?;
+        self.github_requests.take_login()
     }
     pub(crate) fn request_agent_approval(&mut self) -> bool {
         self.agent_notification_connection().is_some()
@@ -2442,6 +2480,7 @@ impl LocalDocumentSession {
                 RequestOwner::HistoricalUsage => self.historical_usage_requests.expire(origin.id),
                 RequestOwner::AgentPrompt => self.agent_prompt.expire(origin.id),
                 RequestOwner::AgentLaunch => self.agent_launch_requests.expire(origin.id),
+                RequestOwner::GitHub => self.github_requests.expire(origin.id),
             }
         }
         Ok(progress)
@@ -2656,6 +2695,7 @@ impl LocalDocumentSession {
         self.agent_notifications = AgentNotificationRequests::default();
         self.workspace_warnings = WorkspaceWarningRequests::default();
         self.agent_launch_requests = AgentLaunchRequests::default();
+        self.github_requests = GitHubRequests::default();
         self.historical_usage_requests = HistoricalUsageRequests::default();
         self.agent_review = cate_client::AgentReviewConnection::default();
         self.agent_conversation = cate_client::AgentConversationConnection::default();
@@ -2799,6 +2839,7 @@ impl LocalDocumentSession {
         if self.agent_notification_connection().is_none() {
             self.agent_notifications.watch(None);
             self.agent_launch_requests.cancel();
+            self.github_requests.cancel();
             self.historical_usage_requests.cancel();
         }
         if self.workspace_warning_connection().is_none() {
@@ -2926,6 +2967,9 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.agent_launch_requests.take_request() {
                 self.queue_control(RequestOwner::AgentLaunch, message)?;
+            }
+            while let Some(message) = self.github_requests.take_request() {
+                self.queue_control(RequestOwner::GitHub, message)?;
             }
             for effect in self.files.take_requests()? {
                 if Some(effect.connection) != self.file_generation {
@@ -3423,6 +3467,10 @@ impl LocalDocumentSession {
                     }
                     RequestOwner::AgentLaunch => {
                         self.agent_launch_requests.receive(origin.id, reply);
+                        Ok(DocumentTransportProgress::Received)
+                    }
+                    RequestOwner::GitHub => {
+                        self.github_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::Presence=>{

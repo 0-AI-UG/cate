@@ -872,6 +872,11 @@ These reads require workspace trust.
   `repository.branchComparison` returns the merge base and target commit for
   two selected tips; pass those to `repository.diff`. This does not change the
   checkout.
+- `repository.remotes` lists remotes by name with their GitHub `owner/name`,
+  or null outside github.com. A failed read is an error, not an empty list.
+- `repository.githubConnection`, `repository.pullRequests` and
+  `repository.githubLogin` run the host's `gh`. Tests put a fixture `gh` on
+  the engine's `--shell-env PATH` and never run the installed one.
 - `repository.changedFiles` takes the same comparisons as `repository.diff`
   and returns bounded rows with native path, change kind and exact-rename
   previous path.

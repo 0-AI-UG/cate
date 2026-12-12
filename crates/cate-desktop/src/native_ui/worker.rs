@@ -81,8 +81,6 @@ mod canvas_drop_test;
 #[cfg(test)]
 mod directory_creation_test;
 #[cfg(test)]
-mod worktree_files_test;
-#[cfg(test)]
 mod file_copy_test;
 #[cfg(test)]
 mod file_drop_test;
@@ -111,6 +109,8 @@ mod share_test;
 mod skill_catalog_test;
 mod terminal_startup_probe;
 mod windows;
+#[cfg(test)]
+mod worktree_files_test;
 #[cfg(test)]
 use cate_desktop::DesktopDevice;
 pub(super) use windows::{WindowOpener, WindowPorts};
@@ -2233,6 +2233,7 @@ impl Owner {
             if let Some(client) = connection.client_mut() {
                 files.reconcile(client);
                 repository.reconcile_images(client);
+                repository.reconcile_pull_requests(client);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()
                     && let Some(proof) = incoming_handoff.take()
@@ -2512,6 +2513,7 @@ impl Owner {
                     .retry_deadline()
                     .into_iter()
                     .chain(workspace_settings.retry_deadline())
+                    .chain(repository.pull_requests_deadline())
                     .min();
                 let address_suggestion_deadline = browser.address_suggestion_deadline();
                 let terminal_find_retry = terminals.find_retry_deadline();

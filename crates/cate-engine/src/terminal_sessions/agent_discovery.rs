@@ -46,29 +46,28 @@ pub(super) fn executable(path: &Path) -> bool {
         .is_ok()
 }
 
+/// The first executable called `name` on the environment's PATH.
+pub(super) fn find(environment: &BTreeMap<String, String>, name: &str) -> Option<PathBuf> {
+    environment
+        .get("PATH")?
+        .split(':')
+        .map(Path::new)
+        .filter(|dir| crate::terminal_shell::absolute(dir))
+        .take(MAX_PATH_ENTRIES)
+        .map(|dir| dir.join(name))
+        .find(|candidate| executable(candidate))
+}
+
 fn discover(
     environment: &BTreeMap<String, String>,
     hook_bridge: Option<&Path>,
 ) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
-    let directories: Vec<&Path> = environment
-        .get("PATH")
-        .map(|path| {
-            path.split(':')
-                .map(Path::new)
-                .filter(|dir| crate::terminal_shell::absolute(dir))
-                .take(MAX_PATH_ENTRIES)
-                .collect()
-        })
-        .unwrap_or_default();
     let hook_bridge = hook_bridge.filter(|bridge| executable(bridge));
     AgentProvider::ALL
         .into_iter()
         .filter_map(|provider| {
             let name = provider.definition().executable;
-            let found = directories
-                .iter()
-                .map(|dir| dir.join(name))
-                .find(|candidate| executable(candidate))?;
+            let found = find(environment, name)?;
             Some((
                 provider,
                 AgentLaunchProfile {

@@ -530,6 +530,52 @@ impl LocalReconnectSession {
         }
         self.session.take_agent_limits()
     }
+    /// Asks for the GitHub account's open pull requests; `refresh` asks
+    /// GitHub again instead of reusing a recent list.
+    pub fn request_pull_requests(&mut self, refresh: bool) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.request_pull_requests(refresh)
+    }
+    pub fn take_pull_requests(
+        &mut self,
+    ) -> Option<Result<cate_protocol::github_rpc::PullRequestsResult, cate_protocol::RpcErrorCode>>
+    {
+        if !matches!(self.state(), ReconnectState::Live { .. }) {
+            return None;
+        }
+        self.session.take_pull_requests()
+    }
+    pub fn request_repository_remotes(&mut self) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.request_repository_remotes()
+    }
+    pub fn take_repository_remotes(
+        &mut self,
+    ) -> Option<
+        Result<Vec<cate_protocol::repository_rpc::RepositoryRemote>, cate_protocol::RpcErrorCode>,
+    > {
+        if !matches!(self.state(), ReconnectState::Live { .. }) {
+            return None;
+        }
+        self.session.take_repository_remotes()
+    }
+    /// Starts, reads or cancels this connection's GitHub sign-in.
+    pub fn request_github_login(
+        &mut self,
+        operation: cate_protocol::github_rpc::GitHubLoginOperation,
+    ) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.request_github_login(operation)
+    }
+    pub fn take_github_login(
+        &mut self,
+    ) -> Option<Result<cate_protocol::github_rpc::GitHubLoginState, cate_protocol::RpcErrorCode>>
+    {
+        if !matches!(self.state(), ReconnectState::Live { .. }) {
+            return None;
+        }
+        self.session.take_github_login()
+    }
     pub fn request_agent_approval(&mut self) -> bool {
         matches!(self.state(), ReconnectState::Live { .. }) && self.session.request_agent_approval()
     }

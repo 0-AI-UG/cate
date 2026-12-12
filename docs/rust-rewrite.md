@@ -4129,13 +4129,25 @@ GitHub credentials:
   reuse that scope and keep other remotes anonymous. HTTPS Push needs a matching
   credential with write access. Git receives the token over an anonymous
   subprocess pipe.
-- Target design: [reqwest](https://github.com/seanmonstar/reqwest) with Rustls
-  for GitHub API operations, owned by the workspace engine. Implement
-  device-code sign-in, account status and revocation without reading gh's
-  private credential files. Keep the token in workspace secrets; apply
-  pagination, rate-limit backoff and cancellation. Git subprocesses use the
-  engine's scoped credential helper, passing secrets through a private channel,
-  never argv or logs.
+- Account status, the Pull Requests list and device-code sign-in run the
+  host's `gh` in the workspace runtime, as Electron does. The engine finds it
+  on the terminal `PATH`, only in a trusted workspace, and never reads its
+  credential files. Each command has a deadline and bounded output.
+- A sign-in belongs to the connection that started it and ends with it. Only
+  the one-time code leaves the runtime.
+- Git subprocesses use the engine's scoped credential helper, passing secrets
+  through a private channel, never argv or logs.
+
+Pull Requests list:
+
+- `repository.pullRequests` returns the account's open authored and
+  review-requested pull requests, up to 100 per group, and reuses a list for
+  a minute unless asked to refresh. Desktop searches, sorts and filters it.
+- `repository.remotes` names each remote and its GitHub `owner/name`, never
+  its address, which can contain credentials. The list starts filtered to the
+  origin's repository, or the first remote's without an origin.
+- "Open in Cate" checks the observed head out, or shows the checkout the pull
+  request already has. The pull request must belong to the origin.
 
 ### Review comparisons
 

@@ -425,6 +425,25 @@ impl TerminalSessions {
         Ok(setups.into_iter().map(|(_, setup)| setup).collect())
     }
 
+    /// The `gh` on the shell's PATH with the shell's environment, once the
+    /// login PATH is known. Runs it only for a trusted workspace.
+    pub(crate) async fn github_cli(
+        &self,
+    ) -> Result<Option<crate::repository::github::GitHubCli>, TerminalSessionError> {
+        self.agent_providers_after_login().await?;
+        let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if !ready(&state)?.current().trusted {
+            return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
+        }
+        Ok(state.shell.as_ref().and_then(|shell| {
+            let environment = shell.environment();
+            Some(crate::repository::github::GitHubCli {
+                executable: agent_discovery::find(environment, "gh")?,
+                environment: environment.clone(),
+            })
+        }))
+    }
+
     /// Read the subscription limits of the installed CLIs that report them
     /// (legacy usage limits). Runs the CLIs, so the workspace must be
     /// trusted; one read at a time.

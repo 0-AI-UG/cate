@@ -495,6 +495,7 @@ impl LocalRuntime {
             .filter(|path| cate_protocol::machine_folders::canonical_machine_path(path))
             .map(str::to_owned);
         let service_sessions = terminals.as_ref().map(|owner| owner.0.clone());
+        let pull_requests = crate::repository::github::PullRequestList::default();
         let mut owner_finished = None;
         let mut idle_failure = None;
         let resource_drain = resources.clone();
@@ -542,6 +543,9 @@ impl LocalRuntime {
                         github_credential: github_credential.clone(),
                         git_identity: Arc::clone(&git_identity),
                         repository: repository.clone(),
+                        github: crate::repository::github::GitHubService::new(
+                            service_sessions.clone(), pull_requests.clone(),
+                        ),
                         notifications: notifications.service(),
                         browser_data,
                         passwords: crate::browser_passwords::PasswordService::new(
@@ -658,6 +662,7 @@ struct WorkspaceService {
     github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     git_identity: Arc<crate::repository::GitIdentity>,
     repository: Arc<crate::repository::RepositoryMonitor>,
+    github: crate::repository::github::GitHubService,
     notifications: crate::workspace_notifications::NotificationService,
     browser_data: crate::browser_data_rpc::BrowserDataService,
     passwords: crate::browser_passwords::PasswordService,
@@ -808,6 +813,11 @@ impl cate_transport::RpcService for WorkspaceService {
                 request,
             )
             .await
+        } else if cate_protocol::github_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.github.call(request).await
         } else if cate_protocol::notification_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)

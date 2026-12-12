@@ -48,7 +48,6 @@ fn a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout
 }
 
 #[test]
-#[ignore = "gap: repository-pr-reopen-queues-another-checkout"]
 fn reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review() {
     let selected = InspectPullRequestRequest {
         repository: "owner/repo".into(),

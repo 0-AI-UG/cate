@@ -40,6 +40,7 @@ fn presence_reports_are_strict_bounded_and_have_workspace_contracts() {
         document_rpc::METHODS.len()
             + rpc::METHODS.len()
             + cate_protocol::file_rpc::METHODS.len()
+            + cate_protocol::github_rpc::METHODS.len()
             + cate_protocol::trust_rpc::METHODS.len()
             + cate_protocol::screen_rpc::METHODS.len()
             + cate_protocol::terminal_rpc::METHODS.len()

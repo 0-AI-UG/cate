@@ -24,6 +24,7 @@ mod combined;
 mod comparison;
 mod fetch;
 mod git_identity;
+pub(crate) mod github;
 mod history;
 mod index_edits;
 mod merge;
@@ -31,6 +32,7 @@ mod monitor;
 mod pull;
 pub(crate) mod pull_request;
 mod push;
+mod remotes;
 mod stash;
 mod status;
 pub(crate) mod worktrees;
@@ -506,6 +508,9 @@ pub(crate) async fn call(
                     .read_repository(move |root| branches::read(root, &cancelled))
                     .await,
             )
+        }
+        Ok(rpc::Call::Remotes(())) => {
+            bounded_reply::<rpc::Remotes>(trust.read_repository(remotes::read).await)
         }
         Ok(rpc::Call::CreateBranch(request)) => {
             let interruption = status::Interruption::default();
