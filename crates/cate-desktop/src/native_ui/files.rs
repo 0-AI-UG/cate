@@ -14,8 +14,8 @@ use cate_protocol::file_rpc::{
 };
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EntityId, ExternalPaths,
-    FocusHandle, IntoElement, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Subscription, Window, actions, anchored,
+    FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
+    Render, ScrollHandle, SharedString, Subscription, Window, actions, anchored,
     base::{Disableable, Selectable},
     component::{
         ActiveTheme, Sizable,
@@ -478,6 +478,7 @@ pub(super) struct FilesPane {
     /// The panel's sidebar view: the explorer filters names, Search
     /// searches contents.
     view: FilesView,
+    beside_file: bool,
     /// Content search toggles (legacy Match Case, Whole Word, Regex).
     options: SearchOptions,
     on_action: Box<dyn Fn(FilesAction)>,
@@ -511,7 +512,7 @@ type OpenFiles = Box<dyn Fn(Vec<FilePath>, FilesPlacement, &mut Window, &mut App
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilesPlacement {
-    Dock,
+    Dock(Option<u32>),
     Canvas,
 }
 
@@ -910,6 +911,7 @@ impl FilesPane {
             open_terminal: None,
             pending_pdf: None,
             view: FilesView::Explorer,
+            beside_file: false,
             options: SearchOptions::default(),
             on_action: Box::new(on_action),
             tree_focus: None,
@@ -947,8 +949,38 @@ impl FilesPane {
         cx.notify();
     }
 
-    pub fn view(&self) -> FilesView {
+    pub(super) fn show_sidebar(&mut self, view: FilesView, cx: &mut Context<Self>) {
+        match view {
+            FilesView::Explorer => self.set_view(view, cx),
+            FilesView::Search => self.focus_search(cx),
+        }
+    }
+
+    pub(super) fn view(&self) -> FilesView {
         self.view
+    }
+
+    pub(super) fn hide_sidebar(&mut self) {
+        self.focus_search = false;
+        self.menu = None;
+        self.root_menu = None;
+    }
+
+    pub(super) fn show_beside_file(&mut self, has_file: bool, cx: &mut Context<Self>) {
+        if self.beside_file != has_file {
+            self.beside_file = has_file;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn contains_keyboard_focus(&self, window: &Window, cx: &App) -> bool {
+        self.tree_focus
+            .as_ref()
+            .is_some_and(|focus| focus.contains_focused(window, cx))
+            || self
+                .query
+                .as_ref()
+                .is_some_and(|query| query.read(cx).focus_handle(cx).contains_focused(window, cx))
     }
 
     pub(super) fn clipboard_root(&self) -> Option<&str> {
@@ -1377,17 +1409,21 @@ impl FilesPane {
             .id("workspace-files-tree")
             .track_focus(&focus)
             .key_context(FILES_TREE_CONTEXT)
-            .on_action(cx.listener(|view, _: &NextEntry, _, cx| view.navigate(TreeKey::Next, cx)))
-            .on_action(
-                cx.listener(|view, _: &PreviousEntry, _, cx| view.navigate(TreeKey::Previous, cx)),
-            )
-            .on_action(
-                cx.listener(|view, _: &ExpandEntry, _, cx| view.navigate(TreeKey::Expand, cx)),
-            )
-            .on_action(
-                cx.listener(|view, _: &CollapseEntry, _, cx| view.navigate(TreeKey::Collapse, cx)),
-            )
-            .on_action(cx.listener(|view, _: &OpenEntry, _, cx| view.navigate(TreeKey::Open, cx)))
+            .on_action(cx.listener(|view, _: &NextEntry, window, cx| {
+                view.navigate(TreeKey::Next, window, cx)
+            }))
+            .on_action(cx.listener(|view, _: &PreviousEntry, window, cx| {
+                view.navigate(TreeKey::Previous, window, cx)
+            }))
+            .on_action(cx.listener(|view, _: &ExpandEntry, window, cx| {
+                view.navigate(TreeKey::Expand, window, cx)
+            }))
+            .on_action(cx.listener(|view, _: &CollapseEntry, window, cx| {
+                view.navigate(TreeKey::Collapse, window, cx)
+            }))
+            .on_action(cx.listener(|view, _: &OpenEntry, window, cx| {
+                view.navigate(TreeKey::Open, window, cx)
+            }))
             .on_action(cx.listener(|view, _: &DeleteEntry, _, cx| view.delete_cursor(cx)))
             .on_drop(cx.listener(|view, drag: &FilesDrag, _, cx| {
                 let root = view.snapshot.root.clone();
@@ -1661,11 +1697,13 @@ impl FilesPane {
                 let toggle = modifiers.platform || modifiers.control;
                 // Legacy: modifier clicks only change the selection.
                 if view.select(&click_path, toggle, modifiers.shift) {
-                    view.activate(
+                    view.activate_row(
                         click_parent.clone(),
                         Arc::clone(&click_page),
                         click_path.clone(),
                         kind,
+                        window,
+                        cx,
                     );
                 }
                 cx.notify();
@@ -1764,6 +1802,22 @@ impl FilesPane {
         (self.on_action)(action);
     }
 
+    fn activate_row(
+        &mut self,
+        parent: FilePath,
+        page: Arc<ListedDirectory>,
+        path: FilePath,
+        kind: FileEntryKind,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.beside_file && kind == FileEntryKind::File {
+            self.open_alongside(&path, None, window, cx);
+        } else {
+            self.activate(parent, page, path, kind);
+        }
+    }
+
     /// Like legacy's editor, a listed PDF opens in the PDF preview; without
     /// the browser host it opens a local copy in the default app.
     fn open_pdf(&self, page: Arc<ListedDirectory>, path: FilePath) -> FilesAction {
@@ -1774,7 +1828,20 @@ impl FilesPane {
         }
     }
 
-    fn navigate(&mut self, key: TreeKey, cx: &mut Context<Self>) {
+    fn open_alongside(
+        &self,
+        path: &FilePath,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // A separate dock tab preserves the current file reference and its draft.
+        if let (Some(open), Some(path)) = (&self.open_files, self.snapshot.local_path(path)) {
+            open(vec![path], FilesPlacement::Dock(line), window, cx);
+        }
+    }
+
+    fn navigate(&mut self, key: TreeKey, window: &mut Window, cx: &mut Context<Self>) {
         if self.entry_prompt.is_some() || self.menu.is_some() {
             return;
         }
@@ -1799,7 +1866,7 @@ impl FilesPane {
             }
             TreeNav::Activate(index) => {
                 let row = rows[index].clone();
-                self.activate(row.parent, row.page, row.path, row.kind);
+                self.activate_row(row.parent, row.page, row.path, row.kind, window, cx);
             }
         }
         cx.notify();
@@ -2182,7 +2249,7 @@ impl FilesPane {
             RowMenuItem::Open | RowMenuItem::OpenOnCanvas => {
                 if let (Some(open), Some(files)) = (&self.open_files, canvas) {
                     let placement = if item == RowMenuItem::Open {
-                        FilesPlacement::Dock
+                        FilesPlacement::Dock(None)
                     } else {
                         FilesPlacement::Canvas
                     };
@@ -2502,8 +2569,25 @@ impl FilesPane {
                         row.child(div().text_sm().text_color(muted).child("Folder"))
                     }),
             )
-            .on_click(cx.listener(move |view, _, _, _| {
-                (view.on_action)(FilesAction::OpenSearchMatch { search: id, index });
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let result = view
+                    .snapshot
+                    .search
+                    .as_ref()
+                    .filter(|search| search.id == Some(id))
+                    .and_then(|search| search.matches.get(index));
+                if view.beside_file
+                    && let Some(result) = result.filter(|result| result.kind == FileEntryKind::File)
+                {
+                    view.open_alongside(
+                        &result.path,
+                        result.content.as_ref().map(|content| content.line),
+                        window,
+                        cx,
+                    );
+                } else {
+                    (view.on_action)(FilesAction::OpenSearchMatch { search: id, index });
+                }
             }))
     }
 

@@ -5,7 +5,7 @@
 //! one closes.
 
 use super::{
-    files_session::{FileClipboard, FilesRoot, FilesScreen, FilesSession, PdfFilesSnapshot},
+    files_session::{FileClipboard, FilesPanelScreen, FilesRoot, FilesSession, PdfFilesSnapshot},
     layout_session::editable_epoch,
     terminal_file_link::files_root,
     worker::admitted_epoch,
@@ -121,10 +121,10 @@ impl FilesPanels {
     }
 
     /// What each panel with a session shows.
-    pub fn screens(&self) -> BTreeMap<PanelId, FilesScreen> {
+    pub fn screens(&self) -> BTreeMap<PanelId, FilesPanelScreen> {
         self.panels
             .iter()
-            .map(|(panel, files)| (panel.clone(), files.session.screen()))
+            .map(|(panel, files)| (panel.clone(), files.session.panel_screen()))
             .collect()
     }
 
@@ -476,4 +476,4 @@ fn files_panels(
 }
 
 /// The published Files screens of a workspace's panels.
-pub(super) type FilesScreens = Arc<BTreeMap<PanelId, FilesScreen>>;
+pub(super) type FilesScreens = Arc<BTreeMap<PanelId, FilesPanelScreen>>;

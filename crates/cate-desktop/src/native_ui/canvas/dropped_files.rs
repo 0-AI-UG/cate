@@ -112,12 +112,13 @@ impl WorkspaceCanvas {
         &mut self,
         files: Vec<FilePath>,
         worktree: Option<WorktreeId>,
+        line: Option<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         for path in files {
             self.dock_state.dropped_at = Some(DroppedAt::Dock);
-            self.open_file_panel(path, worktree.clone(), None, window, cx);
+            self.open_file_panel(path, worktree.clone(), line, window, cx);
             // An existing editor is revealed without consuming a placement.
             self.dock_state.dropped_at = None;
         }

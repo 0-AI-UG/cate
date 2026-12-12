@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_ui::files::SearchDismissals;
+use crate::native_ui::repository::file_path_label;
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::ClientId;
@@ -233,6 +234,79 @@ async fn editor_result(client: &mut LocalReconnectSession, view: FilesView) -> E
     })
     .await
     .expect("Editor view must receive its result")
+}
+
+#[tokio::test]
+async fn files_sidebar_search_keeps_the_open_editor_and_its_draft() {
+    let workspace = Workspace::start(&[("open.txt", b"base\n"), ("other.txt", b"needle\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.open_canvas_at(&mut client, file("open.txt"), Some(1), &mut generation);
+    let (id, editor) = timeout(Duration::from_secs(8), async {
+        loop {
+            files.reconcile(&mut client);
+            if let FilesScreen::Editor(id, editor) = files.screen()
+                && !editor.busy
+                && editor.draft_basis.is_some()
+            {
+                return (id, editor);
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("Editor loads while the sidebar's listing is active");
+    assert_eq!(editor.text.as_deref(), Some("base\n"));
+    let listing = files.panel_screen().sidebar.unwrap().page.clone().unwrap();
+    files.draft(
+        id,
+        &EditorDraftInput {
+            revision: 1,
+            basis: editor.draft_basis.clone().unwrap(),
+            text: Some("unsaved\n".into()),
+        },
+    );
+    files.browse_action(
+        &mut client,
+        FilesAction::Search(Search {
+            query: "needle".into(),
+            mode: SearchMode::Content,
+            case_sensitive: true,
+            max_matches: 32,
+            scope: None,
+            excludes: Vec::new(),
+            respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
+        }),
+        &mut generation,
+    );
+    let results = timeout(Duration::from_secs(8), async {
+        loop {
+            files.reconcile(&mut client);
+            let screen = files.panel_screen();
+            if matches!(screen.content, FilesScreen::Editor(current, ref editor)
+                if current == id && editor.dirty && editor.text.as_deref() == Some("unsaved\n"))
+                && let Some(sidebar) = screen.sidebar
+                && let Some(results) = &sidebar.search
+                && !results.pending
+            {
+                assert_eq!(sidebar.page.as_ref(), Some(&listing));
+                return results.matches.clone();
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("Content search finishes while the exact Editor keeps the draft");
+    assert_eq!(results.len(), 1);
+    assert_eq!(file_path_label(&results[0].path), "other.txt");
+    assert_eq!(
+        fs::read(workspace.paths.workspace().join("open.txt")).unwrap(),
+        b"base\n"
+    );
+    workspace.stop(client).await;
 }
 
 #[tokio::test]

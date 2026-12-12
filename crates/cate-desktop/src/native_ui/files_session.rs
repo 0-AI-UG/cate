@@ -61,6 +61,12 @@ pub(super) enum FilesScreen {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+pub(super) struct FilesPanelScreen {
+    pub content: FilesScreen,
+    pub sidebar: Option<Arc<FilesSnapshot>>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct PdfFilesSnapshot {
     pub generation: u64,
     pub attachment: u64,
@@ -311,6 +317,14 @@ impl FilesSession {
         }
     }
 
+    pub fn panel_screen(&self) -> FilesPanelScreen {
+        let content = self.screen();
+        let sidebar = (!matches!(content, FilesScreen::Browse(_)))
+            .then(|| self.browser.clone())
+            .flatten();
+        FilesPanelScreen { content, sidebar }
+    }
+
     /// The Editor this session shows.
     pub fn editor_id(&self) -> Option<u64> {
         self.editor.as_ref().map(|(id, _)| *id)
@@ -472,7 +486,6 @@ impl FilesSession {
         let browser = self.browser.as_ref()?;
         (self.epoch.is_some()
             && connected_epoch(client) == self.epoch.as_ref()
-            && !self.has_file_view()
             && self.listing.is_some()
             && listing_ready(client, self.view)
             && listing_current(client, self.view)
@@ -1016,7 +1029,6 @@ impl FilesSession {
             && connected_epoch(client) == self.epoch.as_ref()
             && self.listing.is_some()
             && listing_ready(client, self.view)
-            && !self.has_file_view()
             && self
                 .browser
                 .as_ref()
@@ -1043,9 +1055,10 @@ impl FilesSession {
         action: FilesAction,
         editor_generation: &mut u64,
     ) {
-        if self.epoch.is_none() || self.has_file_view() || self.root == FilesRoot::Unavailable {
+        if self.epoch.is_none() || self.root == FilesRoot::Unavailable {
             return;
         }
+        let has_file = self.has_file_view();
         let Some(browser) = self.browser.as_mut() else {
             return;
         };
@@ -1125,12 +1138,15 @@ impl FilesSession {
                 let mut column = None;
                 let (path, line, observed) = match action {
                     FilesAction::OpenFile(path)
-                        if !is_pdf_path(&path) && listed(browser, &path, FileEntryKind::File) =>
+                        if !has_file
+                            && !is_pdf_path(&path)
+                            && listed(browser, &path, FileEntryKind::File) =>
                     {
                         (path, None, None)
                     }
                     FilesAction::OpenListedPdf { page, path }
-                        if self.listing.is_some()
+                        if !has_file
+                            && self.listing.is_some()
                             && connected_epoch(client) == self.epoch.as_ref()
                             && listing_ready(client, self.view)
                             && matches_pdf_page(browser, &page, &path) =>
@@ -1152,11 +1168,15 @@ impl FilesSession {
                                 self.load_directory(client);
                                 return;
                             }
-                            FileEntryKind::File if result.content.is_none() || trusted(client) => (
-                                result.path.clone(),
-                                result.content.as_ref().map(|content| content.line),
-                                None,
-                            ),
+                            FileEntryKind::File
+                                if !has_file && (result.content.is_none() || trusted(client)) =>
+                            {
+                                (
+                                    result.path.clone(),
+                                    result.content.as_ref().map(|content| content.line),
+                                    None,
+                                )
+                            }
                             _ => return,
                         }
                     }
@@ -1263,17 +1283,6 @@ impl FilesSession {
                 editor.reveal_line(line, None);
             }
             self.editor = Some((id, editor));
-        }
-        self.suspend_browsing(client);
-    }
-
-    fn suspend_browsing(&mut self, client: &mut LocalReconnectSession) {
-        client.close_directory(self.view);
-        self.listing = None;
-        client.cancel_workspace_search(self.view);
-        self.search = None;
-        if let Some(browser) = &mut self.browser {
-            Arc::make_mut(browser).search = None;
         }
     }
 
@@ -1402,10 +1411,10 @@ impl FilesSession {
                 }
             }
         }
-        if resumed && self.browser.is_some() && !self.has_file_view() {
+        if resumed && self.browser.is_some() {
             self.load_directory(client);
         }
-        let browsing = ready && self.browser.is_some() && !self.has_file_view();
+        let browsing = ready && self.browser.is_some();
         client.set_directory_watch_enabled(self.view, browsing);
         if browsing
             && let Some(listing) = client

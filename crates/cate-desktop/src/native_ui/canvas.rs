@@ -148,6 +148,7 @@ pub(super) struct WorkspaceCanvas {
     review_search: BTreeMap<PanelId, review_panel::ReviewSearch>,
     /// Each live Files panel's view, and whether it shows its tree.
     files_views: BTreeMap<PanelId, (AnyView, bool)>,
+    files_sidebars: BTreeMap<PanelId, Entity<super::files::FilesPane>>,
     /// The Editor that closes once the save its close prompt started lands.
     close_after_save: Option<Subscription>,
     browser_traversal: Arc<super::browser_traversal::TraversalControls>,
@@ -173,9 +174,8 @@ pub(super) struct WorkspaceCanvas {
     file_open_seen: Option<u64>,
     runtime_editor_reveal_seen: Option<(EpochId, u64)>,
     runtime_editor_reveal_pending: Option<(PanelId, FilePath)>,
-    /// Find in Files or the Search toggle waits for the panel's tree to show.
-    /// The panel whose tree opens on its search.
-    files_search_pending: Option<PanelId>,
+    /// Sidebar choices, including commands given while a panel loads.
+    files_sidebar_choices: BTreeMap<PanelId, Option<super::files::FilesView>>,
     terminal_find: Option<TerminalFindInput>,
     terminal_pointers: BTreeMap<PanelId, Pointer>,
     terminal_selection: Option<Selection>,
@@ -273,6 +273,7 @@ impl WorkspaceCanvas {
             review_displays: Default::default(),
             review_search: BTreeMap::new(),
             files_views: BTreeMap::new(),
+            files_sidebars: BTreeMap::new(),
             close_after_save: None,
             browser_traversal: Arc::clone(&document.browser_traversal),
             browser_favicons: cx.new(super::browser_favicons::BrowserFavicons::new),
@@ -294,7 +295,7 @@ impl WorkspaceCanvas {
             file_open_seen: document.open_file.as_ref().map(|open| open.request),
             runtime_editor_reveal_seen: None,
             runtime_editor_reveal_pending: None,
-            files_search_pending: None,
+            files_sidebar_choices: BTreeMap::new(),
             terminal_find: None,
             terminal_pointers: BTreeMap::new(),
             terminal_selection: None,

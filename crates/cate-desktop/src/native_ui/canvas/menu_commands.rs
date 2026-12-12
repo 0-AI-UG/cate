@@ -195,6 +195,7 @@ impl WorkspaceCanvas {
     /// focused one.
     fn keyboard_panel(&self, window: &Window, cx: &App) -> Option<PanelId> {
         self.keyboard_editor(window, cx)
+            .or_else(|| self.keyboard_files_sidebar(window, cx))
             .or_else(|| self.focused_panel())
     }
 

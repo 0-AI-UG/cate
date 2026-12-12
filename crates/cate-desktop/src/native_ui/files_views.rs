@@ -6,7 +6,7 @@ use super::{
     canvas::CanvasCommand,
     editor::{EditorAction, EditorPane},
     files::FilesPane,
-    files_session::FilesScreen,
+    files_session::{FilesPanelScreen, FilesScreen},
     image_viewer::ImageViewer,
     palette, pdf_viewer,
     worker::{EditorDraft, FilesIntent, Request, Screen},
@@ -17,19 +17,17 @@ use gpui_kit::{AnyView, App, AppContext, Context, Entity};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) enum FilesBody {
-    Browse(Entity<FilesPane>),
     Editor(u64, Entity<EditorPane>),
     Image(Entity<ImageViewer>),
     Pdf(u64, Entity<pdf_viewer::PdfViewer>),
 }
 
 impl FilesBody {
-    fn view(&self) -> (AnyView, bool) {
+    fn view(&self) -> AnyView {
         match self {
-            Self::Browse(pane) => (AnyView::from(pane.clone()), true),
-            Self::Editor(_, pane) => (AnyView::from(pane.clone()), false),
-            Self::Image(pane) => (AnyView::from(pane.clone()), false),
-            Self::Pdf(_, pane) => (AnyView::from(pane.clone()), false),
+            Self::Editor(_, pane) => AnyView::from(pane.clone()),
+            Self::Image(pane) => AnyView::from(pane.clone()),
+            Self::Pdf(_, pane) => AnyView::from(pane.clone()),
         }
     }
 }
@@ -39,6 +37,7 @@ impl FilesBody {
 pub(super) struct FilesViews {
     folder: Option<DesktopWorkspace>,
     bodies: BTreeMap<PanelId, FilesBody>,
+    sidebars: BTreeMap<PanelId, Entity<FilesPane>>,
 }
 
 impl FilesViews {
@@ -66,6 +65,7 @@ impl WorkspacesView {
             for (_, body) in std::mem::take(&mut self.files.bodies) {
                 self.retire_files_body(body, cx);
             }
+            self.files.sidebars.clear();
             self.files.folder = None;
             return;
         };
@@ -74,8 +74,12 @@ impl WorkspacesView {
             for (_, body) in std::mem::take(&mut self.files.bodies) {
                 self.retire_files_body(body, cx);
             }
+            self.files.sidebars.clear();
             self.files.folder = Some(folder.clone());
         }
+        self.files
+            .sidebars
+            .retain(|panel, _| screens.contains_key(panel));
         let gone: Vec<PanelId> = self
             .files
             .bodies
@@ -89,7 +93,36 @@ impl WorkspacesView {
             }
         }
         for (panel, screen) in screens.iter() {
-            self.sync_files_panel(&folder, panel, screen, cx);
+            self.sync_files_sidebar(&folder, panel, screen, cx);
+            self.sync_files_panel(&folder, panel, &screen.content, cx);
+        }
+    }
+
+    fn sync_files_sidebar(
+        &mut self,
+        folder: &DesktopWorkspace,
+        panel: &PanelId,
+        screen: &FilesPanelScreen,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = match &screen.content {
+            FilesScreen::Browse(snapshot) => Some(snapshot),
+            _ => screen.sidebar.as_ref(),
+        };
+        let Some(snapshot) = snapshot else {
+            self.files.sidebars.remove(panel);
+            return;
+        };
+        let has_file = !matches!(screen.content, FilesScreen::Browse(_));
+        if let Some(pane) = self.files.sidebars.get(panel) {
+            pane.update(cx, |pane, cx| {
+                pane.show_beside_file(has_file, cx);
+                pane.update_snapshot(Arc::clone(snapshot), cx);
+            });
+        } else {
+            let pane = self.files_pane(folder, panel, snapshot, cx);
+            pane.update(cx, |pane, cx| pane.show_beside_file(has_file, cx));
+            self.files.sidebars.insert(panel.clone(), pane);
         }
     }
 
@@ -101,12 +134,6 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         let body = match (screen, self.files.bodies.get(panel)) {
-            (FilesScreen::Browse(snapshot), Some(FilesBody::Browse(pane))) => {
-                pane.update(cx, |pane, cx| {
-                    pane.update_snapshot(Arc::clone(snapshot), cx)
-                });
-                return;
-            }
             (FilesScreen::Editor(id, snapshot), Some(FilesBody::Editor(shown, pane)))
                 if shown == id =>
             {
@@ -126,9 +153,6 @@ impl WorkspacesView {
             {
                 return;
             }
-            (FilesScreen::Browse(snapshot), _) => Some(FilesBody::Browse(
-                self.files_pane(folder, panel, snapshot, cx),
-            )),
             (FilesScreen::Editor(id, snapshot), _) => Some(FilesBody::Editor(
                 *id,
                 self.editor_pane(folder, panel, *id, snapshot, cx),
@@ -147,7 +171,7 @@ impl WorkspacesView {
                 });
                 Some(FilesBody::Pdf(snapshot.generation, pane))
             }
-            (FilesScreen::Unavailable | FilesScreen::Closed, _) => None,
+            (FilesScreen::Unavailable | FilesScreen::Closed | FilesScreen::Browse(_), _) => None,
         };
         let replaced = match body {
             Some(body) => self.files.bodies.insert(panel.clone(), body),
@@ -165,7 +189,7 @@ impl WorkspacesView {
                     .send_if_modified(|drafts| drafts.remove(&id).is_some());
             }
             FilesBody::Pdf(_, pane) => pane.update(cx, |pane, _| pane.retire_demand()),
-            FilesBody::Browse(_) | FilesBody::Image(_) => {}
+            FilesBody::Image(_) => {}
         }
     }
 
@@ -280,12 +304,20 @@ impl WorkspacesView {
         let Some((_, canvas)) = &self.canvas else {
             return;
         };
-        let views = self
+        let mut views: BTreeMap<_, _> = self
             .files
             .bodies
             .iter()
-            .map(|(panel, body)| (panel.clone(), body.view()))
+            .map(|(panel, body)| (panel.clone(), (body.view(), false)))
             .collect();
-        canvas.update(cx, |canvas, cx| canvas.show_files_views(views, cx));
+        let sidebars = self.files.sidebars.clone();
+        for (panel, sidebar) in &sidebars {
+            views
+                .entry(panel.clone())
+                .or_insert_with(|| (AnyView::from(sidebar.clone()), true));
+        }
+        canvas.update(cx, |canvas, cx| {
+            canvas.show_files_views(views, sidebars, cx)
+        });
     }
 }

@@ -154,7 +154,7 @@ fn rendered_file_images(screen: &Screen) -> Vec<&Arc<gpui_kit::RenderImage>> {
     };
     files
         .values()
-        .filter_map(|files| match files {
+        .filter_map(|files| match &files.content {
             FilesScreen::Image(image) => image.raster(),
             _ => None,
         })
@@ -1069,8 +1069,8 @@ impl WorkspacesView {
             && current == folder
         {
             canvas.update(cx, |canvas, cx| {
-                if placement == files::FilesPlacement::Dock {
-                    canvas.open_files_in_dock(files, worktree, window, cx);
+                if let files::FilesPlacement::Dock(line) = placement {
+                    canvas.open_files_in_dock(files, worktree, line, window, cx);
                 } else if files.len() == 1 {
                     let path = files.remove(0);
                     canvas.open_file_panel(path, worktree, None, window, cx);

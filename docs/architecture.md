@@ -1641,8 +1641,9 @@ document change under the same discard rule.
 
 Files exists only as Editor panels, like the legacy EditorView: the file
 tree and search are the panel's own sidebar, shown by the Files and Search
-toggles in its header, and images and PDFs preview inside the panel. Find in
-Files opens search in a Files panel. Opening a file from Repository, a
+toggles in its header. The sidebar can stay open beside the file and its
+preview. Find in Files toggles search on the focused Files or Editor panel.
+Opening a file from Repository, a
 terminal link or another workspace's handoff opens it in a Files panel, bound
 to the worktree of a linked checkout. There is no whole-window Files view.
 Each Files panel owns its session: tree, search, open file and preview, so

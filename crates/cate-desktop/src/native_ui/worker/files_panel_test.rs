@@ -73,7 +73,7 @@ fn shown_document<'a>(
 /// What the Files panel `panel` of the shown workspace shows.
 pub(super) fn panel_files<'a>(screen: &'a Screen, panel: &PanelId) -> Option<&'a FilesScreen> {
     match screen {
-        Screen::Workspace { files, .. } => files.get(panel),
+        Screen::Workspace { files, .. } => files.get(panel).map(|files| &files.content),
         _ => None,
     }
 }
@@ -81,7 +81,9 @@ pub(super) fn panel_files<'a>(screen: &'a Screen, panel: &PanelId) -> Option<&'a
 /// What the shown workspace's only Files panel shows.
 pub(super) fn shown_files(screen: &Screen) -> Option<&FilesScreen> {
     match screen {
-        Screen::Workspace { files, .. } if files.len() == 1 => files.values().next(),
+        Screen::Workspace { files, .. } if files.len() == 1 => {
+            files.values().next().map(|files| &files.content)
+        }
         _ => None,
     }
 }

@@ -4,16 +4,12 @@ use crate::native_ui::{
     editor::EditorPane,
     files::{FilesPane, FilesView, copy_path_text},
     repository::file_path_label,
-    worker::{FilesIntent, Request},
 };
 use cate_desktop::DesktopWorkspace;
 use cate_model::{NodeId, PanelClaim, PanelId};
 use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, IntoElement, MouseButton,
-    MouseDownEvent, Role, ScrollEvent, Window,
-    base::{Disableable, Selectable},
-    component::ActiveTheme,
-    div,
+    MouseDownEvent, Role, ScrollEvent, Window, base::Selectable, component::ActiveTheme, div,
     prelude::*,
 };
 use std::collections::BTreeMap;
@@ -46,6 +42,7 @@ impl WorkspaceCanvas {
     pub(in crate::native_ui) fn show_files_views(
         &mut self,
         views: BTreeMap<PanelId, (AnyView, bool)>,
+        sidebars: BTreeMap<PanelId, Entity<FilesPane>>,
         cx: &mut Context<Self>,
     ) {
         let reveal = views
@@ -69,27 +66,36 @@ impl WorkspaceCanvas {
             self.runtime_editor_reveal_pending = Some((panel, path));
             cx.notify();
         }
-        if self.files_views == views {
+        self.files_sidebar_choices
+            .retain(|panel, _| self.document.panels.contains_key(panel));
+        if self.files_views == views && self.files_sidebars == sidebars {
             return;
         }
         self.files_views = views;
-        // Find in Files waits for the tree that takes the file's place.
-        if let Some(pane) = self
-            .files_search_pending
-            .as_ref()
-            .and_then(|panel| self.files_pane(panel))
-        {
-            self.files_search_pending = None;
-            pane.update(cx, |pane, cx| pane.focus_search(cx));
+        for (panel, pane) in &sidebars {
+            if self.files_sidebars.get(panel) != Some(pane)
+                && let Some(view) = self.visible_sidebar(panel)
+            {
+                pane.update(cx, |pane, cx| pane.show_sidebar(view, cx));
+            }
         }
+        self.files_sidebars = sidebars;
         cx.notify();
     }
 
-    fn files_pane(&self, panel: &PanelId) -> Option<Entity<FilesPane>> {
-        self.files_views
+    fn visible_sidebar(&self, panel: &PanelId) -> Option<FilesView> {
+        self.files_sidebar_choices
             .get(panel)
-            .filter(|(_, browsing)| *browsing)
-            .and_then(|(body, _)| body.clone().downcast::<FilesPane>().ok())
+            .copied()
+            .unwrap_or(Some(FilesView::Explorer))
+    }
+
+    pub(super) fn keyboard_files_sidebar(&self, window: &Window, cx: &App) -> Option<PanelId> {
+        self.files_sidebars.iter().find_map(|(panel, sidebar)| {
+            (self.visible_sidebar(panel).is_some()
+                && sidebar.read(cx).contains_keyboard_focus(window, cx))
+            .then(|| panel.clone())
+        })
     }
 
     pub(in crate::native_ui) fn editor_clipboard_path(
@@ -153,50 +159,31 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Shows `view`, or the panel's file again when it is already shown.
+    /// Changes only the sidebar; the open editor and its session stay mounted.
     fn toggle_files_view(&mut self, panel: &PanelId, view: FilesView, cx: &mut Context<Self>) {
-        let shown = self
-            .files_pane(panel)
-            .is_some_and(|pane| pane.read(cx).view() == view);
-        let has_file = self
+        if !self
             .document
             .panels
             .get(panel)
-            .is_some_and(|record| record.editor_file_path().is_some());
-        if shown && has_file {
-            self.hide_files_view(panel.clone());
-        } else if self.files_views.contains_key(panel) {
-            self.show_files_view(panel.clone(), view, cx);
-        }
-    }
-
-    /// The panel's Files and Search sidebar toggles: the tree replaces the
-    /// shown file in the panel until the toggle closes it again.
-    fn show_files_view(&mut self, panel: PanelId, view: FilesView, cx: &mut Context<Self>) {
-        if let Some(pane) = self.files_pane(&panel) {
-            pane.update(cx, |pane, cx| match view {
-                FilesView::Search => pane.focus_search(cx),
-                FilesView::Explorer => pane.set_view(view, cx),
-            });
+            .is_some_and(|record| record.kind == cate_model::PanelKind::Editor)
+        {
             return;
         }
-        if view == FilesView::Search {
-            self.files_search_pending = Some(panel.clone());
+        let next = (self.shown_sidebar(panel, cx) != Some(view)).then_some(view);
+        self.files_sidebar_choices.insert(panel.clone(), next);
+        if let Some(pane) = self.files_sidebars.get(panel) {
+            pane.update(cx, |pane, cx| match next {
+                Some(next) => pane.show_sidebar(next, cx),
+                None => pane.hide_sidebar(),
+            });
         }
-        let _ = self.requests.try_send(Request::CanvasFiles {
-            folder: self.folder.clone(),
-            panel,
-            intent: FilesIntent::Browse,
-        });
-    }
-
-    /// Closing the toggle shows the panel's own file again.
-    fn hide_files_view(&mut self, panel: PanelId) {
-        let _ = self.requests.try_send(Request::CanvasFiles {
-            folder: self.folder.clone(),
-            panel,
-            intent: FilesIntent::Close,
-        });
+        if next.is_none()
+            && let Some((body, false)) = self.files_views.get(panel)
+            && let Ok(editor) = body.clone().downcast::<EditorPane>()
+        {
+            editor.update(cx, |editor, cx| editor.focus_after_sidebar(cx));
+        }
+        cx.notify();
     }
 
     fn files_header(&self, panel: &PanelId, cx: &Context<Self>) -> impl IntoElement {
@@ -205,14 +192,12 @@ impl WorkspaceCanvas {
             .panels
             .get(panel)
             .and_then(cate_model::Panel::editor_file_path);
-        let live = self.files_views.contains_key(panel);
-        let view = self.files_pane(panel).map(|pane| pane.read(cx).view());
+        let view = self.shown_sidebar(panel, cx);
         let toggle = |id: &'static str, glyph, label: &'static str, target: FilesView| {
             let selected = view == Some(target);
             let panel = panel.clone();
             icon_button(format!("{id}-{}", panel.as_str()), glyph, label)
                 .selected(selected)
-                .disabled(!live)
                 .on_click(cx.listener(move |canvas, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     canvas.toggle_files_view(&panel, target, cx);
@@ -251,13 +236,29 @@ impl WorkspaceCanvas {
             ))
     }
 
+    fn shown_sidebar(&self, panel: &PanelId, cx: &App) -> Option<FilesView> {
+        self.visible_sidebar(panel).map(|view| {
+            self.files_sidebars
+                .get(panel)
+                .map_or(view, |pane| pane.read(cx).view())
+        })
+    }
+
     pub(super) fn render_editor_panel(
         &self,
         panel: &PanelId,
         node: Option<NodeId>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let body = self.files_views.get(panel).map(|(body, _)| body.clone());
+        let body = self
+            .files_views
+            .get(panel)
+            .and_then(|(body, browsing)| (!browsing).then(|| body.clone()));
+        let sidebar = self
+            .visible_sidebar(panel)
+            .and_then(|_| self.files_sidebars.get(panel))
+            .cloned();
+        let beside_file = body.is_some();
         let wheel_node = node.clone();
         div()
             .id(format!("canvas-files-{}", panel.as_str()))
@@ -295,7 +296,34 @@ impl WorkspaceCanvas {
                 }
             }))
             .child(self.files_header(panel, cx))
-            .children(body)
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .when_some(body, |row, body| {
+                        row.child(div().flex_1().h_full().min_w_0().child(body))
+                    })
+                    .when_some(sidebar, |row, sidebar| {
+                        row.child(
+                            div()
+                                .h_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .when(beside_file, |sidebar| {
+                                    sidebar
+                                        .flex_none()
+                                        .w(gpui_kit::px(260.))
+                                        .max_w(gpui_kit::relative(0.7))
+                                        .border_l_1()
+                                        .border_color(cx.theme().border)
+                                })
+                                .when(!beside_file, |sidebar| sidebar.flex_1())
+                                .child(sidebar),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 }

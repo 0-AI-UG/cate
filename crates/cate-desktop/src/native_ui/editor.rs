@@ -347,6 +347,7 @@ pub(super) struct EditorPane {
     input: Option<EditorInput>,
     revision: u64,
     revealed_generation: Option<u64>,
+    return_focus: bool,
     /// The Save As dialog's file name field while the dialog is open.
     save_as_path: Option<Entity<InputState>>,
     go_to_line: Option<Entity<InputState>>,
@@ -375,6 +376,7 @@ impl EditorPane {
             open_web_link: Box::new(open_web_link),
             input: None,
             revealed_generation: None,
+            return_focus: false,
             save_as_path: None,
             go_to_line: None,
             missing_dismissed: false,
@@ -464,6 +466,11 @@ impl EditorPane {
                 .focus_handle(cx)
                 .contains_focused(window, cx)
         })
+    }
+
+    pub(super) fn focus_after_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.return_focus = true;
+        cx.notify();
     }
 
     /// Whether a save this editor started is still in flight.
@@ -890,6 +897,9 @@ impl EditorPane {
             });
         }
         let input = self.input.as_mut().expect("loaded file has editor state");
+        if std::mem::take(&mut self.return_focus) {
+            input.state.update(cx, |state, cx| state.focus(window, cx));
+        }
         if opened || self.revealed_generation != Some(self.snapshot.reveal_generation) {
             self.revealed_generation = Some(self.snapshot.reveal_generation);
             let position = self.snapshot.initial_file_cursor();

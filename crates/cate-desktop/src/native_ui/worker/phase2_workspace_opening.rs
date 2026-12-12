@@ -1235,7 +1235,11 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
             assert_eq!(document.file_attachment, attachment);
             assert_eq!(presence.attachment, presence_attachment);
             if matches!(
-                files.values().next().filter(|_| files.len() == 1),
+                files
+                    .values()
+                    .next()
+                    .filter(|_| files.len() == 1)
+                    .map(|files| &files.content),
                 Some(FilesScreen::Browse(_))
             ) {
                 break;

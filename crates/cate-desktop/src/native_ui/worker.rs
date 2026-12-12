@@ -565,6 +565,7 @@ pub(super) enum RepositoryIntent {
 }
 
 pub(super) enum FilesIntent {
+    #[cfg(test)]
     Close,
     Browse,
     Action(FilesAction),
@@ -3720,6 +3721,7 @@ impl Owner {
                     };
                     match intent {
                         // The panel opens a fresh session on its own file.
+                        #[cfg(test)]
                         FilesIntent::Close => {
                             files.close(client, &panel);
                         }
