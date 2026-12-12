@@ -1805,7 +1805,7 @@ impl TrustHandle {
     /// What runs now and would end with the runtime. A program is unnamed
     /// until its name has been read.
     pub(crate) async fn running_work(&self) -> Result<Vec<ActiveWork>, TrustError> {
-        self.process_work(|_, state| {
+        self.process_work_with_capacity(true, |_, state| {
             let Processes {
                 entries, programs, ..
             } = &mut state.processes;
