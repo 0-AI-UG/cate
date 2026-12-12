@@ -9,11 +9,13 @@ use cate_protocol::{
         GitHubLoginState, GitHubLoginStatus, PullRequestInvolvement, PullRequestItem,
         PullRequestsResult,
     },
+    repository_rpc::OpenPullRequest,
 };
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -32,6 +34,13 @@ const LIST_LIFETIME: Duration = Duration::from_secs(60);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_LOGIN_OUTPUT: usize = 4096;
 const HOST: [&str; 2] = ["--hostname", "github.com"];
+
+/// Nobody can answer a question of `gh` or the Git it runs.
+const NO_PROMPTS: [(&str, &str); 3] = [
+    ("GH_PROMPT_DISABLED", "1"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_OPTIONAL_LOCKS", "0"),
+];
 
 const PR_QUERY: &str = "query($authored: String!, $review: String!) {
   viewer { login }
@@ -141,13 +150,11 @@ impl GitHubCli {
     /// What `gh` printed; `None` when it failed, ran too long or printed too
     /// much.
     async fn run(&self, args: &[&str]) -> Option<String> {
-        let mut child = self
-            .command(args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .spawn()
-            .ok()?;
+        self.read(self.command(args)).await
+    }
+
+    async fn read(&self, mut command: Command) -> Option<String> {
+        let mut child = command.envs(NO_PROMPTS).spawn().ok()?;
         let mut stdout = child.stdout.take()?.take(MAX_OUTPUT_BYTES + 1);
         tokio::time::timeout(COMMAND_TIMEOUT, async {
             let mut output = Vec::new();
@@ -160,6 +167,63 @@ impl GitHubCli {
         .await
         .ok()
         .flatten()
+    }
+
+    /// `gh` in a checkout, for a caller that waits for it on its own thread.
+    pub(super) fn command_in(&self, checkout: &Path, args: &[&str]) -> std::process::Command {
+        let mut command = std::process::Command::new(&self.executable);
+        command
+            .args(args)
+            .env_clear()
+            .envs(&self.environment)
+            .envs(NO_PROMPTS)
+            .current_dir(checkout)
+            .stdin(Stdio::null())
+            .process_group(0);
+        command
+    }
+
+    /// The open pull requests of the repository at `root`. None when `gh`
+    /// cannot list them.
+    pub(super) async fn open_pull_requests(&self, root: &Path) -> Option<Vec<OpenPullRequest>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Listed {
+            number: u32,
+            title: String,
+            head_ref_name: String,
+            author: Option<Author>,
+            is_cross_repository: bool,
+        }
+        #[derive(Deserialize)]
+        struct Author {
+            login: String,
+        }
+        let mut command = self.command(&[
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            "50",
+            "--json",
+            "number,title,headRefName,author,isCrossRepository",
+        ]);
+        command.current_dir(root);
+        let listed = self.read(command).await?;
+        let listed: Vec<Listed> = serde_json::from_str(&listed).ok()?;
+        Some(
+            listed
+                .into_iter()
+                .map(|listed| OpenPullRequest {
+                    number: listed.number,
+                    title: listed.title,
+                    branch: listed.head_ref_name,
+                    author: listed.author.map(|author| author.login).unwrap_or_default(),
+                    fork: listed.is_cross_repository,
+                })
+                .collect(),
+        )
     }
 
     async fn version(&self) -> Option<String> {

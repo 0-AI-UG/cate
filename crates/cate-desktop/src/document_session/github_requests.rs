@@ -2,12 +2,14 @@
 //! `gh` may take a while, so answers are collected when they arrive.
 
 use cate_protocol::{
-    Message, Reply, RpcErrorCode, RpcMethod,
+    Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     github_rpc::{
         GitHubLoginOperation, GitHubLoginRequest, GitHubLoginState, Login, PullRequests,
         PullRequestsRequest, PullRequestsResult,
     },
-    repository_rpc::{Remotes, RepositoryRemote},
+    repository_rpc::{
+        ReadWorktreeBases, Remotes, RepositoryRemote, WorktreeBases, WorktreeBasesRequest,
+    },
 };
 
 #[derive(Default)]
@@ -19,6 +21,8 @@ pub(super) struct GitHubRequests {
     list_result: Option<Result<PullRequestsResult, RpcErrorCode>>,
     remotes: Option<u64>,
     remotes_result: Option<Result<Vec<RepositoryRemote>, RpcErrorCode>>,
+    bases: Option<u64>,
+    bases_result: Option<Result<WorktreeBases, RpcError>>,
     login: Option<u64>,
     login_result: Option<Result<GitHubLoginState, RpcErrorCode>>,
 }
@@ -64,6 +68,25 @@ impl GitHubRequests {
         self.remotes_result.take()
     }
 
+    /// Asks what a worktree can start from, in place of an unanswered request.
+    pub(super) fn bases(&mut self, fetch: bool) -> bool {
+        let previous = self.bases.take();
+        self.drop_request(previous);
+        self.bases_result = None;
+        self.bases = self.queue::<ReadWorktreeBases>(&WorktreeBasesRequest { fetch });
+        self.bases.is_some()
+    }
+
+    pub(super) fn take_bases(&mut self) -> Option<Result<WorktreeBases, RpcError>> {
+        self.bases_result.take()
+    }
+
+    /// Whether an answer about the bases is still to come or to be taken. A
+    /// disconnect takes the request with it.
+    pub(super) fn bases_requested(&self) -> bool {
+        self.bases.is_some() || self.bases_result.is_some()
+    }
+
     /// Asks about the sign-in. Starting or cancelling replaces an
     /// unanswered question about its state.
     pub(super) fn login(&mut self, operation: GitHubLoginOperation) -> bool {
@@ -94,11 +117,17 @@ impl GitHubRequests {
 
     /// Disconnect: drop answers that would describe a previous runtime.
     pub(super) fn cancel(&mut self) {
-        for id in [self.list.take(), self.remotes.take(), self.login.take()] {
+        for id in [
+            self.list.take(),
+            self.remotes.take(),
+            self.bases.take(),
+            self.login.take(),
+        ] {
             self.drop_request(id);
         }
         self.list_result = None;
         self.remotes_result = None;
+        self.bases_result = None;
         self.login_result = None;
     }
 
@@ -119,6 +148,15 @@ impl GitHubRequests {
         } else if self.remotes == Some(id) {
             self.remotes = None;
             self.remotes_result = Some(decode::<Remotes>(reply));
+        } else if self.bases == Some(id) {
+            self.bases = None;
+            self.bases_result = Some(match reply {
+                Reply::Ok(value) => ReadWorktreeBases::decode_output(value).map_err(|_| RpcError {
+                    code: RpcErrorCode::Internal,
+                    message: String::new(),
+                }),
+                Reply::Error(error) => Err(error),
+            });
         } else if self.login == Some(id) {
             self.login = None;
             self.login_result = Some(decode::<Login>(reply));
@@ -163,6 +201,27 @@ mod tests {
             Some(Err(RpcErrorCode::DeadlineExceeded))
         );
         assert_eq!(requests.take_list(), None);
+    }
+
+    #[test]
+    fn a_disconnect_takes_the_question_about_the_bases_with_it() {
+        let mut requests = GitHubRequests::default();
+        assert!(!requests.bases_requested());
+        assert!(requests.bases(false));
+        let first = id(requests.take_request());
+        assert!(requests.bases_requested());
+        requests.cancel();
+        assert!(!requests.bases_requested());
+        assert_eq!(requests.take_request(), Some(Message::Cancel { id: first }));
+
+        // An answer nobody took yet describes the previous runtime too.
+        assert!(requests.bases(true));
+        let second = id(requests.take_request());
+        requests.expire(second);
+        assert!(requests.bases_requested());
+        requests.cancel();
+        assert!(!requests.bases_requested());
+        assert_eq!(requests.take_bases(), None);
     }
 
     #[test]

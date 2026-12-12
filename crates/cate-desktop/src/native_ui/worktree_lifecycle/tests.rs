@@ -58,21 +58,55 @@ fn selection() -> WorktreeRepositorySelection {
     }
 }
 
-/// Legacy `toBranchName` within the runtime's managed checkout rule.
+/// The form shows the bases as they arrive, next to whatever else runs.
 #[test]
-fn checkout_names_are_lowercase_dashed_and_bounded() {
+fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
+    let mut session = WorktreeLifecycle::default();
+    session.act(WorktreeIntent::LoadBases { fetch: false });
+    assert!(!session.pending(), "loading blocks nothing");
+    assert_eq!(session.bases_wanted, Some(false));
+    assert!(session.screen().bases.loading);
+    let list = WorktreeBases {
+        branches: inventory("main", PRIMARY_TIP),
+        pull_requests: Vec::new(),
+    };
+    session.accept_bases(Ok(list.clone()));
+    let shown = session.screen().bases.clone();
+    assert_eq!(shown.list.as_deref(), Some(&list));
+    assert!(!shown.loading);
+
+    session.act(WorktreeIntent::LoadBases { fetch: true });
+    assert!(session.screen().bases.loading);
+    assert_eq!(session.screen().bases.list.as_deref(), Some(&list));
+    session.accept_bases(Err(RpcError {
+        code: cate_protocol::RpcErrorCode::Conflict,
+        message: "Permission denied (publickey).".into(),
+    }));
+    let bases = &session.screen().bases;
+    assert_eq!(bases.list.as_deref(), Some(&list));
     assert_eq!(
-        checkout_name("  Fix Login Bug! ").as_deref(),
-        Some("fix-login-bug")
+        bases.error.as_deref(),
+        Some("Permission denied (publickey).")
     );
-    assert_eq!(checkout_name("feature/a_b").as_deref(), Some("feature-a_b"));
-    assert_eq!(checkout_name("--x").as_deref(), Some("x"));
-    assert_eq!(checkout_name("   ").as_deref(), None);
-    assert_eq!(checkout_name("!!!").as_deref(), None);
-    assert_eq!(
-        checkout_name(&"a".repeat(80)).map(|name| name.len()),
-        Some(64)
-    );
+
+    // An answer still to come is waited for, a lost request asked again.
+    session.act(WorktreeIntent::LoadBases { fetch: true });
+    session.bases_wanted = None;
+    session.settle_bases(None, true);
+    assert_eq!(session.bases_wanted, None);
+    session.settle_bases(None, false);
+    assert_eq!(session.bases_wanted, Some(false));
+    assert!(session.screen().bases.loading);
+    session.bases_wanted = None;
+    session.settle_bases(Some(Ok(list.clone())), false);
+    assert!(!session.screen().bases.loading);
+    session.settle_bases(None, false);
+    assert_eq!(session.bases_wanted, None, "nothing is loading");
+
+    // Opening the form again starts over.
+    session.act(WorktreeIntent::LoadBases { fetch: false });
+    assert_eq!(session.screen().bases.list, None);
+    assert_eq!(session.screen().bases.error, None);
 }
 
 /// Legacy "merges the worktree's branch into base after asking": the
@@ -271,9 +305,10 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
         session.screen().busy,
         Some(WorktreeBusy::Worktree(id.clone()))
     );
-    session.act(WorktreeIntent::Create {
+    session.act(WorktreeIntent::Create(StartWorktreeRequest {
         name: "other".into(),
-    });
+        from: cate_protocol::repository_rpc::WorktreeBase::Head,
+    }));
     assert!(matches!(session.job, Some(Job::PrepareDiscard(_))));
 
     // As step does once the confirmation is prepared.

@@ -39,6 +39,7 @@ use gpui_kit::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 
+mod create_form;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
@@ -57,7 +58,7 @@ pub(super) struct WorktreeMenu {
     /// The row whose "More actions" menu is open.
     more: Option<RowKey>,
     rename: Option<WorktreeRename>,
-    create: Option<lifecycle::CreateForm>,
+    create: Option<create_form::CreateForm>,
     /// A terminal tab's open Worktree switch list.
     pub tab_switch: Option<super::worktree_tab_switch::TabSwitchMenu>,
     /// The workspace's worktree lifecycle session, as last published.

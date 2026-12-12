@@ -948,7 +948,8 @@ for the primary checkout. A recorded identity keeps its color. The primary
 checkout is the workspace root. It has no record, and clients derive it from
 the root they opened. A panel works there when it is bound to no worktree.
 The shared record can refer
-to a pull request only when the repository owner has verified its PR source.
+to a pull request only when the repository owner has verified its PR source, or
+the user's `gh` has checked the pull request out.
 For a public GitHub pull request, the runtime verifies the workspace's exact
 GitHub origin and the requested head commit against the GitHub API. It records
 that association in the managed checkout journal for publication and recovery.
@@ -978,6 +979,17 @@ before those consumers can open the restored checkout.
 If Git has pruned the empty registration parent during archive recovery,
 startup can recreate it through the existing journaled repair once it has
 verified both quarantined directory identities and the vacant live checkout.
+
+Starting a worktree from the canvas menu runs the user's Git, as legacy
+`worktreeCreate`: `git worktree add -b` under `.cate/worktrees`, from HEAD or
+the chosen branch. The runtime derives the branch and folder from the typed
+name, which stays the label when it differs. For a pull request, the checkout
+starts detached and the user's `gh pr checkout` puts it on its own new local
+branch. The runtime lists the open pull requests with `gh` too. It then adopts
+the checkout and publishes its Ready record. A checkout that Git or `gh` could
+not finish is taken back; one whose post-checkout hook failed is kept and the
+hook's message shown. `.cate/.gitignore` is written once and never replaced. A
+host without a login shell refuses to start a worktree this way.
 
 Discarding a worktree deletes its checkout and its branch, as legacy
 `discardWorktrees`. The client first reads a summary of the checkout: its branch

@@ -563,8 +563,8 @@ in Git history and the sibling checkout.
   link, and opening a Review panel and the chosen agents after a checkout,
   where the overlay shows the checkout's Changes instead.
 - More Git mutations in the Repository overlay and descriptor-bound Git
-  metadata access. The worktree menu creates checkouts without a branch
-  and has no base branch picker. It refuses to discard a worktree with a
+  metadata access. The worktree menu starts a worktree on a new branch from
+  any branch or open pull request. It refuses to discard a worktree with a
   running program or unsaved file, where Electron asks about each first.
 - The rest of the legacy worktree toolbar menu (canvas lens, git and PR
   status), worktree choice for new Files and Review panels, and worktree

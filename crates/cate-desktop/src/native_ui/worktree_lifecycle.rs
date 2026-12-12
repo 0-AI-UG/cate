@@ -1,6 +1,6 @@
 //! Worktree lifecycle from the canvas Worktrees menu, ported from the
-//! legacy `parallelWork` flows: create a worktree from the primary
-//! checkout's HEAD, update a linked worktree from the primary branch, and
+//! legacy `parallelWork` flows: create a worktree from a branch or a pull
+//! request, update a linked worktree from the primary branch, and
 //! merge or discard one after a confirmation. Merge and discard first read
 //! the exact branches and checkout observations the runtime will check, and
 //! the confirmation carries them, so the runtime refuses the request if
@@ -11,14 +11,16 @@
 //! the confirmation and the last error.
 
 use super::{repository::attached_branch, terminal_file_link::worktree_selection};
+use cate_client::TrustState;
 use cate_desktop::{DocumentTransportError, LocalReconnectSession};
 use cate_model::{Document, PanelId, WorktreeId};
 use cate_protocol::{
+    RpcError,
     file_rpc::FilePath,
     repository_rpc::{
-        Branch, BranchInventory, CheckoutSummary, CreateWorktreeRequest, DiscardWorktreeRequest,
-        LinkedCheckout, MergeWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest,
-        WorktreeInventory, WorktreeRepositorySelection,
+        Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest, LinkedCheckout,
+        MergeWorktreeRequest, StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest,
+        WorktreeBases, WorktreeInventory, WorktreeRepositorySelection,
     },
     runtime_rpc::WorkspaceSettingsFeed,
 };
@@ -39,10 +41,11 @@ pub(super) struct DiscardTargets {
 /// What the Worktrees menu asks of the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WorktreeIntent {
-    /// A new worktree named after `name`, from the primary checkout's HEAD.
-    Create {
-        name: String,
+    /// Read what a worktree can start from, after a fetch if wanted.
+    LoadBases {
+        fetch: bool,
     },
+    Create(StartWorktreeRequest),
     /// Bring the primary branch into worktree `id`; conflicts stay there.
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
@@ -65,6 +68,17 @@ pub(super) struct WorktreeLifecycleScreen {
     pub busy: Option<WorktreeBusy>,
     pub error: Option<String>,
     pub confirmation: Option<Arc<WorktreeConfirmation>>,
+    pub bases: BasesScreen,
+    /// How many worktrees were created, so that the form knows it is done.
+    pub created: u64,
+}
+
+/// What a new worktree can start from, as far as it is known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct BasesScreen {
+    pub list: Option<Arc<WorktreeBases>>,
+    pub loading: bool,
+    pub error: Option<String>,
 }
 
 /// A prepared merge or discard waiting for the person's answer.
@@ -103,7 +117,7 @@ enum Checkout {
 
 #[derive(Debug)]
 enum Job {
-    Create { name: String },
+    Create(StartWorktreeRequest),
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
     PrepareDiscard(DiscardTargets),
@@ -114,28 +128,8 @@ enum Job {
 pub(super) struct WorktreeLifecycle {
     screen: WorktreeLifecycleScreen,
     job: Option<Job>,
-}
-
-/// A managed checkout name for `raw` (legacy `toBranchName`, within the
-/// runtime's rule): lowercase ASCII letters, digits, `-` and `_`, other
-/// characters as single dashes, starting with a letter or digit, at most
-/// 64 bytes.
-pub(super) fn checkout_name(raw: &str) -> Option<String> {
-    let mut name = String::new();
-    for character in raw.trim().chars() {
-        let character = character.to_ascii_lowercase();
-        if character.is_ascii_alphanumeric() || character == '_' {
-            name.push(character);
-        } else if !name.ends_with('-') {
-            name.push('-');
-        }
-    }
-    let name = name.trim_start_matches(['-', '_']);
-    let mut name: String = name.chars().take(64).collect();
-    while name.ends_with('-') {
-        name.pop();
-    }
-    (!name.is_empty()).then_some(name)
+    /// The bases to ask for, and whether to fetch first.
+    bases_wanted: Option<bool>,
 }
 
 /// The short name of a full branch ref (`refs/heads/main` is `main`).
@@ -427,6 +421,17 @@ impl WorktreeLifecycle {
                 self.screen.error = None;
                 return;
             }
+            WorktreeIntent::LoadBases { fetch } => {
+                self.bases_wanted = Some(fetch);
+                let bases = &mut self.screen.bases;
+                *bases = BasesScreen {
+                    // A refresh keeps the rows it replaces.
+                    list: bases.list.take().filter(|_| fetch),
+                    loading: true,
+                    error: None,
+                };
+                return;
+            }
             WorktreeIntent::Cancel(confirmation) => {
                 if self.shows(&confirmation) {
                     self.screen.confirmation = None;
@@ -448,7 +453,7 @@ impl WorktreeLifecycle {
                 (Job::Apply(confirmation), busy)
             }
             _ if !idle => return,
-            WorktreeIntent::Create { name } => (Job::Create { name }, Some(WorktreeBusy::Creating)),
+            WorktreeIntent::Create(request) => (Job::Create(request), Some(WorktreeBusy::Creating)),
             WorktreeIntent::Update(id) => {
                 (Job::Update(id.clone()), Some(WorktreeBusy::Worktree(id)))
             }
@@ -469,6 +474,61 @@ impl WorktreeLifecycle {
         self.job = Some(job);
     }
 
+    /// Asks for the bases the form wants and takes the answer, which can wait
+    /// for the remote and for GitHub.
+    pub fn reconcile(&mut self, client: &mut LocalReconnectSession) {
+        let answer = client.take_worktree_bases();
+        self.settle_bases(answer, client.worktree_bases_requested());
+        if let Some(fetch) = self.bases_wanted {
+            let trust = client.session().trust().map(|trust| trust.state());
+            if client.request_worktree_bases(fetch) {
+                self.bases_wanted = None;
+            } else if matches!(
+                trust,
+                Some(
+                    TrustState::Untrusted
+                        | TrustState::AwaitingDecision
+                        | TrustState::Blocked
+                        | TrustState::Stopped
+                )
+            ) {
+                // The runtime answers this only for a trusted folder.
+                self.bases_wanted = None;
+                self.accept_bases(Err(RpcError {
+                    code: cate_protocol::RpcErrorCode::Unauthorized,
+                    message: String::new(),
+                }));
+            }
+        }
+    }
+
+    /// Takes the answer, or asks again when the connection lost the request.
+    fn settle_bases(&mut self, answer: Option<Result<WorktreeBases, RpcError>>, requested: bool) {
+        if self.bases_wanted.is_some() || !self.screen.bases.loading {
+            return;
+        }
+        match answer {
+            Some(answer) => self.accept_bases(answer),
+            None if !requested => self.bases_wanted = Some(false),
+            None => {}
+        }
+    }
+
+    fn accept_bases(&mut self, answer: Result<WorktreeBases, RpcError>) {
+        let bases = &mut self.screen.bases;
+        bases.loading = false;
+        match answer {
+            Ok(list) => bases.list = Some(Arc::new(list)),
+            Err(error) => {
+                bases.error = Some(if error.message.is_empty() {
+                    "Could not load branches and pull requests.".into()
+                } else {
+                    error.message
+                });
+            }
+        }
+    }
+
     /// Runs the queued request to its end.
     pub async fn step(&mut self, client: &mut LocalReconnectSession) {
         let Some(job) = self.job.take() else {
@@ -481,7 +541,13 @@ impl WorktreeLifecycle {
             .map(|projection| projection.confirmed().document.clone());
         let outcome = match (job, document) {
             (_, None) => Err("The workspace document is not loaded yet.".to_owned()),
-            (Job::Create { name }, Some(_)) => create(client, &name).await,
+            (Job::Create(request), Some(_)) => match create(client, &request).await {
+                Ok(warning) => {
+                    self.screen.created += 1;
+                    warning.map_or(Ok(()), Err)
+                }
+                Err(error) => Err(error),
+            },
             (Job::Update(id), Some(document)) => update(client, &document, &id).await,
             (Job::PrepareMerge(id), Some(document)) => {
                 match prepare_merge(client, &document, &id).await {
@@ -507,19 +573,15 @@ impl WorktreeLifecycle {
     }
 }
 
-async fn create(client: &mut LocalReconnectSession, raw: &str) -> Result<(), String> {
-    let name = checkout_name(raw).ok_or_else(|| "Please enter a name".to_owned())?;
-    let branches = client
-        .repository_branches()
-        .await
-        .map_err(|error| failed("Reading the branches", &error))?;
-    let commit = branches
-        .head
-        .ok_or_else(|| "The primary checkout has no commit to start from yet.".to_owned())?;
+/// Answers what a hook reported after the worktree was finished.
+async fn create(
+    client: &mut LocalReconnectSession,
+    request: &StartWorktreeRequest,
+) -> Result<Option<String>, String> {
     client
-        .repository_create_worktree(&CreateWorktreeRequest { name, commit })
+        .repository_start_worktree(request)
         .await
-        .map(drop)
+        .map(|started| started.warning)
         .map_err(|error| failed("Creating the worktree", &error))
 }
 

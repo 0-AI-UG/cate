@@ -12,6 +12,8 @@ crate::rpc::methods! {
     InspectPullRequest, INSPECT_PULL_REQUEST, "repository.inspectPullRequest", InspectPullRequestRequest => PullRequestHead, Workspace, 12000;
     CheckoutPullRequest, CHECKOUT_PULL_REQUEST, "repository.checkoutPullRequest", CheckoutPullRequestRequest => LinkedWorktree, Workspace, 45000;
     RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
+    ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 120000;
+    StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 150000;
     WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
     DiscardWorktree, DISCARD_WORKTREE, "repository.discardWorktree", DiscardWorktreeRequest => DiscardedWorktree, Workspace, 120000;
     VerifyWorktreeArchive, VERIFY_WORKTREE_ARCHIVE, "repository.verifyWorktreeArchive", VerifyWorktreeArchiveRequest => WorktreeArchive, Workspace, 30000;
@@ -319,6 +321,78 @@ pub struct CreateWorktreeRequest {
     pub name: String,
     /// The full object ID of the commit to check out.
     pub commit: String,
+}
+
+/// The longest name of a new worktree, in bytes.
+pub const MAX_WORKTREE_NAME_BYTES: usize = 200;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeBasesRequest {
+    /// Fetch from the remote first.
+    pub fetch: bool,
+}
+
+/// What a new worktree can start from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeBases {
+    /// The branches, with the newest commit first.
+    pub branches: BranchInventory,
+    /// Open pull requests of the workspace's GitHub repository. Empty when
+    /// `gh` cannot list them.
+    pub pull_requests: Vec<OpenPullRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenPullRequest {
+    pub number: u32,
+    pub title: String,
+    /// The branch it wants merged.
+    pub branch: String,
+    /// Empty for a deleted account.
+    pub author: String,
+    pub fork: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartWorktreeRequest {
+    /// The name as typed. The runtime derives the branch and folder from it.
+    pub name: String,
+    pub from: WorktreeBase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum WorktreeBase {
+    /// The commit the primary checkout is on.
+    Head,
+    /// A full name under refs/heads or refs/remotes.
+    Branch(FilePath),
+    /// This pull request. `name` is then the branch it wants merged.
+    PullRequest(u32),
+}
+
+impl StartWorktreeRequest {
+    pub fn valid(&self) -> bool {
+        self.name.len() <= MAX_WORKTREE_NAME_BYTES
+            && match &self.from {
+                WorktreeBase::Head => true,
+                WorktreeBase::Branch(name) => name.within_limit(),
+                WorktreeBase::PullRequest(number) => *number > 0,
+            }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartedWorktree {
+    pub worktree: LinkedWorktree,
+    /// What a hook reported after the worktree was finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

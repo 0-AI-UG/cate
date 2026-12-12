@@ -61,6 +61,13 @@ impl PublishedWorktree {
         )
     }
 
+    /// With the name it shows and the pull request it checks out.
+    pub(super) fn described(mut self, label: Option<String>, pull_request: Option<u32>) -> Self {
+        self.1.label = label;
+        self.1.pr_number = pull_request;
+        self
+    }
+
     /// The retirement of the adopted record `worktree` with `id`.
     pub(super) fn retired(id: cate_model::WorktreeId, worktree: cate_model::Worktree) -> Self {
         Self(id, worktree, true)

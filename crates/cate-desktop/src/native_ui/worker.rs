@@ -2225,6 +2225,7 @@ impl Owner {
                 files.reconcile(client);
                 repository.reconcile_images(client);
                 repository.reconcile_pull_requests(client);
+                worktree_lifecycle.reconcile(client);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()
                     && let Some(proof) = incoming_handoff.take()

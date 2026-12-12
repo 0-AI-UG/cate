@@ -26,7 +26,7 @@ fn changed() -> RpcError {
     )
 }
 
-fn needs_git() -> RpcError {
+pub(super) fn needs_git() -> RpcError {
     error(
         RpcErrorCode::Gone,
         "This needs Git on your login shell's PATH.",
@@ -173,7 +173,7 @@ pub(crate) fn panel_operations(
 }
 
 /// Where Git lists the checkout at `path`.
-fn listed(root: &Path, path: &Path) -> Result<Option<LinkedWorktree>, RpcError> {
+pub(super) fn listed(root: &Path, path: &Path) -> Result<Option<LinkedWorktree>, RpcError> {
     let expected = native(path.as_os_str());
     Ok(inventory(root)?
         .linked

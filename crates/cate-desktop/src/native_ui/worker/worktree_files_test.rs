@@ -14,6 +14,7 @@ use super::{
 use cate_protocol::file_rpc::{
     CreateEntryRequest, FileEntryKind, FilePath, RemoveEntryRequest, RenameEntryRequest,
 };
+use cate_protocol::repository_rpc::{StartWorktreeRequest, WorktreeBase};
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
 
@@ -186,16 +187,34 @@ async fn bound_panel(
         })
         .await
         .unwrap();
-    worker
-        .requests
-        .send(Request::WorktreeLifecycle {
-            folder: folder.clone(),
-            intent: WorktreeIntent::Create {
-                name: "feature".into(),
-            },
+    let ask = |intent| Request::WorktreeLifecycle {
+        folder: folder.clone(),
+        intent,
+    };
+    let load = ask(WorktreeIntent::LoadBases { fetch: false });
+    worker.requests.send(load).await.unwrap();
+    let listed = worker
+        .snapshots
+        .wait_for(|state| {
+            matches!(&state.screen, Screen::Workspace { worktree_lifecycle, .. }
+                if worktree_lifecycle.bases.list.is_some())
         })
         .await
-        .unwrap();
+        .unwrap()
+        .clone();
+    let Screen::Workspace {
+        worktree_lifecycle, ..
+    } = &listed.screen
+    else {
+        unreachable!();
+    };
+    let bases = worktree_lifecycle.bases.list.as_ref().unwrap();
+    let base = bases.branches.current.clone().unwrap();
+    let create = ask(WorktreeIntent::Create(StartWorktreeRequest {
+        name: "feature".into(),
+        from: WorktreeBase::Branch(base),
+    }));
+    worker.requests.send(create).await.unwrap();
     let shown = worker
         .snapshots
         .wait_for(|state| {

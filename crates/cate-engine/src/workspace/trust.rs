@@ -306,6 +306,36 @@ impl TrustHandle {
         .await
     }
 
+    pub(crate) async fn start_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::StartWorktreeRequest,
+        git: crate::repository::HostedGit,
+        github: Option<crate::repository::github::GitHubCli>,
+    ) -> Result<cate_protocol::repository_rpc::StartedWorktree, cate_protocol::RpcError> {
+        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
+            // Once Git has started, the record follows even if the RPC is canceled.
+            let running = AtomicBool::new(false);
+            let (started, publication) = crate::repository::worktrees::start::start(
+                root,
+                storage,
+                &git,
+                github.as_ref(),
+                &request,
+                reservation.document(),
+                &running,
+            )?;
+            crate::skill_catalog::reconcile_linked_catalog_skills(
+                root,
+                storage,
+                identity,
+                &started.worktree,
+            );
+            Ok((started, publication))
+        })
+        .await
+    }
+
     pub(crate) async fn checkout_pull_request(
         &self,
         document: &crate::DocumentHandle,

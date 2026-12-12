@@ -559,6 +559,23 @@ impl LocalReconnectSession {
         }
         self.session.take_repository_remotes()
     }
+    /// Asks what a new worktree can start from, after a fetch if wanted.
+    pub fn request_worktree_bases(&mut self, fetch: bool) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.request_worktree_bases(fetch)
+    }
+    /// Whether the last request for them still has an answer to come.
+    pub fn worktree_bases_requested(&self) -> bool {
+        self.session.worktree_bases_requested()
+    }
+    pub fn take_worktree_bases(
+        &mut self,
+    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeBases, cate_protocol::RpcError>> {
+        if !matches!(self.state(), ReconnectState::Live { .. }) {
+            return None;
+        }
+        self.session.take_worktree_bases()
+    }
     /// Starts, reads or cancels this connection's GitHub sign-in.
     pub fn request_github_login(
         &mut self,
@@ -1671,6 +1688,16 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::repository_rpc::CheckoutSummary, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::WorktreeSummary>(checkout)
+            .await
+    }
+
+    /// Starts a worktree with the user's Git.
+    pub async fn repository_start_worktree(
+        &mut self,
+        request: &cate_protocol::repository_rpc::StartWorktreeRequest,
+    ) -> Result<cate_protocol::repository_rpc::StartedWorktree, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::StartWorktree>(request)
             .await
     }
 

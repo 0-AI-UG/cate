@@ -761,6 +761,18 @@ impl LocalDocumentSession {
         self.agent_notification_connection()?;
         self.github_requests.take_remotes()
     }
+    pub(crate) fn request_worktree_bases(&mut self, fetch: bool) -> bool {
+        self.agent_notification_connection().is_some() && self.github_requests.bases(fetch)
+    }
+    pub(crate) fn worktree_bases_requested(&self) -> bool {
+        self.github_requests.bases_requested()
+    }
+    pub(crate) fn take_worktree_bases(
+        &mut self,
+    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeBases, cate_protocol::RpcError>> {
+        self.agent_notification_connection()?;
+        self.github_requests.take_bases()
+    }
     pub(crate) fn request_github_login(
         &mut self,
         operation: cate_protocol::github_rpc::GitHubLoginOperation,

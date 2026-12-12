@@ -1,5 +1,5 @@
 //! The Worktrees menu's lifecycle controls (legacy `parallelWork`): the
-//! "Create new worktree…" form, the rows' Update, Merge and Discard, the
+//! "Create new worktree…" button, the rows' Update, Merge and Discard, the
 //! confirmation the session prepares for a merge or discard, and its last
 //! error. The canvas only asks; the workspace's worktree lifecycle session
 //! calls the runtime.
@@ -16,23 +16,16 @@ use crate::native_ui::{
 };
 use cate_model::WorktreeId;
 use gpui_kit::{
-    AnyElement, Context, Entity, KeyDownEvent, MouseButton, Role, Subscription, Window,
+    AnyElement, Context, Role,
     base::Disableable,
     component::{
         Icon, Sizable,
         button::{Button, ButtonVariants},
-        input::{Input, InputEvent, InputState},
     },
     div,
     prelude::*,
 };
 use std::sync::Arc;
-
-/// The open "Create new worktree…" form.
-pub(super) struct CreateForm {
-    input: Entity<InputState>,
-    _events: Subscription,
-}
 
 /// The worktrees a row's Discard removes (legacy `deleteSelected`): the
 /// selected linked worktrees when the row is one of them, else the row's
@@ -82,9 +75,7 @@ impl WorkspaceCanvas {
     ) {
         let menu = &mut self.dock_state.worktree_menu;
         if !Arc::ptr_eq(&menu.lifecycle, screen) {
-            let created = menu.lifecycle.busy == Some(WorktreeBusy::Creating)
-                && screen.busy.is_none()
-                && screen.error.is_none();
+            let created = menu.lifecycle.created != screen.created;
             menu.lifecycle = Arc::clone(screen);
             // A created worktree closes the form, as legacy `onSubmit`.
             if created {
@@ -127,46 +118,6 @@ impl WorkspaceCanvas {
                 intent,
             })
             .is_err();
-    }
-
-    fn begin_worktree_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editable_epoch().is_none() {
-            return;
-        }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Worktree name"));
-        let events = cx.subscribe_in(&input, window, |view, input, event, window, cx| {
-            if view
-                .dock_state
-                .worktree_menu
-                .create
-                .as_ref()
-                .is_some_and(|form| &form.input == input)
-                && matches!(event, InputEvent::PressEnter { .. })
-            {
-                view.submit_worktree_create(window, cx);
-            }
-        });
-        input.update(cx, |input, cx| input.focus(window, cx));
-        self.terminal_focus = None;
-        let menu = &mut self.dock_state.worktree_menu;
-        menu.more = None;
-        menu.create = Some(CreateForm {
-            input,
-            _events: events,
-        });
-        cx.notify();
-    }
-
-    fn submit_worktree_create(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = self.dock_state.worktree_menu.create.as_ref() else {
-            return;
-        };
-        let name = form.input.read(cx).value().trim().to_owned();
-        if name.is_empty() || self.dock_state.worktree_menu.lifecycle.busy.is_some() {
-            return;
-        }
-        self.send_worktree_intent(WorktreeIntent::Create { name });
-        cx.notify();
     }
 
     /// The session's last error and its open confirmation, above the rows.
@@ -287,78 +238,5 @@ impl WorkspaceCanvas {
             },
         )
         .into_any_element()
-    }
-
-    /// The open create form (legacy `CreateWorktreeForm`): a name, then
-    /// Create from the primary checkout's HEAD, or Cancel.
-    pub(super) fn render_worktree_create(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let form = self.dock_state.worktree_menu.create.as_ref()?;
-        let creating = self.dock_state.worktree_menu.lifecycle.busy == Some(WorktreeBusy::Creating);
-        let muted = cx.cate().app.text_muted;
-        let empty = form.input.read(cx).value().trim().is_empty();
-        Some(
-            div()
-                .id("canvas-worktree-create-form")
-                .role(Role::Group)
-                .aria_label("Create new worktree")
-                .p_1()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .text_xs()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" {
-                        view.dock_state.worktree_menu.create = None;
-                        view.focus.focus(window, cx);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child("New worktree from the primary checkout"),
-                )
-                .child(
-                    Input::new(&form.input)
-                        .small()
-                        .disabled(creating)
-                        .aria_label("Worktree name"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_1()
-                        .child(bind_button_action(
-                            Button::new("canvas-worktree-create-cancel")
-                                .ghost()
-                                .xsmall()
-                                .label("Cancel")
-                                .disabled(creating),
-                            cx,
-                            |view, window, cx| {
-                                cx.stop_propagation();
-                                view.dock_state.worktree_menu.create = None;
-                                view.focus.focus(window, cx);
-                                cx.notify();
-                            },
-                        ))
-                        .child(bind_button_action(
-                            Button::new("canvas-worktree-create-submit")
-                                .primary()
-                                .xsmall()
-                                .label(if creating { "Creating…" } else { "Create" })
-                                .disabled(creating || empty),
-                            cx,
-                            |view, window, cx| {
-                                cx.stop_propagation();
-                                view.submit_worktree_create(window, cx);
-                            },
-                        )),
-                )
-                .into_any_element(),
-        )
     }
 }

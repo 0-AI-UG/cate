@@ -921,6 +921,7 @@ fn selected_checkout(
 pub(crate) mod discard;
 mod publication;
 mod stage;
+pub(crate) mod start;
 pub(crate) use publication::{
     PublishedWorktree, create_pull_request_with_credential, create_with_document_record, recover,
     recover_document_publications, remove, restore, verify_archive,

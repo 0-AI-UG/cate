@@ -200,6 +200,49 @@ pub(crate) async fn call(
                     .await,
             )
         }
+        Ok(rpc::Call::ReadWorktreeBases(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            let interruption = status::Interruption::default();
+            let cancelled = interruption.flag();
+            let credential = credential.cloned();
+            let read = trust.repository_index_operation(move |root, _, _| {
+                if request.fetch {
+                    let origin = rpc::FetchRemoteRequest { remote: None };
+                    fetch::fetch(root, &git, origin, credential.as_deref(), &cancelled)?;
+                }
+                let branches = worktrees::start::bases(root, &git, &cancelled)?;
+                Ok((root.to_owned(), branches))
+            });
+            let bases = match read.await {
+                // Branches are enough when GitHub has no answer.
+                Ok((root, branches)) => Ok(rpc::WorktreeBases {
+                    branches,
+                    pull_requests: match github_cli(sessions).await {
+                        Some(github) => github.open_pull_requests(&root).await,
+                        None => None,
+                    }
+                    .unwrap_or_default(),
+                }),
+                Err(error) => Err(error),
+            };
+            bounded_reply::<rpc::ReadWorktreeBases>(bases)
+        }
+        Ok(rpc::Call::StartWorktree(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            let github = match request.from {
+                rpc::WorktreeBase::PullRequest(_) => github_cli(sessions).await,
+                _ => None,
+            };
+            bounded_reply::<rpc::StartWorktree>(
+                trust.start_worktree(document, request, git, github).await,
+            )
+        }
         Ok(rpc::Call::WorktreeSummary(selection)) => {
             let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
@@ -814,6 +857,10 @@ pub(crate) async fn call(
 }
 
 /// The user's Git, or none on a host whose runtime has no login shell.
+async fn github_cli(sessions: Option<&crate::TerminalSessions>) -> Option<github::GitHubCli> {
+    sessions?.github_cli().await.ok().flatten()
+}
+
 async fn user_git(
     trust: &crate::TrustHandle,
     sessions: Option<&crate::TerminalSessions>,

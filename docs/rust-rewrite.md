@@ -4087,6 +4087,10 @@ inventory afterward.
   plus registration, index and sealed retention ref. It reopens Git and journal
   state before returning and preserves both archive trees and the ref.
 
+- `repository.worktreeBases` lists the branches, newest commit first, and the
+  repository's open pull requests, after a fetch when asked.
+  `repository.startWorktree` creates a branch and worktree from one of them with
+  the user's Git and `gh`, and publishes it under the typed name.
 - `repository.worktreeSummary` reads what a checkout holds: branch, commit,
   ahead and behind counts, changed files, and commits that no other branch,
   remote branch or tag has.
