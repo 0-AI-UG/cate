@@ -1,0 +1,26 @@
+--- a/gpui-pre-macos-0.3.12/src/window.rs
++++ b/gpui-pre-macos-0.3.12/src/window.rs
+@@ -2412,15 +2412,22 @@
+         };
+         let action_handler = A11yActionHandler(callbacks.action);
+ 
+-        let adapter = unsafe {
++        let mut adapter = unsafe {
+             accesskit_macos::SubclassingAdapter::for_window(
+                 lock.native_window as *mut c_void,
+                 activation_handler,
+                 action_handler,
+             )
+         };
++        // The window can become key while it opens, before this adapter exists to
++        // hear about it.
++        let events = adapter.update_view_focus_state(lock.native_window().isKeyWindow());
+ 
+         lock.accesskit_adapter = Some(adapter);
++        drop(lock);
++        if let Some(events) = events {
++            events.raise();
++        }
+     }
+ 
+     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
