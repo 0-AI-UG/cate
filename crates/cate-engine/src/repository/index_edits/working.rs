@@ -511,4 +511,67 @@ mod tests {
         assert!(!root.join("should-never-run").exists());
         assert!(capture(&read, b"removed/sub/file.txt").unwrap().is_none());
     }
+
+    /// `git lfs install` puts the driver in the user's global config, which
+    /// Cate does not read. Git stores the whole file when it knows no driver,
+    /// so the attribute alone has to stop Stage.
+    #[test]
+    fn stage_refuses_a_filtered_file_whose_driver_is_not_in_the_repository() {
+        const LFS: &str = "*.bin filter=lfs diff=lfs merge=lfs -text\n";
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let authority = cate_protocol::trust_rpc::TrustCursor {
+            epoch: cate_model::EpochId::new("lfs-attribute").unwrap(),
+            revision: 1,
+        };
+        let stage = |root: &Path, path: &str| {
+            crate::repository::index_edits::prepare(
+                root,
+                root.parent().unwrap(),
+                &authority,
+                cate_protocol::repository_rpc::IndexEditRequest {
+                    checkout: None,
+                    path: cate_protocol::file_rpc::FilePath::Utf8(path.into()),
+                    previous_path: None,
+                    edit: cate_protocol::repository_rpc::IndexEdit::Stage,
+                },
+                &cancelled,
+            )
+        };
+        for (place, attributes) in [
+            (".gitattributes", LFS),
+            (".git/info/attributes", LFS),
+            ("assets/.gitattributes", "large.bin filter=lfs\n"),
+            (
+                ".gitattributes",
+                "[attr]stored filter=lfs -text\n*.bin stored\n",
+            ),
+            // Only the index still has the attributes.
+            ("staged", LFS),
+        ] {
+            let (_fixture, root) = fixture();
+            git(&root, &["init", "-q"]);
+            fs::create_dir(root.join("assets")).unwrap();
+            fs::write(root.join("assets/large.bin"), b"\0whole file\r\n").unwrap();
+            // Without the attribute the same file can be staged.
+            assert!(stage(&root, "assets/large.bin").is_ok());
+            if place == "staged" {
+                fs::write(root.join(".gitattributes"), attributes).unwrap();
+                git(&root, &["add", "--", ".gitattributes"]);
+                fs::remove_file(root.join(".gitattributes")).unwrap();
+            } else {
+                fs::write(root.join(place), attributes).unwrap();
+            }
+            assert!(
+                stage(&root, "assets/large.bin").is_err(),
+                "{place}: {attributes}"
+            );
+            // Native Git without the driver stores the whole file.
+            git(&root, &["add", "--", "assets/large.bin"]);
+            assert_eq!(
+                git(&root, &["cat-file", "-s", ":assets/large.bin"]),
+                "13",
+                "{place}"
+            );
+        }
+    }
 }
