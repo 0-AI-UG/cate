@@ -1,5 +1,5 @@
 use super::{
-    RepositoryRead, comparison, error, real_directory, unverifiable, user_git::UserGit,
+    RepositoryRead, comparison, error, real_directory, unverifiable, user_git::HostedGit,
     valid_repository_path, worktrees::SelectedIndexCheckout,
 };
 use cate_foundation::{ConfinedDirectory, ConfinedFileWriter};
@@ -41,7 +41,7 @@ pub(super) fn prepare(
     root: &Path,
     storage: &Path,
     authority: &TrustCursor,
-    git: Option<&UserGit>,
+    git: &HostedGit,
     request: IndexEditRequest,
     cancelled: &AtomicBool,
 ) -> Result<IndexEditPlan, RpcError> {
@@ -61,7 +61,7 @@ pub(super) fn apply(
     root: &Path,
     storage: &Path,
     authority: &TrustCursor,
-    git: Option<&UserGit>,
+    git: &HostedGit,
     plan: IndexEditPlan,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
@@ -161,7 +161,7 @@ fn observe<'a>(
     checkout: &'a Checkout<'_>,
     storage: &Path,
     authority: &TrustCursor,
-    git: Option<&UserGit>,
+    git: &HostedGit,
     request: &'a IndexEditRequest,
     cancelled: &AtomicBool,
 ) -> Result<Observation<'a>, RpcError> {
@@ -173,7 +173,8 @@ fn observe<'a>(
     if previous == Some(path) {
         return Err(invalid_path());
     }
-    let read = checkout.repository()?;
+    let mut read = checkout.repository()?;
+    read.git = git.clone();
     let directory = index::IndexDirectory::open(&read.layout.admin, read.layout.admin_identity)
         .map_err(index_error)?;
     let bytes = directory.read().map_err(index_error)?;
@@ -253,7 +254,7 @@ fn observe<'a>(
             }
         }
         IndexEdit::Stage => {
-            let conversion = git.map(|git| working::Conversion {
+            let conversion = git.as_deref().map(|git| working::Conversion {
                 git,
                 storage,
                 index: bytes.as_deref(),

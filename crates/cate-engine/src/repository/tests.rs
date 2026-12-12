@@ -79,22 +79,22 @@ fn monitor_fingerprint_tracks_working_bytes_and_staged_objects_with_the_same_sta
     git(&root, &["commit", "-m", "initial"]);
 
     fs::write(&path, b"one!\n").unwrap();
-    let first = status::observe(&root, &cancelled).unwrap();
+    let first = status::observe(&root, None, &cancelled).unwrap();
     fs::write(&path, b"two!\n").unwrap();
-    let second = status::observe(&root, &cancelled).unwrap();
+    let second = status::observe(&root, None, &cancelled).unwrap();
     assert_eq!(first.status, second.status);
     assert_ne!(first.content, second.content);
 
     git(&root, &["add", "--", "note.txt"]);
-    let first = status::observe(&root, &cancelled).unwrap();
+    let first = status::observe(&root, None, &cancelled).unwrap();
     fs::write(&path, b"new!\n").unwrap();
     git(&root, &["add", "--", "note.txt"]);
-    let second = status::observe(&root, &cancelled).unwrap();
+    let second = status::observe(&root, None, &cancelled).unwrap();
     assert_eq!(first.status, second.status);
     assert_ne!(first.content, second.content);
     assert_eq!(
         second.content,
-        status::observe(&root, &cancelled).unwrap().content
+        status::observe(&root, None, &cancelled).unwrap().content
     );
 }
 

@@ -5,7 +5,7 @@ use cate_engine::{ShellCandidate, TerminalShellProfile};
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
     file_rpc::FilePath,
-    repository_rpc::{ApplyIndexEdit, IndexEdit, IndexEditRequest, PrepareIndexEdit},
+    repository_rpc::{ApplyIndexEdit, IndexEdit, IndexEditRequest, PrepareIndexEdit, Status},
 };
 use cate_test_support::TestRun;
 use std::{
@@ -232,5 +232,36 @@ fn stage_refuses_when_the_shell_has_no_git() {
         assert_eq!(refused.message, "Git is not on your login shell's PATH.");
         assert_eq!(workspace.staged(), staged);
         workspace.stop().await;
+    });
+}
+
+#[test]
+fn status_calls_a_file_unchanged_when_the_users_git_does() {
+    run(async {
+        let mut workspace = Workspace::start("[core]\n\tautocrlf = input\n", true).await;
+        fs::write(workspace.root.join(NOTES), "first\r\n").unwrap();
+        let index = fs::read(workspace.root.join(".git/index")).unwrap();
+        let changes = call::<Status>(&mut workspace.peer, &()).await.changes;
+        // Reading the status leaves the index to the user's own Git.
+        assert_eq!(fs::read(workspace.root.join(".git/index")).unwrap(), index);
+        let native = git(&workspace.root, &workspace.home, &["diff", "--name-only"]);
+        assert!(native.is_empty());
+        workspace.stop().await;
+        assert_eq!(changes, []);
+    });
+}
+
+#[test]
+fn status_leaves_out_files_the_user_ignores_everywhere() {
+    run(async {
+        let mut workspace =
+            Workspace::start("[core]\n\texcludesFile = ~/ignored-everywhere\n", true).await;
+        fs::write(workspace.home.join("ignored-everywhere"), "*.swp\n").unwrap();
+        fs::write(workspace.root.join("notes.swp"), "editor state").unwrap();
+        fs::write(workspace.root.join("new.txt"), "new").unwrap();
+        let changes = call::<Status>(&mut workspace.peer, &()).await.changes;
+        workspace.stop().await;
+        let paths: Vec<_> = changes.into_iter().map(|change| change.path).collect();
+        assert_eq!(paths, [FilePath::Utf8("new.txt".into())]);
     });
 }

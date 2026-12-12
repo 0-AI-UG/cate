@@ -605,7 +605,7 @@ mod tests {
                 root,
                 root.parent().unwrap(),
                 &authority,
-                None,
+                &None,
                 cate_protocol::repository_rpc::IndexEditRequest {
                     checkout: None,
                     path: cate_protocol::file_rpc::FilePath::Utf8(path.into()),

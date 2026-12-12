@@ -7,6 +7,7 @@ use super::{
     RepositoryRead, combined,
     comparison::{self, PatchSide},
     error, status, unverifiable,
+    user_git::HostedGit,
 };
 use cate_foundation::ConfinedDirectory;
 use cate_protocol::{
@@ -31,11 +32,12 @@ const MAX_COMMAND_BYTES: usize = MAX_CONTROL_BYTES - 1024;
 
 pub(super) fn read_primary(
     root: &Path,
+    git: HostedGit,
     comparison: Option<&Comparison>,
     ignore_whitespace: bool,
     cancelled: &AtomicBool,
 ) -> Result<String, RpcError> {
-    let read = RepositoryRead::open(root)?
+    let read = RepositoryRead::open_with(root, git)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
     let directory = ConfinedDirectory::open(root).map_err(|_| unverifiable())?;
     self::read(&read, &directory, comparison, ignore_whitespace, cancelled)

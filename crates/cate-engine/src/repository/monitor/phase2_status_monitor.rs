@@ -138,7 +138,7 @@ async fn stopped_status_probe_discards_a_real_observation_that_finishes_late() {
         trust
             .read_repository(move |root| {
                 Sample::collect(None, cursor, 0, &cancelled, || {
-                    let result = status::observe(root, &cancelled)?;
+                    let result = status::observe(root, None, &cancelled)?;
                     assert_eq!(result.status.changes.len(), 1);
                     assert_eq!(result.status.changes[0].area, ChangeArea::Working);
                     observed.send(()).unwrap();

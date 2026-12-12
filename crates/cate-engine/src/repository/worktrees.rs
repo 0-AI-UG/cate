@@ -551,7 +551,7 @@ pub(crate) fn read_selected<T>(
     root: &Path,
     storage: &Path,
     selection: &WorktreeRepositorySelection,
-    read: impl FnOnce(&RepositoryRead<'_>, &ConfinedDirectory) -> Result<T, RpcError>,
+    read: impl FnOnce(&mut RepositoryRead<'_>, &ConfinedDirectory) -> Result<T, RpcError>,
 ) -> Result<T, RpcError> {
     validate_selection(selection)?;
     let (directory, identity, path, owner) = selected_checkout(root, storage, selection)?;
@@ -564,8 +564,8 @@ pub(crate) fn read_selected<T>(
     if confined.durable_identity().map_err(|_| unverifiable())?.0 != identity.checkout {
         return Err(unverifiable());
     }
-    let repository = RepositoryRead::open_layout(&path, layout)?;
-    let result = read(&repository, &confined);
+    let mut repository = RepositoryRead::open_layout(&path, layout)?;
+    let result = read(&mut repository, &confined);
     let (_, current, current_path, current_owner) = selected_checkout(root, storage, selection)?;
     if current != identity
         || current_path != path

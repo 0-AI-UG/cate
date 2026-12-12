@@ -212,11 +212,15 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::Status(())) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::Status>(
                 trust
-                    .read_repository(move |root| status::read(root, &cancelled))
+                    .read_repository(move |root| status::read_with(root, git, &cancelled))
                     .await,
             )
         }
@@ -230,14 +234,7 @@ pub(crate) async fn call(
             bounded_reply::<rpc::PrepareIndexEdit>(
                 trust
                     .repository_index_operation(move |root, storage, authority| {
-                        index_edits::prepare(
-                            root,
-                            storage,
-                            authority,
-                            git.as_ref(),
-                            request,
-                            &cancelled,
-                        )
+                        index_edits::prepare(root, storage, authority, &git, request, &cancelled)
                     })
                     .await,
             )
@@ -252,7 +249,7 @@ pub(crate) async fn call(
             bounded_reply::<rpc::ApplyIndexEdit>(
                 trust
                     .repository_index_operation(move |root, storage, authority| {
-                        index_edits::apply(root, storage, authority, git.as_ref(), plan, &cancelled)
+                        index_edits::apply(root, storage, authority, &git, plan, &cancelled)
                     })
                     .await,
             )
@@ -327,11 +324,16 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::WorktreeStatus(selection)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::WorktreeStatus>(
                 trust
                     .read_worktree_repository(selection, move |repo, _| {
+                        repo.git = git;
                         status::read_opened(repo, &cancelled)
                     })
                     .await,
@@ -363,6 +365,10 @@ pub(crate) async fn call(
                 .await,
         ),
         Ok(rpc::Call::ApplyCommand(request)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             if !request.valid() {
                 return Reply::Error(error(
                     RpcErrorCode::InvalidRequest,
@@ -380,6 +386,7 @@ pub(crate) async fn call(
                 Some(checkout) => {
                     trust
                         .read_worktree_repository(checkout, move |repo, directory| {
+                            repo.git = git;
                             apply_command::read(
                                 repo,
                                 directory,
@@ -395,6 +402,7 @@ pub(crate) async fn call(
                         .read_repository(move |root| {
                             apply_command::read_primary(
                                 root,
+                                git,
                                 comparison.as_ref(),
                                 ignore_whitespace,
                                 &cancelled,
@@ -405,6 +413,10 @@ pub(crate) async fn call(
             })
         }
         Ok(rpc::Call::CombinedDiff(request)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let result = match combined::Selection::new(request) {
                 Err(error) => Err(error),
                 Ok((checkout, selection)) => {
@@ -414,6 +426,7 @@ pub(crate) async fn call(
                         Some(checkout) => {
                             trust
                                 .read_worktree_repository(checkout, move |repo, directory| {
+                                    repo.git = git;
                                     selection.read(repo, directory, &cancelled)
                                 })
                                 .await
@@ -421,7 +434,7 @@ pub(crate) async fn call(
                         None => {
                             trust
                                 .read_repository(move |root| {
-                                    selection.read_primary(root, &cancelled)
+                                    selection.read_primary(root, git, &cancelled)
                                 })
                                 .await
                         }
@@ -431,6 +444,10 @@ pub(crate) async fn call(
             bounded_reply::<rpc::CombinedDiff>(result)
         }
         Ok(rpc::Call::CombinedStatus(request)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             if !request.valid() {
                 return Reply::Error(error(
                     RpcErrorCode::InvalidRequest,
@@ -444,6 +461,7 @@ pub(crate) async fn call(
                 Some(checkout) => {
                     trust
                         .read_worktree_repository(checkout, move |repo, directory| {
+                            repo.git = git;
                             combined::read_status(repo, directory, ignore_whitespace, &cancelled)
                         })
                         .await
@@ -451,7 +469,7 @@ pub(crate) async fn call(
                 None => {
                     trust
                         .read_repository(move |root| {
-                            combined::read_primary_status(root, ignore_whitespace, &cancelled)
+                            combined::read_primary_status(root, git, ignore_whitespace, &cancelled)
                         })
                         .await
                 }
@@ -459,33 +477,46 @@ pub(crate) async fn call(
             bounded_reply::<rpc::CombinedStatus>(result)
         }
         Ok(rpc::Call::ChangedFiles(comparison)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::ChangedFiles>(
                 trust
                     .read_repository(move |root| {
-                        status::changed_files(root, comparison, &cancelled)
+                        status::changed_files_with(root, git, comparison, &cancelled)
                     })
                     .await,
             )
         }
         Ok(rpc::Call::FilteredChangedFiles(comparison)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::FilteredChangedFiles>(
                 trust
                     .read_repository(move |root| {
-                        status::filtered_changed_files(root, comparison, &cancelled)
+                        status::filtered_changed_files(root, git, comparison, &cancelled)
                     })
                     .await,
             )
         }
         Ok(rpc::Call::WorktreeChangedFiles(request)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::WorktreeChangedFiles>(
                 trust
                     .read_worktree_repository(request.checkout, move |repo, directory| {
+                        repo.git = git;
                         status::worktree_changed_files(repo, directory, request.area, &cancelled)
                     })
                     .await,
@@ -680,7 +711,7 @@ pub(crate) async fn call(
 /// The user's Git, or none on a host whose runtime has no login shell.
 async fn user_git(
     sessions: Option<&crate::TerminalSessions>,
-) -> Result<Option<user_git::UserGit>, RpcError> {
+) -> Result<user_git::HostedGit, RpcError> {
     let Some(sessions) = sessions else {
         return Ok(None);
     };
@@ -691,10 +722,10 @@ async fn user_git(
             RpcErrorCode::Gone,
             "Git is not on your login shell's PATH.",
         )),
-        Ok(Some((Some(executable), environment))) => Ok(Some(user_git::UserGit {
+        Ok(Some((Some(executable), environment))) => Ok(Some(Arc::new(user_git::UserGit {
             executable,
             environment,
-        })),
+        }))),
         Err(crate::TerminalSessionError::Native(crate::TrustedProcessError::Untrusted)) => {
             Err(error(
                 RpcErrorCode::Unauthorized,
@@ -840,9 +871,15 @@ pub(crate) struct RepositoryRead<'root> {
     repo: gix::Repository,
     root: &'root Path,
     layout: GitLayout,
+    /// Decides what changed in the working tree; none without a login shell.
+    git: user_git::HostedGit,
 }
 
 impl<'root> RepositoryRead<'root> {
+    fn open_with(root: &'root Path, git: user_git::HostedGit) -> Result<Option<Self>, RpcError> {
+        Ok(Self::open(root)?.map(|read| Self { git, ..read }))
+    }
+
     fn open(root: &'root Path) -> Result<Option<Self>, RpcError> {
         let Some(layout) = git_layout(root, true).map_err(|_| unverifiable())? else {
             return Ok(None);
@@ -871,7 +908,12 @@ impl<'root> RepositoryRead<'root> {
         {
             return Err(unverifiable());
         }
-        Ok(Self { repo, root, layout })
+        Ok(Self {
+            repo,
+            root,
+            layout,
+            git: None,
+        })
     }
 
     fn verify(&self) -> Result<(), RpcError> {

@@ -87,7 +87,14 @@ fn tree(root: &Path) -> String {
 /// The command names the compared checkout, so the checkout itself is put
 /// back to the old side before the paste.
 fn round_trip(root: &Path, comparison: Option<Comparison>, before: &str, after: &str) {
-    let command = read_primary(root, comparison.as_ref(), false, &AtomicBool::new(false)).unwrap();
+    let command = read_primary(
+        root,
+        None,
+        comparison.as_ref(),
+        false,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     git(root, &["reset", "--hard", before]);
     git(root, &["clean", "-fd"]);
     paste(&command);
@@ -140,6 +147,7 @@ fn a_root_commit_creates_its_files() {
     let after = git(&root, &["rev-parse", "HEAD^{tree}"]);
     let command = read_primary(
         &root,
+        None,
         Some(&Comparison::Commit { id }),
         false,
         &AtomicBool::new(false),
@@ -155,7 +163,7 @@ fn a_root_commit_creates_its_files() {
 fn a_file_without_a_complete_text_patch_refuses_the_command() {
     let (_fixture, root) = fixture();
     let root = repository(&root);
-    let copy = || read_primary(&root, None, false, &AtomicBool::new(false));
+    let copy = || read_primary(&root, None, None, false, &AtomicBool::new(false));
     assert_eq!(
         copy().unwrap_err().message,
         "The comparison has no changes to copy"
@@ -196,7 +204,14 @@ fn ignoring_whitespace_leaves_out_files_that_differ_only_in_it() {
     fs::write(root.join("removed"), "edited\n").unwrap();
     for comparison in [None, Some(Comparison::Working)] {
         let copy = |ignore| {
-            read_primary(&root, comparison.as_ref(), ignore, &AtomicBool::new(false)).unwrap()
+            read_primary(
+                &root,
+                None,
+                comparison.as_ref(),
+                ignore,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
         };
         assert!(copy(false).contains("diff --git a/spaces b/spaces\n"));
         assert!(!copy(true).contains("a/spaces"));

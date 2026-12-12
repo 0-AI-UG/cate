@@ -564,7 +564,7 @@ impl TrustHandle {
         &self,
         selection: cate_protocol::repository_rpc::WorktreeRepositorySelection,
         read: impl FnOnce(
-            &crate::repository::RepositoryRead<'_>,
+            &mut crate::repository::RepositoryRead<'_>,
             &ConfinedDirectory,
         ) -> Result<T, cate_protocol::RpcError>
         + Send

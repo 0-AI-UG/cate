@@ -475,9 +475,10 @@ impl LocalRuntime {
             notifications,
             ..
         } = document;
-        let repository = Arc::new(crate::repository::RepositoryMonitor::new(
-            endpoint.epoch().clone(),
-        ));
+        let repository = Arc::new(
+            crate::repository::RepositoryMonitor::new(endpoint.epoch().clone())
+                .with_sessions(terminals.as_ref().map(|owner| owner.0.clone())),
+        );
         let service_document = handle.clone();
         let service_direct = crate::direct_access_rpc::DirectAccessService {
             epoch: endpoint.epoch().clone(),

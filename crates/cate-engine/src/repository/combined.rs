@@ -1,4 +1,4 @@
-use super::{RepositoryRead, comparison, error, status, unverifiable};
+use super::{RepositoryRead, comparison, error, status, unverifiable, user_git::HostedGit};
 use cate_foundation::ConfinedDirectory;
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -21,10 +21,11 @@ const MAX_INVENTORY_DIFF_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) fn read_primary_status(
     root: &Path,
+    git: HostedGit,
     ignore_whitespace: bool,
     cancelled: &AtomicBool,
 ) -> Result<CombinedRepositoryStatus, RpcError> {
-    let Some(read) = RepositoryRead::open(root)? else {
+    let Some(read) = RepositoryRead::open_with(root, git)? else {
         return Ok(CombinedRepositoryStatus {
             repository_present: false,
             head: None,
@@ -212,9 +213,10 @@ impl Selection {
     pub(super) fn read_primary(
         self,
         root: &Path,
+        git: HostedGit,
         cancelled: &AtomicBool,
     ) -> Result<CombinedFileDiff, RpcError> {
-        let read = RepositoryRead::open(root)?
+        let read = RepositoryRead::open_with(root, git)?
             .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
         let directory = ConfinedDirectory::open(root).map_err(|_| unverifiable())?;
         self.read(&read, &directory, cancelled)

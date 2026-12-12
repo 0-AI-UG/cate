@@ -1,6 +1,8 @@
 use super::{
     MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES, RepositoryRead,
-    comparison, error, native, unverifiable, valid_repository_path,
+    comparison, error, native, unverifiable,
+    user_git::{HostedGit, WorkingChange, WorkingRow},
+    valid_repository_path,
 };
 use cate_foundation::ConfinedDirectory;
 use cate_protocol::{
@@ -68,7 +70,15 @@ impl Drop for Interruption {
 }
 
 pub(super) fn read(root: &Path, cancelled: &AtomicBool) -> Result<RepositoryStatus, RpcError> {
-    Ok(read_areas(root, cancelled, None, Inventory::Raw)?.status)
+    read_with(root, None, cancelled)
+}
+
+pub(super) fn read_with(
+    root: &Path,
+    git: HostedGit,
+    cancelled: &AtomicBool,
+) -> Result<RepositoryStatus, RpcError> {
+    Ok(read_areas(root, git, cancelled, None, Inventory::Raw)?.status)
 }
 
 pub(super) fn read_opened(
@@ -89,8 +99,12 @@ pub(super) struct CombinedChanges {
     pub text_changes: BTreeSet<(FilePath, ChangeArea)>,
 }
 
-pub(super) fn observe(root: &Path, cancelled: &AtomicBool) -> Result<Observation, RpcError> {
-    read_areas(root, cancelled, None, Inventory::ContentStamp)
+pub(super) fn observe(
+    root: &Path,
+    git: HostedGit,
+    cancelled: &AtomicBool,
+) -> Result<Observation, RpcError> {
+    read_areas(root, git, cancelled, None, Inventory::ContentStamp)
 }
 
 pub(super) fn observe_opened(
@@ -107,20 +121,37 @@ pub(super) fn observe_opened(
     )
 }
 
+#[cfg(test)]
 pub(super) fn changed_files(
     root: &Path,
     comparison: Comparison,
     cancelled: &AtomicBool,
 ) -> Result<Vec<ChangedFile>, RpcError> {
-    comparison_files(root, comparison, Inventory::Raw, cancelled)
+    changed_files_with(root, None, comparison, cancelled)
+}
+
+pub(super) fn changed_files_with(
+    root: &Path,
+    git: HostedGit,
+    comparison: Comparison,
+    cancelled: &AtomicBool,
+) -> Result<Vec<ChangedFile>, RpcError> {
+    comparison_files(root, git, comparison, Inventory::Raw, cancelled)
 }
 
 pub(super) fn filtered_changed_files(
     root: &Path,
+    git: HostedGit,
     comparison: Comparison,
     cancelled: &AtomicBool,
 ) -> Result<Vec<ChangedFile>, RpcError> {
-    comparison_files(root, comparison, Inventory::IgnoreWhitespace, cancelled)
+    comparison_files(
+        root,
+        git,
+        comparison,
+        Inventory::IgnoreWhitespace,
+        cancelled,
+    )
 }
 
 /// The files of `comparison` in an opened primary or linked checkout.
@@ -184,6 +215,7 @@ pub(super) fn worktree_commit_changes(
 
 fn comparison_files(
     root: &Path,
+    git: HostedGit,
     comparison: Comparison,
     inventory: Inventory,
     cancelled: &AtomicBool,
@@ -193,12 +225,12 @@ fn comparison_files(
     }
     let files = match comparison {
         Comparison::Staged => {
-            read_areas(root, cancelled, Some(ChangeArea::Staged), inventory)?
+            read_areas(root, git, cancelled, Some(ChangeArea::Staged), inventory)?
                 .status
                 .changes
         }
         Comparison::Working => {
-            read_areas(root, cancelled, Some(ChangeArea::Working), inventory)?
+            read_areas(root, git, cancelled, Some(ChangeArea::Working), inventory)?
                 .status
                 .changes
         }
@@ -269,11 +301,12 @@ fn compare_commits(
 
 fn read_areas(
     root: &Path,
+    git: HostedGit,
     cancelled: &AtomicBool,
     area: Option<ChangeArea>,
     inventory: Inventory,
 ) -> Result<Observation, RpcError> {
-    let Some(read) = RepositoryRead::open(root)? else {
+    let Some(read) = RepositoryRead::open_with(root, git)? else {
         return Ok(Observation {
             status: RepositoryStatus {
                 repository_present: false,
@@ -384,7 +417,14 @@ fn read_snapshot(
         snapshot.compare_tree_to_index(repo, repository.tree, index)?;
     }
 
-    if area != Some(ChangeArea::Staged) && !snapshot.stopped() {
+    if area != Some(ChangeArea::Staged)
+        && !snapshot.stopped()
+        && let Some(git) = &read.git
+    {
+        let status = git.working_status(read, cancelled)?;
+        snapshot.working_changes(&status.rows()?, index)?;
+        snapshot.identify_working_destinations(read, confined);
+    } else if area != Some(ChangeArea::Staged) && !snapshot.stopped() {
         let walk = repo
             .dirwalk_options()
             .map_err(|_| unverifiable())?
@@ -786,6 +826,60 @@ impl<'a> Snapshot<'a> {
         });
     }
 
+    /// Records the working changes the user's Git reports.
+    fn working_changes(
+        &mut self,
+        rows: &[WorkingRow<'_>],
+        index: &gix::index::State,
+    ) -> Result<(), RpcError> {
+        use ChangeKind::*;
+        let regular = |mode| matches!(mode, Mode::FILE | Mode::FILE_EXECUTABLE);
+        for row in rows {
+            let path = BStr::new(row.path);
+            let (kind, pairing, text) = match row.change {
+                WorkingChange::Conflicted => (Conflicted, Pairing::None, None),
+                // Git marks a repository inside this one with a slash.
+                WorkingChange::Untracked => match row.path.strip_suffix(b"/") {
+                    Some(nested) => {
+                        self.record(
+                            BStr::new(nested),
+                            ChangeArea::Working,
+                            Untracked,
+                            Pairing::None,
+                            None,
+                        );
+                        continue;
+                    }
+                    None => (Untracked, Pairing::WorkingFile, None),
+                },
+                WorkingChange::Added => (Added, Pairing::None, None),
+                WorkingChange::TypeChanged => (TypeChanged, Pairing::None, None),
+                WorkingChange::Deleted | WorkingChange::Modified { .. } => {
+                    let entry = index.entry_by_path(path).ok_or_else(|| {
+                        error(
+                            RpcErrorCode::Conflict,
+                            "Git index changed while its status was read",
+                        )
+                    })?;
+                    match row.change {
+                        WorkingChange::Modified { same_mode } => (
+                            Modified,
+                            Pairing::None,
+                            (same_mode && regular(entry.mode))
+                                .then_some(TextChange::Working(entry.id, entry.mode)),
+                        ),
+                        _ if regular(entry.mode) => {
+                            (Deleted, Pairing::Exact((entry.id, entry.mode.bits())), None)
+                        }
+                        _ => (Deleted, Pairing::None, None),
+                    }
+                }
+            };
+            self.record(path, ChangeArea::Working, kind, pairing, text);
+        }
+        Ok(())
+    }
+
     fn tree_change(&mut self, change: ChangeRef<'_, '_>) {
         use ChangeKind::*;
         let (path, kind, identity, text) = match change {
@@ -1061,7 +1155,7 @@ mod tests {
 
         let verify = |comparison: Comparison, expected: Vec<(&str, ChangeKind)>| {
             let raw = changed_files(&root, comparison.clone(), &cancelled).unwrap();
-            let filtered = filtered_changed_files(&root, comparison, &cancelled).unwrap();
+            let filtered = filtered_changed_files(&root, None, comparison, &cancelled).unwrap();
             let seen: Vec<_> = filtered
                 .iter()
                 .map(|row| (row.path.clone(), row.kind))
@@ -1144,5 +1238,75 @@ mod tests {
         let status = read(&root, &cancelled).unwrap();
         assert!(status.changes.contains(&staged));
         assert!(!status.changes.contains(&working));
+    }
+
+    #[test]
+    fn the_users_git_reports_ordinary_changes_like_the_built_in_status() {
+        use crate::repository::user_git::UserGit;
+        use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
+
+        let (_fixture, root) = fixture();
+        git(&root, &["init", "-q", "-b", "main"]);
+        fs::create_dir(root.join("a folder")).unwrap();
+        for name in [
+            "edited",
+            "gone",
+            "a folder/moved",
+            "mode",
+            "linked",
+            "staged",
+            "spaced",
+        ] {
+            fs::write(root.join(name), format!("{name}\n")).unwrap();
+        }
+        git(&root, &["add", "--all"]);
+        git(&root, &["commit", "-q", "--no-gpg-sign", "-m", "Baseline"]);
+        fs::write(root.join("edited"), "new\n").unwrap();
+        fs::write(root.join("spaced"), "  spaced\n").unwrap();
+        fs::remove_file(root.join("gone")).unwrap();
+        fs::rename(root.join("a folder/moved"), root.join("a folder/to")).unwrap();
+        fs::set_permissions(root.join("mode"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_file(root.join("linked")).unwrap();
+        std::os::unix::fs::symlink("edited", root.join("linked")).unwrap();
+        fs::write(root.join("staged"), "index\n").unwrap();
+        git(&root, &["add", "--", "staged"]);
+        fs::write(root.join("staged"), "working\n").unwrap();
+        fs::write(root.join("later"), "later\n").unwrap();
+        git(&root, &["add", "--intent-to-add", "--", "later"]);
+        fs::write(root.join("a folder/new"), "new file\n").unwrap();
+        fs::write(root.join(".gitignore"), "ignored\n").unwrap();
+        fs::write(root.join("ignored"), "ignored\n").unwrap();
+        fs::create_dir(root.join("nested")).unwrap();
+        git(&root.join("nested"), &["init", "-q"]);
+        fs::write(root.join("nested/file"), "nested\n").unwrap();
+
+        let user = Arc::new(UserGit {
+            executable: Path::new("/usr/bin/git").into(),
+            environment: [
+                ("PATH", "/usr/bin:/bin"),
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ]
+            .map(|(name, value)| (name.into(), value.into()))
+            .into(),
+        });
+        let cancelled = AtomicBool::new(false);
+        let index = fs::read(root.join(".git/index")).unwrap();
+        for area in [None, Some(ChangeArea::Staged), Some(ChangeArea::Working)] {
+            for inventory in [
+                || Inventory::Raw,
+                || Inventory::ContentStamp,
+                || Inventory::IgnoreWhitespace,
+            ] {
+                let built_in = read_areas(&root, None, &cancelled, area, inventory()).unwrap();
+                let native =
+                    read_areas(&root, Some(user.clone()), &cancelled, area, inventory()).unwrap();
+                assert!(!built_in.status.changes.is_empty());
+                assert_eq!(native.status, built_in.status);
+                assert_eq!(native.content, built_in.content);
+            }
+        }
+        // Reading takes no optional lock and refreshes nothing.
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
     }
 }

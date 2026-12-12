@@ -1,4 +1,4 @@
-use super::{RepositoryRead, error, status, worktrees};
+use super::{RepositoryRead, error, status, user_git::HostedGit, worktrees};
 use crate::TrustHandle;
 use cate_foundation::{ConfinedDirectory, sha256_hex};
 use cate_model::EpochId;
@@ -41,6 +41,8 @@ pub(crate) struct RepositoryMonitor {
     invalidation: watch::Sender<u64>,
     refresh_interval: Duration,
     worktrees: RegistryMutex<Vec<(WorktreeRepositorySelection, Weak<RepositoryMonitor>)>>,
+    /// Their login shell names the Git whose status this follows.
+    sessions: Option<crate::TerminalSessions>,
 }
 
 impl RepositoryMonitor {
@@ -51,7 +53,13 @@ impl RepositoryMonitor {
             invalidation: watch::Sender::new(0),
             refresh_interval: REFRESH_INTERVAL,
             worktrees: RegistryMutex::default(),
+            sessions: None,
         }
+    }
+
+    pub(crate) fn with_sessions(mut self, sessions: Option<crate::TerminalSessions>) -> Self {
+        self.sessions = sessions;
+        self
     }
 
     pub(super) async fn watch(
@@ -160,7 +168,7 @@ impl RepositoryMonitor {
         }
         let monitor = Arc::new(Self {
             refresh_interval: self.refresh_interval,
-            ..Self::new(self.epoch.clone())
+            ..Self::new(self.epoch.clone()).with_sessions(self.sessions.clone())
         });
         // Retain only weak references. An idle or cancelled poll releases the native watcher.
         worktrees.push((selection.clone(), Arc::downgrade(&monitor)));
@@ -173,6 +181,7 @@ impl RepositoryMonitor {
         interruption: &status::Interruption,
         checkout: Option<&WorktreeRepositorySelection>,
     ) -> Result<Checked, RpcError> {
+        let git = super::user_git(self.sessions.as_ref()).await?;
         // Waiters share native work instead of taking one workspace-worker permit each.
         let mut cache = self.cache.lock().await;
         let native_paths = cache
@@ -189,7 +198,9 @@ impl RepositoryMonitor {
         let cancelled = interruption.flag();
         // The repository lease revalidates trust and the workspace root even on cache hits.
         let collect =
-            move |root: &Path, opened: Option<(&RepositoryRead<'_>, &ConfinedDirectory)>| {
+            move |root: &Path,
+                  git: HostedGit,
+                  opened: Option<(&RepositoryRead<'_>, &ConfinedDirectory)>| {
                 check_cancelled(&cancelled)?;
                 let trust = checker.current().cursor;
                 let stamp = *invalidation.borrow();
@@ -205,7 +216,7 @@ impl RepositoryMonitor {
                         Some((repo, directory)) => {
                             status::observe_opened(repo, directory, &cancelled)
                         }
-                        None => status::observe(root, &cancelled),
+                        None => status::observe(root, git, &cancelled),
                     }
                 })?;
                 Ok((replacement, sample))
@@ -214,11 +225,16 @@ impl RepositoryMonitor {
             Some(checkout) => {
                 trust
                     .read_worktree_repository(checkout.clone(), move |repo, directory| {
-                        collect(repo.root, Some((repo, directory)))
+                        repo.git = git;
+                        collect(repo.root, None, Some((repo, directory)))
                     })
                     .await
             }
-            None => trust.read_repository(move |root| collect(root, None)).await,
+            None => {
+                trust
+                    .read_repository(move |root| collect(root, git, None))
+                    .await
+            }
         };
         let (replacement, sample) = match collected {
             Ok(collected) => collected,
