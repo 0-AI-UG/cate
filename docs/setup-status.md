@@ -256,7 +256,7 @@ in Git history and the sibling checkout.
   steps, queued and failed prompts, and a composer. Conversations page
   from each provider's own store, and session titles become captions.
 - The prompt queue delivers text when idle and confirms through hooks.
-  Codex, Claude Code, Pi and OpenCode accept file attachments. Interrupt
+  All seven accept up to 20 files with a queued prompt. Interrupt
   and Resume Agent work on iOS, including after a runtime restart.
 - Settings > Providers shows each CLI, version, sign-in and hook mode and
   opens install or sign-in terminals.
@@ -576,9 +576,9 @@ in Git history and the sibling checkout.
   model). Kiro legacy fallback without workspace metadata.
 - Escape before any streamed Claude answer fires no hook, so the queue
   stays held until the next turn.
-- Attachments for other providers.
-- OpenCode settles activity without confirming a turn, and its queue
-  acknowledgement lacks a terminal-delivery signal.
+- Prompt files: no composer offers them, and a new agent's first prompt
+  cannot carry them. Delivery to Cursor, Kiro and Grok is not checked against
+  their installed CLIs.
 - Reverted Codex rollouts: compressed predecessors, cross-thread edges,
   Resume, usage and captions.
 - Threads from every open workspace, hover peek, completion age and a

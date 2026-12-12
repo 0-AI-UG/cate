@@ -169,13 +169,11 @@ async fn claude_prompt_delivery_waits_for_its_pty_and_recovers_after_a_late_turn
 }
 
 #[tokio::test]
-#[ignore = "gap: agent-terminal-external-enter-before-deadline"]
 async fn claude_pending_prompt_accepts_enter_from_another_client() {
     check_delivery(DeliveryCase::SecondClient).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: native-agent-slash-command-awaits-a-turn"]
 async fn claude_slash_command_delivery_settles_without_a_provider_turn() {
     check_delivery(DeliveryCase::SlashCommand).await;
 }

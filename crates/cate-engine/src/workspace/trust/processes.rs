@@ -1476,8 +1476,7 @@ impl TrustHandle {
                         && payload["type"] == "before_agent_start"
                         && payload["messageType"] == "user"
                         && payload["prompt"].is_string();
-                    if !projected_opencode
-                        && (was_idle || pi_submit)
+                    if (was_idle || pi_submit)
                         && (provider != AgentProvider::Pi || pi_submit)
                         && event.kind == cate_model::AgentHookKind::TurnStart
                         && agent.activity.is_running()
@@ -1496,7 +1495,6 @@ impl TrustHandle {
                     // (legacy `encodedPromptContext`); OpenCode asks through
                     // its own submit report.
                     if event.kind == cate_model::AgentHookKind::TurnStart
-                        && !projected_opencode
                         && provider != AgentProvider::OpenCode
                         && (provider != AgentProvider::Pi || pi_submit)
                     {

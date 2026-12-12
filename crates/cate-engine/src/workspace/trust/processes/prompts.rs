@@ -285,15 +285,18 @@ impl Queue {
         Ok(snapshot)
     }
 
+    /// While the queue types. Once it pressed Enter, input goes through: the
+    /// person may press a lost Enter again.
     pub(super) fn blocks_input(&self) -> bool {
         matches!(
             self.delivery,
-            Some(Delivery::Paste { .. } | Delivery::Enter { .. } | Delivery::Submitted { .. })
+            Some(Delivery::Paste { .. } | Delivery::Enter { .. })
         )
     }
 
     pub(super) fn retains(&self, idle: bool) -> bool {
         self.blocks_input()
+            || matches!(self.delivery, Some(Delivery::Submitted { .. }))
             || (idle
                 && self
                     .items
@@ -480,6 +483,12 @@ impl Queue {
                     });
                 } else {
                     match write(b"\r") {
+                        // A slash command is the CLI's own and may start no
+                        // turn (`/compact`, `/clear`).
+                        Some(1) if self.heads_slash_command() => {
+                            self.items.remove(0);
+                            self.publish_revision(self.revision + 1);
+                        }
                         Some(1) => {
                             self.delivery = Some(Delivery::Submitted {
                                 deadline: now + Duration::from_secs(15),
@@ -504,6 +513,11 @@ impl Queue {
             Some(Delivery::Paste { .. } | Delivery::Enter { .. }) => self.fail(false),
             current => self.delivery = current,
         }
+    }
+
+    fn heads_slash_command(&self) -> bool {
+        let head = &self.items[0];
+        head.files == 0 && head.text.trim_start().starts_with('/')
     }
 
     fn fail(&mut self, submitted: bool) {
@@ -1035,7 +1049,7 @@ mod tests {
         assert_eq!(after.prompts[0].id, first);
         assert_eq!(after.prompts[0].state, PromptState::AwaitingConsumption);
         assert_eq!(after.prompts[1].id, last);
-        assert!(queue.blocks_input());
+        assert!(!queue.blocks_input() && queue.retains(false));
 
         queue.drive(None, 0, true, true);
         assert_eq!(queue.items[0].state, PromptState::Failed);
