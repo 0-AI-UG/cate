@@ -117,8 +117,8 @@ fn approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait
             .observer
             .is_waiting(&activity.current.entries[1].session.panel)
     );
-    assert!(activity.due(4495, false).is_empty());
-    let notices = activity.due(4500, false);
+    assert!(activity.due(4795, false).is_empty());
+    let notices = activity.due(4800, false);
     let [
         (
             workspace,
@@ -140,12 +140,12 @@ fn approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait
     activity.current.entries[0].status = AgentStatus::Running;
     activity.publish(5000);
     assert!(!activity.observer.is_waiting(panel));
-    assert!(activity.due(6500, false).is_empty());
+    assert!(activity.due(6900, false).is_empty());
     activity.current.entries[0].status = AgentStatus::AwaitingApproval;
     activity.publish(7000);
     activity.current.entries[0].status = AgentStatus::Running;
     activity.publish(7250);
-    assert!(activity.due(8500, false).is_empty());
+    assert!(activity.due(9100, false).is_empty());
 
     assert_eq!(body, "Waiting for your approval.");
 }
@@ -163,9 +163,9 @@ fn a_foreground_completion_suppresses_delivery_without_clearing_agent_attention(
     activity.publish(500);
     assert_eq!(
         activity.gate.next_deadline(),
-        Some(Duration::from_millis(2000))
+        Some(Duration::from_millis(2300))
     );
-    assert!(activity.due(2000, true).is_empty());
+    assert!(activity.due(2300, true).is_empty());
     assert_eq!(
         activity
             .observer
@@ -190,7 +190,7 @@ fn a_foreground_completion_suppresses_delivery_without_clearing_agent_attention(
     }];
     activity.publish(3500);
     assert_eq!(
-        activity.due(5000, false),
+        activity.due(5300, false),
         [(
             "paired-workspace",
             NotificationEvent::AgentNeedsInput {
