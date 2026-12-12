@@ -1,13 +1,14 @@
 use super::{
     design::{self, Glyph, metrics::ROW_HEIGHT},
     file_drop::MAX_DROP_FILES,
+    files_session::FilesDragTransfer,
     repository::file_path_label,
 };
 use cate_client::{ListedDirectory, WorkspaceSearchId};
 use cate_desktop::is_pdf_path;
 use cate_protocol::file_rpc::{
-    CreateEntryRequest, FileEntry, FileEntryKind, FilePath, MoveEntryRequest, RemoveEntryRequest,
-    RenameEntryRequest,
+    CreateEntryRequest, FileEntry, FileEntryKind, FilePath, MAX_DIRECTORY_PAGES, MoveEntryRequest,
+    RemoveEntryRequest, RenameEntryRequest,
     search::{
         ContentMatch, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Search, SearchMatch, SearchMode,
     },
@@ -15,7 +16,8 @@ use cate_protocol::file_rpc::{
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EntityId, ExternalPaths,
     FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, ScrollHandle, SharedString, Subscription, Window, actions, anchored,
+    Render, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions,
+    anchored,
     base::{Disableable, Selectable},
     component::{
         ActiveTheme, Sizable,
@@ -24,10 +26,10 @@ use gpui_kit::{
     },
     deferred, div,
     prelude::*,
-    px,
+    px, uniform_list,
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
     sync::Arc,
 };
@@ -91,18 +93,42 @@ fn tree_key_bindings() -> [KeyBinding; 6] {
 struct TreeRow {
     parent: FilePath,
     page: Arc<ListedDirectory>,
+    index: usize,
     path: FilePath,
     kind: FileEntryKind,
+}
+
+enum TreeRenderRow {
+    Entry {
+        folder: Arc<FilePath>,
+        page: Arc<ListedDirectory>,
+        index: usize,
+        depth: usize,
+    },
+    Note {
+        depth: usize,
+        text: SharedString,
+    },
+}
+
+impl TreeRenderRow {
+    fn matches_path(&self, path: &FilePath) -> bool {
+        match self {
+            Self::Entry {
+                folder,
+                page,
+                index,
+                ..
+            } => folder.join_name(&page.entries[*index].name).as_ref() == Some(path),
+            Self::Note { .. } => false,
+        }
+    }
 }
 
 impl TreeRow {
     /// The listed entry this row shows.
     fn target(&self) -> Option<EntryTarget> {
-        let entry = self
-            .page
-            .entries
-            .iter()
-            .find(|entry| self.parent.join_name(&entry.name).as_ref() == Some(&self.path))?;
+        let entry = self.page.entries.get(self.index)?;
         Some(EntryTarget {
             parent: self.parent.clone(),
             name: entry.name.clone(),
@@ -302,7 +328,7 @@ impl FilesSnapshot {
             let Some(page) = snapshot.folder_page(folder) else {
                 return;
             };
-            for entry in page.entries.iter() {
+            for (index, entry) in page.entries.iter().enumerate() {
                 let Some(path) = folder.join_name(&entry.name) else {
                     continue;
                 };
@@ -315,6 +341,7 @@ impl FilesSnapshot {
                 rows.push(TreeRow {
                     parent: folder.clone(),
                     page: Arc::clone(page),
+                    index,
                     path: path.clone(),
                     kind: entry.kind,
                 });
@@ -393,6 +420,7 @@ pub(super) enum FilesAction {
     /// Lists an expanded folder live so its rows accept entry actions.
     Focus(FilePath),
     Refresh,
+    MoreFiles(Arc<ListedDirectory>),
     CreateEntry {
         kind: CreateKind,
         request: CreateEntryRequest,
@@ -417,6 +445,18 @@ pub(super) enum FilesAction {
         parent: FilePath,
         names: Vec<FilePath>,
         page: Arc<ListedDirectory>,
+    },
+    CaptureDrag {
+        parent: FilePath,
+        names: Vec<FilePath>,
+        page: Arc<ListedDirectory>,
+        transfer: FilesDragTransfer,
+    },
+    CopyDrop {
+        parent: FilePath,
+        page: Arc<ListedDirectory>,
+        transfer: FilesDragTransfer,
+        copy_here: bool,
     },
     PasteFile {
         parent: FilePath,
@@ -496,7 +536,7 @@ pub(super) struct FilesPane {
     open_files: Option<OpenFiles>,
     /// What dragging a row of the multi-selection carries (this render's).
     selection_drag: Option<FilesDrag>,
-    tree_scroll: ScrollHandle,
+    tree_scroll: UniformListScrollHandle,
     reveal_cursor: bool,
     /// Find in Files: focus the search field on the next render.
     focus_search: bool,
@@ -735,6 +775,15 @@ pub(super) struct FilesDrag {
     /// The rows' absolute paths, when the workspace folder is known and
     /// every path is text.
     paths: Option<Vec<String>>,
+    copy: Option<DragCopy>,
+}
+
+#[derive(Clone)]
+struct DragCopy {
+    parent: FilePath,
+    names: Vec<FilePath>,
+    page: Arc<ListedDirectory>,
+    transfer: FilesDragTransfer,
 }
 
 impl FilesDrag {
@@ -921,7 +970,7 @@ impl FilesPane {
             entry_queue: EntryQueue::default(),
             open_files: None,
             selection_drag: None,
-            tree_scroll: ScrollHandle::new(),
+            tree_scroll: UniformListScrollHandle::new(),
             reveal_cursor: false,
             focus_search: false,
             search_groups: Default::default(),
@@ -1012,6 +1061,18 @@ impl FilesPane {
 
     pub fn update_snapshot(&mut self, snapshot: Arc<FilesSnapshot>, cx: &mut Context<Self>) {
         if !Arc::ptr_eq(&self.snapshot, &snapshot) {
+            if self
+                .snapshot
+                .page
+                .as_ref()
+                .zip(snapshot.page.as_ref())
+                .is_some_and(|(previous, current)| {
+                    previous.listing == current.listing
+                        && page_group(previous.page) != page_group(current.page)
+                })
+            {
+                self.reset_group_selection();
+            }
             if self.snapshot.content_search_allowed != snapshot.content_search_allowed {
                 self.query_error = None;
             }
@@ -1389,15 +1450,27 @@ impl FilesPane {
         self.selection_drag = (self.anchor.is_some() && self.selection.len() > 1)
             .then(|| self.files_drag(self.selection_targets(), cx.entity_id()));
         let mut tree = Vec::new();
-        self.tree_rows(&self.snapshot.root, 0, &mut tree, cx);
+        self.tree_rows(&self.snapshot.root, 0, &mut tree);
         if std::mem::take(&mut self.reveal_cursor)
-            && let Some(index) = tree
-                .iter()
-                .position(|(path, _)| path.is_some() && path.as_ref() == self.cursor.as_ref())
+            && let Some(cursor) = &self.cursor
+            && let Some(index) = tree.iter().position(|row| row.matches_path(cursor))
         {
-            self.tree_scroll.scroll_to_item(index);
+            self.tree_scroll
+                .scroll_to_item(index, ScrollStrategy::Nearest);
         }
-        let rows = tree.into_iter().map(|(_, row)| row);
+        let rows = uniform_list(
+            "files-tree-rows",
+            tree.len(),
+            cx.processor(move |pane, range: std::ops::Range<usize>, _, cx| {
+                tree[range]
+                    .iter()
+                    .map(|row| pane.render_tree_row(row, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.tree_scroll)
+        .flex_1()
+        .min_h_0();
         let directory = &self.snapshot.directory;
         let live_page = self
             .snapshot
@@ -1425,9 +1498,9 @@ impl FilesPane {
                 view.navigate(TreeKey::Open, window, cx)
             }))
             .on_action(cx.listener(|view, _: &DeleteEntry, _, cx| view.delete_cursor(cx)))
-            .on_drop(cx.listener(|view, drag: &FilesDrag, _, cx| {
+            .on_drop(cx.listener(|view, drag: &FilesDrag, window, cx| {
                 let root = view.snapshot.root.clone();
-                view.move_dropped(drag, &root, cx);
+                view.drop_files(drag, &root, &root, window.modifiers().alt, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -1435,14 +1508,12 @@ impl FilesPane {
                     view.open_root_menu(event.position, cx);
                 }),
             )
-            .track_scroll(&self.tree_scroll)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .py_1()
             .flex()
             .flex_col()
-            .children(rows)
+            .child(rows)
             .when_some(live_page.clone(), |listing, page| {
                 let parent = directory.clone();
                 listing
@@ -1507,64 +1578,116 @@ impl FilesPane {
             })
             .children(self.status(cx))
             .child(listing)
+            .children(self.directory_page_controls(cx))
             .child(bar)
     }
 
-    /// The rows of `folder` and, below each expanded folder, its own rows.
-    fn tree_rows(
-        &self,
-        folder: &FilePath,
-        depth: usize,
-        rows: &mut Vec<(Option<FilePath>, AnyElement)>,
-        cx: &Context<Self>,
-    ) {
-        let muted = cx.theme().muted_foreground;
+    fn directory_page_controls(&self, cx: &Context<Self>) -> Option<Div> {
+        let current = self.snapshot.page.as_ref()?;
+        let can_go_back = page_group(current.page) > 0;
+        if current.complete && !can_go_back {
+            return None;
+        }
+        let loading = self.snapshot.listing_pending;
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .px_2()
+                .gap_1()
+                .when(can_go_back, |row| {
+                    row.child(
+                        Button::new("workspace-files-first-group")
+                            .small()
+                            .label("First group")
+                            .disabled(loading)
+                            .on_click(cx.listener(|view, _, _, _| {
+                                view.reset_group_selection();
+                                (view.on_action)(FilesAction::Refresh);
+                            })),
+                    )
+                })
+                .when(!current.complete, |row| {
+                    let observed = Arc::clone(current);
+                    row.child(
+                        Button::new("workspace-files-more")
+                            .small()
+                            .label("More files")
+                            .disabled(loading)
+                            .on_click(cx.listener(move |view, _, _, _| {
+                                (view.on_action)(FilesAction::MoreFiles(Arc::clone(&observed)));
+                            })),
+                    )
+                }),
+        )
+    }
+
+    fn reset_group_selection(&mut self) {
+        self.cursor = None;
+        self.anchor = None;
+        self.selection.clear();
+        self.tree_scroll
+            .scroll_to_item_strict(0, ScrollStrategy::Top);
+    }
+
+    /// Index the tree without building controls for rows outside the viewport.
+    fn tree_rows(&self, folder: &FilePath, depth: usize, rows: &mut Vec<TreeRenderRow>) {
         let live = folder == &self.snapshot.directory;
         let Some(page) = self.snapshot.folder_page(folder).cloned() else {
             if live && self.snapshot.listing_pending && depth > 0 {
-                rows.push((
-                    None,
-                    div()
-                        .pl(indent(depth))
-                        .h(design::ui_px(ROW_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("Loading…")
-                        .into_any_element(),
-                ));
+                rows.push(TreeRenderRow::Note {
+                    depth,
+                    text: "Loading…".into(),
+                });
             }
             return;
         };
-        for entry in page.entries.iter() {
-            rows.push((
-                folder.join_name(&entry.name),
-                self.entry(folder, &page, entry, depth, cx),
-            ));
+        let parent = Arc::new(folder.clone());
+        for (index, entry) in page.entries.iter().enumerate() {
+            rows.push(TreeRenderRow::Entry {
+                folder: Arc::clone(&parent),
+                page: Arc::clone(&page),
+                index,
+                depth,
+            });
             if entry.kind == FileEntryKind::Directory
                 && depth < MAX_TREE_DEPTH
                 && let Some(path) = folder.join_name(&entry.name)
                 && self.snapshot.expanded.get(&path) == Some(folder)
             {
-                self.tree_rows(&path, depth + 1, rows, cx);
+                self.tree_rows(&path, depth + 1, rows);
             }
         }
-        // The runtime lists a folder up to its page limit; say what is left out.
-        if !page.complete {
-            rows.push((
-                None,
-                div()
-                    .pl(indent(depth))
-                    .h(design::ui_px(ROW_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(format!("Showing the first {} entries", page.entries.len()))
-                    .into_any_element(),
-            ));
+        // More files can be requested for the active folder.
+        if !page.complete && !live {
+            rows.push(TreeRenderRow::Note {
+                depth,
+                text: "Focus this folder for more files".into(),
+            });
         }
+    }
+
+    fn render_tree_row(&self, row: &TreeRenderRow, cx: &Context<Self>) -> Div {
+        let contents = match row {
+            TreeRenderRow::Entry {
+                folder,
+                page,
+                index,
+                depth,
+            } => self.entry(folder, page, &page.entries[*index], *depth, cx),
+            TreeRenderRow::Note { depth, text } => div()
+                .pl(indent(*depth))
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(text.clone())
+                .into_any_element(),
+        };
+        div()
+            .w_full()
+            .h(design::ui_px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .child(div().w_full().min_w_0().child(contents))
     }
 
     fn entry(
@@ -1658,6 +1781,9 @@ impl FilesPane {
         let click_parent = parent.clone();
         let click_page = Arc::clone(page);
         let click_path = path.clone();
+        let drop_parent = drop_page
+            .as_ref()
+            .map_or_else(|| parent.clone(), |(parent, _)| parent.clone());
         let mut button = Button::new(format!("workspace-entry-{:?}", path))
             .ghost()
             .small()
@@ -1685,8 +1811,8 @@ impl FilesPane {
             )
             // Legacy: a file row takes a drop into its folder.
             .drag_over::<FilesDrag>(|style, _, _, cx| style.bg(cx.theme().drop_target))
-            .on_drop(cx.listener(move |view, drag: &FilesDrag, _, cx| {
-                view.move_dropped(drag, &destination, cx);
+            .on_drop(cx.listener(move |view, drag: &FilesDrag, window, cx| {
+                view.drop_files(drag, &drop_parent, &destination, window.modifiers().alt, cx);
                 cx.stop_propagation();
             }))
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
@@ -1712,7 +1838,19 @@ impl FilesPane {
             1 => file_path_label(&entry.name),
             count => format!("{count} items"),
         });
-        button.interactivity().on_drag(drag, move |_, _, _, cx| {
+        let source = cx.weak_entity();
+        button.interactivity().on_drag(drag, move |drag, _, _, cx| {
+            if let Some(copy) = &drag.copy {
+                let _ = source.update(cx, |pane, cx| {
+                    (pane.on_action)(FilesAction::CaptureDrag {
+                        parent: copy.parent.clone(),
+                        names: copy.names.clone(),
+                        page: Arc::clone(&copy.page),
+                        transfer: copy.transfer.clone(),
+                    });
+                    cx.notify();
+                });
+            }
             let preview = preview.clone();
             cx.new(|_| FilesDragPreview(preview))
         });
@@ -1941,10 +2079,11 @@ impl FilesPane {
 
     /// The selected rows the tree shows, top to bottom.
     fn selection_targets(&self) -> Vec<EntryTarget> {
+        let selected: BTreeSet<_> = self.selection.iter().collect();
         self.snapshot
             .visible_rows()
             .iter()
-            .filter(|row| self.selection.contains(&row.path))
+            .filter(|row| selected.contains(&row.path))
             .filter_map(TreeRow::target)
             .collect()
     }
@@ -1958,10 +2097,55 @@ impl FilesPane {
                 clipboard_text(RowMenuItem::CopyPath, root, tree, parent, name)
             })
             .collect();
+        let entries = outermost(entries);
+        let copy = self.snapshot.page.as_ref().and_then(|page| {
+            let parent = &self.snapshot.directory;
+            (self.snapshot.observes_entry_page(parent, page)
+                && (1..=MAX_DROP_FILES).contains(&entries.len())
+                && entries
+                    .iter()
+                    .all(|entry| entry.kind == FileEntryKind::File && &entry.parent == parent))
+            .then(|| DragCopy {
+                parent: parent.clone(),
+                names: entries.iter().map(|entry| entry.name.clone()).collect(),
+                page: Arc::clone(page),
+                transfer: FilesDragTransfer::default(),
+            })
+        });
         FilesDrag {
             source,
-            entries: outermost(entries),
+            entries,
             paths,
+            copy,
+        }
+    }
+
+    fn drop_files(
+        &mut self,
+        drag: &FilesDrag,
+        observed: &FilePath,
+        folder: &FilePath,
+        copy_here: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if drag.source == cx.entity_id() && !copy_here {
+            self.move_dropped(drag, folder, cx);
+            return;
+        }
+        if self.entry_prompt.is_none()
+            && let Some(copy) = &drag.copy
+            && let Some(page) = self
+                .snapshot
+                .page
+                .as_ref()
+                .filter(|page| self.snapshot.observes_entry_page(observed, page))
+        {
+            (self.on_action)(FilesAction::CopyDrop {
+                parent: folder.clone(),
+                page: Arc::clone(page),
+                transfer: copy.transfer.clone(),
+                copy_here,
+            });
         }
     }
 
@@ -2822,6 +3006,10 @@ impl FilesPane {
                     .children(rows),
             )
     }
+}
+
+fn page_group(page: u64) -> u64 {
+    page.saturating_sub(1) / MAX_DIRECTORY_PAGES
 }
 
 impl Render for FilesPane {

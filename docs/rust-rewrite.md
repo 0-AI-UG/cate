@@ -591,10 +591,10 @@ reconcile (not an atomic snapshot). Symlink entries may be shown even when
 their targets cannot be opened.
 
 - Page numbers increase; only the latest exact request and page are retryable.
-- A listing keeps the entries of every page it served for observed entry
-  actions, which cite its last page. It holds at most `MAX_DIRECTORY_PAGES`
-  (80) pages: the cursor closes there and a further page is refused as
-  resource exhausted.
+- A listing keeps observations for the current group, at most
+  `MAX_DIRECTORY_PAGES` (80) pages. The next group continues the same cursor
+  and retires the previous group's observations as its first page is published.
+  Entry actions cite the current group's last page.
 - Listings are keyed by ID and live side by side; opening one never retires
   another. A start beyond the bound is refused as resource exhausted. Failed
   starts consume no ID and leave other cursors alone.

@@ -34,8 +34,7 @@ pub enum DirectoryState {
     Idle,
     Loading,
     Closing,
-    /// `complete` is false when the folder holds more entries than
-    /// `MAX_DIRECTORY_PAGES` pages list.
+    /// `complete` is false when the listing has another group of pages.
     Ready {
         complete: bool,
     },
@@ -69,15 +68,14 @@ pub struct DirectoryFailure {
     pub path: FilePath,
     pub reason: DirectoryFailureReason,
 }
-/// A folder's entries across every page the runtime listed for it.
+/// A folder's entries from the current group of pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedDirectory {
     pub listing: u64,
     /// The last page's number: observed entry actions cite it.
     pub page: u64,
     pub entries: Vec<rpc::FileEntry>,
-    /// False when the folder holds more entries than `MAX_DIRECTORY_PAGES`
-    /// pages list; the entries past them are not shown.
+    /// False when the listing has another group of pages.
     pub complete: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,9 +113,9 @@ enum Pending {
     Close,
 }
 /// Pure directory ownership for one Files view. A listing asks page after
-/// page and hands the caller the whole folder once, up to
-/// `MAX_DIRECTORY_PAGES` pages; one latest navigation intent is retained and
-/// nothing is replayed after a reconnect. Fatal errors require detach.
+/// page and hands the caller groups of up to `MAX_DIRECTORY_PAGES` pages.
+/// One latest navigation intent is retained and nothing is replayed after
+/// a reconnect. Fatal errors require detach.
 #[derive(Default)]
 pub struct DirectoryConnection {
     generation: u64,
@@ -160,6 +158,23 @@ impl DirectoryConnection {
     pub fn take_page(&mut self) -> Option<DirectoryPage> {
         self.page.take()
     }
+
+    /// Requests the next group only from the most recent consumed receipt.
+    pub fn continue_after(&mut self, listing: DirectoryListingId, page: u64) -> bool {
+        if self.state() != (DirectoryState::Ready { complete: false }) || self.page.is_some() {
+            return false;
+        }
+        let Some(cursor) = self
+            .cursor
+            .as_mut()
+            .filter(|cursor| cursor.intent.id == listing && cursor.after == Some(page))
+        else {
+            return false;
+        };
+        cursor.queued = true;
+        true
+    }
+
     pub fn take_failure(&mut self) -> Option<DirectoryFailure> {
         self.failure.take()
     }
@@ -545,8 +560,7 @@ impl DirectoryConnection {
                 cursor.after = Some(page.page);
                 cursor.attempts = 0;
                 cursor.entries.extend(page.entries);
-                if !page.complete && page.page < rpc::MAX_DIRECTORY_PAGES {
-                    // The view shows the whole folder: list the next page.
+                if !page.complete && !page.page.is_multiple_of(rpc::MAX_DIRECTORY_PAGES) {
                     cursor.queued = true;
                     return Ok(());
                 }

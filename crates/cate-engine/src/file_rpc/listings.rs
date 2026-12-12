@@ -43,7 +43,7 @@ struct Listing {
 struct State {
     cursor: Option<DirectoryListing>,
     last: Option<(rpc::FileListRequest, rpc::FileListPage)>,
-    /// The entries of every page listed so far (at most `MAX_DIRECTORY_PAGES`).
+    /// Observations for the current group (at most `MAX_DIRECTORY_PAGES` pages).
     observed_entries: BTreeMap<rpc::FilePath, (DirectoryEntryKind, (u64, u64))>,
     watch: Option<ListingWatch>,
 }
@@ -385,15 +385,6 @@ impl Listings {
                     false,
                 );
             }
-            if page.page >= rpc::MAX_DIRECTORY_PAGES {
-                return (
-                    error(
-                        RpcErrorCode::ResourceExhausted,
-                        "directory listing reached its page limit",
-                    ),
-                    false,
-                );
-            }
             page_number = match page.page.checked_add(1) {
                 Some(page) => page,
                 None => {
@@ -479,8 +470,11 @@ impl Listings {
             });
             state.cursor = candidate;
         }
-        if page.complete || page.page >= rpc::MAX_DIRECTORY_PAGES {
+        if page.complete {
             state.cursor = None;
+        }
+        if (page.page - 1).is_multiple_of(rpc::MAX_DIRECTORY_PAGES) {
+            state.observed_entries.clear();
         }
         state.last = Some((request, page));
         state.observed_entries.extend(observed_entries);
@@ -924,7 +918,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_listing_keeps_every_listed_page_and_stops_at_its_page_limit() {
+    async fn a_large_listing_serves_its_tail_and_retires_the_previous_groups_observations() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().join("p");
         fs::create_dir(&root).unwrap();
@@ -961,19 +955,40 @@ mod tests {
             last = list(Some(last.page)).unwrap();
         }
         assert_eq!(last.page, rpc::MAX_DIRECTORY_PAGES);
-        assert!(!last.complete, "one entry lies past the limit");
-        assert_eq!(list(Some(last.page)), Err(RpcErrorCode::ResourceExhausted));
+        assert!(!last.complete, "one entry lies in the next group");
         let root_path = rpc::FilePath::Utf8(".".into());
         let observed = |page| rpc::FileSourcePage { listing: 1, page };
-        // The last page vouches for an entry first listed on page one.
-        assert!(
-            state
-                .relocation_source(&root_path, &early, observed(last.page), false)
-                .is_ok()
-        );
+        // The final receipt vouches for both the early row and a late row.
+        let late = &last.entries.last().unwrap().name;
+        for name in [&early, late] {
+            assert!(
+                state
+                    .relocation_source(&root_path, name, observed(last.page), false)
+                    .is_ok()
+            );
+        }
         assert!(matches!(
             state.relocation_source(&root_path, &early, observed(1), false),
             Err(Reply::Error(ref failure)) if failure.code == RpcErrorCode::Conflict
         ));
+        let tail = list(Some(last.page)).unwrap();
+        assert_eq!(tail.page, last.page + 1);
+        assert!(tail.complete);
+        assert_eq!(tail.entries.len(), 1);
+        assert!(
+            state
+                .relocation_source(
+                    &root_path,
+                    &tail.entries[0].name,
+                    observed(tail.page),
+                    false
+                )
+                .is_ok()
+        );
+        assert!(
+            state
+                .relocation_source(&root_path, &early, observed(tail.page), false)
+                .is_err()
+        );
     }
 }

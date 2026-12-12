@@ -44,11 +44,13 @@ mod legacy_desktop_files_session;
 mod phase2_desktop_workspace_session;
 use gpui_kit::RenderImage;
 use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
 
 const WORKSPACE_CLOSE_DEADLINE: Duration = Duration::from_secs(2);
 const EXPORT_QUEUE_DEADLINE: Duration = Duration::from_secs(2);
 const EXPORT_QUEUE_RETRY: Duration = Duration::from_millis(150);
+const DRAG_CAPTURE_DEADLINE: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) enum FilesScreen {
@@ -149,6 +151,50 @@ struct CopiedFiles {
     workspace: DesktopWorkspace,
     epoch: EpochId,
     files: Vec<(FilePath, Vec<u8>)>,
+}
+
+/// One drag owns its captured file bytes until the receiving Files session
+/// consumes them. Dropping or canceling it leaves the clipboard intact.
+#[derive(Clone)]
+pub(super) struct FilesDragTransfer(watch::Sender<DragCapture>);
+
+enum DragCapture {
+    Pending,
+    Ready(Option<CopiedFiles>),
+}
+
+impl Default for FilesDragTransfer {
+    fn default() -> Self {
+        Self(watch::channel(DragCapture::Pending).0)
+    }
+}
+
+impl FilesDragTransfer {
+    async fn take(&self, matches: impl Fn(&CopiedFiles) -> bool) -> Option<CopiedFiles> {
+        // A drop in another main window can reach its worker before the
+        // source worker finishes reading the listed files.
+        let mut captured = self.0.subscribe();
+        drop(
+            timeout(
+                DRAG_CAPTURE_DEADLINE,
+                captured.wait_for(|state| matches!(state, DragCapture::Ready(_))),
+            )
+            .await
+            .ok()?
+            .ok()?,
+        );
+        let mut copied = None;
+        self.0.send_if_modified(|state| {
+            if let DragCapture::Ready(source) = state
+                && source.as_ref().is_some_and(matches)
+            {
+                copied = source.take();
+                return true;
+            }
+            false
+        });
+        copied
+    }
 }
 
 impl FileClipboard {
@@ -906,6 +952,25 @@ impl FilesSession {
         page: &Arc<ListedDirectory>,
         clipboard: &mut FileClipboard,
     ) -> Option<usize> {
+        let revision = clipboard.revision.checked_add(1)?;
+        let copied = self
+            .capture_files(client, workspace, parent, names, page, true)
+            .await?;
+        let count = copied.files.len();
+        clipboard.revision = revision;
+        clipboard.copied = Some(copied);
+        Some(count)
+    }
+
+    async fn capture_files(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        workspace: &DesktopWorkspace,
+        parent: &FilePath,
+        names: Vec<FilePath>,
+        page: &Arc<ListedDirectory>,
+        report_error: bool,
+    ) -> Option<CopiedFiles> {
         if names.is_empty()
             || names.len() > file_drop::MAX_DROP_FILES
             || !self.allows_transfer(client, parent, page)
@@ -917,10 +982,7 @@ impl FilesSession {
         {
             return None;
         }
-        let (Some(epoch), Some(revision)) = (self.epoch.clone(), clipboard.revision.checked_add(1))
-        else {
-            return None;
-        };
+        let epoch = self.epoch.clone()?;
         let mut files = Vec::with_capacity(names.len());
         for name in names {
             let path = parent.join_name(&name)?;
@@ -933,7 +995,7 @@ impl FilesSession {
             match result {
                 Ok(bytes) => files.push((name, bytes)),
                 Err(error) => {
-                    if let Some(browser) = &mut self.browser {
+                    if report_error && let Some(browser) = &mut self.browser {
                         Arc::make_mut(browser).entry_error = Some(entry_action_error(
                             error,
                             "Could not copy the file. Refresh the listing and try again.",
@@ -943,17 +1005,14 @@ impl FilesSession {
                 }
             }
         }
-        let copied = files.len();
-        clipboard.revision = revision;
-        clipboard.copied = Some(CopiedFiles {
+        if report_error && let Some(browser) = &mut self.browser {
+            Arc::make_mut(browser).entry_error = None;
+        }
+        Some(CopiedFiles {
             workspace: workspace.clone(),
             epoch,
             files,
-        });
-        if let Some(browser) = &mut self.browser {
-            Arc::make_mut(browser).entry_error = None;
-        }
-        Some(copied)
+        })
     }
 
     /// Pastes the copied files in order and stops at the first refusal;
@@ -973,7 +1032,91 @@ impl FilesSession {
         let Some(copied) = clipboard.available_in(workspace, self.epoch.as_ref()) else {
             return 0;
         };
-        let files = copied.files.clone();
+        let pasted = self
+            .import_copied_files(
+                client,
+                parent,
+                page,
+                copied.files.clone(),
+                "Could not confirm the paste. Check the refreshed listing before trying again.",
+            )
+            .await;
+        if let Some(copied) = &mut clipboard.copied
+            && pasted > 0
+        {
+            copied.files.drain(..pasted);
+            if copied.files.is_empty() {
+                clipboard.copied = None;
+            }
+            // The remaining files are new clipboard contents.
+            clipboard.revision = clipboard.revision.saturating_add(1);
+        }
+        pasted
+    }
+
+    pub async fn capture_drag(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        workspace: &DesktopWorkspace,
+        parent: &FilePath,
+        names: Vec<FilePath>,
+        page: &Arc<ListedDirectory>,
+        transfer: FilesDragTransfer,
+    ) {
+        let captured = self
+            .capture_files(client, workspace, parent, names, page, false)
+            .await;
+        transfer.0.send_if_modified(|state| {
+            if matches!(state, DragCapture::Pending) {
+                *state = DragCapture::Ready(captured);
+                return true;
+            }
+            false
+        });
+    }
+
+    pub async fn copy_dropped(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        workspace: &DesktopWorkspace,
+        parent: FilePath,
+        page: &Arc<ListedDirectory>,
+        transfer: FilesDragTransfer,
+        copy_here: bool,
+    ) -> usize {
+        if !self.allows_transfer_into(client, &parent, page) {
+            return 0;
+        }
+        let epoch = self.epoch.as_ref();
+        let copied = transfer
+            .take(|source| {
+                let same_workspace = source.workspace == *workspace;
+                let same_epoch = Some(&source.epoch) == epoch;
+                (!same_workspace && !same_epoch) || (copy_here && same_workspace && same_epoch)
+            })
+            .await;
+        let Some(copied) = copied.filter(|_| self.allows_transfer_into(client, &parent, page))
+        else {
+            return 0;
+        };
+        self.import_copied_files(
+            client,
+            parent,
+            page,
+            copied.files,
+            "Could not confirm the copy. Check the refreshed listing before trying again.",
+        )
+        .await
+    }
+
+    async fn import_copied_files(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        parent: FilePath,
+        page: &Arc<ListedDirectory>,
+        files: Vec<(FilePath, Vec<u8>)>,
+        failure: &str,
+    ) -> usize {
         let mut pasted = 0;
         let mut result = Ok(parent.clone());
         for (name, bytes) in files {
@@ -989,22 +1132,8 @@ impl FilesSession {
             }
             pasted += 1;
         }
-        if let Some(copied) = &mut clipboard.copied
-            && pasted > 0
-        {
-            copied.files.drain(..pasted);
-            if copied.files.is_empty() {
-                clipboard.copied = None;
-            }
-            // The remaining files are new clipboard contents.
-            clipboard.revision = clipboard.revision.saturating_add(1);
-        }
         if connected_epoch(client) == self.epoch.as_ref() {
-            self.finish_entry_action(
-                client,
-                result,
-                "Could not confirm the paste. Check the refreshed listing before trying again.",
-            );
+            self.finish_entry_action(client, result, failure);
         }
         pasted
     }
@@ -1135,6 +1264,14 @@ impl FilesSession {
                 self.load_directory(client);
             }
             FilesAction::Refresh => self.load_directory(client),
+            FilesAction::MoreFiles(observed) => {
+                if let Some(listing) = self.listing
+                    && browser.observes_entry_page(&browser.directory, &observed)
+                    && client.continue_directory(self.view, listing, observed.page)
+                {
+                    browser.listing_pending = true;
+                }
+            }
             FilesAction::Search(request)
                 if request.scope.as_ref() == search_scope(&browser.directory) =>
             {

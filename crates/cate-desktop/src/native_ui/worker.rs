@@ -3838,6 +3838,34 @@ impl Owner {
                                 None => notice,
                             };
                         }
+                        FilesIntent::Action(FilesAction::CaptureDrag {
+                            parent,
+                            names,
+                            page,
+                            transfer,
+                        }) => {
+                            Box::pin(session.capture_drag(
+                                client, &folder, &parent, names, &page, transfer,
+                            ))
+                            .await;
+                        }
+                        FilesIntent::Action(FilesAction::CopyDrop {
+                            parent,
+                            page,
+                            transfer,
+                            copy_here,
+                        }) => {
+                            let _copying = self.quit_blockers.hold("Copying dropped files");
+                            notice = match Box::pin(session.copy_dropped(
+                                client, &folder, parent, &page, transfer, copy_here,
+                            ))
+                            .await
+                            {
+                                1 => Some("File copied.".into()),
+                                count if count > 1 => Some(format!("{count} files copied.")),
+                                _ => notice,
+                            };
+                        }
                         FilesIntent::Action(FilesAction::PasteFile {
                             parent,
                             page,

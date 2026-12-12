@@ -17,10 +17,11 @@ pub const MAX_DIRECTORY_ENTRIES: usize = 128;
 pub const MAX_DIRECTORY_NAME_UNITS: usize = 32 * 1024;
 /// A listing holds at most this many pages. The runtime keeps the entries of
 /// every page it listed for observed entry actions, which cite the last page.
-/// A folder with more entries stops there: the runtime lists no further page.
+/// Maximum pages of entry observations kept for one displayed group.
 pub const MAX_DIRECTORY_PAGES: u64 = 80;
 /// Each Files view holds its own directory listing, workspace search and
-/// text, listing and path watches; a connection keeps this many of each.
+/// text, listing and path watches. A connection can also keep one directory
+/// cursor for refreshing cached rows.
 pub const MAX_FILE_VIEWS: usize = 8;
 
 crate::rpc::methods! {

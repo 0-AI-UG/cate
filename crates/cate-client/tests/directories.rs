@@ -271,11 +271,11 @@ fn a_listing_asks_every_page_before_watching_and_hands_over_the_whole_folder() {
 }
 
 #[test]
-fn a_folder_past_the_page_limit_stops_there_and_shows_as_incomplete() {
+fn a_large_folder_loads_the_next_group_only_after_the_displayed_receipt() {
     let mut core = DirectoryConnection::default();
     let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
-    core.open(&mut ids, path(".")).unwrap();
+    let listing = core.open(&mut ids, path(".")).unwrap();
     let mut wire_listing = 0;
     for number in 1..=rpc::MAX_DIRECTORY_PAGES {
         let (id, params) = request(&mut core, rpc::LIST);
@@ -291,7 +291,7 @@ fn a_folder_past_the_page_limit_stops_there_and_shows_as_incomplete() {
     }
     assert!(
         core.take_requests().unwrap().is_empty(),
-        "no page past the limit"
+        "the next group waits for an explicit request"
     );
     assert_eq!(core.state(), DirectoryState::Ready { complete: false });
     let shown = core.take_page().unwrap().page;
@@ -299,6 +299,26 @@ fn a_folder_past_the_page_limit_stops_there_and_shows_as_incomplete() {
     assert_eq!(shown.page, rpc::MAX_DIRECTORY_PAGES);
     assert!(!shown.complete);
     assert_eq!(shown.entries.len(), rpc::MAX_DIRECTORY_PAGES as usize);
+    assert!(!core.continue_after(listing, shown.page - 1));
+    assert!(core.continue_after(listing, shown.page));
+    assert!(
+        !core.continue_after(listing, shown.page),
+        "one continuation in flight"
+    );
+    let (id, params) = request(&mut core, rpc::LIST);
+    assert_eq!(params["listing"], wire_listing);
+    assert_eq!(params["after"], shown.page);
+    let tail = shown.page + 1;
+    core.receive(
+        attachment,
+        reply(id, named_page(wire_listing, tail, "tail.txt", true)),
+    )
+    .unwrap();
+    let shown = core.take_page().unwrap().page;
+    assert!(shown.complete);
+    assert_eq!(shown.entries.len(), 1);
+    assert_eq!(shown.entries[0].name, path("tail.txt"));
+    assert!(!core.continue_after(listing, tail));
 }
 
 #[test]

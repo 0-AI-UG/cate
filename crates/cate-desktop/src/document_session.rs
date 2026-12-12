@@ -1107,6 +1107,17 @@ impl LocalDocumentSession {
             .get_mut(view)
             .is_some_and(|lane| lane.directories.close())
     }
+    pub fn continue_directory(
+        &mut self,
+        view: FilesView,
+        listing: DirectoryListingId,
+        page: u64,
+    ) -> bool {
+        self.files_lanes
+            .get_mut(view)
+            .is_some_and(|lane| lane.directories.continue_after(listing, page))
+    }
+
     pub fn set_directory_watch_enabled(&mut self, view: FilesView, enabled: bool) {
         if let Ok(lane) = self.files_lanes.open(view) {
             lane.directories.set_watch_enabled(enabled);

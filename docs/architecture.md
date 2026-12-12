@@ -576,8 +576,9 @@ require workspace admission and run as bounded native work. Captured content is
 immutable, connection-owned and explicitly releasable; cancellation retains
 worker accounting until actual filesystem work ends.
 Directory browsing uses bounded pages and explicitly owned cursors. A client
-lists a folder page after page and shows it whole; a listing keeps every page
-it served, up to a fixed page limit, and entry actions cite its last page.
+shows a bounded group of pages at a time and can continue through the rest of
+the folder. Entry actions cite the current group's last page. Starting a new
+group retires observations from the previous group while keeping the open cursor.
 Listing an entry does not follow its symlink. A changed directory requires reconciliation;
 pagination must not claim an atomic filesystem snapshot. Closing a cursor ID
 permanently retires that ID and older listing work within its control session,

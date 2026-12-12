@@ -344,6 +344,60 @@ async fn expanded_folders_refresh_without_replacing_the_active_listing() {
 }
 
 #[tokio::test]
+async fn large_files_folder_loads_an_actionable_tail_after_its_first_group() {
+    let workspace = Workspace::start(&[]).await;
+    let count = cate_protocol::file_rpc::MAX_DIRECTORY_PAGES as usize
+        * cate_protocol::file_rpc::MAX_DIRECTORY_ENTRIES;
+    let large = workspace.paths.workspace().join("large");
+    fs::create_dir(&large).unwrap();
+    for index in 0..=count {
+        fs::write(large.join(format!("entry-{index:05}")), b"x").unwrap();
+    }
+    let (mut client, mut files) = workspace.open(false).await;
+    let parent = FilePath::UnixBytes(b"large".to_vec());
+    files.browse_action(&mut client, FilesAction::Expand(parent.clone()), &mut 0);
+    let root = advance(&mut files, &mut client, |view| {
+        view.directory == parent && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    let first = root.page.as_ref().unwrap();
+    assert_eq!(first.entries.len(), count);
+    assert!(!first.complete);
+    files.browse_action(
+        &mut client,
+        FilesAction::MoreFiles(Arc::clone(first)),
+        &mut 0,
+    );
+    let last = advance(&mut files, &mut client, |view| {
+        view.page
+            .as_ref()
+            .is_some_and(|page| page.complete && page.listing == first.listing)
+    })
+    .await;
+    let page = last.page.as_ref().unwrap();
+    assert_eq!(page.page, first.page + 1);
+    assert_eq!(page.entries.len(), 1);
+    let tail = &page.entries[0].name;
+    assert!(first.entries.iter().all(|entry| &entry.name != tail));
+    let mut clipboard = FileClipboard::default();
+    let folder = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
+    assert_eq!(
+        files
+            .copy_files(
+                &mut client,
+                &folder,
+                &parent,
+                vec![tail.clone()],
+                page,
+                &mut clipboard
+            )
+            .await,
+        Some(1)
+    );
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn files_sidebar_search_keeps_the_open_editor_and_its_draft() {
     let workspace = Workspace::start(&[("open.txt", b"base\n"), ("other.txt", b"needle\n")]).await;
     let (mut client, mut files) = workspace.open(true).await;
@@ -1121,6 +1175,149 @@ async fn returning_to_a_workspace_shows_its_own_warm_expansion_during_revalidati
         warm_during_revalidation,
         "the first workspace must show its expanded cached row before the new listing arrives",
     );
+}
+
+#[tokio::test]
+async fn option_drag_copies_within_the_same_workspace_and_keeps_the_source() {
+    let workspace = Workspace::start(&[("a.txt", b"copy"), ("inbox/.keep", b"keep")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let FilesScreen::Browse(root) = files.screen() else {
+        unreachable!()
+    };
+    let page = root.page.as_ref().unwrap();
+    let workspace_id = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
+    let inbox = FilePath::UnixBytes(b"inbox".to_vec());
+    let transfer = FilesDragTransfer::default();
+    files
+        .capture_drag(
+            &mut client,
+            &workspace_id,
+            &file("."),
+            vec![FilePath::UnixBytes(b"a.txt".to_vec())],
+            page,
+            transfer.clone(),
+        )
+        .await;
+    assert_eq!(
+        files
+            .copy_dropped(
+                &mut client,
+                &workspace_id,
+                inbox.clone(),
+                page,
+                transfer.clone(),
+                false
+            )
+            .await,
+        0
+    );
+    assert_eq!(
+        files
+            .copy_dropped(&mut client, &workspace_id, inbox, page, transfer, true)
+            .await,
+        1
+    );
+    let root = workspace.paths.workspace();
+    assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"copy");
+    assert_eq!(fs::read(root.join("inbox/a.txt")).unwrap(), b"copy");
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
+async fn cross_workspace_drag_copies_once_without_changing_the_clipboard_or_source() {
+    let from =
+        Workspace::start(&[("drag.bin", b"\0private\xff"), ("clip.txt", b"clipboard")]).await;
+    let to = Workspace::start(&[("inbox/.keep", b"keep"), ("other/.keep", b"keep")]).await;
+    let (mut source, mut source_files) = from.open(false).await;
+    let (mut target, mut target_files) = to.open(false).await;
+    let FilesScreen::Browse(source_snapshot) = source_files.screen() else {
+        unreachable!()
+    };
+    let FilesScreen::Browse(target_snapshot) = target_files.screen() else {
+        unreachable!()
+    };
+    let source_page = source_snapshot.page.as_ref().unwrap();
+    let target_page = target_snapshot.page.as_ref().unwrap();
+    let source_workspace = DesktopWorkspace::Local(from.paths.workspace().to_owned());
+    let target_workspace = DesktopWorkspace::Local(to.paths.workspace().to_owned());
+    let name = |name: &str| FilePath::UnixBytes(name.as_bytes().to_vec());
+    let mut clipboard = FileClipboard::default();
+    assert_eq!(
+        source_files
+            .copy_files(
+                &mut source,
+                &source_workspace,
+                &file("."),
+                vec![name("clip.txt")],
+                source_page,
+                &mut clipboard,
+            )
+            .await,
+        Some(1)
+    );
+    let transfer = FilesDragTransfer::default();
+    let (copied, ()) = tokio::join!(
+        target_files.copy_dropped(
+            &mut target,
+            &target_workspace,
+            name("inbox"),
+            target_page,
+            transfer.clone(),
+            false,
+        ),
+        async {
+            tokio::task::yield_now().await;
+            source_files
+                .capture_drag(
+                    &mut source,
+                    &source_workspace,
+                    &file("."),
+                    vec![name("drag.bin")],
+                    source_page,
+                    transfer.clone(),
+                )
+                .await;
+        },
+    );
+    assert_eq!(copied, 1);
+    let refreshed = advance(&mut target_files, &mut target, |tree| {
+        tree.page
+            .as_ref()
+            .is_some_and(|page| !Arc::ptr_eq(page, target_page))
+    })
+    .await;
+    assert_eq!(
+        target_files
+            .copy_dropped(
+                &mut target,
+                &target_workspace,
+                name("other"),
+                refreshed.page.as_ref().unwrap(),
+                transfer,
+                false,
+            )
+            .await,
+        0
+    );
+    assert_eq!(clipboard.revision, 1);
+    assert_eq!(
+        clipboard
+            .available_in(&target_workspace, target_files.epoch.as_ref())
+            .unwrap()
+            .files,
+        [(name("clip.txt"), b"clipboard".to_vec())]
+    );
+    assert_eq!(
+        fs::read(from.paths.workspace().join("drag.bin")).unwrap(),
+        b"\0private\xff"
+    );
+    assert_eq!(
+        fs::read(to.paths.workspace().join("inbox/drag.bin")).unwrap(),
+        b"\0private\xff"
+    );
+    assert!(!to.paths.workspace().join("other/drag.bin").exists());
+    from.stop(source).await;
+    to.stop(target).await;
 }
 
 #[tokio::test]

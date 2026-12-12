@@ -830,6 +830,15 @@ impl LocalReconnectSession {
     pub fn close_directory(&mut self, view: crate::FilesView) -> bool {
         self.session.close_directory(view)
     }
+    pub fn continue_directory(
+        &mut self,
+        view: crate::FilesView,
+        listing: cate_client::DirectoryListingId,
+        page: u64,
+    ) -> bool {
+        self.session.continue_directory(view, listing, page)
+    }
+
     pub fn set_directory_watch_enabled(&mut self, view: crate::FilesView, enabled: bool) {
         self.session.set_directory_watch_enabled(view, enabled);
     }
