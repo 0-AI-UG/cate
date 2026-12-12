@@ -70,6 +70,7 @@ impl Fixture {
             relative: Path::new(self.path.file_name().unwrap()),
             digest: &self.digest,
             workspace: &self.workspace,
+            checkout: &self.workspace,
             session: SESSION,
         }
     }

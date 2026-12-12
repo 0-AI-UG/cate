@@ -1,4 +1,4 @@
-use super::{UsageRecord, UsageScanBatch, UsageTokens, codex::valid_model};
+use super::{UsageRecord, UsageScanBatch, UsageTokens, codex::valid_model, scope::within};
 use cate_model::AgentProvider;
 use cate_protocol::external_api::TerminalResource;
 use rusqlite::{Connection, Error, PrepFlags, ffi, params};
@@ -161,7 +161,7 @@ fn read_conventional_page(
             && data["role"] == "assistant"
             && data["path"]["cwd"]
                 .as_str()
-                .is_some_and(|cwd| Path::new(cwd) == workspace)
+                .is_some_and(|cwd| within(workspace, Path::new(cwd)))
             && let Some(model) = data["modelID"]
                 .as_str()
                 .map(str::trim)

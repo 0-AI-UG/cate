@@ -179,6 +179,7 @@ impl HistoricalKiroUsage {
             relative: &transcript.relative,
             digest: &transcript.digest,
             workspace: &transcript.workspace,
+            checkout: &transcript.workspace,
             session,
         };
         let mut credits = Vec::new();

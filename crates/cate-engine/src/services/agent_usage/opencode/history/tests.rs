@@ -237,6 +237,36 @@ fn opencode_projected_usage_pages_without_counting_incomplete_or_contradictory_r
 }
 
 #[test]
+fn opencode_history_counts_folders_under_a_checkout_but_not_a_neighbor() {
+    let fixture = Fixture::new();
+    let folder = fixture.primary.join("src/app");
+    let neighbor = fixture.primary.with_file_name("workspace-neighbor");
+    for (session, directory) in [("ses_below", &folder), ("ses_neighbor", &neighbor)] {
+        fixture.session(session, directory, None);
+        fixture.message(session, &format!("msg_{session}"), directory, 10);
+    }
+    fixture.message("ses_below", "msg_root", &fixture.primary, 20);
+    fixture.message("ses_below", "msg_outside", &neighbor, 40);
+
+    let mut history = fixture.discover();
+    assert_eq!(history.sessions().collect::<Vec<_>>(), ["ses_below"]);
+    assert_eq!(
+        history.session_workspace("ses_below"),
+        Some(fixture.primary.as_path())
+    );
+    assert_eq!(
+        history
+            .read("ses_below")
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| record.tokens.uncached_input)
+            .sum::<u64>(),
+        30
+    );
+}
+
+#[test]
 #[ignore = "requires the pinned OpenCode native V2 projected usage probe"]
 fn opencode_history_reads_installed_projected_usage() {
     let database = PathBuf::from(std::env::var_os("CATE_TEST_OPENCODE_DB").unwrap());

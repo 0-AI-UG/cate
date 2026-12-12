@@ -2,7 +2,10 @@ use super::{
     CodexUsageSource, HistoricalUsageIncrement, Parser, Position, first_conversation_record,
     scan_position,
 };
-use crate::{AgentLaunchProfile, agent_usage::codex::HEADER_BYTES};
+use crate::{
+    AgentLaunchProfile,
+    agent_usage::{codex::HEADER_BYTES, scope::checkout_of},
+};
 use cate_foundation::{
     ConfinedDirectory, DirectoryEntryKind, DirectoryListing, DirectoryObservation, sha256_hex,
 };
@@ -28,6 +31,7 @@ pub(crate) struct HistoricalClaudeUsage {
 struct Transcript {
     relative: PathBuf,
     workspace: PathBuf,
+    cwd: PathBuf,
     identity: FileIdentity,
     digest: String,
 }
@@ -131,7 +135,8 @@ impl HistoricalClaudeUsage {
             file: &file,
             relative: &transcript.relative,
             digest: &transcript.digest,
-            workspace: &transcript.workspace,
+            workspace: &transcript.cwd,
+            checkout: &transcript.workspace,
             session,
         };
         // The historical owner deduplicates after applying the date and checkout scope.
@@ -196,16 +201,16 @@ impl Discovery<'_> {
         if record["sessionId"] != session {
             return Ok(());
         }
-        let Some(workspace) = record["cwd"]
-            .as_str()
-            .map(Path::new)
-            .filter(|cwd| self.workspaces.contains_key(*cwd))
-        else {
+        let Some(cwd) = record["cwd"].as_str().map(Path::new) else {
+            return Ok(());
+        };
+        let Some(workspace) = checkout_of(self.workspaces, cwd) else {
             return Ok(());
         };
         let transcript = Transcript {
             relative,
             workspace: workspace.to_owned(),
+            cwd: cwd.to_owned(),
             identity: file.durable_identity()?,
             digest: sha256_hex(&head[..end]),
         };

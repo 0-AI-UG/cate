@@ -1636,6 +1636,7 @@ impl TrustHandle {
                     relative: &scan_plan.source.relative,
                     digest: &scan_proof.digest,
                     workspace: &scan_plan.workspace,
+                    checkout: &scan_plan.workspace,
                     session: &scan_plan.source.session,
                 },
             )

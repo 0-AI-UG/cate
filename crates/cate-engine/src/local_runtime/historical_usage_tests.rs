@@ -214,8 +214,14 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         reader.read("linked").await.err().unwrap().code,
         RpcErrorCode::Conflict
     );
-    let without_linked = runtime.historical_codex_usage().await.unwrap();
-    assert_eq!(without_linked.sessions().collect::<Vec<_>>(), ["primary"]);
+    // Without a Git identity the folder still lies in the trusted workspace.
+    let mut without_linked = runtime.historical_codex_usage().await.unwrap();
+    assert_eq!(
+        without_linked.sessions().collect::<Vec<_>>(),
+        ["linked", "primary"]
+    );
+    let folder = without_linked.read("linked").await.unwrap();
+    assert_eq!(folder.records[0].tokens.uncached_input, 43);
     fs::write(&gitfile, &reciprocal_link).unwrap();
 
     let mut reader = runtime.historical_codex_usage().await.unwrap();

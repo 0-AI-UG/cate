@@ -1439,9 +1439,14 @@ Historical discovery uses the configured provider store and the trusted
 primary workspace plus Ready worktrees with verified native Git identities.
 An open reader rechecks that authority and checkout identity around each
 bounded increment.
+For Codex, Claude Code, OpenCode and Pi a checkout covers every folder under it,
+also when a provider recorded the folder through a symlink. The deepest admitted
+checkout owns a session; a folder in the trusted workspace needs no worktree
+identity of its own. Live usage applies the same rule to a session that changes
+its directory. The session's first record must still match the transcript.
 OpenCode history uses an explicitly configured SQLite store in a directory
 separate from the admitted checkouts. It admits top-level sessions in those
-exact checkouts. A single scan keeps the same database and WAL image through
+checkouts. A single scan keeps the same database and WAL image through
 the final scope verification. A changed image retires the scan and requires
 refresh. Live and historical usage share token normalization.
 OpenCode usage reads projected assistant steps for a session that has no
@@ -1452,8 +1457,8 @@ Grok history reads completed turns from the configured provider store
 scoped to the exact checkout directories. It retains per-model attribution
 and recorded provider charges when the transcript supplies them.
 Pi history reads bounded JSONL from an explicitly configured separate store.
-The checkout bucket and session header must agree with the admitted native
-path. Inherited entries in a fork are skipped using the recorded creation
+The bucket and the session header must name the same native folder in an admitted
+checkout. Inherited entries in a fork are skipped using the recorded creation
 time. Usage groups tokens by upstream provider and model, uses the model last
 chosen for a record that names none, and uses Pi's recorded cost when it is
 above zero.

@@ -22,6 +22,9 @@ mod opencode;
 #[path = "agent_usage/pi.rs"]
 mod pi;
 #[cfg(unix)]
+#[path = "agent_usage/scope.rs"]
+mod scope;
+#[cfg(unix)]
 pub(crate) use claude::HistoricalClaudeUsage;
 #[cfg(unix)]
 pub(crate) use claude::{ClaudeUsageScan, claude_resume_prefix};

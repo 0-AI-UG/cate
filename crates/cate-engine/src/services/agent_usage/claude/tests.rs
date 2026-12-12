@@ -69,6 +69,7 @@ impl Fixture {
             relative: Path::new(RELATIVE),
             digest: &self.digest,
             workspace: &self.workspace,
+            checkout: &self.workspace,
             session: SESSION,
         }
     }

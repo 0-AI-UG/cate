@@ -164,6 +164,7 @@ impl HistoricalGrokUsage {
             relative: &transcript.relative,
             digest: &transcript.digest,
             workspace: &transcript.workspace,
+            checkout: &transcript.workspace,
             session,
         };
         let (batch, position) = scan_position(prior, &source, false).map_err(|error| {

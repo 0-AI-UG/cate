@@ -2,7 +2,7 @@ use super::{
     CodexUsageSource, ConfinedDirectory, HEADER_BYTES, Parser, Position, UsageRecord, Value,
     codex_session_header, scan_position, unattributable,
 };
-use crate::AgentLaunchProfile;
+use crate::{AgentLaunchProfile, agent_usage::scope::checkout_of};
 use cate_foundation::{DirectoryEntryKind, DirectoryListing, DirectoryObservation};
 use std::{
     collections::BTreeMap,
@@ -15,7 +15,7 @@ const MAX_ENTRIES: usize = 16_384;
 const MAX_HEADERS: usize = 2_048;
 type FileIdentity = ((u64, u64), SystemTime);
 
-/// Exact-workspace usage from the explicitly configured Codex store.
+/// Usage of a checkout and its folders from the explicitly configured Codex store.
 /// Construct a new reader to discover additional sessions or retry a changed tree.
 pub struct HistoricalCodexUsage {
     store: ConfinedDirectory,
@@ -38,6 +38,7 @@ pub struct HistoricalUsageIncrement {
 struct Rollout {
     relative: PathBuf,
     workspace: PathBuf,
+    cwd: PathBuf,
     identity: FileIdentity,
     digest: String,
 }
@@ -53,7 +54,7 @@ struct Discovery<'a> {
 }
 
 impl HistoricalCodexUsage {
-    /// Discover CLI rollouts scoped to the exact canonical workspace.
+    /// Discover CLI rollouts started in the canonical workspace or under it.
     /// Both arguments come from the runtime owner. No ambient home is read.
     /// This synchronous read belongs on a bounded blocking worker.
     pub fn discover(profile: &AgentLaunchProfile, workspace: &Path) -> io::Result<Self> {
@@ -154,7 +155,8 @@ impl HistoricalCodexUsage {
                 file: &file,
                 relative: &rollout.relative,
                 digest: &rollout.digest,
-                workspace: &rollout.workspace,
+                workspace: &rollout.cwd,
+                checkout: &rollout.workspace,
                 session,
             },
         )?;
@@ -224,19 +226,19 @@ impl Discovery<'_> {
         if filename_session(name) != Some(session) || unattributable(&header) {
             return Ok(());
         }
-        let Some(workspace) = payload["cwd"]
-            .as_str()
-            .map(Path::new)
-            .filter(|cwd| self.workspaces.contains_key(*cwd))
-        else {
+        let Some(cwd) = payload["cwd"].as_str().map(Path::new) else {
             return Ok(());
         };
-        let Some((_, digest)) = codex_session_header(&head, session, workspace) else {
+        let Some(workspace) = checkout_of(self.workspaces, cwd) else {
+            return Ok(());
+        };
+        let Some((_, digest)) = codex_session_header(&head, session, cwd) else {
             return Ok(());
         };
         let rollout = Rollout {
             relative,
             workspace: workspace.to_owned(),
+            cwd: cwd.to_owned(),
             identity: file.durable_identity()?,
             digest,
         };

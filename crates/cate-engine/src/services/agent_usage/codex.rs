@@ -1,4 +1,4 @@
-use super::{UsageRecord, UsageTokens};
+use super::{UsageRecord, UsageTokens, scope::within};
 use cate_foundation::{ConfinedAppendPin, ConfinedAppendStamp, ConfinedDirectory, sha256_hex};
 use cate_model::AgentProvider;
 use cate_protocol::external_api::TerminalResource;
@@ -37,7 +37,10 @@ pub(crate) struct CodexUsageSource<'a> {
     pub file: &'a ConfinedAppendPin,
     pub relative: &'a Path,
     pub digest: &'a str,
+    /// The directory named by the transcript's own header.
     pub workspace: &'a Path,
+    /// The checkout whose folders count.
+    pub checkout: &'a Path,
     pub session: &'a str,
 }
 
@@ -338,7 +341,7 @@ impl Parser {
                 if let Some(cwd) = payload.get("cwd") {
                     self.in_workspace = cwd
                         .as_str()
-                        .is_some_and(|cwd| Path::new(cwd) == source.workspace);
+                        .is_some_and(|cwd| within(source.checkout, Path::new(cwd)));
                 }
                 if let Some(model) = payload.get("model") {
                     let Some(model) = model.as_str() else {

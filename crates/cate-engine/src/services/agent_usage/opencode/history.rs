@@ -1,8 +1,8 @@
 use super::{ID_BYTES, database, read_page, table_exists, too_large};
-use crate::{AgentLaunchProfile, HistoricalUsageIncrement};
+use crate::{AgentLaunchProfile, HistoricalUsageIncrement, agent_usage::scope::checkout_of};
 use cate_foundation::{ConfinedAppendPin, ConfinedDirectory};
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::MAX_LINKED_WORKTREES};
-use rusqlite::{Connection, PrepFlags, params_from_iter};
+use rusqlite::{Connection, PrepFlags};
 use std::{
     collections::BTreeMap,
     io,
@@ -22,6 +22,7 @@ pub(crate) struct HistoricalOpenCodeUsage {
 
 struct Session {
     workspace: PathBuf,
+    directory: String,
     created: i64,
 }
 
@@ -76,10 +77,6 @@ impl HistoricalOpenCodeUsage {
                 ));
             }
         }
-        let paths: Vec<_> = workspaces
-            .keys()
-            .map(|path| path.to_str().ok_or_else(separate_store))
-            .collect::<Result<_, _>>()?;
         let directory = ConfinedDirectory::open(parent)?;
         let (_, pin) = directory.pin_append_header(&file, 0)?;
         let store = Arc::new(Store {
@@ -89,7 +86,7 @@ impl HistoricalOpenCodeUsage {
             file,
         });
         let (sessions, stamp) = store.read(None, |db, _| {
-            discover_sessions(db, &paths).map_err(database::query_error)
+            discover_sessions(db, &workspaces).map_err(database::query_error)
         })?;
         for directory in workspaces.values() {
             directory.durable_identity()?;
@@ -138,10 +135,9 @@ impl HistoricalOpenCodeUsage {
             });
         }
         let after = prior.map(|prior| prior.after.clone());
-        let path = entry.workspace.to_str().ok_or_else(separate_store)?;
         let (page, _) = self.image.store.read(Some(self.image.stamp), |db, _| {
-            let created =
-                database::session_created(db, path, session).map_err(database::query_error)?;
+            let created = database::session_created(db, &entry.directory, session)
+                .map_err(database::query_error)?;
             if created != Some(entry.created) {
                 return Err(RpcError {
                     code: RpcErrorCode::Conflict,
@@ -201,11 +197,8 @@ impl Store {
 
 fn discover_sessions(
     db: &Connection,
-    paths: &[&str],
+    checkouts: &BTreeMap<PathBuf, ConfinedDirectory>,
 ) -> rusqlite::Result<BTreeMap<String, Session>> {
-    let placeholders = std::iter::repeat_n("?", paths.len())
-        .collect::<Vec<_>>()
-        .join(", ");
     let mut layouts = Vec::new();
     if table_exists(db, "message")? {
         layouts.push("EXISTS (SELECT 1 FROM message WHERE session_id COLLATE BINARY = s.id)");
@@ -222,24 +215,32 @@ fn discover_sessions(
         "SELECT CASE WHEN octet_length(s.id) <= {ID_BYTES} THEN s.id END, s.directory, s.time_created
          FROM session AS s
          WHERE s.parent_id IS NULL AND s.time_created > 0
-           AND s.directory COLLATE BINARY IN ({placeholders})
            AND ({})
-         ORDER BY s.id LIMIT {}",
-        layouts.join(" OR "),
-        MAX_SESSIONS + 1
+         ORDER BY s.id",
+        layouts.join(" OR ")
     );
     let mut stmt = db.prepare_with_flags(&sql, PrepFlags::SQLITE_PREPARE_NO_VTAB)?;
-    let mut rows = stmt.query(params_from_iter(paths))?;
+    let mut rows = stmt.query([])?;
     let mut sessions = BTreeMap::new();
     while let Some(row) = rows.next()? {
+        let directory = row.get::<_, String>(1)?;
+        let Some(workspace) = checkout_of(checkouts, Path::new(&directory)) else {
+            continue;
+        };
         if sessions.len() == MAX_SESSIONS {
             return Err(too_large());
         }
         let session = row.get::<_, Option<String>>(0)?.ok_or_else(too_large)?;
-        let workspace = PathBuf::from(row.get::<_, String>(1)?);
         let created = row.get(2)?;
         if sessions
-            .insert(session, Session { workspace, created })
+            .insert(
+                session,
+                Session {
+                    workspace: workspace.to_owned(),
+                    directory,
+                    created,
+                },
+            )
             .is_some()
         {
             return Err(rusqlite::Error::QueryReturnedMoreThanOneRow);

@@ -4,7 +4,7 @@ use super::{
         CodexUsageSource, HEADER_BYTES, LINE_BYTES, Position, scan_position_with, valid_model,
     },
 };
-use crate::AgentLaunchProfile;
+use crate::{AgentLaunchProfile, agent_usage::scope::checkout_of};
 use cate_foundation::{ConfinedDirectory, DirectoryEntryKind, sha256_hex};
 use cate_model::AgentProvider;
 use jiff::Timestamp;
@@ -29,6 +29,7 @@ pub(crate) struct HistoricalPiUsage {
 struct Transcript {
     relative: PathBuf,
     workspace: PathBuf,
+    cwd: PathBuf,
     identity: ((u64, u64), SystemTime),
     digest: String,
     fork_created: Option<Timestamp>,
@@ -63,24 +64,40 @@ impl HistoricalPiUsage {
         let mut guards = vec![store.list_unaliased(Path::new("."))?.observation()];
         let mut sessions = BTreeMap::new();
         match store.list_unaliased(sessions_root) {
-            Ok(root) => {
+            Ok(mut root) => {
                 guards.push(root.observation());
+                let prefixes = workspaces
+                    .keys()
+                    .map(|path| Ok(format!("--{}", bucket(path)?)))
+                    .collect::<io::Result<Vec<_>>>()?;
                 let mut entries = 0;
                 let mut transcripts = 0;
-                for workspace in workspaces.keys() {
-                    let relative = sessions_root.join(bucket(workspace)?);
-                    let mut listing = match store.list_unaliased(&relative) {
-                        Ok(listing) => listing,
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                        Err(error) => return Err(error),
-                    };
+                let mut buckets = Vec::new();
+                loop {
+                    let page = root.next_page(64, 16 * 1024)?;
+                    for entry in page.entries {
+                        count(&mut entries, MAX_ENTRIES)?;
+                        if entry.kind == DirectoryEntryKind::Directory
+                            && let Some(name) = entry.name.to_str()
+                            && prefixes.iter().any(|prefix| {
+                                name.strip_prefix(prefix.as_str())
+                                    .is_some_and(|rest| rest.starts_with('-'))
+                            })
+                        {
+                            buckets.push(name.to_owned());
+                        }
+                    }
+                    if page.complete {
+                        break;
+                    }
+                }
+                for name in buckets {
+                    let relative = sessions_root.join(&name);
+                    let mut listing = store.list_unaliased(&relative)?;
                     loop {
                         let page = listing.next_page(64, 16 * 1024)?;
                         for entry in page.entries {
-                            entries += 1;
-                            if entries > MAX_ENTRIES {
-                                return Err(bound());
-                            }
+                            count(&mut entries, MAX_ENTRIES)?;
                             if entry.kind != DirectoryEntryKind::File
                                 || !entry
                                     .name
@@ -89,26 +106,29 @@ impl HistoricalPiUsage {
                             {
                                 continue;
                             }
-                            transcripts += 1;
-                            if transcripts > MAX_TRANSCRIPTS {
-                                return Err(bound());
-                            }
+                            count(&mut transcripts, MAX_TRANSCRIPTS)?;
                             let path = relative.join(&entry.name);
                             let (head, pin) = store.pin_append_header(&path, HEADER_BYTES)?;
-                            let Some((session, prefix, fork_created)) =
-                                header(&head, &path, workspace)
-                            else {
+                            let Some(header) = header(&head, &path) else {
+                                continue;
+                            };
+                            // The bucket is lossy, so the header names the folder.
+                            if name != format!("--{}--", bucket(&header.cwd)?) {
+                                continue;
+                            }
+                            let Some(workspace) = checkout_of(&workspaces, &header.cwd) else {
                                 continue;
                             };
                             let transcript = Transcript {
                                 relative: path,
-                                workspace: workspace.clone(),
+                                workspace: workspace.to_owned(),
+                                cwd: header.cwd,
                                 identity: pin.durable_identity()?,
-                                digest: sha256_hex(prefix),
-                                fork_created,
+                                digest: sha256_hex(header.prefix),
+                                fork_created: header.fork_created,
                             };
                             sessions
-                                .entry(session)
+                                .entry(header.session)
                                 .and_modify(|previous| *previous = None)
                                 .or_insert(Some(transcript));
                         }
@@ -174,15 +194,20 @@ impl HistoricalPiUsage {
             file: &pin,
             relative: &transcript.relative,
             digest: &transcript.digest,
-            workspace: &transcript.workspace,
+            workspace: &transcript.cwd,
+            checkout: &transcript.workspace,
             session,
         };
         let (batch, position) = scan_position_with(
             prior,
             &source,
             |head| {
-                header(head, source.relative, source.workspace)
-                    .filter(|(id, prefix, _)| id == session && sha256_hex(prefix) == source.digest)
+                header(head, source.relative)
+                    .filter(|header| {
+                        header.session == session
+                            && header.cwd == source.workspace
+                            && sha256_hex(header.prefix) == source.digest
+                    })
                     .map(|_| ())
                     .ok_or_else(changed)
             },
@@ -201,28 +226,36 @@ impl HistoricalPiUsage {
 
 fn bucket(workspace: &Path) -> io::Result<String> {
     // Pi replaces path separators and colons when naming its project bucket.
-    // The bucket is lossy; the header must still prove the exact checkout.
     let cwd = workspace.to_str().ok_or_else(separate_home)?;
     let encoded = cwd
         .strip_prefix('/')
         .ok_or_else(separate_home)?
         .replace(['/', '\\', ':'], "-");
-    Ok(format!("--{encoded}--"))
+    Ok(encoded)
 }
 
-fn header<'a>(
-    head: &'a [u8],
-    relative: &Path,
-    workspace: &Path,
-) -> Option<(String, &'a [u8], Option<Timestamp>)> {
+struct Header<'a> {
+    session: String,
+    cwd: PathBuf,
+    prefix: &'a [u8],
+    fork_created: Option<Timestamp>,
+}
+
+fn count(seen: &mut usize, limit: usize) -> io::Result<()> {
+    *seen += 1;
+    if *seen > limit { Err(bound()) } else { Ok(()) }
+}
+
+fn header<'a>(head: &'a [u8], relative: &Path) -> Option<Header<'a>> {
     let end = head.iter().position(|&byte| byte == b'\n')?;
     let prefix = &head[..end];
     let record = serde_json::from_slice::<Value>(prefix).ok()?;
     let session = record["id"].as_str().filter(|id| valid_session(id))?;
+    let cwd = Path::new(record["cwd"].as_str()?);
     let version = record["version"].as_u64();
     if record["type"] != "session"
+        || !cwd.is_absolute()
         || (!record["version"].is_null() && !matches!(version, Some(1..=3)))
-        || record["cwd"].as_str().map(Path::new) != Some(workspace)
         || !relative
             .file_name()?
             .to_str()?
@@ -230,14 +263,19 @@ fn header<'a>(
     {
         return None;
     }
-    let fork = match &record["parentSession"] {
+    let fork_created = match &record["parentSession"] {
         Value::Null => None,
         Value::String(parent) if !parent.is_empty() => {
             Some(record["timestamp"].as_str()?.parse().ok()?)
         }
         _ => return None,
     };
-    Some((session.to_owned(), prefix, fork))
+    Some(Header {
+        session: session.to_owned(),
+        cwd: cwd.to_owned(),
+        prefix,
+        fork_created,
+    })
 }
 
 fn valid_session(id: &str) -> bool {
@@ -433,6 +471,56 @@ mod tests {
             "input":100, "output":20, "cacheRead":50, "cacheWrite":10,
             "cost":{"total":0.02}
         })
+    }
+
+    #[test]
+    fn pi_history_counts_folders_under_a_checkout_but_not_a_neighbor() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let root = run.root().canonicalize().unwrap();
+        let workspace = root.join("workspace");
+        let home = root.join("pi");
+        std::fs::create_dir(&workspace).unwrap();
+        let write = |bucket_of: &Path, session: &str, cwd: &Path| {
+            let directory = home
+                .join("sessions")
+                .join(format!("--{}--", bucket(bucket_of).unwrap()));
+            std::fs::create_dir_all(&directory).unwrap();
+            let header = json!({"type":"session","version":3,"id":session,"cwd":cwd});
+            let entry = json!({
+                "type":"usage","id":"usage","timestamp":"2026-10-30T10:00:02Z",
+                "provider":"fixture","model":"model","usage":usage()
+            });
+            std::fs::write(
+                directory.join(format!("2026_{session}.jsonl")),
+                format!("{header}\n{entry}\n"),
+            )
+            .unwrap();
+        };
+        let folder = workspace.join("src");
+        // Pi names this neighbor's bucket exactly like the folder's.
+        let neighbor = root.join("workspace-src");
+        assert_eq!(bucket(&folder).unwrap(), bucket(&neighbor).unwrap());
+        write(&workspace, "root", &workspace);
+        write(&folder, "below", &folder);
+        write(&neighbor, "neighbor", &neighbor);
+        write(&workspace, "misfiled", &folder);
+
+        let profile = AgentLaunchProfile {
+            executable: root.join("unused"),
+            environment: BTreeMap::from([(
+                "PI_CODING_AGENT_DIR".to_owned(),
+                home.to_str().unwrap().to_owned(),
+            )]),
+            hook_bridge: None,
+        };
+        let mut history =
+            HistoricalPiUsage::discover_scoped(&profile, &workspace, std::iter::empty()).unwrap();
+        assert_eq!(history.sessions().collect::<Vec<_>>(), ["below", "root"]);
+        assert_eq!(
+            history.session_workspace("below"),
+            Some(workspace.as_path())
+        );
+        assert_eq!(history.read("below").unwrap().records.len(), 1);
     }
 
     #[test]

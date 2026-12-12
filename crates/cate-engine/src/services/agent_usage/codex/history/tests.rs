@@ -229,3 +229,31 @@ fn historical_codex_discovery_checks_candidate_limit_before_opening() {
     let result = discovery.admit(PathBuf::from("missing.jsonl"), "missing.jsonl");
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
 }
+
+#[test]
+fn historical_codex_counts_folders_under_the_workspace_but_not_a_neighbor() {
+    let fixture = Fixture::new();
+    let folder = fixture.workspace.join("src/app");
+    let neighbor = fixture.workspace.with_file_name("workspace-neighbor");
+    let path = fixture.rollout(DATED, "below", fixture.header("below", &folder));
+    fixture.rollout(DATED, "neighbor", fixture.header("neighbor", &neighbor));
+    for (cwd, input) in [(&folder, 10), (&fixture.workspace, 20), (&neighbor, 40)] {
+        let turn = json!({"type":"turn_context","payload":{"cwd":cwd,"model":"gpt-test"}});
+        append(&path, format!("{turn}\n{}\n", count(input)).as_bytes());
+    }
+
+    let mut usage = fixture.discover();
+    assert_eq!(usage.sessions().collect::<Vec<_>>(), ["below"]);
+    assert_eq!(
+        usage.session_workspace("below"),
+        Some(fixture.workspace.as_path())
+    );
+    let records = usage.read("below").unwrap().records;
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| record.tokens.uncached_input)
+            .collect::<Vec<_>>(),
+        [6, 16]
+    );
+}

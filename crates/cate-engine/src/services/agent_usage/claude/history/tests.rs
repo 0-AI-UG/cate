@@ -202,3 +202,26 @@ fn historical_claude_checks_header_capacity_before_opening_a_candidate() {
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 }
+
+#[test]
+fn historical_claude_counts_folders_under_a_checkout_but_not_a_neighbor() {
+    let fixture = Fixture::new();
+    let folder = fixture.workspace.join("src/app");
+    let neighbor = fixture.workspace.with_file_name("workspace-neighbor");
+    let started_below = fixture.transcript("below", PRIMARY, PRIMARY, &folder);
+    fixture.transcript("neighbor", FOREIGN, FOREIGN, &neighbor);
+    let moved = fixture.transcript("moved", LINKED, LINKED, &fixture.workspace);
+    append(&started_below, &format!("{}\n", response(PRIMARY, &folder)));
+    for cwd in [&fixture.workspace, &folder, &neighbor] {
+        append(&moved, &format!("{}\n", response(LINKED, cwd)));
+    }
+
+    let mut reader = fixture.discover();
+    assert_eq!(reader.sessions().collect::<Vec<_>>(), [PRIMARY, LINKED]);
+    assert_eq!(
+        reader.session_workspace(PRIMARY),
+        Some(fixture.workspace.as_path())
+    );
+    assert_eq!(reader.read(PRIMARY).unwrap().records.len(), 1);
+    assert_eq!(reader.read(LINKED).unwrap().records.len(), 2);
+}

@@ -4,6 +4,7 @@ use super::{
         CodexUsageSource, HistoricalUsageIncrement, LINE_BYTES, Position, UsageScanBatch,
         changed_identity, scan_position_with,
     },
+    scope::within,
 };
 use cate_foundation::sha256_hex;
 use cate_model::AgentProvider;
@@ -167,7 +168,10 @@ fn parse_usage(bytes: &[u8], source: &CodexUsageSource<'_>) -> Option<([u8; 32],
     if record["type"] != "assistant"
         || record["isSidechain"] == true
         || record["isMeta"] == true
-        || !belongs_to(&record, source.session, source.workspace)
+        || record["sessionId"] != source.session
+        || !record["cwd"]
+            .as_str()
+            .is_some_and(|cwd| within(source.checkout, Path::new(cwd)))
     {
         return None;
     }
