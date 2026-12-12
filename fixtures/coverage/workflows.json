@@ -6492,7 +6492,12 @@
           "registration": "test"
         }
       ],
-      "foundation_tests": [],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/workspace_usage.rs",
+          "test": "only_refresh_asks_for_the_model_prices_again"
+        }
+      ],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
     },
     {
@@ -6776,6 +6781,12 @@
           "title": "a workspace that keeps running shows in the background once closed, and stops from there",
           "suites": [],
           "registration": "test"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "leaving_names_the_command_it_would_end_and_then_ends_it"
         }
       ]
     },
@@ -18338,6 +18349,12 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start/places.rs",
+          "test": "an_agent_starts_in_an_idle_terminal_or_a_new_worktree_and_never_in_a_busy_one"
+        }
       ]
     },
     {
@@ -24052,8 +24069,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api/placement.rs",
-          "test": "a_panel_caller_can_choose_explicit_native_agent_coordinates",
-          "gap": "native-agent-start-explicit-position-missing"
+          "test": "a_panel_caller_can_choose_explicit_native_agent_coordinates"
         },
         {
           "source": {
@@ -24063,6 +24079,14 @@
           "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api/placement.rs",
           "test": "a_workspace_client_without_a_panel_can_start_an_agent",
           "gap": "native-agent-start-needs-a-calling-terminal"
+        },
+        {
+          "source": {
+            "line": 203,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start/places.rs",
+          "test": "an_agent_starts_in_an_idle_terminal_or_a_new_worktree_and_never_in_a_busy_one"
         }
       ],
       "targets": [
@@ -28055,7 +28079,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/src/relations.rs",
+          "test": "sends_the_graph_up_to_and_including_the_next_terminals"
+        }
+      ]
     },
     {
       "id": "src/services/agents/runtime/promptInput.test.ts",
@@ -30374,20 +30403,11 @@
         },
         {
           "source": {
-            "line": 160,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/terminal_sessions.rs",
-          "test": "terminal_and_agent_launch_continue_only_in_the_registered_worktree"
-        },
-        {
-          "source": {
             "line": 186,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_lifecycle.rs",
-          "test": "a_native_agent_can_replace_an_idle_live_shell_but_leaves_a_busy_shell_alone",
-          "gap": "native-agent-start-cannot-reuse-an-idle-live-shell"
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start/places.rs",
+          "test": "an_agent_starts_in_an_idle_terminal_or_a_new_worktree_and_never_in_a_busy_one"
         },
         {
           "source": {
@@ -30402,8 +30422,8 @@
             "line": 167,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract.rs",
-          "test": "failed_native_agent_placement_can_be_compensated_by_removing_the_worktree"
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start/places.rs",
+          "test": "a_worktree_made_for_an_agent_that_cannot_start_is_removed_again"
         }
       ],
       "targets": [
@@ -30536,7 +30556,28 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/terminal_sessions.rs",
+          "test": "terminal_and_agent_launch_continue_only_in_the_registered_worktree"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/agent_start/places.rs",
+          "test": "an_agent_starts_in_an_idle_terminal_or_a_new_worktree_and_never_in_a_busy_one"
+        },
+        {
+          "path": "crates/cate-engine/src/caller_rpc/agent_start.rs",
+          "test": "a_reused_terminal_is_named_by_its_id_or_one_unique_prefix"
+        },
+        {
+          "path": "crates/cate-engine/src/caller_rpc/agent_start.rs",
+          "test": "a_named_canvas_takes_the_agent_at_the_asked_point"
+        },
+        {
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "agent_start_names_an_idle_terminal_and_a_worktree_to_create"
+        }
+      ]
     },
     {
       "id": "src/services/agents/runtime/status.integration.test.ts",
@@ -32304,7 +32345,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-engine/src/services/agent_usage/model_rates.rs",
+          "test": "a_requested_refresh_replaces_a_table_older_than_a_minute"
+        }
+      ]
     },
     {
       "id": "src/services/browser/contract/keys.test.ts",
