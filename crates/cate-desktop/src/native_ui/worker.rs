@@ -959,6 +959,7 @@ impl Worker {
         let thread = std::thread::Builder::new()
             .name("cate-desktop-device".into())
             .spawn(move || {
+                let _abort = super::crash_recovery::AbortOnPanic;
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()

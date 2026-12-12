@@ -1796,6 +1796,15 @@ starts it again. Runtimes see a lost connection, not a departure, and keep agent
 and terminals for the app that comes back. It waits until every open Editor's
 text has reached its runtime and does not go ahead while some has not.
 
+A desktop app that crashes starts again by itself. All its windows share one
+process, so a small supervisor process, told which windows are open, starts the
+app again once the app died from a fault. After a crash or a reload every main
+window comes back where it was with the workspace it showed, and reconnects the
+workspaces it had open on this machine. After three crashes within 30 seconds the
+supervisor asks before it starts the app once more. Quitting, ending the app from
+outside and a failed launch never start it again. The list of windows stays in
+the supervisor's memory; an ordinary launch opens one window.
+
 ### 12.5 Opening, joining and sharing
 
 Open chooses a folder on this machine, SSH or WSL. Join accepts an invitation

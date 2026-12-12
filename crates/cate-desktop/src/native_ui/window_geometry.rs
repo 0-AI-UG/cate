@@ -7,6 +7,7 @@
 use super::{Request, WorkspacesView};
 use gpui_kit::{App, Bounds, Context, Pixels, Task, Window, point, px, size};
 use std::{cell::RefCell, rc::Rc, time::Duration};
+use tokio::sync::watch;
 
 /// Legacy `BOUNDS_DEBOUNCE_MS`.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
@@ -104,15 +105,23 @@ fn saved(bounds: Bounds<Pixels>) -> [f32; 4] {
 }
 
 /// Saves this main window's frame after it stops moving. A maximized or
-/// full-screen window saves the frame it returns to.
-pub(super) fn follow(window: &mut Window, cx: &mut Context<WorkspacesView>) {
+/// full-screen window saves the frame it returns to. `shown` follows it at
+/// once, for an app that starts again.
+pub(super) fn follow(
+    shown: watch::Sender<Option<[f32; 4]>>,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+) {
+    shown.send_replace(Some(saved(window.window_bounds().get_bounds())));
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
     cx.observe_window_bounds(window, move |_, window, cx| {
         let frame = saved(window.window_bounds().get_bounds());
+        shown.send_replace(Some(frame));
         let delay = cx.background_executor().timer(SAVE_DELAY);
         *pending.borrow_mut() = Some(cx.spawn(async move |view, cx| {
             delay.await;
             let _ = view.update(cx, |view, cx| {
+                super::crash_recovery::update(cx);
                 let Some(mut state) = view.snapshot.ui_state.clone() else {
                     return;
                 };

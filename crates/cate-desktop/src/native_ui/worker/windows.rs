@@ -31,6 +31,8 @@ pub(in crate::native_ui) struct WindowPorts {
     pub browser_updates: mpsc::Receiver<BrowserUpdate>,
     pub presence: watch::Sender<Option<PresenceInput>>,
     pub editor_drafts: watch::Sender<EditorDrafts>,
+    /// The window's frame, for an app that starts again. Dropped with it.
+    pub frame: watch::Sender<Option<[f32; 4]>>,
 }
 
 /// The driver's ends of one main window's channels.
@@ -58,6 +60,7 @@ pub(super) fn window_channels() -> (WindowPorts, DriverPorts) {
             browser_updates,
             presence,
             editor_drafts,
+            frame: watch::channel(None).0,
         },
         DriverPorts {
             incoming,
@@ -94,8 +97,11 @@ impl WindowOpener {
     pub fn open(&self) -> Option<WindowPorts> {
         let (window, driver) = window_channels();
         self.drivers.send(driver).ok()?;
-        self.windows
-            .add(window.snapshots.clone(), window.editor_drafts.subscribe());
+        self.windows.add(
+            window.snapshots.clone(),
+            window.editor_drafts.subscribe(),
+            window.frame.subscribe(),
+        );
         Some(window)
     }
 }
@@ -480,6 +486,131 @@ mod tests {
             }
         }
         false
+    }
+
+    /// After a crash or a reload a window shows its workspace again and is
+    /// connected to the others it had open.
+    #[tokio::test]
+    async fn a_window_comes_back_with_the_workspaces_it_had_open() {
+        use crate::native_ui::crash_recovery::{OpenWindow, reopen};
+        tokio::time::timeout(Duration::from_secs(90), async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let [kept, shown] = ["p", "q"].map(|name| {
+                let project = fixture.root().join(name);
+                fs::create_dir(&project).unwrap();
+                project.canonicalize().unwrap()
+            });
+            let data_root = fixture.root().join("d");
+            let mut device = fixture_device(fixture.root(), data_root.clone()).await;
+            let (shutdown, closing) = watch::channel(false);
+            let shared = DriverShared {
+                ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+                ssh_helper: std::env::current_exe().unwrap(),
+                ssh_prompt_root: fixture.root().to_owned(),
+                closing,
+                quit_blockers: Default::default(),
+            };
+            // The runtimes lose a connection; nobody leaves them.
+            shared.quit_blockers.restart();
+            let (opener, mut opened) = mpsc::unbounded_channel();
+            let opener = WindowOpener::new(opener);
+            let actions = tokio::spawn(async move {
+                let (kept, shown) = (
+                    DesktopWorkspace::Local(kept),
+                    DesktopWorkspace::Local(shown),
+                );
+                let mut before = opener.open().unwrap();
+                for workspace in [&kept, &shown] {
+                    let DesktopWorkspace::Local(folder) = workspace else {
+                        unreachable!()
+                    };
+                    let open = Request::Open(folder.clone());
+                    before.requests.send(open).await.unwrap();
+                    shows_workspace(&mut before, workspace).await;
+                }
+                let frame = Some([10.0, 20.0, 800.0, 600.0]);
+                before.frame.send_replace(frame);
+                before
+                    .snapshots
+                    .wait_for(|snapshot| !snapshot.kept.is_empty())
+                    .await
+                    .unwrap();
+                let open = opener.windows().open();
+                let expected = OpenWindow {
+                    shown: Some(shown.clone()),
+                    kept: vec![kept.clone()],
+                    frame,
+                };
+                assert_eq!(open, [expected]);
+                let mut closed = before.snapshots.clone();
+                drop(before);
+                assert!(opener.windows().open().is_empty());
+                while closed.changed().await.is_ok() {}
+
+                let mut after = opener.open().unwrap();
+                reopen(
+                    open[0].clone(),
+                    after.requests.clone(),
+                    after.snapshots.clone(),
+                    tokio::time::sleep,
+                )
+                .await;
+                after
+                    .snapshots
+                    .wait_for(|snapshot| {
+                        OpenWindow::of(snapshot, frame) == open[0]
+                            && snapshot.kept.values().all(|kept| kept.document.is_some())
+                    })
+                    .await
+                    .unwrap();
+
+                // A window on Welcome comes back on Welcome, still connected.
+                let welcome = OpenWindow {
+                    shown: None,
+                    ..open[0].clone()
+                };
+                let mut second = opener.open().unwrap();
+                reopen(
+                    welcome.clone(),
+                    second.requests.clone(),
+                    second.snapshots.clone(),
+                    tokio::time::sleep,
+                )
+                .await;
+                second
+                    .snapshots
+                    .wait_for(|snapshot| {
+                        matches!(snapshot.screen, Screen::Welcome)
+                            && OpenWindow::of(snapshot, frame) == welcome
+                    })
+                    .await
+                    .unwrap();
+                shutdown.send_replace(true);
+                (after, second)
+            });
+            let (_, palette) =
+                watch::channel(crate::native_ui::terminal_session::default_palette());
+            Box::pin(drive_windows(
+                &shared,
+                &mut opened,
+                device.workspaces(),
+                &data_root,
+                None,
+                palette,
+                None,
+            ))
+            .await
+            .unwrap();
+            drop(actions.await.unwrap());
+            for mut child in device.finish_exit().await.unwrap() {
+                if child.try_wait().unwrap().is_none() {
+                    child.kill().unwrap();
+                }
+                child.wait().unwrap();
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

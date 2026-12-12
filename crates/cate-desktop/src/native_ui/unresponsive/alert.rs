@@ -5,7 +5,7 @@ use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertStyle, NSApplication,
-    NSApplicationActivationPolicy, NSEvent, NSEventMask,
+    NSApplicationActivationPolicy, NSEvent, NSEventMask, NSModalResponse,
 };
 use objc2_core_foundation::{CFArray, CFDictionary, CFRetained, CFString, CFType};
 use objc2_core_graphics::{
@@ -20,6 +20,7 @@ pub(super) const ASK: &str = "ask";
 /// Asks, and says that a commit message goes with a reload.
 pub(super) const ASK_COMMIT: &str = "ask-commit";
 pub(super) const UNSENT: &str = "unsent";
+const CRASHING: &str = "crashing";
 /// Any other exit, a failed helper too, keeps waiting.
 pub(super) const RELOAD: u8 = 43;
 
@@ -56,20 +57,39 @@ pub(in crate::native_ui) fn run() -> Option<ExitCode> {
         }
         return Some(ExitCode::SUCCESS);
     }
-    Some(if show(&alert, main) {
+    Some(if show(&alert, main) == NSAlertSecondButtonReturn {
         ExitCode::from(RELOAD)
     } else {
         ExitCode::SUCCESS
     })
 }
 
-/// Whether the person chose to reload.
-fn show(alert: &str, main: MainThreadMarker) -> bool {
+/// Whether an app that keeps crashing starts once more.
+pub(in crate::native_ui) fn ask_about_crashes() -> bool {
+    MainThreadMarker::new().is_some_and(|main| show(CRASHING, main) == NSAlertFirstButtonReturn)
+}
+
+/// The button the person chose.
+fn show(alert: &str, main: MainThreadMarker) -> NSModalResponse {
     let app = NSApplication::sharedApplication(main);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let question = NSAlert::new(main);
-    question.setAlertStyle(NSAlertStyle::Warning);
+    question.setAlertStyle(if alert == CRASHING {
+        NSAlertStyle::Critical
+    } else {
+        NSAlertStyle::Warning
+    });
+    let declines = if alert == CRASHING {
+        NSAlertSecondButtonReturn
+    } else {
+        NSAlertFirstButtonReturn
+    };
     let (message, detail, buttons): (_, _, &[&str]) = match alert {
+        CRASHING => (
+            "This window keeps crashing.",
+            "Reason: crashed. Your workspaces keep running.",
+            &["Reload", "Close Window"],
+        ),
         UNSENT => (
             "Cate cannot reload yet",
             "Unsaved text in an Editor has not reached its workspace, and reloading would lose it.",
@@ -96,7 +116,7 @@ fn show(alert: &str, main: MainThreadMarker) -> bool {
     let escape = RcBlock::new(move |event: NonNull<NSEvent>| {
         // SAFETY: AppKit passes a live event for the call.
         if unsafe { event.as_ref() }.keyCode() == ESCAPE {
-            NSApplication::sharedApplication(main).stopModalWithCode(NSAlertFirstButtonReturn);
+            NSApplication::sharedApplication(main).stopModalWithCode(declines);
             std::ptr::null_mut()
         } else {
             event.as_ptr()
@@ -108,7 +128,7 @@ fn show(alert: &str, main: MainThreadMarker) -> bool {
     };
     #[allow(deprecated)]
     app.activateIgnoringOtherApps(true);
-    question.runModal() == NSAlertSecondButtonReturn
+    question.runModal()
 }
 
 /// Whether a system permission or password dialog is on screen.

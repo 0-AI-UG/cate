@@ -15,7 +15,7 @@ fn main() -> ExitCode {
     }
     #[cfg(all(target_os = "macos", feature = "native-ui"))]
     {
-        if let Some(status) = native_ui::run_alert_helper() {
+        if let Some(status) = native_ui::run_helper() {
             return status;
         }
         match native_ui::run() {

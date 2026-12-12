@@ -154,6 +154,23 @@ impl Location {
     }
 }
 
+/// A workspace reads and writes as its history entry does.
+impl Serialize for DesktopWorkspace {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Location::encode(self)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DesktopWorkspace {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Location::deserialize(deserializer)?
+            .decode()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 impl RemoteLocation {
     fn decode(&self) -> io::Result<DesktopWorkspace> {
         check_remote_folder(&self.folder)?;

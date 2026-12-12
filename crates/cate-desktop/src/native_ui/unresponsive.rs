@@ -4,10 +4,11 @@
 //! Every window draws on one UI thread, so a hung app can ask nothing
 //! itself. A watchdog thread notices, and a short-lived helper, this same
 //! executable, shows the native alert. Reload starts the app again: work goes
-//! on in the runtimes, and an Editor draft that has not reached its runtime
+//! on in the runtimes, its windows come back, and an Editor draft that has not reached its runtime
 //! stops the reload instead of being lost.
 
 use super::{
+    crash_recovery::{self, OpenWindow, Reopen},
     files_session::FilesScreen,
     quit_blockers::QuitBlockers,
     repository_session::RepositoryScreen,
@@ -24,6 +25,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 
 mod alert;
+pub(super) use alert::ask_about_crashes;
 pub(super) use alert::run as run_alert_helper;
 use alert::{ALERT_ENV, ASK, ASK_COMMIT, RELOAD, UNSENT};
 
@@ -47,14 +49,47 @@ pub(super) struct OpenWindows(Arc<Mutex<Vec<WindowDrafts>>>);
 struct WindowDrafts {
     snapshots: watch::Receiver<Snapshot>,
     drafts: watch::Receiver<EditorDrafts>,
+    frame: watch::Receiver<Option<[f32; 4]>>,
 }
 
 impl OpenWindows {
-    pub fn add(&self, snapshots: watch::Receiver<Snapshot>, drafts: watch::Receiver<EditorDrafts>) {
+    pub fn add(
+        &self,
+        snapshots: watch::Receiver<Snapshot>,
+        drafts: watch::Receiver<EditorDrafts>,
+        frame: watch::Receiver<Option<[f32; 4]>>,
+    ) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(WindowDrafts { snapshots, drafts });
+            .push(WindowDrafts {
+                snapshots,
+                drafts,
+                frame,
+            });
+    }
+
+    /// The open windows in the order they opened, for an app that starts
+    /// again.
+    pub fn open(&self) -> Vec<OpenWindow> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            // A closed window drops its frame at once.
+            .filter(|window| window.frame.has_changed().is_ok())
+            .map(|window| OpenWindow::of(&window.snapshots.borrow(), *window.frame.borrow()))
+            .collect()
+    }
+
+    /// Whether a window changes to another workspace right now.
+    pub fn opening(&self) -> bool {
+        self.any(|window| {
+            matches!(
+                window.snapshots.borrow().screen,
+                Screen::Starting | Screen::Opening | Screen::OpeningRuntimeUpdate { .. }
+            )
+        })
     }
 
     /// Whether an Editor holds text its runtime does not have.
@@ -305,20 +340,24 @@ fn supervise(
 fn start_again(executable: &Path, reload: Reload) {
     // The workspaces see a lost connection, not a person leaving: their
     // runtimes keep agents and terminals for the app that comes back.
+    let windows = Reopen::of(reload.windows.open());
     reload.quit_blockers.restart();
     reload.shutdown.send_replace(true);
     wait_until(FINISH, || *reload.finished.borrow());
-    // Without arguments the app opens its last workspace.
-    let started = Command::new(executable)
-        .env_remove(HANG_ENV)
-        // Its supervisor's pipes and folder argument stay behind.
-        .env_remove("CATE_DESKTOP_DEV_CONTROL")
-        .stdin(Stdio::null())
-        .spawn();
-    if let Err(error) = started {
+    if let Err(error) = crash_recovery::launch(executable, &windows) {
         eprintln!("cate-desktop: starting again: {error}");
     }
     let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::KILL);
+}
+
+/// The app without what only its first launch was for.
+pub(super) fn relaunch_command(executable: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .env_remove(HANG_ENV)
+        // Its development supervisor's pipes and folder argument stay behind.
+        .env_remove("CATE_DESKTOP_DEV_CONTROL");
+    command
 }
 
 #[cfg(test)]

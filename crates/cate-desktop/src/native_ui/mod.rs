@@ -12,6 +12,7 @@ mod canvas;
 mod cli_settings;
 mod connection_blocker;
 mod connection_problem;
+mod crash_recovery;
 mod design;
 mod dev_process;
 mod editor;
@@ -167,15 +168,22 @@ use worker::{
 
 const WORKSPACE_HEADER: f32 = 60.0;
 
-/// The unresponsive-window alert, when this process is its helper.
-pub(super) fn run_alert_helper() -> Option<std::process::ExitCode> {
-    unresponsive::run_alert_helper()
+/// The unresponsive-window alert or the crash supervisor, when this process
+/// is that helper.
+pub(super) fn run_helper() -> Option<std::process::ExitCode> {
+    unresponsive::run_alert_helper().or_else(crash_recovery::run)
 }
 
 pub(super) fn run() -> io::Result<()> {
     let executable = std::env::current_exe()?;
     let app_lease = cate_foundation::managed_app_launch(&executable)?;
-    let workspaces = requested_workspaces(std::env::args_os().skip(1))?;
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut reopening = crash_recovery::requested(&arguments)?;
+    let workspaces = if reopening.is_some() {
+        Vec::new()
+    } else {
+        requested_workspaces(arguments.into_iter())?
+    };
     let dev_workspace = dev_process::requested(workspaces.last().map(PathBuf::as_path))?;
     let dev_view = dev_process::requested_view(dev_workspace.is_some())?;
     let screenshot_location = std::env::var_os("CATE_DESKTOP_SCREENSHOT_DIRECTORY")
@@ -195,6 +203,14 @@ pub(super) fn run() -> io::Result<()> {
         quit_blockers,
         thread,
     } = Worker::start()?;
+    // A development run starts again only through its own supervisor.
+    let supervisor = if dev_workspace.is_some() {
+        None
+    } else {
+        crash_recovery::Supervisor::start(&executable, windows.windows(), reopening.as_ref())
+            .inspect_err(|error| eprintln!("cate-desktop: starting the supervisor: {error}"))
+            .ok()
+    };
     let snapshots = first_window.snapshots.clone();
     let requests = first_window.requests.clone();
     let editor_drafts = first_window.editor_drafts.subscribe();
@@ -229,7 +245,7 @@ pub(super) fn run() -> io::Result<()> {
         for workspace in workspaces {
             let _ = requests.try_send(Request::Open(workspace));
         }
-    } else if dev_startup.is_none() {
+    } else if dev_startup.is_none() && reopening.is_none() {
         let _ = requests.try_send(Request::OpenLastWorkspace);
     }
     let startup_error = Rc::new(RefCell::new(None));
@@ -272,6 +288,9 @@ pub(super) fn run() -> io::Result<()> {
         message_dialog::install(cx);
         design::install_menus(cx);
         cx.set_global(quit_blockers);
+        if let Some(supervisor) = supervisor.clone() {
+            cx.set_global(supervisor);
+        }
         app_menu::install(cx);
         canvas::bind_browser_keys(cx);
         // A clicked system alert focuses its window and shows its terminal.
@@ -292,6 +311,9 @@ pub(super) fn run() -> io::Result<()> {
             }
         });
         cx.on_app_quit(move |_| {
+            if let Some(supervisor) = &supervisor {
+                supervisor.quit();
+            }
             quit_signal.send_replace(true);
             let mut finished = finished.clone();
             async move {
@@ -307,6 +329,7 @@ pub(super) fn run() -> io::Result<()> {
         let update_controls = app_update
             .as_ref()
             .map(app_updates::Controls::for_new_window);
+        let reopening_windows = windows.clone();
         cx.on_action(move |_: &app_menu::NewWindow, cx| {
             let Some(ports) = windows.open() else {
                 return;
@@ -339,13 +362,21 @@ pub(super) fn run() -> io::Result<()> {
                     .timer(FIRST_WINDOW_STATE_POLL)
                     .await;
             }
-            let saved = shell_state
-                .borrow()
-                .ui_state
-                .as_ref()
-                .and_then(|state| state.main_window_bounds);
+            let mut reopened = reopening.take().unwrap_or_default().windows.into_iter();
+            let first = reopened.next();
+            let saved = first.as_ref().and_then(|window| window.frame).or_else(|| {
+                let state = shell_state.borrow();
+                state.ui_state.as_ref()?.main_window_bounds
+            });
             cx.update(|cx| {
                 let bounds = window_geometry::restored(saved, cx);
+                let first_updates = app_update
+                    .as_ref()
+                    .map(app_updates::Controls::for_new_window);
+                let screenshots = recent_screenshots.clone();
+                if let Some(first) = first {
+                    reopen_window(first, &first_window, cx);
+                }
                 let opened = open_main_window(
                     first_window,
                     app_update,
@@ -364,6 +395,22 @@ pub(super) fn run() -> io::Result<()> {
                             Some(format!("Opening the workspace window: {error}"));
                         cx.quit();
                         return;
+                    }
+                }
+                // An app that starts again has its other windows back too.
+                for window in reopened {
+                    let Some(ports) = reopening_windows.open() else {
+                        break;
+                    };
+                    let bounds = window_geometry::restored(window.frame, cx);
+                    let updates = first_updates
+                        .as_ref()
+                        .map(app_updates::Controls::for_new_window);
+                    reopen_window(window, &ports, cx);
+                    if let Err(error) =
+                        open_main_window(ports, updates, None, bounds, screenshots.clone(), cx)
+                    {
+                        eprintln!("cate-desktop: opening a window again: {error}");
                     }
                 }
                 cx.activate(true);
@@ -932,6 +979,7 @@ impl WorkspacesView {
         }
         let state_arrived = self.snapshot.ui_state.is_none() && snapshot.ui_state.is_some();
         self.snapshot = snapshot;
+        crash_recovery::update(cx);
         // Screens without an open workspace say it in place.
         if matches!(self.snapshot.screen, Screen::Workspace { .. }) {
             let notice = self.snapshot.notice.take();
@@ -1851,6 +1899,25 @@ fn path_label(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Asks for the workspaces a window had open before the app started again.
+fn reopen_window(
+    window: crash_recovery::OpenWindow,
+    ports: &worker::WindowPorts,
+    cx: &gpui_kit::App,
+) {
+    let (requests, snapshots) = (ports.requests.clone(), ports.snapshots.clone());
+    let timers = cx.background_executor().clone();
+    cx.spawn(async move |cx| {
+        crash_recovery::reopen(window, requests, snapshots, |limit| timers.timer(limit)).await;
+        cx.update(|cx| {
+            if let Some(supervisor) = cx.try_global::<crash_recovery::Supervisor>() {
+                supervisor.reopened();
+            }
+        });
+    })
+    .detach();
+}
+
 /// Opens one main window on its worker channels. The returned view handle is
 /// strong: callers downgrade or drop it so closing the window ends its driver.
 fn open_main_window(
@@ -1868,6 +1935,7 @@ fn open_main_window(
         browser_updates,
         presence,
         editor_drafts,
+        frame,
     } = ports;
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -1894,7 +1962,7 @@ fn open_main_window(
             cx.observe_window_appearance(window, |_, window, cx| design::follow_system(window, cx))
                 .detach();
             WorkspacesView::follow_browser_updates(browser_updates, window, cx);
-            window_geometry::follow(window, cx);
+            window_geometry::follow(frame, window, cx);
             let closing = cx.weak_entity();
             window.on_window_should_close(cx, move |window, cx| {
                 closing
