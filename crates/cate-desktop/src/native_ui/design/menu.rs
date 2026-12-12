@@ -6,7 +6,7 @@
 //! through `update_menu`. A window root draws `layer`.
 
 use super::{
-    ActiveCateTheme,
+    ActiveCateTheme, Glyph, icon,
     list_nav::{ListKey, ListNav},
     metrics::ROW_HEIGHT,
     ui_px,
@@ -14,8 +14,13 @@ use super::{
 use gpui_kit::{
     Action, Anchor, AnyElement, App, AsKeystroke, Bounds, Context, Entity, EntityId, FocusHandle,
     Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, Pixels, Point, Role,
-    SharedString, Subscription, Window, WindowId, anchored, base::Button, canvas,
-    component::kbd::Kbd, deferred, div, point, prelude::*, px, relative,
+    SharedString, Subscription, Toggled, Window, WindowId, anchored,
+    base::Button,
+    canvas,
+    component::{Sizable, kbd::Kbd},
+    deferred, div, point,
+    prelude::*,
+    px, relative,
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
@@ -39,6 +44,8 @@ enum Keys {
 enum Does {
     Pick(Pick),
     Open(Vec<Vec<MenuRow>>),
+    /// Text between the rows, which no key or pointer reaches.
+    Note,
 }
 
 pub(in crate::native_ui) struct MenuRow {
@@ -47,6 +54,8 @@ pub(in crate::native_ui) struct MenuRow {
     /// The accessible name, where the label alone is not one.
     name: Option<SharedString>,
     enabled: bool,
+    /// Of a row that turns something on or off.
+    checked: Option<bool>,
     keys: Option<Keys>,
     does: Does,
 }
@@ -75,12 +84,19 @@ impl MenuRow {
         Self::of(id.into(), label.into(), Does::Pick(Rc::new(pick)))
     }
 
+    /// A line of text, such as the heading of a group.
+    pub fn note(label: impl Into<SharedString>) -> Self {
+        let label: SharedString = label.into();
+        Self::of(label.clone(), label, Does::Note).enabled(false)
+    }
+
     fn of(id: SharedString, label: SharedString, does: Does) -> Self {
         Self {
             id,
             label,
             name: None,
             enabled: true,
+            checked: None,
             keys: None,
             does,
         }
@@ -97,6 +113,11 @@ impl MenuRow {
 
     pub fn name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
         self
     }
 
@@ -132,6 +153,8 @@ pub(in crate::native_ui) enum At {
     /// Under this button, lined up with its right edge. Opening it again
     /// closes the menu.
     Button(Bounds<Pixels>),
+    /// The same, lined up with its left edge.
+    ButtonStart(Bounds<Pixels>),
     /// A flyout above this button, over its middle.
     Above(Bounds<Pixels>),
     /// A flyout to the left of this button, lined up with its bottom.
@@ -142,7 +165,10 @@ impl At {
     fn button(&self) -> Option<&Bounds<Pixels>> {
         match self {
             Self::Pointer(_) => None,
-            Self::Button(button) | Self::Above(button) | Self::Left(button) => Some(button),
+            Self::Button(button)
+            | Self::ButtonStart(button)
+            | Self::Above(button)
+            | Self::Left(button) => Some(button),
         }
     }
 }
@@ -274,6 +300,10 @@ pub(in crate::native_ui) fn menu_layer(window: &Window, cx: &App) -> Option<AnyE
             point(button.right(), button.bottom() + px(4.0)),
             Anchor::TopRight,
         ),
+        At::ButtonStart(button) => (
+            point(button.left(), button.bottom() + px(4.0)),
+            Anchor::TopLeft,
+        ),
         At::Above(button) => (
             point(button.center().x, button.top() - px(FLYOUT_GAP)),
             Anchor::BottomCenter,
@@ -362,7 +392,7 @@ impl MenuList {
     fn replace(&mut self, groups: Vec<Vec<MenuRow>>, cx: &mut Context<Self>) {
         let seen = |list: &Self| {
             let rows = list.rows.iter();
-            rows.map(|row| (row.id.clone(), row.label.clone(), row.enabled))
+            rows.map(|row| (row.id.clone(), row.label.clone(), row.enabled, row.checked))
                 .collect::<Vec<_>>()
         };
         let before = seen(self);
@@ -525,6 +555,23 @@ impl Render for MenuList {
                         .into_any_element(),
                 );
             }
+            if matches!(row.does, Does::Note) {
+                rows.push(
+                    div()
+                        .id(row.id.clone())
+                        .role(Role::Label)
+                        .aria_label(row.label.clone())
+                        .flex_none()
+                        .px_2()
+                        .py_0p5()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(theme.text_muted)
+                        .child(row.label.clone())
+                        .into_any_element(),
+                );
+                continue;
+            }
             let enabled = row.enabled;
             let opens = matches!(row.does, Does::Open(_));
             let sub = self
@@ -539,9 +586,15 @@ impl Render for MenuList {
                 Button::new(row.id.clone())
                     .focusable(false)
                     .disabled(!enabled)
-                    .role(Role::MenuItem)
+                    .role(match row.checked {
+                        Some(_) => Role::MenuItemCheckBox,
+                        None => Role::MenuItem,
+                    })
                     .accessibility_label(row.name.clone().unwrap_or_else(|| row.label.clone()))
                     .when(opens, |row| row.aria_expanded(sub.is_some()))
+                    .when_some(row.checked, |row, checked| {
+                        row.aria_toggled(Toggled::from(checked))
+                    })
                     .relative()
                     .flex_none()
                     .h(ui_px(ROW_HEIGHT))
@@ -560,6 +613,9 @@ impl Render for MenuList {
                         row.bg(theme.hover).aria_active_descendant()
                     })
                     .child(div().flex_1().truncate().child(row.label.clone()))
+                    .when(row.checked == Some(true), |row| {
+                        row.child(icon(Glyph::Check).xsmall())
+                    })
                     .children(
                         keys.map(|keys| div().flex_none().text_color(theme.text_muted).child(keys)),
                     )

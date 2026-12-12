@@ -1,4 +1,4 @@
-use super::design::{self, Glyph};
+use super::design::{self, At, Glyph, Menu, MenuRow, Picked};
 use super::{WorkspacesView, bind_button_action, shell::SettingsPage, worker::Request};
 use cate_client::{DocumentConnectionId, ReconnectState};
 use cate_desktop::{
@@ -7,19 +7,19 @@ use cate_desktop::{
 use cate_model::{AgentProvider, EpochId};
 use cate_protocol::{RpcError, RpcErrorCode, skill_rpc as rpc};
 use gpui_kit::{
-    AnyElement, Context, Entity, InteractiveElement, IntoElement, Role, Subscription, Window,
-    anchored,
-    base::{Disableable, Selectable, StyledExt},
+    AnyElement, Bounds, Context, Entity, InteractiveElement, IntoElement, Role, Subscription,
+    Window,
+    base::{Disableable, Selectable},
+    canvas,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
     },
-    deferred, div,
+    div,
     prelude::*,
-    px,
 };
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 mod install;
 pub(super) use install::Operation as MutationOperation;
 
@@ -430,8 +430,6 @@ pub(super) struct SkillCatalogInput {
     folder: DesktopWorkspace,
     generation: u64,
     query: Entity<InputState>,
-    /// The skill whose "Install for" list is open.
-    menu: Option<String>,
     _events: Subscription,
 }
 
@@ -455,7 +453,6 @@ impl SkillCatalogInput {
             folder: folder.clone(),
             generation,
             query,
-            menu: None,
             _events: events,
         }
     }
@@ -470,13 +467,48 @@ fn source_url(source: &rpc::SkillSourceSpec) -> String {
     }
 }
 
-fn set_menu(view: &mut WorkspacesView, menu: Option<String>, cx: &mut Context<WorkspacesView>) {
-    if let Some(input) = view.skill_catalog_input.as_mut()
-        && input.menu != menu
-    {
-        input.menu = menu;
-        cx.notify();
+const AGENTS_MENU: &str = "skill-install-for";
+
+/// The "Install for" menu of skill `id`: each agent it is or can be installed
+/// for. A pick installs it there, or removes it.
+fn agents_menu(
+    management: &install::Screen,
+    id: &str,
+    folder: &DesktopWorkspace,
+    generation: u64,
+    cx: &Context<WorkspacesView>,
+) -> Vec<Vec<MenuRow>> {
+    let mut rows = vec![MenuRow::note("Install for")];
+    if !management.trusted {
+        rows.push(MenuRow::note("Trust this workspace to install skills."));
     }
+    rows.extend(AgentProvider::ALL.into_iter().map(|provider| {
+        let expected = management.target(id, provider);
+        let on = expected.flatten().is_some();
+        let mutate = expected.map(|expected| Action::Mutate {
+            id: id.to_owned(),
+            provider,
+            operation: if on {
+                MutationOperation::Remove
+            } else {
+                MutationOperation::Install
+            },
+            expected: expected.cloned(),
+        });
+        let folder = folder.clone();
+        MenuRow::new(
+            format!("skill-target-{}", provider.as_str()),
+            provider.definition().display_name,
+            cx.listener(move |view, _: &Picked, _, cx| {
+                if let Some(action) = mutate.clone() {
+                    send(view, &folder, generation, action, cx);
+                }
+            }),
+        )
+        .checked(on)
+        .enabled(expected.is_some() && management.busy.is_none())
+    }));
+    vec![rows]
 }
 
 pub(super) fn render(
@@ -498,11 +530,16 @@ pub(super) fn render(
         *input = Some(SkillCatalogInput::new(folder, generation, window, cx));
     }
     let input = input.as_ref().expect("open skill catalog input");
-    let (query, menu) = (&input.query, input.menu.as_deref());
+    let query = &input.query;
+    // What is installed arrives while the menu is already open.
+    if let Some(selected) = &screen.management.selected {
+        let rows = agents_menu(&screen.management, &selected.id, folder, generation, cx);
+        let menu = format!("{AGENTS_MENU}-{}", selected.id);
+        design::update_menu(&menu, rows, window, cx);
+    }
     let theme = cx.theme();
     let (foreground, muted, danger) = (theme.foreground, theme.muted_foreground, theme.danger);
-    let (border, popover) = (theme.border, theme.popover);
-    let viewport = window.viewport_size();
+    let border = theme.border;
     let action = |button: Button, action: Action| {
         let folder = folder.clone();
         bind_button_action(button, cx, move |view, _, cx| {
@@ -528,10 +565,15 @@ pub(super) fn render(
                     .into_iter()
                     .any(|provider| management.can_update(selected, provider))
             });
-            let open = menu == Some(entry.id.as_str());
+            let menu = format!("{AGENTS_MENU}-{}", entry.id);
+            let working = management.busy.is_some() && selected.is_some();
             let opening = {
                 let (folder, id) = (folder.clone(), entry.id.clone());
-                bind_button_action(
+                let open = design::menu_shows(&menu, window, cx);
+                let place = Rc::new(Cell::new(Bounds::default()));
+                let drawn = Rc::clone(&place);
+                let trusted = management.trusted;
+                let button = bind_button_action(
                     Button::new(format!("install-skill-{}", entry.id))
                         .small()
                         .label(if installed { "Agents" } else { "Install" })
@@ -543,124 +585,40 @@ pub(super) fn render(
                         ))
                         .tooltip("Install for an agent in this workspace")
                         .selected(open)
-                        .disabled(!screen.connected),
+                        .loading(working)
+                        .disabled(!screen.connected || working),
                     cx,
-                    move |view, _, cx| {
-                        let shown = view
-                            .skill_catalog_input
-                            .as_ref()
-                            .and_then(|input| input.menu.as_deref())
-                            == Some(id.as_str());
-                        set_menu(view, (!shown).then(|| id.clone()), cx);
-                        if !shown {
+                    move |view, window, cx| {
+                        design::show_menu(
+                            Menu {
+                                id: menu.clone().into(),
+                                label: "Install for".into(),
+                                groups: agents_menu(
+                                    &install::Screen {
+                                        trusted,
+                                        ..Default::default()
+                                    },
+                                    &id,
+                                    &folder,
+                                    generation,
+                                    cx,
+                                ),
+                                at: At::ButtonStart(place.get()),
+                            },
+                            window,
+                            cx,
+                        );
+                        if design::menu_open(window, cx) {
                             send(view, &folder, generation, Action::Manage(id.clone()), cx);
                         }
                     },
+                );
+                div().relative().child(button).child(
+                    canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                        .absolute()
+                        .inset_0(),
                 )
             };
-            let checklist = open.then(|| {
-                let targets = AgentProvider::ALL.into_iter().map(|provider| {
-                    let target = management.target(&entry.id, provider);
-                    let on = target.flatten().is_some();
-                    let working = management.busy.is_some()
-                        && selected.is_some_and(|selected| selected.provider == Some(provider));
-                    let row = Button::new(format!("skill-target-{}", provider.as_str()))
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .justify_start()
-                        .toggled(on)
-                        .accessibility_label(provider.definition().display_name)
-                        .tooltip(if on {
-                            "Uninstall skill"
-                        } else {
-                            "Install skill"
-                        })
-                        .disabled(target.is_none() || working)
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().w(px(14.)).flex_none().when(on, |mark| {
-                                    mark.child(design::icon(Glyph::Check).xsmall())
-                                }))
-                                .child(provider.definition().display_name),
-                        );
-                    match target {
-                        Some(expected) => action(
-                            row,
-                            Action::Mutate {
-                                id: entry.id.clone(),
-                                provider,
-                                operation: if on {
-                                    MutationOperation::Remove
-                                } else {
-                                    MutationOperation::Install
-                                },
-                                expected: expected.cloned(),
-                            },
-                        ),
-                        None => row,
-                    }
-                });
-                let closing = cx.entity().downgrade();
-                // A window-wide layer under the list closes it on any outside press.
-                let backdrop = deferred(
-                    anchored().position(gpui_kit::point(px(0.), px(0.))).child(
-                        div()
-                            .id("skill-install-for-backdrop")
-                            .w(viewport.width)
-                            .h(viewport.height)
-                            .occlude()
-                            .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                let _ = closing.update(cx, |view, cx| set_menu(view, None, cx));
-                            }),
-                    ),
-                )
-                .with_priority(1);
-                let list = deferred(
-                    anchored().snap_to_window_with_margin(px(8.)).child(
-                        div()
-                            .id("skill-install-for")
-                            .role(Role::Menu)
-                            .aria_label("Install for")
-                            .occlude()
-                            .w(px(200.))
-                            .p_1()
-                            .flex()
-                            .flex_col()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(border)
-                            .bg(popover)
-                            .shadow_md()
-                            .text_xs()
-                            .child(
-                                div()
-                                    .px_2()
-                                    .pb_1()
-                                    .text_color(muted)
-                                    .font_medium()
-                                    .child("Install for"),
-                            )
-                            .when(!management.trusted, |menu| {
-                                menu.child(
-                                    div()
-                                        .px_2()
-                                        .py_1()
-                                        .text_color(muted)
-                                        .child("Trust this workspace to install skills."),
-                                )
-                            })
-                            .children(targets),
-                    ),
-                )
-                .with_priority(2);
-                [backdrop, list]
-            });
             div()
                 .id(format!("skill-{}", entry.id))
                 .group("skill-row")
@@ -735,13 +693,7 @@ pub(super) fn render(
                                 .on_click(move |_, _, cx| cx.open_url(&url)),
                             )
                         })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(opening)
-                                .children(checklist.into_iter().flatten()),
-                        ),
+                        .child(opening),
                 )
         });
     let status = screen.status();
