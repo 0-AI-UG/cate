@@ -14,7 +14,7 @@ use crate::native_ui::{
 };
 use cate_model::{
     Axis, BROWSER_DEFINITION, CANVAS_DEFINITION, CanvasId, Dock, DockId, EDITOR_DEFINITION, NodeId,
-    Operation, Panel, PanelDefinition, PanelId, PanelKind, PanelRegistry, Placement,
+    Operation, Panel, PanelDefinition, PanelId, PanelKind, PanelOpen, PanelRegistry, Placement,
     PlacementTarget, REVIEW_DEFINITION, SURFACE_DEFINITION, TERMINAL_DEFINITION, WindowId,
     canvas::can_split_stack,
 };
@@ -22,6 +22,7 @@ use gpui_kit::{
     AnyElement, Context, KeyDownEvent, MouseButton, Role, SharedString, base::Button,
     component::Icon, div, prelude::*, px,
 };
+use std::sync::OnceLock;
 
 impl WorkspaceCanvas {
     /// The types a surface can become where `panel` sits, in creation order.
@@ -553,28 +554,40 @@ impl WorkspaceCanvas {
     }
 }
 
-/// A fresh record of `definition`: no state of its own, a new canvas for a
-/// canvas panel, and a terminal in `worktree`.
+fn surface_registry() -> &'static PanelRegistry {
+    static REGISTRY: OnceLock<PanelRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        PanelRegistry::new([
+            &SURFACE_DEFINITION,
+            &EDITOR_DEFINITION,
+            &TERMINAL_DEFINITION,
+            &BROWSER_DEFINITION,
+            &CANVAS_DEFINITION,
+            &REVIEW_DEFINITION,
+        ])
+        .expect("built-in panel definitions are valid")
+    })
+}
+
 pub(super) fn creatable_surfaces(
     on_canvas: bool,
     review_editable: bool,
 ) -> Vec<&'static PanelDefinition> {
-    let registry = PanelRegistry::new([
-        &SURFACE_DEFINITION,
-        &EDITOR_DEFINITION,
-        &TERMINAL_DEFINITION,
-        &BROWSER_DEFINITION,
-        &CANVAS_DEFINITION,
-        &REVIEW_DEFINITION,
-    ])
-    .expect("built-in panel definitions are valid");
-    registry
+    surface_registry()
         .creatable(on_canvas)
         .into_iter()
         .filter(|definition| definition.kind != PanelKind::Review || review_editable)
         .collect()
 }
 
+pub(super) fn panel_opening(kind: PanelOpen) -> Option<&'static PanelDefinition> {
+    surface_registry()
+        .definitions()
+        .find(|definition| definition.opens.contains(&kind))
+}
+
+/// A fresh record of `definition`: no state of its own, a new canvas for a
+/// canvas panel, and a terminal in `worktree`.
 pub(super) fn fresh_panel(
     definition: &'static PanelDefinition,
     worktree: Option<cate_model::WorktreeId>,

@@ -1,10 +1,11 @@
 use super::{
     WorkspaceCanvas,
+    surface_picker::panel_opening,
     terminal_links::{FileLink, LinkDestination, OpenLink, RESOLVE_TIMEOUT},
 };
 use crate::native_ui::{terminal_session::TerminalPanes, terminal_settings, worker::Request};
 use cate_desktop::LinkOpenTarget;
-use cate_model::{Document, EDITOR_DEFINITION, PanelId, PanelKind, Placement, WorktreeId};
+use cate_model::{Document, PanelId, PanelKind, PanelOpen, Placement, WorktreeId};
 use cate_protocol::{external_api::TerminalResource, terminal_rpc::TerminalLinkRequest};
 use gpui_kit::{Context, PromptLevel, Task, Window};
 use std::rc::Rc;
@@ -120,7 +121,12 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(panel) = panel_showing_file(&self.document, &path, worktree.as_ref()) {
+        let Some(definition) = panel_opening(PanelOpen::File) else {
+            return false;
+        };
+        if let Some(panel) =
+            panel_showing_file(&self.document, definition.kind, &path, worktree.as_ref())
+        {
             self.show_panel(&panel, window, cx);
             return self
                 .requests
@@ -140,7 +146,7 @@ impl WorkspaceCanvas {
         };
         let title = file_title(&path);
         self.create_panel(
-            &EDITOR_DEFINITION,
+            definition,
             [("filePath".to_owned(), value)].into(),
             move |view, mut operation| {
                 if let cate_model::Operation::CreatePanel { panel, .. } = &mut operation {
@@ -288,11 +294,12 @@ impl WorkspaceCanvas {
 
 fn panel_showing_file(
     document: &Document,
+    kind: PanelKind,
     path: &cate_model::FilePath,
     worktree: Option<&WorktreeId>,
 ) -> Option<PanelId> {
     document.panels.iter().find_map(|(id, panel)| {
-        (panel.kind == PanelKind::Editor
+        (panel.kind == kind
             && panel.worktree.as_ref() == worktree
             && panel.editor_file_path().as_ref() == Some(path))
         .then(|| id.clone())
@@ -320,6 +327,8 @@ mod tests {
     #[test]
     fn reusing_an_open_editor_requires_the_exact_file_and_worktree() {
         let mut document = Document::default();
+        let kind = panel_opening(PanelOpen::File).unwrap().kind;
+        assert_eq!(kind, PanelKind::Editor);
         let path = FilePath::Utf8("src/open.ts".into());
         let target = WorktreeId::new("source-checkout").unwrap();
         let other = WorktreeId::new("other-checkout").unwrap();
@@ -349,17 +358,18 @@ mod tests {
             );
         }
         assert_eq!(
-            panel_showing_file(&document, &path, Some(&target)),
+            panel_showing_file(&document, kind, &path, Some(&target)),
             Some(editor)
         );
         assert_eq!(
-            panel_showing_file(&document, &path, Some(&other)),
+            panel_showing_file(&document, kind, &path, Some(&other)),
             Some(PanelId::new("elsewhere").unwrap())
         );
-        assert_eq!(panel_showing_file(&document, &path, None), None);
+        assert_eq!(panel_showing_file(&document, kind, &path, None), None);
         assert_eq!(
             panel_showing_file(
                 &document,
+                kind,
                 &FilePath::Utf8("src/other.ts".into()),
                 Some(&target)
             ),
