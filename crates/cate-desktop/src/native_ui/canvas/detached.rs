@@ -6,11 +6,16 @@
 //! first, then closes them recoverably. Ported from the legacy windows module.
 
 use super::{
-    WorkspaceCanvas,
+    CanvasCommand, WorkspaceCanvas,
     node_dock::{DockOwner, NodeBodies, placeholder},
     window_dock::{DisplayBounds, DockDemand},
 };
-use crate::native_ui::{app_menu::CloseWindow, design, worker::Request};
+use crate::native_ui::{
+    app_menu::{CloseWindow, RunCommand},
+    design,
+    palette::ShellCommand,
+    worker::Request,
+};
 use cate_model::{
     DockId, Document, Operation, PanelId, PanelKind, PlacementTarget, Rect, WindowId,
     canvas::dock_frames,
@@ -56,6 +61,26 @@ impl Render for DetachedWindow {
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
                 if let Some(canvas) = this.canvas.upgrade() {
                     canvas.update(cx, |canvas, cx| canvas.key_up(event, window, cx));
+                }
+            }))
+            // What the panel with the keyboard here claims.
+            .on_action(cx.listener(|this, action: &RunCommand, window, cx| {
+                let ShellCommand::Canvas(command @ CanvasCommand::Claimed(_)) = action.0 else {
+                    cx.propagate();
+                    return;
+                };
+                let ran = this.canvas.upgrade().is_some_and(|canvas| {
+                    canvas.update(cx, |canvas, cx| {
+                        let can = canvas.keyboard_in(&this.window, window, cx)
+                            && canvas.can_take(command, window, cx);
+                        if can {
+                            canvas.run_menu_command(command, window, cx);
+                        }
+                        can
+                    })
+                });
+                if !ran {
+                    cx.propagate();
                 }
             }))
             // File › Close Window closes it like its close button.

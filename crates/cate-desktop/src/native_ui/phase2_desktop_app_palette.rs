@@ -459,6 +459,10 @@ fn a_palette_without_canvas_lists_bound_settings_and_current_workspace() {
     ));
 }
 
+const FIND_IN_FILES: super::ShellCommand = super::ShellCommand::Canvas(
+    crate::native_ui::canvas::CanvasCommand::Claimed(cate_model::PanelClaim::ToggleSearch),
+);
+
 #[test]
 fn shell_lists_each_available_workspace_view_and_skills() {
     use super::{ShellCommand, welcome_sections};
@@ -466,7 +470,11 @@ fn shell_lists_each_available_workspace_view_and_skills() {
     let workspace = workspace();
     for bits in 0..4 {
         let views = Views {
-            files: bits & 1 != 0,
+            claims: if bits & 1 != 0 {
+                cate_model::EDITOR_DEFINITION.claims
+            } else {
+                &[]
+            },
             repository: bits & 2 != 0,
             ..Views::default()
         };
@@ -474,7 +482,7 @@ fn shell_lists_each_available_workspace_view_and_skills() {
         let (heading, commands) = &groups[0];
         assert_eq!(*heading, "Commands");
         for (command, available) in [
-            (ShellCommand::FindInFiles, views.files),
+            (FIND_IN_FILES, !views.claims.is_empty()),
             (ShellCommand::OpenRepository, views.repository),
             (ShellCommand::OpenPullRequests, views.repository),
         ] {
@@ -495,7 +503,7 @@ fn shell_lists_each_available_workspace_view_and_skills() {
             .all(|entry| !matches!(
                 entry,
                 Entry::Command(
-                    ShellCommand::FindInFiles
+                    FIND_IN_FILES
                         | ShellCommand::OpenRepository
                         | ShellCommand::OpenPullRequests
                         | ShellCommand::Skills

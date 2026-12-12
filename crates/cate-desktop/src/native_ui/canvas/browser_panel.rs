@@ -13,7 +13,7 @@ use cate_desktop::MacosPageFrameCopy;
 use cate_model::{
     BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation,
     BrowserViewport, BrowserZoom, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE,
-    NodeId, Operation, PanelId, PanelKind, WindowId,
+    NodeId, Operation, PanelClaim, PanelId, PanelKind, WindowId,
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, valid_page_key_text,
@@ -1922,6 +1922,27 @@ impl WorkspaceCanvas {
                 window,
                 cx,
             );
+        }
+    }
+
+    /// Zooms the page, not the canvas, while a Browser is focused.
+    pub(super) fn zoom_browser(
+        &mut self,
+        panel: PanelId,
+        claim: PanelClaim,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.browser_state(&panel) else {
+            return;
+        };
+        let zoom = match claim {
+            PanelClaim::ZoomIn => state.zoom.step(true),
+            PanelClaim::ZoomOut => state.zoom.step(false),
+            _ => Default::default(),
+        };
+        if zoom != state.zoom && self.editable_epoch().is_some() {
+            self.edit_browser(panel, BrowserTabOperation::SetZoom { zoom });
+            cx.notify();
         }
     }
 

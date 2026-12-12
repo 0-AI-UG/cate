@@ -171,7 +171,8 @@ pub(super) struct WorkspaceCanvas {
     runtime_editor_reveal_seen: Option<(EpochId, u64)>,
     runtime_editor_reveal_pending: Option<(PanelId, FilePath)>,
     /// Find in Files or the Search toggle waits for the panel's tree to show.
-    files_search_pending: bool,
+    /// The panel whose tree opens on its search.
+    files_search_pending: Option<PanelId>,
     terminal_find: Option<TerminalFindInput>,
     terminal_pointers: BTreeMap<PanelId, Pointer>,
     terminal_selection: Option<Selection>,
@@ -290,7 +291,7 @@ impl WorkspaceCanvas {
             file_open_seen: document.open_file.as_ref().map(|open| open.request),
             runtime_editor_reveal_seen: None,
             runtime_editor_reveal_pending: None,
-            files_search_pending: false,
+            files_search_pending: None,
             terminal_find: None,
             terminal_pointers: BTreeMap::new(),
             terminal_selection: None,

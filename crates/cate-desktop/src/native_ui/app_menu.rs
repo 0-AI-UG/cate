@@ -9,7 +9,6 @@ mod legacy_renderer;
 use super::{
     WorkspacesView, app_updates,
     canvas::{CanvasCommand, PanelAction},
-    editor::SaveFile,
     leaving::{self, Leaving, StoppingWorkspace},
     palette::{self, ShellCommand},
     panel_commands,
@@ -18,7 +17,7 @@ use super::{
     worker::Request,
 };
 use cate_desktop::DesktopWorkspace;
-use cate_model::interaction::CanvasAction;
+use cate_model::{PanelClaim, interaction::CanvasAction};
 use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, Context, Global, InteractiveElement, KeyBinding, KeyDownEvent,
     Menu, MenuItem, OsAction, PromptLevel, SystemMenuType, WeakEntity, Window, actions,
@@ -147,12 +146,26 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
             panel(PanelAction::CopyRelativePath),
             None,
         ),
-        KeyBinding::new("shift-cmd-f", RunCommand(ShellCommand::FindInFiles), None),
+        KeyBinding::new(
+            "cmd-s",
+            canvas(CanvasCommand::Claimed(PanelClaim::SaveFile)),
+            None,
+        ),
+        KeyBinding::new(
+            "shift-cmd-x",
+            canvas(CanvasCommand::Claimed(PanelClaim::ToggleFileExplorer)),
+            None,
+        ),
+        KeyBinding::new(
+            "shift-cmd-f",
+            canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch)),
+            None,
+        ),
         // Like legacy Monaco, Shift-Command-F stays Find in Files inside a
         // file editor, whose Replace moves to Option-Command-F.
         KeyBinding::new(
             "shift-cmd-f",
-            RunCommand(ShellCommand::FindInFiles),
+            canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch)),
             Some("Input"),
         ),
         KeyBinding::new("alt-cmd-f", input::Replace, Some("Input")),
@@ -255,6 +268,7 @@ pub(super) fn menus() -> Vec<Menu> {
     let command = |name: &'static str, command| MenuItem::action(name, RunCommand(command));
     let canvas_item = |command: CanvasCommand| MenuItem::action(command.title(), canvas(command));
     let panel_item = |action| canvas_item(CanvasCommand::Panel(action));
+    let claimed = |claim| canvas_item(CanvasCommand::Claimed(claim));
     let canvas_actions = |menu: &str| {
         MENU_CANVAS_ACTIONS
             .iter()
@@ -289,7 +303,7 @@ pub(super) fn menus() -> Vec<Menu> {
             command("Join Workspace…", ShellCommand::JoinWorkspace),
             command("Share Workspace…", ShellCommand::ShareWorkspace),
             MenuItem::separator(),
-            MenuItem::action("Save", SaveFile),
+            claimed(PanelClaim::SaveFile),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
             panel_item(PanelAction::Rename),
@@ -308,7 +322,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Delete", input::Delete),
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
-            command("Find in Files", ShellCommand::FindInFiles),
+            claimed(PanelClaim::ToggleSearch),
             MenuItem::separator(),
             panel_item(PanelAction::CopyPath),
             panel_item(PanelAction::CopyRelativePath),
@@ -318,6 +332,7 @@ pub(super) fn menus() -> Vec<Menu> {
                 MenuItem::action("Command Palette", palette::ToggleCommandPalette),
                 MenuItem::separator(),
                 MenuItem::action("Toggle Sidebar", palette::ToggleSidebar),
+                claimed(PanelClaim::ToggleFileExplorer),
                 MenuItem::separator(),
             ]
             .into_iter()
@@ -390,7 +405,7 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
         .on_action(cx.listener(|view, _: &NextWorkspace, _, cx| view.cycle_workspace(1, cx)))
         .on_action(cx.listener(|view, _: &PreviousWorkspace, _, cx| view.cycle_workspace(-1, cx)))
         .on_action(cx.listener(|view, action: &RunCommand, window, cx| {
-            if view.can_run(action.0, cx) {
+            if view.can_run(action.0, window, cx) {
                 view.run_menu_command(action.0, window, cx)
             } else {
                 // Its key goes on to what has the keyboard.
@@ -407,14 +422,15 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
 }
 
 impl WorkspacesView {
-    /// Whether the focused panel can take an action on one panel; other
-    /// commands decide for themselves.
-    fn can_run(&self, command: ShellCommand, cx: &App) -> bool {
-        match command {
-            ShellCommand::Canvas(CanvasCommand::Panel(action)) if action != PanelAction::Close => {
-                self.canvas
-                    .as_ref()
-                    .is_some_and(|(_, canvas)| canvas.read(cx).focused_actions()[action as usize])
+    /// Whether the focused panel can take an action meant for one panel;
+    /// other commands decide for themselves.
+    fn can_run(&self, command: ShellCommand, window: &Window, cx: &App) -> bool {
+        match (command, &self.canvas) {
+            (ShellCommand::Canvas(command), Some((_, canvas))) => {
+                canvas.read(cx).can_take(command, window, cx)
+            }
+            (ShellCommand::Canvas(CanvasCommand::Panel(_) | CanvasCommand::Claimed(_)), None) => {
+                false
             }
             _ => true,
         }

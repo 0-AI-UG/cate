@@ -11,6 +11,7 @@ use super::{
     palette::{OpenSettings, ShellCommand, ToggleCommandPalette, ToggleSidebar},
 };
 use cate_desktop::{ShortcutPreferences, StoredShortcut};
+use cate_model::PanelClaim;
 use gpui_kit::{Action, App, Global, KeyBinding, Keystroke, OperatingSystem, Unbind};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -121,6 +122,18 @@ pub(super) const REBINDABLE: &[Rebindable] = &[
         canvas(CanvasCommand::NewBrowser)
     ),
     rebindable!(
+        "saveFile",
+        "Save",
+        "cmd-s",
+        canvas(CanvasCommand::Claimed(PanelClaim::SaveFile))
+    ),
+    rebindable!(
+        "toggleFileExplorer",
+        "Toggle File Explorer",
+        "shift-cmd-x",
+        canvas(CanvasCommand::Claimed(PanelClaim::ToggleFileExplorer))
+    ),
+    rebindable!(
         "renamePanel",
         "Rename Panel",
         "cmd-r",
@@ -166,7 +179,7 @@ pub(super) const REBINDABLE: &[Rebindable] = &[
         "toggleSearch",
         "Find in Files",
         "shift-cmd-f",
-        RunCommand(ShellCommand::FindInFiles)
+        canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch))
     ),
     rebindable!(
         "skills",
@@ -388,6 +401,29 @@ mod tests {
                 entry.default
             );
         }
+    }
+
+    #[test]
+    fn a_recorded_find_in_files_key_replaces_the_default_inside_an_editor() {
+        let find = canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch));
+        let mut preferences = ShortcutPreferences::default();
+        set(
+            &mut preferences,
+            "toggleSearch",
+            stored(&keystroke("cmd-j")),
+        );
+        let mut keymap = defaults();
+        keymap.add_bindings(changes(&mut BTreeMap::new(), &preferences));
+        let editor = ["Workspace", "Input"].map(|context| KeyContext::parse(context).unwrap());
+        let finds = |chord| {
+            keymap
+                .bindings_for_input(&[keystroke(chord)], &editor)
+                .0
+                .iter()
+                .any(|binding| binding.action().partial_eq(&find))
+        };
+        assert!(finds("cmd-j"));
+        assert!(!finds("shift-cmd-f"));
     }
 
     #[test]

@@ -3,12 +3,13 @@
 
 use super::{
     WorkspaceCanvas,
+    panel_drag::definition,
     tab_menu::{PANEL_ACTION_COUNT, PanelAction},
     tools::SpawnKind,
 };
 use cate_client::LayoutHistoryDirection;
-use cate_model::{PanelId, interaction::CanvasAction};
-use gpui_kit::{Context, Window};
+use cate_model::{PanelClaim, PanelId, Placement, WindowId, interaction::CanvasAction};
+use gpui_kit::{App, Context, Window};
 
 /// A canvas command of the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,12 +19,35 @@ pub(in crate::native_ui) enum CanvasCommand {
     NewBrowser,
     /// An action on the focused panel.
     Panel(PanelAction),
+    /// An action only a panel that claims it can take.
+    Claimed(PanelClaim),
     /// Opens the toolbar's worktree list (legacy `openWorktreeMenu`,
     /// Option-Command-W) while two or more checkouts are ready.
     OpenWorktreeMenu,
     Undo,
     Redo,
     Action(CanvasAction),
+}
+
+fn claim_title(claim: PanelClaim) -> &'static str {
+    match claim {
+        PanelClaim::SaveFile => "Save",
+        PanelClaim::ToggleFileExplorer => "Toggle File Explorer",
+        PanelClaim::ToggleSearch => "Find in Files",
+        PanelClaim::ZoomIn => "Zoom In",
+        PanelClaim::ZoomOut => "Zoom Out",
+        PanelClaim::ZoomReset => "Reset Zoom",
+    }
+}
+
+/// The claim that sends a canvas action to the focused panel instead.
+fn claim_of(action: CanvasAction) -> Option<PanelClaim> {
+    match action {
+        CanvasAction::ZoomIn => Some(PanelClaim::ZoomIn),
+        CanvasAction::ZoomOut => Some(PanelClaim::ZoomOut),
+        CanvasAction::ZoomReset => Some(PanelClaim::ZoomReset),
+        _ => None,
+    }
 }
 
 impl CanvasCommand {
@@ -33,6 +57,7 @@ impl CanvasCommand {
             Self::NewTerminal => "New Terminal",
             Self::NewBrowser => "New Browser",
             Self::Panel(action) => action.title(),
+            Self::Claimed(claim) => claim_title(claim),
             Self::OpenWorktreeMenu => "Parallel Worktrees",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -58,10 +83,7 @@ impl WorkspaceCanvas {
             CanvasCommand::NewTerminal => self.spawn(SpawnKind::Terminal, window, cx),
             CanvasCommand::NewBrowser => self.spawn(SpawnKind::Browser, window, cx),
             CanvasCommand::Panel(PanelAction::Close) => {
-                if let Some(panel) = self
-                    .keyboard_editor(window, cx)
-                    .or_else(|| self.focused_panel())
-                {
+                if let Some(panel) = self.keyboard_panel(window, cx) {
                     self.close_tabs(&[panel], window, cx);
                 }
             }
@@ -72,6 +94,9 @@ impl WorkspaceCanvas {
                     self.run_panel_action(&panel, action, window, cx);
                     cx.notify();
                 }
+            }
+            CanvasCommand::Claimed(claim) => {
+                self.run_claim(claim, window, cx);
             }
             CanvasCommand::OpenWorktreeMenu => {
                 if !self.terminal_worktrees().is_empty() {
@@ -92,7 +117,7 @@ impl WorkspaceCanvas {
                 }
             }
             CanvasCommand::Action(action) => {
-                if self.canvas().is_some() {
+                if !self.claimed(action, window, cx) && self.canvas().is_some() {
                     self.run_canvas_action(action, window, cx);
                 }
             }
@@ -108,6 +133,81 @@ impl WorkspaceCanvas {
             }
         }
         can
+    }
+
+    /// What the focused panel's type claims.
+    pub(in crate::native_ui) fn focused_claims(&self) -> &'static [PanelClaim] {
+        self.focused_panel()
+            .map_or(&[], |panel| self.claims_of(&panel))
+    }
+
+    /// Whether the panel with the keyboard can take `command`. Commands on no panel always can.
+    pub(in crate::native_ui) fn can_take(
+        &self,
+        command: CanvasCommand,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        match command {
+            CanvasCommand::Panel(PanelAction::Close) => true,
+            CanvasCommand::Panel(action) => self.focused_actions()[action as usize],
+            CanvasCommand::Claimed(claim) => self.claimant(claim, window, cx).is_some(),
+            _ => true,
+        }
+    }
+
+    /// Lets the focused panel take a canvas action its type claims.
+    pub(super) fn claimed(
+        &mut self,
+        action: CanvasAction,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        claim_of(action).is_some_and(|claim| self.run_claim(claim, window, cx))
+    }
+
+    fn run_claim(&mut self, claim: PanelClaim, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.claimant(claim, window, cx) else {
+            return false;
+        };
+        match claim {
+            PanelClaim::SaveFile | PanelClaim::ToggleFileExplorer | PanelClaim::ToggleSearch => {
+                self.run_editor_claim(&panel, claim, cx)
+            }
+            PanelClaim::ZoomIn | PanelClaim::ZoomOut | PanelClaim::ZoomReset => {
+                self.zoom_browser(panel, claim, cx)
+            }
+        }
+        true
+    }
+
+    fn claimant(&self, claim: PanelClaim, window: &Window, cx: &App) -> Option<PanelId> {
+        self.keyboard_panel(window, cx)
+            .filter(|panel| self.claims_of(panel).contains(&claim))
+    }
+
+    fn claims_of(&self, panel: &PanelId) -> &'static [PanelClaim] {
+        self.document
+            .panels
+            .get(panel)
+            .map_or(&[], |record| definition(record.kind).claims)
+    }
+
+    /// An editor's text can have the keyboard while another panel is the
+    /// focused one.
+    fn keyboard_panel(&self, window: &Window, cx: &App) -> Option<PanelId> {
+        self.keyboard_editor(window, cx)
+            .or_else(|| self.focused_panel())
+    }
+
+    /// Whether the panel with the keyboard is docked in this detached window.
+    pub(super) fn keyboard_in(&self, detached: &WindowId, window: &Window, cx: &App) -> bool {
+        self.keyboard_panel(window, cx).is_some_and(|panel| {
+            matches!(
+                self.document.placements().ok().and_then(|mut places| places.remove(&panel)),
+                Some(Placement::Window { window, .. }) if window == *detached
+            )
+        })
     }
 
     /// Takes the keyboard (the shell restores focus here).

@@ -998,14 +998,6 @@ impl WorkspacesView {
                 ShellCommand::App(_) | ShellCommand::Panel { .. } => {
                     window.dispatch_action(palette::command_action(command), cx)
                 }
-                ShellCommand::FindInFiles => {
-                    self.show_canvas(&folder, cx);
-                    if let Some((current, canvas)) = &self.canvas
-                        && *current == folder
-                    {
-                        canvas.update(cx, |canvas, cx| canvas.find_in_files(window, cx));
-                    }
-                }
             },
             Entry::NewTerminal { worktree, .. } => {
                 self.show_canvas(&folder, cx);
@@ -1048,16 +1040,19 @@ impl WorkspacesView {
         let files_available = document
             .as_ref()
             .is_some_and(|document| document.file_attachment.is_some());
-        let panel = self
+        let (panel, claims) = self
             .canvas
             .as_ref()
-            .map(|(_, canvas)| canvas.read(cx).focused_actions())
+            .map(|(_, canvas)| {
+                let canvas = canvas.read(cx);
+                (canvas.focused_actions(), canvas.focused_claims())
+            })
             .unwrap_or_default();
         let mut sections = palette::sections(
             palette::Views {
-                files: files_available,
                 repository: !matches!(repository, RepositoryScreen::Unavailable),
                 panel,
+                claims,
             },
             folder,
             &self.snapshot.history.listed,

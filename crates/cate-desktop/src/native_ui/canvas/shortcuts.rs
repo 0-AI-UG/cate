@@ -32,6 +32,10 @@ impl WorkspaceCanvas {
         ) else {
             return false;
         };
+        if self.claimed(spec.action, window, cx) {
+            cx.stop_propagation();
+            return true;
+        }
         if self.canvas().is_none()
             || (spec.yields_to_keyboard_owner && self.terminal_focus.is_some())
         {

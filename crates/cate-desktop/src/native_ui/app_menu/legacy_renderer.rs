@@ -48,7 +48,7 @@ fn legacy_renderer_edit_menu_places_history_before_native_text_actions() {
     assert!(matches!(
         &tail[2],
         MenuItem::Action { action, .. }
-            if action.partial_eq(&RunCommand(ShellCommand::FindInFiles))
+            if action.partial_eq(&canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch)))
     ));
 }
 

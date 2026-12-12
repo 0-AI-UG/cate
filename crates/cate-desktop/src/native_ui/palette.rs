@@ -13,9 +13,9 @@ use super::{
 };
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
 use cate_model::{
-    BROWSER_DEFINITION, CANVAS_DEFINITION, Document, EDITOR_DEFINITION, FilePath, PanelDefinition,
-    PanelId, PanelKind, Placement, REVIEW_DEFINITION, SURFACE_DEFINITION, TERMINAL_DEFINITION,
-    WindowId,
+    BROWSER_DEFINITION, CANVAS_DEFINITION, Document, EDITOR_DEFINITION, FilePath, PanelClaim,
+    PanelDefinition, PanelId, PanelKind, Placement, REVIEW_DEFINITION, SURFACE_DEFINITION,
+    TERMINAL_DEFINITION, WindowId,
 };
 use cate_protocol::file_rpc::{
     FileEntryKind,
@@ -75,8 +75,6 @@ pub(super) enum ShellCommand {
     /// A canvas command of the menu bar (new panels, Close Panel, layout
     /// history, zoom and panel focus).
     Canvas(CanvasCommand),
-    /// Opens Files with its search field focused.
-    FindInFiles,
     /// Replays the first-run tour (legacy `showTutorial`).
     ShowTutorial,
     /// Legacy `openPullRequests` (Option-Command-G): the Repository view,
@@ -156,7 +154,6 @@ impl ShellCommand {
             Self::OpenFolder => "Open Folder…".into(),
             Self::JoinWorkspace => "Join Workspace…".into(),
             Self::Canvas(command) => command.title().into(),
-            Self::FindInFiles => "Find in Files".into(),
             Self::ShowTutorial => "Show Tutorial".into(),
             Self::OpenPullRequests => "Pull Requests".into(),
             Self::ReconnectWorkspace => "Reconnect Workspace".into(),
@@ -204,8 +201,8 @@ impl ShellCommand {
             Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::FileText,
             Self::Canvas(CanvasCommand::NewBrowser) => Glyph::Globe,
             Self::Canvas(CanvasCommand::Panel(PanelAction::Close)) => Glyph::Close,
+            Self::Canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch)) => Glyph::Search,
             Self::Canvas(_) => Glyph::LayoutDashboard,
-            Self::FindInFiles => Glyph::Search,
             Self::ShowTutorial => Glyph::Sparkles,
             Self::OpenPullRequests => Glyph::GitPullRequest,
             Self::ReconnectWorkspace => Glyph::RotateCw,
@@ -238,10 +235,11 @@ impl ShellCommand {
 /// Which workspace views exist right now.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Views {
-    pub files: bool,
     pub repository: bool,
     /// The actions that can run on the focused panel, by `PanelAction`.
     pub panel: [bool; PANEL_ACTION_COUNT],
+    /// What the focused panel claims.
+    pub claims: &'static [PanelClaim],
 }
 
 /// One palette row and what confirming it does.
@@ -459,7 +457,6 @@ fn panel_command(
 fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
     use cate_model::interaction::CanvasAction::*;
     match command {
-        ShellCommand::FindInFiles => views.files,
         ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
         ShellCommand::JoinWorkspace => false,
         // Arrow navigation and panning stay keyboard-only (legacy
@@ -470,6 +467,7 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
         )) => false,
         ShellCommand::Canvas(CanvasCommand::Action(_)) => canvas,
         ShellCommand::Canvas(CanvasCommand::Panel(action)) => views.panel[action as usize],
+        ShellCommand::Canvas(CanvasCommand::Claimed(claim)) => views.claims.contains(&claim),
         _ => true,
     }
 }
@@ -501,7 +499,6 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         walk(&menu.items, &mut candidates);
     }
     candidates.extend([
-        ShellCommand::FindInFiles,
         ShellCommand::OpenRepository,
         ShellCommand::OpenPullRequests,
         ShellCommand::ShareWorkspace,
@@ -1080,7 +1077,7 @@ mod tests {
         let listed = [local("/w/a"), local("/w/b")];
         let sections = sections(
             Views {
-                files: true,
+                claims: cate_model::EDITOR_DEFINITION.claims,
                 ..Views::default()
             },
             &current,
@@ -1090,7 +1087,9 @@ mod tests {
         let labels: Vec<_> = sections.iter().map(|(label, _)| *label).collect();
         assert_eq!(labels, ["Commands", "Workspaces"]);
         let commands = &sections[0].1;
-        assert!(commands.contains(&Entry::Command(ShellCommand::FindInFiles)));
+        assert!(commands.contains(&Entry::Command(ShellCommand::Canvas(
+            CanvasCommand::Claimed(PanelClaim::ToggleSearch)
+        ))));
         // File > New, in legacy creation order.
         assert_eq!(
             commands[..3],
@@ -1308,9 +1307,9 @@ mod tests {
             worktree: None,
         };
         let views = Views {
-            files: true,
             repository: true,
             panel: [true; PANEL_ACTION_COUNT],
+            claims: cate_model::EDITOR_DEFINITION.claims,
         };
         let commands = |document: &Document| -> Vec<ShellCommand> {
             sections(views, &local("/w/a"), &[], Some(document))[0]

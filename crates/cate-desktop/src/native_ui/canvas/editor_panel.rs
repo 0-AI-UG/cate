@@ -1,4 +1,4 @@
-use super::{WorkspaceCanvas, tools::SpawnKind};
+use super::WorkspaceCanvas;
 use crate::native_ui::{
     design::{Glyph, icon_button},
     editor::EditorPane,
@@ -7,7 +7,7 @@ use crate::native_ui::{
     worker::{FilesIntent, Request},
 };
 use cate_desktop::DesktopWorkspace;
-use cate_model::{NodeId, PanelId};
+use cate_model::{NodeId, PanelClaim, PanelId};
 use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, IntoElement, MouseButton,
     MouseDownEvent, Role, ScrollEvent, Window,
@@ -72,16 +72,14 @@ impl WorkspaceCanvas {
         if self.files_views == views {
             return;
         }
-        // Find in Files waits for the tree of the Files panel it opened.
-        let opened = views
-            .keys()
-            .find(|panel| !self.files_views.contains_key(*panel))
-            .cloned();
         self.files_views = views;
-        if self.files_search_pending
-            && let Some(pane) = opened.and_then(|panel| self.files_pane(&panel))
+        // Find in Files waits for the tree that takes the file's place.
+        if let Some(pane) = self
+            .files_search_pending
+            .as_ref()
+            .and_then(|panel| self.files_pane(panel))
         {
-            self.files_search_pending = false;
+            self.files_search_pending = None;
             pane.update(cx, |pane, cx| pane.focus_search(cx));
         }
         cx.notify();
@@ -132,21 +130,43 @@ impl WorkspaceCanvas {
         copy_path_text(&path, root, false)
     }
 
-    /// Like legacy toggleSearch (Shift-Command-F): the focused Files panel
-    /// shows its search, else a new Files panel opens with it.
-    pub(in crate::native_ui) fn find_in_files(
+    /// Runs an action a Files panel claims.
+    pub(super) fn run_editor_claim(
         &mut self,
-        window: &mut Window,
+        panel: &PanelId,
+        claim: PanelClaim,
         cx: &mut Context<Self>,
     ) {
-        if let Some(panel) = self
-            .focused_panel()
-            .filter(|panel| self.files_views.contains_key(panel))
-        {
-            self.show_files_view(panel, FilesView::Search, cx);
-        } else {
-            self.files_search_pending = true;
-            self.spawn(SpawnKind::Files, window, cx);
+        match claim {
+            PanelClaim::SaveFile => {
+                if let Some((body, false)) = self.files_views.get(panel)
+                    && let Ok(editor) = body.clone().downcast::<EditorPane>()
+                {
+                    editor.read(cx).save();
+                }
+            }
+            PanelClaim::ToggleFileExplorer => {
+                self.toggle_files_view(panel, FilesView::Explorer, cx)
+            }
+            PanelClaim::ToggleSearch => self.toggle_files_view(panel, FilesView::Search, cx),
+            PanelClaim::ZoomIn | PanelClaim::ZoomOut | PanelClaim::ZoomReset => {}
+        }
+    }
+
+    /// Shows `view`, or the panel's file again when it is already shown.
+    fn toggle_files_view(&mut self, panel: &PanelId, view: FilesView, cx: &mut Context<Self>) {
+        let shown = self
+            .files_pane(panel)
+            .is_some_and(|pane| pane.read(cx).view() == view);
+        let has_file = self
+            .document
+            .panels
+            .get(panel)
+            .is_some_and(|record| record.editor_file_path().is_some());
+        if shown && has_file {
+            self.hide_files_view(panel.clone());
+        } else if self.files_views.contains_key(panel) {
+            self.show_files_view(panel.clone(), view, cx);
         }
     }
 
@@ -161,7 +181,7 @@ impl WorkspaceCanvas {
             return;
         }
         if view == FilesView::Search {
-            self.files_search_pending = true;
+            self.files_search_pending = Some(panel.clone());
         }
         let _ = self.requests.try_send(Request::CanvasFiles {
             folder: self.folder.clone(),
@@ -189,18 +209,13 @@ impl WorkspaceCanvas {
         let view = self.files_pane(panel).map(|pane| pane.read(cx).view());
         let toggle = |id: &'static str, glyph, label: &'static str, target: FilesView| {
             let selected = view == Some(target);
-            let has_file = path.is_some();
             let panel = panel.clone();
             icon_button(format!("{id}-{}", panel.as_str()), glyph, label)
                 .selected(selected)
                 .disabled(!live)
                 .on_click(cx.listener(move |canvas, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    if selected && has_file {
-                        canvas.hide_files_view(panel.clone());
-                    } else {
-                        canvas.show_files_view(panel.clone(), target, cx);
-                    }
+                    canvas.toggle_files_view(&panel, target, cx);
                 }))
         };
         div()

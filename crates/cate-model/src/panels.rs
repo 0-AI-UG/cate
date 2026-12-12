@@ -57,6 +57,20 @@ pub struct PanelDefinition {
     pub in_worktree: bool,
     /// Opening a pull request in its checkout opens one of these.
     pub on_pull_request: bool,
+    /// Shared actions the focused panel's view takes before anything else.
+    pub claims: &'static [PanelClaim],
+}
+
+/// An action that belongs to the focused panel while its type claims it
+/// (Electron's `claimsShortcuts`): from a key, the menu bar or the palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelClaim {
+    SaveFile,
+    ToggleFileExplorer,
+    ToggleSearch,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
 }
 
 /// A generic "open" action a panel type serves (legacy `PanelOpenKind`).
@@ -192,6 +206,7 @@ pub static SURFACE_DEFINITION: PanelDefinition = PanelDefinition {
     toolbar: false,
     in_worktree: false,
     on_pull_request: false,
+    claims: &[],
 };
 pub static CANVAS_DEFINITION: PanelDefinition = PanelDefinition {
     kind: PanelKind::Canvas,
@@ -221,6 +236,7 @@ pub static CANVAS_DEFINITION: PanelDefinition = PanelDefinition {
     toolbar: false,
     in_worktree: false,
     on_pull_request: false,
+    claims: &[],
 };
 
 /// A terminal's relation context policy: `auto` unless explicitly set.
@@ -270,6 +286,7 @@ pub static TERMINAL_DEFINITION: PanelDefinition = PanelDefinition {
     toolbar: true,
     in_worktree: true,
     on_pull_request: true,
+    claims: &[],
 };
 
 impl Panel {
@@ -329,6 +346,11 @@ pub static EDITOR_DEFINITION: PanelDefinition = PanelDefinition {
     toolbar: true,
     in_worktree: true,
     on_pull_request: false,
+    claims: &[
+        PanelClaim::SaveFile,
+        PanelClaim::ToggleFileExplorer,
+        PanelClaim::ToggleSearch,
+    ],
 };
 
 pub static BROWSER_DEFINITION: PanelDefinition = PanelDefinition {
@@ -359,6 +381,11 @@ pub static BROWSER_DEFINITION: PanelDefinition = PanelDefinition {
     toolbar: true,
     in_worktree: false,
     on_pull_request: false,
+    claims: &[
+        PanelClaim::ZoomIn,
+        PanelClaim::ZoomOut,
+        PanelClaim::ZoomReset,
+    ],
 };
 
 pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
@@ -389,6 +416,7 @@ pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
     toolbar: true,
     in_worktree: true,
     on_pull_request: false,
+    claims: &[],
 };
 
 const FALLBACK_MINIMUM: PanelSize = PanelSize {
@@ -510,6 +538,24 @@ mod definition_metadata_tests {
         assert!(!BROWSER_DEFINITION.in_worktree && !EDITOR_DEFINITION.on_pull_request);
         assert_eq!(EDITOR_DEFINITION.creation_label(), "New Files Panel");
         assert_eq!(TERMINAL_DEFINITION.creation_label(), "New Terminal");
+    }
+
+    #[test]
+    fn files_claims_save_and_its_sidebars_and_browser_claims_zoom() {
+        use PanelClaim::*;
+        assert_eq!(
+            EDITOR_DEFINITION.claims,
+            [SaveFile, ToggleFileExplorer, ToggleSearch]
+        );
+        assert_eq!(BROWSER_DEFINITION.claims, [ZoomIn, ZoomOut, ZoomReset]);
+        for definition in [
+            &SURFACE_DEFINITION,
+            &CANVAS_DEFINITION,
+            &TERMINAL_DEFINITION,
+            &REVIEW_DEFINITION,
+        ] {
+            assert!(definition.claims.is_empty(), "{:?}", definition.kind);
+        }
     }
 
     #[test]

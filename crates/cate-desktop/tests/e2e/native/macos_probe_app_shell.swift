@@ -421,7 +421,10 @@ extension MacOSProbeInput {
         try Data("\(query) control\n".utf8)
             .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
 
-        // Like legacy toggleSearch, Find in Files opens the Files search; it searches as you type.
+        // Find in Files belongs to the focused Files panel; it searches as you type.
+        try await pressShortcut(try layoutKeyCode(for: "n"), flags: .maskCommand,
+                                app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Search sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
                                 app: app, pid: pid, until: deadline)
         try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: query,

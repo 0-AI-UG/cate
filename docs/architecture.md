@@ -1670,6 +1670,11 @@ declared panel actions it can run. The menu bar and the palette offer the same
 actions for the focused panel. The key of a panel action that cannot run goes on
 to what has the keyboard.
 
+A panel type claims shared actions in its definition. While such a panel is
+focused, its view takes the action from a key, the menu bar or the palette: Files
+takes Save, Toggle File Explorer and Find in Files, a Browser takes zoom. Without
+a claiming panel, zoom acts on the canvas and the Files actions do nothing.
+
 ### 12.5 Opening, joining and sharing
 
 Open chooses a folder on this machine, SSH or WSL. Join accepts an invitation

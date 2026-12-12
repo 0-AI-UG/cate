@@ -27,7 +27,7 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-actions!(cate_editor, [SaveFile, SaveFileAs, GoToLine]);
+actions!(cate_editor, [SaveFileAs, GoToLine]);
 
 const EDITOR_CONTEXT: &str = "CateEditor";
 
@@ -35,9 +35,8 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys(save_key_bindings());
 }
 
-fn save_key_bindings() -> [KeyBinding; 3] {
+fn save_key_bindings() -> [KeyBinding; 2] {
     [
-        KeyBinding::new("cmd-s", SaveFile, Some(EDITOR_CONTEXT)),
         KeyBinding::new("cmd-shift-s", SaveFileAs, Some(EDITOR_CONTEXT)),
         // Legacy Monaco's Go to Line/Column.
         KeyBinding::new("ctrl-g", GoToLine, Some(EDITOR_CONTEXT)),
@@ -428,7 +427,7 @@ impl EditorPane {
             && self.snapshot.disk == Some(DiskObservation::Present)
     }
 
-    fn save(&self) {
+    pub(super) fn save(&self) {
         if self.can_save()
             && let Some(input) = &self.input
             && let Some(observed) = self
@@ -1121,10 +1120,6 @@ impl Render for EditorPane {
         div()
             .id("workspace-editor")
             .key_context(EDITOR_CONTEXT)
-            .on_action(cx.listener(|view, _: &SaveFile, _, cx| {
-                view.save();
-                cx.stop_propagation();
-            }))
             .on_action(cx.listener(|view, _: &SaveFileAs, window, cx| {
                 view.open_save_as(window, cx);
                 cx.stop_propagation();
@@ -1338,8 +1333,8 @@ fn save_as_destination(value: &str) -> Option<FilePath> {
 #[cfg(test)]
 mod tests {
     use super::{
-        EDITOR_CONTEXT, EditorColumn, EditorSnapshot, PreviewScope, SaveFile, SaveFileAs,
-        go_to_line_target, rebase_text_selection, save_as_destination, save_key_bindings,
+        EDITOR_CONTEXT, EditorColumn, EditorSnapshot, PreviewScope, SaveFileAs, go_to_line_target,
+        rebase_text_selection, save_as_destination, save_key_bindings,
     };
     use cate_client::FileConnection;
     use cate_desktop::MarkdownDiagramBlock;
@@ -1377,22 +1372,16 @@ mod tests {
     }
 
     #[test]
-    fn save_shortcuts_resolve_only_inside_the_workspace_editor() {
+    fn save_as_resolves_only_inside_the_workspace_editor() {
         let keymap = Keymap::new(Vec::from(save_key_bindings()));
         let editor = KeyContext::parse(EDITOR_CONTEXT).unwrap();
         let input = KeyContext::parse("Input mode=editor").unwrap();
-        let save = [Keystroke::parse("cmd-s").unwrap()];
         let save_as = [Keystroke::parse("cmd-shift-s").unwrap()];
         let outside = std::slice::from_ref(&input);
-        assert!(keymap.bindings_for_input(&save, outside).0.is_empty());
         assert!(keymap.bindings_for_input(&save_as, outside).0.is_empty());
-        let focused = [editor, input];
-        let (save_bindings, _) = keymap.bindings_for_input(&save, &focused);
-        let (save_as_bindings, _) = keymap.bindings_for_input(&save_as, &focused);
-        assert_eq!(save_bindings.len(), 1);
-        assert_eq!(save_as_bindings.len(), 1);
-        assert!(save_bindings[0].action().as_any().is::<SaveFile>());
-        assert!(save_as_bindings[0].action().as_any().is::<SaveFileAs>());
+        let (bindings, _) = keymap.bindings_for_input(&save_as, &[editor, input]);
+        assert_eq!(bindings.len(), 1);
+        assert!(bindings[0].action().as_any().is::<SaveFileAs>());
     }
 
     #[test]

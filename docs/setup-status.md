@@ -198,8 +198,8 @@ in Git history and the sibling checkout.
 - Find and Replace support Match Case, Whole Word and regex. Control-G goes
   to a line. Closing an unsaved Editor asks Save, Don't Save or Cancel.
 - Files lives only in canvas Files panels. The header's Files and Search
-  toggles show the tree and search; Find in Files (Shift-Command-F) opens
-  search in a Files panel. Repository's Open File and workspace handoffs
+  toggles show the tree and search, as do Toggle File Explorer
+  (Shift-Command-X) and Find in Files (Shift-Command-F) while it is focused. Repository's Open File and workspace handoffs
   open the file in a Files panel.
 - Files: watched listings that load a folder whole, an expandable tree,
   multi-selection, New File, New Folder, Rename, drag Move, permanent
