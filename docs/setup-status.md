@@ -343,18 +343,23 @@ in Git history and the sibling checkout.
   progress show no message. The system notifications and the click on one are
   not checked on screen.
   VoiceOver reading them and a question over a live Browser panel are not
-  checked on screen. There is no prompt for a window that keeps crashing.
+  checked on screen.
 - An app that stops responding for 15 seconds asks in a native alert to keep
-  waiting or reload. Reload starts the app again with its last workspace; other
-  windows do not reopen, and an uncommitted commit message is lost; the alert
+  waiting or reload. An uncommitted commit message is lost; the alert
   says so only while the Repository overlay shows it.
+- After a reload or a crash the app starts again with every main window at its
+  place, the workspace each one showed and its connections to other local
+  workspaces. SSH and paired workspaces a window did not show stay under Not
+  open. After three crashes within 30 seconds it asks first. Force Quit and a
+  kill end the app. Not checked on screen.
 - The legacy shell: theme tokens, sidebar, settings overlay and
   Welcome. No header bar: Show Sidebar sits beside the window controls, and
   a workspace that cannot be used shows Electron's ConnectionBlocker card
   (Try again, Close Workspace, Update and Stop Work…) over its main area. All 19 legacy themes load,
   with System light and dark mapping. Custom themes import from a theme
   JSON and are stored as `customThemes`; an imported theme's card has
-  Remove theme with a second-click confirmation.
+  Remove theme with a second-click confirmation. Every theme card has Export
+  theme, which writes the theme's JSON.
 - Before a workspace shows, the window has Electron's opening surface: the
   Cate logo, and after a 400 ms grace an Opening workspace card. One card
   shows the trust question ("Don't open" / "Trust and open"; declining is
@@ -655,32 +660,23 @@ in Git history and the sibling checkout.
 - Adoption of the evaluated GPUI and GPUI Kit source changes after real
   window and AppDriver verification and a complete dependency and asset
   inventory.
-- Automatic local relaunch after a crash. Electron's
-  Updates page (Receive beta builds, Disable GPU rasterization) has no Rust
-  implementation, so Settings has no Updates page.
+- Electron's Updates page (Receive beta builds, Disable GPU rasterization) has
+  no Rust implementation, so Settings has no Updates page.
 - The sidebar is opaque on macOS. Electron draws it on the native `sidebar`
   material, which GPUI does not offer.
-- In-workspace Retry only redials; a local runtime that exited without a
-  stop record needs closing and reopening the workspace.
 - Availability: the page words its choices for a machine that sleeps (the
   runtime does not report its machine name or whether it is a server), shows
   no paired-device hint and does not list the running work before Stop
   Workspace.
-- Join pairs while opening: a valid code leaves the shown workspace first,
-  and a failed join returns to Welcome with the error in the picker's Join
-  field (Electron pairs before leaving). The picker lists saved SSH machines
-  but not SSH config hosts or WSL distributions.
+- The workspace picker does not list WSL distributions.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).
 - The native picker exposes no cancel action.
-- Share: Anywhere access (Cate Connect relay) says it is not available
-  yet. The dialog has no QR code, and devices are listed by key because
-  the runtime reports no device names or last-seen times.
+- Share: Anywhere access (Cate Connect relay) says it is not available yet.
 - The update dialog has no version text and no Install on next quit; the
   desktop updater has no install-on-quit path.
-- Theme cards have no Export theme. The opening logo does not bounce and
-  the trust card does not focus "Don't open" first.
+- The opening logo does not bounce and the trust card does not focus "Don't open" first.
 - Development watch, restart and graphical launch on other platforms.
 - Remaining differences are recorded only in
   [app shell parity](../reports/rewrite-round/app-shell-parity.md).
