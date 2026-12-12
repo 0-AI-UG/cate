@@ -13,7 +13,9 @@ use tokio::task::JoinSet;
 
 mod direct;
 mod tunnel;
-pub(crate) use direct::{DirectEndpoint, same_network_problem, supports_managed_direct_bind};
+pub(crate) use direct::{
+    DirectEndpoint, revoke_stored_grant, same_network_problem, supports_managed_direct_bind,
+};
 pub use direct::{DirectPairingInvitation, DirectRuntimeAccess};
 pub(crate) use tunnel::open_tunnel;
 
@@ -310,7 +312,7 @@ impl RuntimeEndpoint {
                                 return Err(io::Error::new(io::ErrorKind::Unsupported,"resource channel unavailable for this mode/version"));
                             }
                             let client = if connection.compatibility() == Compatibility::Compatible {
-                                match (registry, connection.peer_client().cloned()) {
+                                match (&registry, connection.peer_client().cloned()) {
                                     (Some(registry), Some(declaration)) => Some(registry.admit(declaration).await.map_err(io::Error::other)?),
                                     _ => None,
                                 }
@@ -329,11 +331,26 @@ impl RuntimeEndpoint {
                             result = tokio::time::timeout_at(deadline, handshake) => result
                                 .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "local admission deadline"))??,
                         };
+                        let admitted = registry.zip(client.clone());
+                        let removed = async move {
+                            match admitted {
+                                Some((registry, client)) => registry.removed(&client).await,
+                                None => std::future::pending().await,
+                            }
+                        };
+                        // Ends the connection at a stop, with its notice, or when the device is removed.
+                        let ended = async move {
+                            tokio::select! {
+                                biased;
+                                _ = stopped.changed() => stopped.borrow_and_update().clone(),
+                                () = removed => None,
+                            }
+                        };
                         if let Some(ticket) = connection.peer_tunnel() {
                             let client = client.ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "tunnel requires workspace admission"))?;
                             let resources = resources.ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "tunnels are disabled"))?;
                             let grant = resources.claim_local_tunnel(&client, ticket).map_err(io::Error::other)?;
-                            return tunnel::serve(connection, grant, async move { let _ = stopped.changed().await; }).await;
+                            return tunnel::serve(connection, grant, async move { ended.await; }).await;
                         }
                         if let Some(handle)=connection.peer_bulk().cloned() {
                             let client=client.ok_or_else(||io::Error::new(io::ErrorKind::PermissionDenied,"resource channel requires compatible device admission"))?;
@@ -342,10 +359,10 @@ impl RuntimeEndpoint {
                             let (reader,writer)=connection.into_parts();
                             let channel=BulkChannel::from_parts(reader,writer)?;
                             match resources.claim(&client,&handle) {
-                                Ok(read)=>{read.send(channel,limits,async move {let _=stopped.changed().await;}).await?;}
+                                Ok(read)=>{read.send(channel,limits,async move {ended.await;}).await?;}
                                 Err(BulkResourceError::Unavailable)=>{
                                     let upload=resources.claim_upload(&client,&handle).map_err(io::Error::other)?;
-                                    upload.receive(channel,limits,async move {let _=stopped.changed().await;}).await?;
+                                    upload.receive(channel,limits,async move {ended.await;}).await?;
                                 }
                                 Err(error)=>return Err(io::Error::other(error)),
                             }
@@ -375,10 +392,7 @@ impl RuntimeEndpoint {
                         };
                         let service = Arc::new(LeasedService { _endpoint: endpoint, service: Arc::new(service) });
                         RpcSession::new(connection, admission, service)?
-                            .serve_until_runtime_stop(async move {
-                                let _ = stopped.changed().await;
-                                stopped.borrow_and_update().clone()
-                            }).await
+                            .serve_until_runtime_stop(ended).await
                     });
                 }
             }

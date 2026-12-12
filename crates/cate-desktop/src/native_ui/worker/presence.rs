@@ -67,6 +67,7 @@ impl WorkspacePresence {
         {
             self.screen = Some(Arc::new(PresenceScreen {
                 attachment,
+                device: snapshot.local_device.clone(),
                 collaborators: collaborators.cloned().collect(),
             }));
         }

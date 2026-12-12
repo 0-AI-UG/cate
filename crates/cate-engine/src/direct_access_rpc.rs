@@ -50,8 +50,9 @@ impl DirectAccessService {
                     rpc::DirectAccessSnapshot {
                         epoch: self.epoch.clone(),
                         bound: None,
-                        can_manage: false,
+                        can_manage: self.host_local,
                         approved_devices: Vec::new(),
+                        devices: self.network.devices().list().to_vec(),
                         pending_invitation_id: None,
                     }
                 };
@@ -91,8 +92,15 @@ impl DirectAccessService {
                     .expect("Direct invitation cancellation serializes"))
             }
             rpc::Call::RevokeDirectDevice(request) => {
-                let (access, key) = self.host(&request.epoch, &request.device_key)?;
-                let changed = access.revoke(&key).await.map_err(map_error)?;
+                self.require_epoch(&request.epoch)?;
+                let key = parse_direct_device_key(&request.device_key).ok_or_else(|| {
+                    error(RpcErrorCode::InvalidRequest, "invalid Direct device key")
+                })?;
+                let changed = match self.network.access() {
+                    Some(access) => access.revoke(&key).await,
+                    None => self.network.remove(key).await?,
+                }
+                .map_err(map_error)?;
                 Ok(rpc::RevokeDirectDevice::reply(&changed).expect("Direct revocation serializes"))
             }
             rpc::Call::DevicePushStatus(()) => {
@@ -153,21 +161,15 @@ impl DirectAccessService {
         })
     }
 
-    fn host(
-        &self,
-        epoch: &EpochId,
-        public: &str,
-    ) -> Result<(DirectRuntimeAccess, [u8; 44]), RpcError> {
-        let access = self.host_access(epoch)?;
-        let key = parse_direct_device_key(public)
-            .ok_or_else(|| error(RpcErrorCode::InvalidRequest, "invalid Direct device key"))?;
-        Ok((access, key))
-    }
-
-    fn host_access(&self, epoch: &EpochId) -> Result<DirectRuntimeAccess, RpcError> {
+    fn require_epoch(&self, epoch: &EpochId) -> Result<(), RpcError> {
         if epoch != &self.epoch {
             return Err(error(RpcErrorCode::Conflict, "Direct host runtime changed"));
         }
+        Ok(())
+    }
+
+    fn host_access(&self, epoch: &EpochId) -> Result<DirectRuntimeAccess, RpcError> {
+        self.require_epoch(epoch)?;
         self.network
             .access()
             .ok_or_else(|| error(RpcErrorCode::Gone, "Direct access is disabled"))

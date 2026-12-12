@@ -205,6 +205,8 @@ pub(super) struct PresenceInput {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PresenceScreen {
     pub attachment: u64,
+    /// This device, as the runtime knows it.
+    pub device: String,
     pub collaborators: Vec<PresenceEntry>,
 }
 

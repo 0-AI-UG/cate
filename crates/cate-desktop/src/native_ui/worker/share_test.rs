@@ -93,8 +93,8 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                 bind: None,
             }).await.unwrap();
             wait_share(&mut snapshots, |share| share.error.is_some()).await;
-            // With access off, Create Invite turns on Nearby only first.
-            send(ShareIntent::CreateInvite {
+            // With access off, an invite turns on Nearby first.
+            send(ShareIntent::Invite {
                 scope: off.scope.clone(),
                 bind: Some(direct_address),
             }).await.unwrap();
@@ -106,7 +106,9 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             assert!(shown.error.is_none());
             let scope = shown.scope.clone();
             let first = shown.code.clone().unwrap();
-            let invitation = parse_direct_invitation(first.code.as_str()).unwrap();
+            assert!(shown.invite);
+            // The QR and Copy pairing link hand out this link.
+            let invitation = parse_direct_invitation(&first.link()).unwrap();
             let address = invitation.direct;
             let host_key = invitation.runtime_key;
             let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -135,11 +137,28 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
 
             let admitted = wait_share(&mut snapshots, |share| {
                 share.access.as_ref().is_some_and(|access| {
-                    access.pending_invitation_id.is_none() && access.approved_devices.contains(&key)
+                    access.pending_invitation_id.is_none()
+                        && access.devices.iter().any(|device| {
+                            device.device_key == key && device.name == "Share fixture guest"
+                        })
                 })
             })
             .await;
             let access = admitted.access.as_ref().unwrap();
+            let listed = access.devices.iter().find(|device| device.device_key == key).unwrap();
+            assert!(listed.paired && listed.last_seen_ms.is_some());
+            // This desktop joined as the machine's user.
+            let own: Vec<_> = access.devices.iter().filter(|device| !device.paired).collect();
+            assert_eq!(own.len(), 1);
+            assert!(!own[0].name.is_empty());
+            let own_id = cate_foundation::device_id(
+                &cate_protocol::pairing::parse_direct_device_key(&own[0].device_key).unwrap(),
+            );
+            snapshots
+                .wait_for(|snapshot| matches!(&snapshot.screen,
+                    Screen::Workspace { presence: Some(presence), .. } if presence.device == own_id))
+                .await
+                .unwrap();
             assert_eq!(access.bound, Some(direct_address));
             assert_eq!(access.approved_devices.as_slice(), std::slice::from_ref(&key));
             let unpaired_dialer =
@@ -156,10 +175,8 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                 panic!("the Direct workspace must refuse a fixture identity absent from the Share roster");
             };
             assert_ne!(refusal.kind(), io::ErrorKind::TimedOut, "the fixture should actively refuse the unpaired identity");
-            // New code: the used code goes and the next one is confirmed again.
-            send(ShareIntent::NewCode { scope: scope.clone() }).await.unwrap();
-            wait_share(&mut snapshots, |share| share.code.is_none()).await;
-            send(ShareIntent::CreateInvite {
+            // New code replaces the used code while the invite is open.
+            send(ShareIntent::NewCode {
                 scope: scope.clone(),
                 bind: None,
             })
@@ -179,10 +196,16 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                     .is_some_and(|status| status.pending_invitation_id == Some(replacement.id))
             })
             .await;
-            // New code ends a pending code too.
-            send(ShareIntent::NewCode { scope: scope.clone() }).await.unwrap();
+            // Closing the invite ends its pending code.
+            send(ShareIntent::Invite {
+                scope: scope.clone(),
+                bind: None,
+            })
+            .await
+            .unwrap();
             wait_share(&mut snapshots, |share| {
-                share.code.is_none()
+                !share.invite
+                    && share.code.is_none()
                     && share.access.as_ref().is_some_and(|status| {
                         status.pending_invitation_id.is_none() && status.approved_devices.contains(&key)
                     })
@@ -262,7 +285,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             send(ShareIntent::Toggle).await.unwrap();
             let reopened = wait_share(&mut snapshots, |share| share.open && share.access.is_some()).await;
             // The closed dialog's scope creates nothing.
-            send(ShareIntent::CreateInvite { scope, bind: None }).await.unwrap();
+            send(ShareIntent::Invite { scope, bind: None }).await.unwrap();
             // Narrower access asks first; Cancel keeps it.
             for confirmed in [false, true] {
                 send(ShareIntent::Choose {
@@ -282,8 +305,14 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             }
             let closed = wait_share(&mut snapshots, |share| {
                 share.network.as_ref().is_some_and(|network| network.mode == runtime_rpc::DirectNetworkMode::Off && network.bound.is_none())
+                    && share.access.is_some()
             }).await;
-            assert!(closed.code.is_none());
+            assert!(closed.code.is_none() && !closed.invite);
+            // The devices stay listed with access off; the removed one is gone.
+            let access = closed.access.as_ref().unwrap();
+            assert!(access.can_manage);
+            assert!(access.devices.iter().all(|device| !device.paired));
+            assert_eq!(access.devices.len(), 1);
             snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen,
                 Screen::Workspace { runtime_stop: Some(stop), .. } if **stop == RuntimeStopControl::Ready
@@ -476,8 +505,10 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                 assert!(network.bound.is_none());
                 assert!(network.can_change);
                 let access = shown.access.as_ref().unwrap();
-                assert!(!access.can_manage);
+                assert!(access.can_manage);
                 assert!(access.approved_devices.is_empty());
+                assert_eq!(access.devices.len(), 1);
+                assert_eq!(access.devices[0].name, "Private sidebar share fixture");
                 assert!(access.pending_invitation_id.is_none());
                 assert_eq!(document_attachment(&snapshots.borrow().screen), attachment);
                 assert_eq!(snapshots.borrow().history.listed, listed);

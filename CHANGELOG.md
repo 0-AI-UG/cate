@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The Rust desktop Share dialog shows a pairing QR code and link, and lists every device that opened the workspace with its name and when it was last there.
+
 - `cate agent start --panel` runs an agent in an idle terminal, and `--new-worktree` creates a worktree for it first.
 
 - Refresh in the Usage view also downloads current model prices.

@@ -127,6 +127,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Peer<S> {
     }
 }
 
+/// The state without the times its devices were last seen.
+fn untimed(mut access: runtime_rpc::DirectAccessSnapshot) -> runtime_rpc::DirectAccessSnapshot {
+    for device in &mut access.devices {
+        device.name.clear();
+        device.last_seen_ms = None;
+    }
+    access
+}
+
 fn identity() -> DirectIdentity {
     let (public, secret) = SigningKey::generate().unwrap();
     let identity = DirectIdentity::from_pkcs8(secret.as_bytes()).unwrap();
@@ -691,7 +700,8 @@ async fn multiplexed_relay_resources_share_live_control_and_require_the_issuing_
         drop((owner, other, control, other_control));
         let _ = forwarding.await.unwrap();
         let _ = other_forwarding.await.unwrap();
-        assert_eq!(local.snapshot().await.sequence, 1);
+        // The same device's local connection ends with its removal too.
+        local.closed().await;
 
         assert!(access.approve(device.public_key()).await.unwrap());
         let (mut owner, mut control, forwarding) = multiplexed_relay(&access, &host, &device).await;
@@ -870,7 +880,8 @@ async fn direct_resource_streams_bind_to_control_and_run_independently_until_rev
         ));
         control.closed().await;
         other_control.closed().await;
-        assert_eq!(local_control.snapshot().await.sequence, 1);
+        // The same device's local connection ends with its removal too.
+        local_control.closed().await;
 
         assert!(access.approve(device.public_key()).await.unwrap());
         let (owner, control) = connect().await.unwrap();
@@ -925,7 +936,7 @@ async fn direct_resource_streams_bind_to_control_and_run_independently_until_rev
 }
 
 #[tokio::test]
-async fn direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live() {
+async fn direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live() {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("project");
@@ -995,13 +1006,19 @@ async fn direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_ot
         first_peer.closed().await;
         assert!(direct(address, &host, &first).await.is_err());
 
+        // Its local connection ends too, and its record goes. As a user of the
+        // machine it comes back when it connects again.
+        same_device_local.closed().await;
         assert_eq!(changed, second_peer.snapshot().await);
-        assert_eq!(changed, same_device_local.snapshot().await);
+        assert_eq!(changed, unpaired.snapshot().await);
         let devices: serde_json::Value = serde_json::from_slice(
             &fs::read(config.runtime.directory().join("devices.json")).unwrap(),
         ).unwrap();
-        assert!(devices["devices"][device_id(first.public_key())].is_object());
-        assert!(devices["devices"][device_id(second.public_key())].is_null());
+        assert!(devices["devices"][device_id(first.public_key())].is_null());
+        assert!(devices["devices"][device_id(second.public_key())].is_object());
+        let mut same_device_local = local(&config, &first).await;
+        assert_eq!(changed, same_device_local.snapshot().await);
+        assert!(direct(address, &host, &first).await.is_err());
 
         stop.send(()).unwrap();
         second_peer.closed().await;

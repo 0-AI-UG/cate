@@ -44,9 +44,9 @@ fn fixture() -> (TestRun, EngineConfig) {
     let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
     (fixture, config)
 }
-fn declaration(key: u8) -> ClientDeclaration {
+fn declaration(key: u16) -> ClientDeclaration {
     ClientDeclaration {
-        public_key: vec![key],
+        public_key: key.to_be_bytes().to_vec(),
         name: format!("fixture-{key}"),
         features: vec!["canvas".into(), "futureFeature".into()],
     }
@@ -293,14 +293,14 @@ fn device_capacity_rejects_new_identities_without_blocking_existing_devices() {
     run(async {
         let (_fixture, config) = fixture();
         let (stop, server) = serve(&config).await;
-        for key in 0..128 {
+        for key in 0..256 {
             let mut client = peer(&config, Some(declaration(key)), false).await;
             assert!(matches!(
                 request(&mut client, "workspace").await,
                 Some(Reply::Ok(_))
             ));
         }
-        let mut excess = peer(&config, Some(declaration(128)), false).await;
+        let mut excess = peer(&config, Some(declaration(256)), false).await;
         assert!(request(&mut excess, "workspace").await.is_none());
         let mut existing = peer(&config, Some(declaration(0)), false).await;
         assert!(matches!(

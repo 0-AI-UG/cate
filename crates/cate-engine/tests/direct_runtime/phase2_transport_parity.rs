@@ -219,7 +219,14 @@ async fn panels_text_and_declared_presence_match_across_local_machine_and_networ
         drop(visitor);
         let away = create_panel(&mut owner, "route-owner", 2, "away-local".into()).await;
         let mut local_reopened = local(&config, &local_guest).await;
-        assert!(local_reopened.snapshot().await.document.panels.contains_key(&away));
+        assert!(
+            local_reopened
+                .snapshot()
+                .await
+                .document
+                .panels
+                .contains_key(&away)
+        );
 
         let (mut child, mut visitor) = bridge(&config, &machine_guest).await;
         let machine_features = visit(
@@ -280,20 +287,53 @@ async fn panels_text_and_declared_presence_match_across_local_machine_and_networ
         };
         assert!(state.can_manage);
         assert_eq!(state.approved_devices, [device_key(&network_guest)]);
-        assert!(local_reopened.call::<runtime_rpc::DirectAccess>(&()).await.can_manage);
-        assert!(machine_reopened.call::<runtime_rpc::DirectAccess>(&()).await.can_manage);
-        assert!(!network_reopened.call::<runtime_rpc::DirectAccess>(&()).await.can_manage);
+        assert!(
+            local_reopened
+                .call::<runtime_rpc::DirectAccess>(&())
+                .await
+                .can_manage
+        );
+        assert!(
+            machine_reopened
+                .call::<runtime_rpc::DirectAccess>(&())
+                .await
+                .can_manage
+        );
+        assert!(
+            !network_reopened
+                .call::<runtime_rpc::DirectAccess>(&())
+                .await
+                .can_manage
+        );
 
         let records = config.runtime.directory().join("devices.json");
-        let recorded_bytes = fs::read(&records).unwrap();
-        let recorded: serde_json::Value = serde_json::from_slice(&recorded_bytes).unwrap();
-        for guest in [&host, &local_guest, &machine_guest] {
+        let recorded: serde_json::Value =
+            serde_json::from_slice(&fs::read(&records).unwrap()).unwrap();
+        for (guest, paired) in [
+            (&host, false),
+            (&local_guest, false),
+            (&machine_guest, false),
+            (&network_guest, true),
+        ] {
+            let device = &recorded["devices"][device_id(guest.public_key())];
             assert_eq!(
-                recorded["devices"][device_id(guest.public_key())],
-                serde_json::json!({"public_key": guest.public_key().as_slice(), "name": declare(guest).name})
+                device["public_key"],
+                serde_json::json!(guest.public_key().as_slice())
             );
+            assert_eq!(device["name"], declare(guest).name);
+            assert_eq!(device["paired"].as_bool().unwrap_or(false), paired);
+            assert!(device["last_seen_ms"].as_u64().is_some());
         }
-        assert!(recorded["devices"][device_id(network_guest.public_key())].is_null());
+        // The runtime's own key is no device.
+        let mut listed: Vec<_> = state
+            .devices
+            .iter()
+            .map(|device| device.device_key.clone())
+            .collect();
+        let mut expected = [&local_guest, &machine_guest, &network_guest].map(device_key);
+        listed.sort();
+        expected.sort();
+        assert_eq!(listed, expected);
 
         let latest = owner.snapshot().await.sequence;
         assert_eq!(
@@ -305,29 +345,56 @@ async fn panels_text_and_declared_presence_match_across_local_machine_and_networ
             epoch: state.epoch.clone(),
             device_key: device_key(guest),
         };
+        // Removing a device ends its connection, however it got in. A user of
+        // the machine comes back when it connects again.
         for guest in [&local_guest, &machine_guest] {
-            assert!(!owner.call::<runtime_rpc::RevokeDirectDevice>(&revoke(guest)).await);
+            assert!(
+                owner
+                    .call::<runtime_rpc::RevokeDirectDevice>(&revoke(guest))
+                    .await
+            );
+            assert!(
+                !owner
+                    .call::<runtime_rpc::RevokeDirectDevice>(&revoke(guest))
+                    .await
+            );
         }
-        assert_eq!(owner.call::<runtime_rpc::DirectAccess>(&()).await, state);
-        assert_eq!(local_reopened.snapshot().await, unchanged);
-        assert_eq!(machine_reopened.snapshot().await, unchanged);
+        local_reopened.closed().await;
+        machine_reopened.closed().await;
+        assert_eq!(network_reopened.snapshot().await, unchanged);
+        let left = owner.call::<runtime_rpc::DirectAccess>(&()).await;
+        assert_eq!(left.devices.len(), 1);
+        assert_eq!(left.devices[0].device_key, device_key(&network_guest));
         drop(local_reopened);
         drop(machine_reopened);
         assert!(child.wait().await.unwrap().success());
 
         let mut local_reopened = local(&config, &local_guest).await;
         let (mut child, mut machine_reopened) = bridge(&config, &machine_guest).await;
-        assert!(owner.call::<runtime_rpc::RevokeDirectDevice>(&revoke(&network_guest)).await);
+        assert!(
+            owner
+                .call::<runtime_rpc::RevokeDirectDevice>(&revoke(&network_guest))
+                .await
+        );
         network_reopened.closed().await;
         assert!(
             direct(access.local_addr(), &host, &network_guest)
                 .await
                 .is_err()
         );
-        assert!(owner.call::<runtime_rpc::DirectAccess>(&()).await.approved_devices.is_empty());
+        assert!(
+            owner
+                .call::<runtime_rpc::DirectAccess>(&())
+                .await
+                .approved_devices
+                .is_empty()
+        );
         assert_eq!(machine_reopened.snapshot().await, unchanged);
         assert_eq!(local_reopened.snapshot().await, unchanged);
-        assert_eq!(fs::read(&records).unwrap(), recorded_bytes);
+        let remaining: serde_json::Value =
+            serde_json::from_slice(&fs::read(&records).unwrap()).unwrap();
+        assert!(remaining["devices"][device_id(network_guest.public_key())].is_null());
+        assert!(remaining["devices"][device_id(local_guest.public_key())].is_object());
         drop(local_reopened);
         drop(machine_reopened);
         assert!(child.wait().await.unwrap().success());

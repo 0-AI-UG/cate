@@ -78,8 +78,23 @@ pub struct DirectAccessSnapshot {
     pub epoch: EpochId,
     pub bound: Option<SocketAddr>,
     pub can_manage: bool,
+    /// The network grants of the running listener.
     pub approved_devices: Vec<String>,
+    /// Every device that has opened this workspace, also with access off.
+    pub devices: Vec<WorkspaceDevice>,
     pub pending_invitation_id: Option<NonZeroU64>,
+}
+
+/// A device that has opened this workspace, or paired to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceDevice {
+    pub device_key: String,
+    /// What the device called itself last; empty before it first connects.
+    pub name: String,
+    /// It paired with a code; otherwise it joined as the machine's user.
+    pub paired: bool,
+    pub last_seen_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

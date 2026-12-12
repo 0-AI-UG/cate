@@ -33,6 +33,11 @@ impl Stored {
     }
 }
 
+/// Whether the workspace ever granted a device network access.
+pub(super) fn saved(directory: &Path) -> io::Result<bool> {
+    directory.join(FILE).try_exists()
+}
+
 pub(super) struct ApprovalRegistry {
     store: JsonStore<Stored>,
     record: Option<Stored>,

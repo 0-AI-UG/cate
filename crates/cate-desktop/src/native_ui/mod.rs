@@ -1337,7 +1337,7 @@ impl Render for WorkspacesView {
         };
         let presence = match &self.snapshot.screen {
             Screen::Workspace { presence, .. } if self.snapshot.ssh_prompt.is_none() => {
-                presence.as_deref()
+                presence.clone()
             }
             _ => None,
         };
@@ -1350,7 +1350,7 @@ impl Render for WorkspacesView {
         );
         presence_chrome::observe_window(
             &self.presence,
-            presence.map(|screen| screen.attachment),
+            presence.as_ref().map(|screen| screen.attachment),
             window.is_window_active(),
             canvas_visible,
         );
@@ -1510,9 +1510,13 @@ impl Render for WorkspacesView {
                     (620.0, 600.0),
                     cx,
                 ))
-            } else if let Some(panel) =
-                workspace_share::render(&mut self.share_local, share, folder, cx)
-            {
+            } else if let Some(panel) = workspace_share::render(
+                &mut self.share_local,
+                share,
+                presence.as_deref(),
+                folder,
+                cx,
+            ) {
                 let title = format!("Share \"{}\"", self.snapshot.history.name(folder));
                 let folder = folder.clone();
                 Some(self.overlay(

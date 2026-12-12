@@ -1584,9 +1584,12 @@ activity. Peers are grouped by device.
 
 The Unix local-device owner holds the endpoint lease, one writer per endpoint, and
 stores format-1 `devices.json`. Device IDs are lowercase SHA-256 of
-`cate-device-v1\0` plus the declared public key. Records keep key and name;
-features live only on the connection. Reconnection keeps identity and may update
-the name. At most 128 devices in 4 MiB. Strict loads leave corrupt evidence in
+`cate-device-v1\0` plus the declared public key. Records keep key, name, whether
+the device paired and when it was last seen; features live only on the
+connection. Reconnection keeps identity and may update the name. Network devices
+are recorded here after their grant admits them. The last-seen time is saved at
+most once a minute, and failing to save it refuses no one. The runtime's own key
+is not listed. At most 256 devices in 8 MiB. Strict loads leave corrupt evidence in
 place and fail startup (no quarantine or fresh default); missing state is created
 on the first registration.
 
@@ -1597,8 +1600,9 @@ matches memory; publication uses the store's optimistic check. External edits,
 I/O or uncertain durability block admissions until restart; capacity rejection
 does not block known devices. Shutdown acquires all permits; the supervisor drains
 after peer shutdown. Factories get an unforgeable admission result (device ID and
-features, or none for recovery). Local records provide no network authentication,
-pairing, revocation or key storage.
+features, or none for recovery). Removing a record ends that device's local
+connections. These records admit no network device: `direct-devices.json` holds
+the grants, and removing a device there works with the listener off.
 
 ### JSON storage
 
@@ -3895,10 +3899,16 @@ Managed Direct bind rules:
   epoch, admitted local sessions, durable grants and host TLS key survive.
 - Share reads the policy snapshot alongside the pairing snapshot. Like
   Electron's ShareDialog, an owner picks Host computer only (Direct Off) or
-  Nearby only (Direct On). The desktop chooses the Nearby listener: the
+  Nearby (Direct On). The desktop chooses the Nearby listener: the
   private IPv4 address that routes outward and an ephemeral port, or
   `CATE_DESKTOP_SAME_NETWORK_BIND` in tests. Anywhere is not implemented and
   says so. The worker binds replies to its current workspace connection.
+- The invite row makes a code at once, turning on Nearby first when access is
+  off. The code closes with the row and whenever access changes. Its QR code
+  holds the pairing link and is painted by the desktop with `qrcodegen 1.8.0`
+  ([MIT notice](licenses/qrcodegen-1.8.0-LICENSE-MIT)), which has no dependencies.
+- `DirectAccessSnapshot.devices` lists the workspace's devices. The dialog joins
+  it with presence for "here now".
 
 Unix interface discovery uses the existing `nix 0.29.0` pin with the `net`
 feature. Its socket bindings enable `memoffset 0.9.1`, with the existing

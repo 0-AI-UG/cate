@@ -1,5 +1,6 @@
 use crate::{
-    DirectRuntimeAccess, LocalServeReport, PushService, RuntimeEndpoint, server::DirectEndpoint,
+    DirectRuntimeAccess, LocalDeviceRegistry, LocalServeReport, PushService, RuntimeEndpoint,
+    server::DirectEndpoint,
 };
 use cate_foundation::{JsonStore, StoreError};
 use cate_protocol::{
@@ -72,9 +73,12 @@ impl State {
     }
 }
 
-struct Change {
-    request: DirectNetworkChange,
-    reply: oneshot::Sender<Result<DirectNetworkSnapshot, RpcError>>,
+enum Change {
+    Network(
+        DirectNetworkChange,
+        oneshot::Sender<Result<DirectNetworkSnapshot, RpcError>>,
+    ),
+    Remove([u8; 44], oneshot::Sender<io::Result<bool>>),
 }
 
 #[derive(Clone)]
@@ -82,6 +86,7 @@ pub(crate) struct DirectNetwork {
     state: watch::Receiver<State>,
     changes: mpsc::Sender<Change>,
     push: Option<PushService>,
+    devices: LocalDeviceRegistry,
 }
 
 impl DirectNetwork {
@@ -105,16 +110,29 @@ impl DirectNetwork {
         request: DirectNetworkChange,
     ) -> Result<DirectNetworkSnapshot, RpcError> {
         let (reply, response) = oneshot::channel();
-        self.changes
-            .try_send(Change { request, reply })
-            .map_err(|cause| match cause {
-                mpsc::error::TrySendError::Full(_) => error(
-                    RpcErrorCode::ResourceExhausted,
-                    "Direct network policy owner is busy",
-                ),
-                mpsc::error::TrySendError::Closed(_) => stopped(),
-            })?;
+        self.submit(Change::Network(request, reply))?;
         response.await.map_err(|_| stopped())?
+    }
+
+    pub(crate) fn devices(&self) -> &LocalDeviceRegistry {
+        &self.devices
+    }
+
+    /// Removes a device while access is off; it keeps no grant for later.
+    pub(crate) async fn remove(&self, key: [u8; 44]) -> Result<io::Result<bool>, RpcError> {
+        let (reply, response) = oneshot::channel();
+        self.submit(Change::Remove(key, reply))?;
+        response.await.map_err(|_| stopped())
+    }
+
+    fn submit(&self, change: Change) -> Result<(), RpcError> {
+        self.changes.try_send(change).map_err(|cause| match cause {
+            mpsc::error::TrySendError::Full(_) => error(
+                RpcErrorCode::ResourceExhausted,
+                "Direct network policy owner is busy",
+            ),
+            mpsc::error::TrySendError::Closed(_) => stopped(),
+        })
     }
 }
 
@@ -122,6 +140,7 @@ pub(crate) struct DirectNetworkOwner {
     endpoint: Arc<RuntimeEndpoint>,
     invitation_ids: Arc<AtomicU64>,
     push: Option<PushService>,
+    devices: LocalDeviceRegistry,
     state: watch::Sender<State>,
     changes: mpsc::Receiver<Change>,
     store: Option<JsonStore<Stored>>,
@@ -147,7 +166,10 @@ impl Listener {
 }
 
 impl DirectNetworkOwner {
-    pub(crate) async fn open(endpoint: Arc<RuntimeEndpoint>) -> (Self, DirectNetwork) {
+    pub(crate) async fn open(
+        endpoint: Arc<RuntimeEndpoint>,
+        devices: LocalDeviceRegistry,
+    ) -> (Self, DirectNetwork) {
         let loading = endpoint.clone();
         let (store, mode) = tokio::task::spawn_blocking(move || {
             let mut store = JsonStore::new(
@@ -181,6 +203,7 @@ impl DirectNetworkOwner {
                     bind,
                     invitation_ids.clone(),
                     push.clone(),
+                    devices.clone(),
                     true,
                 )
                 .await
@@ -211,6 +234,7 @@ impl DirectNetworkOwner {
                 endpoint,
                 invitation_ids,
                 push: push.clone(),
+                devices: devices.clone(),
                 state,
                 changes,
                 store,
@@ -221,6 +245,7 @@ impl DirectNetworkOwner {
                 state: observed,
                 changes: send,
                 push,
+                devices,
             },
         )
     }
@@ -239,13 +264,14 @@ impl DirectNetworkOwner {
         let endpoint = self.endpoint.clone();
         let ids = self.invitation_ids.clone();
         let push = self.push.clone();
+        let devices = self.devices.clone();
         let listener = match identity {
             Some(identity) => {
-                DirectEndpoint::bind(endpoint, bind, identity, ids, push, false)
+                DirectEndpoint::bind(endpoint, bind, identity, ids, push, devices, false)
                     .await?
                     .0
             }
-            None => bind_stored(endpoint, bind, ids, push, false).await?,
+            None => bind_stored(endpoint, bind, ids, push, devices, false).await?,
         };
         let access = listener.access();
         let bound = access.local_addr();
@@ -292,8 +318,15 @@ impl DirectNetworkOwner {
                     self.mark_unavailable();
                 }
                 Some(change) = self.changes.recv() => {
-                    let result = self.apply(change.request, &mut listener, &mut report, &start).await;
-                    let _ = change.reply.send(result);
+                    match change {
+                        Change::Network(request, reply) => {
+                            let result = self.apply(request, &mut listener, &mut report, &start).await;
+                            let _ = reply.send(result);
+                        }
+                        Change::Remove(key, reply) => {
+                            let _ = reply.send(self.remove(key).await);
+                        }
+                    }
                 }
             }
         }
@@ -356,6 +389,7 @@ impl DirectNetworkOwner {
                     bind,
                     self.invitation_ids.clone(),
                     self.push.clone(),
+                    self.devices.clone(),
                     true,
                 )
                 .await
@@ -425,6 +459,26 @@ impl DirectNetworkOwner {
         }
     }
 
+    async fn remove(&self, key: [u8; 44]) -> io::Result<bool> {
+        let access = self.state.borrow().access.clone();
+        if let Some(access) = access {
+            return access.revoke(&key).await;
+        }
+        let (endpoint, push) = (self.endpoint.clone(), self.push.clone());
+        let devices = self.devices.clone();
+        tokio::task::spawn_blocking(move || {
+            let revoked = crate::server::revoke_stored_grant(endpoint.paths(), &key)?;
+            if let Some(push) = push {
+                push.forget_device(&cate_foundation::device_id(&key))
+                    .map_err(io::Error::other)?;
+            }
+            let known = devices.forget(&key).map_err(io::Error::other)?;
+            Ok(revoked || known)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
     fn mark_unavailable(&self) {
         self.state.send_modify(|state| {
             state.snapshot.bound = None;
@@ -440,6 +494,7 @@ async fn bind_stored(
     bind: SocketAddr,
     invitation_ids: Arc<AtomicU64>,
     push: Option<PushService>,
+    devices: LocalDeviceRegistry,
     managed: bool,
 ) -> io::Result<DirectEndpoint> {
     let loading = endpoint.clone();
@@ -448,9 +503,17 @@ async fn bind_stored(
     })
     .await
     .map_err(io::Error::other)??;
-    DirectEndpoint::bind(endpoint, bind, &identity, invitation_ids, push, managed)
-        .await
-        .map(|(listener, _)| listener)
+    DirectEndpoint::bind(
+        endpoint,
+        bind,
+        &identity,
+        invitation_ids,
+        push,
+        devices,
+        managed,
+    )
+    .await
+    .map(|(listener, _)| listener)
 }
 
 /// Opens the device push registrations beside the Direct grants. A damaged

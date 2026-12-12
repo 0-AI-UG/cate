@@ -192,9 +192,11 @@ impl EngineConfig {
         .await;
         match startup {
             Ok((devices, resources, presence, files, trust, lifetime, settings)) => {
-                let (direct, direct_state) =
-                    crate::direct_network::DirectNetworkOwner::open(document.endpoint.clone())
-                        .await;
+                let (direct, direct_state) = crate::direct_network::DirectNetworkOwner::open(
+                    document.endpoint.clone(),
+                    devices.clone(),
+                )
+                .await;
                 Ok(LocalRuntime {
                     resume_stop,
                     direct,

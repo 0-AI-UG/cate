@@ -551,7 +551,8 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
         let mut owner = local(&config, &local_device).await;
         let disabled = owner.call::<DirectAccess>(&()).await;
         assert!(disabled.bound.is_none());
-        assert!(!disabled.can_manage);
+        // The host removes devices with access off too; inviting needs it on.
+        assert!(disabled.can_manage);
         let attempt = DirectInviteRequest {
             epoch: disabled.epoch,
             acknowledged: true,
@@ -772,7 +773,7 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
 async fn a_paired_device_can_reach_the_same_runtime_at_its_current_direct_address() {
     use runtime_rpc::{
         DirectAccess, DirectInviteRequest, DirectNetwork, DirectNetworkChange, DirectNetworkMode,
-        InviteDirectDevice, SetDirectNetwork,
+        DirectRevokeRequest, InviteDirectDevice, RevokeDirectDevice, SetDirectNetwork,
     };
 
     timeout(Duration::from_secs(12), async {
@@ -874,6 +875,41 @@ async fn a_paired_device_can_reach_the_same_runtime_at_its_current_direct_addres
         assert_eq!(access.approved_devices, [guest_key]);
         assert!(!access.can_manage);
         assert_eq!(paired.snapshot().await, owner.snapshot().await);
+
+        // A device removed while access is off stays out once it is on again.
+        let off = owner
+            .call::<SetDirectNetwork>(&change(&current, DirectNetworkMode::Off))
+            .await;
+        paired.closed().await;
+        let listed = owner.call::<DirectAccess>(&()).await;
+        assert!(listed.can_manage && listed.bound.is_none());
+        let guest = listed.devices.iter().find(|device| device.paired).unwrap();
+        assert_eq!(guest.name, "Paired runtime observer");
+        let revoke = DirectRevokeRequest {
+            epoch: listed.epoch.clone(),
+            device_key: guest.device_key.clone(),
+        };
+        assert!(owner.call::<RevokeDirectDevice>(&revoke).await);
+        assert!(!owner.call::<RevokeDirectDevice>(&revoke).await);
+        // The closed connections hold the port until QUIC has drained them.
+        timeout(WAIT, async {
+            while UdpSocket::bind(old_addr).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let on = owner
+            .call::<SetDirectNetwork>(&change(&off, DirectNetworkMode::Direct { bind: old_addr }))
+            .await;
+        assert!(
+            dial(on.bound.unwrap(), Duration::from_secs(1))
+                .await
+                .is_err()
+        );
+        let listed = owner.call::<DirectAccess>(&()).await;
+        assert!(listed.approved_devices.is_empty());
+        assert!(listed.devices.iter().all(|device| !device.paired));
 
         drop(paired);
         drop(owner);

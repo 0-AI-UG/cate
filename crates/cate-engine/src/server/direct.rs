@@ -3,7 +3,7 @@ use crate::{
     BulkResources, BulkSession, LocalClient, RuntimeEndpoint, bulk_resources::BulkTransfer,
 };
 use cate_protocol::{
-    Compatibility, MethodSpec, Reply, RpcError, RpcErrorCode, VersionInfo,
+    ClientDeclaration, Compatibility, MethodSpec, Reply, RpcError, RpcErrorCode, VersionInfo,
     rendezvous::WorkspaceScope, runtime_rpc::RuntimeStopped,
 };
 use cate_transport::{
@@ -86,6 +86,7 @@ impl DirectRuntimeAccess {
         } else {
             None
         };
+        let devices = policy.devices.list().to_vec();
         let approved_devices = policy
             .approved
             .borrow()
@@ -95,8 +96,9 @@ impl DirectRuntimeAccess {
         Ok(cate_protocol::runtime_rpc::DirectAccessSnapshot {
             epoch,
             bound,
-            can_manage: host_local && bound.is_some(),
+            can_manage: host_local,
             approved_devices,
+            devices,
             pending_invitation_id,
         })
     }
@@ -238,6 +240,18 @@ impl DirectRuntimeAccess {
     }
 }
 
+/// Removes a saved grant while no listener runs. Blocking.
+pub(crate) fn revoke_stored_grant(
+    paths: &cate_foundation::paths::WorkspacePaths,
+    key: &DeviceKey,
+) -> io::Result<bool> {
+    if !approvals::saved(paths.directory())? {
+        return Ok(false);
+    }
+    let runtime_key = crate::read_direct_host_key(paths.directory())?;
+    ApprovalRegistry::open(paths.directory(), paths.runtime_id(), runtime_key)?.change(key, false)
+}
+
 fn stopped_approval() -> io::Error {
     io::Error::new(
         io::ErrorKind::BrokenPipe,
@@ -266,6 +280,7 @@ struct DirectPolicy {
     pairing_scope: OnceLock<WorkspaceScope>,
     // A revoked device's push registration goes with its grant.
     push: Option<crate::PushService>,
+    devices: crate::LocalDeviceRegistry,
     // A cancelled host waiter can drop its future while the save still owns
     // the workspace lease. The next runtime may start only after it finishes.
     workspace_lease: Arc<RuntimeEndpoint>,
@@ -322,7 +337,14 @@ impl DirectPolicy {
             push.forget_device(&cate_foundation::device_id(key))
                 .map_err(io::Error::other)?;
         }
-        result
+        let changed = result?;
+        if approve {
+            // The grant stands without a record; its next connection adds one.
+            let _ = self.devices.paired([key]);
+            return Ok(changed);
+        }
+        let known = self.devices.forget(key).map_err(io::Error::other)?;
+        Ok(changed || known)
     }
 }
 
@@ -346,15 +368,20 @@ impl DirectEndpoint {
         identity: &DirectIdentity,
         invitation_ids: Arc<AtomicU64>,
         push: Option<crate::PushService>,
+        devices: crate::LocalDeviceRegistry,
         managed: bool,
     ) -> io::Result<(Self, DirectRuntimeAccess)> {
         let loading_endpoint = endpoint.clone();
         let runtime_key = *identity.public_key();
+        let recorded = devices.clone();
         let (link, registry) = tokio::task::spawn_blocking(move || {
             let paths = loading_endpoint.paths();
             let link = managed.then(|| LinkScope::discover(address)).transpose()?;
             let registry =
                 ApprovalRegistry::open(paths.directory(), paths.runtime_id(), runtime_key)?;
+            recorded.hide_host(runtime_key).map_err(io::Error::other)?;
+            // Devices granted access before records named them.
+            let _ = recorded.paired(&registry.keys());
             Ok::<_, io::Error>((link, registry))
         })
         .await
@@ -383,6 +410,7 @@ impl DirectEndpoint {
             invitation_ids,
             pairing_scope: OnceLock::new(),
             push,
+            devices,
             workspace_lease: endpoint,
         });
         let access = DirectRuntimeAccess {
@@ -492,7 +520,7 @@ impl DirectEndpoint {
                             endpoint.clone(),
                             resources.clone(),
                             factory.clone(),
-                            self.policy.approved.subscribe(),
+                            (self.policy.approved.subscribe(), self.policy.devices.clone()),
                             stopped.clone(),
                         ));
                     }
@@ -515,7 +543,10 @@ impl DirectEndpoint {
                 endpoint.clone(),
                 resources.clone(),
                 factory.clone(),
-                self.policy.approved.subscribe(),
+                (
+                    self.policy.approved.subscribe(),
+                    self.policy.devices.clone(),
+                ),
                 stopped.clone(),
                 link,
             ));
@@ -550,7 +581,7 @@ async fn serve_peer<H, F>(
     endpoint: Arc<RuntimeEndpoint>,
     resources: BulkResources,
     factory: Arc<F>,
-    approved: watch::Receiver<ApprovedDevices>,
+    (approved, devices): (watch::Receiver<ApprovedDevices>, crate::LocalDeviceRegistry),
     stopped: watch::Receiver<Option<RuntimeStopped>>,
     link: Option<LinkScope>,
 ) -> io::Result<()>
@@ -564,6 +595,7 @@ where
         return Err(denied());
     }
     let (client, admission) = admit_control(&control, &endpoint, approved, None)?;
+    record(&devices, control.peer_client().cloned()).await;
     let scope = resources
         .direct_session(&client)
         .map_err(io::Error::other)?;
@@ -600,7 +632,7 @@ async fn serve_relay<H, F>(
     endpoint: Arc<RuntimeEndpoint>,
     resources: BulkResources,
     factory: Arc<F>,
-    approved: watch::Receiver<ApprovedDevices>,
+    (approved, devices): (watch::Receiver<ApprovedDevices>, crate::LocalDeviceRegistry),
     mut stopped: watch::Receiver<Option<RuntimeStopped>>,
 ) -> io::Result<()>
 where
@@ -631,6 +663,7 @@ where
                 result = accept_relay_mux(stream, &identity, &keys, VersionInfo::default(), Instant::now() + STREAM_TIMEOUT) => result?,
             };
             let (client, admission) = admit_control(&control, &endpoint, approved, Some(&grants))?;
+            record(&devices, control.peer_client().cloned()).await;
             let scope = resources
                 .direct_session(&client)
                 .map_err(io::Error::other)?;
@@ -653,6 +686,7 @@ where
         result = accept_relay(stream, &identity, &keys, VersionInfo::default(), Instant::now() + STREAM_TIMEOUT) => result?,
     };
     let (client, admission) = admit_control(&control, &endpoint, approved, Some(&grants))?;
+    record(&devices, control.peer_client().cloned()).await;
     let _lease = resources
         .direct_session(&client)
         .map_err(io::Error::other)?;
@@ -710,6 +744,13 @@ async fn serve_relay_resources<H: RpcService>(
     transfers.shutdown().await;
     let closed = connection.close().await;
     result.and(closed)
+}
+
+/// Notes the admitted device's name and time. The grant alone admits it.
+async fn record(devices: &crate::LocalDeviceRegistry, declaration: Option<ClientDeclaration>) {
+    if let Some(declaration) = declaration {
+        let _ = devices.seen(declaration).await;
+    }
 }
 
 fn admit_control<S: AsyncRead + AsyncWrite + Unpin>(

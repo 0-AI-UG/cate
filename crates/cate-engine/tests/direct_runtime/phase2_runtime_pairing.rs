@@ -151,7 +151,10 @@ async fn invitation_endpoint_rejects_a_workspace_opening_and_preserves_its_one_t
         );
         assert!(!replay_directory.join("pairing.json").exists());
         assert_eq!(fs::read(hosted.grants()).unwrap(), persisted);
-        assert_eq!(owner.call::<DirectAccess>(&()).await, approved);
+        assert_eq!(
+            untimed(owner.call::<DirectAccess>(&()).await),
+            untimed(approved)
+        );
         println!("unrelated workspace hello left invitation, presence and grants unchanged; original invitation then wrote one pinned grant and rejected its replay");
         drop(paired);
         drop(owner);

@@ -1,9 +1,9 @@
 //! Share (legacy `ShareDialog`, `PairingCode`, `WorkspaceDevices`): who can
-//! join the workspace, a one-time code for the next device (each one
-//! confirmed first), and the devices that joined. Picking wider access is the
+//! join the workspace, an invite (a one-time link as a QR and as text), and
+//! the devices with access. Picking wider access, or an invite, is the
 //! person's consent; narrower access asks first, since it cuts devices off.
 //!
-//! "Host computer only" is Direct access off and "Nearby only" is the Direct
+//! "Host computer only" is Direct access off and "Nearby" is the Direct
 //! listener on this machine's local network address. "Anywhere" needs Cate
 //! Connect, which the native runtime does not have yet: choosing it fails.
 
@@ -14,26 +14,37 @@ use super::{
         metrics::{TEXT_MD, TEXT_XS},
         ui_px,
     },
-    worker::Request,
+    worker::{PresenceScreen, Request},
 };
 use cate_client::{ConnectionAttempt, ReconnectState};
 use cate_desktop::{
     DesktopWorkspace, DirectAccessCommand, DirectAccessResponse, LocalReconnectSession,
 };
+use cate_foundation::device_id;
 use cate_model::EpochId;
-use cate_protocol::runtime_rpc::{self as rpc, SameNetworkProblem};
-use gpui_kit::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, Role, Task,
-    base::Disableable,
-    component::{ActiveTheme, Selectable, Sizable, button::ButtonVariants},
-    div,
-    prelude::*,
+use cate_protocol::{
+    pairing::{PAIRING_WEB_LINK, parse_direct_device_key},
+    runtime_rpc::{self as rpc, SameNetworkProblem},
 };
+use gpui_kit::{
+    AnyElement, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement, Role, Task,
+    base::Disableable,
+    black, canvas,
+    component::{
+        ActiveTheme, Selectable, Sizable,
+        button::{Button, ButtonVariants},
+        tooltip::Tooltip,
+    },
+    div, fill, point,
+    prelude::*,
+    px, size, white,
+};
+use qrcodegen::{QrCode, QrCodeEcc};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
     num::NonZeroU64,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
 
@@ -60,21 +71,9 @@ pub(super) enum Access {
 
 impl Access {
     const ALL: [(Self, &'static str, &'static str); 3] = [
-        (
-            Self::HostOnly,
-            "Host computer only",
-            "Only the machine the workspace runs on can open it.",
-        ),
-        (
-            Self::Nearby,
-            "Nearby only",
-            "Paired devices can join while they are on the same network.",
-        ),
-        (
-            Self::Anywhere,
-            "Anywhere",
-            "Invited devices can join from any network.",
-        ),
+        (Self::HostOnly, "Host computer only", ""),
+        (Self::Nearby, "Nearby", "same network"),
+        (Self::Anywhere, "Anywhere", "any network"),
     ];
 
     fn of(mode: rpc::DirectNetworkMode) -> Self {
@@ -95,6 +94,16 @@ pub(super) struct ShownCode {
 }
 
 impl ShownCode {
+    /// Opens Cate on the device that scans or follows it. The code stays in
+    /// the fragment, which no browser sends.
+    pub(super) fn link(&self) -> Zeroizing<String> {
+        Zeroizing::new(format!("{PAIRING_WEB_LINK}{}", self.code.as_str()))
+    }
+
+    fn expired(&self) -> bool {
+        self.seconds_left() == 0
+    }
+
     fn seconds_left(&self) -> u64 {
         CODE_LIFETIME
             .saturating_sub(self.issued.elapsed())
@@ -115,6 +124,8 @@ pub(super) struct ShareScreen {
     pub(super) removing: Option<String>,
     /// The narrower access waiting for confirmation.
     pub(super) narrowing: Option<Access>,
+    /// Whether the invite row is open.
+    pub(super) invite: bool,
     pub(super) code: Option<ShownCode>,
 }
 
@@ -139,16 +150,17 @@ pub(super) enum ShareIntent {
         scope: ShareScope,
         confirmed: bool,
     },
-    /// Create Invite, pressed under the warning that whoever joins can use
-    /// this machine as its user: the confirmation the runtime requires for
-    /// each code. With access off, `bind` turns on Nearby only first.
-    CreateInvite {
+    /// Opens or closes the invite row. Opening it, above the line saying what
+    /// invited devices can do, is the confirmation the runtime requires for a
+    /// code. With access off, `bind` turns on Nearby first.
+    Invite {
         scope: ShareScope,
         bind: Option<SocketAddr>,
     },
-    /// New code: the shown code ends and the next one is confirmed again.
+    /// Another code in the open row, after one failed or ran out.
     NewCode {
         scope: ShareScope,
+        bind: Option<SocketAddr>,
     },
     AskRemove {
         scope: ShareScope,
@@ -183,7 +195,7 @@ pub(super) struct WorkspaceShare {
     pending: Option<Operation>,
     reload: bool,
     reload_network: bool,
-    /// Create Invite was pressed: a code follows once access allows it.
+    /// A code was asked for and follows once access allows it.
     inviting: bool,
 }
 
@@ -218,8 +230,8 @@ impl WorkspaceShare {
         let scope = match &intent {
             ShareIntent::Choose { scope, .. }
             | ShareIntent::ConfirmNarrowing { scope, .. }
-            | ShareIntent::CreateInvite { scope, .. }
-            | ShareIntent::NewCode { scope }
+            | ShareIntent::Invite { scope, .. }
+            | ShareIntent::NewCode { scope, .. }
             | ShareIntent::AskRemove { scope, .. }
             | ShareIntent::ConfirmRemove { scope, .. } => scope,
             ShareIntent::Toggle => unreachable!("toggle handled above"),
@@ -238,29 +250,16 @@ impl WorkspaceShare {
                     self.set_network(client, rpc::DirectNetworkMode::Off);
                 }
             }
-            ShareIntent::CreateInvite { bind, .. } => {
-                if self.inviting || self.screen.code.is_some() {
-                    return;
-                }
-                self.screen.error = None;
-                self.inviting = true;
-                if self.screen.current() == Some(Access::HostOnly) {
-                    // Legacy: confirming turns on same-network access first.
-                    match bind {
-                        Some(bind) => {
-                            self.set_network(client, rpc::DirectNetworkMode::Direct { bind })
-                        }
-                        None => self.fail_invite(SameNetworkProblem::NoPrivateAddress.message()),
-                    }
-                } else {
-                    self.advance_invite(client);
-                }
+            ShareIntent::Invite { bind, .. } if !self.screen.invite => {
+                self.screen.invite = true;
+                self.start_invite(client, bind);
             }
-            ShareIntent::NewCode { .. } => {
-                let Some(shown) = self.screen.code.take() else {
-                    return;
-                };
-                if let Some(access) = &self.screen.access
+            ShareIntent::Invite { .. } => {
+                self.screen.invite = false;
+                self.screen.error = None;
+                self.inviting = false;
+                if let Some(shown) = self.screen.code.take()
+                    && let Some(access) = &self.screen.access
                     && access.pending_invitation_id == Some(shown.id)
                 {
                     let command = DirectAccessCommand::Cancel(rpc::DirectCancelInvitationRequest {
@@ -270,10 +269,19 @@ impl WorkspaceShare {
                     self.queue(client, command, Operation::Cancel);
                 }
             }
+            ShareIntent::NewCode { bind, .. } => {
+                if self.screen.invite && !self.inviting {
+                    self.screen.code = None;
+                    self.start_invite(client, bind);
+                }
+            }
             ShareIntent::AskRemove { key, .. } => {
-                if self.screen.access.as_ref().is_some_and(|access| {
-                    access.can_manage && access.approved_devices.contains(&key)
-                }) {
+                if self
+                    .screen
+                    .access
+                    .as_ref()
+                    .is_some_and(|access| access.can_manage && lists(access, &key))
+                {
                     self.screen.removing = Some(key);
                 }
             }
@@ -282,9 +290,12 @@ impl WorkspaceShare {
                     return;
                 }
                 self.screen.removing = None;
-                let Some(access) = self.screen.access.as_ref().filter(|access| {
-                    confirmed && access.can_manage && access.approved_devices.contains(&key)
-                }) else {
+                let Some(access) = self
+                    .screen
+                    .access
+                    .as_ref()
+                    .filter(|access| confirmed && access.can_manage && lists(access, &key))
+                else {
                     return;
                 };
                 let command = DirectAccessCommand::Revoke(rpc::DirectRevokeRequest {
@@ -347,7 +358,21 @@ impl WorkspaceShare {
         self.queue(client, command, Operation::ChangeNetwork);
     }
 
-    /// The next step toward the code Create Invite asked for: end a code
+    /// Asks for a code, turning on same-network access first (legacy).
+    fn start_invite(&mut self, client: &mut LocalReconnectSession, bind: Option<SocketAddr>) {
+        self.screen.error = None;
+        self.inviting = true;
+        if self.screen.current() != Some(Access::HostOnly) {
+            self.advance_invite(client);
+            return;
+        }
+        match bind {
+            Some(bind) => self.set_network(client, rpc::DirectNetworkMode::Direct { bind }),
+            None => self.fail_invite(SameNetworkProblem::NoPrivateAddress.message()),
+        }
+    }
+
+    /// The next step toward the code that was asked for: end a code
     /// still pending, then ask for a new one.
     fn advance_invite(&mut self, client: &mut LocalReconnectSession) {
         if !self.inviting || self.pending.is_some() || self.reload || self.reload_network {
@@ -442,6 +467,7 @@ impl WorkspaceShare {
                     {
                         // A code carries the access it was made for.
                         self.screen.code = None;
+                        self.screen.invite = self.inviting;
                     }
                     self.screen.network = Some(Arc::new(snapshot));
                 }
@@ -450,11 +476,13 @@ impl WorkspaceShare {
                     self.screen.access = None;
                     self.screen.removing = None;
                     self.screen.code = None;
+                    self.screen.invite = self.inviting;
                     self.reload_network = false;
                 }
                 (Operation::Inspect, Ok(DirectAccessResponse::Snapshot(snapshot))) => {
                     if self.screen.removing.as_ref().is_some_and(|key| {
-                        !snapshot.can_manage || !snapshot.approved_devices.contains(key)
+                        let snapshot = &snapshot;
+                        !snapshot.can_manage || !lists(snapshot, key)
                     }) {
                         self.screen.removing = None;
                     }
@@ -505,8 +533,20 @@ impl WorkspaceShare {
             self.reload = false;
             self.pending = Some(Operation::Inspect);
         }
+        // A fresh code takes over when the shown one runs out.
+        if !self.inviting
+            && self.screen.error.is_none()
+            && self.screen.code.as_ref().is_some_and(ShownCode::expired)
+        {
+            self.screen.code = None;
+            self.inviting = true;
+        }
         self.advance_invite(client);
     }
+}
+
+fn lists(access: &rpc::DirectAccessSnapshot, key: &str) -> bool {
+    access.devices.iter().any(|device| device.device_key == key)
 }
 
 fn live_binding(client: &LocalReconnectSession) -> Option<(ConnectionAttempt, &EpochId)> {
@@ -535,17 +575,27 @@ fn same_network_bind() -> Option<SocketAddr> {
     Some(SocketAddr::new(ip, port))
 }
 
-/// What the dialog keeps for itself: the countdown's repaint and when the
-/// code was copied.
+/// What the dialog keeps for itself: the code's countdown and picture, and
+/// what was copied when.
 pub(super) struct ShareLocal {
     scope: ShareScope,
     ticker: Option<Task<()>>,
-    copied: Option<Instant>,
+    qr: Option<(NonZeroU64, Option<Arc<QrCode>>)>,
+    copied: Option<(Copied, Instant)>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Copied {
+    Code,
+    Link,
+}
+
+type Send = Arc<dyn Fn(&mut WorkspacesView, ShareIntent, &mut Context<WorkspacesView>)>;
 
 pub(super) fn render(
     local: &mut Option<ShareLocal>,
     screen: &ShareScreen,
+    presence: Option<&PresenceScreen>,
     folder: &DesktopWorkspace,
     cx: &mut Context<WorkspacesView>,
 ) -> Option<AnyElement> {
@@ -560,33 +610,45 @@ pub(super) fn render(
         *local = Some(ShareLocal {
             scope: screen.scope.clone(),
             ticker: None,
+            qr: None,
             copied: None,
         });
     }
     let state = local.as_mut().expect("Share state initialized");
-    let counting = screen
-        .code
-        .as_ref()
-        .is_some_and(|code| code.seconds_left() > 0);
-    if !counting {
-        state.ticker = None;
-    } else if state.ticker.is_none() {
-        state.ticker = Some(cx.spawn(async move |view, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if view.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
+    match &screen.code {
+        None => {
+            state.ticker = None;
+            state.qr = None;
+            state.copied = None;
+        }
+        Some(shown) => {
+            if state.qr.as_ref().is_none_or(|(id, _)| *id != shown.id) {
+                let qr = QrCode::encode_text(&shown.link(), QrCodeEcc::Medium);
+                state.qr = Some((shown.id, qr.ok().map(Arc::new)));
+                state.copied = None;
             }
-        }));
+            if shown.expired() {
+                state.ticker = None;
+            } else if state.ticker.is_none() {
+                state.ticker = Some(cx.spawn(async move |view, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        if view.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            }
+        }
     }
+    let qr = state.qr.as_ref().and_then(|(_, qr)| qr.clone());
     let copied = state
         .copied
-        .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
-    let theme = cx.cate().app.clone();
-    let send = {
+        .filter(|(_, at)| at.elapsed() < Duration::from_secs(2))
+        .map(|(what, _)| what);
+    let send: Send = {
         let folder = folder.clone();
-        move |view: &mut WorkspacesView, intent, cx: &mut Context<WorkspacesView>| {
+        Arc::new(move |view, intent, cx| {
             view.request(
                 Request::Share {
                     folder: folder.clone(),
@@ -594,486 +656,591 @@ pub(super) fn render(
                 },
                 cx,
             )
-        }
+        })
     };
+    let theme = cx.cate().app.clone();
+    let current = screen.current();
+    Some(
+        div()
+            .id("workspace-share-panel")
+            .flex()
+            .flex_col()
+            .gap_px()
+            .px_2()
+            .pt_1()
+            .pb_3()
+            .child(section("Who can join", None, cx))
+            .child(access_rows(screen, &send, cx))
+            .children(
+                (screen.narrowing == Some(Access::HostOnly)).then(|| narrowing(screen, &send, cx)),
+            )
+            .children(
+                screen
+                    .code
+                    .as_ref()
+                    .and_then(|code| code.problem)
+                    .filter(|_| current == Some(Access::Nearby))
+                    .map(|problem| {
+                        div()
+                            .id("share-same-network-problem")
+                            .role(Role::Alert)
+                            .px_2()
+                            .py_1()
+                            .text_size(ui_px(TEXT_XS))
+                            .text_color(cx.theme().warning)
+                            .child(problem.message())
+                    }),
+            )
+            .child(invite_row(screen, &send, cx))
+            .when(screen.invite, |panel| {
+                panel.child(pairing_code(screen, qr, copied, &send, cx))
+            })
+            .children(
+                screen
+                    .error
+                    .clone()
+                    .filter(|_| !screen.invite)
+                    .map(|error| error_line(error, cx)),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_size(ui_px(11.0))
+                    .text_color(theme.text_muted)
+                    .child("Invited devices can read files and run commands as you."),
+            )
+            .child(devices(screen, presence, &send, cx))
+            .into_any_element(),
+    )
+}
+
+/// A small heading, with how many rows follow.
+fn section(label: &'static str, count: Option<usize>, cx: &Context<WorkspacesView>) -> AnyElement {
+    div()
+        .flex()
+        .gap_1p5()
+        .px_2()
+        .pt_1p5()
+        .pb_0p5()
+        .text_size(ui_px(11.0))
+        .text_color(cx.cate().app.text_muted)
+        .child(label)
+        .children(
+            count
+                .filter(|count| *count > 0)
+                .map(|count| count.to_string()),
+        )
+        .into_any_element()
+}
+
+/// A full-width row: its label, what follows it, and whether it is on.
+fn row(
+    id: &'static str,
+    label: &'static str,
+    detail: &'static str,
+    on: bool,
+    cx: &Context<WorkspacesView>,
+) -> Button {
+    let theme = cx.cate().app.clone();
+    Button::new(id)
+        .ghost()
+        .w_full()
+        .accessibility_label(label)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_size(ui_px(TEXT_MD))
+                        .text_color(theme.text_primary)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(ui_px(TEXT_XS))
+                        .text_color(theme.text_muted)
+                        .child(detail),
+                )
+                .child(
+                    div()
+                        .w(ui_px(14.0))
+                        .flex_none()
+                        .when(on, |mark| mark.child(design::icon(Glyph::Check))),
+                ),
+        )
+}
+
+fn access_rows(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
     let current = screen.current();
     let can_change = screen
         .network
         .as_ref()
         .is_some_and(|network| network.can_change);
-    let blocked = screen.busy || screen.narrowing.is_some();
-
-    let mut choices = div()
+    div()
         .id("share-access")
         .role(Role::Group)
         .aria_label("Who can join")
         .flex()
         .flex_col()
-        .gap_px();
-    for (access, label, detail) in Access::ALL {
-        let on = current == Some(access);
+        .gap_px()
+        .children(Access::ALL.map(|(access, label, detail)| {
+            let on = current == Some(access);
+            let send = send.clone();
+            let scope = screen.scope.clone();
+            bind_button_action(
+                row(label, label, detail, on, cx)
+                    .selected(on)
+                    .disabled(!can_change || screen.busy || screen.narrowing.is_some()),
+                cx,
+                move |view, _, cx| {
+                    let bind = (access == Access::Nearby).then(same_network_bind).flatten();
+                    let scope = scope.clone();
+                    send(
+                        view,
+                        ShareIntent::Choose {
+                            scope,
+                            access,
+                            bind,
+                        },
+                        cx,
+                    )
+                },
+            )
+        }))
+        .into_any_element()
+}
+
+fn narrowing(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
+    let answer = |id: &'static str, label: &'static str, confirmed: bool| {
         let send = send.clone();
         let scope = screen.scope.clone();
-        choices = choices.child(bind_button_action(
-            gpui_kit::component::button::Button::new(label)
-                .ghost()
-                .w_full()
-                .selected(on)
-                .accessibility_label(label)
-                .disabled(!can_change || blocked)
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap_2p5()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .items_start()
-                                .child(
-                                    div()
-                                        .text_size(ui_px(TEXT_MD))
-                                        .text_color(theme.text_primary)
-                                        .child(label),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(TEXT_XS))
-                                        .text_color(theme.text_muted)
-                                        .truncate()
-                                        .child(detail),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(ui_px(16.0))
-                                .flex_none()
-                                .when(on, |mark| mark.child(design::icon(Glyph::Check))),
-                        ),
+        let button = if confirmed {
+            design::primary_button(id, label)
+        } else {
+            design::button(id, label)
+        };
+        bind_button_action(button.small(), cx, move |view, _, cx| {
+            let scope = scope.clone();
+            send(view, ShareIntent::ConfirmNarrowing { scope, confirmed }, cx)
+        })
+    };
+    div()
+        .id("share-narrowing")
+        .role(Role::Alert)
+        .px_2()
+        .py_1()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .text_size(ui_px(TEXT_XS))
+                .text_color(cx.theme().warning)
+                .child("Every paired device disconnects, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?"),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(answer("share-keep-access", "Cancel", false))
+                .child(answer("share-narrow-access", "Continue", true)),
+        )
+        .into_any_element()
+}
+
+fn invite_row(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
+    let can_invite = match screen.current() {
+        Some(Access::HostOnly) => screen
+            .network
+            .as_ref()
+            .is_some_and(|network| network.can_change),
+        Some(_) => screen
+            .access
+            .as_ref()
+            .is_some_and(|access| access.can_manage && access.bound.is_some()),
+        None => false,
+    };
+    let send = send.clone();
+    let scope = screen.scope.clone();
+    let off = !screen.invite && screen.current() == Some(Access::HostOnly);
+    div()
+        .id("share-invite")
+        .mt_1()
+        .aria_expanded(screen.invite)
+        .child(bind_button_action(
+            row("share-invite-row", "Invite a device", "", false, cx)
+                .selected(screen.invite)
+                .disabled(
+                    !(can_invite || screen.invite) || screen.busy || screen.narrowing.is_some(),
                 ),
             cx,
             move |view, _, cx| {
-                let bind = (access == Access::Nearby).then(same_network_bind).flatten();
-                send(
-                    view,
-                    ShareIntent::Choose {
-                        scope: scope.clone(),
-                        access,
-                        bind,
-                    },
-                    cx,
-                )
+                let bind = off.then(same_network_bind).flatten();
+                let scope = scope.clone();
+                send(view, ShareIntent::Invite { scope, bind }, cx)
             },
-        ));
-    }
-    if screen.narrowing == Some(Access::HostOnly) {
-        let confirm = |id: &'static str, label: &'static str, confirmed: bool| {
-            let send = send.clone();
-            let scope = screen.scope.clone();
-            let button = if confirmed {
-                design::primary_button(id, label)
-            } else {
-                design::button(id, label)
-            };
-            bind_button_action(button.small(), cx, move |view, _, cx| {
-                send(
-                    view,
-                    ShareIntent::ConfirmNarrowing {
-                        scope: scope.clone(),
-                        confirmed,
-                    },
-                    cx,
-                )
-            })
-        };
-        choices = choices.child(
-            div()
-                .id("share-narrowing")
-                .role(Role::Alert)
-                .mt_1()
-                .px_2p5()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(ui_px(TEXT_XS))
-                        .text_color(cx.theme().warning)
-                        .child("Every paired device disconnects, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(confirm("share-keep-access", "Cancel", false))
-                        .child(confirm("share-narrow-access", "Continue", true)),
-                ),
-        );
-    }
-    if let Some(problem) = screen
-        .code
-        .as_ref()
-        .and_then(|code| code.problem)
-        .filter(|_| current == Some(Access::Nearby))
-    {
-        choices = choices.child(
-            div()
-                .id("share-same-network-problem")
-                .role(Role::Alert)
-                .mt_1()
-                .px_2p5()
-                .text_size(ui_px(TEXT_XS))
-                .text_color(cx.theme().warning)
-                .child(problem.message()),
-        );
-    }
+        ))
+        .into_any_element()
+}
 
-    let code = match &screen.code {
-        None => {
-            let can_invite = match current {
-                Some(Access::HostOnly) => can_change,
-                Some(_) => screen
-                    .access
-                    .as_ref()
-                    .is_some_and(|access| access.can_manage && access.bound.is_some()),
-                None => false,
-            };
-            let create = {
-                let send = send.clone();
-                let scope = screen.scope.clone();
-                let off = current == Some(Access::HostOnly);
-                bind_button_action(
-                    design::primary_button("share-create-invite", "Create Invite")
-                        .disabled(!can_invite || blocked),
-                    cx,
-                    move |view, _, cx| {
-                        let bind = off.then(same_network_bind).flatten();
-                        send(
-                            view,
-                            ShareIntent::CreateInvite {
-                                scope: scope.clone(),
-                                bind,
-                            },
-                            cx,
-                        )
-                    },
-                )
-            };
-            let cancel = {
-                let send = send.clone();
-                bind_button_action(
-                    design::button("share-cancel", "Cancel"),
-                    cx,
-                    move |view, _, cx| send(view, ShareIntent::Toggle, cx),
-                )
-            };
+/// The one-time code under the invite row (legacy `PairingCode`).
+fn pairing_code(
+    screen: &ShareScreen,
+    qr: Option<Arc<QrCode>>,
+    copied: Option<Copied>,
+    send: &Send,
+    cx: &Context<WorkspacesView>,
+) -> AnyElement {
+    let theme = cx.cate().app.clone();
+    let shown = screen.code.as_ref();
+    let expired = shown.is_some_and(ShownCode::expired);
+    let copy = |what: Copied, shown: &ShownCode| {
+        let done = copied == Some(what);
+        let (id, label, glyph) = match what {
+            Copied::Code => ("share-copy-code", "Copy pairing code", Glyph::Files),
+            Copied::Link => ("share-copy-link", "Copy pairing link", Glyph::ExternalLink),
+        };
+        let text = match what {
+            Copied::Code => Zeroizing::new(shown.code.as_str().to_owned()),
+            Copied::Link => shown.link(),
+        };
+        bind_button_action(
+            design::icon_button(
+                id,
+                if done { Glyph::Check } else { glyph },
+                if done { "Copied" } else { label },
+            )
+            .xsmall()
+            .disabled(expired),
+            cx,
+            move |view, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.as_str().to_owned()));
+                if let Some(local) = &mut view.share_local {
+                    local.copied = Some((what, Instant::now()));
+                }
+                cx.notify();
+            },
+        )
+    };
+    let again = (expired || (shown.is_none() && screen.error.is_some())).then(|| {
+        let send = send.clone();
+        let scope = screen.scope.clone();
+        let off = screen.current() == Some(Access::HostOnly);
+        bind_button_action(
+            design::button("share-new-code", "New code")
+                .small()
+                .disabled(screen.busy),
+            cx,
+            move |view, _, cx| {
+                let bind = off.then(same_network_bind).flatten();
+                let scope = scope.clone();
+                send(view, ShareIntent::NewCode { scope, bind }, cx)
+            },
+        )
+    });
+    div()
+        .id("share-code")
+        .role(Role::Group)
+        .aria_label("Pairing code")
+        .mb_1()
+        .px_2()
+        .py_1p5()
+        .flex()
+        .gap_3()
+        .children(qr.map(|qr| qr_picture(qr).when(expired, |qr| qr.opacity(0.2))))
+        .child(
             div()
-                .id("share-confirm")
-                .role(Role::Group)
-                .aria_label("Confirm sharing")
-                .mx_2p5()
-                .px_4()
-                .py_3p5()
+                .min_w_0()
+                .flex_1()
                 .flex()
                 .flex_col()
-                .gap_3()
-                .rounded(ui_px(12.0))
-                .bg(theme.hover)
-                .child(
+                .justify_center()
+                .gap_1p5()
+                .map(|column| match again {
+                    Some(again) => column.child(div().flex().child(again)),
+                    None => column.child(
+                        div()
+                            .text_size(ui_px(TEXT_XS))
+                            .text_color(theme.text_secondary)
+                            .child(if shown.is_some() {
+                                "Scan with your iPhone camera, or paste the code in Join Workspace on another computer"
+                            } else {
+                                "Creating a code…"
+                            }),
+                    ),
+                })
+                .children(shown.map(|shown| {
+                    let code = shown.code.as_str().to_owned();
                     div()
                         .flex()
-                        .flex_col()
+                        .items_start()
                         .gap_1()
-                        .child(
-                            div()
-                                .text_size(ui_px(TEXT_MD))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .child("Anyone who joins can use this computer as you"),
-                        )
-                        .child(
-                            div()
-                                .text_size(ui_px(TEXT_XS))
-                                .text_color(theme.text_muted)
-                                .child(format!(
-                                    "Full access to commands, files and local services. Only invite people you trust.{}",
-                                    if current == Some(Access::HostOnly) {
-                                        " Turns on same-network access first."
-                                    } else {
-                                        ""
-                                    }
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .gap_2()
-                        .child(cancel)
-                        .child(create),
-                )
-                .children(error_line(screen, cx))
-                .into_any_element()
-        }
-        Some(shown) => {
-            let left = shown.seconds_left();
-            let expired = left == 0;
-            let copy = {
-                let code = Arc::clone(&shown.code);
-                bind_button_action(
-                    design::icon_button(
-                        "share-copy-code",
-                        if copied { Glyph::Check } else { Glyph::Files },
-                        if copied {
-                            "Copied"
-                        } else {
-                            "Copy pairing code"
-                        },
-                    )
-                    .xsmall()
-                    .disabled(expired),
-                    cx,
-                    move |view, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(code.as_str().to_owned()));
-                        if let Some(local) = &mut view.share_local {
-                            local.copied = Some(Instant::now());
-                        }
-                        cx.notify();
-                    },
-                )
-            };
-            let renew = {
-                let send = send.clone();
-                let scope = screen.scope.clone();
-                let button = if expired {
-                    design::primary_button("share-new-code", "New code")
-                } else {
-                    design::button("share-new-code", "New code")
-                };
-                bind_button_action(
-                    button
-                        .small()
-                        .icon(design::icon(Glyph::RefreshCw))
-                        .disabled(screen.busy),
-                    cx,
-                    move |view, _, cx| {
-                        send(
-                            view,
-                            ShareIntent::NewCode {
-                                scope: scope.clone(),
-                            },
-                            cx,
-                        )
-                    },
-                )
-            };
-            div()
-                .id("share-code")
-                .role(Role::Group)
-                .aria_label("Pairing code")
-                .mx_2p5()
-                .p_3p5()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .rounded(ui_px(12.0))
-                .bg(theme.hover)
-                .child(
-                    div()
-                        .text_size(ui_px(14.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .child("Invite to this workspace"),
-                )
-                .child(
-                    div()
-                        .text_size(ui_px(TEXT_XS))
-                        .text_color(theme.text_muted)
-                        .child("On the other device, type the code under \"Join Workspace\"."),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
                         .child(
                             div()
                                 .id("share-code-text")
                                 .role(Role::Label)
-                                .aria_label(shown.code.as_str().to_owned())
+                                .aria_label(code.clone())
                                 .min_w_0()
                                 .flex_1()
                                 .font_family("monospace")
-                                .text_size(ui_px(TEXT_MD))
+                                .text_size(ui_px(11.0))
                                 .text_color(if expired {
                                     theme.text_muted
                                 } else {
                                     theme.text_primary
                                 })
                                 .when(expired, |code| code.line_through())
-                                .child(shown.code.as_str().to_owned()),
+                                .child(code),
                         )
-                        .child(copy),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_size(ui_px(TEXT_XS))
-                                .text_color(if expired {
-                                    cx.theme().danger
-                                } else {
-                                    theme.text_muted
-                                })
-                                .child(if expired {
-                                    "Expired.".to_owned()
-                                } else {
-                                    format!(
-                                        "Works once. Expires in {}:{:02}.",
-                                        left / 60,
-                                        left % 60
-                                    )
-                                }),
-                        )
-                        .child(renew),
-                )
-                .children(error_line(screen, cx))
-                .into_any_element()
-        }
-    };
-
-    Some(
-        div()
-            .id("workspace-share-panel")
-            .flex()
-            .flex_col()
-            .gap_4()
-            .px_2()
-            .pt_1()
-            .pb_3()
-            .child(choices)
-            .child(code)
-            .child(devices(screen, &send, cx))
-            .into_any_element(),
-    )
+                        .child(copy(Copied::Code, shown))
+                        .child(copy(Copied::Link, shown))
+                }))
+                .children(screen.error.clone().map(|error| error_line(error, cx))),
+        )
+        .into_any_element()
 }
 
-fn error_line(screen: &ShareScreen, cx: &Context<WorkspacesView>) -> Option<AnyElement> {
-    screen.error.as_ref().map(|error| {
-        div()
-            .id("share-error")
-            .role(Role::Alert)
-            .text_size(ui_px(TEXT_XS))
-            .text_color(cx.theme().danger)
-            .child(error.clone())
-            .into_any_element()
-    })
+/// The link as a QR, drawn here. Black on white in every theme, so cameras
+/// read it. Larger than Electron's 76 pixels: a Direct code is longer, and
+/// its modules need two pixels each.
+fn qr_picture(qr: Arc<QrCode>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    const MARGIN: i32 = 2;
+    div()
+        .id("share-qr")
+        .role(Role::Image)
+        .aria_label("Pairing QR code")
+        .size(ui_px(132.0))
+        .flex_none()
+        .rounded(ui_px(5.0))
+        .overflow_hidden()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    window.paint_quad(fill(bounds, white()));
+                    let modules = qr.size();
+                    // Whole device pixels keep every module the same size.
+                    let scale = window.scale_factor();
+                    let room = bounds.size.width.min(bounds.size.height).as_f32() * scale;
+                    let module = (room / (modules + 2 * MARGIN) as f32).floor().max(1.0) / scale;
+                    let inset = (room / scale - module * modules as f32) / 2.0;
+                    let inset = (inset * scale).round() / scale;
+                    for y in 0..modules {
+                        let mut x = 0;
+                        while x < modules {
+                            let start = x;
+                            while x < modules && qr.get_module(x, y) {
+                                x += 1;
+                            }
+                            if x > start {
+                                let at = |cells: i32| px(inset + module * cells as f32);
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        bounds.origin + point(at(start), at(y)),
+                                        size(px(module * (x - start) as f32), px(module)),
+                                    ),
+                                    black(),
+                                ));
+                            }
+                            x += 1;
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
 }
 
-/// Legacy `WorkspaceDevices`: every device with access, each removable.
+fn error_line(error: String, cx: &Context<WorkspacesView>) -> AnyElement {
+    div()
+        .id("share-error")
+        .role(Role::Alert)
+        .px_2()
+        .text_size(ui_px(TEXT_XS))
+        .text_color(cx.theme().danger)
+        .child(error)
+        .into_any_element()
+}
+
+/// Legacy `relativeTime`.
+fn relative_time(then_ms: u64, now_ms: u64) -> String {
+    let ago =
+        |count: u64, unit: &str| format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" });
+    let rounded = |value: u64, by: u64| (value + by / 2) / by;
+    let seconds = rounded(now_ms.saturating_sub(then_ms), 1000);
+    let minutes = rounded(seconds, 60);
+    let hours = rounded(minutes, 60);
+    match (seconds, minutes, hours) {
+        (..60, _, _) => "just now".into(),
+        (_, ..60, _) => ago(minutes, "minute"),
+        (_, _, ..24) => ago(hours, "hour"),
+        _ => ago(rounded(hours, 24), "day"),
+    }
+}
+
+/// Legacy `WorkspaceDevices`: every device that has opened the workspace,
+/// paired or as a user of its machine, each removable.
 fn devices(
     screen: &ShareScreen,
-    send: &(impl Fn(&mut WorkspacesView, ShareIntent, &mut Context<WorkspacesView>) + Clone + 'static),
+    presence: Option<&PresenceScreen>,
+    send: &Send,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
     let theme = cx.cate().app.clone();
-    let listed = screen
-        .access
-        .as_ref()
-        .map(|access| &access.approved_devices);
-    let can_manage = screen
-        .access
-        .as_ref()
-        .is_some_and(|access| access.can_manage);
+    let access = screen.access.as_deref();
+    let listed = access.map_or(&[][..], |access| &access.devices);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64);
     let mut list = div()
         .id("share-devices")
         .role(Role::List)
         .aria_label("Devices")
         .flex()
         .flex_col()
+        .gap_px()
         .max_h(ui_px(180.0))
         .overflow_y_scroll();
-    for (index, device) in listed.into_iter().flatten().enumerate() {
-        let remove_label = format!("Remove {device}");
-        let mut row = div().flex().items_center().gap_3().py_2().child(
+    for (index, device) in listed.iter().enumerate() {
+        let id = parse_direct_device_key(&device.device_key)
+            .map(|key| device_id(&key))
+            .unwrap_or_default();
+        let own = presence.is_some_and(|presence| presence.device == id);
+        let here = own
+            || presence.is_some_and(|presence| {
+                presence
+                    .collaborators
+                    .iter()
+                    .any(|entry| entry.device == id)
+            });
+        let name = if device.name.is_empty() {
+            "New device"
+        } else {
+            &device.name
+        };
+        let how = if device.paired {
+            "Paired"
+        } else {
+            "Joined as this machine's user"
+        };
+        let tooltip = format!("{how} · fingerprint {}", &id[..id.len().min(16)]);
+        let seen = if here {
+            "here now".into()
+        } else {
+            device
+                .last_seen_ms
+                .map(|seen| relative_time(seen, now))
+                .unwrap_or_default()
+        };
+        let removing = screen.removing.as_ref() == Some(&device.device_key);
+        let mut row =
             div()
-                .min_w_0()
-                .flex_1()
+                .id(("share-device", index))
+                .group(format!("share-device-{index}"))
+                .role(Role::ListItem)
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .min_h(ui_px(28.0))
                 .flex()
-                .flex_col()
+                .items_center()
+                .gap_2p5()
+                .px_2()
+                .rounded(ui_px(6.0))
+                .hover(|row| row.bg(theme.hover))
                 .child(
                     div()
-                        .truncate()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_1()
                         .text_size(ui_px(TEXT_MD))
                         .text_color(theme.text_primary)
-                        .child(device.clone()),
+                        .child(name.to_owned())
+                        .child(div().text_color(theme.text_muted).child(
+                            match (own, device.paired) {
+                                (true, true) => "(this device)",
+                                (true, false) => "(this device) · as this machine's user",
+                                (false, true) => "",
+                                (false, false) => "· as this machine's user",
+                            },
+                        )),
                 )
                 .child(
                     div()
-                        .text_size(ui_px(11.0))
+                        .flex_none()
+                        .text_size(ui_px(TEXT_XS))
                         .text_color(theme.text_muted)
-                        .child("Has access"),
-                ),
-        );
-        if can_manage && screen.removing.as_ref() != Some(device) {
+                        .child(seen),
+                );
+        if access.is_some_and(|access| access.can_manage) && !removing {
             let send = send.clone();
             let scope = screen.scope.clone();
-            let key = device.clone();
-            row = row.child(bind_button_action(
-                design::icon_button(("share-remove-device", index), Glyph::Close, remove_label)
-                    .xsmall()
-                    .disabled(screen.busy || screen.removing.is_some()),
-                cx,
-                move |view, _, cx| {
-                    send(
-                        view,
-                        ShareIntent::AskRemove {
-                            scope: scope.clone(),
-                            key: key.clone(),
-                        },
+            let key = device.device_key.clone();
+            row = row.child(
+                div()
+                    .opacity(0.0)
+                    .group_hover(format!("share-device-{index}"), |remove| {
+                        remove.opacity(1.0)
+                    })
+                    .child(bind_button_action(
+                        design::icon_button(
+                            ("share-remove-device", index),
+                            Glyph::Close,
+                            format!("Remove {name}"),
+                        )
+                        .xsmall()
+                        .disabled(screen.busy || screen.removing.is_some()),
                         cx,
-                    )
-                },
-            ));
+                        move |view, _, cx| {
+                            let (scope, key) = (scope.clone(), key.clone());
+                            send(view, ShareIntent::AskRemove { scope, key }, cx)
+                        },
+                    )),
+            );
         }
         list = list.child(row);
-        if screen.removing.as_ref() == Some(device) {
+        if removing {
             let answer = |label: &'static str, confirmed: bool| {
                 let send = send.clone();
                 let scope = screen.scope.clone();
-                let key = device.clone();
+                let key = device.device_key.clone();
                 let button = if confirmed {
                     design::primary_button((label, index), label)
                 } else {
                     design::button((label, index), label)
                 };
                 bind_button_action(button.small(), cx, move |view, _, cx| {
+                    let (scope, key) = (scope.clone(), key.clone());
                     send(
                         view,
                         ShareIntent::ConfirmRemove {
-                            scope: scope.clone(),
-                            key: key.clone(),
+                            scope,
+                            key,
                             confirmed,
                         },
                         cx,
                     )
                 })
             };
+            let consequence = if device.paired {
+                "It can no longer open this workspace until it pairs again."
+            } else {
+                "It is disconnected, and comes back when it opens the workspace again as a user of this machine."
+            };
             list = list.child(
                 div()
                     .id(("share-removing", index))
                     .role(Role::Alert)
+                    .px_2()
                     .pb_2()
                     .flex()
                     .flex_col()
@@ -1082,9 +1249,7 @@ fn devices(
                         div()
                             .text_size(ui_px(TEXT_XS))
                             .text_color(theme.text_secondary)
-                            .child(format!(
-                                "Remove \"{device}\"? It can no longer open this workspace until it pairs again."
-                            )),
+                            .child(format!("Remove \"{name}\"? {consequence}")),
                     )
                     .child(
                         div()
@@ -1097,32 +1262,15 @@ fn devices(
             );
         }
     }
-    let count = listed.map_or(0, Vec::len);
     div()
         .flex()
         .flex_col()
-        .gap_1()
-        .px_2p5()
-        .pt_1()
-        .child(
-            div()
-                .flex()
-                .gap_1p5()
-                .text_size(ui_px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_muted)
-                .child("Devices with access")
-                .when(count > 0, |title| {
-                    title.child(
-                        div()
-                            .font_weight(FontWeight::NORMAL)
-                            .child(count.to_string()),
-                    )
-                }),
-        )
-        .when(listed.is_some_and(Vec::is_empty), |section| {
+        .child(section("Devices with access", Some(listed.len()), cx))
+        .when(access.is_some() && listed.is_empty(), |section| {
             section.child(
                 div()
+                    .px_2()
+                    .py_1()
                     .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .child("No device has opened this workspace."),
@@ -1130,4 +1278,58 @@ fn devices(
         })
         .child(list)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_protocol::pairing::{DirectInvitation, pairing_link_code};
+
+    #[test]
+    fn last_seen_reads_like_the_legacy_relative_time() {
+        const MINUTE: u64 = 60_000;
+        for (ago, text) in [
+            (0, "just now"),
+            (59_000, "just now"),
+            (MINUTE, "1 minute ago"),
+            (45 * MINUTE, "45 minutes ago"),
+            (60 * MINUTE, "1 hour ago"),
+            (2 * 60 * MINUTE, "2 hours ago"),
+            (24 * 60 * MINUTE, "1 day ago"),
+            (72 * 60 * MINUTE, "3 days ago"),
+        ] {
+            assert_eq!(relative_time(1_000_000_000 - ago, 1_000_000_000), text);
+        }
+        // A runtime whose clock is ahead.
+        assert_eq!(relative_time(2_000, 1_000), "just now");
+    }
+
+    #[test]
+    fn the_qr_holds_the_link_that_opens_the_invitation() {
+        let mut runtime_key = [7; 44];
+        runtime_key[..12].copy_from_slice(&[
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 3, 33, 0,
+        ]);
+        let invitation = DirectInvitation {
+            workspace: [1; 32],
+            runtime_key,
+            endpoint: "192.168.1.20:40001".parse().unwrap(),
+            direct: "192.168.1.20:40002".parse().unwrap(),
+            secret: [9; 32],
+        };
+        let shown = ShownCode {
+            id: NonZeroU64::MIN,
+            code: Arc::new(invitation.to_code().unwrap()),
+            issued: Instant::now(),
+            problem: None,
+        };
+        let link = shown.link();
+        assert_eq!(pairing_link_code(&link), Some(shown.code.as_str()));
+        let read = DirectInvitation::from_code(&link).unwrap();
+        assert_eq!(read.secret, invitation.secret);
+        assert_eq!(read.direct, invitation.direct);
+        // Two pixels a module and the margin fit the picture.
+        let qr = QrCode::encode_text(&link, QrCodeEcc::Medium).unwrap();
+        assert!(qr.size() * 2 + 8 <= 132, "{}", qr.size());
+    }
 }

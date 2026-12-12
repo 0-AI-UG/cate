@@ -346,8 +346,11 @@ have to prove possession and access.
 
 Workspace network access is off, same-network or anywhere through Cate Connect.
 Share creates a single-use expiring invitation and presents a QR code, link and
-typed code. Each invitation explicitly confirms that joining grants access as
-the runtime's machine user. Reducing network access disconnects affected clients.
+typed code. It states that joining grants access as the runtime's machine user;
+asking for an invitation there confirms it, and an expired one is replaced while
+the person keeps it open. The QR code is drawn on the device, and no code, link
+or QR code is logged or sent to a service. Reducing network access disconnects
+affected clients.
 The host creates an invitation without knowing who will join; the guest never
 sends its key ahead.
 
@@ -358,6 +361,12 @@ consumes the invitation. Failed guesses do not consume someone else's valid
 invitation. Expiry or cancellation releases the invitation slot even while its
 listener is winding down. The listener can no longer publish a grant after retirement.
 Share and revocation state are observable by every admitted client.
+
+The workspace lists every device that has opened it, paired or as a user of the
+runtime's machine, with its name and when it was last there. The list is kept and
+managed with network access off too. Removing a device drops its pairing and its
+record and closes its live connections, whatever carried them. A user of the
+machine is admitted and listed again when they reconnect.
 Direct invitation issuance and device revocation require a compatible
 workspace session admitted through the host's owner-verified local socket.
 The runtime owns and persists the workspace's Direct listener policy. A
@@ -371,7 +380,7 @@ Network-admitted guests can inspect public access state. The invitation code
 is returned only to the local session that requested it.
 The desktop Share panel uses the runtime's per-session management capability.
 It shows public device state, requests confirmation before revocation, and
-copies a freshly issued code on an explicit action. View snapshots carry
+copies a freshly issued code or link on an explicit action. View snapshots carry
 public status only.
 
 Cate Connect is a separate deployment. Runtime registration proves ownership of

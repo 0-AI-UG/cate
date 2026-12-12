@@ -380,9 +380,10 @@ in Git history and the sibling checkout.
 - Help > Show Tutorial, Check for Updates, What's New and Warn before quit
   work. Join pairs devices over Direct and the Workspaces view opens SSH
   folders. File > Share Workspace… opens Electron's Share dialog: Host
-  computer only or Nearby only access, Create Invite with its warning, the
-  pairing code with Copy, a 2:00 countdown and New code, and Devices with
-  access with a confirmed Remove. Narrowing access asks first.
+  computer only or Nearby access, Invite a device with a QR code, the code and
+  the link to copy, and Devices with access with names, last seen and a confirmed
+  Remove. Narrowing access asks first. Scanning the QR code with a phone and the
+  dialog's look are not checked on screen.
 - `cate-desktop` accepts repeated `--workspace`.
 
 ### Mobile

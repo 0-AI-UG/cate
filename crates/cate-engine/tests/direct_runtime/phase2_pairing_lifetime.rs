@@ -76,7 +76,10 @@ async fn a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_sav
             assert_eq!(fs::read(path.join("pairing.json")).unwrap(), record);
             attached.stop();
         }
-        assert_eq!(owner.call::<DirectAccess>(&()).await, paired);
+        let state = owner.call::<DirectAccess>(&()).await;
+        let seen = state.devices.iter().find(|device| device.paired).unwrap();
+        assert_eq!(seen.name, "Second workspace attachment");
+        assert_eq!(untimed(state), untimed(paired));
         drop(owner);
         hosted.finish().await;
     })
