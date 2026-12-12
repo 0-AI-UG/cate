@@ -3472,6 +3472,74 @@ import Vision
             try press(button, until: deadline, name: label)
         }
 
+        if let focusCheck = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_AX_REACTIVATION"] {
+            guard keys == "clicked", ["compare", "verify-initial"].contains(focusCheck) else {
+                throw ProbeError("the Editor focus diagnostic needs clicked input and a valid check mode")
+            }
+            let window = try await openEditor()
+            try await editDraft(in: window)
+
+            struct Focus: Encodable {
+                let role: String
+                let editor: Bool
+            }
+            struct Comparison: Encodable {
+                let before: Focus
+                let after: Focus
+                let confirmedFocusChange: Bool
+            }
+            func readFocus() throws -> Focus {
+                try DisplayState().requireInputSession()
+                try auditInputFocus("Read Editor AX focus", pid: pid, expectedWindow: window)
+                guard let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                                              expectedValue: draft) else {
+                    throw ProbeError("the Editor no longer held the draft typed by the diagnostic")
+                }
+                let focus = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                return Focus(role: focus.flatMap { attribute($0, kAXRoleAttribute) as? String } ?? "<none>",
+                             editor: focus.map { CFEqual($0, editor) } ?? false)
+            }
+
+            let before = try readFocus()
+            trace("Editor focus before switching apps: \(before.role), exact Editor \(before.editor)")
+            if focusCheck == "verify-initial" {
+                guard before.editor else { throw ProbeError("the initial AX focus did not identify the Editor") }
+                try MacOSWindowProbe.printJSON(before)
+                return
+            }
+
+            // Activate this private probe as the second app. No events go to another app.
+            let switcher = NSApplication.shared
+            let policy = switcher.activationPolicy()
+            guard switcher.setActivationPolicy(.regular) else {
+                throw ProbeError("the private focus switcher could not become a regular app")
+            }
+            defer { _ = switcher.setActivationPolicy(policy) }
+            let switcherPID = ProcessInfo.processInfo.processIdentifier
+            let comparisonDeadline = min(deadline, clock.now.advanced(by: .seconds(10)))
+            switcher.activate()
+            let _: Bool = try await waitFor(until: comparisonDeadline, failure: "the private switcher did not become frontmost") {
+                try DisplayState().requireInputSession()
+                return NSWorkspace.shared.frontmostApplication?.processIdentifier == switcherPID ? true : nil
+            }
+            trace("the private switcher became frontmost")
+            guard NSRunningApplication(processIdentifier: pid)?.activate() == true else {
+                throw ProbeError("the fixture app could not be reactivated")
+            }
+            let _: Bool = try await waitFor(until: comparisonDeadline, failure: "Cate's original window did not regain focus") {
+                try DisplayState().requireInputSession()
+                return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                    && focusedWindow(app, pid: pid).map { CFEqual($0, window) } == true ? true : nil
+            }
+            let after = try readFocus()
+            trace("Editor focus after switching back: \(after.role), exact Editor \(after.editor)")
+            try MacOSWindowProbe.printJSON(Comparison(
+                before: before, after: after,
+                confirmedFocusChange: before.role == kAXWindowRole && !before.editor && after.editor
+            ))
+            return
+        }
+
         if keys == "clicked-save" {
             let window = try await openEditor()
             try await editDraft(in: window)
