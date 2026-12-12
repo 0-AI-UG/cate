@@ -572,7 +572,7 @@ in Git history and the sibling checkout.
 ### Agents and providers
 
 - Real provider CLI fixture registry, versioned installations and contract
-  suites. Codex process resume, more provider versions and live-account
+  suites. More provider versions and live-account
   suites; Codex 0.170.0 exits before the turn under the restricted
   profile.
 - Cursor and Kiro installed suites fail (their CLIs cannot use a loopback
@@ -582,8 +582,6 @@ in Git history and the sibling checkout.
 - Prompt files: no composer offers them, and a new agent's first prompt
   cannot carry them. Delivery to Cursor, Kiro and Grok is not checked against
   their installed CLIs.
-- Reverted Codex rollouts: compressed predecessors, cross-thread edges,
-  Resume, usage and captions.
 - Threads from every open workspace, hover peek, completion age and a
   Snooze custom date picker.
 - Historical usage for more providers, subscription limits beyond Claude

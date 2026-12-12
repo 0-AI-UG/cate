@@ -1353,6 +1353,12 @@ workspace and session.
 Codex uses the fixed native session index under the configured provider
 home. A name applies only after the authenticated rollout proves the same
 session and canonical workspace.
+Codex holds its first hook back until a prompt is submitted, also after a
+resume. Until then a conversation poll looks at most every three seconds for
+the rollout its process group holds open under the configured sessions. One
+interactive session shows its conversation; several, or only subagent
+rollouts, show none. It authorizes nothing: prompts, Resume and usage wait for
+the authenticated hook, which replaces it.
 An authenticated Codex hook can report a reverted rollout whose basename
 includes both the stable thread UUID and a distinct rollout UUID. The
 runtime uses the exact reported file for Conversation under the same

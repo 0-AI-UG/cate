@@ -15,7 +15,6 @@ enum Candidates {
 }
 
 #[tokio::test]
-#[ignore = "gap: codex-process-root-rollout-binding"]
 async fn root_rollout_binds_when_owned_codex_holds_duplicate_root_and_child_descriptors() {
     let identity = observe_owned_candidates(Candidates::RootAndChild).await;
     assert_eq!(

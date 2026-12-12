@@ -29,6 +29,8 @@ use std::{
 const HEADER_BYTES: usize = 64 * 1024;
 /// How long Claude Code may take to write a reported transcript.
 const RESUME_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+/// Legacy `probeAfter`: between two looks at a Codex process's open files.
+const OPEN_ROLLOUT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
 const SCAN_BYTES: usize = 2 * 1024 * 1024;
 const MESSAGE_BYTES: usize = rpc::MAX_CONVERSATION_MESSAGE_BYTES;
 const PAGE_BYTES: usize = rpc::MAX_CONVERSATION_PAGE_BYTES;
@@ -55,6 +57,11 @@ pub(super) struct Transcript {
     generation: u64,
     caption_current: Arc<AtomicBool>,
     source: Option<Source>,
+    /// What a Codex process has open while no hook named its session: shown,
+    /// and good for nothing else.
+    open_rollout: Option<Source>,
+    /// When the process was last asked for it.
+    open_rollout_asked: Option<std::time::Instant>,
     resume: Option<Arc<TranscriptProof>>,
     codex_archive: Option<codex::ArchiveProof>,
     grok_usage: Option<Arc<TranscriptProof>>,
@@ -165,6 +172,8 @@ impl Transcript {
             generation: 1,
             caption_current: Arc::new(AtomicBool::new(true)),
             source: None,
+            open_rollout: None,
+            open_rollout_asked: None,
             resume: None,
             codex_archive: None,
             grok_usage: None,
@@ -174,7 +183,45 @@ impl Transcript {
         })
     }
 
+    /// Whether to ask the Codex process for its open rollout now.
+    fn ask_open_rollout(&mut self) -> bool {
+        let due = self.provider == AgentProvider::Codex
+            && self.source.is_none()
+            && self
+                .open_rollout_asked
+                .is_none_or(|asked| asked.elapsed() >= OPEN_ROLLOUT_INTERVAL);
+        if due {
+            self.open_rollout_asked = Some(std::time::Instant::now());
+        }
+        due
+    }
+
+    /// Shows `found`, unless a hook named the session meanwhile.
+    fn show_open_rollout(&mut self, found: Option<Source>) {
+        if self.source.is_none() && self.open_rollout != found {
+            self.open_rollout = found;
+            self.generation = self.generation.saturating_add(1);
+        }
+    }
+
     pub(super) fn observe(
+        &mut self,
+        kind: AgentHookKind,
+        session: Option<&str>,
+        reset: bool,
+        payload: &Value,
+    ) -> bool {
+        let changed = self.observe_source(kind, session, reset, payload);
+        if let Some(shown) = self.source.as_ref().and(self.open_rollout.take())
+            && !reset
+            && self.source.as_ref() != Some(&shown)
+        {
+            self.generation = self.generation.saturating_add(1);
+        }
+        changed
+    }
+
+    fn observe_source(
         &mut self,
         kind: AgentHookKind,
         session: Option<&str>,
@@ -185,6 +232,7 @@ impl Transcript {
             self.retire_caption();
             self.caption_current = Arc::new(AtomicBool::new(true));
             self.source = None;
+            self.open_rollout = None;
             self.resume = None;
             self.codex_archive = None;
             self.grok_usage = None;
@@ -951,7 +999,31 @@ fn plan(entry: &Entry, target: api::TerminalResource) -> Result<(ReadPlan, Agent
         .source
         .clone()
         .ok_or_else(|| error(Code::Gone, "no authenticated transcript is available"))?;
-    Ok((
+    Ok(plan_for(agent, transcript, source, target))
+}
+
+/// The conversation to show, which for Codex may still lack its first hook.
+fn shown_plan(
+    entry: &Entry,
+    target: api::TerminalResource,
+) -> Result<(ReadPlan, AgentStatus), RpcError> {
+    let agent = entry.agent.as_ref().expect("verified agent session");
+    match &agent.transcript {
+        Some(transcript) if transcript.source.is_none() => match &transcript.open_rollout {
+            Some(source) => Ok(plan_for(agent, transcript, source.clone(), target)),
+            None => plan(entry, target),
+        },
+        _ => plan(entry, target),
+    }
+}
+
+fn plan_for(
+    agent: &super::AgentEntry,
+    transcript: &Transcript,
+    source: Source,
+    target: api::TerminalResource,
+) -> (ReadPlan, AgentStatus) {
+    (
         ReadPlan {
             target,
             provider: transcript.provider,
@@ -963,7 +1035,7 @@ fn plan(entry: &Entry, target: api::TerminalResource) -> Result<(ReadPlan, Agent
             archive_proof: transcript.codex_archive.clone(),
         },
         agent.activity.status(),
-    ))
+    )
 }
 
 fn message(line: &[u8]) -> Option<rpc::ConversationMessage> {
@@ -1643,7 +1715,7 @@ impl TrustHandle {
     ) -> Result<(ReadPlan, AgentStatus), RpcError> {
         self.process_work(move |inner, state| {
             let entry = prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
-            plan(entry, target)
+            shown_plan(entry, target)
         })
         .await
         .map_err(prompts::worker_error)?
@@ -1665,7 +1737,7 @@ impl TrustHandle {
                 observed.clone(),
                 binding,
                 api::AGENT_READ,
-                |entry, target| plan(entry, target),
+                |entry, target| shown_plan(entry, target),
             )
             .await?;
         let (messages, older) = self.read_conversation(initial.clone(), None).await?;
@@ -1675,7 +1747,7 @@ impl TrustHandle {
                 observed,
                 recheck,
                 api::AGENT_READ,
-                |entry, target| plan(entry, target),
+                |entry, target| shown_plan(entry, target),
             )
             .await?;
         Self::conversation_page(initial, current, state, messages, older)

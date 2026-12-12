@@ -1,14 +1,13 @@
 use super::*;
 
 fn rollout(workspace: &Path, path: &Path, id: &str, text: &str) {
-    let header = serde_json::json!({"type":"session_meta", "payload":{"id":id,"cwd":workspace}});
+    let header = serde_json::json!({"type":"session_meta", "payload":{"id":id,"cwd":workspace,"source":"cli"}});
     let prompt =
         serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":text}});
     fs::write(path, format!("{header}\n{prompt}\n")).unwrap();
 }
 
 #[tokio::test]
-#[ignore = "gap: codex-process-session-discovery-before-hook"]
 async fn owned_codex_session_is_visible_before_its_first_authenticated_hook() {
     let before_hook = probe_codex_transcripts(CodexBoundary::SessionStart).await;
     assert_eq!(
@@ -24,7 +23,7 @@ async fn a_late_open_codex_transcript_cannot_replace_the_authenticated_session()
 }
 
 #[tokio::test]
-async fn a_codex_terminal_that_exits_before_authentication_cannot_publish_its_transcript() {
+async fn a_codex_terminal_that_exits_before_authentication_stops_publishing_its_transcript() {
     probe_codex_transcripts(CodexBoundary::Exit).await;
 }
 
@@ -148,7 +147,9 @@ async fn verify_retired_conversation(peer: &mut Peer, target: TerminalResource, 
         .call::<agent_rpc::PollConversation>(&feed.request())
         .await;
     feed.apply(initial).unwrap();
-    assert!(feed.snapshot().unwrap().page.is_none());
+    // The live process is recognized by the rollout it holds open.
+    let shown = feed.snapshot().unwrap().page.as_ref().unwrap();
+    assert_eq!(shown.provider_session, "resumed");
 
     let call = peer
         .send::<agent_rpc::PollConversation>(&feed.request())

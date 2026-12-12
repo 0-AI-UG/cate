@@ -11,6 +11,7 @@ use std::{
 };
 
 mod lineage;
+pub(super) mod open_rollout;
 pub(super) use lineage::Selection as Lineage;
 
 const INDEX: &str = "session_index.jsonl";
