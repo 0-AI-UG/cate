@@ -65,7 +65,11 @@ fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
             .1
             .iter()
             .filter_map(|entry| match entry {
-                Entry::NewTerminal { worktree, label } => Some((worktree.clone(), label.clone())),
+                Entry::NewPanel {
+                    kind: PanelKind::Terminal,
+                    worktree,
+                    label,
+                } => Some((worktree.clone(), label.clone())),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -81,8 +85,8 @@ fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
     assert_eq!(
         terminal_entries(&document),
         [
-            (None, "cate (primary)".into()),
-            (Some(feature_id), "feat".into())
+            (None, "New Terminal in cate (primary)".into()),
+            (Some(feature_id), "New Terminal in feat".into())
         ]
     );
 }

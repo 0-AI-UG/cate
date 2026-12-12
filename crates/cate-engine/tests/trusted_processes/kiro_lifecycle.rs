@@ -173,6 +173,7 @@ fn kiro_session_end_fences_queued_input_without_a_completion_receipt() {
         let edits = rpc::<agent::EditHistory>(
             &mut peer,
             &agent::EditHistoryRequest {
+                checkout: None,
                 source: Some(target.session.clone()),
                 before: None,
                 limit: 8,

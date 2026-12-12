@@ -9115,6 +9115,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
         let Reply::Ok(value) = caller_terminal::<agent::EditHistory>(
             &mut peer,
             &agent::EditHistoryRequest {
+                checkout: None,
                 source: Some(target.session.clone()),
                 before: None,
                 limit: 8,

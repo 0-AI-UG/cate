@@ -157,6 +157,7 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_lifecycle::approved_edit::repo
         };
         see_approval(&config, &mut peer, terminal).await;
         let history = agent::EditHistoryRequest {
+            checkout: None,
             source: Some(session.clone()),
             before: None,
             limit: 8,

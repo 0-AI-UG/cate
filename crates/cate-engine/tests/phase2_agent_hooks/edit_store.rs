@@ -151,7 +151,7 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
         let (mut read, mut write) = owner_peer(&config).await;
         let target = launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Codex).await;
         let mut peer = ActivityPeer { read, write, next_request: 3 };
-        let request = agent::EditHistoryRequest { source: Some(target.session), before: None, limit: 8 };
+        let request = agent::EditHistoryRequest { checkout: None, source: Some(target.session), before: None, limit: 8 };
         let before = peer.request::<agent::EditHistory>(&request).await;
         assert!(before.records.is_empty());
         fs::write(root.join("start-edit"), b"").unwrap();

@@ -4,7 +4,7 @@ use super::{Attribution, Edit, History, error};
 use crate::repository::apply_command::write_hunks;
 use cate_protocol::{
     RpcError, RpcErrorCode as Code,
-    agent_rpc::{EditCoverage, EditDiff},
+    agent_rpc::{EditCheckout, EditCoverage, EditDiff},
     repository_rpc::DiffSide,
     terminal_rpc::{MAX_PROMPT_BYTES, SessionId},
 };
@@ -17,12 +17,17 @@ const CLOSING: &str = "Report actionable findings in your response with file pat
 const MAX_REVIEW_CHARACTERS: usize = 120_000;
 
 impl History {
-    /// Every retained edit of `source`, or of all terminals, newest first.
-    pub(super) fn review_prompt(&self, source: Option<&SessionId>) -> Result<String, RpcError> {
+    /// Every retained edit of `checkout` and `source`, newest first; `None`
+    /// takes all of them.
+    pub(super) fn review_prompt(
+        &self,
+        checkout: Option<&EditCheckout>,
+        source: Option<&SessionId>,
+    ) -> Result<String, RpcError> {
         let mut prompt = INTRODUCTION.to_owned();
         let (mut edits, mut characters) = (0, 0);
         for record in self.records.iter().rev() {
-            if source.is_some_and(|source| record.source != *source) {
+            if !record.within(checkout, source) {
                 continue;
             }
             for file in &record.files {
@@ -103,7 +108,7 @@ mod tests {
             records: [edit(1, first.clone(), &[(0, 1, 0, 1)]), committed].into(),
             ..History::default()
         };
-        let all = history.review_prompt(None).unwrap();
+        let all = history.review_prompt(None, None).unwrap();
         assert!(all.starts_with(INTRODUCTION) && all.ends_with(CLOSING));
         let newer = format!(
             "Record 2 · claude-code: file-2.rs (fragment) · commit {}\n@@ -1,1 +1,1 @@\n-a\n+b\n",
@@ -116,11 +121,11 @@ mod tests {
         );
         assert!(all.contains("Record 1 · claude-code: file-1.rs (unavailable)\n"));
 
-        let scoped = history.review_prompt(Some(&first)).unwrap();
+        let scoped = history.review_prompt(None, Some(&first)).unwrap();
         assert!(scoped.contains(older) && !scoped.contains("file-2.rs"));
         assert_eq!(
             history
-                .review_prompt(Some(&source("closed")))
+                .review_prompt(None, Some(&source("closed")))
                 .unwrap_err()
                 .message,
             "There are no recorded edits to review."
@@ -139,7 +144,7 @@ mod tests {
                 records: [large].into(),
                 ..History::default()
             };
-            history.review_prompt(None)
+            history.review_prompt(None, None)
         };
         // The hunk header, the removed line and the added line's own marks.
         let marks = "@@ -1,1 +1,1 @@\n-a\n+\n".len();

@@ -106,7 +106,7 @@ while [ ! -f "$fixture/retire-cursor" ]; do /bin/sleep 0.01; done
         let (mut read, mut write) = owner_peer(&config).await;
         let target = launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Cursor).await;
         let mut peer = ActivityPeer { read, write, next_request: 3 };
-        let request = agent::EditHistoryRequest { source: Some(target.session.clone()), before: None, limit: 8 };
+        let request = agent::EditHistoryRequest { checkout: None, source: Some(target.session.clone()), before: None, limit: 8 };
         let mut received_counts = Vec::new();
         for (index, payload) in events.iter().enumerate() {
             if let Some(after) = payload["edits"][0]["new_string"].as_str() {

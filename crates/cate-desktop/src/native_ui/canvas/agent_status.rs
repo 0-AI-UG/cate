@@ -577,8 +577,9 @@ impl WorkspaceCanvas {
                 }
             });
         }));
+        let worktree = self.ready_worktree(&session.panel);
         let Some(review) = review else {
-            if !self.create_review(window, cx) {
+            if !self.in_checkout(Some(worktree), |view| view.create_review(window, cx)) {
                 self.fail_pending_review_source();
             }
             cx.notify();
@@ -606,6 +607,19 @@ impl WorkspaceCanvas {
         let Some((target, source)) = self.pending_review_source.clone() else {
             return;
         };
+        // Review moves to the agent's checkout and lists its session there.
+        let worktree = |panel: &PanelId| Some(&self.document.panels.get(panel)?.worktree);
+        if let Some(review) = &target
+            && self.review.panel(review).is_some_and(|screen| {
+                screen.panel.as_ref() == target.as_ref() && screen.layout_editable
+            })
+            && worktree(review) != worktree(&source.panel)
+        {
+            self.pending_review_source = None;
+            self.pending_review_deadline = None;
+            self.review_action(review.clone(), ReviewAction::Source(Some(source)));
+            return;
+        }
         match pending_review(&self.review, target.as_ref(), &source) {
             PendingReview::Listed { panel, selected } => {
                 self.pending_review_source = None;

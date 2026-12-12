@@ -93,6 +93,14 @@ impl PanelDefinition {
 pub struct PanelRegistry {
     definitions: BTreeMap<PanelKind, &'static PanelDefinition>,
 }
+impl PanelDefinition {
+    /// Records of this type keep a worktree: types that run in a checkout,
+    /// and the placeholder for the type it becomes.
+    pub fn holds_worktree(&self) -> bool {
+        self.switches_worktree || self.placeholder
+    }
+}
+
 impl PanelRegistry {
     pub fn new(
         definitions: impl IntoIterator<Item = &'static PanelDefinition>,

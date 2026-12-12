@@ -66,6 +66,7 @@ impl History {
             config,
             peer,
             request: EditHistoryRequest {
+                checkout: None,
                 source: Some(source),
                 before: None,
                 limit: 8,

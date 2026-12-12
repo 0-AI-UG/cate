@@ -61,6 +61,9 @@ fn a_terminal_tab_switch_shows_its_checkout_and_moves_the_same_panel() {
     // An unbound terminal works in the primary checkout.
     document.panels.get_mut(&terminal).unwrap().worktree = None;
     assert_eq!(current_checkout(&document, root, &terminal), Some(None));
+    // Review shows the edits of one checkout, so its tab switches too.
+    document.panels.get_mut(&terminal).unwrap().kind = PanelKind::Review;
+    assert_eq!(current_checkout(&document, root, &terminal), Some(None));
     // A checkout being removed shows no switch.
     document.panels.get_mut(&terminal).unwrap().worktree = Some(removing);
     assert_eq!(current_checkout(&document, root, &terminal), None);

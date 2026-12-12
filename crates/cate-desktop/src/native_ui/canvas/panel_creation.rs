@@ -7,6 +7,19 @@ use gpui_kit::{Context, Window};
 use std::collections::BTreeMap;
 
 impl WorkspaceCanvas {
+    /// Runs `create` for a new panel in the picked `worktree` (`Some(None)` is
+    /// the primary checkout); without a pick the panel inherits one.
+    pub(super) fn in_checkout<T>(
+        &mut self,
+        worktree: Option<Option<WorktreeId>>,
+        create: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.dock_state.spawn_worktree = worktree;
+        let created = create(self);
+        self.dock_state.spawn_worktree = None;
+        created
+    }
+
     /// Creates a panel of `definition`: on the shown canvas where a
     /// new-panel button was dropped, else at the spot the placement picker
     /// lets the person choose (or the planned spot when there is no choice),
@@ -19,6 +32,12 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let worktree = self
+            .dock_state
+            .spawn_worktree
+            .clone()
+            .unwrap_or_else(|| self.inherited_worktree())
+            .filter(|_| definition.holds_worktree());
         // A new-panel button dragged onto the canvas places the panel there.
         let spot = match (
             self.dock_state.dropped_at.take(),
@@ -34,6 +53,7 @@ impl WorkspaceCanvas {
                     self.begin_placement(
                         definition,
                         fields,
+                        worktree,
                         Box::new(submit),
                         candidates,
                         window,
@@ -43,15 +63,17 @@ impl WorkspaceCanvas {
                 }
             },
         };
-        self.place_panel(definition, fields, submit, spot, window, cx)
+        self.place_panel(definition, fields, worktree, submit, spot, window, cx)
     }
 
     /// Creates the panel at `spot` on the shown canvas, or in the main
     /// window without one.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn place_panel(
         &mut self,
         definition: &'static PanelDefinition,
         fields: BTreeMap<String, serde_json::Value>,
+        worktree: Option<WorktreeId>,
         submit: impl FnOnce(&Self, Operation) -> bool,
         spot: Option<Spot>,
         window: &Window,
@@ -119,15 +141,7 @@ impl WorkspaceCanvas {
                     kind: definition.kind,
                     title: definition.default_title.into(),
                     canvas: None,
-                    // Terminals (and agents) start in the current checkout.
-                    worktree: (definition.kind == PanelKind::Terminal)
-                        .then(|| {
-                            self.dock_state
-                                .spawn_worktree
-                                .clone()
-                                .unwrap_or_else(|| self.inherited_worktree())
-                        })
-                        .flatten(),
+                    worktree,
                     fields,
                 },
                 target,
@@ -174,8 +188,12 @@ impl WorkspaceCanvas {
 
 impl WorkspaceCanvas {
     /// The checkout a new panel works in, like legacy: the worktree of the
-    /// selected node's shown panel, while that checkout is ready.
+    /// selected node's shown panel, or of the focused panel without a canvas,
+    /// while that checkout is ready.
     fn inherited_worktree(&self) -> Option<WorktreeId> {
+        if self.canvas().is_none() {
+            return self.ready_worktree(&self.focused_panel()?);
+        }
         let [node] = self.selection.iter().collect::<Vec<_>>()[..] else {
             return None;
         };

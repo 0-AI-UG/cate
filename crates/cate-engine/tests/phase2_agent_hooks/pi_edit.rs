@@ -124,6 +124,7 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
         let mut peer = ActivityPeer { read, write, next_request: 3 };
         let mut feed = cate_client::AgentConversationFeed::new(target.clone());
         let request = agent::EditHistoryRequest {
+            checkout: None,
             source: Some(target.session.clone()),
             before: None,
             limit: agent::MAX_EDIT_HISTORY_PAGE,

@@ -3,14 +3,32 @@ use crate::{
     repository_rpc::{ChangedFile, FileDiff},
     terminal_rpc::SessionId,
 };
-use cate_model::{AgentProvider, EpochId};
+use cate_model::{AgentProvider, EpochId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_EDIT_HISTORY_PAGE: u16 = 8;
 
+/// The checkout a terminal worked in when its agent made an edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum EditCheckout {
+    Primary,
+    Worktree { id: WorktreeId },
+}
+
+impl EditCheckout {
+    /// The checkout of a panel bound to `worktree`.
+    pub fn of(worktree: Option<&WorktreeId>) -> Self {
+        worktree.map_or(Self::Primary, |id| Self::Worktree { id: id.clone() })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditHistoryRequest {
+    /// Restrict history to one checkout; absent for the whole workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<EditCheckout>,
     /// Restrict history to one exact terminal session, including a closed one.
     pub source: Option<SessionId>,
     pub before: Option<u64>,
@@ -27,7 +45,7 @@ pub struct EditHistoryPage {
     /// Older workspace history was evicted under the retention limit.
     pub truncated: bool,
     /// Lines changed per terminal session over every retained record the
-    /// request's source admits (legacy `changedLinesByPanel`); sessions
+    /// request's checkout and source admit (legacy `changedLinesByPanel`); sessions
     /// without changed lines are left out.
     #[serde(default)]
     pub lines: Vec<SourceLines>,
@@ -114,9 +132,12 @@ pub enum EditCoverage {
 
 /// The prompt that asks an agent to review every retained edit of a scope.
 /// It fits an agent launch; a larger scope is refused, never shortened.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewPromptRequest {
+    /// One checkout; absent for the whole workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<EditCheckout>,
     /// One exact terminal session, including a closed one; absent for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SessionId>,

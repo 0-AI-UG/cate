@@ -267,6 +267,7 @@ async fn failed_claude_and_kiro_tool_reports_remain_visible_without_recording_ed
             assert_eq!(step.subject.as_deref(), Some("failed.txt"));
             assert!(step.failed);
             let history = run.peer.request::<agent::EditHistory>(&agent::EditHistoryRequest {
+                checkout: None,
                 source: Some(run.target.session.clone()), before: None, limit: 1,
             }).await;
             assert!(history.records.is_empty());

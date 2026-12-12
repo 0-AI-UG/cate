@@ -506,12 +506,12 @@ pub(super) enum Request {
         setup: Option<cate_protocol::terminal_rpc::AgentSetupAction>,
         operation: Box<cate_model::Operation>,
     },
-    /// A new terminal whose agent reviews the recorded edits of `source`.
+    /// A new terminal whose agent reviews the recorded edits of `scope`.
     ReviewWithAgent {
         folder: DesktopWorkspace,
         epoch: EpochId,
         provider: cate_model::AgentProvider,
-        source: Option<cate_protocol::terminal_rpc::SessionId>,
+        scope: cate_protocol::agent_rpc::ReviewPromptRequest,
         operation: Box<cate_model::Operation>,
     },
     /// Settings › Providers opened or closed: keep agent setup current.
@@ -2827,11 +2827,11 @@ impl Owner {
                     folder: requested,
                     epoch,
                     provider,
-                    source,
+                    scope,
                     operation,
                 }) if requested == folder => {
                     if let Some(client) = connection.client_mut() {
-                        notice = match client.agent_review_prompt(source).await {
+                        notice = match client.agent_review_prompt(&scope).await {
                             Ok(prompt) => agent_spawn
                                 .pick_review(client, epoch, provider, prompt, *operation)
                                 .err(),

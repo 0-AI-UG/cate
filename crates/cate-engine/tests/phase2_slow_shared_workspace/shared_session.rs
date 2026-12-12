@@ -287,6 +287,7 @@ async fn review_history(client: &mut LocalReconnectSession, panel: &PanelId) -> 
     client.agent_review().submit(
         panel,
         AgentReviewQuery::History(EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,

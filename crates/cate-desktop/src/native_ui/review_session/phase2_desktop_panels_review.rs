@@ -11,8 +11,9 @@ use cate_model::{
 use cate_protocol::{
     ClientDeclaration, Message, RpcMethod,
     agent_rpc::{
-        EditCoverage, EditDiff, EditDiffRequest, EditFile, EditHistory, EditHistoryCursor,
-        EditHistoryPage, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, ReadEditDiff, RecordedEdit,
+        EditCheckout, EditCoverage, EditDiff, EditDiffRequest, EditFile, EditHistory,
+        EditHistoryCursor, EditHistoryPage, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE,
+        ReadEditDiff, RecordedEdit,
     },
     file_rpc::FilePath,
     repository_rpc::{ChangeKind, ChangedFile, DiffHunk, DiffSide, FileDiff},
@@ -93,6 +94,7 @@ fn review_history_waits_for_a_reply_without_publishing_an_empty_page() {
             EditHistory::request(
                 1,
                 &EditHistoryRequest {
+                    checkout: Some(EditCheckout::Primary),
                     source: None,
                     before: None,
                     limit: MAX_EDIT_HISTORY_PAGE,
@@ -236,6 +238,7 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
             EditHistory::request(
                 1,
                 &EditHistoryRequest {
+                    checkout: Some(EditCheckout::Primary),
                     source: Some(source),
                     before: None,
                     limit: MAX_EDIT_HISTORY_PAGE,

@@ -202,7 +202,7 @@ impl WorkspaceCanvas {
         let list = self.choice_list(
             "relation-drop-choice",
             self.relation_drop_choices(),
-            |view, definition, cx| view.pick_relation_drop(definition, cx),
+            |view, definition, _, cx| view.pick_relation_drop(definition, cx),
             cx,
         );
         Some(

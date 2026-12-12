@@ -414,7 +414,7 @@ impl WorkspaceCanvas {
                 move |view, window, cx| {
                     cx.stop_propagation();
                     view.close_worktree_menu();
-                    view.new_terminal_in(key.clone(), window, cx);
+                    view.new_panel_in(PanelKind::Terminal, key.clone(), window, cx);
                     cx.notify();
                 },
             )

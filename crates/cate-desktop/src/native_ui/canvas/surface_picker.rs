@@ -9,18 +9,18 @@
 
 use super::{WorkspaceCanvas, window_dock::find_stack};
 use crate::native_ui::{
-    design::{self, ActiveCateTheme, Glyph},
+    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu},
     worker::Request,
 };
 use cate_model::{
     Axis, BROWSER_DEFINITION, CANVAS_DEFINITION, CanvasId, Dock, DockId, EDITOR_DEFINITION, NodeId,
     Operation, Panel, PanelDefinition, PanelId, PanelKind, PanelOpen, PanelRegistry, Placement,
     PlacementTarget, REVIEW_DEFINITION, SURFACE_DEFINITION, TERMINAL_DEFINITION, WindowId,
-    canvas::can_split_stack,
+    WorktreeId, canvas::can_split_stack,
 };
 use gpui_kit::{
-    AnyElement, Context, KeyDownEvent, MouseButton, Role, SharedString, base::Button,
-    component::Icon, div, prelude::*, px,
+    AnyElement, Context, KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Window,
+    base::Button, component::Icon, div, prelude::*, px,
 };
 use std::sync::OnceLock;
 
@@ -235,7 +235,12 @@ impl WorkspaceCanvas {
 
     /// A choice key typed while a surface has the picker keys picks that
     /// type, like legacy SurfaceChoiceList.
-    pub(super) fn surface_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    pub(super) fn surface_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.relation_drop_key(event, cx) {
             return true;
         }
@@ -274,7 +279,10 @@ impl WorkspaceCanvas {
         };
         match &panel {
             Some(panel) => self.pick_surface(panel, choices[index], cx),
-            None => self.open_in_empty_window(choices[index], cx),
+            None => {
+                let at = self.dock_state.root.get().center();
+                self.pick_in_empty_window(choices[index], at, window, cx);
+            }
         }
         cx.stop_propagation();
         true
@@ -291,7 +299,7 @@ impl WorkspaceCanvas {
         let list = self.choice_list(
             &format!("surface-choice-{}", panel.as_str()),
             self.surface_choices(panel),
-            move |view, definition, cx| view.pick_surface(&target, definition, cx),
+            move |view, definition, _, cx| view.pick_surface(&target, definition, cx),
             cx,
         );
         let focus = panel.clone();
@@ -326,7 +334,9 @@ impl WorkspaceCanvas {
         let list = self.choice_list(
             "empty-window-choice",
             self.creatable(false),
-            |view, definition, cx| view.open_in_empty_window(definition, cx),
+            |view, definition, window, cx| {
+                view.pick_in_empty_window(definition, window.mouse_position(), window, cx);
+            },
             cx,
         );
         div()
@@ -357,10 +367,47 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    /// A fresh panel of `definition` as the only tab of the empty main window.
+    /// Opens `definition`, after asking at `at` in which checkout when there
+    /// are several.
+    fn pick_in_empty_window(
+        &mut self,
+        definition: &'static PanelDefinition,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let worktrees = self.worktree_choices(definition);
+        if worktrees.is_empty() {
+            return self.open_in_empty_window(definition, None, cx);
+        }
+        let choices = worktrees
+            .into_iter()
+            .enumerate()
+            .map(|(index, (worktree, name))| {
+                MenuRow::new(
+                    format!("empty-window-worktree-{index}"),
+                    name,
+                    cx.listener(move |view, _: &Picked, _, cx| {
+                        view.open_in_empty_window(definition, worktree.clone(), cx);
+                    }),
+                )
+            })
+            .collect();
+        let menu = Menu {
+            id: "empty-window-worktrees".into(),
+            label: definition.label.into(),
+            groups: vec![choices],
+            at: At::Pointer(at),
+        };
+        show_menu(menu, window, cx);
+    }
+
+    /// A fresh panel of `definition` in `worktree` as the only tab of the
+    /// empty main window.
     fn open_in_empty_window(
         &mut self,
         definition: &'static PanelDefinition,
+        worktree: Option<WorktreeId>,
         cx: &mut Context<Self>,
     ) {
         if self.main_dock().is_some() {
@@ -373,7 +420,9 @@ impl WorkspaceCanvas {
             window: WindowId::main(),
             stack: stack.clone(),
         };
-        self.create_in_dock(definition, target, stack, None);
+        self.in_checkout(Some(worktree), |view| {
+            view.create_in_dock(definition, target, stack, None)
+        });
         cx.notify();
     }
 
@@ -389,7 +438,9 @@ impl WorkspaceCanvas {
         &self,
         id: &str,
         choices: Vec<&'static PanelDefinition>,
-        pick: impl Fn(&mut Self, &'static PanelDefinition, &mut Context<Self>) + Clone + 'static,
+        pick: impl Fn(&mut Self, &'static PanelDefinition, &mut Window, &mut Context<Self>)
+        + Clone
+        + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
@@ -430,9 +481,9 @@ impl WorkspaceCanvas {
                 .when(editable, |row| row.cursor_pointer())
                 .hover(move |row| row.bg(hover))
                 .styles(|styles| styles.disabled(|style| style.opacity(0.5)))
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
-                    pick(view, definition, cx);
+                    pick(view, definition, window, cx);
                 }))
                 .child(
                     design::icon(kind_glyph(definition.kind))
@@ -587,10 +638,10 @@ pub(super) fn panel_opening(kind: PanelOpen) -> Option<&'static PanelDefinition>
 }
 
 /// A fresh record of `definition`: no state of its own, a new canvas for a
-/// canvas panel, and a terminal in `worktree`.
+/// canvas panel, and `worktree` for types that run in a checkout.
 pub(super) fn fresh_panel(
     definition: &'static PanelDefinition,
-    worktree: Option<cate_model::WorktreeId>,
+    worktree: Option<WorktreeId>,
 ) -> Option<Panel> {
     let canvas = match definition.kind {
         PanelKind::Canvas => Some(CanvasId::new(format!("canvas-{:032x}", nonce()?)).ok()?),
@@ -600,7 +651,7 @@ pub(super) fn fresh_panel(
         kind: definition.kind,
         title: definition.default_title.into(),
         canvas,
-        worktree: worktree.filter(|_| definition.kind == PanelKind::Terminal),
+        worktree: worktree.filter(|_| definition.holds_worktree()),
         fields: Default::default(),
     })
 }
@@ -758,7 +809,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: host-near-editor-worktree-inheritance"]
     fn legacy_dock_editor_inherits_the_checkout_of_its_near_terminal() {
         let checkout = cate_model::WorktreeId::new("source-checkout").unwrap();
         let terminal = fresh_panel(&TERMINAL_DEFINITION, Some(checkout.clone())).unwrap();
@@ -771,17 +821,19 @@ mod tests {
     }
 
     #[test]
-    fn fresh_panels_have_no_state_and_only_terminals_keep_a_checkout() {
+    fn fresh_panels_have_no_state_and_types_in_a_checkout_keep_it() {
         let worktree = cate_model::WorktreeId::new("checkout").unwrap();
         let terminal = fresh_panel(&TERMINAL_DEFINITION, Some(worktree.clone())).unwrap();
         assert_eq!(terminal.worktree, Some(worktree.clone()));
         assert_eq!(terminal.title, "Terminal");
         assert!(terminal.fields.is_empty() && terminal.canvas.is_none());
-        let editor = fresh_panel(&EDITOR_DEFINITION, Some(worktree)).unwrap();
-        assert_eq!(editor.worktree, None);
-        let canvas = fresh_panel(&CANVAS_DEFINITION, None).unwrap();
-        assert!(canvas.canvas.is_some());
-        let surface = fresh_panel(&SURFACE_DEFINITION, None).unwrap();
+        let browser = fresh_panel(&BROWSER_DEFINITION, Some(worktree.clone())).unwrap();
+        assert_eq!(browser.worktree, None);
+        let canvas = fresh_panel(&CANVAS_DEFINITION, Some(worktree.clone())).unwrap();
+        assert!(canvas.canvas.is_some() && canvas.worktree.is_none());
+        // What the placeholder becomes works in the same checkout.
+        let surface = fresh_panel(&SURFACE_DEFINITION, Some(worktree.clone())).unwrap();
         assert_eq!(surface.title, "Open a surface");
+        assert_eq!(surface.worktree, Some(worktree));
     }
 }

@@ -351,6 +351,7 @@ fn native_review_rejects_the_removed_git_panel_operations() {
 
         // Native Review still admits queries for actual archived edits.
         let history = EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: 1,

@@ -1720,16 +1720,14 @@ impl LocalReconnectSession {
             .await
     }
 
-    /// The prompt for reviewing the recorded edits of one terminal session,
-    /// or of all; otherwise why there is none.
+    /// The prompt for reviewing the recorded edits of `request`'s scope;
+    /// otherwise why there is none.
     pub async fn agent_review_prompt(
         &mut self,
-        source: Option<cate_protocol::terminal_rpc::SessionId>,
+        request: &cate_protocol::agent_rpc::ReviewPromptRequest,
     ) -> Result<String, String> {
         self.session
-            .runtime_request::<cate_protocol::agent_rpc::ReviewPrompt>(
-                &cate_protocol::agent_rpc::ReviewPromptRequest { source },
-            )
+            .runtime_request::<cate_protocol::agent_rpc::ReviewPrompt>(request)
             .await
             .map_err(|error| match error {
                 DocumentTransportError::Controller(DocumentConnectionIssue::Remote(refused)) => {

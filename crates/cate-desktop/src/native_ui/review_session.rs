@@ -2,12 +2,12 @@ use cate_client::{
     AgentReviewQuery, AgentReviewReply, DocumentConnectionState, MAX_REVIEW_PANELS, TrustState,
 };
 use cate_desktop::LocalReconnectSession;
-use cate_model::{Document, EpochId, PanelId, PanelKind};
+use cate_model::{Batch, Document, EpochId, Operation, PanelId, PanelKind, WorktreeId};
 use cate_protocol::{
     RpcErrorCode,
     agent_rpc::{
-        EditDiff, EditDiffRequest, EditHistoryPage, EditHistoryPoll, EditHistoryRequest,
-        MAX_EDIT_HISTORY_PAGE, RecordedEdit,
+        EditCheckout, EditDiff, EditDiffRequest, EditHistoryPage, EditHistoryPoll,
+        EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, RecordedEdit,
     },
     terminal_rpc::SessionId,
 };
@@ -280,6 +280,10 @@ impl ReviewSessions {
 struct ReviewSession {
     screen: ReviewScreen,
     epoch: Option<EpochId>,
+    /// The checkout the panel works in; it shows only the edits made there.
+    checkout: Option<WorktreeId>,
+    /// The source picked in each checkout (Electron's `worktreeStates`).
+    picked: BTreeMap<Option<WorktreeId>, SessionId>,
     cursors: Vec<u64>,
     closed: Vec<SessionId>,
     /// The recorded panel title of each `closed` source that has one.
@@ -310,17 +314,25 @@ impl ReviewSession {
                     .document
                     .panels
                     .get(panel)
-                    .is_some_and(|record| record.kind == PanelKind::Review)
-                    .then(|| panel.clone())
+                    .filter(|record| record.kind == PanelKind::Review)
+                    .map(|record| (panel.clone(), record.worktree.clone()))
             });
-        if self.epoch != epoch || self.screen.panel != ready_panel {
+        let (ready_panel, checkout) = ready_panel.unzip();
+        let checkout = checkout.flatten();
+        let same_review = self.epoch == epoch && self.screen.panel == ready_panel;
+        if !same_review || self.checkout != checkout {
             let available = epoch.is_some();
+            if !same_review {
+                self.picked.clear();
+            }
             self.epoch = epoch;
             self.screen = ReviewScreen {
                 available,
                 panel: ready_panel,
+                source: self.picked.get(&checkout).cloned(),
                 ..Default::default()
             };
+            self.checkout = checkout;
             self.cursors.clear();
             self.closed.clear();
             self.closed_titles.clear();
@@ -419,9 +431,16 @@ impl ReviewSession {
                         self.screen.sources.iter().any(|row| row.id == *selected)
                     }) =>
             {
+                match &source {
+                    Some(source) => self.picked.insert(self.checkout.clone(), source.clone()),
+                    None => self.picked.remove(&self.checkout),
+                };
                 self.screen.source = source;
                 self.cursors.clear();
                 self.history(client, panel);
+            }
+            ReviewAction::Source(Some(source)) if self.screen.layout_editable => {
+                self.follow(client, panel, source);
             }
             ReviewAction::ToggleCommit(group) => self.toggle_commit(group),
             ReviewAction::Refresh => {
@@ -484,6 +503,30 @@ impl ReviewSession {
         }
     }
 
+    /// Moves Review to the checkout the terminal of `source` works in and
+    /// picks it there (Electron's `switchCheckout`).
+    fn follow(&mut self, client: &mut LocalReconnectSession, panel: &PanelId, source: SessionId) {
+        let checkout = client.session().core().projection().and_then(|projection| {
+            let panels = &projection.confirmed().document.panels;
+            Some(panels.get(&source.panel)?.worktree.clone())
+        });
+        let Some(checkout) = checkout.filter(|checkout| *checkout != self.checkout) else {
+            return;
+        };
+        let moved = client.submit(Batch {
+            operations: vec![Operation::SetPanelWorktree {
+                id: panel.clone(),
+                worktree: checkout.clone(),
+            }],
+            discard: Default::default(),
+        });
+        if moved.is_ok() {
+            self.picked.insert(checkout, source);
+        } else {
+            self.screen.error = Some("Review could not move to the agent's worktree.");
+        }
+    }
+
     fn observes_page(&self, page: &Arc<EditHistoryPage>) -> bool {
         self.screen
             .page
@@ -535,6 +578,7 @@ impl ReviewSession {
 
     fn history_request(&self) -> EditHistoryRequest {
         EditHistoryRequest {
+            checkout: Some(EditCheckout::of(self.checkout.as_ref())),
             source: self.screen.source.clone(),
             before: self.cursors.last().copied(),
             limit: MAX_EDIT_HISTORY_PAGE,
@@ -667,33 +711,43 @@ impl ReviewSession {
         };
         let snapshot = projection.confirmed();
         let document = &snapshot.document;
-        let live = session
+        let live: Vec<_> = session
             .terminal_sessions()
             .catalog()
             .filter(|catalog| catalog.epoch == snapshot.epoch)
             .into_iter()
             .flat_map(|catalog| &catalog.sessions)
-            .map(|session| &session.id);
-        let mut sources: Vec<_> = live
+            .map(|session| &session.id)
             .filter(|id| document.panels.contains_key(&id.panel))
+            .collect();
+        let mut sources: Vec<_> = live
+            .iter()
+            .filter(|id| document.panels[&id.panel].worktree == self.checkout)
             .map(|id| ReviewSource {
-                id: id.clone(),
+                id: (*id).clone(),
                 label: source_label(document, id),
             })
             .collect();
         let live_count = sources.len();
         for id in &self.closed {
-            if sources[..live_count].iter().all(|source| source.id != *id) {
-                sources.push(ReviewSource {
-                    id: id.clone(),
-                    label: closed_source_label(
-                        self.closed_titles
-                            .iter()
-                            .find(|(known, _)| known == id)
-                            .map(|(_, title)| title.as_str()),
-                    ),
-                });
+            if sources[..live_count].iter().any(|source| source.id == *id) {
+                continue;
             }
+            // A terminal that moved to another checkout keeps its edits here.
+            let label = if live.contains(&id) {
+                source_label(document, id)
+            } else {
+                closed_source_label(
+                    self.closed_titles
+                        .iter()
+                        .find(|(known, _)| known == id)
+                        .map(|(_, title)| title.as_str()),
+                )
+            };
+            sources.push(ReviewSource {
+                id: id.clone(),
+                label,
+            });
         }
         if *self.screen.sources != sources {
             self.screen.sources = Arc::new(sources);

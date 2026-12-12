@@ -11,7 +11,7 @@ use cate_protocol::{
     },
     external_api as api,
     file_rpc::FilePath,
-    repository_rpc::{ChangeKind, DiffSide},
+    repository_rpc::{self as repository, ChangeKind, DiffSide},
     terminal_rpc as terminal,
 };
 use serde_json::{Value, json};
@@ -331,6 +331,8 @@ fn reports_agent_edit_fixture() {
         }
 
         if source == "pr-review" {
+            // Its terminal starts in the worktree `pr-valid`.
+            let cwd = cwd.parent().unwrap().to_owned();
             for (checkout, file) in [
                 ("pr-valid", "first.txt"),
                 ("pr-valid", "second.txt"),
@@ -580,6 +582,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_argument()
             launch_fixture_source(&mut peer, cwd, &source.id).await;
         }
         let request = EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: 8,
@@ -717,6 +720,7 @@ fn matching_commit_groups_only_unambiguous_captured_additions_and_survives_resta
         let source = session_catalog(&mut peer).await.sessions.remove(0).id;
         launch_fixture_source(&mut peer, cwd, &source).await;
         let request = EditHistoryRequest {
+            checkout: None,
             source: Some(source),
             before: None,
             limit: 8,
@@ -864,6 +868,7 @@ fn matching_commit_groups_registered_linked_worktrees_with_exact_checkout_identi
         let source = session_catalog(&mut peer).await.sessions.remove(0).id;
         launch_fixture_source(&mut peer, cwd, &source).await;
         let request = EditHistoryRequest {
+            checkout: None,
             source: Some(source),
             before: None,
             limit: 8,
@@ -1039,20 +1044,31 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
             let _ = stop.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(191), false).await;
-        let created = panel_change(
-            &mut peer,
-            &epoch,
-            1,
-            1,
-            super::terminal_panel_batch(&cate_model::PanelId::new("pr-review").unwrap()),
-        )
-        .await;
-        assert!(
-            matches!(created, DocumentRpcResult::Value(_)),
-            "{created:?}"
-        );
+        // A terminal starts only in a worktree the runtime has verified.
+        let inventory = read::<repository::Worktrees>(&mut peer, &()).await;
+        let linked = inventory
+            .linked
+            .into_iter()
+            .find(|linked| linked.registration == path("pr-valid"));
+        let linked = linked.unwrap();
+        let adopt = repository::AdoptWorktreeRequest {
+            registration: linked.registration,
+            observation: linked.observation.unwrap(),
+        };
+        read::<repository::AdoptWorktree>(&mut peer, &adopt).await;
+        let terminal = cate_model::PanelId::new("pr-review").unwrap();
+        let mut bound = super::terminal_panel_batch(&terminal);
+        bound.operations.push(Operation::SetPanelWorktree {
+            id: terminal.clone(),
+            worktree: Some(valid.clone()),
+        });
+        let created = panel_change(&mut peer, &epoch, 1, 1, bound).await;
+        let DocumentRpcResult::Value(created) = created else {
+            panic!("the bound terminal was not created: {created:?}");
+        };
         let source = session_catalog(&mut peer).await.sessions.remove(0).id;
         let request = EditHistoryRequest {
+            checkout: None,
             source: Some(source.clone()),
             before: None,
             limit: 8,
@@ -1108,12 +1124,35 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
             assert_eq!(edit.files[0].changed.path, path(name));
             assert_eq!(edit.pull_request, association, "{edit:?}");
         }
+        // Review shows the edits under the checkout its terminal worked in.
+        let checkout = |worktree| EditHistoryRequest {
+            checkout: Some(agent::EditCheckout::of(worktree)),
+            ..request.clone()
+        };
+        let linked = read::<agent::EditHistory>(&mut peer, &checkout(Some(&valid))).await;
+        assert_eq!(linked.records, page.records);
+        let primary = read::<agent::EditHistory>(&mut peer, &checkout(None)).await;
+        assert!(primary.records.is_empty() && primary.lines.is_empty());
         let selected = EditDiffRequest {
             record: page.records[5].id,
             path: path("pr-valid/first.txt"),
         };
         let diff = read::<agent::ReadEditDiff>(&mut peer, &selected).await;
 
+        let closed = panel_change(
+            &mut peer,
+            &epoch,
+            2,
+            created.sequence,
+            Batch {
+                operations: vec![Operation::RemovePanel {
+                    id: terminal.clone(),
+                }],
+                discard: [terminal].into(),
+            },
+        )
+        .await;
+        assert!(matches!(closed, DocumentRpcResult::Value(_)), "{closed:?}");
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -1281,6 +1320,7 @@ fn seed_native_desktop_review_history() {
         let patches = read::<agent::EditHistory>(
             &mut peer,
             &EditHistoryRequest {
+                checkout: None,
                 source: None,
                 before: None,
                 limit: 8,
@@ -1436,6 +1476,7 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
         drop(outsider);
 
         let history = EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: 8,
@@ -1521,6 +1562,7 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
         create_caller_panels(&mut peer, &epoch, &["one", "two"]).await;
         let sessions = session_catalog(&mut peer).await.sessions;
         let request = EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: 1,
@@ -1757,6 +1799,7 @@ fn legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns() {
         let history = read::<agent::EditHistory>(
             &mut peer,
             &EditHistoryRequest {
+                checkout: None,
                 source: Some(session.clone()),
                 before: None,
                 limit: 8,
@@ -1824,6 +1867,7 @@ fn verify_concurrent_edit_reports(count: usize) {
         }
 
         let request = EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: 8,

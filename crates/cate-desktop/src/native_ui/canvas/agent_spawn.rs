@@ -4,7 +4,10 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{agent_spawn::agent_logo, bind_button_action, worker::Request};
 use cate_model::{AgentProvider, Operation, PanelId, TERMINAL_DEFINITION};
-use cate_protocol::terminal_rpc::{AgentSetupAction, SessionId};
+use cate_protocol::{
+    agent_rpc::{EditCheckout, ReviewPromptRequest},
+    terminal_rpc::{AgentSetupAction, SessionId},
+};
 use gpui_kit::{
     AnyElement, Context, IntoElement, Role, Window,
     base::Disableable,
@@ -98,6 +101,10 @@ impl WorkspaceCanvas {
             .panels
             .get(review)
             .and_then(|record| record.worktree.clone());
+        let scope = ReviewPromptRequest {
+            checkout: Some(EditCheckout::of(worktree.as_ref())),
+            source,
+        };
         self.layout_send_failed = !self.create_panel(
             &TERMINAL_DEFINITION,
             Default::default(),
@@ -110,7 +117,7 @@ impl WorkspaceCanvas {
                         folder: view.folder.clone(),
                         epoch,
                         provider,
-                        source,
+                        scope,
                         operation: Box::new(operation),
                     })
                     .is_ok()

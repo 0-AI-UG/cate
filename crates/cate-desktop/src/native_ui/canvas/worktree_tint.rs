@@ -10,7 +10,8 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::design::ActiveCateTheme;
 use cate_model::{
-    Document, PRIMARY_WORKTREE_COLOR, PanelId, PanelKind, Worktree, WorktreeId, WorktreeStatus,
+    Document, PRIMARY_WORKTREE_COLOR, PanelDefinition, PanelId, PanelKind, Worktree, WorktreeId,
+    WorktreeStatus,
 };
 use gpui_kit::{App, Hsla, Rgba};
 
@@ -81,9 +82,9 @@ fn folder_name(path: &str) -> String {
         .to_owned()
 }
 
-/// The ready checkouts a new terminal can start in, as legacy
+/// The ready checkouts a new panel can work in, as legacy
 /// `worktreeChoices` labels them: the primary (the workspace folder, `root`;
-/// `None`, since a terminal there binds no worktree, legacy
+/// `None`, since a panel there binds no worktree, legacy
 /// `boundWorktreeId`) first, then each ready worktree; none unless there
 /// are two or more.
 pub(super) fn worktree_choices(
@@ -127,9 +128,9 @@ fn folder_root(folder: &cate_desktop::DesktopWorkspace) -> Option<&str> {
     }
 }
 
-/// The checkouts a new terminal of `folder`'s workspace can start in, for
-/// the palette's "New Terminal in …" rows (legacy `commandItems`).
-pub(in crate::native_ui) fn terminal_choices(
+/// The checkouts a new panel of `folder`'s workspace can work in, for the
+/// palette's "New … in …" rows (legacy `commandItems`).
+pub(in crate::native_ui) fn checkout_choices(
     document: &Document,
     folder: &cate_desktop::DesktopWorkspace,
 ) -> Vec<(Option<WorktreeId>, String)> {
@@ -141,9 +142,16 @@ impl WorkspaceCanvas {
         folder_root(&self.folder)
     }
 
-    /// The worktree submenu of "New Terminal" (legacy creation menus);
+    /// The worktree submenu of a new `definition` panel (legacy creation
+    /// menus), empty unless the type runs in a checkout and there are several;
     /// `None` is the primary checkout.
-    pub(super) fn terminal_worktrees(&self) -> Vec<(Option<WorktreeId>, String)> {
+    pub(super) fn worktree_choices(
+        &self,
+        definition: &PanelDefinition,
+    ) -> Vec<(Option<WorktreeId>, String)> {
+        if !definition.in_worktree {
+            return Vec::new();
+        }
         worktree_choices(&self.document, self.workspace_root())
     }
 

@@ -188,6 +188,7 @@ async fn verify_records(
     let history = terminal_call::<agent_rpc::EditHistory>(
         peer,
         &EditHistoryRequest {
+            checkout: None,
             source: Some(resource.session.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,

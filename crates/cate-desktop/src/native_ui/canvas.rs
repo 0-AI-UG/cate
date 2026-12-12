@@ -100,7 +100,7 @@ pub(super) use terminal_links::LinkResolver;
 use terminal_links::{LinkHover, LinkPress};
 use terminal_navigation::PendingLink;
 use terminal_selection::Selection;
-pub(super) use worktree_tint::terminal_choices;
+pub(super) use worktree_tint::checkout_choices;
 
 const MARGIN: f64 = 24.0;
 const MIN_ZOOM: f64 = 0.05;
@@ -682,7 +682,7 @@ impl WorkspaceCanvas {
         if self.canvas_plain_key(event, window, cx) {
             return;
         }
-        if self.surface_key(event, cx) {
+        if self.surface_key(event, window, cx) {
             return;
         }
         self.report_terminal_focus(self.focus.is_focused(window) && window.is_window_active());

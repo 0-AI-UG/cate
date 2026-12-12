@@ -1,11 +1,11 @@
 use super::{Inner, TrustError, TrustHandle};
 use crate::repository::agent_attribution::{self, Baseline, Observation};
 use cate_foundation::{JsonStore, StoreError};
-use cate_model::{AgentHookEvent, AgentProvider, EpochId, WorktreeStatus};
+use cate_model::{AgentHookEvent, AgentProvider, EpochId, WorktreeId, WorktreeStatus};
 use cate_protocol::{
     DocumentSnapshot, RpcError, RpcErrorCode as Code,
     agent_rpc::{
-        EditCoverage, EditDiff, EditDiffRequest, EditHistoryCursor, EditHistoryPage,
+        EditCheckout, EditCoverage, EditDiff, EditDiffRequest, EditHistoryCursor, EditHistoryPage,
         EditHistoryPoll, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, RecordedEdit,
         ReviewPromptRequest, SourceLines,
     },
@@ -81,6 +81,9 @@ struct Edit {
     /// panel closes (legacy edit store `sourceTitle`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_title: Option<String>,
+    /// The worktree the source panel worked in; absent in the primary checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worktree: Option<WorktreeId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,23 +156,17 @@ impl History {
     fn requested<'a>(&'a self, request: &'a EditHistoryRequest) -> impl Iterator<Item = &'a Edit> {
         self.records.iter().rev().filter(|record| {
             request.before.is_none_or(|before| record.id < before)
-                && request
-                    .source
-                    .as_ref()
-                    .is_none_or(|source| record.source == *source)
+                && record.within(request.checkout.as_ref(), request.source.as_ref())
         })
     }
 
-    /// Lines changed per source over every record the request's source
-    /// admits, in first-recorded order.
+    /// Lines changed per source over every record of the request's scope, in first-recorded order.
     fn lines(&self, request: &EditHistoryRequest) -> Vec<SourceLines> {
         let mut lines: Vec<SourceLines> = Vec::new();
-        let records = self.records.iter().filter(|record| {
-            request
-                .source
-                .as_ref()
-                .is_none_or(|source| record.source == *source)
-        });
+        let records = self
+            .records
+            .iter()
+            .filter(|record| record.within(request.checkout.as_ref(), request.source.as_ref()));
         for record in records {
             let (additions, deletions) = record.changed_lines();
             if (additions, deletions) == (0, 0) {
@@ -330,6 +327,11 @@ impl History {
 }
 
 impl Edit {
+    fn within(&self, checkout: Option<&EditCheckout>, source: Option<&SessionId>) -> bool {
+        checkout.is_none_or(|checkout| *checkout == EditCheckout::of(self.worktree.as_ref()))
+            && source.is_none_or(|source| self.source == *source)
+    }
+
     /// Lines added and removed over the captured fragments' hunks.
     fn changed_lines(&self) -> (u64, u64) {
         self.files
@@ -531,10 +533,11 @@ pub(super) fn record(
     };
     let pull_request =
         document.and_then(|snapshot| captured_pull_request(inner, snapshot, &report));
-    let source_title = document
-        .and_then(|snapshot| snapshot.document.panels.get(&source.panel))
+    let panel = document.and_then(|snapshot| snapshot.document.panels.get(&source.panel));
+    let source_title = panel
         .map(|panel| panel.title.clone())
         .filter(|title| valid_title(title));
+    let worktree = panel.and_then(|panel| panel.worktree.clone());
     history.records.push_back(Edit {
         id,
         source: source.clone(),
@@ -546,6 +549,7 @@ pub(super) fn record(
         pull_request,
         attribution,
         source_title,
+        worktree,
     });
     history.last_id = id;
     history.revision = Some(revision);
@@ -735,8 +739,10 @@ impl TrustHandle {
         {
             return Err(error(Code::InvalidRequest, "invalid agent review scope"));
         }
-        self.read_edits(move |history| history.review_prompt(request.source.as_ref()))
-            .await
+        self.read_edits(move |history| {
+            history.review_prompt(request.checkout.as_ref(), request.source.as_ref())
+        })
+        .await
     }
 
     pub(crate) async fn agent_edit_diff(
@@ -807,6 +813,7 @@ mod tests {
             pull_request: None,
             attribution: None,
             source_title: None,
+            worktree: None,
         }
     }
 
@@ -824,6 +831,7 @@ mod tests {
             ]),
         };
         let all = EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: 1,
@@ -853,5 +861,42 @@ mod tests {
         };
         assert_eq!(history.lines(&filtered).len(), 1);
         assert_eq!(history.lines(&filtered)[0].source, second);
+    }
+
+    #[test]
+    fn a_checkout_admits_only_the_edits_made_in_it() {
+        let (first, second) = (source("agent-one"), source("agent-two"));
+        let feature = WorktreeId::new("feature").unwrap();
+        let mut linked = edit(2, second.clone(), &[(0, 1, 0, 1)]);
+        linked.worktree = Some(feature.clone());
+        // The first agent moved to the worktree for its second edit.
+        let mut moved = edit(3, first.clone(), &[(0, 1, 0, 1)]);
+        moved.worktree = Some(feature.clone());
+        let history = History {
+            last_id: 3,
+            records: VecDeque::from([edit(1, first.clone(), &[(0, 1, 0, 1)]), linked, moved]),
+            ..History::default()
+        };
+        let seen = |checkout: Option<EditCheckout>, source: Option<SessionId>| {
+            let request = EditHistoryRequest {
+                checkout,
+                source,
+                before: None,
+                limit: 8,
+            };
+            let page = history.page(request, EpochId::new("fixture-epoch").unwrap());
+            let ids: Vec<_> = page.records.iter().map(|record| record.id).collect();
+            (ids, page.lines.len())
+        };
+        let linked = EditCheckout::of(Some(&feature));
+        assert_eq!(seen(None, None), (vec![3, 2, 1], 2));
+        assert_eq!(seen(Some(EditCheckout::of(None)), None), (vec![1], 1));
+        assert_eq!(seen(Some(linked.clone()), None), (vec![3, 2], 2));
+        assert_eq!(
+            seen(Some(linked.clone()), Some(first.clone())),
+            (vec![3], 1)
+        );
+        let prompt = history.review_prompt(Some(&linked), Some(&first)).unwrap();
+        assert!(prompt.contains("Record 3 ") && !prompt.contains("Record 1 "));
     }
 }

@@ -569,8 +569,8 @@ impl WorkspaceCanvas {
         );
     }
 
-    /// The panel types a new tab can have. With several checkouts a terminal
-    /// is created in the one picked from its submenu.
+    /// The panel types a new tab can have. With several checkouts, a type that
+    /// runs in one is created in the one picked from its submenu.
     fn new_tab_rows(&self, stack: &DockId, on_canvas: bool, cx: &Context<Self>) -> Vec<MenuRow> {
         let row = |id: String, label: String, kind, worktree: Option<Option<WorktreeId>>| {
             let stack = stack.clone();
@@ -578,9 +578,7 @@ impl WorkspaceCanvas {
                 id,
                 label,
                 cx.listener(move |view, _: &Picked, _, cx| {
-                    view.dock_state.spawn_worktree = worktree.clone();
-                    view.new_tab(&stack, kind);
-                    view.dock_state.spawn_worktree = None;
+                    view.in_checkout(worktree.clone(), |view| view.new_tab(&stack, kind));
                     cx.notify();
                 }),
             )
@@ -589,10 +587,7 @@ impl WorkspaceCanvas {
             .into_iter()
             .map(|definition| {
                 let id = format!("dock-tab-bar-new-{}", definition.label.to_ascii_lowercase());
-                let worktrees = match definition.kind {
-                    PanelKind::Terminal => self.terminal_worktrees(),
-                    _ => Vec::new(),
-                };
+                let worktrees = self.worktree_choices(definition);
                 if worktrees.is_empty() {
                     return row(id, definition.label.into(), definition.kind, None);
                 }
@@ -600,8 +595,12 @@ impl WorkspaceCanvas {
                     .into_iter()
                     .enumerate()
                     .map(|(index, (worktree, name))| {
-                        let id = format!("dock-tab-bar-new-terminal-worktree-{index}");
-                        row(id, name, definition.kind, Some(worktree))
+                        row(
+                            format!("{id}-worktree-{index}"),
+                            name,
+                            definition.kind,
+                            Some(worktree),
+                        )
                     })
                     .collect();
                 MenuRow::submenu(id, definition.label, vec![choices])

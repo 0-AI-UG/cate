@@ -198,6 +198,7 @@ async fn verify_native_edit(edit_succeeds: bool) {
     } else {
         let history = peer
             .call::<agent_rpc::EditHistory>(&EditHistoryRequest {
+                checkout: None,
                 source: Some(resource.session),
                 before: None,
                 limit: MAX_EDIT_HISTORY_PAGE,
@@ -219,6 +220,7 @@ async fn verify_native_edit(edit_succeeds: bool) {
 
 async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &str) {
     let request = EditHistoryRequest {
+        checkout: None,
         source: Some(resource.session.clone()),
         before: None,
         limit: MAX_EDIT_HISTORY_PAGE,

@@ -178,6 +178,7 @@ pub(super) async fn verify_sub_agent_record(
     let history = retry_rpc::<agent_rpc::EditHistory>(
         peer,
         &EditHistoryRequest {
+            checkout: None,
             source: Some(resource.session.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,
@@ -266,6 +267,7 @@ pub(super) async fn verify_record(
     let history = retry_rpc::<agent_rpc::EditHistory>(
         peer,
         &EditHistoryRequest {
+            checkout: None,
             source: Some(resource.session.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,

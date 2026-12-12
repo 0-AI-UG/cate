@@ -117,7 +117,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
         wait_for_file(&workspace.join("claude-review-ready")).await;
         assert_eq!(fs::read_to_string(workspace.join("large.ts")).unwrap(), large_file(lines));
 
-        let default = agent::EditHistoryRequest { source: None, before: None, limit: 8 };
+        let default = agent::EditHistoryRequest { checkout: None, source: None, before: None, limit: 8 };
         let initial = peer.request::<agent::EditHistory>(&default).await;
         let codex_record = initial.records.iter().find(|record| record.source == source.session);
         let claude_record = initial.records.iter().find(|record| record.source == other.session).unwrap();

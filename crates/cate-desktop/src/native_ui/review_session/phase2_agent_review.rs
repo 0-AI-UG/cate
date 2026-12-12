@@ -52,6 +52,15 @@ async fn seed_review(fixture: &TestRun, paths: &WorkspacePaths, panel: &PanelId)
     );
 }
 
+fn scope(
+    source: Option<cate_protocol::terminal_rpc::SessionId>,
+) -> cate_protocol::agent_rpc::ReviewPromptRequest {
+    cate_protocol::agent_rpc::ReviewPromptRequest {
+        checkout: None,
+        source,
+    }
+}
+
 fn populated(screen: &ReviewScreen) -> bool {
     screen
         .page
@@ -106,9 +115,12 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
     );
     assert!(!paths.workspace().join(".git").exists());
     // "Review with…" covers every record, or exactly the chosen source.
-    let all = client.agent_review_prompt(None).await.unwrap();
+    let all = client.agent_review_prompt(&scope(None)).await.unwrap();
     let source = cold.records[0].source.clone();
-    let scoped = client.agent_review_prompt(Some(source)).await.unwrap();
+    let scoped = client
+        .agent_review_prompt(&scope(Some(source)))
+        .await
+        .unwrap();
     for (index, record) in cold.records.iter().enumerate() {
         let heading = format!("Record {} · codex: ", record.id);
         assert!(all.contains(&heading), "{all}");
@@ -176,7 +188,6 @@ async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file()
 }
 
 #[tokio::test]
-#[ignore = "gap: review-source-checkout-retarget-missing"]
 async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
@@ -204,20 +215,17 @@ async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
         .unwrap();
     observe_sequence(&mut client, next).await;
     let mut review = ReviewSessions::default();
-    settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .sources
-            .iter()
-            .any(|source| source.id.panel == source_panel)
-    })
-    .await;
-    let source = review
-        .screen()
-        .panel(&panel)
+    settle_review(&mut review, &mut client, &panel, populated).await;
+    let sources = &review.screen().panel(&panel).unwrap().sources;
+    assert!(sources.iter().all(|row| row.id.panel != source_panel));
+    let source = client
+        .session()
+        .terminal_sessions()
+        .catalog()
         .unwrap()
-        .sources
+        .sessions
         .iter()
-        .find(|source| source.id.panel == source_panel)
+        .find(|session| session.id.panel == source_panel)
         .unwrap()
         .id
         .clone();

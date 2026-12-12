@@ -131,6 +131,7 @@ async fn verify_native_patch(multi_file: bool) {
         exited(&mut peer).await;
 
         let request = EditHistoryRequest {
+            checkout: None,
             source: Some(terminal.session.clone()),
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,

@@ -8,7 +8,9 @@ use super::{
     tools::SpawnKind,
 };
 use cate_client::LayoutHistoryDirection;
-use cate_model::{PanelClaim, PanelId, Placement, WindowId, interaction::CanvasAction};
+use cate_model::{
+    PanelClaim, PanelId, Placement, TERMINAL_DEFINITION, WindowId, interaction::CanvasAction,
+};
 use gpui_kit::{App, Context, Window};
 
 /// A canvas command of the menu bar.
@@ -99,7 +101,7 @@ impl WorkspaceCanvas {
                 self.run_claim(claim, window, cx);
             }
             CanvasCommand::OpenWorktreeMenu => {
-                if !self.terminal_worktrees().is_empty() {
+                if !self.worktree_choices(&TERMINAL_DEFINITION).is_empty() {
                     self.dock_state.toolbar_worktrees = !self.dock_state.toolbar_worktrees;
                     cx.notify();
                 }

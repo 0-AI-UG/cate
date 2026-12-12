@@ -50,6 +50,7 @@ struct HistoryWatch {
 /// The newest page of every source. It carries every source's line totals
 /// and lets the runtime resolve commit matches for the newest edits.
 const WATCH_REQUEST: EditHistoryRequest = EditHistoryRequest {
+    checkout: None,
     source: None,
     before: None,
     limit: MAX_EDIT_HISTORY_PAGE,
@@ -488,6 +489,7 @@ mod tests {
         let mut connection = AgentReviewConnection::default();
         let history = |before| {
             AgentReviewQuery::History(EditHistoryRequest {
+                checkout: None,
                 source: None,
                 before,
                 limit: 8,
@@ -540,6 +542,7 @@ mod tests {
         connection.submit(
             &review(),
             AgentReviewQuery::History(EditHistoryRequest {
+                checkout: None,
                 source: Some(session(1)),
                 before: None,
                 limit: 8,
@@ -600,6 +603,7 @@ mod tests {
         let observation = EditHistoryPoll {
             after: cursor(3),
             page: EditHistoryRequest {
+                checkout: None,
                 source: None,
                 before: None,
                 limit: 8,
@@ -671,6 +675,7 @@ mod tests {
             generation: 1,
         };
         let filtered = EditHistoryRequest {
+            checkout: None,
             source: Some(source.clone()),
             before: None,
             limit: 8,
@@ -731,6 +736,7 @@ mod tests {
         let first = PanelId::new("first").unwrap();
         let second = PanelId::new("second").unwrap();
         let history = AgentReviewQuery::History(EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: 8,
@@ -740,6 +746,7 @@ mod tests {
         connection.submit(
             &second,
             AgentReviewQuery::History(EditHistoryRequest {
+                checkout: None,
                 source: None,
                 before: None,
                 limit: 8,
@@ -763,6 +770,7 @@ mod tests {
         let poll = EditHistoryPoll {
             after: cursor(1),
             page: EditHistoryRequest {
+                checkout: None,
                 source: None,
                 before: None,
                 limit: 8,

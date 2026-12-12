@@ -242,7 +242,7 @@ impl WorkspaceCanvas {
                 cx.stop_propagation();
                 self.add_files_panel(window, cx);
             }
-            SpawnKind::Terminal => self.create_terminal(None, window, cx),
+            SpawnKind::Terminal => self.create_terminal(window, cx),
             SpawnKind::Review => {
                 self.create_review(window, cx);
             }
@@ -582,7 +582,7 @@ impl WorkspaceCanvas {
         horizontal: bool,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let worktrees = self.terminal_worktrees();
+        let worktrees = self.worktree_choices(&TERMINAL_DEFINITION);
         if worktrees.is_empty() {
             return None;
         }
@@ -645,37 +645,32 @@ impl WorkspaceCanvas {
         )
     }
 
-    /// The palette's "New Terminal in …": a new terminal in `worktree`
-    /// (`None` is the primary checkout).
-    pub(in crate::native_ui) fn new_terminal_in(
+    /// The palette's "New … in …": a new panel of `kind` in `worktree` (`None`
+    /// is the primary checkout).
+    pub(in crate::native_ui) fn new_panel_in(
         &mut self,
+        kind: PanelKind,
         worktree: Option<cate_model::WorktreeId>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.create_terminal(Some(worktree), window, cx);
+        let spawn = match kind {
+            PanelKind::Editor => SpawnKind::Files,
+            PanelKind::Terminal => SpawnKind::Terminal,
+            PanelKind::Review => SpawnKind::Review,
+            _ => return,
+        };
+        self.in_checkout(Some(worktree), |view| view.spawn(spawn, window, cx));
     }
 
-    /// A new terminal; in the picked `worktree` (`Some(None)` is the
-    /// primary checkout), else as legacy picks it.
-    fn create_terminal(
-        &mut self,
-        worktree: Option<Option<cate_model::WorktreeId>>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn create_terminal(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };
         self.layout_send_failed = !self.create_panel(
             &TERMINAL_DEFINITION,
             Default::default(),
-            move |view, mut operation| {
-                if let Some(worktree) = worktree
-                    && let cate_model::Operation::CreatePanel { panel, .. } = &mut operation
-                {
-                    panel.worktree = worktree;
-                }
+            move |view, operation| {
                 view.requests
                     .try_send(Request::DockLayout {
                         folder: view.folder.clone(),

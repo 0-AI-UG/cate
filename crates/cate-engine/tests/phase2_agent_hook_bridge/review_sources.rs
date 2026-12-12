@@ -188,6 +188,7 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
     }
 
     let read = EditHistoryRequest {
+        checkout: None,
         source: None,
         before: None,
         limit: 8,
@@ -385,7 +386,7 @@ async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_convers
         let mut peer = connect_owner(&config).await;
         let target = launch_agent(&mut peer, &panel, AgentProvider::ClaudeCode).await;
         wait_for_file(&workspace.join("generated-edit-reported")).await;
-        let request = EditHistoryRequest { source: Some(target.session.clone()), before: None, limit: 8 };
+        let request = EditHistoryRequest { checkout: None, source: Some(target.session.clone()), before: None, limit: 8 };
         let history = peer.call::<EditHistory>(&request).await;
         let [record] = history.records.as_slice() else {
             panic!("generated bridge must retain exactly one authenticated edit");

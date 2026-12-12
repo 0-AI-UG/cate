@@ -1,8 +1,7 @@
-//! The worktree switch on a terminal tab, ported from the legacy
-//! `WorktreeTabSwitch`: with two or more ready checkouts, a terminal's tab
-//! shows a fork glyph and its checkout's name in that checkout's color. A
+//! The worktree switch on a terminal or Review tab, ported from the legacy
+//! `WorktreeTabSwitch`: with two or more ready checkouts, the tab shows a fork glyph and its checkout's name in that checkout's color. A
 //! click opens the checkouts, the current one checked and not pickable;
-//! picking another moves the same terminal there (`SetPanelWorktree`; the
+//! picking another moves the same panel there (`SetPanelWorktree`; the
 //! primary checkout binds no worktree).
 
 use super::{WorkspaceCanvas, terminal_close::close_asks, worktree_menu::menu_rows};
@@ -30,15 +29,17 @@ pub(super) struct TabSwitchMenu {
 }
 
 /// The checkout `panel` works in, as a menu row key (`None` is the
-/// primary), when its tab shows a switch: a terminal, with two or more
-/// ready checkouts, bound to a ready one or to none.
+/// primary), when its tab shows a switch: a terminal or Review, with two or
+/// more ready checkouts, bound to a ready one or to none.
 pub(super) fn current_checkout(
     document: &Document,
     root: Option<&str>,
     panel: &PanelId,
 ) -> Option<Option<WorktreeId>> {
     let record = document.panels.get(panel)?;
-    if record.kind != PanelKind::Terminal || menu_rows(document, root).is_empty() {
+    if !matches!(record.kind, PanelKind::Terminal | PanelKind::Review)
+        || menu_rows(document, root).is_empty()
+    {
         return None;
     }
     match &record.worktree {

@@ -95,6 +95,7 @@ pub(super) struct MobileReview {
 
 fn first_page(before: Option<u64>) -> EditHistoryRequest {
     EditHistoryRequest {
+        checkout: None,
         source: None,
         before,
         limit: MAX_EDIT_HISTORY_PAGE,

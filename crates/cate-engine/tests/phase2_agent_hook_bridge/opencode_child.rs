@@ -95,6 +95,7 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         assert_eq!(fs::read(workspace.join("child.txt")).unwrap(), b"after");
         let history = peer
             .call::<agent::EditHistory>(&agent::EditHistoryRequest {
+                checkout: None,
                 source: Some(target.session.clone()),
                 before: None,
                 limit: 2,

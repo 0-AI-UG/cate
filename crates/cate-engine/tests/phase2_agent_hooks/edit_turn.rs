@@ -89,7 +89,7 @@ async fn claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate
         let (mut read, mut write) = owner_peer(&config).await;
         let target = launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::ClaudeCode).await;
         let mut peer = ActivityPeer { read, write, next_request: 3 };
-        let request = agent::EditHistoryRequest { source: Some(target.session), before: None, limit: 2 };
+        let request = agent::EditHistoryRequest { checkout: None, source: Some(target.session), before: None, limit: 2 };
 
         fs::write(workspace.join("run-edit-1"), b"").unwrap();
         wait_for_file(&workspace.join("edit-1-settled")).await;

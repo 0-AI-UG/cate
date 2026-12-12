@@ -240,6 +240,7 @@ async fn selected_review(client: &mut LocalReconnectSession) -> EditHistoryPage 
     client.agent_review().submit(
         &id,
         AgentReviewQuery::History(EditHistoryRequest {
+            checkout: None,
             source: None,
             before: None,
             limit: MAX_EDIT_HISTORY_PAGE,

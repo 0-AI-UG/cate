@@ -4282,6 +4282,9 @@ Pull Requests list:
   records under 1 MiB, lists up to eight summaries per page and returns one
   captured file on demand, marking tool-reported fragments and files whose
   evidence is insufficient for a diff.
+- Both history and prompt requests take an optional checkout: the primary or one
+  worktree identity. The record keeps the checkout its terminal was bound to when
+  it captured the edit. A request without a checkout covers the workspace.
 - `agent.reviewPrompt` renders every retained edit of one terminal session, or of
   all, as the prompt of "Review with…". The runtime builds it because a client
   holds only one history page. Scopes over 120,000 patch characters, or over the

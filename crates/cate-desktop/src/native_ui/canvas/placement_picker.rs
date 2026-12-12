@@ -8,7 +8,7 @@
 use super::WorkspaceCanvas;
 use cate_desktop::CanvasViewport;
 use cate_model::{
-    CanvasId, Operation, PanelDefinition, PanelSize, Point, Rect,
+    CanvasId, Operation, PanelDefinition, PanelSize, Point, Rect, WorktreeId,
     canvas::{PlacementContext, PlacementPlan, nudge_to_free, plan_placement},
 };
 use gpui_kit::{
@@ -27,6 +27,7 @@ pub(super) type Submit = Box<dyn FnOnce(&WorkspaceCanvas, Operation) -> bool>;
 pub(super) struct PendingPlacement {
     pub definition: &'static PanelDefinition,
     pub fields: BTreeMap<String, serde_json::Value>,
+    pub worktree: Option<WorktreeId>,
     pub submit: Submit,
     canvas: CanvasId,
     candidates: Vec<Rect>,
@@ -93,10 +94,12 @@ impl WorkspaceCanvas {
     }
 
     /// Shows `candidates` for a new panel of `definition` and frames them.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn begin_placement(
         &mut self,
         definition: &'static PanelDefinition,
         fields: BTreeMap<String, serde_json::Value>,
+        worktree: Option<WorktreeId>,
         submit: Submit,
         candidates: Vec<Rect>,
         window: &Window,
@@ -115,6 +118,7 @@ impl WorkspaceCanvas {
         self.dock_state.placement = Some(PendingPlacement {
             definition,
             fields,
+            worktree,
             submit,
             canvas,
             candidates,
@@ -158,6 +162,7 @@ impl WorkspaceCanvas {
         self.layout_send_failed = !self.place_panel(
             pending.definition,
             pending.fields,
+            pending.worktree,
             pending.submit,
             Some(Spot::Placed(rect)),
             window,

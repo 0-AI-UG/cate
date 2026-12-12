@@ -929,7 +929,9 @@ publication without admitting a second commit.
 Desktop can retry a failed staged preview for the same checkout while
 retaining the draft. Commit and preview outcomes have independent lifetimes.
 Externally created worktrees are adopted. Panels bind to worktree identities and
-new panels inherit their originating panel's checkout.
+new panels inherit their originating panel's checkout. With two or more ready
+checkouts, the creation menus and the palette also offer each checkout for a new
+terminal, editor or Review.
 After verifying publication of a managed checkout, the repository owner may
 publish its Ready record through the reserved document owner. Adoption
 publishes the adopted checkout's Ready record the same way unless the
@@ -1615,7 +1617,11 @@ AgentChangesView: a scope chip (pick a source terminal, its title, clear), the
 summary or search, and an options menu with the display toggles and Collapse
 all files. Failures show inline with Retry; diff and history pages use the
 Pagination control. Sources show terminal titles, closed ones their recorded
-title, never panel, epoch or generation IDs. Reviewers start through the
+title, never panel, epoch or generation IDs. A Review shows only the edits recorded
+by terminals of its own checkout. The runtime records each edit's checkout and
+applies that filter, so history pages and prompts contain no others. Clients
+remember the picked source per checkout. Choosing a terminal of another checkout
+moves the Review there. Reviewers start through the
 ordinary agent launcher and report in their terminal conversation. There is no
 separate Review API, review-comment store or completion protocol. General Git comparisons remain in
 the repository interface.

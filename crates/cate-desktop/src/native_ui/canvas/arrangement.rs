@@ -53,12 +53,9 @@ impl WorkspaceCanvas {
             .into_iter()
             .map(|(kind, label)| {
                 let id = creation_row_id(kind);
-                // Legacy: with several checkouts, a terminal is created in
-                // the one picked from a submenu.
-                let worktrees = match kind {
-                    SpawnKind::Terminal => self.terminal_worktrees(),
-                    _ => Vec::new(),
-                };
+                // Legacy: with several checkouts, the panel is created in the
+                // one picked from a submenu.
+                let worktrees = self.worktree_choices(kind.definition());
                 if worktrees.is_empty() {
                     return create(id.into(), label.into(), kind, None);
                 }
@@ -134,10 +131,8 @@ impl WorkspaceCanvas {
             x: corner.x + size.width / 2.0,
             y: corner.y + size.height / 2.0,
         });
-        self.dock_state.spawn_worktree = worktree;
-        self.spawn(kind, window, cx);
+        self.in_checkout(worktree, |view| view.spawn(kind, window, cx));
         self.dock_state.place_at = None;
-        self.dock_state.spawn_worktree = None;
     }
 
     fn can_arrange(&self, action: CanvasArrangement) -> bool {

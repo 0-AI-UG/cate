@@ -999,13 +999,13 @@ impl WorkspacesView {
                     window.dispatch_action(palette::command_action(command), cx)
                 }
             },
-            Entry::NewTerminal { worktree, .. } => {
+            Entry::NewPanel { kind, worktree, .. } => {
                 self.show_canvas(&folder, cx);
                 if let Some((current, canvas)) = &self.canvas
                     && *current == folder
                 {
                     canvas.update(cx, |canvas, cx| {
-                        canvas.new_terminal_in(worktree, window, cx)
+                        canvas.new_panel_in(kind, worktree, window, cx)
                     });
                 }
             }

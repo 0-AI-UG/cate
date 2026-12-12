@@ -970,7 +970,10 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
         let provider = AgentProvider::Codex;
         let mut workspace = SetupWorkspace::open(&[provider], None).await;
         assert_eq!(
-            workspace.client.agent_review_prompt(None).await,
+            workspace
+                .client
+                .agent_review_prompt(&Default::default())
+                .await,
             Err("There are no recorded edits to review.".into())
         );
         let panel = PanelId::new("review-agent-terminal").unwrap();

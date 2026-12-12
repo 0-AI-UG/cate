@@ -250,9 +250,11 @@ pub(super) enum Entry {
         workspace: DesktopWorkspace,
         current: bool,
     },
-    /// "New Terminal in …" for one of two or more ready checkouts (legacy
-    /// `commandItems` over `worktreeChoices`); `None` is the primary.
-    NewTerminal {
+    /// "New … in …" for a type that runs in a checkout and one of two or more
+    /// ready checkouts (legacy `commandItems` over `worktreeChoices`); `None`
+    /// is the primary.
+    NewPanel {
+        kind: PanelKind,
         worktree: Option<cate_model::WorktreeId>,
         label: String,
     },
@@ -576,18 +578,34 @@ pub(super) fn sections(
                 .collect()
         })
         .unwrap_or_default();
-    let terminals = document
-        .map(|document| super::canvas::terminal_choices(document, current))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(worktree, label)| Entry::NewTerminal { worktree, label });
+    let checkouts = document
+        .map(|document| super::canvas::checkout_choices(document, current))
+        .unwrap_or_default();
+    let in_checkouts = [
+        &cate_model::EDITOR_DEFINITION,
+        &cate_model::TERMINAL_DEFINITION,
+        &cate_model::REVIEW_DEFINITION,
+    ]
+    .into_iter()
+    .flat_map(|definition| {
+        let title = definition
+            .creation_title
+            .map_or_else(|| format!("New {}", definition.label), str::to_owned);
+        checkouts
+            .iter()
+            .map(move |(worktree, label)| Entry::NewPanel {
+                kind: definition.kind,
+                worktree: worktree.clone(),
+                label: format!("{title} in {label}"),
+            })
+    });
     [
         (
             "Commands",
             commands
                 .into_iter()
                 .map(Entry::Command)
-                .chain(terminals)
+                .chain(in_checkouts)
                 .collect(),
         ),
         (
@@ -751,9 +769,9 @@ fn item(
                         )
                 })
         }
-        Entry::NewTerminal { label, .. } => CommandItem::new()
-            .label(format!("New Terminal in {label}"))
-            .icon(design::icon(Glyph::Terminal))
+        Entry::NewPanel { kind, label, .. } => CommandItem::new()
+            .label(label.clone())
+            .icon(design::icon(kind_glyph(*kind)))
             .keywords(["worktree", "checkout"]),
         Entry::Panel { title, kind, .. } => {
             let title = title.clone();
@@ -1034,18 +1052,20 @@ mod tests {
     }
 
     #[test]
-    fn the_palette_offers_a_new_terminal_in_each_checkout_once_two_are_ready() {
+    fn the_palette_offers_each_type_that_runs_in_a_checkout_once_two_are_ready() {
         use cate_model::{Worktree, WorktreeId, WorktreeStatus};
         let folder = local("/w/repo");
         let mut document = Document::default();
-        let rows = |document: &Document| -> Vec<(Option<WorktreeId>, String)> {
+        let rows = |document: &Document| -> Vec<(PanelKind, Option<WorktreeId>, String)> {
             sections(Views::default(), &folder, &[], Some(document))[0]
                 .1
                 .iter()
                 .filter_map(|entry| match entry {
-                    Entry::NewTerminal { worktree, label } => {
-                        Some((worktree.clone(), label.clone()))
-                    }
+                    Entry::NewPanel {
+                        kind,
+                        worktree,
+                        label,
+                    } => Some((*kind, worktree.clone(), label.clone())),
                     _ => None,
                 })
                 .collect()
@@ -1062,13 +1082,20 @@ mod tests {
                 status: WorktreeStatus::Ready,
             },
         );
-        assert_eq!(
-            rows(&document),
+        let expected: Vec<_> = [
+            (PanelKind::Editor, "New Files Panel"),
+            (PanelKind::Terminal, "New Terminal"),
+            (PanelKind::Review, "New Review"),
+        ]
+        .into_iter()
+        .flat_map(|(kind, title)| {
             [
-                (None, "repo (primary)".to_owned()),
-                (Some(feature), "feature".to_owned())
+                (kind, None, format!("{title} in repo (primary)")),
+                (kind, Some(feature.clone()), format!("{title} in feature")),
             ]
-        );
+        })
+        .collect();
+        assert_eq!(rows(&document), expected);
     }
 
     #[test]
