@@ -263,15 +263,20 @@ extension MacOSProbeInput {
             let rowElements = try descendants(row)
             for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
                 var hit: AXUIElement?
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                      AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                let front = NSWorkspace.shared.frontmostApplication
+                guard front?.processIdentifier == pid else {
+                    throw ProbeError("the Worktrees row lost the pointer to \(front?.localizedName ?? "no frontmost app")")
+                }
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
                       let hit, CFEqual(hit, row) || (
                           attribute(hit, kAXRoleAttribute) as? String == kAXStaticTextRole &&
                           rowElements.contains(where: { CFEqual($0, hit) })
                       ),
                       let event = CGEvent(mouseEventSource: nil, mouseType: kind,
                                           mouseCursorPosition: point, mouseButton: .left) else {
-                    throw ProbeError("the Worktrees row was no longer the owned pointer target")
+                    let role = hit.flatMap { attribute($0, kAXRoleAttribute) as? String } ?? "nothing"
+                    let label = hit.flatMap { attribute($0, kAXDescriptionAttribute) as? String } ?? ""
+                    throw ProbeError("the Worktrees row was no longer the owned pointer target: hit \(role) \(label)")
                 }
                 event.flags = flags
                 event.setIntegerValueField(.mouseEventClickState, value: 1)
