@@ -44402,7 +44402,16 @@
       "status": "pending",
       "owner": "cate-desktop canvas relations",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 293,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/relations.rs",
+          "test": "bending_uses_canvas_coordinates_and_preserves_endpoints"
+        }
+      ],
       "targets": [
         "macOS"
       ],
