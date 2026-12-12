@@ -1056,11 +1056,38 @@ extension MacOSProbeInput {
             try await postContextMenuClick(on: (window, element), at: point ?? CGPoint(x: bounds.midX, y: bounds.midY),
                                            app: app, pid: pid)
         }
-        func focus(_ row: AXUIElement) async throws {
-            let _: Bool = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(4))), failure: "the arrow did not focus the expected menu row"
-            ) {
-                ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, row) } == true ? true : nil
+        func navigableRows(in menu: AXUIElement) throws -> [AXUIElement] {
+            try appShellElements(in: menu, pid: pid) {
+                attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole
+                    && attribute($0, kAXEnabledAttribute) as? Bool != false
+            }
+        }
+        func focus(_ index: Int, after keyName: String) async throws {
+            var tabMenuOpen = false
+            var focusedRole = "none"
+            var focusedLabel = "none"
+            do {
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                    failure: "\(keyName) did not focus Tab Menu row \(index + 1)"
+                ) {
+                    let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                    focusedRole = focused.flatMap { attribute($0, kAXRoleAttribute) as? String } ?? "none"
+                    focusedLabel = focused.flatMap { element in
+                        [kAXTitleAttribute, kAXDescriptionAttribute]
+                            .compactMap { attribute(element, $0) as? String }
+                            .first { !$0.isEmpty }
+                    } ?? "none"
+                    let liveMenu = try unique(in: window, pid: pid, role: kAXMenuRole, label: "Tab Menu")
+                    tabMenuOpen = liveMenu != nil
+                    guard let liveMenu, let focused else { return nil }
+                    let rows = try navigableRows(in: liveMenu)
+                    guard rows.indices.contains(index), CFEqual(focused, rows[index]) else { return nil }
+                    return true
+                }
+            } catch {
+                trace("Tab Menu focus after \(keyName): open \(tabMenuOpen), focused role \(focusedRole), label \(focusedLabel)")
+                throw error
             }
         }
 
@@ -1069,17 +1096,15 @@ extension MacOSProbeInput {
         let tabMenu = try await menu("Tab Menu")
         try requireItem("Rename Panel", in: tabMenu)
         try requireItem("Close Panel", in: tabMenu)
-        let rows = try appShellElements(in: tabMenu, pid: pid) {
-            attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole
-                && attribute($0, kAXEnabledAttribute) as? Bool != false
+        guard try navigableRows(in: tabMenu).count >= 2 else {
+            throw ProbeError("the tab menu did not offer two navigable actions")
         }
-        guard rows.count >= 2 else { throw ProbeError("the tab menu did not offer two navigable actions") }
         try key(115) // Home
-        try await focus(rows[0])
+        try await focus(0, after: "Home")
         try key(125) // Down
-        try await focus(rows[1])
+        try await focus(1, after: "Down")
         try key(126) // Up
-        try await focus(rows[0])
+        try await focus(0, after: "Up")
         try key(try layoutKeyCode(for: "c"), flags: .maskControl)
         try await dismiss(["Tab Menu"])
         try await clock.sleep(for: .milliseconds(300))
