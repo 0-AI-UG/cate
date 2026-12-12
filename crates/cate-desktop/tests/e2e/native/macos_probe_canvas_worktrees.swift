@@ -494,6 +494,9 @@ extension MacOSProbeInput {
             throw ProbeError("the repository fixture did not own the pointer target")
         }
         let point = CGPoint(x: bounds.minX + bounds.width * horizontalFraction, y: bounds.midY)
+        guard let window = windowAt(point), ownedWindowIDs(pid: pid).contains(window) else {
+            throw ProbeError("the repository pointer was outside its owned window")
+        }
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y),
                                                &hit) == .success, let hit else {
@@ -502,12 +505,16 @@ extension MacOSProbeInput {
         var owner: AXUIElement? = hit
         for _ in 0..<12 {
             if let current = owner, CFEqual(current, element) {
-                for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
-                    guard let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                          windowAt(point) == window,
+                          let event = CGEvent(mouseEventSource: nil, mouseType: kind,
                                               mouseCursorPosition: point, mouseButton: .left) else {
                         throw ProbeError("could not create fixture mouse input")
                     }
                     event.setIntegerValueField(.mouseEventClickState, value: 1)
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window))
+                    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window))
                     event.post(tap: .cghidEventTap)
                 }
                 return
@@ -631,7 +638,12 @@ extension MacOSProbeInput {
             if !pull {
                 _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
                                              app: app, pid: pid, until: deadline)
-                try await type(name)
+                if keyboard {
+                    try await type(name)
+                } else {
+                    try await replaceDesktopText("What are you working on?", role: kAXTextFieldRole,
+                                                 from: "", to: name, app: app, pid: pid, until: deadline)
+                }
                 _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
                                              app: app, pid: pid, until: deadline, expectedValue: name)
             }
