@@ -573,7 +573,7 @@ async fn installed_pi_authenticates_its_native_session_hook() {
                 (pi_session, 1)
             } else {
                 let session = verify_model_turn(&mut peer, &epoch, &started, &model, turn).await;
-                queue::verify_failed_head_withdrawal(&mut peer, &config, &started, &model).await;
+                queue::verify_command_before_prompt(&mut peer, &started, &model).await;
                 interrupt::verify_interrupt(&mut peer, &started, &model).await;
                 reset::verify_conversation_reset(&mut peer, &config, &pi, &started, &model, &session).await;
                 (session, 6)

@@ -35,29 +35,17 @@ pub(super) const AFTER_QUEUE: Turn = Turn {
     previous: &[&FIRST, &QUEUED],
     ..RESUMED
 };
-pub(super) const MANUAL_WHILE_FAILED: Turn = Turn {
-    id: "chatcmpl-cate-pi-manual-while-failed",
-    prompt: "Reply to a manual Pi prompt while Cate holds the failed queue head.",
-    reply: "Cate Pi completed the independent turn.",
+pub(super) const AFTER_COMMAND: Turn = Turn {
+    id: "chatcmpl-cate-pi-after-command",
+    prompt: "Reply after the Pi slash command before this prompt.",
+    reply: "Cate Pi went on after its command.",
     previous: &[&FIRST, &QUEUED, &AFTER_QUEUE],
-};
-pub(super) const AFTER_WITHDRAWAL: Turn = Turn {
-    id: "chatcmpl-cate-pi-after-withdrawal",
-    prompt: "Reply after Cate withdraws the failed head prompt.",
-    reply: "Cate Pi recovered the prompt queue.",
-    previous: &[&FIRST, &QUEUED, &AFTER_QUEUE, &MANUAL_WHILE_FAILED],
 };
 pub(super) const INTERRUPTED: Turn = Turn {
     id: "chatcmpl-cate-pi-interrupted",
     prompt: "Start the Pi fixture turn that Cate will interrupt.",
     reply: "",
-    previous: &[
-        &FIRST,
-        &QUEUED,
-        &AFTER_QUEUE,
-        &MANUAL_WHILE_FAILED,
-        &AFTER_WITHDRAWAL,
-    ],
+    previous: &[&FIRST, &QUEUED, &AFTER_QUEUE, &AFTER_COMMAND],
 };
 pub(super) const AFTER_RESET: Turn = Turn {
     id: "chatcmpl-cate-pi-after-reset",
@@ -165,7 +153,11 @@ impl ModelFixture {
             messages.retain(|message| {
                 message["content"] != context && message["content"][0]["text"] != context
             });
-            assert_eq!(before - messages.len(), 1, "Pi received no attachment context");
+            assert_eq!(
+                before - messages.len(),
+                1,
+                "Pi received no attachment context"
+            );
         }
         let observed = messages.iter().filter_map(|message| {
             let role = match message["role"].as_str() {

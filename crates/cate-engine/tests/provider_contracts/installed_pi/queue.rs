@@ -82,132 +82,43 @@ pub(super) async fn verify_queued_turn(
     (peer, session)
 }
 
-pub(super) async fn verify_failed_head_withdrawal(
+/// Pi's own slash commands start no turn: one leaves the queue once it is
+/// entered, and the prompt behind it follows.
+pub(super) async fn verify_command_before_prompt(
     peer: &mut Peer,
-    config: &EngineConfig,
     started: &agent_rpc::ActivityEntry,
     model: &model::ModelFixture,
 ) {
-    let empty = prompts(peer, started).await;
-    assert!(empty.prompts.is_empty());
-    // Pi handles /hotkeys in its editor without starting an agent turn.
-    let queued = peer
-        .call::<agent_rpc::ChangePrompt>(&PromptChange {
-            session: started.session.clone(),
-            expected_revision: empty.revision,
-            action: PromptAction::Enqueue {
-                text: "/hotkeys".to_owned(),
-            },
-        })
-        .await;
-    let failed_id = queued.prompts[0].id;
-    let submitted = wait_for_head(peer, started, PromptState::AwaitingConsumption, 5).await;
-    assert_eq!(submitted.prompts[0].id, failed_id);
-    let queued = peer
-        .call::<agent_rpc::ChangePrompt>(&PromptChange {
-            session: started.session.clone(),
-            expected_revision: submitted.revision,
-            action: PromptAction::Enqueue {
-                text: model::AFTER_WITHDRAWAL.prompt.to_owned(),
-            },
-        })
-        .await;
-    let [head, tail] = queued.prompts.as_slice() else {
-        panic!("expected the submitted Pi command and its queued successor");
+    let turn = &model::AFTER_COMMAND;
+    let mut revision = {
+        let empty = prompts(peer, started).await;
+        assert!(empty.prompts.is_empty());
+        empty.revision
     };
-    assert_eq!(head.state, PromptState::AwaitingConsumption);
-    assert_eq!(tail.state, PromptState::Queued);
-
-    // Wait for the production consumption deadline, with both prompts intact.
-    let failed = wait_for_head(peer, started, PromptState::Failed, 20).await;
-    let [head, retained] = failed.prompts.as_slice() else {
-        panic!("expected the failed Pi command and its blocked successor");
-    };
-    assert_eq!(head.id, failed_id);
-    assert!(retained == tail);
-    assert!(failed.revision > queued.revision);
-    model.expect_no_request().await;
-    activity(peer, started).await;
-
-    let mut manual = Peer::open(config).await;
-    let turn = &model::MANUAL_WHILE_FAILED;
-    terminal_input(
-        &mut manual,
-        started.session.epoch.clone(),
-        started.terminal,
-        1,
-        turn.prompt,
-    )
-    .await;
+    // Both are queued before the command is typed out.
+    for text in ["/hotkeys", turn.prompt] {
+        let queued = peer
+            .call::<agent_rpc::ChangePrompt>(&PromptChange {
+                session: started.session.clone(),
+                expected_revision: revision,
+                action: PromptAction::Enqueue {
+                    text: text.to_owned(),
+                },
+            })
+            .await;
+        assert_eq!(queued.prompts.last().unwrap().text, text);
+        revision = queued.revision;
+    }
     let request = model.request(turn).await;
     let running = agent_rpc::ActivityEntry {
         status: AgentStatus::Running,
         ..started.clone()
     };
     activity(peer, &running).await;
-    assert!(
-        prompts(peer, started).await == failed,
-        "the manual Pi turn consumed a different failed queue head"
-    );
+    assert!(prompts(peer, started).await.prompts.is_empty());
     model::reply(request, turn).await;
     activity(peer, started).await;
     verify_transcript(peer, started, turn).await;
     model.expect_no_request().await;
-    assert!(prompts(peer, started).await == failed);
-    drop(manual);
-
-    let withdrawn = peer
-        .call::<agent_rpc::ChangePrompt>(&PromptChange {
-            session: started.session.clone(),
-            expected_revision: failed.revision,
-            action: PromptAction::Withdraw { id: failed_id },
-        })
-        .await;
-    assert!(withdrawn.prompts.as_slice() == std::slice::from_ref(tail));
-
-    let turn = &model::AFTER_WITHDRAWAL;
-    let request = model.request(turn).await;
-    activity(peer, &running).await;
-    let consumed = prompts(peer, started).await;
-    assert!(consumed.prompts.is_empty());
-    assert!(matches!(
-        reply::<agent_rpc::ChangePrompt>(
-            peer,
-            &PromptChange {
-                session: started.session.clone(),
-                expected_revision: consumed.revision,
-                action: PromptAction::Withdraw { id: failed_id },
-            },
-        )
-        .await,
-        Reply::Error(error) if error.code == RpcErrorCode::Gone
-    ));
-    model::reply(request, turn).await;
-    activity(peer, started).await;
-    verify_transcript(peer, started, turn).await;
-    model.expect_no_request().await;
-    println!("withdrawing a failed Pi prompt unblocked the queued successor on the same owned PTY");
-}
-
-async fn wait_for_head(
-    peer: &mut Peer,
-    started: &agent_rpc::ActivityEntry,
-    state: PromptState,
-    seconds: u64,
-) -> PromptQueue {
-    timeout(Duration::from_secs(seconds), async {
-        loop {
-            let observed = prompts(peer, started).await;
-            if observed
-                .prompts
-                .first()
-                .is_some_and(|head| head.state == state)
-            {
-                return observed;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("Pi prompt did not reach {state:?}"))
+    println!("a Pi slash command left the queue without a turn and its successor ran once");
 }

@@ -116,6 +116,8 @@ async fn verify_opt_out(mode: OptOut) {
             .current_dir(&workspace)
             .arg(Path::new(&environment["CATE_PI_MODULES"]).join(ENTRY))
             .args(["--no-context-files", "--no-mcp", "--print", turn.prompt])
+            // Pi would wait for the end of an inherited pipe.
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
