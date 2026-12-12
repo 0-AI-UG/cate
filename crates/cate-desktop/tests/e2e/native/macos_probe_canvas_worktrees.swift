@@ -808,7 +808,7 @@ extension MacOSProbeInput {
                 }
             }
         case "repository-worktree-discard-work":
-            try await verifyDiscardWithWork(app: app, pid: pid, workspace: workspace, until: deadline,
+            try await verifyDiscardWithWork(app: app, pid: pid, workspace: workspace, report: report, until: deadline,
                                             snapshot: snapshot, openWorktrees: { try await openWorktrees() },
                                             more: more, type: type)
         default:
@@ -876,7 +876,7 @@ extension MacOSProbeInput {
     /// the second keeps everything; agreeing to both removes it, and Undo
     /// brings nothing back.
     private static func verifyDiscardWithWork(
-        app: AXUIElement, pid: Int32, workspace: URL, until deadline: ContinuousClock.Instant,
+        app: AXUIElement, pid: Int32, workspace: URL, report: URL, until deadline: ContinuousClock.Instant,
         snapshot: () throws -> WorktreeToolbarFixture.Document, openWorktrees: () async throws -> Void,
         more: (String) async throws -> Void, type: (String) async throws -> Void
     ) async throws {
@@ -943,14 +943,38 @@ extension MacOSProbeInput {
 
         try await openWorktrees()
         try await pressDesktopControl("Create new worktree…", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
+        let subject = "What are you working on?"
+        try await replaceDesktopText(subject, role: kAXTextFieldRole, from: "", to: name,
                                      app: app, pid: pid, until: deadline)
-        try await type(name)
-        try await pressDesktopControl("Start", app: app, pid: pid, until: deadline)
-        let id: String = try await waitFor(until: deadline, failure: "no checkout was recorded for \(name)") {
-            try snapshot().worktrees.first {
-                URL(fileURLWithPath: $0.value.path).lastPathComponent == name && $0.value.status == "ready"
-            }?.key
+        _ = try await desktopControl("based on fixture-main", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let start = try await desktopControl("Start", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        guard try unique(in: start.window, pid: pid, role: kAXTextFieldRole, label: subject, expectedValue: name) != nil
+        else { throw ProbeError("the worktree form lost its exact name before Start") }
+        try clickRepositoryFixture(start.element, pid: pid)
+        trace("clicked Start for \(name) after confirming its name and default base")
+        let expected = workspace.appendingPathComponent(".cate/worktrees").appendingPathComponent(name)
+        let id: String
+        do {
+            id = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(15))),
+                                   failure: "no ready checkout was recorded for \(name)") {
+                try snapshot().worktrees.first {
+                    URL(fileURLWithPath: $0.value.path).standardizedFileURL.path == expected.standardizedFileURL.path
+                        && $0.value.status == "ready"
+                }?.key
+            }
+        } catch {
+            let records = (try? snapshot().worktrees.values.map {
+                "\(URL(fileURLWithPath: $0.path).lastPathComponent)=\($0.status ?? "unknown")"
+            }.sorted().joined(separator: ", ")) ?? "unreadable"
+            let branchExists = (try? await branch()).map { !$0.isEmpty }
+            trace("worktree setup did not finish. Directory exists \(files.fileExists(atPath: expected.path)), "
+                  + "branch exists \(String(describing: branchExists)), records [\(records)]. \(desktopState(app, pid: pid))")
+            try? await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("worktree-discard-setup.png"), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: .seconds(3))), desktop: true,
+                expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first
+            )
+            throw error
         }
         guard let record = try snapshot().worktrees[id] else { throw ProbeError("the new checkout disappeared") }
         let checkout = URL(fileURLWithPath: record.path)
