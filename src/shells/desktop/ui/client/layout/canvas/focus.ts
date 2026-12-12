@@ -21,7 +21,8 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { clientStateFor } from '@client/document'
 import { canvasOf, canvasPanelOf, dockPanels, findStack, type NodeId, type PanelId, type WorkspaceDocument } from '@workspace/document/contract'
-import { activeNodePanelId, type CanvasClientStateSink, type CanvasViewStore } from './store'
+import { activeTabOf, dockLeaf } from '@client/host'
+import type { CanvasClientStateSink, CanvasViewStore } from './store'
 
 /** The selection lost its active node: focus held by a panel on `canvasId`
  *  returns to the canvas panel showing it. */
@@ -50,7 +51,7 @@ export function useNodeFocus({ store, workspaceId, nodeId, isFocused, activePane
     const pressed = pressedLeafRef.current
     if (pressed && dockPanels(current.dock).includes(pressed)) return pressed
     pressedLeafRef.current = null
-    return activeNodePanelId(current.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs)
+    return dockLeaf(current.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs)
   }, [store, nodeId, workspaceId])
 
   const focusThisNode = useCallback(() => {
@@ -68,8 +69,8 @@ export function useNodeFocus({ store, workspaceId, nodeId, isFocused, activePane
     if (!stackId || !current) return
     const stack = findStack(current.dock, stackId)
     const clicked = el?.closest?.<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId
-    const activeTab = stack ? clientStateFor(workspaceId)?.getSnapshot().activeTabs[stack.id] : undefined
-    const leaf = clicked ?? (activeTab && stack?.panels.includes(activeTab) ? activeTab : stack?.panels[0])
+    const activeTabs = clientStateFor(workspaceId)?.getSnapshot().activeTabs ?? {}
+    const leaf = clicked ?? (stack ? activeTabOf(activeTabs, stack) : undefined)
     if (!leaf) return
     pressedLeafRef.current = leaf
     clientStateFor(workspaceId)?.focus(leaf)

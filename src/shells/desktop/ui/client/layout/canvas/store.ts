@@ -1,7 +1,9 @@
 // The client view of one canvas (architecture 5, 13.5): the document's nodes
 // with this client's z-order, pins, animation state and gesture previews laid
 // over them, plus viewport, zoom, selection, snap guides, the marquee and the
-// pending panel target. Only moves, resizes and arrangement reach the
+// pending panel target. The selection is client state's (one per canvas):
+// `selection` and `selectionActive` are its copy here, for selectors, and
+// every change writes it there first. Only moves, resizes and arrangement reach the
 // document, each as one `setNodeRects` op when the gesture ends; everything
 // else here is client state and never leaves this client.
 //
@@ -33,7 +35,6 @@ import {
 import type { CanvasModel } from '@workspace/document/contract'
 import {
   dockPanels,
-  dockStacks,
   type DocBatch,
   type DocChange,
   type DockNode,
@@ -50,6 +51,8 @@ import { canMoveNode } from './rules'
 import { releaseCanvasFocus } from './focus'
 import type { LayeredEmphasis, NodeEmphasis } from './emphasis'
 import { zoomEaseForElapsed } from './parts/zoomAnimation'
+import { glideSettled, stepGlide } from './parts/viewportGlide'
+import { dockLeaf } from '@client/host'
 
 // --- State ---------------------------------------------------------------------
 
@@ -130,7 +133,8 @@ export interface CanvasViewState {
   viewportOffset: Point
   zoomLevel: number
   containerSize: Size
-  /** Ordered selection, lead last. See selection.ts. */
+  /** Ordered selection, lead last (selection.ts): the client state's
+   *  selection of this canvas, read here. */
   selection: NodeId[]
   selectionActive: boolean
   /** Increases on every activation, so re-focusing the same node is visible. */
@@ -177,11 +181,13 @@ export interface CanvasViewActions {
   // Focus, stacking, pins
   focusNode(nodeId: NodeId): void
   unfocus(): void
+  /** Focuses a node and glides the viewport to centre it; a peek in progress
+   *  stays where it went. */
   focusAndCenter(nodeId: NodeId): void
-  /** Glides the viewport to centre a node without selecting or focusing it. Returns the offset it left. */
-  peekNode(nodeId: NodeId): Point | null
-  /** Glides the viewport back to `offset`. */
-  restoreViewport(offset: Point): void
+  /** A node shown for the moment (client/host's peekPanel): emphasised, and
+   *  the viewport glides to centre it; null glides back to where the first
+   *  peek started (`instant`: without the glide). */
+  peek(nodeId: NodeId | null, options?: { instant?: boolean }): void
   moveToFront(nodeId: NodeId): void
   moveToBack(nodeId: NodeId): void
   toggleLock(nodeId: NodeId): void
@@ -253,9 +259,10 @@ export interface CanvasDocumentSource {
   propose(change: DocChange | DocBatch): { ok: boolean }
 }
 
-/** The part of the client state store the view mirrors into. */
+/** The part of the client state store the view reads and writes. */
 export interface CanvasClientStateSink {
   getSnapshot(): ClientState
+  subscribe(listener: () => void): () => void
   focus(panelId: PanelId | null): void
   setSelection(canvasId: string, selection: CanvasSelection): void
   setViewport(canvasId: string, viewport: Viewport): void
@@ -273,16 +280,6 @@ export interface CanvasViewOptions {
 }
 
 // --- Helpers --------------------------------------------------------------------
-
-const EMPTY_TABS: Readonly<Record<string, PanelId>> = {}
-
-/** The panel a node shows first: the active tab of its first stack. */
-export function activeNodePanelId(dock: DockNode | null | undefined, activeTabs: Readonly<Record<string, PanelId>> = EMPTY_TABS): PanelId | null {
-  const stack = dockStacks(dock)[0]
-  if (!stack) return null
-  const active = activeTabs[stack.id]
-  return active && stack.panels.includes(active) ? active : stack.panels[0] ?? null
-}
 
 function viewNode(id: NodeId, rect: Rect, dock: DockNode, zOrder: number, creationIndex: number, isLocked: boolean, animationState: NodeAnimation): ViewNode {
   return { id, rect, origin: rect.origin, size: rect.size, dock, zOrder, creationIndex, isLocked, animationState }
@@ -306,6 +303,17 @@ function fitRects(rects: readonly Rect[], container: Size, padding: number, maxZ
 }
 
 const EXIT_KEEP_MS = 200
+const NO_NODES: NodeId[] = []
+
+/** The view's selection fields for a client state selection: `active` is
+ *  the lead while the selection is active. */
+function selectionFields(selection: CanvasSelection | undefined): Pick<CanvasViewState, 'selection' | 'selectionActive'> {
+  if (!selection || selection.nodes.length === 0) return { selection: NO_NODES, selectionActive: false }
+  const nodes = selection.active ? withLead(selection.nodes, selection.active) : [...selection.nodes]
+  return { selection: nodes, selectionActive: !!selection.active }
+}
+
+const sameNodes = (a: readonly NodeId[], b: readonly NodeId[]) => a.length === b.length && a.every((id, i) => id === b[i])
 // Each viewport copy saves the device's workspace views and re-renders every
 // reader (terminals rescale their font), so copy it once a gesture settles.
 const VIEWPORT_MIRROR_MS = 250
@@ -328,8 +336,30 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
   let zoomRaf = 0
   let offsetRaf = 0
   let offsetTarget: Point | null = null
+  let offsetVelocity: Point = { x: 0, y: 0 }
+  /** Where the viewport was before a peek moved it. */
+  let peekOrigin: Point | null = null
   let pointer: Point | null = null
   let syncDocument: () => void = () => {}
+
+  // The selection lives in the client state; without one (a bare view in
+  // tests) it lives here. `writing` keeps a write's own echo from re-entering.
+  let ownSelection: CanvasSelection | undefined
+  let writing = false
+  const readSelection = (): CanvasSelection | undefined =>
+    clientState ? clientState.getSnapshot().selection[canvasId] : ownSelection
+  /** Writes the selection where it lives; returns the view's fields for it,
+   *  for the caller's `set`. */
+  const writeSelection = (nodes: readonly NodeId[], active: boolean): Pick<CanvasViewState, 'selection' | 'selectionActive'> => {
+    const next: CanvasSelection = { nodes: [...nodes], active: active && nodes.length > 0 ? nodes[nodes.length - 1] : null }
+    if (clientState) {
+      writing = true
+      try { clientState.setSelection(canvasId, next) } finally { writing = false }
+    } else {
+      ownSelection = next
+    }
+    return selectionFields(readSelection())
+  }
 
   const cancelZoomAnim = () => {
     if (zoomRaf) cancelAnimationFrame(zoomRaf)
@@ -339,6 +369,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     if (offsetRaf) cancelAnimationFrame(offsetRaf)
     offsetRaf = 0
     offsetTarget = null
+    offsetVelocity = { x: 0, y: 0 }
   }
 
   const initialViewport = clientState?.getSnapshot().viewports[canvasId]
@@ -399,8 +430,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       const live = (id: NodeId) => !!next[id] && next[id].animationState !== 'exiting'
       if (state.selection.some((id) => !live(id))) {
         const wasActive = focusedNodeId(state)
-        patch.selection = state.selection.filter(live)
-        if (wasActive && !live(wasActive)) patch.selectionActive = false
+        Object.assign(patch, writeSelection(state.selection.filter(live), !!wasActive && live(wasActive)))
       }
       return patch
     }
@@ -431,7 +461,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     const activePanelOf = (nodeId: NodeId): PanelId | null => {
       const node = get().nodes[nodeId]
       if (!node) return null
-      return activeNodePanelId(node.dock, clientState?.getSnapshot().activeTabs)
+      return dockLeaf(node.dock, clientState?.getSnapshot().activeTabs)
     }
 
     const raise = (nodeId: NodeId): Partial<CanvasViewState> | null => {
@@ -546,8 +576,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       viewportOffset: initialViewport ? { x: initialViewport.x, y: initialViewport.y } : { x: 0, y: 0 },
       zoomLevel: initialViewport ? clampZoom(initialViewport.zoom) : ZOOM_DEFAULT,
       containerSize: { width: 0, height: 0 },
-      selection: [],
-      selectionActive: false,
+      ...selectionFields(readSelection()),
       focusEpoch: 0,
       nodeActiveWorktreeId: {},
       snapGuides: { lines: [] },
@@ -639,20 +668,19 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           return
         }
         if (offsetRaf) return
-        const EASE = 0.18
-        const tick = () => {
+        let lastFrameAt = performance.now()
+        const tick = (now: number) => {
           const t = offsetTarget
           if (!t) { offsetRaf = 0; return }
-          const o = get().viewportOffset
-          const dx = t.x - o.x
-          const dy = t.y - o.y
-          if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+          const next = stepGlide({ position: get().viewportOffset, velocity: offsetVelocity }, t, now - lastFrameAt)
+          lastFrameAt = now
+          if (glideSettled(next, t)) {
             set({ viewportOffset: { x: t.x, y: t.y } })
-            offsetRaf = 0
-            offsetTarget = null
+            cancelOffsetAnim()
             return
           }
-          set({ viewportOffset: { x: o.x + dx * EASE, y: o.y + dy * EASE } })
+          offsetVelocity = next.velocity
+          set({ viewportOffset: next.position })
           offsetRaf = requestAnimationFrame(tick)
         }
         offsetRaf = requestAnimationFrame(tick)
@@ -744,8 +772,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         if (!raised) return
         set({
           ...raised,
-          selection: [nodeId],
-          selectionActive: true,
+          ...writeSelection([nodeId], true),
           focusEpoch: get().focusEpoch + 1,
           // An explicit focus ends keyboard-navigation mode.
           suppressAutoFocus: false,
@@ -755,34 +782,39 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
 
       unfocus() {
         // Deactivate the lead but keep the rings.
-        set({ selectionActive: false })
+        set(writeSelection(get().selection, false))
       },
 
       focusAndCenter(nodeId) {
         const raised = raise(nodeId)
         if (!raised) return
-        const offset = centerOn(get().nodes[nodeId])
         set({
           ...raised,
-          selection: [nodeId],
-          selectionActive: true,
+          ...writeSelection([nodeId], true),
           focusEpoch: get().focusEpoch + 1,
-          ...(offset ? { viewportOffset: offset } : {}),
         })
         clientState?.focus(activePanelOf(nodeId))
-      },
-
-      peekNode(nodeId) {
-        const node = get().nodes[nodeId]
-        if (!node) return null
-        const previous = get().viewportOffset
-        const offset = centerOn(node)
+        peekOrigin = null
+        const offset = centerOn(get().nodes[nodeId])
         if (offset) get().animateViewportTo(offset)
-        return offset ? previous : null
       },
 
-      restoreViewport(offset) {
-        get().animateViewportTo(offset)
+      peek(nodeId, options) {
+        const node = nodeId ? get().nodes[nodeId] : undefined
+        if (node) {
+          // Moving from one peeked node to the next keeps the first origin.
+          peekOrigin ??= offsetTarget ?? get().viewportOffset
+          get().setNodeEmphasis('peek', 'peek', [node.id])
+          const offset = centerOn(node)
+          if (offset) get().animateViewportTo(offset)
+          return
+        }
+        get().setNodeEmphasis('peek', 'peek', [])
+        const origin = peekOrigin
+        peekOrigin = null
+        if (!origin) return
+        if (options?.instant) get().setViewportOffset(origin)
+        else get().animateViewportTo(origin)
       },
 
       moveToFront(nodeId) {
@@ -872,23 +904,23 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         if (additive) {
           let next = get().selection
           for (const id of ids) next = withLead(next, id)
-          set({ selection: next, selectionActive: false })
+          set(writeSelection(next, false))
           return
         }
-        set({ selection: [...new Set(ids)], selectionActive: false })
+        set(writeSelection([...new Set(ids)], false))
       },
 
       clearSelection() {
-        set({ selection: [], selectionActive: false })
+        set(writeSelection([], false))
       },
 
       selectAll() {
-        set({ selection: liveNodes().map((n) => n.id), selectionActive: false })
+        set(writeSelection(liveNodes().map((n) => n.id), false))
       },
 
       toggleNodeSelection(nodeId) {
         const s = get().selection
-        set({ selection: s.includes(nodeId) ? s.filter((x) => x !== nodeId) : [...s, nodeId], selectionActive: false })
+        set(writeSelection(s.includes(nodeId) ? s.filter((x) => x !== nodeId) : [...s, nodeId], false))
       },
 
       async deleteSelection() {
@@ -896,7 +928,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         for (const node of selectedNodes()) for (const id of dockPanels(node.dock)) panelIds.add(id)
         if (panelIds.size === 0) return
         const closed = await canvasHost().closePanels(workspaceId, [...panelIds]).catch(() => false)
-        if (closed) set({ selectionActive: false })
+        if (closed) set(writeSelection(get().selection, false))
       },
 
       setSnapGuides(guides) {
@@ -925,7 +957,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         // Select without activating so no panel grabs the keyboard and the next
         // arrow keeps navigating; the viewport glides to centre it.
         const raised = raise(best.id)
-        set({ ...(raised ?? {}), selection: [best.id], selectionActive: false, suppressAutoFocus: true })
+        set({ ...(raised ?? {}), ...writeSelection([best.id], false), suppressAutoFocus: true })
         const offset = centerOn(get().nodes[best.id])
         if (offset) get().animateViewportTo(offset)
       },
@@ -1074,6 +1106,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         flushViewport()
         if (typeof window !== 'undefined') window.removeEventListener('pagehide', flushViewport)
         stopMirror()
+        stopSelection()
       },
     }
   })
@@ -1082,9 +1115,9 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
   syncDocument()
   const stopDocument = document.subscribe(syncDocument)
 
-  // Mirror the viewport (once it settles) and selection into the client state.
-  // Disposing or unloading flushes a pending viewport, so the last pan is kept.
-  // A selection that loses its active node releases panel focus (focus.ts).
+  // Mirror the viewport (once it settles) into the client state. Disposing or
+  // unloading flushes a pending viewport, so the last pan is kept. A
+  // selection that loses its active node releases panel focus (focus.ts).
   let viewportTimer: ReturnType<typeof setTimeout> | undefined
   const copyViewport = () => {
     viewportTimer = undefined
@@ -1100,16 +1133,26 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
   if (typeof window !== 'undefined') window.addEventListener('pagehide', flushViewport)
   const stopMirror = clientState
     ? store.subscribe((state, prev) => {
-      const active = focusedNodeId(state)
-      const wasActive = focusedNodeId(prev)
-      if (state.selection !== prev.selection || active !== wasActive) {
-        clientState.setSelection(canvasId, { nodes: state.selection, active })
-        if (wasActive && !active) releaseCanvasFocus(document.getSnapshot(), canvasId, clientState)
-      }
+      if (focusedNodeId(prev) && !focusedNodeId(state)) releaseCanvasFocus(document.getSnapshot(), canvasId, clientState)
       if (state.zoomLevel !== prev.zoomLevel || state.viewportOffset !== prev.viewportOffset) {
         if (viewportTimer) clearTimeout(viewportTimer)
         viewportTimer = setTimeout(copyViewport, VIEWPORT_MIRROR_MS)
       }
+    })
+    : () => {}
+
+  // A selection written elsewhere (a reveal) shows here at once.
+  let seenSelection = readSelection()
+  const stopSelection = clientState
+    ? clientState.subscribe(() => {
+      const current = readSelection()
+      if (current === seenSelection) return
+      seenSelection = current
+      if (writing) return
+      const fields = selectionFields(current)
+      const s = store.getState()
+      if (sameNodes(s.selection, fields.selection) && s.selectionActive === fields.selectionActive) return
+      store.setState(fields)
     })
     : () => {}
 

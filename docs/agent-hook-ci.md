@@ -1,6 +1,6 @@
 # Installed agent hook regression CI
 
-`Agent CLI hooks` installs the latest Claude Code, Codex, Cursor, Grok, Kiro,
+`Agent CLI hooks` installs the latest Claude Code, Codex,
 OpenCode and Pi on Linux. It runs on main pushes, pull requests to any branch (including
 forks and stacked PRs), merge queues, daily at 06:23 UTC, and manual dispatch. The daily run
 catches upstream changes without waiting for a Cate commit. Each job prints
@@ -38,17 +38,12 @@ prompt context must reach the model request for each CLI that supports it.
 relation policy: initial Auto delivery, an unchanged follow-up, changed routing,
 Off, Next becoming Off, repeated Always, and Auto after a native conversation
 reset. It checks both injection counts and the context in model-bound requests.
-Cursor's response is top-level `additional_context`, not Claude's envelope;
-its fake backend waits for the actual user action before replying.
 
 | CLI | Additional lifecycle paths |
 | --- | --- |
 | Claude Code | Manual approval/rejection, automatic denial, tool/API failures, session exit/reset |
 | Codex | Manual approval/rejection, automatic review, tool failure |
-| Cursor | Session exit; `afterFileEdit` and `postToolUse` are both required |
-| Grok | Manual approval/rejection, tool/API failures, session exit |
 | OpenCode | Permission request/reply, tool failure, completed tool-part ingestion |
-| Kiro V3 | Native tool completion and terminal-input interrupt recovery |
 
 The Claude automatic-denial case exercises `PermissionDenied` with a classifier
 that does not return a usable verdict, a documented [PermissionDenied path](https://code.claude.com/docs/en/hooks#permissiondenied). It uses a disposable file outside the
@@ -63,10 +58,8 @@ and never-ask configurations, including their source files. Unit tests cover sta
 turn events and the settings display. There are no user-set approval overrides.
 
 CLI limitations are asserted rather than hidden: Claude cancellation is recovered
-from its real transcript; Kiro V3 has no native interrupt hook and uses Cate's PTY
-input recovery. Cursor and Kiro do not expose permission-wait hooks. Cursor uses `beforeSubmitPrompt`'s top-level `additional_context`; Grok's
-prompt-submit hook still discards context output, so it remains unsupported. The suite does not
-invent vendor events for those missing interfaces.
+from its real transcript. The suite does not invent vendor events for missing
+interfaces.
 
 ## Conversation boundaries
 
@@ -84,11 +77,8 @@ command; production consumers use one conversation-change path.
 | --- | --- | --- |
 | Claude Code | `/clear` | During the command |
 | Codex | `/clear` | On the next submitted prompt |
-| Cursor | `/new-chat` | On the next submitted prompt |
-| Grok | `/clear` | During the command |
 | OpenCode | `/new` | On the next submitted prompt |
 | Pi | `/new` | During the command |
-| Kiro | `/clear` | On the next submitted prompt |
 
 The timing above describes the hooks exercised in the installed-CLI tests,
 not a per-CLI runtime policy or proof that no earlier native signal exists.
@@ -97,9 +87,7 @@ CI logs it for diagnosis and permits upstream improvements in timing.
 For CLIs with locally recorded transcripts the checks also require that the
 new model request and conversation reader exclude the abandoned history, and
 that resuming the original restores its history without importing the other
-chat. Cursor's fixture backend does not persist its server-owned transcript;
-its real hook identity transitions and resume are checked here, and its reader
-is covered by filesystem fixtures. This is an explicit coverage limit.
+chat.
 
 Pi's native RPC contract additionally checks same-session tree navigation and
 cloning, while normal turns and renaming must not emit resets. Unit/integration
@@ -119,7 +107,7 @@ does: the cell's OSC 8 hyperlink first, else the links the runtime finds on
 the row (`rowLinks`, behind `process.links`). Every cell of each occurrence
 the CLI kept on one row, and every cell it linked by OSC 8, must open the
 whole target, with the frame the CLI drew in the failure. A link the CLI
-broke over rows with its own newlines (grok and opencode break after `/`
+broke over rows with its own newlines (opencode breaks after `/`
 and `.`) is two pieces on the screen and is not checked.
 
 ## Threads
@@ -130,8 +118,8 @@ the terminal service's rate) and records what clients see: the settled
 `agents.panels` stream and the attention notifications. Opened without a
 prompt, every CLI shows ready (Needs attention) before any hook, at work on
 the typed prompt, then ready again; launched with a prompt, at work from the
-start and never ready before its turn (OpenCode and Kiro take seconds to send
-their first hook). Nothing else may show in between, and the turn's end
+start and never ready before its turn (OpenCode takes seconds to send
+its first hook). Nothing else may show in between, and the turn's end
 notifies once, after the settle time.
 
 ## Provider fixtures
@@ -140,14 +128,10 @@ notifies once, after the settle time.
 | --- | --- |
 | Claude Code | Anthropic Messages SSE |
 | Codex | OpenAI Responses SSE |
-| Grok, OpenCode | OpenAI Chat Completions SSE |
-| Cursor | Local authentication, model discovery, and Connect RPC response stream |
-| Kiro V3 | Local control-plane catalog and AWS event-stream response |
+| OpenCode | OpenAI Chat Completions SSE |
 
 The child environment excludes inherited credentials in mock mode. Configuration
-is disposable; Cursor uses its in-memory credential store so macOS Keychain is
-never read or modified. Kiro runs its installed V3 engine against loopback
-endpoints; its older `KIRO_MOCK_CHAT_RESPONSE` setting does not mock V3.
+is disposable.
 
 Codex launches without `-c`, `--profile`, `--no-daemon`, or hook-trust bypass flags:
 these can independently disable the daemon and hide a regression in Cate's
@@ -181,23 +165,22 @@ npm run test:agent-hooks:ci
 
 # Select one or more installed CLIs (unknown/empty IDs fail)
 CATE_HOOK_SMOKE_AGENTS=codex npm run test:agent-hooks:ci
-CATE_HOOK_SMOKE_AGENTS=cursor,kiro npm run test:agent-hooks:ci
+CATE_HOOK_SMOKE_AGENTS=codex,opencode npm run test:agent-hooks:ci
 ```
 
 Every installed-CLI test runs against the fake provider, including the
-CLIs' sign-in (fake API keys, and the fake auth endpoints Cursor and Kiro
-call). No test uses a real account, key or model.
+CLIs' sign-in (fake API keys). No test uses a real account, key or model.
 
 For the terminal links alone:
 
 ```sh
-CATE_LIVE_AGENT_CLIS=1 CATE_HOOK_SMOKE_AGENTS=grok npx vitest run --config vitest.live.config.ts terminalLinks.itest.ts
+CATE_LIVE_AGENT_CLIS=1 CATE_HOOK_SMOKE_AGENTS=opencode npx vitest run --config vitest.live.config.ts terminalLinks.itest.ts
 ```
 
 For the threads alone:
 
 ```sh
-CATE_LIVE_AGENT_CLIS=1 CATE_HOOK_SMOKE_AGENTS=kiro npx vitest run --config vitest.live.config.ts threads.itest.ts
+CATE_LIVE_AGENT_CLIS=1 CATE_HOOK_SMOKE_AGENTS=opencode npx vitest run --config vitest.live.config.ts threads.itest.ts
 ```
 
 For focused lifecycle debugging, select cases without running the smoke file:
@@ -228,15 +211,9 @@ and stored subscription → API → subscription credential selection for Claude
 Code and Codex. All account files live in temporary homes. Subscription tokens
 are synthetic: these checks verify local credential selection, not a completed
 hosted browser authorization or a paying subscription's entitlement. Those
-require an account owner and remain a manual acceptance check. Grok exposes no
-machine-readable account status; the test verifies its native login command
-without guessing login state from token files. Cursor's account status does
-not report its API-key environment authentication; the setup service therefore
-recognizes an explicitly configured runtime API key. The auth suite checks
-production readiness with that key, and the existing hook suite exercises its
-real API transport. A configured key is not a claim of upstream validity.
+require an account owner and remain a manual acceptance check.
 
-Normal `npm test` covers all seven agents' native login lifecycle, retries,
+Normal `npm test` covers all four agents' native login lifecycle, retries,
 cancellation and restart recovery, and safe status parsing. UI tests cover
 native setup, account controls and workspace hook settings.
 

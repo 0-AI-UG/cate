@@ -172,6 +172,8 @@ export function formatSshTarget(target: SshTarget): string {
  *  chatty login file) is ignored. */
 const MARK = 'CATE:'
 
+/** `value` as one POSIX shell word, whatever it holds. Every module that
+ *  writes shell quotes with this. */
 export function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }

@@ -3,6 +3,8 @@ import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../test/clientWorkspace'
 import { actionSpec, declaredActions } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
+import { setRuntimeResolver } from '@kernel/rpc/client'
+import { RpcError, type RuntimeProxy } from '@kernel/rpc/contract'
 import { canRunAction, registerActions, requestPanelRename, runAction, onPanelRenameRequest, onPanelShortcut } from './actions'
 import { creationMenuItems, creationPick, worktreeChoices } from './creation'
 import { registerPanelActions } from './panelActions'
@@ -16,7 +18,8 @@ import { createPanel, newId } from './createPanel'
 import { creatableDefinitions, panelDefinition, placeholderDefinition, registerPanelDefinitions } from './definitions'
 import { focusedLeafPanelId, newPanelNear } from './focus'
 import { canMoveIntoDock, moveIntoDock } from './moveIntoDock'
-import { CANVAS_REVEAL_INTENT, revealPanel } from './reveal'
+import { CANVAS_REVEAL_INTENT, endPeek, installRevealHooks, peekPanel, revealPanel } from './reveal'
+import { movePanelToWorktree } from './worktree'
 
 beforeAll(() => registerPanelDefinitions(testPanelDefinitions()))
 
@@ -33,6 +36,7 @@ function fixture() {
 
 let ws: TestWorkspace | null = null
 afterEach(() => {
+  endPeek()
   ws?.detach()
   ws = null
 })
@@ -178,6 +182,105 @@ describe('focus and reveal', () => {
     expect(state.selection.C).toEqual({ nodes: ['N1'], active: 'N1' })
     expect(state.focusedPanelId).toBe('a')
     expect(ws.state.takeIntents('cv')).toEqual([expect.objectContaining({ kind: CANVAS_REVEAL_INTENT, data: { nodeId: 'N1', panelId: 'a' } })])
+  })
+
+  it('a peek shows the panel without focus, and ending it puts the tabs back', () => {
+    ws = attachTestWorkspace('w', fixture())
+    ws.state.setActiveTab('s1', 't1')
+    peekPanel('w', 'a')
+    expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 'cv', ns1: 'a' }, peekedPanelId: 'a', focusedPanelId: null })
+    expect(ws.state.takeIntents('cv')).toEqual([])
+    endPeek()
+    expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 't1' }, peekedPanelId: null })
+  })
+
+  it('peeking the next panel replaces the peeked one without clearing it in between', () => {
+    ws = attachTestWorkspace('w', fixture())
+    ws.state.setActiveTab('s1', 't1')
+    peekPanel('w', 'a')
+    const seen: Array<string | null> = []
+    const stop = ws.state.subscribe(() => seen.push(ws!.state.getSnapshot().peekedPanelId))
+    peekPanel('w', 't1')
+    stop()
+    expect(seen).not.toContain(null)
+    expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 't1' }, peekedPanelId: 't1' })
+  })
+
+  it('a reveal while peeking keeps what the peek showed', async () => {
+    ws = attachTestWorkspace('w', fixture())
+    ws.state.setActiveTab('s1', 't1')
+    peekPanel('w', 'a')
+    expect(await revealPanel('w', 'a')).toBe(true)
+    endPeek()
+    expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 'cv' }, peekedPanelId: null, focusedPanelId: 'a' })
+  })
+
+  it('a peek in another workspace shows it, and ending the peek goes back', async () => {
+    ws = attachTestWorkspace('w', fixture())
+    let shown = 'other'
+    const stop = installRevealHooks({ shownWorkspace: () => shown, selectWorkspace: (id) => { shown = id } })
+    try {
+      peekPanel('w', 'a')
+      await vi.waitFor(() => expect(ws!.state.getSnapshot().peekedPanelId).toBe('a'))
+      expect(shown).toBe('w')
+      endPeek()
+      expect(shown).toBe('other')
+      expect(ws.state.getSnapshot().peekedPanelId).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  it('a peek that ends while another workspace still opens leaves nothing of the peek before it', () => {
+    ws = attachTestWorkspace('w', fixture())
+    ws.state.setActiveTab('s1', 't1')
+    let shown = 'w'
+    const stop = installRevealHooks({
+      shownWorkspace: () => shown,
+      selectWorkspace: (id) => { shown = id; return new Promise(() => {}) },
+    })
+    try {
+      peekPanel('w', 'a')
+      peekPanel('other', 'b')
+      endPeek()
+      expect(shown).toBe('w')
+      expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 't1' }, peekedPanelId: null })
+    } finally {
+      stop()
+    }
+  })
+})
+
+describe('movePanelToWorktree', () => {
+  it('switches through the session, and again with the answer when it would stop work', async () => {
+    ws = attachTestWorkspace('w', fixture())
+    const op = vi.fn(async ({ op: sent }: { op: { discard?: boolean } }) => {
+      if (!sent.discard) throw new RpcError('dirty', 'vite is running')
+    })
+    const stop = setRuntimeResolver(() => ({ session: { op } }) as unknown as RuntimeProxy)
+    try {
+      const confirm = vi.fn(async () => false)
+      installMockClientUi({ confirm })
+      await movePanelToWorktree('w', 't1', 'other', '/repo')
+      expect(op.mock.calls.map(([call]) => call)).toEqual([{ panelId: 't1', op: { kind: 'switchWorktree', worktreeId: 'other' } }])
+      confirm.mockResolvedValue(true)
+      await movePanelToWorktree('w', 't1', '/repo', '/repo')
+      expect(op).toHaveBeenLastCalledWith({ panelId: 't1', op: { kind: 'switchWorktree', worktreeId: null, discard: true } })
+      // The session moves its own record.
+      expect(ws.confirmed().panels.t1.worktreeId).toBe('wt')
+    } finally {
+      stop()
+    }
+  })
+
+  it('rebinds a panel whose type does not switch', async () => {
+    ws = attachTestWorkspace('w', fixture())
+    const id = createPanel('w', 'surface', { worktreeId: 'wt' })!
+    expect(ws.confirmed().panels[id].worktreeId).toBe('wt')
+    const stop = setRuntimeResolver(() => ({}) as unknown as RuntimeProxy)
+    await movePanelToWorktree('w', id, '/repo', '/repo')
+    stop()
+    expect(ws.confirmed().panels[id].worktreeId ?? null).toBeNull()
   })
 })
 

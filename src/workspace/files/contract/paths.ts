@@ -19,13 +19,6 @@ export function pathHasPrefix(p: string, prefix: string): boolean {
   return next === 47 /* / */ || next === 92 /* \ */
 }
 
-export function toRelativePath(absPath: string, rootPath: string): string {
-  const normAbs = absPath.replace(/\\/g, '/')
-  const normRoot = rootPath.replace(/\\/g, '/').replace(/\/$/, '')
-  if (!normAbs.startsWith(normRoot + '/')) return absPath
-  return normAbs.slice(normRoot.length + 1)
-}
-
 export function toAbsolutePath(relPath: string, rootPath: string): string {
   if (relPath.startsWith('/') || /^[A-Za-z]:/.test(relPath)) return relPath
   const normRoot = rootPath.replace(/\\/g, '/').replace(/\/$/, '')

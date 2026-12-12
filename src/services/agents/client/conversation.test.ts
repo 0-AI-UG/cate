@@ -32,7 +32,7 @@ it('shows the conversation with the prompts the runtime keeps, and sends nothing
   stream.emit({ kind: 'snapshot', rev: 1, snapshot: conversation({
     status: 'running',
     canReceivePrompt: false,
-    messages: [{ role: 'user', text: 'Complete this coding task:\n\nSay hi' }],
+    messages: [{ role: 'user', text: 'Say hi' }],
     prompts: [queued],
   }) })
   expect(chat.get()).toMatchObject({ messages: [{ role: 'user', text: 'Say hi' }], prompts: [queued] })

@@ -7,6 +7,7 @@ import { buildSync } from 'esbuild'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs'
 import path from 'node:path'
+import { envOutsideCate } from '../../src/test/outsideCate'
 import { launchApp, REPO_ROOT, type LaunchOptions, type LaunchResult } from './electron-app'
 
 let cliBundle: string | null = null
@@ -65,7 +66,7 @@ export function fullRuntimeInstall(home: string): string {
 /** `launchApp` with the runtime running from `fullRuntimeInstall`. Pass `home`
  *  (the install lives in it). */
 export function launchWithRuntime(opts: LaunchOptions & { home: string }): Promise<LaunchResult> {
-  return launchApp({ ...opts, env: { ...opts.env, CATE_RUNTIME_NODE: fullRuntimeInstall(opts.home) } })
+  return launchApp({ ...opts, env: { PATH: envOutsideCate().PATH, ...opts.env, CATE_RUNTIME_NODE: fullRuntimeInstall(opts.home) } })
 }
 
 /** Stops the workspace runtime the way "Stop workspace runtime" does, so it

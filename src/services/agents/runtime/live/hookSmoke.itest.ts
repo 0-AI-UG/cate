@@ -91,7 +91,7 @@ describe.skipIf(!live)('installed agent hook smoke', () => {
         unsubscribe()
         hooks.dispose()
         await provider.close()
-        // Kiro's child can finish its last state write just after PTY exit.
+        // A CLI's child can finish its last state write just after PTY exit.
         await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       }
     })

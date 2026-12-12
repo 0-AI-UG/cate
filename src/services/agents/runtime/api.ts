@@ -4,7 +4,7 @@
 import { RpcError } from '@kernel/rpc/contract'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { agentApi } from '../contract/api'
-import { AGENT_DEFS, isPromptAttachments, type AgentId, type AgentStartRequest, type PanelAgentState } from '../contract'
+import { AGENT_DEFS, agentHooksIssue, isPromptAttachments, type AgentHooksIssue, type AgentId, type AgentStartRequest, type PanelAgentState } from '../contract'
 import type { AgentsCore } from './core'
 import type { AgentStarter } from './start'
 
@@ -13,21 +13,44 @@ function promptsOf(agents: AgentsCore, panelId: string) {
   return agents.prompts.of(panelId).map(({ attachments: _attachments, ...prompt }) => prompt)
 }
 
-function summary(agents: AgentsCore, state: PanelAgentState) {
+/** Why no prompt goes out to a present agent, and what the caller can do:
+ *  without its hooks no prompt could be confirmed, so none is ever typed. */
+const BLOCKED: Record<AgentHooksIssue, string> = {
+  off: 'agent-integration-off: turn on its Cate integration (Settings), or type into it with cate terminal type',
+  needsApproval: 'agent-integration-needs-approval: approve Cate\'s hooks in the agent, or type into it with cate terminal type',
+  unconfirmed: 'agent-integration-unconfirmed: it may be showing a question; check its screen with cate terminal read',
+}
+
+interface AgentSummary {
+  panelId: string
+  title: string
+  agentId: AgentId | null
+  agentName: string | null
+  state: string
+  canReceivePrompt: boolean
+  /** Why no prompt goes out until a person acts (`BLOCKED`). */
+  blocked?: string
+  prompts: ReturnType<typeof promptsOf>
+}
+
+function summary(agents: AgentsCore, state: PanelAgentState): AgentSummary {
+  const issue = state.present ? agentHooksIssue(state) : null
   return {
     panelId: state.panelId,
     title: agents.document.panel(state.panelId)?.title ?? '',
     agentId: state.agentId,
     agentName: state.agentName,
-    state: state.status,
+    // Open but not yet at its prompt: starting, as a started agent is.
+    state: state.present && state.status === 'notRunning' ? 'starting' : state.status,
     canReceivePrompt: state.canReceivePrompt,
+    ...(issue ? { blocked: BLOCKED[issue] } : {}),
     prompts: promptsOf(agents, state.panelId),
   }
 }
 
 /** A started agent before its CLI is observed: listed and waited for, not
  *  yet prompted. */
-function startingSummary(agents: AgentsCore, { panelId, agentId }: { panelId: string; agentId: AgentId }) {
+function startingSummary(agents: AgentsCore, { panelId, agentId }: { panelId: string; agentId: AgentId }): AgentSummary {
   return {
     panelId,
     title: agents.document.panel(panelId)?.title ?? '',
@@ -39,36 +62,47 @@ function startingSummary(agents: AgentsCore, { panelId, agentId }: { panelId: st
   }
 }
 
-type AgentSummary = ReturnType<typeof summary> | ReturnType<typeof startingSummary>
-
 /** Every agent panel `list` and `wait` see, starting ones last. */
 function agentSummaries(agents: AgentsCore, starter: AgentStarter): AgentSummary[] {
+  const starting = starter.starting()
+  const startingIds = new Set(starting.map((started) => started.panelId))
   return [
-    ...liveAgents(agents).map((state) => summary(agents, state)),
-    ...starter.starting().map((started) => startingSummary(agents, started)),
+    ...liveAgents(agents).filter((state) => !startingIds.has(state.panelId)).map((state) => summary(agents, state)),
+    ...starting.map((started) => startingSummary(agents, started)),
   ]
 }
 
-/** Prompting or reading an agent that is still starting fails with a hint. */
+const isStarting = (starter: AgentStarter, panelId: string): boolean =>
+  starter.starting().some((started) => started.panelId === panelId)
+
+/** Reading or interrupting an agent that is still starting fails with a hint. */
 function refuseStarting(starter: AgentStarter, panelId: string): void {
-  if (starter.starting().some((started) => started.panelId === panelId)) {
+  if (isStarting(starter, panelId)) {
     throw new RpcError('rejected', 'agent-starting: wait until it is ready with cate agent wait')
   }
 }
 
-/** Agent panels list, send and wait agree on: a terminal whose CLI agent is
- *  observable. */
+/** An agent panel to list, send and wait: an agent CLI is open in the
+ *  terminal (from the moment its process shows), or one ran there. */
+const isAgentPanel = (state: PanelAgentState | null): state is PanelAgentState =>
+  !!state && (state.present || state.status !== 'notRunning')
+
 function liveAgents(agents: AgentsCore): PanelAgentState[] {
-  return Object.values(agents.panels.all()).filter((state) => state.status !== 'notRunning')
+  return Object.values(agents.panels.all()).filter(isAgentPanel)
+}
+
+/** Why `panelId` is no agent panel. */
+function notAnAgent(agents: AgentsCore, panelId: string): RpcError {
+  if ([...agents.terminals.panelIds()].includes(panelId)) {
+    return new RpcError('gone', `no-agent-in-terminal: start one there with cate agent start --panel ${panelId}, or use cate terminal read, type and press on it`)
+  }
+  return new RpcError('gone', 'agent-panel-not-found')
 }
 
 function live(agents: AgentsCore, panelId: string): PanelAgentState {
   const state = agents.panels.state(panelId)
-  if (state && state.status !== 'notRunning') return state
-  if ([...agents.terminals.panelIds()].includes(panelId)) {
-    throw new RpcError('gone', 'no-agent-in-terminal: no agent runs there; use cate terminal read, type and press on it')
-  }
-  throw new RpcError('gone', 'agent-panel-not-found')
+  if (isAgentPanel(state)) return state
+  throw notAnAgent(agents, panelId)
 }
 
 /** Starts an agent for a caller panel (a client: none), placing it on a
@@ -84,9 +118,12 @@ export function startAgent(starter: AgentStarter, callerPanelId: string | undefi
  *  and sends it once the agent can take one. Refused only when nothing ever
  *  could take it; what happens next shows in the panel's prompts. */
 export function sendToAgent(agents: AgentsCore, starter: AgentStarter, panelId: string, prompt: string, attachments?: string[]): { promptId: string } {
-  refuseStarting(starter, panelId)
-  const state = live(agents, panelId)
-  if (!state.present) throw new RpcError('gone', 'agent-not-running')
+  // Still starting: it waits with the prompts before it.
+  const state = isStarting(starter, panelId) ? null : live(agents, panelId)
+  if (state && !state.present) throw new RpcError('gone', 'agent-not-running')
+  // Unconfirmed hooks may still turn out to work, so that prompt waits.
+  const issue = state && agentHooksIssue(state)
+  if (issue && issue !== 'unconfirmed') throw new RpcError('rejected', BLOCKED[issue])
   if (attachments !== undefined && !isPromptAttachments(attachments)) throw new RpcError('rejected', 'invalid-attachments')
   return { promptId: agents.send(panelId, prompt, attachments).id }
 }
@@ -95,8 +132,7 @@ export function sendToAgent(agents: AgentsCore, starter: AgentStarter, panelId: 
  *  (`cate agent withdraw`, the capability): its text and attachments. A
  *  failed prompt's text may still be in the agent's input. */
 export function withdrawFromAgent(agents: AgentsCore, starter: AgentStarter, panelId: string, promptId: string): { prompt: string; attachments: string[] } {
-  refuseStarting(starter, panelId)
-  live(agents, panelId)
+  if (!isStarting(starter, panelId)) live(agents, panelId)
   const withdrawn = agents.withdraw(panelId, promptId)
   if (!withdrawn) throw new RpcError('gone', 'prompt-not-found')
   return withdrawn
@@ -159,19 +195,20 @@ function waitForAgents(agents: AgentsCore, starter: AgentStarter, panelIds: stri
       else resolve(outcome)
     }
     // A starting agent is waited for: it becomes ready once its CLI is up.
-    const selected = (): AgentSummary[] | null => {
+    const selected = (): AgentSummary[] | string => {
       const available = agentSummaries(agents, starter)
       if (panelIds.length === 0) return available
       const picked = panelIds.map((id) => available.find((entry) => entry.panelId === id))
-      return picked.every(Boolean) ? picked as AgentSummary[] : null
+      const missing = panelIds.find((_, index) => !picked[index])
+      return missing === undefined ? picked as AgentSummary[] : missing
     }
-    // Ready: at its prompt with its prompts gone out, or one not taken
-    // holding them (it shows why).
-    const ready = (entry: AgentSummary): boolean =>
-      entry.canReceivePrompt && (entry.prompts.length === 0 || entry.prompts.some((prompt) => prompt.state === 'failed'))
+    // Nothing more to wait for: at its prompt with its prompts gone out, or
+    // one not taken holding them, or only a person can go on (both show why).
+    const ready = (entry: AgentSummary): boolean => entry.blocked !== undefined
+      || entry.canReceivePrompt && (entry.prompts.length === 0 || entry.prompts.some((prompt) => prompt.state === 'failed'))
     const check = (): void => {
       const entries = selected()
-      if (!entries) { finish(new RpcError('gone', 'agent-panel-not-found')); return }
+      if (typeof entries === 'string') { finish(notAnAgent(agents, entries)); return }
       if (entries.every(ready)) finish({ agents: entries, timedOut: false })
     }
     const onAbort = (): void => finish(new RpcError('timeout', 'wait cancelled'))

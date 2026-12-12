@@ -68,6 +68,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
         const add = <T>(set: Set<T>, value: T) => { set.add(value); return () => { set.delete(value) } }
         let pty: { write(data: string): void; pid: number } | null = null
         let screen = ''
+        let cursorShown = true
         const service: AgentTerminalService = {
           registerEnvContributor: (contributor) => add(contributors, contributor),
           registerLaunchIntent: () => () => {},
@@ -130,14 +131,14 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           // The CLI's fixture config reads the hook files Cate writes.
           await agents.hooks.prepareWorkspace(cwd, config)
           const env = cleanHookEnv()
-          const launch = await configureHookCli(agentId, directory, cwd, env, provider, scenario.launchPrompt)
+          const launch = await configureHookCli(agentId, directory, cwd, env, provider, null)
           // Started as Cate starts an agent: the launch command in place of
           // the shell, the env every contributor gives it.
           terminalEnv = { ...env }
           for (const contribute of contributors) {
             const extra = await contribute({
               terminalId: TERMINAL, panelId: PANEL, cwd, env: terminalEnv,
-              launch: { kind: AGENT_LAUNCH.start, params: { agentId, ...(scenario.launchPrompt ? { prompt: scenario.launchPrompt } : {}) } },
+              launch: { kind: AGENT_LAUNCH.start, params: { agentId } },
               executable: AGENT_DEFS[agentId].command, args: launch.args,
             })
             if (extra) terminalEnv = { ...terminalEnv, ...extra }
@@ -155,17 +156,23 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
             onSpawn: (terminal) => {
               pty = terminal
               spawnedAt = Date.now()
+              // As `agents.start` does: the first prompt goes through the prompts.
+              if (scenario.launchPrompt) agents.send(PANEL, scenario.launchPrompt)
               let scanning = false
               scans = setInterval(() => {
                 if (scanning) return
                 scanning = true
                 void snapshotProcessTree().then((tree) => {
-                  const scan = { terminalId: TERMINAL, panelId: PANEL, pid: terminal.pid, activity: activityForPid(terminal.pid, tree), tree }
+                  const scan = { terminalId: TERMINAL, panelId: PANEL, pid: terminal.pid, activity: activityForPid(terminal.pid, tree), cursorShown, tree }
                   for (const observer of activity) observer(scan)
                 }).finally(() => { scanning = false })
               }, SCAN_MS)
             },
-            onData: (chunk) => { for (const observer of outputs) observer(TERMINAL, chunk) },
+            onData: (chunk) => {
+              const [shows, hides] = [chunk.lastIndexOf('\x1b[?25h'), chunk.lastIndexOf('\x1b[?25l')]
+              if (shows !== hides) cursorShown = shows > hides
+              for (const observer of outputs) observer(TERMINAL, chunk)
+            },
             respond: () => {
               // Opened: it shows ready, and once its TUI has drawn the person
               // types a prompt, again while no turn started.

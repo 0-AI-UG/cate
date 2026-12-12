@@ -19,7 +19,7 @@ import { AgentStatusLine } from './AgentStatusLine'
 
 const term: PanelRecord = { id: 'term', type: 'terminal', title: 'Terminal', fields: {} }
 const docs: PanelRecord = { id: 'docs', type: 'browser', title: 'Docs', fields: {} }
-const agent: PanelAgentState = { panelId: 'term', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', contextPolicy: 'supported', status: 'running', present: true, canReceivePrompt: false, session: null, contextPending: true }
+const agent: PanelAgentState = { panelId: 'term', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', status: 'running', present: true, canReceivePrompt: false, session: null, contextPending: true }
 
 const panels = fakeStream<ChannelEvent<AgentPanelStates, AgentPanelStatesChange>>()
 const openChanges = vi.fn(async () => true)

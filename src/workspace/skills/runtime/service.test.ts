@@ -84,8 +84,8 @@ describe('skills runtime', () => {
   it('falls back to another agent install when the source is unreachable', async () => {
     await service.install(demoEntry, 'claude-code')
     const offline = { ...demoEntry, source: { ...demoEntry.source, repo: 'gone/repo', path: 'nope' } }
-    const result = await service.install(offline, 'grok')
-    expect(await read('.grok/skills/demo/SKILL.md')).toContain('body')
+    const result = await service.install(offline, 'opencode')
+    expect(await read('.opencode/skills/demo/SKILL.md')).toContain('body')
     expect(result.warnings).toContain('Latest source unavailable; installed the existing offline copy.')
   })
 

@@ -33,37 +33,6 @@ describe('reported agent changes', () => {
     store.unregisterTerminal('pty')
     expect((await createAgentChangesStore(directory).list('/repo'))[0].panelTitles).toEqual({ panel: 'Fix checkout races' })
   })
-  it.each([false, true])('captures Cursor afterFileEdit once alongside its Write completion (reverse=%s)', async (reverse) => {
-    const store = createAgentChangesStore(directory)
-    store.registerTerminal('pty', { cwd: '/repo', panelId: 'panel' })
-    const base = { session_id: 'cursor-session', workspace_roots: ['/repo'] }
-    const payloads = [
-      { ...base, hook_event_name: 'afterFileEdit', file_path: '/repo/target.txt', edits: [{ old_string: 'before', new_string: 'after' }] },
-      { ...base, hook_event_name: 'postToolUse', tool_name: 'Write', tool_use_id: 'call', tool_input: { file_path: '/repo/target.txt', content: 'after\n' }, tool_output: '{"success":true}' },
-    ]
-    for (const raw of reverse ? payloads.reverse() : payloads) await store.ingestHook('pty', 'cursor', normalizeAgentHookPayload('cursor', 'pty', raw), AGENT_HOOK_SPECS['cursor'].toolCall(raw))
-    const records = await createAgentChangesStore(directory).list('/repo')
-    expect(records).toHaveLength(1)
-    expect(records[0]).toMatchObject({ agentId: 'cursor', sessionId: 'cursor-session', panelId: 'panel', files: [{ path: 'target.txt', coverage: 'fragment', additions: 1, deletions: 1 }] })
-    expect(records[0].files[0].hunks[0].lines.map((line) => line.text)).toEqual(['before', 'after'])
-  })
-  it('preserves repeated Cursor edits to the same path without unsafe path-based deduplication', async () => {
-    const store = createAgentChangesStore(directory)
-    store.registerTerminal('pty', { cwd: '/repo' })
-    for (const [before, after] of [['before', 'middle'], ['middle', 'after'], ['before', 'middle']]) {
-      const raw = { session_id: 'cursor-session', hook_event_name: 'afterFileEdit', file_path: '/repo/target.txt', edits: [{ old_string: before, new_string: after }] }
-      await store.ingestHook('pty', 'cursor', normalizeAgentHookPayload('cursor', 'pty', raw), AGENT_HOOK_SPECS['cursor'].toolCall(raw))
-    }
-    expect(await createAgentChangesStore(directory).list('/repo')).toHaveLength(3)
-  })
-  it('uses the dedicated Cursor edit hook instead of generic Write, while retaining other tools', async () => {
-    const store = createAgentChangesStore(directory)
-    store.registerTerminal('pty', { cwd: '/repo' })
-    await store.ingestHook('pty', 'cursor', null, AGENT_HOOK_SPECS.cursor.toolCall({ session_id: 'session', hook_event_name: 'postToolUse', tool_name: 'Write', tool_input: { file_path: 'target.txt', content: 'after' } }))
-    expect(await store.list('/repo')).toEqual([])
-    await store.ingestHook('pty', 'cursor', null, AGENT_HOOK_SPECS.cursor.toolCall({ session_id: 'session', hook_event_name: 'postToolUse', tool_name: 'apply_patch', tool_input: { patch: patch('target.txt') } }))
-    expect(await store.list('/repo')).toHaveLength(1)
-  })
   it('joins canonical and symlinked checkout paths into one history', async () => {
     const cwd = path.join(directory, 'repo')
     const alias = path.join(directory, 'alias')
@@ -110,15 +79,13 @@ describe('reported agent changes', () => {
     expect(filesFromTool('/repo', 'Edit', { file_path: 'b.ts' }, { structuredPatch: [{ oldStart: 20, oldLines: 1, newStart: 20, newLines: 1, lines: ['-a', '+b'] }] })[0].hunks[0].oldStart).toBe(20)
   })
 
-  it.each<AgentId>(['claude-code', 'codex', 'cursor', 'grok', 'kiro', 'opencode'])('records successful %s hooks using session ownership and panel association', async (agentId) => {
+  it.each<AgentId>(['claude-code', 'codex', 'opencode'])('records successful %s hooks using session ownership and panel association', async (agentId) => {
     const store = createAgentChangesStore(directory)
     store.registerTerminal('pty', { cwd: '/repo', panelId: 'panel' })
     const input = { file_path: 'a.ts', old_string: 'before', new_string: 'after' }
     const raw = agentId === 'opencode'
       ? { type: 'message.part.updated', sessionID: 'session', part: { type: 'tool', tool: 'edit', callID: 'edit', state: { status: 'completed', input } } }
-      : agentId === 'grok'
-        ? { hookEventName: 'post_tool_use', sessionId: 'session', toolName: 'replace_file_content', toolInput: input, toolUseId: 'edit' }
-        : { hook_event_name: agentId === 'cursor' ? 'postToolUse' : 'PostToolUse', session_id: 'session', tool_name: 'Edit', tool_input: input, tool_use_id: 'edit' }
+      : { hook_event_name: 'PostToolUse', session_id: 'session', tool_name: 'Edit', tool_input: input, tool_use_id: 'edit' }
     await store.ingestHook('pty', agentId, normalizeAgentHookPayload(agentId, 'pty', raw), AGENT_HOOK_SPECS[agentId].toolCall(raw))
     await store.ingestHook('pty', agentId, normalizeAgentHookPayload(agentId, 'pty', raw), AGENT_HOOK_SPECS[agentId].toolCall(raw))
     const records = await store.list('/repo')

@@ -16,13 +16,14 @@
 // hook post proved is registered (presence.ts) and its liveness is checked on
 // each activity scan. Hooks cannot report a crash or exit (codex never fires
 // SessionEnd), so notRunning and finished come from presence's falling edge.
-// An agent whose hooks never speak is simply not detected.
 //
-// Before its first hook an agent is known only by its process: idle at its
-// prompt, unless Cate launched it with a prompt, which it is working on (a
-// CLI may take seconds to boot before its first hook).
+// Before its first hook an agent is known only by its process: starting,
+// then at its prompt once it has been up AGENT_BOOT_MS with hooks that will
+// report its turns (some CLIs send no hook until their first prompt) and shows
+// the cursor: a TUI still starting, or in a menu, hides it and loses what is
+// typed.
 
-import { AGENT_APPROVAL_DETECTION, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus } from '../contract'
+import { AGENT_APPROVAL_DETECTION, AGENT_HOOK_SPECS, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus } from '../contract'
 
 export interface StatusSignals {
   /** The agent is present in the terminal. */
@@ -36,14 +37,20 @@ export interface StatusSignals {
   /** Present only by foreground process name: no hook has spoken for this
    *  launch, so idle vs busy is unknown. */
   processOnly?: boolean
-  /** Launched with a prompt: busy until a hook says otherwise. */
-  launchPrompt?: boolean
+  /** Up for AGENT_BOOT_MS with hooks that will report, and its cursor was
+   *  shown since: a process-only agent is at its prompt. */
+  booted?: boolean
 }
+
+/** How long an agent no hook has spoken for must be up before it counts as
+ *  at its prompt; also the most a turn-start follows a session reported with
+ *  a prompt. */
+export const AGENT_BOOT_MS = 3_000
 
 export function resolveAgentStatus(s: StatusSignals): AgentStatus {
   if (!s.present && s.wasPresent) return 'finished'
   if (!s.present) return 'notRunning'
-  if (s.processOnly) return s.launchPrompt ? 'running' : 'notRunning'
+  if (s.processOnly) return s.booted ? 'waitingForInput' : 'notRunning'
   if (s.permission === 'waiting') return 'waitingForInput'
   if (s.active) return 'running'
   return 'waitingForInput'
@@ -66,8 +73,13 @@ interface Tracker {
   lifecycleKnown: boolean
   /** A deliberate resume identified its saved session. For display only. */
   resumeObserved?: true
-  /** Launched with a prompt; until the process goes. */
-  launchPrompt?: true
+  /** When the process was first seen present. */
+  presentSince?: number
+  /** It sends no hook until its first prompt, which its hooks will report. */
+  bootsSilently?: boolean
+  /** Its cursor was shown once it had been up AGENT_BOOT_MS. Kept: a TUI
+   *  hides the cursor for a moment whenever it draws. */
+  inputShown?: boolean
   /** Current CLI session; a replayed session-start of the same session must
    *  not overwrite a turn event that already arrived. */
   sessionId: string | null
@@ -79,6 +91,9 @@ interface Tracker {
   permission: 'checking' | 'waiting' | null
   /** Config fallback for an ambiguous permission-check. */
   approvalMode?: AgentApprovalMode
+  /** When a CLI that reports nothing until a prompt reported its session: the
+   *  prompt's turn-start follows, so it is not at its prompt. */
+  sessionReportedAt?: number
   /** Rejects late lifecycle events from the last completed turn. */
   endedTurnId: string | null
   status: AgentStatus
@@ -86,20 +101,20 @@ interface Tracker {
 
 export interface AgentStatusMachine {
   noteHookEvent(event: AgentHookEvent): void
-  /** The terminal's agent was launched with a prompt (`agents.start`). */
-  noteLaunchPrompt(terminalId: string): void
   /** A deliberate resume opened its exact saved session. */
   noteResumedSession(terminalId: string, agentId: AgentId): void
   clearResumeObservation(terminalId: string): void
   resumeObserved(terminalId: string): boolean
   /** Presence from an activity scan. `processOnly`: seen only as the
-   *  foreground process, no hook-registered pid. */
-  notePresence(terminalId: string, present: boolean, processOnly: boolean, agentId: AgentId | null): void
+   *  foreground process, no hook-registered pid. `bootsSilently`: its hooks are
+   *  installed and trusted, so a prompt it takes will be reported.
+   *  `cursorShown`: the terminal shows the cursor. */
+  notePresence(terminalId: string, present: boolean, processOnly: boolean, agentId: AgentId | null, bootsSilently?: boolean, cursorShown?: boolean): void
   status(terminalId: string): AgentStatus
   agentId(terminalId: string): AgentId | null
   present(terminalId: string): boolean
-  /** At its normal prompt. Excludes a mid-turn permission prompt even though
-   *  both show as waiting. */
+  /** At its normal prompt: proven by a hook, or booted with no hook yet.
+   *  Excludes a mid-turn permission prompt even though both show as waiting. */
   canReceivePrompt(terminalId: string): boolean
   forget(terminalId: string): void
 }
@@ -112,8 +127,9 @@ function permissionBody(event: AgentHookEvent): string {
   return text.length > PERMISSION_BODY_MAX ? `${text.slice(0, PERMISSION_BODY_MAX - 1)}…` : text
 }
 
-export function createAgentStatusMachine(onChange: (change: AgentStatusChange) => void): AgentStatusMachine {
+export function createAgentStatusMachine(onChange: (change: AgentStatusChange) => void, now: () => number = () => Date.now()): AgentStatusMachine {
   const trackers = new Map<string, Tracker>()
+  const booted = (t: Tracker): boolean => !!t.bootsSilently && !!t.inputShown
 
   const trackerFor = (terminalId: string): Tracker => {
     let t = trackers.get(terminalId)
@@ -149,7 +165,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         && !!t.agentId && AGENT_APPROVAL_DETECTION[t.agentId].source === 'config'
         ? 'waiting' : t.permission,
       processOnly: !t.lifecycleKnown && !t.resumeObserved,
-      launchPrompt: t.launchPrompt,
+      booted: booted(t),
     })
     if (t.status === status && !resumeChanged) return
     const previous = t.status
@@ -164,7 +180,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   }
 
   const inputSubmitted = (terminalId: string): void => {
-    // Claude, Codex and Grok expose no "approval answered" hook: their next
+    // Claude and Codex expose no "approval answered" hook: their next
     // hook is PostToolUse, after the approved tool finished. The Enter the
     // runtime observed is the earlier resume edge, including a human response
     // to an ambiguous permission-check; a denial also resumes the agent while
@@ -177,10 +193,6 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   }
 
   return {
-    noteLaunchPrompt(terminalId) {
-      trackerFor(terminalId).launchPrompt = true
-      recompute(terminalId)
-    },
     noteResumedSession(terminalId, agentId) {
       const t = trackers.get(terminalId)
       if (!t?.present || t.lifecycleKnown || t.agentId !== agentId) return
@@ -212,6 +224,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       t.resumeObserved = undefined
       const update = (attention?: AgentStatusChange['attention']) => recompute(event.terminalId, attention, resumeChanged)
       t.sessionId ??= event.sessionId
+      t.sessionReportedAt = undefined
       switch (event.kind) {
         case 'input-submit':
           inputSubmitted(event.terminalId)
@@ -253,6 +266,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
           // separately from UserPromptSubmit. If the prompt won that race, a
           // SessionStart of the same session only confirms identity.
           if (t.sessionId === event.sessionId && t.turnActive) break
+          if (!AGENT_HOOK_SPECS[event.agentId].reportsAtLaunch) t.sessionReportedAt = now()
           if (t.sessionId !== event.sessionId) t.endedTurnId = null
           t.sessionId = event.sessionId
           t.activeTurnId = null
@@ -279,18 +293,21 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       }
     },
 
-    notePresence(terminalId, present, processOnly, agentId) {
+    notePresence(terminalId, present, processOnly, agentId, bootsSilently = false, cursorShown = true) {
       const t = trackerFor(terminalId)
+      t.bootsSilently = bootsSilently
       t.wasPresent = t.present
       t.present = present
+      if (present && !t.wasPresent) t.presentSince = now()
+      if (cursorShown && t.presentSince !== undefined && now() - t.presentSince >= AGENT_BOOT_MS) t.inputShown = true
       const resumeChanged = t.resumeObserved === true && (!present || (agentId !== null && t.agentId !== agentId))
       if (present && agentId) t.agentId = agentId
       if (resumeChanged) t.resumeObserved = undefined
       if (present && !processOnly && !t.resumeObserved) t.lifecycleKnown = true
       if (!present) {
-        // Its launch prompt went with the process (a scan before the process
-        // shows is no falling edge).
-        if (t.wasPresent) t.launchPrompt = undefined
+        t.presentSince = undefined
+        t.inputShown = undefined
+        t.sessionReportedAt = undefined
         t.lifecycleKnown = false
         // The process is gone and any in-flight turn died with it. The next
         // launch starts idle and proves itself through fresh hook events.
@@ -311,7 +328,9 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
 
     canReceivePrompt(terminalId) {
       const t = trackers.get(terminalId)
-      return Boolean(t?.present && t.lifecycleKnown && !t.turnActive && !t.permission)
+      if (!t?.present || t.turnActive || t.permission) return false
+      if (t.sessionReportedAt !== undefined && now() - t.sessionReportedAt < AGENT_BOOT_MS) return false
+      return t.lifecycleKnown || booted(t)
     },
 
     forget(terminalId) {

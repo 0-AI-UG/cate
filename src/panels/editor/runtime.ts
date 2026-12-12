@@ -6,12 +6,12 @@ import path from 'node:path'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { ApiRouter } from '@kernel/api/runtime'
 import { RpcError } from '@kernel/rpc/contract'
+import { withPanelWorkingOn } from '@panels/framework/contract'
 import type { PanelSessionClass, SessionKit } from '@panels/framework/runtime'
 import type { PanelId, PanelRecord, WorkspaceDocument } from '@workspace/document/contract'
-import { pathKey } from '@workspace/files/contract'
 import { editorApi } from './contract'
 import { editorDefinition } from './definition'
-import { EditorSession, filePathOf, type EditorSessionDeps } from './session'
+import { EditorSession, type EditorSessionDeps } from './session'
 
 export { editorDefinition } from './definition'
 export { EditorSession, movedPath, type EditorSessionDeps } from './session'
@@ -31,6 +31,7 @@ export interface EditorApiDeps {
   document: { get(): WorkspaceDocument }
   /** The files path scope: `strict` rejects paths outside the workspace. */
   paths: { strict(p: string): Promise<string> }
+  realPaths(paths: string[]): Promise<string[]>
   stat(p: string): Promise<{ isDirectory: boolean }>
   /** The panel factory's `createPanel`. */
   createPanel(type: 'editor', options: { filePath: string; near?: PanelId; placementGroupId?: string }): PanelId | null
@@ -50,13 +51,12 @@ export function editorServiceHandlers(deps: EditorApiDeps): CateServiceHandlers<
         throw new RpcError('rejected', `file not found: ${requested}`)
       }
       if (stat.isDirectory) throw new RpcError('rejected', `${requested} is a directory`)
-      const existing = Object.values(deps.document.get().panels)
-        .find((record) => record.type === 'editor' && pathKey(filePathOf(record) ?? '') === pathKey(file))
-      const panelId = existing?.id ?? deps.createPanel('editor', {
-        filePath: file,
-        ...(ctx.caller.panelId ? { near: ctx.caller.panelId } : {}),
-        ...(ctx.caller.placementGroupId ? { placementGroupId: ctx.caller.placementGroupId } : {}),
-      })
+      const panelId = await withPanelWorkingOn(() => deps.document.get(), editorDefinition, file, deps.realPaths, (existing) =>
+        existing?.id ?? deps.createPanel('editor', {
+          filePath: file,
+          ...(ctx.caller.panelId ? { near: ctx.caller.panelId } : {}),
+          ...(ctx.caller.placementGroupId ? { placementGroupId: ctx.caller.placementGroupId } : {}),
+        }))
       if (!panelId) throw new RpcError('rejected', `could not open ${requested}`)
       if (line !== undefined) {
         await deps.started(panelId)

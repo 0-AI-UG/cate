@@ -16,10 +16,8 @@
 // the conversation has a prompt of the person's.
 
 import { ATTACHMENTS_ONLY_PROMPT, agentStepGroups, type AgentConversation, type AgentPrompt, type AgentStep } from '@services/agents/contract'
+import { PROMPT_NOT_TAKEN } from '@services/agents/contract'
 import type { MobileChat, MobileChatItem } from '../contract'
-
-/** Why a failed prompt was not taken, as the app says it. */
-export const NOT_TAKEN = 'The agent did not take it. It may still be in its terminal\'s input.'
 
 export interface ChatTimeline {
   /** Render the requested window without losing the anchors of older steps. */
@@ -117,7 +115,7 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         canReceivePrompt: conversation?.canReceivePrompt ?? false,
         queued: prompts.filter((prompt) => prompt.state === 'queued').map((prompt) => ({ id: prompt.id, text: promptText(prompt) })),
         failed: prompts.filter((prompt) => prompt.state === 'failed')
-          .map((prompt) => ({ id: prompt.id, text: promptText(prompt), message: NOT_TAKEN })),
+          .map((prompt) => ({ id: prompt.id, text: promptText(prompt), message: PROMPT_NOT_TAKEN })),
         turn: open ? { step } : null,
         items,
       }

@@ -46,6 +46,7 @@ const EMPTY_CLIENT_STATE: ClientState = {
   activeTabs: {},
   focusedPanelId: null,
   focusEpoch: 0,
+  peekedPanelId: null,
   viewing: [],
   selection: {},
   viewports: {},

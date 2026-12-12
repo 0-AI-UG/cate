@@ -39,7 +39,7 @@ export type AgentHookEventKind =
   | 'permission-wait'
   /** An idempotent "the turn is running" re-assertion. OpenCode emits it when
    *  a permission reply arrives; other CLIs emit it after a tool completes.
-   *  Claude/Codex/Grok do not hook the actual approval reply, so
+   *  Claude/Codex do not hook the actual approval reply, so
    *  runtime PTY input supplies that earlier resume edge. */
   | 'turn-resume'
   /** Runtime-observed PTY Enter, ordered with hooks rather than guessed in
@@ -159,14 +159,16 @@ export interface AgentHookSpec {
    * boundary that is not a normal completion. Each was verified live against
    * the real CLI.
    *  - hook: the CLI pushes an event normalize() maps to turn-end (codex's
-   *    Interrupt, cursor's stop{status:aborted}, opencode's idle status).
+   *    Interrupt, opencode's idle status, pi's agent_settled).
    *  - transcript: no hook fires, but the CLI appends `marker` to its
    *    transcript; the runtime tails it during a turn and emits the turn-end.
-   *  - input: no hook and no transcript marker; the runtime ends a hook-proven
-   *    active turn on the terminal's own Ctrl-C input edge.
    * Recovered turn-ends carry `interrupted: true`.
    */
-  interrupt: { via: 'hook' } | { via: 'transcript'; marker: RegExp } | { via: 'input' }
+  interrupt: { via: 'hook' } | { via: 'transcript'; marker: RegExp }
+  /** The CLI's hooks report it at its prompt as it opens. One that sends none
+   *  until its first prompt counts as at its prompt once booted (the status
+   *  machine's AGENT_BOOT_MS). */
+  reportsAtLaunch: boolean
   /**
    * Workspace-scoped hook files (claude's .claude/settings.local.json,
    * codex's .codex/hooks.json, and opencode's .opencode/plugin/cate-hook.js)
@@ -206,14 +208,6 @@ export interface AgentHookSpec {
   /** The CLI re-announces turn-start while a turn is already running (so a
    *  repeated turn-start without a turn id is the same turn, not a new one). */
   repeatsTurnStart?: boolean
-  /**
-   * A reserved env var this CLI's hook runner sets on every hook process it
-   * spawns (and strips from user-supplied env), so its presence means "this
-   * CLI ran me". A CLI that also runs other vendors' hook files thereby fires
-   * their bridges with its own payload; the bridge drops a post whose
-   * wrapper's agent disagrees with the runner the var names.
-   */
-  hookRunnerEnv?: string
 }
 
 /** Marker every generated bridge/wrapper path contains — how the project-file
@@ -401,6 +395,7 @@ const claudeSpec: AgentHookSpec = {
   // "[Request interrupted by user]" (also the "…for tool use" variant) to its
   // transcript when a turn is aborted. Verified live against the CLI.
   interrupt: { via: 'transcript', marker: /\[Request interrupted by user/ },
+  reportsAtLaunch: true,
   projectFiles: [
     {
       relPath: '.claude/settings.local.json',
@@ -478,6 +473,7 @@ const codexSpec: AgentHookSpec = {
   // Current Codex emits Interrupt with the interrupted turn_id. Hook-native on
   // purpose: its transcript format is explicitly not a stable hook interface.
   interrupt: { via: 'hook' },
+  reportsAtLaunch: false,
   projectFiles: [
     {
       relPath: '.codex/hooks.json',
@@ -529,232 +525,6 @@ const codexSpec: AgentHookSpec = {
     }
   },
   toolCall: (p) => p.hook_event_name === 'PostToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
-}
-
-// ---------------------------------------------------------------------------
-// cursor — JSON-on-stdin hooks configured in <workspace>/.cursor/hooks.json
-// (project scope, discovered by the CLI itself; schema differs from the
-// claude/codex shared shape: {version: 1, hooks: {<event>: [{command}]}}).
-// Hooks fire in the CLI since ~2026.07 (pinned live 2026-07-19 against
-// 2026.07.16-899851b). session_id (= conversation_id) on every event;
-// payload cwd is often "" — workspace_roots[0] is the real join key.
-// transcript_path is null on sessionStart, set from the first tool/turn
-// event on.
-//
-// Turn coverage is TUI-only: print mode (-p) fires sessionStart, tool events
-// and sessionEnd but NEVER beforeSubmitPrompt/stop. sessionStart does NOT
-// fire on --resume — the tracker keys on whatever event carries the id first.
-// stop fires on abort too (status "aborted", sometimes followed by a second
-// "error" stop — idempotent for the FSM).
-//
-// NO permission-wait mapping on purpose: cursor has no dedicated permission
-// hook event (pinned live). beforeShellExecution fires before EVERY shell
-// command — auto-approved or prompted alike, and before the command RUNS, not
-// just before a prompt — so mapping it would flag every approved long-running
-// command as "waiting" and fire a needs-permission notification per shell
-// call. During a real approval prompt cursor therefore shows 'running' until
-// the user answers; postToolUse (turn-resume) re-asserts the turn afterwards.
-// ---------------------------------------------------------------------------
-
-const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'postToolUse', 'afterFileEdit', 'stop', 'sessionEnd']
-
-interface CursorHooksJson {
-  version?: unknown
-  hooks?: Record<string, Array<{ command?: unknown }>>
-  [k: string]: unknown
-}
-
-const cursorSpec: AgentHookSpec = {
-  // Interrupt (Esc) pushes stop{status:aborted} ~100ms later → turn-end.
-  interrupt: { via: 'hook' },
-  projectFiles: [
-    {
-      relPath: '.cursor/hooks.json',
-      // Shared with the user's own cursor hooks — merged, never clobbered.
-      // Not mergeSharedHooksFile: cursor's per-event entries are flat
-      // [{command}] handlers, not {matcher, hooks: [...]} groups.
-      build: (existing, ctx) => {
-        const ours = (): CursorHooksJson => ({
-          version: 1,
-          hooks: Object.fromEntries(CURSOR_EVENTS.map((e) => [e, [{ command: ctx.bridgeCommand }]])),
-        })
-        if (existing === null) return JSON.stringify(ours(), null, 2) + '\n'
-        let parsed: CursorHooksJson
-        try {
-          parsed = JSON.parse(existing) as CursorHooksJson
-          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
-        } catch {
-          return null
-        }
-        // The !Array.isArray guard is load-bearing (same bug class as the
-        // shared merge): a `"hooks": []` value passes typeof-object, and named
-        // keys assigned onto an array vanish in JSON.stringify.
-        const hooks: Record<string, Array<{ command?: unknown }>> =
-          typeof parsed.hooks === 'object' && parsed.hooks !== null && !Array.isArray(parsed.hooks)
-            ? parsed.hooks
-            : {}
-        for (const event of CURSOR_EVENTS) {
-          const kept = (Array.isArray(hooks[event]) ? hooks[event] : []).filter(
-            (h) => !(typeof h?.command === 'string' && h.command.includes(CATE_HOOK_MARKER)),
-          )
-          hooks[event] = [...kept, { command: ctx.bridgeCommand }]
-        }
-        const out = JSON.stringify({ version: parsed.version ?? 1, ...parsed, hooks }, null, 2) + '\n'
-        return out === existing ? null : out
-      },
-      strip: (existing) => {
-        let parsed: CursorHooksJson
-        try {
-          parsed = JSON.parse(existing) as CursorHooksJson
-          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
-        } catch {
-          return null
-        }
-        if (typeof parsed.hooks !== 'object' || parsed.hooks === null || Array.isArray(parsed.hooks)) return null
-        const hooks = parsed.hooks
-        let changed = false
-        for (const event of CURSOR_EVENTS) {
-          if (!Array.isArray(hooks[event])) continue
-          const kept = hooks[event].filter(
-            (h) => !(typeof h?.command === 'string' && h.command.includes(CATE_HOOK_MARKER)),
-          )
-          if (kept.length !== hooks[event].length) changed = true
-          if (kept.length === 0) delete hooks[event]
-          else hooks[event] = kept
-        }
-        if (!changed) return null
-        return { content: JSON.stringify({ ...parsed, hooks }, null, 2) + '\n' }
-      },
-    },
-  ],
-  normalize: (p) => {
-    const roots = Array.isArray(p.workspace_roots) ? p.workspace_roots : []
-    const base = {
-      // session_id and conversation_id are the same uuid on every observed
-      // event; keep the fallback in case one spelling disappears in an update.
-      sessionId: str(p.session_id) ?? str(p.conversation_id),
-      cwd: str(roots[0]) ?? undefined,
-      transcriptPath: str(p.transcript_path) ?? undefined,
-    }
-    switch (p.hook_event_name) {
-      case 'sessionStart': return { kind: 'session-start', ...base }
-      case 'beforeSubmitPrompt': return { kind: 'turn-start', ...base }
-      // Fires after EVERY executed tool call — the idempotent "turn is
-      // running" re-assertion (and the only turn signal print mode has).
-      case 'afterFileEdit':
-      case 'postToolUse': return { kind: 'turn-resume', ...base }
-      case 'stop': return { kind: 'turn-end', ...base }
-      case 'sessionEnd': return { kind: 'session-end', ...base }
-      default: return null
-    }
-  },
-  toolCall: (p) => {
-    const sessionId = str(p.session_id) ?? str(p.conversation_id)
-    // afterFileEdit carries the before/after fragments on the payload itself.
-    if (p.hook_event_name === 'afterFileEdit') {
-      return reportedToolCall(p, { sessionId, name: 'Edit', input: p, output: undefined, callId: str(p.tool_use_id) ?? undefined })
-    }
-    if (p.hook_event_name !== 'postToolUse') return null
-    // Cursor also reports a generic Write completion (new contents only) for
-    // the same edit, without a shared id; afterFileEdit is authoritative.
-    if (p.tool_name === 'Write') return null
-    return reportedToolCall(p, {
-      sessionId,
-      name: str(p.tool_name) ?? '',
-      input: p.tool_input,
-      output: p.tool_output,
-      callId: str(p.tool_use_id) ?? undefined,
-    })
-  },
-}
-
-// ---------------------------------------------------------------------------
-// grok (xAI Grok Build) — hooks ride in <project>/.grok/hooks/cate.json. Grok
-// loads every *.json in that dir, so Cate owns one file there outright rather
-// than merging into a shared one.
-//
-// Two grok-specific quirks, both verified live against grok:
-//
-//  · Casing is split: the FILE keys events in CamelCase ("SessionStart"), the
-//    PAYLOAD reports them in snake_case ("session_start") on a camelCase
-//    envelope (sessionId / workspaceRoot / toolName). Neither spelling is a
-//    typo; both are contract.
-//  · Grok also scans OTHER vendors' hook files — <project>/.claude/settings
-//    .json + settings.local.json — by default. Cate injects its claude bridge
-//    into settings.local.json, so a grok session fires the CLAUDE wrapper too,
-//    with a grok payload. The bridge drops those posts (`hookRunnerEnv`:
-//    GROK_HOOK_EVENT); without it a grok terminal would be labelled
-//    Claude Code and offered claude's resume command.
-//
-// Project hooks are gated on grok's folder trust: until the user runs
-// /hooks-trust, the file is silently inert (no error, no events) — and grok
-// resolves a project root only inside a git repo, so a non-repo workspace
-// never loads them at all. Both are normal, not failure states.
-// ---------------------------------------------------------------------------
-
-const GROK_EVENTS = [
-  'SessionStart', 'UserPromptSubmit', 'Notification', 'PostToolUse',
-  'Stop', 'StopFailure', 'StopCancelled', 'SessionEnd',
-]
-
-const GROK_HOOK_TIMEOUT = 60
-
-const grokSpec: AgentHookSpec = {
-  // Current Grok emits StopCancelled on user interrupt; promptId correlates a
-  // possibly-late cancellation with the turn it actually ended.
-  interrupt: { via: 'hook' },
-  hookRunnerEnv: 'GROK_HOOK_EVENT',
-  projectFiles: [
-    {
-      // `cate.json` is ours alone — grok merges every file in the dir, so a
-      // user's own hooks live beside it untouched.
-      relPath: `.grok/hooks/${CATE_HOOK_MARKER}.json`,
-      build: (existing, ctx) =>
-        mergeSharedHooksFile(existing, GROK_EVENTS, () => ({
-          hooks: [{ type: 'command', command: ctx.bridgeCommand, timeout: GROK_HOOK_TIMEOUT }],
-        })),
-      strip: (existing) => (existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null),
-    },
-  ],
-  normalize: (p) => {
-    // Root terminal state must not be ended by a child-agent completion.
-    if (p.subagentType != null) return null
-    const base = {
-      sessionId: str(p.sessionId),
-      cwd: str(p.cwd) ?? undefined,
-      // Absent on session_start (the session file does not exist yet); the
-      // updates.jsonl path from the first prompt onwards.
-      transcriptPath: str(p.transcriptPath) ?? undefined,
-    }
-    switch (p.hookEventName) {
-      case 'session_start': return { kind: 'session-start', ...base }
-      case 'user_prompt_submit': return { kind: 'turn-start', ...base }
-      // Fires after every executed tool call. Terminal input supplies the
-      // earlier approval-answer edge for long-running approved tools.
-      case 'post_tool_use': return { kind: 'turn-resume', ...base }
-      case 'stop': return { kind: 'turn-end', ...base }
-      case 'stop_failure': return { kind: 'turn-end', ...base }
-      case 'stop_cancelled': return { kind: 'turn-end', ...base }
-      case 'session_end': return { kind: 'session-end', ...base }
-      case 'notification':
-        // permission_prompt = parked on tool approval. PreToolUse fires ~30ms
-        // earlier for the same call but precedes EVERY tool, approved or not,
-        // so it cannot mark the wait — which is why it isn't injected at all.
-        return p.notificationType === 'permission_prompt' ? { kind: 'permission-wait', ...base } : null
-      default: return null
-    }
-  },
-  // Subagent edits are real workspace edits, so unlike normalize() this keeps them.
-  toolCall: (p) => p.hookEventName === 'post_tool_use'
-    ? reportedToolCall(p, {
-        sessionId: str(p.sessionId),
-        name: str(p.toolName) ?? '',
-        input: p.toolInput,
-        output: p.toolResponse,
-        callId: str(p.toolUseId) ?? undefined,
-        cwd: str(p.cwd) ?? undefined,
-      })
-    : null,
 }
 
 // ---------------------------------------------------------------------------
@@ -840,6 +610,7 @@ export const CateHookBridge = async () => {
 const opencodeSpec: AgentHookSpec = {
   // Interrupt (Ctrl+C) returns session.status to idle → turn-end.
   interrupt: { via: 'hook' },
+  reportsAtLaunch: false,
   projectFiles: [
     {
       // `.js`, not `.mjs`: opencode's scan glob is `*.{ts,js}` only.
@@ -885,62 +656,6 @@ const opencodeSpec: AgentHookSpec = {
       parentSessionId: str(p.parentSessionId) ?? undefined,
     })
   },
-}
-
-// ---------------------------------------------------------------------------
-// kiro — standalone v1 hook file in <workspace>/.kiro/hooks/. Kiro's v3 engine
-// documents session-start/userPromptSubmit/postToolUse/stop lifecycle payloads
-// with session_id + cwd on JSON stdin. Cate owns this one file outright;
-// every other user hook in the directory is untouched.
-// ---------------------------------------------------------------------------
-
-const KIRO_TRIGGERS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop'] as const
-
-function kiroHookSource(ctx: HookInjectionContext): string {
-  return JSON.stringify({
-    version: 'v1',
-    hooks: KIRO_TRIGGERS.map((trigger) => ({
-      name: `${CATE_HOOK_MARKER}-${trigger}`,
-      trigger,
-      action: { type: 'command', command: ctx.bridgeCommand },
-    })),
-  }, null, 2) + '\n'
-}
-
-const kiroSpec: AgentHookSpec = {
-  // Verified live against Kiro CLI 2.19.0: Ctrl-C returns to the prompt with
-  // neither a Stop hook nor a transcript marker.
-  interrupt: { via: 'input' },
-  projectFiles: [
-    {
-      relPath: '.kiro/hooks/cate-hook.json',
-      build: (existing, ctx) => {
-        const source = kiroHookSource(ctx)
-        return existing === source ? null : source
-      },
-      strip: (existing) => (existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null),
-    },
-  ],
-  normalize: (p) => {
-    const base = { sessionId: str(p.session_id), cwd: str(p.cwd) ?? undefined }
-    switch (p.hook_event_name) {
-      // Kiro CLI v3 emits canonical PascalCase. Keep documented legacy aliases
-      // so payloads from older CLI releases remain useful during migration.
-      case 'SessionStart':
-      case 'agentSpawn':
-      case 'sessionStart': return { kind: 'session-start', ...base }
-      case 'UserPromptSubmit':
-      case 'userPromptSubmit': return { kind: 'turn-start', ...base }
-      case 'PostToolUse':
-      case 'postToolUse': return { kind: 'turn-resume', ...base }
-      case 'Stop':
-      case 'stop': return { kind: 'turn-end', ...base }
-      default: return null
-    }
-  },
-  toolCall: (p) => p.hook_event_name === 'PostToolUse' || p.hook_event_name === 'postToolUse'
-    ? snakeCaseToolCall(p, str(p.session_id))
-    : null,
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,6 +727,7 @@ export default function (pi) {
 
 const piSpec: AgentHookSpec = {
   interrupt: { via: 'hook' },
+  reportsAtLaunch: true,
   projectFiles: [{
     relPath: '.pi/extensions/cate-hook.ts',
     build: (existing) => existing === PI_EXTENSION_SOURCE ? null : PI_EXTENSION_SOURCE,
@@ -1046,9 +762,6 @@ const piSpec: AgentHookSpec = {
 export const AGENT_HOOK_SPECS: Record<AgentId, AgentHookSpec> = {
   'claude-code': claudeSpec,
   codex: codexSpec,
-  cursor: cursorSpec,
-  grok: grokSpec,
-  kiro: kiroSpec,
   opencode: opencodeSpec,
   pi: piSpec,
 }

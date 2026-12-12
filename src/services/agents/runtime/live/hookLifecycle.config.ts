@@ -3,8 +3,8 @@ import type { AgentHookEventKind, AgentId } from '../../contract'
 /** Native commands used only to drive the real CLI fixtures. Production
  * observes confirmed lifecycle events; it never interprets typed commands. */
 export const CONVERSATION_RESET_COMMANDS: Record<AgentId, string> = {
-  'claude-code': '/clear', codex: '/clear', cursor: '/new-chat', grok: '/clear',
-  opencode: '/new', pi: '/new', kiro: '/clear',
+  'claude-code': '/clear', codex: '/clear',
+  opencode: '/new', pi: '/new',
 }
 
 // Independent expectations: observing an HTTP post is insufficient if Cate
@@ -13,17 +13,16 @@ export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit
   session_start: 'session-start', session_shutdown: 'session-end', session_tree: 'session-start', session_info_changed: 'session-start',
   session_before_compact: 'turn-start', session_compact: 'turn-end', session_compact_failed: 'turn-end',
   before_agent_start: 'turn-start', agent_settled: 'turn-end', ui_prompt_start: 'permission-wait', ui_prompt_end: 'turn-resume', tool_execution_end: 'turn-resume',
-  SessionStart: 'session-start', sessionStart: 'session-start',
+  SessionStart: 'session-start',
   'session.created': 'session-start',
-  UserPromptSubmit: 'turn-start', beforeSubmitPrompt: 'turn-start',
+  UserPromptSubmit: 'turn-start',
   PermissionRequest: 'permission-check', Notification: 'permission-wait',
   'permission.asked': 'permission-wait',
   PreToolUse: 'turn-resume', PostToolUse: 'turn-resume', PostToolUseFailure: 'turn-resume',
-  PermissionDenied: 'turn-resume', postToolUse: 'turn-resume', afterFileEdit: 'turn-resume',
+  PermissionDenied: 'turn-resume',
   'permission.replied': 'turn-resume',
-  Stop: 'turn-end', StopFailure: 'turn-end', StopCancelled: 'turn-end', Interrupt: 'turn-end',
-  stop: 'turn-end',
-  SessionEnd: 'session-end', sessionEnd: 'session-end',
+  Stop: 'turn-end', StopFailure: 'turn-end', Interrupt: 'turn-end',
+  SessionEnd: 'session-end',
   'session.status': 'turn-start', // The same native event with status=idle must also end the turn.
   'message.part.updated': 'stored-edit',
 }
@@ -60,24 +59,6 @@ export const HOOK_LIFECYCLE_CASES: Record<AgentId, Record<string, string[]>> = {
     'automatic-approval': ['PermissionRequest', 'PostToolUse', 'Stop'],
     'tool-failure': ['PostToolUse', 'Stop'],
   },
-  cursor: {
-    'session-reset': [], // Native reset, followed by switching back to the original session.
-    edit: ['sessionStart', 'beforeSubmitPrompt', 'afterFileEdit', 'postToolUse', 'stop'],
-    interrupt: ['stop'],
-    resume: ['sessionStart', 'beforeSubmitPrompt', 'stop'],
-    'session-end': ['sessionEnd'],
-  },
-  grok: {
-    'session-reset': [], // Native reset, followed by switching back to the original session.
-    edit: ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop'],
-    interrupt: ['StopCancelled'],
-    resume: ['SessionStart', 'UserPromptSubmit', 'Stop'],
-    'session-end': ['SessionEnd'],
-    'permission-allow': ['Notification', 'PostToolUse'],
-    'permission-deny': ['Notification', 'StopCancelled'],
-    'tool-failure': ['PostToolUse', 'Stop'],
-    'provider-failure': ['StopFailure'],
-  },
   opencode: {
     'session-reset': [], // Native reset, followed by switching back to the original session.
     edit: ['session.created', 'session.status', 'message.part.updated'],
@@ -98,12 +79,6 @@ export const HOOK_LIFECYCLE_CASES: Record<AgentId, Record<string, string[]>> = {
     'session-metadata': ['session_tree', 'session_info_changed'],
     'tool-failure': ['tool_execution_end', 'agent_settled'],
     'provider-failure': ['agent_settled'],
-  },
-  kiro: {
-    'session-reset': [], // Native reset, followed by switching back to the original session.
-    edit: ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop'],
-    interrupt: [], // V3 has no native interrupt hook; Cate uses the PTY input.
-    resume: ['SessionStart', 'UserPromptSubmit', 'Stop'],
   },
 }
 

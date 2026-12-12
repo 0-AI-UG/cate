@@ -22,9 +22,6 @@ const shown = (records: StoredAgentChange[]) => records.map((record) => ({
 const adapters = [
   { id: 'claude-code', tool: 'Edit', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'Edit', tool_input: input, tool_response: output }) },
   { id: 'codex', tool: 'apply_patch', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'apply_patch', tool_input: input, tool_response: output }) },
-  { id: 'cursor', tool: 'edit', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'postToolUse', conversation_id: session, tool_use_id: call, tool_name: 'edit', tool_input: input, tool_output: output }) },
-  { id: 'grok', tool: 'replace_file_content', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hookEventName: 'post_tool_use', sessionId: session, toolUseId: call, toolName: 'replace_file_content', toolInput: input, toolResponse: output }) },
-  { id: 'kiro', tool: 'fs_write', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'fs_write', tool_input: input, tool_response: output }) },
   { id: 'opencode', tool: 'edit', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ type: 'message.part.updated', sessionID: session, part: { type: 'tool', tool: 'edit', callID: call, state: { status: 'completed', input, metadata: output } } }) },
 ] as const
 let directory: string
@@ -46,11 +43,7 @@ describe.each(adapters)('$id capture contract', (adapter) => {
   it('tracks successive turn boundaries without merging reused tool-call IDs', async () => {
     const lifecycle = (start: boolean) => adapter.id === 'opencode'
       ? { type: 'session.status', sessionID: 'session', status: { type: start ? 'busy' : 'idle' } }
-      : adapter.id === 'grok'
-        ? { hookEventName: start ? 'user_prompt_submit' : 'stop', sessionId: 'session' }
-        : adapter.id === 'cursor'
-          ? { hook_event_name: start ? 'beforeSubmitPrompt' : 'stop', conversation_id: 'session' }
-          : { hook_event_name: start ? 'UserPromptSubmit' : 'Stop', session_id: 'session' }
+      : { hook_event_name: start ? 'UserPromptSubmit' : 'Stop', session_id: 'session' }
     for (const text of ['first', 'second']) {
       await post(adapter.id, lifecycle(true))
       if (adapter.id === 'opencode') await post(adapter.id, lifecycle(true))
@@ -105,7 +98,6 @@ describe.each(adapters)('$id capture contract', (adapter) => {
     const calls: Array<[string, AgentToolCall]> = []
     hooks.onToolCall((terminalId, call) => calls.push([terminalId, call]))
     const env = await hooks.envForPty('one', { PATH: process.env.PATH ?? '' })
-    if (adapter.id === 'grok') env.GROK_HOOK_EVENT = 'post_tool_use'
     const endpoint = await hooks.endpoint()
     await new Promise<void>((resolve, reject) => {
       const child = execFile(path.join(endpoint.dir, `cate-hook-bridge-${adapter.id}`), [], { env, timeout: 10000 }, (error) => error ? reject(error) : resolve())

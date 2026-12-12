@@ -18,7 +18,7 @@ export async function terminateLiveProcessTree(pid: number | undefined): Promise
   if (process.platform === 'win32') {
     return new Promise((resolve) => execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 5000 }, () => resolve()))
   }
-  // Some CLIs (notably Kiro's V3 engine) start children in their own groups.
+  // Some CLIs start children in their own groups.
   // Snapshot ownership before killing the PTY, while parent links still exist.
   const descendants = await new Promise<number[]>((resolve) => {
     execFile('ps', ['-A', '-o', 'pid=,ppid='], { timeout: 5000 }, (error, stdout) => {

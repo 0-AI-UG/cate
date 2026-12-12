@@ -27,7 +27,7 @@ const render = () => act(() => root.render(<ThreadList entries={entries} open={[
 const panel = (id: string) => { data.panels[id] = { id, type: 'terminal', title: id, fields: {} } }
 const agent = (id: string, status: PanelAgentState['status'], canReceivePrompt = false) => {
   panel(id)
-  data.agents = { ...data.agents, [id]: { panelId: id, agentId: 'codex', agentName: 'Codex', label: 'Codex', status, canReceivePrompt, present: status !== 'finished', session: null, contextPolicy: null } }
+  data.agents = { ...data.agents, [id]: { panelId: id, agentId: 'codex', agentName: 'Codex', label: 'Codex', status, canReceivePrompt, present: status !== 'finished', session: null } }
 }
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!
 

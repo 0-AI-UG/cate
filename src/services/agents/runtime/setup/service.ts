@@ -82,25 +82,17 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
     const found = versionText.match(/(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(?:$|\s)/)?.slice(1).map(Number)
     const tooOld = !!minimum && (!found || found[0] < minimum[0] || found[0] === minimum[0] && (found[1] < minimum[1] || found[1] === minimum[1] && found[2] < minimum[2]))
     const installed = !version.missing && version.code === 0 && !tooOld
-    const windowsUnsupported = platform === 'win32' && agentId === 'cursor'
     let authentication: AgentSetupInfo['authentication'] = { status: 'unknown', detail: installed ? 'Account inspection is not available for this CLI.' : 'Install the CLI to inspect its account.' }
     if (installed && adapter.status) {
       const response = await probe(command, adapter.status)
       authentication = setupAuthentication(agentId, response.stdout.trim() || response.stderr || '', response.code)
-      // Cursor's status describes its subscription login even when the CLI
-      // accepts an API key from the environment for inference. As with Codex's
-      // saved-key status, configured does not mean the provider verified it.
-      if (agentId === 'cursor' && deps.env().CURSOR_API_KEY?.trim()) {
-        authentication = { status: 'signed-in', method: 'api_key', detail: 'API key configured in the runtime environment.' }
-      }
     }
-    // Grok has no machine-readable whoami; do not infer authentication from config or token presence.
     const info: AgentSetupInfo = {
       agentId, displayName: AGENT_DEFS[agentId].displayName, downloadUrl: adapter.downloadUrl,
-      installation: { status: installed ? 'installed' : windowsUnsupported ? 'unsupported' : version.missing ? 'missing' : 'error', ...(installed ? { version: versionText, executable: command } : version.missing ? {} : { detail: tooOld ? `Update this CLI to ${adapter.minimumVersion} or newer for Cate support.` : 'The CLI version check failed.' }) },
+      installation: { status: installed ? 'installed' : version.missing ? 'missing' : 'error', ...(installed ? { version: versionText, executable: command } : version.missing ? {} : { detail: tooOld ? `Update this CLI to ${adapter.minimumVersion} or newer for Cate support.` : 'The CLI version check failed.' }) },
       authentication,
       hooksReady: await deps.hooksReady?.(agentId) ?? false,
-      canLogin: installed, canInstall: !windowsUnsupported && !!(platform === 'win32' ? adapter.installer.windows : adapter.installer.unix),
+      canLogin: installed, canInstall: !!(platform === 'win32' ? adapter.installer.windows : adapter.installer.unix),
     }
     cache.set(agentId, { at: Date.now(), info })
     // Publish native login status first; enrich account metadata in the

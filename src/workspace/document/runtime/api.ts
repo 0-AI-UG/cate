@@ -26,7 +26,7 @@ export interface DocumentApiDeps {
   presence: Pick<PresenceService, 'activePanelId'>
   /** Throws `RpcError('dirty')` when removing `removing` loses work outside
    *  `discard` (the sessions' close blockers). */
-  checkRemoval(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): void
+  checkRemoval(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): void | Promise<void>
   /** Returns the new panel's id, or null when it could not be created. */
   createPanel(type: string, request: CreatePanelRequest): PanelId | null | Promise<PanelId | null>
   /** Extra columns of `cate panel list` for one record. */
@@ -78,7 +78,7 @@ export function createDocumentApiHandlers(deps: DocumentApiDeps): {
         const removing = removalSet(document.get(), [panelId])
         const ids = [...removing]
         try {
-          deps.checkRemoval(removing, new Set(discard === true ? ids : []))
+          await deps.checkRemoval(removing, new Set(discard === true ? ids : []))
         } catch (err) {
           if (err instanceof RpcError && err.code === 'dirty') {
             throw new RpcError('dirty', `${err.message}; pass --discard to close it anyway`, err.data)

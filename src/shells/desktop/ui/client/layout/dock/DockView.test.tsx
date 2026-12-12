@@ -146,6 +146,18 @@ describe('DockView', () => {
     stop()
   })
 
+  it('Close All Tabs closes the whole stack from the tab bar, and no other stack', async () => {
+    const stop = registerDockActions()
+    const menu = vi.fn().mockResolvedValue('closeAllTabs')
+    installMockClientUi({ showContextMenu: menu, confirm: vi.fn().mockResolvedValue(true) })
+    renderDock()
+    const bar = stack('s1').querySelector<HTMLElement>('.dock-tab-bar')!
+    await act(async () => { bar.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+    expect(menu.mock.calls[0][0]).toContainEqual(expect.objectContaining({ id: 'closeAllTabs', label: 'Close All Tabs' }))
+    expect(Object.keys(ws.confirmed().panels)).toEqual(['p3'])
+    stop()
+  })
+
   it('maximize shows the stack alone for this client only; restore brings the split back', () => {
     renderDock()
     const before = ws.confirmed()

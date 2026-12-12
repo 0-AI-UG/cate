@@ -14,7 +14,7 @@ import type { ActionId } from '@kernel/interaction/contract'
 import { PanelRelationHandle, useCanConnectFrom } from '../../../workspace/relations'
 import { showPanelMenu } from '../../host'
 import { canvasDrag, canvasHost, panelMinimumSize } from './ports'
-import { activeNodePanelId, type ViewNode } from './store'
+import { type ViewNode } from './store'
 import { isGroupDragMember, isSelected as isNodeSelected } from './selection'
 import { canMoveNode } from './rules'
 import { useNodeFocus } from './focus'
@@ -29,6 +29,7 @@ import { canvasSlots } from './slots'
 import { useCanvasUi } from './uiState'
 import { usePanelWorktrees, useWorktreeColor } from '../../../workspace/repository'
 import type { ResizeEdge } from './parts/resizeEdge'
+import { dockLeaf } from '@client/host'
 
 const GRAB_STRIP_HEIGHT = 22
 const TAB_ICON_SIZE = 12
@@ -140,7 +141,7 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   // --- The node's visible panel -------------------------------------------------
   const dock = node?.dock ?? null
   // Only this node's active tab: a tab switch elsewhere does not re-render it.
-  const activePanelId = useClientState(workspaceId, (s) => (dock ? activeNodePanelId(dock, s.activeTabs) : null))
+  const activePanelId = useClientState(workspaceId, (s) => (dock ? dockLeaf(dock, s.activeTabs) : null))
   const activePanel = useDocument(workspaceId, (d) => (activePanelId ? d.panels[activePanelId] : undefined))
   const canConnect = useCanConnectFrom(workspaceId, activePanelId)
 
@@ -154,7 +155,6 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   const focusedWorktreeId = useCanvasUi((s) => s.focusedWorktreeId)
   const worktreeHighlight = !!activeWorktreeId && (hoveredWorktreeId === activeWorktreeId || focusedWorktreeId === activeWorktreeId)
   const worktreeDim = !!focusedWorktreeId && activeWorktreeId !== focusedWorktreeId
-  const peeked = useCanvasUi((s) => !!s.peekedPanelId && !!dock && dockPanels(dock).includes(s.peekedPanelId as PanelId))
 
   // The minimap and lens layers read each node's worktree from the store.
   useEffect(() => {
@@ -180,7 +180,7 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   const startNodeDrag = useCallback((e: React.MouseEvent) => {
     const state = store.getState()
     const current = state.nodes[nodeId]
-    const panelId = current ? activeNodePanelId(current.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs) : null
+    const panelId = current ? dockLeaf(current.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs) : null
     if (!current || !canMoveNode(current) || !panelId) return
     // A member of a multi-selection carries the group, so the drag layer
     // moves all of it by the anchor's delta.
@@ -225,7 +225,7 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   const minSizeOf = useCallback((id: NodeId) => {
     const target = store.getState().nodes[id]
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
-    const panelId = target ? activeNodePanelId(target.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs) : null
+    const panelId = target ? dockLeaf(target.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs) : null
     return panelMinimumSize(panelId ? doc?.panels[panelId]?.type : undefined)
   }, [store, workspaceId])
   const { handleResizeStart } = useNodeResize(nodeId, store, minSizeOf)
@@ -305,7 +305,6 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   const emphasis = nodeEmphasis({
     ...(layered ? { [layered]: true } : {}),
     worktree: worktreeHighlight && !!worktreeTint,
-    peek: peeked,
     focused: isFocused,
     selected: isSelected,
   })

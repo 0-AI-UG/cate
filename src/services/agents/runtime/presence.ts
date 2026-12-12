@@ -29,6 +29,7 @@
 // process. Electron-free; shared by the local and remote daemons.
 // =============================================================================
 
+import { pidAlive } from '@runtime/data/node'
 import { AGENT_DEFS, type AgentId } from '../contract'
 
 /** A process-table snapshot: the terminal service's scan provides it. */
@@ -78,16 +79,6 @@ interface Registration {
   comm: string
 }
 
-function defaultIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    // EPERM = alive but not signalable by us; anything else (ESRCH) = gone.
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 /** Invert childrenByPid into child→parent (ProcTree stores only the downward
  *  edges; the walk here goes up). */
 function parentMap(tree: ProcTree): Map<number, number> {
@@ -99,7 +90,7 @@ function parentMap(tree: ProcTree): Map<number, number> {
 }
 
 export function createAgentPresenceTracker(deps: AgentPresenceDeps): AgentPresenceTracker {
-  const isAlive = deps.isAlive ?? defaultIsAlive
+  const isAlive = deps.isAlive ?? pidAlive
   const registrations = new Map<string, Registration>()
 
   return {

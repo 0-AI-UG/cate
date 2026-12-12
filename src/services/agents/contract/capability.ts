@@ -20,6 +20,8 @@ export interface AgentStartRequest {
   title?: string
   worktreeId?: string
   newWorktree?: string
+  /** An idle terminal panel to run in instead of a new one. */
+  terminalPanelId?: string
   canvasPanelId?: string
   position?: { x: number; y: number }
   /** A spot the client already picked (the placement picker). */

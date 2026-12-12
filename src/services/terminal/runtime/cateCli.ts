@@ -6,6 +6,7 @@
 import { rmSync } from 'node:fs'
 import path from 'node:path'
 import { writeFileAtomic } from '@kernel/state/node'
+import { shQuote } from '@runtime/daemon/contract'
 import type { EnvContributor } from './extensions'
 
 /** Prepends `dir` to the env's PATH, whatever its case (Windows uses `Path`). */
@@ -30,7 +31,6 @@ export interface CateCliRuntime {
   dispose(): void
 }
 
-const shQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 const cmdQuote = (value: string): string => value.replaceAll('%', '%%')
 
 function launcher(deps: CateCliRuntimeDeps, token: string, windows: boolean): string {

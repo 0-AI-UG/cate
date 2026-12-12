@@ -3,9 +3,9 @@
 // `placeTargetFor` (framework contract) says.
 
 import { randomUUID } from 'node:crypto'
-import type { PanelId, PanelRecord, PanelType } from '@workspace/document/contract'
+import type { PanelId } from '@workspace/document/contract'
 import type { DocumentService } from '@workspace/document/runtime'
-import { createPanelKit, placeTargetFor, type AnyPanelDefinition, type PanelCreateOptions, type PanelKit } from '../contract'
+import { buildPanel, createPanelKit, placeTargetFor, type AnyPanelDefinition, type PanelCreateOptions, type PanelKit } from '../contract'
 import type { PanelRegistry } from './registry'
 
 export interface PanelFactoryDeps {
@@ -48,15 +48,7 @@ export function createPanelFactory(deps: PanelFactoryDeps): PanelFactory {
     kit,
     createPanel(type, options = {}) {
       const definition = deps.registry.get(type)?.definition
-      if (!definition) return null
-      if (definition.create) return definition.create(options, kit)
-      const record: PanelRecord = kit.record(type as PanelType, {
-        id: newId(),
-        title: options.title,
-        worktreeId: options.worktreeId,
-        fields: definition.fields?.(options) ?? {},
-      })
-      return kit.add(record, options)
+      return definition ? buildPanel(definition, options, kit) : null
     },
   }
 }

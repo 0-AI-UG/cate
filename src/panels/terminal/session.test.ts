@@ -39,16 +39,19 @@ function fakeTerminal() {
     close: (id) => { closed.push(id) },
     read: async (id, lines) => ({ alt: false, text: `screen of ${id}${lines ? ` (${lines})` : ''}` }),
     statuses: () => statuses,
+    refreshActivity: async () => { found?.() },
     onStatusChange(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
   }
+  /** What the next fresh look at the terminals finds. */
+  let found: (() => void) | null = null
   const update = (id: string, patch: Partial<TerminalStatus>) => {
     statuses[id] = { ...statuses[id], ...patch }
     for (const listener of listeners) listener({ [id]: statuses[id] })
   }
-  return { service, spawns, writes, closed, killed, update, failOnce: (err: Error) => { failNext = err } }
+  return { service, spawns, writes, closed, killed, update, onRefresh: (apply: () => void) => { found = apply }, failOnce: (err: Error) => { failNext = err } }
 }
 
 function fakeKit(record: PanelRecord, saved?: Json) {
@@ -109,6 +112,8 @@ describe('TerminalSession', () => {
     const { session, terminal } = setup()
     await session.start()
     await session.launch({ kind: 'command', params: { executable: 'agent', args: ['original task'] } })
+    // Busy from the start, not from the first activity scan.
+    expect(session.busy()).toBe(true)
     terminal.update('pty-2', { cwd: '/repo/sub', alive: false, exitCode })
     // Repeated exit notifications must not spawn multiple shells.
     terminal.update('pty-2', { alive: false, exitCode })
@@ -116,6 +121,7 @@ describe('TerminalSession', () => {
     expect(terminal.spawns).toHaveLength(3)
     expect(terminal.spawns[2]).toMatchObject({ panelId: 'p1', cwd: '/repo/sub', continueFrom: 'pty-2' })
     expect(terminal.spawns[2].launch).toBeUndefined()
+    expect(session.busy()).toBe(false)
     expect(terminal.writes).toEqual([])
     terminal.update('pty-3', { alive: false, exitCode: 0 })
     await Promise.resolve()
@@ -191,6 +197,16 @@ describe('TerminalSession', () => {
     expect(isRpcError(error, 'dirty')).toBe(true)
     expect(error!.data).toEqual({ processName: 'npm' })
     await expect(session.handleOp({ kind: 'restart' }, opCtx)).rejects.toMatchObject({ code: 'dirty' })
+  })
+
+  it('looks at the terminal afresh before it lets a program go: the last scan may predate it', async () => {
+    for (const op of [{ kind: 'prepareClose' }, { kind: 'restart' }, { kind: 'switchWorktree', worktreeId: 'wt' }]) {
+      const { session, terminal } = setup()
+      await session.start()
+      terminal.onRefresh(() => terminal.update('pty-1', { activity: { type: 'running', processName: 'vite' } }))
+      await expect(session.handleOp(op, opCtx), op.kind).rejects.toMatchObject({ code: 'dirty', data: { processName: 'vite' } })
+      expect(terminal.closed).toEqual([])
+    }
   })
 
   it('closes its PTY when removed but not on shutdown', async () => {

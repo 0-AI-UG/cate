@@ -8,7 +8,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MAIN_WINDOW, PANEL_TYPES } from '@workspace/document/contract'
-import { PANEL_DEFINITIONS, freshRecord } from '@panels/definitions'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
+import { freshRecord, registerPanelDefinitions } from '@client/host'
 import { documentStoreFor } from '@client/document'
 import { PanelHost } from '../ui/client/host/PanelHost'
 import { declaredActions } from '@kernel/interaction'
@@ -129,6 +130,7 @@ beforeAll(async () => {
   }
   runtime = createFakeRuntime()
   // One panel of every type, as tabs of the main window.
+  registerPanelDefinitions(PANEL_DEFINITIONS)
   for (const type of PANEL_TYPES) {
     const record = freshRecord(runtime.document.get(), type, { title: `A ${type}` }, `p-${type}`)!
     runtime.document.apply({ kind: 'addPanel', record, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })

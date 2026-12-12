@@ -33,14 +33,25 @@ export class HeadlessScreen {
   private modeTail = ''
   private readonly drainWaiters: Array<() => void> = []
   private disposed = false
+  private cursor = true
 
   constructor(cols: number, rows: number, scrollback: number) {
     this.term = new Terminal({ cols, rows, scrollback, allowProposedApi: true })
     this.term.loadAddon(this.serializer as never)
+    // xterm tells every mode but this one. Returning false leaves the
+    // sequence to xterm.
+    for (const final of ['h', 'l']) {
+      this.term.parser.registerCsiHandler({ prefix: '?', final }, (params) => {
+        if (params.includes(25)) this.cursor = final === 'h'
+        return false
+      })
+    }
   }
 
   get cols(): number { return this.term.cols }
   get rows(): number { return this.term.rows }
+  /** The program shows the cursor, as one reading typed text does. */
+  get cursorShown(): boolean { return this.cursor }
   /** Characters written but not yet parsed. */
   get backlog(): number { return this.queuedChars + this.modeTail.length }
 

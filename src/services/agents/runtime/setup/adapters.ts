@@ -16,9 +16,6 @@ const powershellScript = (url: string): Command => ({ executable: 'powershell.ex
 export const AGENT_SETUP_ADAPTERS: Record<AgentId, AgentSetupAdapter> = {
   'claude-code': { downloadUrl: 'https://code.claude.com/docs/en/setup', login: ['auth', 'login'], status: ['auth', 'status', '--json'], installer: { unix: installScript('https://claude.ai/install.sh'), windows: powershellScript('https://claude.ai/install.ps1') } },
   codex: { downloadUrl: 'https://developers.openai.com/codex/cli/', login: ['login', '--device-auth'], status: ['login', 'status'], installer: { unix: { executable: 'npm', args: ['install', '-g', '@openai/codex'] }, windows: { executable: 'powershell.exe', args: ['-NoProfile', '-Command', 'npm install -g @openai/codex'] } } },
-  cursor: { downloadUrl: 'https://cursor.com/cli', login: ['login'], status: ['status', '--format', 'json'], installer: { unix: installScript('https://cursor.com/install') } },
-  grok: { downloadUrl: 'https://docs.x.ai/build/cli', login: ['login', '--device-auth'], status: null, installer: { unix: installScript('https://x.ai/cli/install.sh'), windows: powershellScript('https://x.ai/cli/install.ps1') } },
-  kiro: { downloadUrl: 'https://kiro.dev/downloads/', login: ['login', '--use-device-flow'], status: ['whoami', '--format', 'json'], installer: { unix: installScript('https://cli.kiro.dev/install'), windows: powershellScript('https://cli.kiro.dev/install.ps1') } },
   pi: { downloadUrl: 'https://pi.dev', login: [], loginHint: 'Run /login in the Pi terminal to choose a provider and sign in. Close the terminal when finished.', minimumVersion: '1.4.0', loginExtension: 'export default function (pi) { pi.on("session_start", (_event, ctx) => { ctx.ui.setEditorText("/login"); ctx.ui.notify("Press Enter to sign in to Pi, then close this setup terminal.", "info") }) }', status: null, installer: { unix: { executable: 'npm', args: ['install', '-g', '--ignore-scripts', '@earendil-works/pi-coding-agent'] }, windows: { executable: 'powershell.exe', args: ['-NoProfile', '-Command', 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent'] } } },
   opencode: { downloadUrl: 'https://opencode.ai/docs/', login: ['auth', 'login'], status: ['auth', 'list'], installer: { unix: { executable: 'npm', args: ['install', '-g', 'opencode-ai'] }, windows: { executable: 'powershell.exe', args: ['-NoProfile', '-Command', 'npm install -g opencode-ai'] } } },
 }
@@ -45,9 +42,6 @@ export function setupAuthentication(agentId: AgentId, output: string, exitCode: 
     else if (/logged in/i.test(output) && exitCode === 0) signedIn = true
     else if (/API key configured/i.test(output) && exitCode === 0) { signedIn = true; method = 'api_key' }
   }
-  if (agentId === 'kiro' && /not (?:logged|signed) in|not authenticated/i.test(output)) signedIn = false
-  if (agentId === 'kiro' && parsed.account === null) signedIn = false
-  if (agentId === 'kiro' && parsed.accountType === 'ApiKey' && exitCode === 0) signedIn = true
   if (agentId === 'opencode') {
     const count = output.match(/(\d+) credentials?/i)
     if (count) signedIn = Number(count[1]) > 0

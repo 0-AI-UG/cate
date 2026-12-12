@@ -61,6 +61,20 @@ export function pressDialogAction(action: string): boolean | null {
   return true
 }
 
+/** The order of the last layer opened so far: a layer opened after this
+ *  call has a higher order. */
+export function lastLayerOrder(): number {
+  return nextOrder - 1
+}
+
+/** A modal dialog opened after the layer of `order` is open and covers it.
+ *  The dialog takes the pointer and the keys, so a covered layer does not
+ *  dismiss itself: moving into the dialog is not leaving it, and pressing in
+ *  the dialog is not pressing outside it. A menu's confirm keeps the menu. */
+export function coveredByModal(order: number): boolean {
+  return layers.some((layer) => layer.modal && layer.order > order)
+}
+
 /** Popovers must clear both full-page content overlays and their owning dialog. */
 export function popoverLayer(): number {
   return Math.max(100001, layers.at(-1)?.order ?? 0) + 1

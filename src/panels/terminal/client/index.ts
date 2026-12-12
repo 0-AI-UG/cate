@@ -1,0 +1,1 @@
+export { terminalCloseGuard } from './closeGuard'

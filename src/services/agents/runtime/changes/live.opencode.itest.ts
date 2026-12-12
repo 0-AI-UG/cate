@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { createAgentChangesStore } from './store'
-import { assertCapturedEdit, runLiveTui, LIVE_AGENT_CHANGES } from './liveHarness'
+import { assertCapturedEdit, LIVE_AGENT_CHANGES } from './liveHarness'
 import { createMockChangeFixture, MOCK_EDIT_PROMPT } from './liveMock'
 
 const opencodeArgs = ['run', '--auto', '--format', 'json', '--model', 'cate/cate-mock', MOCK_EDIT_PROMPT]
@@ -57,25 +57,4 @@ describe.skipIf(!LIVE_AGENT_CHANGES)('real CLI recorded changes', () => {
     } finally { await fixture.close() }
   })
 
-  test('Kiro native edit reaches shipped capture and recorded diff', { timeout: 180_000 }, async () => {
-    const fixture = await createMockChangeFixture('kiro', (cwd) => [
-      { name: 'str_replace', arguments: { path: path.join(cwd, 'target.txt'), oldStr: 'before', newStr: 'after' } },
-    ])
-    try {
-      // Kiro headless performs edits but emits no workspace hooks. Exercise
-      // the same v3 TUI Cate launches, approving only this one edit.
-      let approved = false
-      await runLiveTui('kiro-cli', fixture.args, {
-        cwd: fixture.cwd, env: fixture.env, timeout: 150_000,
-        complete: () => fixture.posts.some((post) => (post.body as { payload?: { hook_event_name?: string } }).payload?.hook_event_name === 'Stop'),
-        respond: (screen) => {
-          if (!approved && /requires approval[\s\S]*target\.txt[\s\S]*Allow/.test(screen)) {
-            approved = true
-            return '\r'
-          }
-        },
-      })
-      await assertCapturedEdit(fixture, 'kiro')
-    } finally { await fixture.close() }
-  })
 })

@@ -34,8 +34,11 @@ export interface AgentStartPorts {
     create(params: { cwd: string; worktreeId?: string; title: string; titleChosen?: boolean; launch: AgentTerminalLaunch; placement: AgentPlacement }): Promise<string>
     /** Restarts an existing terminal panel's PTY with `launch`. */
     relaunch(panelId: string, params: { cwd: string; worktreeId?: string; launch: AgentTerminalLaunch }): Promise<void>
-    /** A terminal panel's PTY, or null for a panel that is no terminal. */
+    /** A terminal panel's PTY, or null for a panel that is no terminal.
+     *  `busy`: it runs a program other than a shell. */
     state(panelId: string): { alive: boolean; busy: boolean; starting?: boolean } | null
+    /** Looks at what the panel's PTY runs now, for `busy`. */
+    refresh(panelId: string): Promise<void>
   }
   worktrees: {
     create(name: string): Promise<{ id: string; path: string }>
@@ -65,13 +68,15 @@ export interface AgentStarter {
   start(callerPanelId: string | undefined, args: AgentStartArgs): Promise<{ panelId: string; agentId: AgentId }>
   /** Every agent CLI, in registry order. */
   types(): Promise<AgentTypeInfo[]>
-  /** Started agents whose CLI has not been observed yet: until its first
-   *  hook, a started panel is no agent panel to the terminal agents. */
+  /** Started agents whose CLI process has not shown yet: until then a
+   *  started panel is no agent panel to the terminal agents. */
   starting(): Array<{ panelId: string; agentId: AgentId }>
 }
 
 /** How long a started agent counts as starting before its CLI is observed. */
 const START_GRACE_MS = 60_000
+/** How often a start with a prompt checks that its CLI is still coming up. */
+const START_CHECK_MS = 500
 
 function fail(code: string): never {
   throw new RpcError('rejected', code)
@@ -82,12 +87,13 @@ type StartRequest = Omit<AgentStartArgs, 'agentId'> & { agentId?: AgentId }
 
 export function createAgentStarter(agents: AgentsCore, ports: AgentStartPorts, setup?: { types?(): Promise<AgentTypeInfo[]> }): AgentStarter {
   const pending = new Map<string, { agentId: AgentId; at: number }>()
-  /** Still starting: recent, its terminal running, its agent not observed. */
+  /** Still starting: recent, its CLI running (once it exits, the panel goes
+   *  on with a shell), its agent not present. */
   const stillStarting = (panelId: string, at: number): boolean => {
     const terminal = ports.terminals.state(panelId)
     return Date.now() - at < START_GRACE_MS
-      && (terminal?.alive === true || terminal?.starting === true)
-      && (agents.panels.state(panelId)?.status ?? 'notRunning') === 'notRunning'
+      && (terminal?.starting === true || terminal?.alive === true && terminal.busy)
+      && !agents.panels.state(panelId)?.present
   }
 
   /** The checkout to run in: the asked worktree, else the caller's own. */
@@ -103,8 +109,9 @@ export function createAgentStarter(agents: AgentsCore, ports: AgentStartPorts, s
   }
 
   /** Refuses reusing a terminal that is the caller's own or is busy. */
-  const checkTerminal = (panelId: string, callerPanelId: string | undefined): void => {
+  const checkTerminal = async (panelId: string, callerPanelId: string | undefined): Promise<void> => {
     if (panelId === callerPanelId) fail('agent-cannot-replace-caller-terminal')
+    await ports.terminals.refresh(panelId)
     const terminal = ports.terminals.state(panelId)
     if (!terminal) fail('terminal-not-found')
     if (terminal!.starting || terminal!.alive && (agents.panels.state(panelId)?.present || terminal!.busy)) fail('terminal-busy')
@@ -134,7 +141,7 @@ export function createAgentStarter(agents: AgentsCore, ports: AgentStartPorts, s
       if (input.agentId !== undefined && !isAgentId(input.agentId)) fail('unsupported-agent')
       if (input.worktreeId && input.newWorktree) fail('choose-worktreeId-or-newWorktree')
       const args = input as StartRequest
-      if (args.terminalPanelId) checkTerminal(args.terminalPanelId, callerPanelId)
+      if (args.terminalPanelId) await checkTerminal(args.terminalPanelId, callerPanelId)
       const placement = args.placement ?? (callerPanelId ? { near: callerPanelId } : {})
 
       // The agent is picked before any worktree exists, so a refused start
@@ -144,24 +151,37 @@ export function createAgentStarter(agents: AgentsCore, ports: AgentStartPorts, s
 
       const created = args.newWorktree ? await ports.worktrees.create(args.newWorktree) : null
       const checkout = created ? { cwd: created.path, worktreeId: created.id } : existing!
-      const launch = { kind: AGENT_LAUNCH.start, params: { agentId, ...(prompt !== undefined ? { prompt } : {}), ...(attachments ? { attachments } : {}) } }
+      const launch = { kind: AGENT_LAUNCH.start, params: { agentId } }
+      let panelId: string
       try {
         if (args.terminalPanelId) {
           // Reuse the panel, not its shell process: restarting the PTY
           // launches the canonical executable and argv directly.
           await ports.terminals.relaunch(args.terminalPanelId, { ...checkout, launch })
-          pending.set(args.terminalPanelId, { agentId, at: Date.now() })
-          return { panelId: args.terminalPanelId, agentId }
+          panelId = args.terminalPanelId
+        } else {
+          const chosen = args.title?.trim()
+          const title = chosen || (prompt ? prompt.replace(/\s+/g, ' ').slice(0, 54) : AGENT_DEFS[agentId].displayName)
+          panelId = await ports.terminals.create({ ...checkout, title, ...(chosen ? { titleChosen: true } : {}), launch, placement })
         }
-        const chosen = args.title?.trim()
-        const title = chosen || (prompt ? prompt.replace(/\s+/g, ' ').slice(0, 54) : AGENT_DEFS[agentId].displayName)
-        const panelId = await ports.terminals.create({ ...checkout, title, ...(chosen ? { titleChosen: true } : {}), launch, placement })
-        pending.set(panelId, { agentId, at: Date.now() })
-        return { panelId, agentId }
       } catch (error) {
         if (created) await ports.worktrees.remove(created.id).catch(() => {})
         throw error
       }
+      const at = Date.now()
+      pending.set(panelId, { agentId, at })
+      // The first prompt goes out like any other, once the agent can take it.
+      // One whose CLI never came up must not go to an agent opened there later.
+      if (prompt !== undefined) {
+        const { id } = agents.send(panelId, prompt, attachments)
+        const check = setInterval(() => {
+          if (stillStarting(panelId, at)) return
+          clearInterval(check)
+          if (!agents.panels.state(panelId)?.present) agents.prompts.withdraw(panelId, id)
+        }, START_CHECK_MS)
+        check.unref()
+      }
+      return { panelId, agentId }
     },
 
     async types() {

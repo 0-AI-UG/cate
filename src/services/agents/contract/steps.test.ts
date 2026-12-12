@@ -48,7 +48,7 @@ describe('agent step groups', () => {
   })
 
   it('has no ghost for a prompt dated within a minute of when steps were kept', () => {
-    // A store that dates prompts to the minute (Cursor) puts a prompt sent
+    // A store that dates prompts to the minute puts a prompt sent
     // just after the runtime started up to a minute before it.
     expect(agentStepGroups(conversation({ messages: messages.slice(0, 3), stepsSince: at(50) }))).toEqual([])
   })

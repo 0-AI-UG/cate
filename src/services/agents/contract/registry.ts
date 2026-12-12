@@ -19,9 +19,6 @@ import { AGENT_HOOK_SPECS } from './hooks'
 export type AgentId =
   | 'claude-code'
   | 'codex'
-  | 'cursor'
-  | 'grok'
-  | 'kiro'
   | 'opencode'
   | 'pi'
 
@@ -75,8 +72,6 @@ export interface AgentDef {
   /** Where the CLI persists its sessions, relative to the runtime host's home.
    *  The reader for it is `AGENT_SESSION_STORES` in the runtime. */
   sessionStore: string
-  /** Shell-free argv that starts the CLI on its first prompt. */
-  promptArgs: (prompt: string) => string[]
   /** Shell-free argv that starts the CLI's interactive session without a
    *  prompt. */
   startArgs: readonly string[]
@@ -87,9 +82,9 @@ export interface AgentDef {
   matchProcess: (procName: string) => boolean
   /** Native post-submit extension point that adds relation context without
    *  touching PTY input: the turn-start hook response as JSON
-   *  `additionalContext` / `additional_context` or plain text, or an in-process plugin that fetches it
-   *  from the hook endpoint's /prompt-context. */
-  promptContextHook: 'additional-context' | 'additional-context-snake' | 'plain-text' | 'endpoint' | null
+   *  `additionalContext`, or an in-process plugin that fetches it from the
+   *  hook endpoint's /prompt-context. */
+  promptContextHook: 'additional-context' | 'endpoint'
   /** Project-skills integration, or null when Cate installs none. */
   skills: AgentSkillTarget | null
 }
@@ -116,7 +111,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     // Claude announces an id before its transcript exists.
     resume: { args: (sid) => ['--resume', sid], fromSessionStart: false },
     sessionStore: '.claude/projects',
-    promptArgs: (prompt) => [prompt],
     startArgs: [],
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'claude' || n === 'claude-code',
@@ -130,49 +124,11 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     command: 'codex',
     resume: { args: (sid) => ['resume', sid], fromSessionStart: true, opensAtPrompt: true },
     sessionStore: '.codex/sessions',
-    promptArgs: (prompt) => [prompt],
     startArgs: [],
     interruptKeys: ['ctrl-c'],
     matchProcess: (n) => n === 'codex',
     promptContextHook: 'additional-context',
     skills: folderSkills('codex', ['.codex', 'skills']),
-  },
-  // The install script links ~/.local/bin/cursor-agent; the CLI keeps the
-  // invoked name as its process title, so both spellings show up.
-  cursor: {
-    id: 'cursor',
-    displayName: 'Cursor',
-    command: 'cursor-agent',
-    // --resume adopts an unknown id (fresh chat under that id), so a stale
-    // stamp degrades to a fresh session, never a wrong one.
-    resume: { args: (sid) => ['--resume', sid], fromSessionStart: true },
-    sessionStore: '.cursor/chats',
-    promptArgs: (prompt) => [prompt],
-    startArgs: [],
-    interruptKeys: ['escape'],
-    matchProcess: (n) => n === 'cursor-agent' || n === 'cursor',
-    promptContextHook: 'additional-context-snake',
-    // ~/.cursor/skills-cursor is cursor's internal built-ins dir; never written.
-    skills: folderSkills('cursor', ['.cursor', 'skills']),
-  },
-  // xAI's Grok Build. The npm launcher execs a versioned binary out of
-  // ~/.grok/bin, so the versioned spelling shows up alongside the plain one.
-  grok: {
-    id: 'grok',
-    displayName: 'Grok',
-    command: 'grok',
-    // --resume errors on an unknown id, so a stale stamp falls back to a
-    // plain shell. SessionStart is deferred to the first prompt, so the
-    // session is on disk when its id arrives.
-    resume: { args: (sid) => ['--resume', sid], fromSessionStart: true },
-    sessionStore: '.grok/sessions',
-    promptArgs: (prompt) => [prompt],
-    startArgs: [],
-    interruptKeys: ['ctrl-c'],
-    matchProcess: (n) => n === 'grok' || /^grok-\d/.test(n),
-    promptContextHook: null,
-    // grok also reads other agents' skill dirs; install only into its own.
-    skills: folderSkills('grok', ['.grok', 'skills']),
   },
   opencode: {
     id: 'opencode',
@@ -180,9 +136,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     command: 'opencode',
     resume: { args: (sid) => ['--session', sid], fromSessionStart: true },
     sessionStore: '.local/share/opencode/opencode.db',
-    // Seed the persistent TUI instead of the one-shot `run` command so the
-    // agent can take follow-up prompts on the same PTY.
-    promptArgs: (prompt) => ['--prompt', prompt],
     startArgs: [],
     interruptKeys: ['escape', 'escape'],
     matchProcess: (n) => n === 'opencode',
@@ -195,28 +148,11 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     command: 'pi',
     resume: { args: (sid) => ['--session', sid], fromSessionStart: false },
     sessionStore: '.pi/agent/sessions',
-    promptArgs: (prompt) => [prompt],
     startArgs: [],
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'pi',
     promptContextHook: 'endpoint',
     skills: folderSkills('pi', ['.pi', 'skills']),
-  },
-  // Kiro CLI with its v3 engine: standalone workspace hooks require it, so it
-  // is selected explicitly for fresh and resumed sessions.
-  kiro: {
-    id: 'kiro',
-    displayName: 'Kiro',
-    command: 'kiro-cli',
-    // Sessions are saved on each turn; agentSpawn precedes the first one.
-    resume: { args: (sid) => ['chat', '--v3', '--resume-id', sid], fromSessionStart: false },
-    sessionStore: '.kiro/sessions',
-    promptArgs: (prompt) => ['chat', '--v3', prompt],
-    startArgs: ['chat', '--v3'],
-    interruptKeys: ['ctrl-c'],
-    matchProcess: (n) => n === 'kiro-cli',
-    promptContextHook: 'plain-text',
-    skills: folderSkills('kiro', ['.kiro', 'skills'], { nameMatchesDir: true }),
   },
 }
 
@@ -230,8 +166,9 @@ export function agentDef(id: string | null | undefined): AgentDef | null {
   return isAgentId(id) ? AGENT_DEFS[id] : null
 }
 
+/** Recorded edits outlive an agent Cate no longer knows: its id stands in. */
 export function agentDisplayName(id: AgentId): string {
-  return AGENT_DEFS[id].displayName
+  return agentDef(id)?.displayName ?? id
 }
 
 /** The repo-local config folder whose presence gates 'auto' injection for one

@@ -405,6 +405,24 @@ describe('terminal service', () => {
     sub.cancel()
   })
 
+  it('a fresh look at activity does not settle for a scan already under way', async () => {
+    const idle: ProcTree = { nameByPid: new Map(), childrenByPid: new Map() }
+    const reads: Array<(tree: ProcTree) => void> = []
+    const { service, ptys, connect } = setup({ scanner: { tree: () => new Promise((resolve) => { reads.push(resolve) }), cwd: async () => null } })
+    await (await connect()).spawn({ cols: 80, rows: 24, panelId: 'p1' })
+    const early = service.scan()
+    const fresh = Promise.all([service.refreshActivity(), service.refreshActivity()])
+    reads[0](idle)
+    await early
+    await until(() => reads.length === 2)
+    expect(service.busy()).toBe(false)
+    const pid = ptys[0].pid
+    reads[1]({ nameByPid: new Map([[pid, 'zsh'], [pid + 1, 'vite']]), childrenByPid: new Map([[pid, [pid + 1]]]) })
+    await fresh
+    expect(service.busy()).toBe(true)
+    expect(reads).toHaveLength(2)
+  })
+
   it('scans every second only while a viewer is attended and a terminal does I/O, and counts scans and spawns', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {

@@ -14,17 +14,9 @@ describe('native authentication status parsing', () => {
     ['codex', 'API key configured - fixture-***\nAuthentication is checked when you send a request.', 0, 'signed-in'],
     ['codex', 'API key configured', 1, 'unknown'],
     ['codex', 'Not logged in', 1, 'signed-out'],
-    ['cursor', '{"status":"unauthenticated","isAuthenticated":false}', 0, 'signed-out'],
-    ['cursor', '{"status":"authenticated","isAuthenticated":true,"email":"user@example.test"}', 0, 'signed-in'],
-    ['kiro', '{"account":null}', 1, 'signed-out'],
-    ['kiro', '{"accountType":"ApiKey","email":null}', 0, 'signed-in'],
-    ['kiro', '{"accountType":"ApiKey","email":null}', 1, 'unknown'],
-    ['kiro', '{"email":"user@example.test","accountType":"BuilderId"}', 0, 'signed-in'],
     ['opencode', '└  0 credentials', 0, 'signed-out'],
     ['opencode', '└  2 credentials', 0, 'signed-in'],
-    ['grok', '', 0, 'unknown'],
     ['claude-code', 'upstream unavailable', 1, 'unknown'],
-    ['cursor', '{invalid json', 1, 'unknown'],
   ])('%s parses %s (%s)', (agentId, output, exitCode, status) => {
     expect(setupAuthentication(agentId, output, exitCode).status).toBe(status)
   })

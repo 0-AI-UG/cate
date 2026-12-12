@@ -13,30 +13,13 @@ export interface AgentTypeInfo {
   setupReason?: string
 }
 
-const AGENT_TASK_PREFIX = 'Complete this coding task:\n\n'
-
 /**
- * The exact executable + argv of a started agent's PTY. No shell is involved,
- * so prompt text cannot become shell syntax, and prefixing the positional
- * prompt prevents option or subcommand injection into the CLI's argv parser.
- * Every executable comes from the registry; callers cannot provide a path or
- * flags. Without a prompt the CLI opens its interactive session.
+ * The exact executable + argv of a started agent's PTY: its interactive
+ * session, from the registry. No shell is involved; callers cannot provide a
+ * path or flags. Its first prompt is sent like any other.
  */
-export function agentLaunchCommand(launch: { agentId: AgentId; prompt?: string }): { executable: string; args: string[] } {
-  const agent = AGENT_DEFS[launch.agentId]
-  if (!agent) throw new Error(`Unsupported agent: ${launch.agentId}`)
-  if (launch.prompt === undefined) return { executable: agent.command, args: [...agent.startArgs] }
-  const prompt = launch.prompt.trim()
-  if (!prompt) throw new Error('A prompt is required')
-  if (prompt.includes('\0')) throw new Error('Prompts cannot contain NUL bytes')
-  return {
-    executable: agent.command,
-    args: agent.promptArgs(`${AGENT_TASK_PREFIX}${prompt}`),
-  }
-}
-
-/** A started agent's first prompt as the person wrote it, without the prefix
- *  its launch added (`agentLaunchCommand`). */
-export function agentTaskText(text: string): string {
-  return text.startsWith(AGENT_TASK_PREFIX) ? text.slice(AGENT_TASK_PREFIX.length) : text
+export function agentLaunchCommand(agentId: AgentId): { executable: string; args: string[] } {
+  const agent = AGENT_DEFS[agentId]
+  if (!agent) throw new Error(`Unsupported agent: ${agentId}`)
+  return { executable: agent.command, args: [...agent.startArgs] }
 }

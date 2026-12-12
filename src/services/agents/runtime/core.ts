@@ -100,6 +100,8 @@ export interface AgentTerminals extends AgentPanelSource {
   onStep(listener: (panelId: string, step: AgentStep) => void): () => void
   /** The CLI replaced/cleared its visible conversation. */
   onConversationReset(listener: (panelId: string) => void): () => void
+  /** Whether prompts are on their way to the panel's agent (prompts.ts). */
+  notePromptsPending(panelId: string, pending: boolean): void
   dispose(): void
 }
 
@@ -187,6 +189,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   promptContext.onSent((panelId) => panels.refresh(panelId))
   const shownPanels = createSettledAgentPanels(panels)
   const prompts = createAgentPrompts({ panels, terminals })
+  prompts.onChange((panelId) => terminals.notePromptsPending(panelId, prompts.of(panelId).some((prompt) => prompt.state !== 'failed')))
   const conversations = createAgentConversations({ panels, terminals, prompts })
 
   const resolve = ({ terminalId: _terminalId, panelId, ...rest }: StoredAgentChange) => ({

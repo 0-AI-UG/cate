@@ -4,7 +4,7 @@
 
 import type { PanelId, PanelRecord, PanelType, WorkspaceDocument } from '@workspace/document/contract'
 import { worktreeForPath } from '@workspace/repository/contract'
-import { holdsWorktree, type AnyPanelDefinition, type PanelKit, type PanelPlacementOptions } from './definition'
+import { holdsWorktree, type AnyPanelDefinition, type PanelCreateOptions, type PanelKit, type PanelPlacementOptions } from './definition'
 
 export interface PanelKitDeps {
   document(): WorkspaceDocument
@@ -47,4 +47,22 @@ export function createPanelKit(deps: PanelKitDeps): PanelKit {
     },
     worktreeIdForPath: (path) => worktreeForPath(path, Object.values(deps.document().worktrees))?.id,
   }
+}
+
+/** Builds a panel through the kit: the type's own `create` when it has one,
+ *  else a fresh record from its `fields`, handed to `kit.add`. The one way a
+ *  panel is built, whether the kit places it (client, runtime) or captures it. */
+export function buildPanel(
+  definition: AnyPanelDefinition,
+  options: PanelCreateOptions & Record<string, unknown>,
+  kit: PanelKit,
+): PanelId | null {
+  if (definition.create) return definition.create(options, kit)
+  const record = kit.record(definition.type, {
+    id: kit.newId(),
+    title: options.title,
+    worktreeId: options.worktreeId,
+    fields: definition.fields?.(options) ?? {},
+  })
+  return kit.add(record, options)
 }

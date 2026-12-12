@@ -12,7 +12,7 @@ import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, usePanelView } from '../../client/document'
 import { onPanelShortcut, panelTypeOpening } from '@client/host'
 import { type PanelViewProps } from '../../client/host/views'
-import { pathDisplayName, toRelativePath } from '@workspace/files/contract'
+import { pathDisplayName, relativeDisplayPath } from '@workspace/files/contract'
 import { recordRecentFile } from '@workspace/files/client'
 import { useFileViewsHost } from '../../workspace/files'
 // Also brings the `vcs` capability into the runtime proxy's type.
@@ -240,7 +240,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
             aria-label="Copy path"
           >
             <span className={`${shownFile ? 'max-w-[40%]' : ''} truncate text-muted`}>{pathDisplayName(root) || 'Files'}</span>
-            {shownFile && <><ChevronRight size={12} className="shrink-0 text-muted" /><span className="truncate text-primary">{draft ? title : toRelativePath(shownFile, root)}</span></>}
+            {shownFile && <><ChevronRight size={12} className="shrink-0 text-muted" /><span className="truncate text-primary">{draft ? title : relativeDisplayPath(shownFile, root)}</span></>}
             {ui.writeClipboard && <Copy size={12} className="shrink-0" />}
           </button>
           </Tooltip>
@@ -315,7 +315,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
               className="absolute inset-0 z-20 bg-surface-1 px-6"
               title={notFound ? 'File not found in this worktree' : 'Couldn’t open this file'}
               description={<span className="break-all text-secondary">{notFound
-                ? `${filePath ? toRelativePath(filePath, root) : 'This file'} is not present here. Open a file from Files.`
+                ? `${filePath ? relativeDisplayPath(filePath, root) : 'This file'} is not present here. Open a file from Files.`
                 : error}</span>}
             />
           )}

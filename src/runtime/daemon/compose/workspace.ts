@@ -365,7 +365,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   offs.push(registerDocumentApi(router, {
     document,
     presence,
-    checkRemoval: (removing, discard) => sessions.checkRemoval(removing, discard),
+    checkRemoval: (removing, discard) => sessions.checkRemovalNow(removing, discard),
     createPanel: (type, request) => factory.createPanel(type, { ...request }),
   }))
 
@@ -509,5 +509,6 @@ function lateAgentTerminals(port: () => AgentStartPorts['terminals'] | undefined
     create: (params) => get().create(params),
     relaunch: (panelId, params) => get().relaunch(panelId, params),
     state: (panelId) => port()?.state(panelId) ?? null,
+    refresh: async (panelId) => { await port()?.refresh(panelId) },
   }
 }

@@ -1,12 +1,22 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { attachSessions, type ConnectionLookup } from '@client/host'
+import { setRuntimeResolver } from '@kernel/rpc/client'
+import type { RuntimeProxy } from '@kernel/rpc/contract'
 import type { TerminalSnapshot } from '@panels/terminal/contract'
 import { base64ToBytes } from '@workspace/files/contract'
 import type { MobileBridge, MobileTerminalEvent } from '../contract'
-import type { MobileClient } from './boot'
 import { createMobileTerminals } from './terminals'
 
 const opened = vi.hoisted(() => [] as unknown[][])
-vi.mock('@client/host', () => ({ openClickedLink: async (...args: unknown[]) => { opened.push(args) } }))
+vi.mock('@client/host', async (original) => ({
+  ...await original<typeof import('@client/host')>(),
+  openClickedLink: async (...args: unknown[]) => { opened.push(args) },
+}))
+
+const detach: Array<() => void> = []
+afterEach(() => {
+  for (const stop of detach.splice(0)) stop()
+})
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
@@ -60,9 +70,11 @@ function setup() {
     release() { this.released = true },
   }
   const connection = { runtime: { process }, subscribeSession: () => session }
-  const client = {
-    connections: { get: (id: string) => (id === 'ws1' ? connection : undefined), subscribe: () => () => {} },
-  } as unknown as MobileClient
+  const lookup = { get: (id: string) => (id === 'ws1' ? connection : undefined), subscribe: () => () => {} } as unknown as ConnectionLookup
+  detach.push(
+    attachSessions(lookup),
+    setRuntimeResolver((id) => (id === 'ws1' ? connection.runtime as unknown as RuntimeProxy : null)),
+  )
   const events: MobileTerminalEvent[] = []
   const bridge = (async (method: string, params: MobileTerminalEvent) => {
     if (method === 'terminal.event') events.push(params)
@@ -72,7 +84,10 @@ function setup() {
     snapshot = { ptyId: null, status: 'running', title: 'zsh', cwd: null, activity: { type: 'idle' }, exitCode: null, error: null, ...next }
     for (const l of sessionListeners) l()
   }
-  return { terminals: createMobileTerminals(client, bridge), attaches, views, fits, events, session, setSnapshot }
+  const terminals = createMobileTerminals(bridge)
+  // Each test's terminal stops following before the next test's connections.
+  detach.unshift(() => terminals.get('v')?.close())
+  return { terminals, attaches, views, fits, events, session, setSnapshot }
 }
 
 const output = (events: MobileTerminalEvent[]) => events

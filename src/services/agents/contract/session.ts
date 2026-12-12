@@ -18,11 +18,6 @@ export interface AgentSession {
   worktreeId?: string
 }
 
-/** Whether relation context reaches an agent (a CLI without a prompt
- *  context hook cannot take it). What would go is the runtime's preview
- *  (`agents.previewContext`). */
-export type AgentContextPolicy = 'supported' | 'unsupported'
-
 /** What one terminal panel hosts: its agent and status. A panel hosting an
  *  agent has one even before a session exists (a CLI before its first hook). */
 export interface PanelAgentState {
@@ -33,8 +28,6 @@ export interface PanelAgentState {
   /** What sidebar rows and tabs show for the agent, or null while none
    *  runs (a terminal whose CLI exited). */
   label: string | null
-  /** How relation context reaches the agent; null while the agent is unknown. */
-  contextPolicy: AgentContextPolicy | null
   status: AgentStatus
   /** An agent is observable in the panel right now. */
   present: boolean
@@ -51,7 +44,11 @@ export interface PanelAgentState {
    *  files are not installed where it runs, so its status and connected
    *  panel context do not reach it. */
   hooksMissing?: true
+  /** The agent's CLI has not approved Cate's hooks. */
   hooksNeedApproval?: true
+  /** No hook came from it and its CLI does not say whether it runs Cate's
+   *  hooks: it may be showing a question of its own. */
+  hooksUnconfirmed?: true
   /** Lines the agent changed from this panel, as the agent changes review
    *  counts them (`changedLinesByPanel`); absent while there are none. */
   changedLines?: ChangedLines
@@ -76,22 +73,29 @@ export function agentPhase(state: PanelAgentState | undefined): AgentPhase | nul
   return state.present ? 'attention' : null
 }
 
-/** Why a present agent's status does not reach Cate: its hooks are off, or
- *  installed but not yet approved in the agent. Null when neither. */
-export type AgentHooksIssue = 'off' | 'needsApproval'
+/** Why a present agent's status does not reach Cate: its hooks are off,
+ *  installed but not yet approved in the agent, or the agent does not say.
+ *  Null when none. */
+export type AgentHooksIssue = 'off' | 'needsApproval' | 'unconfirmed'
 
 export function agentHooksIssue(state: PanelAgentState | undefined): AgentHooksIssue | null {
-  return state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : null
+  return state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : state?.hooksUnconfirmed ? 'unconfirmed' : null
 }
 
 /** A hooks issue in a few words, as every client labels it. */
-export const AGENT_HOOKS_LABELS: Record<AgentHooksIssue, string> = { off: 'Cate integration off', needsApproval: 'Cate integration needs approval' }
+export const AGENT_HOOKS_LABELS: Record<AgentHooksIssue, string> = {
+  off: 'Cate integration off',
+  needsApproval: 'Cate integration needs approval',
+  unconfirmed: 'Cate integration not confirmed',
+}
 
 /** What a hooks issue means for the agent named `agentName`, in a sentence. */
 export function agentHooksIssueText(issue: AgentHooksIssue, agentName: string): string {
-  return issue === 'off'
-    ? `${agentName} runs without Cate integration, so its status and connected panels do not reach Cate.`
-    : `${agentName} has not approved Cate integration yet.`
+  switch (issue) {
+    case 'off': return `${agentName} runs without Cate integration, so its status and connected panels do not reach Cate.`
+    case 'needsApproval': return `${agentName} has not approved Cate integration yet.`
+    case 'unconfirmed': return `${agentName} has not confirmed Cate integration yet. It may be asking something in its terminal.`
+  }
 }
 
 /** `typed`: the prompt was typed but no turn started, so it may still be in
@@ -125,9 +129,9 @@ export function agentAttentionNotification(options: {
 export type TerminalActivity = { type: 'idle' } | { type: 'running'; processName: string }
 
 /** The agent CLI open in a terminal. An agent is open from launch, before its
- *  first prompt: either its hooks proved it (claude and cursor at launch),
+ *  first prompt: either its hooks proved it (claude at launch),
  *  or the foreground program is its
- *  command (codex, grok, opencode and kiro fire no hook until the first
+ *  command (codex and opencode fire no hook until the first
  *  prompt). */
 export function openTerminalAgent(
   activity: TerminalActivity,
@@ -140,7 +144,7 @@ export function openTerminalAgent(
 
 /** Terminal launch intents the agents service resolves. */
 export const AGENT_LAUNCH = {
-  /** A started agent: `{ agentId, prompt? }`, run in place of the shell
-   *  (without a prompt: its interactive session). */
+  /** A started agent: `{ agentId }`, its interactive session in place of the
+   *  shell. */
   start: 'agents.start',
 } as const

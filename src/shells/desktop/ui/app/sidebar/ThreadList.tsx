@@ -7,13 +7,16 @@ import { useClientState, useDocument } from '../../client/document'
 import { Tooltip } from '../../kernel/interaction'
 import { useConnectionState } from '../../client/connections'
 import { useAgentPanels } from '../../services/agents'
-import { useCanvasUi } from '../../client/layout/canvas'
 import { clientApp } from '../app'
 import { revealPanel, selectWorkspace } from '../navigation'
-import { peekPanel } from '@client/host'
+import { endPeek, peekPanel } from '@client/host'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
 import { useUIStore } from '../state/uiStore'
 import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
+
+/** How long a peek outlasts the pointer leaving a row, for it to reach the
+ *  next one. */
+const PEEK_LEAVE_MS = 150
 
 /** A thread as the sidebar shows it: focused when its panel has focus, its
  *  title drawn like every other panel title (icon, tint). */
@@ -67,43 +70,20 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
   const listed = threads.filter((thread) => matchesSearch(search, thread.title, thread.workspaceName))
   const attentionCollapsed = useSectionCollapsed('attention')
 
-  // Hovering a thread lights its panel up on the canvas. A thread of another
-  // workspace shows that workspace meanwhile. A hidden tab is switched to and a
-  // separate window raised; the tabs, the view and the workspace all go back on
-  // leave (a click commits instead).
-  const undoPeek = useRef<(() => void) | null>(null)
-  const peekToken = useRef(0)
-  const peek = (thread: SidebarThread | null) => {
-    const token = ++peekToken.current
-    undoPeek.current?.()
-    undoPeek.current = null
-    useCanvasUi.getState().setPeekedPanel(null)
-    if (!thread) return
-    const show = (): (() => void) | null => {
-      useCanvasUi.getState().setPeekedPanel(thread.panel.id)
-      return peekPanel(thread.workspaceId, thread.panel.id)
-    }
-    const shown = useUIStore.getState().selectedWorkspaceId
-    if (thread.workspaceId === shown) {
-      const undoTabs = show()
-      undoPeek.current = () => { undoTabs?.() }
-      return
-    }
-    let undoTabs: (() => void) | null = null
-    undoPeek.current = () => {
-      undoTabs?.()
-      if (shown) void selectWorkspace(shown)
-    }
-    void selectWorkspace(thread.workspaceId).then((ok) => {
-      if (ok && peekToken.current === token) undoTabs = show()
-    })
-  }
-  useEffect(() => () => { undoPeek.current?.(); useCanvasUi.getState().setPeekedPanel(null) }, [])
+  // Hovering a thread peeks its panel (client/host): its tabs, window and
+  // workspace show and the canvas glides to it; leaving puts them back, a
+  // click keeps them. Leaving waits a moment, so moving to the next row goes
+  // straight there instead of starting back.
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancelLeave = () => { clearTimeout(leaveTimer.current); leaveTimer.current = undefined }
+  const enter = (thread: SidebarThread) => { cancelLeave(); peekPanel(thread.workspaceId, thread.panel.id) }
+  const leave = () => { cancelLeave(); leaveTimer.current = setTimeout(() => { leaveTimer.current = undefined; endPeek() }, PEEK_LEAVE_MS) }
+  useEffect(() => () => { clearTimeout(leaveTimer.current); endPeek() }, [])
   const row = (thread: SidebarThread) => (
-    <div key={thread.key} onMouseEnter={() => peek(thread)} onMouseLeave={() => peek(null)} className={`mx-2 my-1.5 rounded-lg transition-colors motion-safe:animate-sidebar-view-in ${thread.focused && thread.workspaceId === selectedWorkspaceId ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3 focus-within:bg-surface-3'}`} data-thread={thread.key}>
+    <div key={thread.key} onMouseEnter={() => enter(thread)} onMouseLeave={leave} className={`mx-2 my-1.5 rounded-lg transition-colors motion-safe:animate-sidebar-view-in ${thread.focused && thread.workspaceId === selectedWorkspaceId ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3 focus-within:bg-surface-3'}`} data-thread={thread.key}>
       <button type="button" className="block w-full min-w-0 rounded-md px-2.5 py-2.5 text-left focus-visible:outline-offset-[-2px]"
         aria-label={`${thread.title}, ${thread.workspaceName}`}
-        onClick={() => { peekToken.current++; undoPeek.current = null; useCanvasUi.getState().setPeekedPanel(null, true); useUIStore.getState().closeOverlay(); void revealPanel(thread.workspaceId, thread.panel.id) }}>
+        onClick={() => { cancelLeave(); useUIStore.getState().closeOverlay(); void revealPanel(thread.workspaceId, thread.panel.id) }}>
         <span className="flex min-w-0 text-primary">
           <PanelTitle {...thread.titleProps} iconSize={14} className="gap-2" textClassName="text-[14px] font-medium leading-5" />
         </span>

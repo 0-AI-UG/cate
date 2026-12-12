@@ -191,6 +191,8 @@ export interface FakeSessions {
    *  view of the panel. */
   publish(panelId: string, snapshot: unknown, subject: string): void
   sent: { panelId: string; op: unknown }[]
+  /** Answers the ops views send (a rejection is the session's refusal). */
+  answerOps(handler: (panelId: string, op: unknown) => unknown): void
 }
 
 export function fakeSessions(): FakeSessions {
@@ -201,6 +203,7 @@ export function fakeSessions(): FakeSessions {
     return e
   }
   const sent: { panelId: string; op: unknown }[] = []
+  let answer: (panelId: string, op: unknown) => unknown = () => undefined
   const connection = {
     subscribeSession(panelId: string) {
       const e = entry(panelId)
@@ -213,7 +216,10 @@ export function fakeSessions(): FakeSessions {
           e.listeners.add(listener)
           return () => { e.listeners.delete(listener) }
         },
-        send: async (op) => { sent.push({ panelId, op }) },
+        send: async (op) => {
+          sent.push({ panelId, op })
+          return answer(panelId, op)
+        },
         release: () => {
           if (released) return
           released = true
@@ -233,5 +239,6 @@ export function fakeSessions(): FakeSessions {
       for (const listener of [...e.listeners]) listener()
     },
     sent,
+    answerOps(handler) { answer = handler },
   }
 }

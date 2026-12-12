@@ -6,7 +6,7 @@ import {
   type AgentHookEventKind,
   type AgentId,
 } from '../contract'
-import { createAgentStatusMachine, resolveAgentStatus, type AgentStatusMachine } from './status'
+import { AGENT_BOOT_MS, createAgentStatusMachine, resolveAgentStatus, type AgentStatusMachine } from './status'
 
 describe('resolveAgentState', () => {
   it('not present, never was → notRunning', () => {
@@ -154,6 +154,23 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     expect(notify).toHaveBeenCalledTimes(1)
   })
 
+  it.each([['codex', false], ['opencode', false], ['claude-code', true], ['pi', true]] as const)('%s: a session report alone puts it at its prompt: %s', (agentId, atPrompt) => {
+    // Codex and OpenCode report a session with the prompt that opened it: a
+    // queued prompt typed then would land in that turn.
+    let time = 0
+    const machine = createAgentStatusMachine(() => {}, () => time)
+    machine.notePresence(PTY, true, false, agentId)
+    machine.noteHookEvent({ terminalId: PTY, agentId, kind: 'session-start', sessionId: 's', raw: {} })
+    expect(machine.canReceivePrompt(PTY)).toBe(atPrompt)
+    // No turn came of it: at its prompt after all.
+    time = AGENT_BOOT_MS
+    expect(machine.canReceivePrompt(PTY)).toBe(true)
+    machine.noteHookEvent({ terminalId: PTY, agentId, kind: 'session-start', sessionId: 's', raw: {} })
+    machine.noteHookEvent({ terminalId: PTY, agentId, kind: 'turn-start', sessionId: 's', raw: {} })
+    machine.noteHookEvent({ terminalId: PTY, agentId, kind: 'turn-end', sessionId: 's', raw: {} })
+    expect(machine.canReceivePrompt(PTY)).toBe(true)
+  })
+
   it('a deferred session-start cannot idle a permission check that arrived first', () => {
     noteAgentPresence(PTY, true)
     noteAgentHookEvent(hookEvent('permission-check', 'codex'))
@@ -193,7 +210,7 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
   })
 
   it('process-only presence (hooks silent) is present but neither waiting nor prompt-ready', () => {
-    // codex/grok/opencode/kiro are opened from their foreground process. With
+    // codex/opencode are opened from their foreground process. With
     // their hooks off, no turn event ever arrives, so idle is unknowable.
     noteAgentPresence(PTY, true, true)
     expect(state()).toBe('notRunning')
@@ -216,36 +233,49 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     expect(canAgentReceivePrompt(PTY)).toBe(false)
   })
 
-  it('an agent launched with a prompt works from launch until its first hook', () => {
-    // Cate typed the prompt into its launch: busy while the CLI boots, never
-    // shown ready before its turn (opencode and kiro take seconds to hook).
-    machine.noteLaunchPrompt(PTY)
-    noteAgentPresence(PTY, false) // a scan before the process shows is no falling edge
-    expect(state()).toBe('notRunning')
-    noteAgentPresence(PTY, true, true)
-    expect(state()).toBe('running')
-    expect(canAgentReceivePrompt(PTY)).toBe(false)
-    expect(notify).not.toHaveBeenCalled()
-
-    // A session reported before the turn idles it, as for any agent.
-    noteAgentHookEvent(hookEvent('session-start', 'opencode'))
-    expect(state()).toBe('waitingForInput')
-    noteAgentHookEvent(hookEvent('turn-start', 'opencode'))
-    noteAgentHookEvent(hookEvent('turn-end', 'opencode'))
-    expect(state()).toBe('waitingForInput')
-    expect(notify).toHaveBeenCalledTimes(1)
+  it('an agent no hook has spoken for is not at its prompt while it hides the cursor', () => {
+    let clock = 0
+    const booting = createAgentStatusMachine(() => {}, () => clock)
+    // Shown until the TUI takes over: too early to mean its input.
+    booting.notePresence(PTY, true, true, 'opencode', true, true)
+    clock = AGENT_BOOT_MS
+    booting.notePresence(PTY, true, true, 'opencode', true, false)
+    expect(booting.status(PTY)).toBe('notRunning')
+    expect(booting.canReceivePrompt(PTY)).toBe(false)
+    clock += 1_000
+    booting.notePresence(PTY, true, true, 'opencode', true, true)
+    expect(booting.canReceivePrompt(PTY)).toBe(true)
   })
 
-  it('a launch prompt goes with its process', () => {
-    machine.noteLaunchPrompt(PTY)
-    noteAgentPresence(PTY, true, true)
-    expect(state()).toBe('running')
-    noteAgentPresence(PTY, false)
-    expect(state()).toBe('finished')
-    // An agent run later in the same terminal starts idle.
-    noteAgentPresence(PTY, true, true)
-    expect(state()).toBe('notRunning')
+  it('an agent no hook has spoken for is at its prompt once up AGENT_BOOT_MS with hooks that report', () => {
+    // Codex and OpenCode send no hook until their first prompt: every agent
+    // takes prompts the same way once open, its hooks confirming the turn.
+    let clock = 0
+    const booting = createAgentStatusMachine(() => {}, () => clock)
+    booting.notePresence(PTY, true, true, 'codex', true)
+    expect(booting.status(PTY)).toBe('notRunning')
+    expect(booting.canReceivePrompt(PTY)).toBe(false)
+    clock = AGENT_BOOT_MS
+    booting.notePresence(PTY, true, true, 'codex', true)
+    expect(booting.status(PTY)).toBe('waitingForInput')
+    expect(booting.canReceivePrompt(PTY)).toBe(true)
+
+    // Drawing hides the cursor for a moment: still at its prompt.
+    booting.notePresence(PTY, true, true, 'codex', true, false)
+    expect(booting.canReceivePrompt(PTY)).toBe(true)
+
+    // Hooks that cannot report (off, untrusted) never allow typing.
+    booting.notePresence(PTY, true, true, 'codex', false)
+    expect(booting.status(PTY)).toBe('notRunning')
+    expect(booting.canReceivePrompt(PTY)).toBe(false)
+
+    // A relaunch boots again.
+    booting.notePresence(PTY, false, true, null)
+    booting.notePresence(PTY, true, true, 'codex', true)
+    expect(booting.canReceivePrompt(PTY)).toBe(false)
   })
+
+
 
   it('session-end acts like turn-end for state but stays silent', () => {
     noteAgentPresence(PTY, true)
@@ -347,10 +377,10 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
 
   it('a runtime-recovered interrupt ends the turn silently', () => {
     noteAgentPresence(PTY, true)
-    noteAgentHookEvent(hookEvent('turn-start', 'kiro'))
+    noteAgentHookEvent(hookEvent('turn-start', 'claude-code'))
     expect(state()).toBe('running')
 
-    noteAgentHookEvent({ ...hookEvent('turn-end', 'kiro'), interrupted: true })
+    noteAgentHookEvent({ ...hookEvent('turn-end', 'claude-code'), interrupted: true })
     expect(state()).toBe('waitingForInput')
     expect(notify).not.toHaveBeenCalled()
   })

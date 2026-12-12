@@ -11,6 +11,7 @@ import type { TerminalService } from '@services/terminal/runtime'
 import type { PanelRecord } from '@workspace/document/contract'
 import {
   AGENT_DEFS,
+  AGENT_HOOK_SPECS,
   AGENT_INTERRUPT_INPUT,
   AGENT_LAUNCH,
   agentAttentionNotification,
@@ -19,10 +20,10 @@ import {
   agentPromptInput,
   isAgentId,
   matchAgentDef,
-  isPromptAttachments,
   openTerminalAgent,
   resumeCommandForAgent,
   type AgentConversationMessage,
+  type AgentHookTrust,
   type AgentId,
   type AgentSendResult,
   type AgentSession,
@@ -32,6 +33,7 @@ import {
 } from '../contract'
 import type { AgentsBase, AgentTerminals } from './core'
 import { createAgentStatusMachine, type AgentStatusMachine } from './status'
+import { HOOK_TRUST_READERS } from './hooks/hookTrust'
 import { AGENT_WAIT_SETTLE_MS } from './settle'
 import { createResumeStamps, type ResumeStamps } from './stamps'
 import { agentStepOf } from './steps'
@@ -101,6 +103,8 @@ interface TerminalInfo {
   probing?: boolean
   probeAfter?: number
   processPid?: number
+  /** Could take a prompt at the last scan. */
+  receivable?: boolean
   resumedSession?: TerminalResumeStamp
 }
 
@@ -108,6 +112,9 @@ interface TerminalInfo {
  *  not taken: the CLI showed a dialog that the Enter answered instead, or the
  *  text went to something else on the screen. */
 const SUBMIT_CONFIRM_MS = 10_000
+/** After this many reads in a row that do not say whether the CLI trusts its
+ *  hooks, the person is told: one read may just have been slow. */
+const UNCONFIRMED_READS = 2
 /** Between two interrupt keys (opencode's second Esc confirms the first). */
 const INTERRUPT_KEY_GAP_MS = 500
 
@@ -138,10 +145,13 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   /** Attachments consumed with the next native context injection. */
   const attachmentContext = new Map<string, string>()
   /** Hook installation and CLI-owned trust for silent agents, rechecked
-   *  every 15 seconds until a lifecycle hook proves the integration works. */
-  const hookFiles = new Map<string, { agentId: AgentId; installed: boolean | null; needsApproval?: boolean; checkedAt: number }>()
+   *  until a lifecycle hook proves the integration works. `unknownReads`: how
+   *  often in a row the CLI did not say whether it trusts them. */
+  const hookFiles = new Map<string, { agentId: AgentId; installed: boolean | null; trust?: AgentHookTrust; unknownReads: number; checkedAt: number }>()
 
   const panelOf = (terminalId: string): string | null => terminals.get(terminalId)?.panelId ?? null
+  /** Panels with prompts on their way (prompts.ts). */
+  const promptsPending = new Set<string>()
   const changed = (terminalId: string): void => {
     const panelId = panelOf(terminalId)
     if (!panelId) return
@@ -239,14 +249,6 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       ? saved : undefined
     terminals.set(spawn.terminalId, { panelId: spawn.panelId, cwd, resumedSession })
     if (spawn.panelId) panelTerminal.set(spawn.panelId, spawn.terminalId)
-    // A started agent's first prompt takes its attachments through the hook.
-    const startParams = spawn.launch?.kind === AGENT_LAUNCH.start ? spawn.launch.params as { prompt?: unknown; attachments?: unknown } : null
-    // Working on its launch prompt from the start, not ready until its first hook.
-    if (launched && typeof startParams?.prompt === 'string') status.noteLaunchPrompt(spawn.terminalId)
-    if (launched && typeof startParams?.prompt === 'string' && isPromptAttachments(startParams.attachments)) {
-      const { context } = agentPromptInput(launched.id, startParams.prompt, startParams.attachments)
-      if (context) attachmentContext.set(spawn.terminalId, context)
-    }
     hooks.registerChangeTerminal(spawn.terminalId, { cwd, panelId: spawn.panelId ?? undefined })
     const config = agents.settings.agentHookInjection()
     // A worktree checkout's agent folders may exist only in the base checkout.
@@ -257,12 +259,12 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     return env
   }))
 
+  // A started agent opens its interactive session; its first prompt goes
+  // through the prompts like any other (prompts.ts).
   offs.push(terminal.registerLaunchIntent(AGENT_LAUNCH.start, (params) => {
-    const { agentId, prompt, attachments } = (params ?? {}) as { agentId?: unknown; prompt?: unknown; attachments?: unknown }
-    if (!isAgentId(agentId) || (prompt !== undefined && typeof prompt !== 'string')) throw new Error('Invalid agent launch')
-    if (attachments !== undefined && (prompt === undefined || !isPromptAttachments(attachments))) throw new Error('Invalid agent launch')
-    const command = agentLaunchCommand({ agentId, prompt: prompt === undefined ? undefined : agentPromptInput(agentId, prompt, attachments).text })
-    return { command }
+    const { agentId } = (params ?? {}) as { agentId?: unknown }
+    if (!isAgentId(agentId)) throw new Error('Invalid agent launch')
+    return { command: agentLaunchCommand(agentId) }
   }))
 
   // A restored terminal panel types its stamped session's resume command,
@@ -343,7 +345,6 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     if (hook.endedAgentPid !== undefined) {
       hookAgent.delete(scan.terminalId)
       hookFiles.delete(scan.terminalId)
-      hooks.noteAgentExited(scan.terminalId)
       processSessions.delete(scan.terminalId)
       stamps.clear(scan.terminalId)
     }
@@ -352,9 +353,14 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const opened = openTerminalAgent(scan.activity, hook.agentId, hook.agentPresent)
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
-    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId)
+    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.cursorShown)
     if (status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId) hooksMissing(scan.terminalId, agentId)
-    if (wasPresent !== status.present(scan.terminalId)) changed(scan.terminalId)
+    // An agent can come to take a prompt without a status change (a resume).
+    const receivable = status.canReceivePrompt(scan.terminalId)
+    if (wasPresent !== status.present(scan.terminalId) || (info && info.receivable !== receivable)) {
+      if (info) info.receivable = receivable
+      changed(scan.terminalId)
+    }
   }))
 
   offs.push(hooks.subscribe((event) => {
@@ -412,26 +418,48 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       : null
   }
 
+  /** The agent sends no hook until its first prompt, and its hook files are
+   *  installed and trusted in the terminal's checkout (as inspected for
+   *  `hooksMissing`), so a prompt it takes is reported. One that reports as
+   *  it opens is waited for: until then it may show a dialog. */
+  const bootsSilently = (terminalId: string, agentId: AgentId | null): boolean => {
+    const files = hookFiles.get(terminalId)
+    return !!agentId && !AGENT_HOOK_SPECS[agentId].reportsAtLaunch && files?.agentId === agentId && files.trust === 'trusted'
+  }
+
   /** An agent no hook came from, whose hook files are not installed in the
    *  terminal's checkout. Unknown until inspected (not missing). */
   const hooksMissing = (terminalId: string, agentId: AgentId): boolean => {
     if (hookAgent.get(terminalId) === agentId) return false
     const cached = hookFiles.get(terminalId)
     const files = cached?.agentId === agentId ? cached : undefined
-    if (files && Date.now() - files.checkedAt < 15_000) return files.installed === false
+    // A prompt waits for the answer: ask again soon.
+    const recheckMs = promptsPending.has(panelOf(terminalId) ?? '') ? 3_000 : 15_000
+    if (files && Date.now() - files.checkedAt < recheckMs) return files.installed === false
     const cwd = terminals.get(terminalId)?.cwd
     if (!cwd) return false
-    const entry = { agentId, installed: files?.installed ?? null, needsApproval: files?.needsApproval, checkedAt: Date.now() }
+    // Never a second check while one runs, however slow the CLI answers.
+    const entry = { installed: null, unknownReads: 0, ...files, agentId, checkedAt: Infinity }
     hookFiles.set(terminalId, entry)
     void hooks.hooksInstalled(cwd, agentId).then(async (installed) => {
       if (hookFiles.get(terminalId) !== entry || hookAgent.get(terminalId) === agentId) return
-      const trust = installed ? await hooks.hookTrust(cwd, agentId, terminalId) : 'unknown'
+      // A CLI with no trust of its own runs what is installed.
+      const trust = !installed ? undefined : HOOK_TRUST_READERS[agentId] ? await hooks.hookTrust(cwd, agentId, terminalId) : 'trusted'
       if (hookFiles.get(terminalId) !== entry) return
       entry.installed = installed
-      entry.needsApproval = trust === 'approval-required'
-      if (files?.installed !== installed || files?.needsApproval !== entry.needsApproval) changed(terminalId)
-    }).catch(() => {})
-    return false
+      entry.trust = trust
+      entry.unknownReads = trust === 'unknown' ? entry.unknownReads + 1 : 0
+      if (files?.installed !== installed || files?.trust !== trust || entry.unknownReads === UNCONFIRMED_READS) changed(terminalId)
+    }).catch(() => {}).finally(() => { entry.checkedAt = Date.now() })
+    return entry.installed === false
+  }
+
+  /** The panel state's hooks issue (`agentHooksIssue`) of a present agent. */
+  const hooksIssue = (terminalId: string, agentId: AgentId): Pick<PanelAgentState, 'hooksMissing' | 'hooksNeedApproval' | 'hooksUnconfirmed'> => {
+    if (hooksMissing(terminalId, agentId)) return { hooksMissing: true }
+    const files = hookAgent.get(terminalId) === agentId ? undefined : hookFiles.get(terminalId)
+    if (files?.trust === 'approval-required') return { hooksNeedApproval: true }
+    return files && files.unknownReads >= UNCONFIRMED_READS ? { hooksUnconfirmed: true } : {}
   }
 
   const state = (panelId: string): PanelAgentState | null => {
@@ -443,6 +471,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const agentId = status.agentId(terminalId)
     const def = agentId ? AGENT_DEFS[agentId] : null
     const agentName = present && def ? def.displayName : null
+    const issue = present && agentId ? hooksIssue(terminalId, agentId) : {}
     return {
       panelId,
       agentId,
@@ -450,15 +479,15 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // The agent id outlives the process; the label goes once it exits so
       // the panel shows the terminal again, the status stays.
       label: agentName,
-      contextPolicy: !def ? null : def.promptContextHook ? 'supported' : 'unsupported',
-      contextPending: present && !!def?.promptContextHook && !hooksMissing(terminalId, agentId!) && promptContext.peek(panelId) !== null,
-      status: current,
+      contextPending: present && !!def && !issue.hooksMissing && promptContext.peek(panelId) !== null,
+      // Starting with a prompt on its way: it works from the start, unless
+      // its hooks hold the prompt back.
+      status: current === 'notRunning' && present && promptsPending.has(panelId) && !Object.keys(issue).length ? 'running' : current,
       present,
       canReceivePrompt: status.canReceivePrompt(terminalId),
       ...(status.resumeObserved(terminalId) ? { resumeObserved: true as const } : {}),
       session: sessionOf(panelId, terminalId),
-      ...(present && agentId && hooksMissing(terminalId, agentId) ? { hooksMissing: true as const } : {}),
-      ...(present && agentId && hookAgent.get(terminalId) !== agentId && hookFiles.get(terminalId)?.needsApproval ? { hooksNeedApproval: true as const } : {}),
+      ...issue,
     }
   }
 
@@ -493,6 +522,13 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   return {
     state,
     panelIds: () => panelTerminal.keys(),
+    notePromptsPending(panelId, pending) {
+      if (pending === promptsPending.has(panelId)) return
+      if (pending) promptsPending.add(panelId)
+      else promptsPending.delete(panelId)
+      const terminalId = liveTerminal(panelId)
+      if (terminalId) changed(terminalId)
+    },
     async send(panelId, prompt, attachments = []): Promise<AgentSendResult> {
       const terminalId = liveTerminal(panelId)
       if (!terminalId || !status.present(terminalId)) return { ok: false, error: 'agent-not-running' }
@@ -540,8 +576,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       const terminalId = liveTerminal(panelId)
       const agentId = terminalId ? status.agentId(terminalId) : null
       if (!terminalId || !agentId || !status.present(terminalId)) return { ok: false, error: 'agent-not-running' }
-      // Typed as the person would, so an interrupt recovered from input
-      // (Kiro's Ctrl-C) ends the turn the same way.
+      // Typed as the person would.
       const keys = AGENT_DEFS[agentId].interruptKeys
       for (const [index, key] of keys.entries()) {
         if (index > 0) await new Promise<void>((resolve) => setTimeout(resolve, INTERRUPT_KEY_GAP_MS))

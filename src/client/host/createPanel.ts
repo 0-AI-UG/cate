@@ -3,17 +3,12 @@
 // `addPanel` op with its placement. Ids are made here, so nothing is renamed
 // when the runtime confirms.
 
-import {
-  createDocument,
-  placementOf,
-  type PanelId,
-  type PanelRecord,
-  type PanelType,
-} from '@workspace/document/contract'
-import { createPanelKit, placeTargetFor, type PanelCreateOptions, type PanelKit } from '@panels/framework/contract'
+import { createDocument, type PanelId, type PanelType } from '@workspace/document/contract'
+import { buildPanel, createPanelKit, placeTargetFor, type PanelCreateOptions, type PanelKit } from '@panels/framework/contract'
 import { inheritWorktree, type InheritedWorktree } from '@workspace/repository/contract'
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { documentStoreFor } from '@client/document'
 import { panelCheckoutHooks, panelDefinition } from './definitions'
+import { activatePanel } from './focus'
 
 export const newId = (): string => globalThis.crypto.randomUUID()
 
@@ -54,19 +49,8 @@ export function createPanel(
   const nearRecord = options.near ? kit.document().panels[options.near] : undefined
   const worktreeId = options.worktreeId ?? nearRecord?.worktreeId
   const withWorktree = worktreeId ? { ...options, worktreeId } : options
-  let id: PanelId | null
-  if (definition.create) {
-    id = definition.create(withWorktree, kit)
-  } else {
-    const record: PanelRecord = kit.record(definition.type, {
-      id: newId(),
-      title: options.title,
-      worktreeId,
-      fields: definition.fields?.(withWorktree) ?? {},
-    })
-    id = kit.add(record, options)
-  }
-  if (id) activateNewPanel(workspaceId, id)
+  const id = buildPanel(definition, withWorktree, kit)
+  if (id) activatePanel(workspaceId, id)
   return id
 }
 
@@ -76,13 +60,4 @@ export function inheritedCheckout(workspaceId: string, panelId: PanelId | null |
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
   if (!doc || !panelId) return {}
   return inheritWorktree(doc.panels[panelId], Object.values(doc.worktrees), panelCheckoutHooks)
-}
-
-function activateNewPanel(workspaceId: string, panelId: PanelId): void {
-  const doc = documentStoreFor(workspaceId)?.getSnapshot()
-  const state = clientStateFor(workspaceId)
-  const placement = doc ? placementOf(doc, panelId) : null
-  if (!state || !placement) return
-  state.setActiveTab(placement.stackId, panelId)
-  state.focus(panelId)
 }

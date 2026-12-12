@@ -2,7 +2,6 @@
 // 6): where to save, and what to do with unsaved edits. The session never
 // asks; it fails `dirty` and the view retries with the answer.
 
-import { isRpcError } from '@kernel/rpc/contract'
 import { clientUi } from '@kernel/interaction'
 import { pathDisplayName, toAbsolutePath } from '@workspace/files/contract'
 import type { EditorOp, EditorSnapshot } from '@panels/editor/contract'
@@ -56,24 +55,4 @@ export async function confirmUnsaved(
   if (choice === 'cancel') return null
   if (choice === 'discard') return 'discard'
   return (await save(send, workspaceId, snapshot, title)) ? 'saved' : null
-}
-
-/** Closes an editor panel, asking about unsaved edits first. The host's close
- *  action can use this for editor panels. */
-export async function closeEditor(
-  send: SendEditorOp,
-  workspaceId: string,
-  snapshot: EditorFile & Pick<EditorSnapshot, 'dirty'>,
-  title: string,
-): Promise<boolean> {
-  try {
-    await send({ kind: 'close' })
-    return true
-  } catch (err) {
-    if (!isRpcError(err, 'dirty')) throw err
-  }
-  const answer = await confirmUnsaved(send, workspaceId, { ...snapshot, dirty: true }, title)
-  if (!answer) return false
-  await send({ kind: 'close', discard: answer === 'discard' })
-  return true
 }

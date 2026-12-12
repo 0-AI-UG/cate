@@ -114,7 +114,20 @@ it('reads the active github.com account token and follows account changes', asyn
   expect(await gh.token()).toBe('first-token')
   expect(await gh.token()).toBe('second-token')
   expect(mocks.exec).toHaveBeenCalledWith('gh', ['auth', 'token', '--hostname', 'github.com'],
-    expect.objectContaining({ cwd: os.homedir(), env: mocks.env, timeout: 30_000 }), expect.any(Function))
+    expect.objectContaining({ cwd: os.homedir(), env: { ...mocks.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }, timeout: 30_000 }), expect.any(Function))
+})
+
+it('never lets git or gh wait on a credential prompt', async () => {
+  const baseOid = 'a'.repeat(40)
+  mocks.exec.mockImplementation((_cmd, args: string[], _opts, callback) => {
+    if (args[0] === 'remote') return callback(null, { stdout: 'https://github.com/org/repo.git\n' })
+    if (args[0] === 'pr') return callback(null, { stdout: JSON.stringify({ headRefName: 'feature', baseRefOid: baseOid }) })
+    return callback(null, { stdout: '' })
+  })
+  await host().pullRequestContext('/repo', 'org/repo', 42)
+  for (const call of mocks.exec.mock.calls) {
+    expect(call[2].env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' })
+  }
 })
 
 it('matches GitHub CLI environment token precedence', async () => {

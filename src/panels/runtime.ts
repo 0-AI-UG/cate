@@ -89,6 +89,7 @@ const editor: PanelRuntime<'root' | 'files' | 'connectedEditors' | 'document'> =
       root: services.root,
       document: services.document,
       paths: services.files.paths,
+      realPaths: (paths) => services.files.realPaths(paths),
       stat: (p) => services.files.stat(p),
       createPanel: (type, options) => factory.createPanel(type, options),
       started: (panelId) => host.started(panelId),

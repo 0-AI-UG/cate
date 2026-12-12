@@ -17,6 +17,7 @@ export const DOCK_ACTIONS = defineActions({
   toggleMaximizedStack: { title: 'Toggle Maximized Tabs', key: key('\r', { command: true, option: true }), menu: { bar: 'window', group: 'tabs', order: 1 }, contextMenus: ['panel'] },
   closeOtherTabs: { title: 'Close Other Tabs', key: key('t', { command: true, option: true }), menu: { bar: 'window', group: 'tabs', order: 2 }, contextMenus: ['panel'], keys: { noRepeat: true } },
   closeTabsToRight: { title: 'Close Tabs to the Right', menu: { bar: 'window', group: 'tabs', order: 3 }, contextMenus: ['panel'] },
+  closeAllTabs: { title: 'Close All Tabs', menu: { bar: 'window', group: 'tabs', order: 4 }, contextMenus: ['panel'] },
 })
 
 /** What a mounted tab stack can do. */
@@ -25,6 +26,9 @@ export interface StackCommands {
   panels(): readonly PanelId[]
   canSplit(): boolean
   split(): void
+  /** Closing all its tabs at once applies (a window's stack, not a canvas
+   *  node's, whose panels close with the node). */
+  canCloseAll(): boolean
   /** Maximizing applies (a window stack among others, or the maximized one). */
   canToggleMaximized(): boolean
   toggleMaximized(): void
@@ -75,5 +79,6 @@ export function registerDockActions(): () => void {
     toggleMaximizedStack: onStack((stack) => stack.toggleMaximized(), (stack) => stack.canToggleMaximized()),
     closeOtherTabs: onStack((stack, panelId, ws) => closePanels(ws, others(stack, panelId)), (stack, panelId) => others(stack, panelId).length > 0),
     closeTabsToRight: onStack((stack, panelId, ws) => closePanels(ws, toRight(stack, panelId)), (stack, panelId) => toRight(stack, panelId).length > 0),
+    closeAllTabs: onStack((stack, _panelId, ws) => closePanels(ws, [...stack.panels()]), (stack) => stack.canCloseAll() && stack.panels().length > 0),
   })
 }

@@ -38,7 +38,7 @@ final class CoreHost {
     /// The context modes a panel can take, with their names
     /// (`CONTEXT_MODE_LABELS`).
     private(set) var contextModes: [ContextMode] = []
-    private(set) var confirmation: String?
+    private(set) var confirmation: Confirmation?
     @ObservationIgnored private var confirmationReply: CheckedContinuation<Bool, Never>?
     private(set) var ready = false
     /// Set when the core could not start; the app shows it instead.
@@ -75,11 +75,11 @@ final class CoreHost {
     private static let rememberedKey = "workspaces.remembered"
     private static let themeKey = "theme.remembered"
 
-    func confirm(_ message: String) async -> Bool {
+    func confirm(_ request: Confirmation) async -> Bool {
         guard confirmationReply == nil else { return false }
         return await withCheckedContinuation { reply in
             confirmationReply = reply
-            confirmation = message
+            confirmation = request
         }
     }
 
@@ -517,4 +517,12 @@ enum CoreError: LocalizedError {
         case .badReply(let method): "The core gave no answer to \(method)."
         }
     }
+}
+
+/// A question the core asks before a destructive action (`app.confirm`).
+struct Confirmation: Equatable {
+    let title: String
+    let message: String
+    /// The destructive button's label.
+    let confirmLabel: String
 }

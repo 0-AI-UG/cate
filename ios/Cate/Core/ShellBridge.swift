@@ -44,7 +44,11 @@ final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
         switch method {
         case "app.confirm":
-            return await host?.confirm(try string("message")) ?? false
+            return await host?.confirm(Confirmation(
+                title: params["title"] as? String ?? "Are you sure?",
+                message: try string("message"),
+                confirmLabel: params["confirmLabel"] as? String ?? "Continue"
+            )) ?? false
         case "app.info":
             // The client features this device has (12.2).
             // Web views route loopback through the workspace (LoopbackProxy).

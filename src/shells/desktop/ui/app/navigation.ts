@@ -135,6 +135,7 @@ function reconcileWithList(): () => void {
 export function installNavigationHooks(): () => void {
   const stopFollowing = reconcileWithList()
   const stopReveal = installRevealHooks({
+    shownWorkspace: () => useUIStore.getState().selectedWorkspaceId,
     async selectWorkspace(workspaceId) {
       if (useUIStore.getState().selectedWorkspaceId !== workspaceId) await selectWorkspace(workspaceId)
     },
@@ -157,7 +158,7 @@ export function canOpenFiles(): boolean {
 
 /** Opens a workspace file in a panel (reusing one that shows it). */
 export async function openWorkspaceFile(workspaceId: string, path: string): Promise<void> {
-  openFile(workspaceId, path)
+  await openFile(workspaceId, path)
 }
 
 /** A URL opened with the app: a pairing link fills in "Join with a

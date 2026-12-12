@@ -6,6 +6,7 @@
 import { describe, expect, it, test } from 'vitest'
 import {
   AGENTS,
+  agentDisplayName,
   agentForLaunchCommand,
   matchAgentDef,
   resumeCommandForAgent,
@@ -19,13 +20,15 @@ import type { SkillTargetId } from '@workspace/skills/contract'
 const NO_SKILLS: ReadonlySet<AgentId> = new Set([])
 
 describe('agent registry coverage', () => {
+  test('names an agent a stored record knows and the registry no longer does', () => {
+    expect(agentDisplayName('codex')).toBe('Codex')
+    expect(agentDisplayName('grok' as AgentId)).toBe('grok')
+  })
+
   test('native prompt context is gated to CLIs with a supported submit hook', () => {
     expect(Object.fromEntries(AGENTS.map((agent) => [agent.id, agent.promptContextHook]))).toEqual({
       'claude-code': 'additional-context',
       codex: 'additional-context',
-      cursor: 'additional-context-snake',
-      grok: null,
-      kiro: 'plain-text',
       opencode: 'endpoint',
       pi: 'endpoint',
     })
@@ -59,7 +62,7 @@ describe('agent registry coverage', () => {
   // restatement of the type.
   test('persisted SkillTargetId values never drift', () => {
     const expected: SkillTargetId[] = [
-      'claude-code', 'opencode', 'codex', 'cursor', 'grok', 'kiro', 'pi',
+      'claude-code', 'opencode', 'codex', 'pi',
     ]
     expect(AGENTS.flatMap((a) => (a.skills ? [a.skills.targetId] : [])).sort()).toEqual([...expected].sort())
   })
@@ -91,8 +94,6 @@ describe('agentForLaunchCommand', () => {
   it('recognizes a bare driver launch command, including an absolute path', () => {
     expect(agentForLaunchCommand('claude')?.id).toBe('claude-code')
     expect(agentForLaunchCommand('/usr/local/bin/codex --some-flag')?.id).toBe('codex')
-    expect(agentForLaunchCommand('"C:\\tools\\cursor-agent"')?.id).toBe('cursor')
-    expect(agentForLaunchCommand('/usr/local/bin/kiro-cli chat')?.id).toBe('kiro')
   })
 
   it('does not guess through compound shell syntax', () => {
@@ -105,10 +106,6 @@ describe('matchAgentDef', () => {
   it('resolves the AgentDef for a detected process name, case-insensitively', () => {
     expect(matchAgentDef('claude')?.id).toBe('claude-code')
     expect(matchAgentDef('Codex')?.id).toBe('codex')
-    // The CLI's launcher is cursor-agent; comm can also surface as cursor.
-    expect(matchAgentDef('cursor-agent')?.id).toBe('cursor')
-    expect(matchAgentDef('cursor')?.id).toBe('cursor')
-    expect(matchAgentDef('kiro-cli')?.id).toBe('kiro')
     expect(matchAgentDef('node')).toBeNull()
   })
 
@@ -125,11 +122,8 @@ describe('resumeCommandForAgent', () => {
     const uuid = '11111111-1111-4111-8111-111111111111'
     expect(resumeCommandForAgent('claude-code', uuid)).toBe(`claude --resume ${uuid}`)
     expect(resumeCommandForAgent('codex', uuid)).toBe(`codex resume ${uuid}`)
-    expect(resumeCommandForAgent('cursor', uuid)).toBe(`cursor-agent --resume ${uuid}`)
-    expect(resumeCommandForAgent('grok', uuid)).toBe(`grok --resume ${uuid}`)
     expect(resumeCommandForAgent('opencode', 'ses_abc123')).toBe('opencode --session ses_abc123')
     expect(resumeCommandForAgent('pi', uuid)).toBe(`pi --session ${uuid}`)
-    expect(resumeCommandForAgent('kiro', uuid)).toBe(`kiro-cli chat --v3 --resume-id ${uuid}`)
   })
 
   it('returns null for unknown agent ids', () => {

@@ -12,17 +12,6 @@ export function withMachine(machines: readonly SshMachine[], machine: SshMachine
     : [...machines, machine]
 }
 
-/** The parent of a remote absolute path. */
-export function parentPath(path: string): string {
-  const trimmed = path.replace(/\/+$/, '')
-  const cut = trimmed.lastIndexOf('/')
-  return cut <= 0 ? '/' : trimmed.slice(0, cut)
-}
-
-export function joinPath(dir: string, name: string): string {
-  return dir.endsWith('/') ? `${dir}${name}` : `${dir}/${name}`
-}
-
 /** The folders from `/` down to `path`, for a breadcrumb. */
 export function crumbsOf(path: string): Array<{ name: string; path: string }> {
   const out = [{ name: '/', path: '/' }]

@@ -8,8 +8,8 @@
 // edge clears the stamp, and the next run proves itself through fresh events.
 //
 // A stamp is only worth persisting if resuming it works. Claude announces an
-// id before its transcript exists and Kiro before its first turn is saved;
-// both are stamped from their first turn event (resume.fromSessionStart).
+// id before its transcript exists, so it is stamped from its first turn event
+// (resume.fromSessionStart).
 
 import { AGENT_DEFS, type AgentHookEvent, type AgentSessionLocator, type TerminalResumeStamp } from '../contract'
 

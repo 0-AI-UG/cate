@@ -2,10 +2,10 @@
 // on the runtime's machine. The prompt is typed into the agent's terminal,
 // and several CLIs turn an image path in typed text into an attachment of
 // their own asynchronously, dropping the Enter that follows (verified live by
-// runtime/live/promptInput.itest.ts). So a path is typed only where the CLI
-// has no submit hook to take it, and never alone.
+// runtime/live/promptInput.itest.ts). So paths go through the agent's submit
+// hook, and are typed only for an agent not known yet, never alone.
 
-import { AGENT_DEFS, type AgentId } from './registry'
+import type { AgentId } from './registry'
 
 /** Typed for a prompt that is only attachments. */
 export const ATTACHMENTS_ONLY_PROMPT = 'See the attached files.'
@@ -25,7 +25,7 @@ export function isPromptAttachments(value: unknown): value is string[] {
 export function agentPromptInput(agentId: AgentId | null, prompt: string, attachments: readonly string[] = []): { text: string; context: string | null } {
   if (attachments.length === 0) return { text: prompt, context: null }
   const text = prompt.trim() ? prompt : ATTACHMENTS_ONLY_PROMPT
-  if (agentId && AGENT_DEFS[agentId].promptContextHook) {
+  if (agentId) {
     return { text, context: `Files attached to this prompt:\n${attachments.map((path) => `- ${path}`).join('\n')}` }
   }
   return { text: `${text}\n\n${attachments.join('\n')}`, context: null }

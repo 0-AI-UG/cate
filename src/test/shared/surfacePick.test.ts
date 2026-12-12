@@ -4,8 +4,7 @@
 // though the channel briefly still holds the surface session's.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { creatableDefinitions, sessionSnapshot } from '@client/host'
-import { surfaceReplacement } from '@panels/definitions'
+import { creatableDefinitions, sessionSnapshot, surfaceReplacement } from '@client/host'
 import type { PanelType } from '@workspace/document/contract'
 import { startSharedWorkspace, until, type SharedWorkspace } from '../sharedWorkspace'
 

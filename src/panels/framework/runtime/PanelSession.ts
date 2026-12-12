@@ -8,6 +8,7 @@ import type { Logger } from '@kernel/log/contract'
 import { RpcError } from '@kernel/rpc/contract'
 import type { Json, JsonObject, PanelId, PanelRecord } from '@workspace/document/contract'
 import type { DocumentService } from '@workspace/document/runtime'
+import type { PrepareCloseOp } from '../contract'
 
 /** Where an op came from: a client connection, or the runtime itself (the
  *  `cate` API, another session). */
@@ -89,12 +90,25 @@ export abstract class PanelSession<S extends JsonObject = JsonObject, Op = never
 
   /** Would removing the panels in `removing` (this one among them) lose this
    *  panel's work? Answers `RpcError('dirty')` then, null otherwise. Asked
-   *  before every removal the user did not choose to discard (11.2 rule 6). */
+   *  before every removal the user did not choose to discard, and by a
+   *  client's `prepareClose` before it asks the person (11.2 rule 6). */
   closeBlocker(_removing: ReadonlySet<PanelId>): RpcError | null { return null }
+
+  /** Brings up to date what `closeBlocker` answers from, when that can lag
+   *  behind. Awaited before the two places that can wait: `prepareClose` and
+   *  `cate panel close`. */
+  async refreshCloseBlocker(): Promise<void> {}
 
   async handleOp(op: unknown, ctx: OpContext): Promise<unknown> {
     if (this.disposed) throw new RpcError('gone', `panel ${this.panelId} is gone`)
     const kind = (op as { kind?: unknown } | null)?.kind
+    if (kind === 'prepareClose') {
+      const { closing } = op as PrepareCloseOp
+      await this.refreshCloseBlocker()
+      const blocker = this.closeBlocker(new Set([this.panelId, ...(Array.isArray(closing) ? closing : [])]))
+      if (blocker) throw blocker
+      return undefined
+    }
     const handler = typeof kind === 'string' && Object.prototype.hasOwnProperty.call(this.ops, kind)
       ? (this.ops as Record<string, (op: unknown, ctx: OpContext) => unknown>)[kind]
       : undefined

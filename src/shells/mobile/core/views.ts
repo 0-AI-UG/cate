@@ -6,7 +6,7 @@
 
 import type { SessionHandle } from '@client/connections'
 import { documentStoreFor } from '@client/document'
-import { acquireSession, sessionOwner, sessionSnapshot, subscribeSessions } from '@client/host'
+import { followSession, sessionSnapshot } from '@client/host'
 import { errorMessage } from '@kernel/interaction'
 import { isRpcError } from '@kernel/rpc/contract'
 import type { MobileBridge, MobileOpResult, MobileViewEvent } from '../contract'
@@ -48,9 +48,8 @@ export function createMobileViews(bridge: MobileBridge): MobileViews {
   const views = new Map<string, PanelView>()
 
   function openView<S>({ viewId, workspaceId, panelId }: PanelViewParams): PanelView<S> {
-    let owner: unknown = null
     let session: SessionHandle<S> | null = null
-    let offSession: (() => void) | null = null
+    let unfollow: (() => void) | null = null
     let closed = false
     const listeners: Array<(snapshot: S) => void> = []
     const closers: Array<() => void> = []
@@ -73,24 +72,6 @@ export function createMobileViews(bridge: MobileBridge): MobileViews {
       for (const listener of listeners) listener(snapshot)
       emit({ kind: 'snapshot', snapshot })
     }
-    const unsubscribe = () => {
-      offSession?.()
-      session?.release()
-      offSession = null
-      session = null
-    }
-    const follow = () => {
-      const next = sessionOwner(workspaceId)
-      if (next === owner) return
-      unsubscribe()
-      owner = next
-      session = acquireSession<S>(workspaceId, panelId)
-      if (!session) return
-      offSession = session.subscribe(update)
-      update()
-    }
-    const offConnections = subscribeSessions(follow)
-
     const view: PanelView<S> = {
       workspaceId,
       panelId,
@@ -105,8 +86,8 @@ export function createMobileViews(bridge: MobileBridge): MobileViews {
       close() {
         if (closed) return
         closed = true
-        offConnections()
-        unsubscribe()
+        unfollow?.()
+        session = null
         for (const closer of closers) closer()
         if (views.get(viewId) === view) views.delete(viewId)
       },
@@ -114,7 +95,13 @@ export function createMobileViews(bridge: MobileBridge): MobileViews {
     views.get(viewId)?.close()
     views.set(viewId, view as PanelView)
     // Extensions attach their listeners before the first snapshot.
-    queueMicrotask(() => { if (!closed) follow() })
+    queueMicrotask(() => {
+      if (closed) return
+      unfollow = followSession<S>(workspaceId, panelId, (next) => {
+        session = next
+        update()
+      })
+    })
     return view
   }
 

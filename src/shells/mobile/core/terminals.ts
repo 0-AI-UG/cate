@@ -5,14 +5,14 @@
 // acknowledged once the app has drawn it. Like every view, it draws the PTY's
 // grid, and fits the PTY to the grid it holds when the person asks.
 
-import type { WorkspaceConnection, SessionHandle } from '@client/connections'
-import { openClickedLink } from '@client/host'
+import type { SessionHandle } from '@client/connections'
+import { followSession, openClickedLink } from '@client/host'
+import { tryRuntimeFor } from '@kernel/rpc/client'
 import type { TerminalSnapshot } from '@panels/terminal/contract'
 import { bindTerminal, type TerminalBinding, type XtermLike } from '@services/terminal/client'
 import { osc8Target } from '@services/terminal/contract'
 import { bytesToBase64 } from '@workspace/files/contract'
 import type { MobileBridge, MobileTerminalEvent } from '../contract'
-import type { MobileClient } from './boot'
 
 /** The scrollback the app's terminal keeps (SwiftTerm's default): the
  *  screen it attaches with carries no more. */
@@ -41,7 +41,7 @@ function stateText(snapshot: TerminalSnapshot): string | null {
   }
 }
 
-export function createMobileTerminals(client: MobileClient, bridge: MobileBridge): MobileTerminals {
+export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
   const open = new Map<string, OpenTerminal>()
   const encoder = new TextEncoder()
 
@@ -73,10 +73,10 @@ export function createMobileTerminals(client: MobileClient, bridge: MobileBridge
       void emit(event).catch(() => {})
     }
 
-    // The panel's session names the live PTY; a restart names a new one.
-    let connection: WorkspaceConnection | null = null
+    // The panel's session names the live PTY; a restart names a new one, and
+    // a new connection a new handle.
     let session: SessionHandle<TerminalSnapshot> | null = null
-    let offSession: (() => void) | null = null
+    let boundTo: SessionHandle<TerminalSnapshot> | null = null
     let ptyId: string | null = null
     let binding: TerminalBinding | null = null
     let lastState = ''
@@ -87,8 +87,13 @@ export function createMobileTerminals(client: MobileClient, bridge: MobileBridge
       ptyId = null
     }
     const update = () => {
+      if (session !== boundTo) {
+        unbind()
+        boundTo = session
+      }
       const snapshot = session?.getSnapshot()?.snapshot
-      if (!snapshot || !connection) return
+      const runtime = tryRuntimeFor(workspaceId)
+      if (!snapshot || !runtime) return
       const state = { kind: 'state' as const, status: snapshot.status, text: stateText(snapshot) }
       const key = JSON.stringify(state)
       if (key !== lastState) {
@@ -101,28 +106,16 @@ export function createMobileTerminals(client: MobileClient, bridge: MobileBridge
       if (!ptyId) return
       binding = bindTerminal({
         terminal: screen,
-        process: connection.runtime.process,
+        process: runtime.process,
         id: ptyId,
         scrollback: APP_SCROLLBACK,
         onSize: tell,
       })
     }
-    const follow = () => {
-      const next = client.connections.get(workspaceId) ?? null
-      if (next === connection) return
-      unbind()
-      offSession?.()
-      session?.release()
-      offSession = null
-      session = null
-      connection = next
-      if (!connection) return
-      session = connection.subscribeSession<TerminalSnapshot>(panelId)
-      offSession = session.subscribe(update)
+    const unfollow = followSession<TerminalSnapshot>(workspaceId, panelId, (next) => {
+      session = next
       update()
-    }
-    const offConnections = client.connections.subscribe(follow)
-    follow()
+    })
 
     return {
       input(data) { for (const listener of [...dataListeners]) listener(data) },
@@ -136,10 +129,8 @@ export function createMobileTerminals(client: MobileClient, bridge: MobileBridge
       close() {
         if (closed) return
         closed = true
-        offConnections()
         unbind()
-        offSession?.()
-        session?.release()
+        unfollow()
       },
     }
   }

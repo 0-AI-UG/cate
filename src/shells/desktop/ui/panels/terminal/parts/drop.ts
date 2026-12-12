@@ -2,16 +2,18 @@
 // drag carries a line number, rendered as path:line (a VS Code-style
 // reference). The paths are the workspace's own (see `dropFilesInto`).
 
+import { shQuote } from '@runtime/daemon/contract'
+
 export interface DroppedRef {
   path: string
   /** 1-based line for a search-line drag; omitted for plain file drags. */
   line?: number
 }
 
-/** Shell-escape a single path (or path:line) for safe pasting. */
+/** Shell-escape a single path (or path:line) for safe pasting; a plain one
+ *  stays readable as it is. */
 function shellEscape(p: string): string {
-  if (/^[a-zA-Z0-9_./:@~=-]+$/.test(p)) return p
-  return "'" + p.replace(/'/g, "'\\''") + "'"
+  return /^[a-zA-Z0-9_./:@~=-]+$/.test(p) ? p : shQuote(p)
 }
 
 /** Join dropped refs into a space-separated, shell-escaped string. */

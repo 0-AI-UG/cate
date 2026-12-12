@@ -88,7 +88,7 @@ to add.
 | **Service** | Infrastructure more than one panel or caller uses: terminal, browser, agents. |
 | **Panel** | A session in the runtime, drawn by each shell's own view: terminal, editor, browser, review, canvas, surface. |
 | **Caller** | Whoever calls the `cate` API: the CLI in a terminal, a client. |
-| **Agent** | A provider CLI identity (claude-code, codex, cursor, grok, kiro, opencode, pi), static data in one registry (`AGENTS`). |
+| **Agent** | A provider CLI identity (claude-code, codex, opencode, pi), static data in one registry (`AGENTS`). |
 | **Agent session** | One conversation of an agent CLI running in a terminal panel's PTY, observed through injected hooks and pid presence. Every agent runs as its CLI in a terminal panel. |
 
 ## 3. Layers
@@ -159,7 +159,9 @@ Rules:
   never reaches for globals, singletons or Electron.
 - **Every file is on a side.** A panel's `definition.ts` is a contract, its
   `session.ts` and `runtime.ts` its runtime side. The CLI imports only
-  contracts, `kernel/rpc/client` and the definitions and API index files.
+  contracts, `kernel/rpc/client`, the definitions and API index files, and the
+  local transport's socket adapter (`runtime/transports/node/local`, nothing
+  but `node:net`).
 - **Services point one way.** `services/terminal` never imports
   `services/agents`; agents plugs into its extension points (10.1).
 - dependency-cruiser enforces these rules (`npm run lint:deps`), and a test
@@ -273,8 +275,9 @@ Generic machinery. The kernel knows no feature.
   never touches files; it uses the `DeviceStore` port each shell implements.
 - **`kernel/log`**: structured logging for every process.
 - **`kernel/interaction`**: the core's side of interaction, with no UI: the
-  `ClientUi` port, the theme schema and built-in themes, the action catalog
-  and the shortcut registry (12.4). The desktop components that draw them
+  `ClientUi` port, the theme schema and built-in themes, the action catalog,
+  the shortcut registry (12.4), and `errorMessage`, which puts error codes in
+  the words modules declare for them. The desktop components that draw them
   live in `shells/desktop/ui/kernel/interaction`.
 
 ## 7. Runtime
@@ -809,7 +812,7 @@ navigation, viewport and downloads.
 All agent logic runs in the runtime.
 
 - **contract**: the `AGENTS` registry. Each `AgentDef` declares its CLI
-  (command, resume, session store, prompt args, interrupt keys), skills
+  (command, resume, session store, interrupt keys), skills
   targets, process matching and hooks. Per-agent tables are total
   `Record<AgentId, ...>`, so a new agent is a compile error until every table
   has it. `PanelAgentState` carries what views show, computed in the runtime.
@@ -822,13 +825,16 @@ All agent logic runs in the runtime.
   - hook bridges and repo hook files (per `agentHookInjection`), hook
     ingestion, pid presence;
   - the **status** state machine, driven by hooks, pid presence, the input
-    the runtime sends, and the transcript where a CLI pushes no hook. There is
-    no screen scraping.
+    the runtime sends, and the transcript where a CLI pushes no hook. A CLI
+    that sends no hook until its first prompt (`reportsAtLaunch`) counts as at
+    its prompt once it has been up for three seconds with hooks it is known to
+    run and shows the cursor, which a TUI hides while it starts. While that is not known nothing is typed into it, and its panel says
+    why (`agentHooksIssue`). There is no screen scraping.
   - recorded edits per checkout in `agents/changes/`, matched against git to
     attribute commits; missing evidence never deletes a record.
   - session store readers and conversation reads. Identity comes from hooks,
     or from the transcript the exact agent process holds open; it is never
-    guessed from cwd or recency. A watched Codex, Claude Code or Cursor Agent
+    guessed from cwd or recency. A watched Codex or Claude Code
     transcript resumes parsing at the last complete line when the file grows.
   - resume stamps: a restored terminal resumes its stamped session.
   - live conversations (the `conversation` channel), with a generation that a
@@ -849,7 +855,9 @@ All agent logic runs in the runtime.
     limits where a CLI reports them.
 - **Starting an agent** (`cate.agent.start`): its CLI in a new terminal panel
   or an idle one, in a checkout or new worktree. Launch never waits for
-  inspection. Once started it is an agent panel like any other. The review
+  inspection. The CLI opens its interactive session, and the first prompt
+  takes the prompts' path like any other; it is dropped when the CLI exits
+  or never comes up. Once started it is an agent panel like any other. The review
   panel starts its reviewers the same way.
 - **terminal agents**: plug into the terminal service (hook env, status,
   resume, prompt submission, interrupt).
@@ -925,11 +933,15 @@ in each shell.
    `withSurface()` on the driving client (10.2).
 5. **Records are state, never commands** (5).
 6. **Only views reach the user, and only through `ClientUi`.** A view asks
-   before it sends the op and passes the answer in it (`close {discard:
+   before it sends the op and passes the answer in it (`openFile {discard:
    true}`, `saveAs {path}`). Sessions never ask: an op that would lose work
    without an explicit choice fails with `dirty`. `closePanels` runs each
    type's close guard, then sends one `removePanels` with the panels to
-   discard; the runtime checks the whole removal set and refuses one that
+   discard. A guard never re-derives what would be lost: it sends the
+   session's `prepareClose`, which every session answers from its
+   `closeBlocker` (after `refreshCloseBlocker`: a terminal looks at its
+   processes afresh, since a periodic scan misses a program just started), and asks the person only on `dirty`
+   (`sessionCloseGuard`); the runtime checks the whole removal set and refuses one that
    would lose work outside `discard`, whoever sent it. A test fails on a
    native call outside the port and on `clientUi()` in runtime code.
 7. **Explicit lifecycle.** A session is disposed only when its panel is
@@ -1061,6 +1073,14 @@ panel type in a menu by hand.
   gets a key, a palette entry and a native menu place like any other.
 - **Lists and menus have one keyboard** (`useListNavigation`, `MenuList`):
   arrows, Home/End, Enter and digits; Escape closes the topmost layer.
+- **Floating layers are one stack** (`dialogLayers`). Every dialog, menu
+  and popover registers on it when it opens; the topmost gets Escape. A
+  layer opened from inside another (a row's "⋯", a selector) is part of it
+  (`layerOwnership`). A modal opened while a layer is open covers it
+  (`coveredByModal`): a covered layer does not dismiss on an outside press
+  or a pointer leave (`useDismissableLayer`, `useHoverIntent`), so a menu's
+  confirm keeps the menu. It closes once the modal is gone, unless the
+  pointer is back on it.
 - **Menus have one shape per gesture.** Every menu's rows are a `MenuList`.
   A right click opens `showContextMenu(items)` at the pointer. An object's
   "⋯" (`MoreButton`) opens the same items, built once, under itself
@@ -1089,7 +1109,7 @@ code, **share** a workspace.
 - **The sidebar** opens on Threads: the agents across open workspaces that
   wait on the person (at its prompt, just opened or with its turn over, or
   asking something), in one list, and one warning for every agent whose
-  status does not reach Cate (hooks off or not approved). Threads are made of
+  status does not reach Cate (hooks off, not approved or not confirmed). Threads are made of
   agent states alone: a panel without an agent is never one. Both are built by
   `workspaceThreads` and `mergeThreads` in `services/agents/client`, the same on
   every shell; a thread names its machine with `machineName` from

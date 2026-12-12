@@ -3,26 +3,30 @@
 // beside the focused leaf (`newPanelNear`), or on the active canvas.
 
 import type { PanelPlacementOptions } from '@panels/framework/contract'
-import { tryRuntimeFor } from '@kernel/rpc/client'
-import { createPanel, createPanelFrom, newPanelNear, openLink, panelShowingFile, panelTypeOpening, revealPanel } from '@client/host'
+import { createPanel, createPanelFrom, newPanelNear, openLink, panelTypeOpening, type OpenedLink } from '@client/host'
 import { activeCanvasId, createPanelOnCanvas } from '../../client/layout/canvas'
 import type { FileLineLocation } from '@workspace/files/contract'
 import type { FileViewsHost } from '../../workspace/files'
 
-/** Opens one file in the type that `opens` files, reusing one already
- *  working on `path`; returns the editor panel. */
-export function openFile(workspaceId: string, path: string, placement: PanelPlacementOptions & { canvas?: boolean } = {}): string | null {
-  const type = panelTypeOpening('file')
-  if (!type) return null
-  const existing = panelShowingFile(workspaceId, type, path)
-  if (existing) {
-    void revealPanel(workspaceId, existing)
-    return existing
-  }
+type FilePlacement = PanelPlacementOptions & { canvas?: boolean }
+
+/** Opens one file through `openLink`, reusing a panel already working on
+ *  `path`; a new one goes beside the focused leaf, at `placement`, or on the
+ *  active canvas. With `at`, the file opens at that line. */
+export function openFile(
+  workspaceId: string,
+  path: string,
+  placement: FilePlacement = {},
+  at?: { line: number; column?: number },
+): Promise<OpenedLink> {
   const { canvas, ...rest } = placement
-  const canvasId = canvas ? activeCanvasId(workspaceId) : null
-  if (canvasId) return createPanelOnCanvas(workspaceId, canvasId, type, { filePath: path })
-  return createPanel(workspaceId, type, { near: newPanelNear(workspaceId), ...rest, filePath: path })
+  return openLink(workspaceId, { kind: 'file', path, ...at }, {
+    place(type, options) {
+      const canvasId = canvas ? activeCanvasId(workspaceId) : null
+      if (canvasId) return createPanelOnCanvas(workspaceId, canvasId, type, options)
+      return createPanel(workspaceId, type, { near: newPanelNear(workspaceId), ...rest, ...options })
+    },
+  })
 }
 
 /** Opens dropped files; a dropped search match (`location`) opens at its line. */
@@ -33,15 +37,9 @@ export function openDroppedFiles(
   location?: FileLineLocation | null,
 ): void {
   for (const path of paths) {
-    const panelId = openFile(workspaceId, path, placement)
-    if (panelId && location && location.path === path) revealLine(workspaceId, panelId, path, location.line, location.column)
+    const at = location && location.path === path ? { line: location.line, column: location.column } : undefined
+    void openFile(workspaceId, path, placement, at)
   }
-}
-
-/** Moves a file panel to a line (1-based column) through its session. */
-export function revealLine(workspaceId: string, panelId: string, path: string, line: number, column = 1): void {
-  const runtime = tryRuntimeFor(workspaceId)
-  void runtime?.session.op({ panelId, op: { kind: 'openFile', path, line, column } }).catch(() => {})
 }
 
 /** Opens a terminal in `cwd`; one a panel asked for goes through that
@@ -55,12 +53,11 @@ export function openTerminal(workspaceId: string, cwd: string, fromPanelId?: str
 
 export const fileViewsHost: FileViewsHost = {
   openFiles(workspaceId, paths, mode = 'dock') {
-    for (const path of paths) openFile(workspaceId, path, { canvas: mode === 'canvas' })
+    for (const path of paths) void openFile(workspaceId, path, { canvas: mode === 'canvas' })
   },
-  openFileFrom: (workspaceId, path, panelId) => openLink(workspaceId, { kind: 'file', path }, panelId ? { from: panelId } : {}),
+  openFileFrom: async (workspaceId, path, panelId) => (await openLink(workspaceId, { kind: 'file', path }, panelId ? { from: panelId } : {})) !== null,
   openMatch(workspaceId, path, line, column) {
-    const panelId = openFile(workspaceId, path)
-    if (panelId) revealLine(workspaceId, panelId, path, line, column)
+    void openFile(workspaceId, path, {}, { line, column })
   },
   openTerminal,
 }

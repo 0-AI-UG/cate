@@ -10,7 +10,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { createLogger } from '@kernel/log/contract'
 import { RUNTIME_STOP_DEADLINE_MS } from '../contract'
-import { ensureLocalEndpoint, readRuntimeInfo, socketAnswers } from '../node'
+import { ensureLocalEndpoint, pidAlive, readRuntimeInfo, socketAnswers } from '../node'
 
 const log = createLogger('runtime-socket')
 
@@ -84,7 +84,7 @@ async function withTakeoverLock<T>(dataDir: string, fn: () => Promise<T>): Promi
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
     const holder = Number(await fs.readFile(lock, 'utf-8').catch(() => ''))
-    if (!Number.isInteger(holder) || holder <= 0 || !alive(holder) || Date.now() > deadline) {
+    if (!Number.isInteger(holder) || holder <= 0 || !pidAlive(holder) || Date.now() > deadline) {
       await fs.rm(lock, { force: true })
       continue
     }
@@ -105,23 +105,14 @@ async function withTakeoverLock<T>(dataDir: string, fn: () => Promise<T>): Promi
 async function awaitPreviousOwner(dataDir: string, timeoutMs: number): Promise<void> {
   const pid = (await readRuntimeInfo(dataDir))?.pid
   if (!Number.isInteger(pid) || pid! <= 0 || pid === process.pid) return
-  if (!alive(pid!) || !(await isRuntimeProcess(pid!))) return
+  if (!pidAlive(pid!) || !(await isRuntimeProcess(pid!))) return
   const deadline = Date.now() + timeoutMs
-  while (alive(pid!) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50))
-  if (!alive(pid!)) return
+  while (pidAlive(pid!) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50))
+  if (!pidAlive(pid!)) return
   try { process.kill(pid!, 'SIGKILL') } catch { return }
   log.warn('sent SIGKILL to previous runtime pid %d after the socket stopped answering for %d ms', pid, timeoutMs)
   const killed = Date.now() + 2000
-  while (alive(pid!) && Date.now() < killed) await new Promise((resolve) => setTimeout(resolve, 20))
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
+  while (pidAlive(pid!) && Date.now() < killed) await new Promise((resolve) => setTimeout(resolve, 20))
 }
 
 /** Whether `pid` runs the daemon program (`runtime.cjs`). */

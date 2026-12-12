@@ -3,14 +3,14 @@
 // (`cate.agent.start`) and its changes in a review panel; keep-awake and
 // pushes. Failures come back as words.
 
+import { agentHostType } from '@client/host'
 import { runtimeFor } from '@kernel/rpc/client'
-import { isRpcError } from '@kernel/rpc/contract'
+import { errorMessage } from '@kernel/interaction'
 import { openAgentChanges } from '@panels/review/client'
 import { fsClient } from '@workspace/files/client'
 import { base64ToBytes } from '@workspace/files/contract'
 import type { MobileActionResult, MobileCoreMethods } from '../contract'
 import type { MobileAgents } from './agents'
-import { NOT_TAKEN } from './chatTimeline'
 import type { MobileConversations } from './conversations'
 import { placementOptions } from './placement'
 
@@ -23,27 +23,6 @@ export type ActionMethod =
   | 'agents.choices' | 'agents.start' | 'agents.review'
   | 'power.set' | 'push.device' | 'push.useCateConnect'
 
-/** The runtime's error codes in the words the app shows. */
-const WORDS: Record<string, string> = {
-  'agent-busy': 'The agent is in the middle of a turn.',
-  'agent-not-running': 'The agent is not running.',
-  'agent-panel-not-found': 'The agent\'s panel was closed.',
-  'agent-panel-unavailable': 'The agent\'s panel is not available.',
-  'agent-prompt-not-taken': NOT_TAKEN,
-  'prompt-required': 'Say what to work on first.',
-  untrusted: 'Trust this workspace on your computer first.',
-}
-
-export function wordsFor(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  if (WORDS[message]) return WORDS[message]
-  // A code with a hint after it (`agent-prompt-not-taken: ...`).
-  const code = message.split(':')[0]
-  if (code !== message && WORDS[code]) return WORDS[code]
-  if (isRpcError(error) && WORDS[error.code]) return WORDS[error.code]
-  return message
-}
-
 const ok: MobileActionResult = { ok: true }
 
 async function attempt(work: () => Promise<unknown>): Promise<MobileActionResult> {
@@ -51,7 +30,7 @@ async function attempt(work: () => Promise<unknown>): Promise<MobileActionResult
     await work()
     return ok
   } catch (error) {
-    return { ok: false, message: wordsFor(error) }
+    return { ok: false, message: errorMessage(error) }
   }
 }
 
@@ -88,7 +67,7 @@ export function createActionHandlers(agents: MobileAgents, conversations: Mobile
         const { path } = kind === 'image' ? await files.storeScreenshot(name, bytes) : await files.storeDownload(name, bytes)
         return { ok: true, path }
       } catch (error) {
-        return { ok: false, message: wordsFor(error) }
+        return { ok: false, message: errorMessage(error) }
       }
     },
     'agents.interrupt': ({ workspaceId, panelId }) =>
@@ -102,7 +81,7 @@ export function createActionHandlers(agents: MobileAgents, conversations: Mobile
       return { choices, canCreateWorktree }
     },
     async 'agents.start'({ workspaceId, prompt, attachments, agentId, worktree, placement }) {
-      const { near, position } = placementOptions('terminal', placement)
+      const { near, position } = placementOptions(agentHostType() ?? '', placement)
       try {
         const started = await runtimeFor(workspaceId).agents.start({
           prompt,
@@ -114,7 +93,7 @@ export function createActionHandlers(agents: MobileAgents, conversations: Mobile
         })
         return { ok: true, panelId: started.panelId }
       } catch (error) {
-        return { ok: false, message: wordsFor(error) }
+        return { ok: false, message: errorMessage(error) }
       }
     },
     async 'agents.review'({ workspaceId, panelId }) {

@@ -106,8 +106,7 @@ describe('agentHooks capability', () => {
     const states = await cap.inspectWorkspace(cwd, { approvals: true })
     expect(reader).toHaveBeenCalledWith(cwd, { env: undefined })
     expect(states.find((state) => state.agentId === 'codex')?.approvalDetection).toEqual(detection)
-    expect(states.filter((state) => state.approvalDetection?.source === 'signal').map((state) => state.agentId).sort()).toEqual(['claude-code', 'grok', 'opencode', 'pi'])
-    expect(states.filter((state) => state.approvalDetection?.source === 'unavailable').map((state) => state.agentId).sort()).toEqual(['cursor', 'kiro'])
+    expect(states.filter((state) => state.approvalDetection?.source === 'signal').map((state) => state.agentId).sort()).toEqual(['claude-code', 'opencode', 'pi'])
   })
 
   test('inspection without approvals never runs a CLI to read its config', async () => {
@@ -253,19 +252,6 @@ describe('agentHooks capability', () => {
       },
     })
 
-    const kiro = await send('kiro', { hook_event_name: 'UserPromptSubmit' })
-    expect(await kiro.text()).toBe('Use Browser panel "Docs".')
-
-    const cursor = await send('cursor', { hook_event_name: 'beforeSubmitPrompt' })
-    expect(cursor.status).toBe(200)
-    expect(await cursor.json()).toEqual({ additional_context: 'Use Browser panel "Docs".' })
-    const cursorStart = await send('cursor', { hook_event_name: 'sessionStart' })
-    expect(cursorStart.status).toBe(204)
-
-    const grok = await send('grok', { hookEventName: 'user_prompt_submit' })
-    expect(grok.status).toBe(204)
-    expect(await grok.text()).toBe('')
-
     const opencode = await send('opencode', {}, '/prompt-context')
     expect(await opencode.text()).toBe('Use Browser panel "Docs".')
 
@@ -276,9 +262,6 @@ describe('agentHooks capability', () => {
     const codexOff = await send('codex', { hook_event_name: 'UserPromptSubmit' })
     expect(codexOff.status).toBe(204)
     expect(await codexOff.text()).toBe('')
-    const cursorOff = await send('cursor', { hook_event_name: 'beforeSubmitPrompt' })
-    expect(cursorOff.status).toBe(204)
-    expect(await cursorOff.text()).toBe('')
     const opencodeOff = await send('opencode', {}, '/prompt-context')
     expect(await opencodeOff.text()).toBe('')
   })
@@ -526,52 +509,13 @@ describe('agentHooks capability', () => {
     expect(events).toEqual([])
   })
 
-  // Cross-vendor guard. grok scans .claude/settings.local.json (and
-  // .cursor/hooks.json) by default, so a grok session ALSO spawns the wrapper
-  // Cate injected for claude — with a grok payload. GROK_HOOK_EVENT is a
-  // reserved var grok's runner injects into every hook process it spawns, so
-  // it deterministically identifies the caller: the claude wrapper must stay
-  // silent when grok ran it, and the grok wrapper must stay silent when
-  // anything else did.
-  test.skipIf(!posix)('the bridge drops posts whose agent disagrees with GROK_HOOK_EVENT', async () => {
-    const posts: Array<{ agentId: string }> = []
-    const cap = makeCap({ onPost: (p) => { posts.push(p) } })
-    const events = collect(cap)
-    const { dir } = await cap.endpoint()
-    const baseEnv = await cap.envForPty('rpty-guard', { PATH: '/usr/bin:/bin' })
-
-    const fire = (agent: string, env: Record<string, string>, payload: object): Promise<void> =>
-      new Promise((resolve, reject) => {
-        const child = execFile(path.join(dir, `cate-hook-bridge-${agent}`), [], { env, timeout: 15_000 },
-          (err) => (err ? reject(err) : resolve()))
-        child.stdin!.end(JSON.stringify(payload))
-      })
-
-    const grokPayload = { hookEventName: 'session_start', sessionId: 'aaaaaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee', cwd: '/w' }
-    const grokEnv = { ...baseEnv, GROK_HOOK_EVENT: 'session_start' }
-
-    // grok ran the CLAUDE wrapper (compat scan) — dropped, not misattributed.
-    await fire('claude-code', grokEnv, grokPayload)
-    // claude ran the GROK wrapper — impossible in practice, but the guard is
-    // symmetric, so this drops too.
-    await fire('grok', baseEnv, grokPayload)
-    expect(posts, 'neither mismatched invocation reached the daemon').toEqual([])
-    expect(events).toEqual([])
-
-    // The matching pair posts normally.
-    await fire('grok', grokEnv, grokPayload)
-    await waitFor(() => events.length === 1)
-    expect(events[0]).toMatchObject({ agentId: 'grok', kind: 'session-start', sessionId: grokPayload.sessionId })
-    expect(posts).toEqual([{ terminalId: 'rpty-guard', agentId: 'grok', pid: process.pid }])
-  })
-
   test('prepareWorkspace writes every agent hook file and git-excludes them', async () => {
     const cap = makeCap()
     const cwd = tmpDir('ws')
     mkdirSync(path.join(cwd, '.git')) // enough of a repo for info/exclude
     // 'auto' (the default) injects only where the agent's config folder already
     // exists — seed every folder so this covers every file writer.
-    for (const id of ['claude-code', 'codex', 'cursor', 'grok', 'opencode', 'kiro'] as const) {
+    for (const id of ['claude-code', 'codex', 'opencode'] as const) {
       mkdirSync(path.join(cwd, agentHookFolder(id)!))
     }
 
@@ -604,57 +548,15 @@ describe('agentHooks capability', () => {
       timeout: 60,
     })
 
-    // cursor discovers <workspace>/.cursor/hooks.json itself — its schema is
-    // the flat {version, hooks: {event: [{command}]}} shape.
-    const cursorHooks = JSON.parse(readFileSync(path.join(cwd, '.cursor', 'hooks.json'), 'utf-8')) as {
-      version: number
-      hooks: Record<string, Array<{ command: string }>>
-    }
-    expect(cursorHooks.version).toBe(1)
-    expect(cursorHooks.hooks.sessionStart[0].command).toBe(
-      bridgeHookCommand(
-        path.join(dir, posix ? 'cate-hook-bridge-cursor' : 'cate-hook-bridge-cursor.cmd'),
-        process.platform,
-      ),
-    )
-
-    // grok merges every *.json in <project>/.grok/hooks; Cate owns cate-hook.json
-    // there. CamelCase event keys, 60s timeout, PreToolUse deliberately absent.
-    const grokHooks = JSON.parse(readFileSync(path.join(cwd, '.grok', 'hooks', 'cate-hook.json'), 'utf-8')) as {
-      hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>
-    }
-    expect(Object.keys(grokHooks.hooks)).toContain('Notification')
-    expect(Object.keys(grokHooks.hooks)).toContain('StopFailure')
-    expect(Object.keys(grokHooks.hooks)).toContain('StopCancelled')
-    expect(grokHooks.hooks.PreToolUse).toBeUndefined()
-    expect(grokHooks.hooks.SessionStart[0].hooks[0]).toMatchObject({
-      command: bridgeHookCommand(
-        path.join(dir, posix ? 'cate-hook-bridge-grok' : 'cate-hook-bridge-grok.cmd'),
-        process.platform,
-      ),
-      timeout: 60,
-    })
-
-    const kiroHooks = JSON.parse(readFileSync(path.join(cwd, '.kiro', 'hooks', 'cate-hook.json'), 'utf-8')) as {
-      version: string
-      hooks: Array<{ trigger: string }>
-    }
-    expect(kiroHooks.version).toBe('v1')
-    expect(kiroHooks.hooks.map((hook) => hook.trigger)).toContain('SessionStart')
-
     const exclude = readFileSync(path.join(cwd, '.git', 'info', 'exclude'), 'utf-8')
     expect(exclude).toContain('/.claude/settings.local.json')
     expect(exclude).toContain('/.codex/hooks.json')
-    expect(exclude).toContain('/.cursor/hooks.json')
-    expect(exclude).toContain('/.grok/hooks/cate-hook.json')
-    expect(exclude).toContain('/.kiro/hooks/cate-hook.json')
 
     // Idempotent: a second prepare does not duplicate exclude lines.
     await cap.prepareWorkspace(cwd)
     const exclude2 = readFileSync(path.join(cwd, '.git', 'info', 'exclude'), 'utf-8')
     expect(exclude2.split('\n').filter((l) => l === '/.claude/settings.local.json').length).toBe(1)
     expect(exclude2.split('\n').filter((l) => l === '/.codex/hooks.json').length).toBe(1)
-    expect(exclude2.split('\n').filter((l) => l === '/.kiro/hooks/cate-hook.json').length).toBe(1)
   })
 
   test('prepareWorkspace never touches the user home dir or a non-absolute cwd', async () => {
@@ -670,7 +572,7 @@ describe('agentHooks capability', () => {
     const cap = makeCap()
     // The guard actually short-circuits prepareWorkspace: forcing every agent
     // 'on' would otherwise write into home, so a clean home subtree proves it.
-    const forceOn = { 'claude-code': 'on', codex: 'on', cursor: 'on', kiro: 'on' } as const
+    const forceOn = { 'claude-code': 'on', codex: 'on' } as const
     await cap.prepareWorkspace(home, forceOn)
     await cap.prepareWorkspace('', forceOn)
     expect(existsSync(path.join(home, '.codex', 'hooks.json'))).toBe(false)
@@ -697,8 +599,6 @@ describe('agentHooks capability', () => {
     await capNone.prepareWorkspace(cwd2)
     expect(existsSync(path.join(cwd2, '.claude'))).toBe(false)
     expect(existsSync(path.join(cwd2, '.codex'))).toBe(false)
-    expect(existsSync(path.join(cwd2, '.cursor'))).toBe(false)
-    expect(existsSync(path.join(cwd2, '.kiro'))).toBe(false)
   })
 
   test('auto injects only agents whose config folder already exists', async () => {
@@ -712,8 +612,6 @@ describe('agentHooks capability', () => {
     expect(existsSync(path.join(cwd, '.codex', 'hooks.json'))).toBe(true)
     // The rest have no folder → auto skips them (no litter).
     expect(existsSync(path.join(cwd, '.claude'))).toBe(false)
-    expect(existsSync(path.join(cwd, '.cursor'))).toBe(false)
-    expect(existsSync(path.join(cwd, '.kiro'))).toBe(false)
   })
 
   test('auto also uses the base workspace folder signal but writes only in the linked worktree', async () => {
@@ -729,8 +627,6 @@ describe('agentHooks capability', () => {
     expect(existsSync(path.join(baseCwd, '.claude', 'settings.local.json'))).toBe(false)
     // Other agents remain gated when their folder is absent in both checkouts.
     expect(existsSync(path.join(worktreeCwd, '.codex'))).toBe(false)
-    expect(existsSync(path.join(worktreeCwd, '.cursor'))).toBe(false)
-    expect(existsSync(path.join(worktreeCwd, '.kiro'))).toBe(false)
   })
 
   test("'on' injects with no pre-existing folder; 'off' strips our entries but keeps the user's", async () => {
@@ -806,10 +702,8 @@ describe('agentHooks capability', () => {
 
     expect(byId.codex).toMatchObject({ folderPresent: true, injected: true })
     expect(byId['claude-code']).toMatchObject({ folderPresent: true, injected: false })
-    expect(byId.cursor).toMatchObject({ folderPresent: false, injected: false })
     // opencode injects a repo file like every other agent.
     expect(byId.opencode).toMatchObject({ folderPresent: false, injected: false })
-    expect(byId.kiro).toMatchObject({ folderPresent: false, injected: false })
     // Every agent carries a display name for the UI.
     expect(states.every((s) => s.displayName.length > 0)).toBe(true)
   })
@@ -971,68 +865,23 @@ describe('agentHooks interrupt recovery', () => {
     expect(synthEnds(events)).toHaveLength(0)
   })
 
-  test('a self-healing agent (cursor) arms no watch', async () => {
+  test('a self-healing agent (codex) arms no watch', async () => {
     const cap = makeCap({ interruptPollMs: 20 })
     const events = collect(cap)
     const { url, tokenFor } = await cap.endpoint()
     const transcript = transcriptFile('')
 
-    await post(url, tokenFor('t-cur'), {
-      agentId: 'cursor',
-      terminalId: 't-cur',
-      payload: { hook_event_name: 'beforeSubmitPrompt', conversation_id: 'x', workspace_roots: ['/w'] },
+    await post(url, tokenFor('t-cdx'), {
+      agentId: 'codex',
+      terminalId: 't-cdx',
+      payload: { hook_event_name: 'UserPromptSubmit', session_id: 'x', cwd: '/w', transcript_path: transcript },
     })
     await waitFor(() => events.some((e) => e.kind === 'turn-start'))
-    // cursor self-heals via a real stop hook, so its transcript is never
+    // codex self-heals via a real Interrupt hook, so its transcript is never
     // watched — even a marker in it does nothing.
     appendFileSync(transcript, CLAUDE_INTERRUPT)
     await sleep(120)
     expect(synthEnds(events)).toHaveLength(0)
-  })
-  test('kiro: Ctrl-C during a hook-proven turn synthesizes turn-end; outside a turn or for other agents it does not', async () => {
-    const cap = makeCap()
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    const turn = (terminalId: string, agentId: string, payload: Record<string, unknown>) =>
-      post(url, tokenFor(terminalId), { agentId, terminalId, payload })
-
-    // Kiro reports neither a hook nor a transcript marker on interrupt.
-    await turn('t-kiro', 'kiro', { hook_event_name: 'SessionStart', session_id: 'k1', cwd: '/w' })
-    cap.noteInput('t-kiro', '\x03')
-    expect(synthEnds(events)).toHaveLength(0)
-    await turn('t-kiro', 'kiro', { hook_event_name: 'UserPromptSubmit', session_id: 'k1', cwd: '/w' })
-    cap.noteInput('t-kiro', '\x03')
-    expect(synthEnds(events)).toMatchObject([{ agentId: 'kiro', terminalId: 't-kiro', sessionId: 'k1' }])
-    cap.noteInput('t-kiro', '\x03')
-    expect(synthEnds(events)).toHaveLength(1)
-
-    // Claude recovers from its transcript instead, so its Ctrl-C is ignored.
-    await turn('t-cl', 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'c1', cwd: '/w' })
-    cap.noteInput('t-cl', '\x03')
-    expect(synthEnds(events)).toHaveLength(1)
-  })
-
-  test('kiro: an exited agent\'s in-flight turn is dropped, so a later Ctrl-C cannot end (and re-stamp) the dead session', async () => {
-    const cap = makeCap()
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    await post(url, tokenFor('t-kiro'), { agentId: 'kiro', terminalId: 't-kiro', payload: { hook_event_name: 'UserPromptSubmit', session_id: 'k1', cwd: '/w' } })
-    cap.noteAgentExited('t-kiro')
-    cap.noteInput('t-kiro', '\x03')
-    expect(synthEnds(events)).toHaveLength(0)
-  })
-
-  test('kiro: a late turn-end for a replaced turn keeps the follow-up turn in flight', async () => {
-    const cap = makeCap()
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    const hook = (payload: Record<string, unknown>) =>
-      post(url, tokenFor('t-kiro'), { agentId: 'kiro', terminalId: 't-kiro', payload: { session_id: 'k1', cwd: '/w', ...payload } })
-    await hook({ hook_event_name: 'UserPromptSubmit', turn_id: 'a' })
-    await hook({ hook_event_name: 'UserPromptSubmit', turn_id: 'b' })
-    await hook({ hook_event_name: 'Stop', turn_id: 'a' })
-    cap.noteInput('t-kiro', '\x03')
-    expect(synthEnds(events)).toMatchObject([{ sessionId: 'k1', turnId: 'b' }])
   })
 })
 

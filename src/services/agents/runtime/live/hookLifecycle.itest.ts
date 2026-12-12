@@ -32,12 +32,6 @@ function relocatedStore(agentId: AgentId, env: Record<string, string>): [string,
   switch (agentId) {
     case 'claude-code': return ['.claude/projects', path.join(env.CLAUDE_CONFIG_DIR, 'projects')]
     case 'codex': return ['.codex/sessions', path.join(env.CODEX_HOME, 'sessions')]
-    // Cursor writes its transcript from what its own service streams, which
-    // the fake provider does not: its reader is pinned by unit fixtures.
-    case 'cursor': return ['.cursor/projects', path.join(env.CURSOR_DATA_DIR, 'projects')]
-    case 'grok': return ['.grok/sessions', path.join(env.GROK_HOME, 'sessions')]
-    // Kiro V3 keeps them under KIRO_HOME; earlier versions under HOME.
-    case 'kiro': return ['.kiro/sessions', existsSync(path.join(env.KIRO_HOME, 'sessions')) ? path.join(env.KIRO_HOME, 'sessions') : path.join(env.HOME, '.kiro', 'sessions')]
     case 'pi': return ['.pi/agent/sessions', path.join(env.PI_CODING_AGENT_DIR, 'sessions')]
     case 'opencode': return ['.local/share/opencode', path.join(env.XDG_DATA_HOME, 'opencode')]
   }
@@ -104,11 +98,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
         const edit = {
           'claude-code': { name: 'Write', arguments: { file_path: path.join(cwd, 'created.txt'), content: 'after\n' } },
           codex: { name: 'apply_patch', arguments: '*** Begin Patch\n*** Add File: created.txt\n+after\n*** End Patch' },
-          grok: { name: 'write', arguments: { file_path: path.join(cwd, 'created.txt'), content: 'after\n' } },
           pi: { name: 'write', arguments: { path: path.join(cwd, 'created.txt'), content: 'after\n' } },
           opencode: { name: 'write', arguments: { filePath: path.join(cwd, 'created.txt'), content: 'after\n' } },
-          kiro: { name: 'fs_write', arguments: { path: path.join(cwd, 'created.txt'), text: 'after\n' } },
-          cursor: { name: 'Write', arguments: { path: path.join(cwd, 'created.txt'), text: 'after\n' } },
         }[agentId]
         let recovering = false
         let followupAnswer: string | undefined
@@ -116,20 +107,17 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
         const shell = {
           'claude-code': { name: 'Bash', arguments: { command, description: 'Lifecycle fixture command' } },
           codex: { name: 'exec_command', arguments: { cmd: command, sandbox_permissions: 'require_escalated', justification: 'Run the disposable lifecycle fixture command?' } },
-          grok: { name: 'run_terminal_command', arguments: { command, description: 'Lifecycle fixture command' } },
           pi: { name: 'bash', arguments: { command } },
           opencode: { name: 'bash', arguments: { command, description: 'Lifecycle fixture command' } },
-          kiro: { name: 'execute_bash', arguments: { command } },
-          cursor: { name: 'Shell', arguments: { command } },
         }[agentId]
         const tool = scenario === 'edit' ? edit : shell
-        const provider = await createHookMockProvider({ reply: (input, protocol) => {
+        const provider = await createHookMockProvider({ reply: (input) => {
           const data = JSON.stringify(input)
           if (scenario === 'automatic-approval' && agentId === 'codex' && data.includes('risk_level')) return { type: 'text', text: JSON.stringify({ risk_level: 'low', user_authorization: 'high', outcome: 'allow', rationale: 'Only the disposable fixture file is removed.' }) }
           if (['resume', 'session-end', 'session-reset', 'session-metadata'].includes(scenario)) return { type: 'text', text: followupAnswer }
-          if (scenario === 'interrupt') return { type: 'text', text: followupAnswer, hold: !recovering && (data.includes('CATE_LIFECYCLE') || protocol.endsWith('/RunSSE')) }
+          if (scenario === 'interrupt') return { type: 'text', text: followupAnswer, hold: !recovering && data.includes('CATE_LIFECYCLE') }
           if (scenario === 'provider-failure' && data.includes('CATE_LIFECYCLE')) return { type: 'error' }
-          return (agentId === 'cursor' && protocol.endsWith('/RunSSE')) || data.includes('CATE_LIFECYCLE') && data.includes(tool.name) && !data.includes('call_cate_lifecycle')
+          return data.includes('CATE_LIFECYCLE') && data.includes(tool.name) && !data.includes('call_cate_lifecycle')
             ? { type: 'tool', ...tool } : { type: 'text' }
         } })
         const proxy = createServer((req, res) => {
@@ -231,7 +219,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
                 return undefined
               }
               if (scenario === 'interrupt') {
-                if (!streamingAt && provider.modelInputs.some(({ input, protocol }) => JSON.stringify(input).includes('CATE_LIFECYCLE') || protocol.endsWith('/RunSSE'))) streamingAt = Date.now()
+                if (!streamingAt && provider.modelInputs.some(({ input }) => JSON.stringify(input).includes('CATE_LIFECYCLE'))) streamingAt = Date.now()
                 // The keys the terminal agents' interrupt types, 500ms apart.
                 const keys = AGENT_DEFS[agentId].interruptKeys
                 if (streamingAt && interruptKeysSent < keys.length && Date.now() - streamingAt > 1500 && Date.now() - interruptedAt > 500) {
@@ -264,9 +252,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
                 // the number it shows.
                 const claudeNo = screen.match(/(\d)\.\s+No\b/)?.[1]
                 const keys = scenario === 'permission-deny'
-                  ? agentId === 'pi' ? '\x1b[B\r' : agentId === 'grok' ? '4\r' : agentId === 'opencode' ? '\x1b[C\x1b[C\r'
+                  ? agentId === 'pi' ? '\x1b[B\r' : agentId === 'opencode' ? '\x1b[C\x1b[C\r'
                     : agentId === 'claude-code' && claudeNo ? claudeNo : '\x1b[B\x1b[B\r'
-                  : agentId === 'grok' ? '3\r' : '\r'
+                  : '\r'
                 if (keys.length > 1) {
                   approvalEnterAt = Date.now()
                   hooks.noteInput(terminalId, keys.slice(0, -1))
@@ -286,7 +274,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
                 try { if (!(await readFile(transcript, 'utf8')).includes(provider.answer)) return false } catch { return false }
               }
               // The CLI's own record is read below: let it write the turn first.
-              if (scenario === 'edit' && agentId !== 'cursor') {
+              if (scenario === 'edit') {
                 const session = events.find((event) => event.sessionId)
                 if (!session || !recorded(await readSession(agentId, env, directory, session))) return false
               }
@@ -314,7 +302,6 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             expect(events.filter((event) => event.kind === 'turn-start').length).toBeGreaterThanOrEqual(2)
             // Transcript- and input-recovered interrupts are marked by the runtime.
             if (AGENT_HOOK_SPECS[agentId].interrupt.via !== 'hook') expect(events.some((event) => event.kind === 'turn-end' && event.interrupted)).toBe(true)
-            if (agentId === 'cursor') expect(posts.some((post) => post.hook_event_name === 'stop' && post.status === 'aborted')).toBe(true)
           }
           if (scenario === 'resume') {
             const session = events.find((event) => event.sessionId)?.sessionId
@@ -322,7 +309,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             const resumeArgs = AGENT_DEFS[agentId].resume.args!(session!)!
             const commonArgs = launch.args.slice(0, -1)
             let args: string[]
-            if (agentId === 'codex' || agentId === 'kiro') args = [...resumeArgs, 'CATE_RESUMED']
+            if (agentId === 'codex') args = [...resumeArgs, 'CATE_RESUMED']
             else if (agentId === 'opencode') args = [...commonArgs.slice(0, -1), ...resumeArgs]
             else args = [...commonArgs, ...resumeArgs, 'CATE_RESUMED']
             const boundary = events.length
@@ -352,21 +339,17 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             if (agentId === 'claude-code') expect(events.some((event) => event.kind === 'session-end' && event.conversationReset)).toBe(true)
             const requests = provider.inputText.slice(resetRequestBoundary)
             expect(current.sessionId, 'native reset selects a different conversation').not.toBe(first.sessionId)
-            if (agentId !== 'cursor') {
-              expect(requests.some((input) => input.includes(resetPrompt)), `new prompt reached the model; native submit: ${JSON.stringify(current.raw)}`).toBe(true)
-              expect(requests.every((input) => !input.includes('CATE_LIFECYCLE')), 'reset removed old model context').toBe(true)
-            }
-            if (agentId !== 'cursor') {
-              const messages = await readSession(agentId, env, directory, current)
-              expect(messages?.some((message) => message.text.includes(resetPrompt)), 'new conversation is readable').toBe(true)
-              expect(messages?.every((message) => !message.text.includes('CATE_LIFECYCLE')), 'reader dropped old messages').toBe(true)
-            }
+            expect(requests.some((input) => input.includes(resetPrompt)), `new prompt reached the model; native submit: ${JSON.stringify(current.raw)}`).toBe(true)
+            expect(requests.every((input) => !input.includes('CATE_LIFECYCLE')), 'reset removed old model context').toBe(true)
+            const resetMessages = await readSession(agentId, env, directory, current)
+            expect(resetMessages?.some((message) => message.text.includes(resetPrompt)), 'new conversation is readable').toBe(true)
+            expect(resetMessages?.every((message) => !message.text.includes('CATE_LIFECYCLE')), 'reader dropped old messages').toBe(true)
             // Switch back to a saved conversation under the same terminal id.
             // This uses production resume argv and the real CLI's saved history.
             const common = launch.args.slice(0, -1)
             const resume = AGENT_DEFS[agentId].resume.args!(first.sessionId!)!
             const switchPrompt = `CATE_SWITCHED_BACK_${randomUUID()}`
-            const args = agentId === 'codex' || agentId === 'kiro' ? [...resume, switchPrompt]
+            const args = agentId === 'codex' ? [...resume, switchPrompt]
               : agentId === 'opencode' ? [...common.slice(0, -1), ...resume]
                 : [...common, ...resume, switchPrompt]
             followupAnswer = provider.answer + '-switched-back'
@@ -384,11 +367,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             expect(conversationResets, 'switching conversations emits another boundary').toBe(2)
             expect(events.slice(boundary).some((event) => event.kind === 'turn-start')).toBe(true)
             expect(events.slice(boundary).filter((event) => event.kind === 'turn-start').every((event) => event.sessionId === first.sessionId)).toBe(true)
-            if (agentId !== 'cursor') {
-              const messages = await readSession(agentId, env, directory, first)
-              expect(messages?.some((message) => message.text.includes('CATE_LIFECYCLE')), 'original history is restored').toBe(true)
-              expect(messages?.every((message) => !message.text.includes(resetPrompt)), 'other conversation is absent').toBe(true)
-            }
+            const restored = await readSession(agentId, env, directory, first)
+            expect(restored?.some((message) => message.text.includes('CATE_LIFECYCLE')), 'original history is restored').toBe(true)
+            expect(restored?.every((message) => !message.text.includes(resetPrompt)), 'other conversation is absent').toBe(true)
           }
           if (scenario === 'edit') {
             expect(await readFile(path.join(cwd, 'created.txt'), 'utf8')).toBe('after\n')
@@ -426,9 +407,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           if (scenario === 'edit') {
             // The edit is one step, named by the file it wrote, for every CLI.
             expect(steps.map((step) => step.subject), 'the edit\'s step names the file').toEqual(['created.txt'])
-            expect(steps[0].tool).toBe(agentId === 'cursor' ? 'Edit' : edit.name)
+            expect(steps[0].tool).toBe(edit.name)
           }
-          if (scenario === 'edit' && agentId !== 'cursor') {
+          if (scenario === 'edit') {
             // The CLI's own record dates the prompt, so the step lands in its
             // turn, before the reply; a turn from before steps were kept
             // shows a ghost instead.

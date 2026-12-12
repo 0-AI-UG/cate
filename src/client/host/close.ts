@@ -8,6 +8,8 @@
 
 import { removalSet, type PanelId, type PanelRecord } from '@workspace/document/contract'
 import { clientUi } from '@kernel/interaction'
+import { isRpcError, type RpcError } from '@kernel/rpc/contract'
+import type { PrepareCloseOp } from '@panels/framework/contract'
 import type { SessionHandle } from '@client/connections'
 import { documentStoreFor } from '@client/document'
 import { acquireSession } from './sessions'
@@ -25,6 +27,28 @@ export interface CloseGuardContext {
  *  dropping its unsaved work (the answer travels in the removal op, 11.2
  *  rule 6). It may send session ops first (save) with the user's answer. */
 export type CloseGuard = (context: CloseGuardContext) => Promise<boolean | 'discard'> | boolean | 'discard'
+
+/** Answers a close the panel's session refused: `blocker` is its `dirty`
+ *  error, with the session's words and data. Resolves like a `CloseGuard`. */
+export type DirtyCloseAnswer = (context: CloseGuardContext & { session: SessionHandle }, blocker: RpcError) => Promise<boolean | 'discard'> | boolean | 'discard'
+
+/** The close guard of a type whose session decides what closing would lose:
+ *  it asks the session (`prepareClose`) and asks the person only when the
+ *  session answers `dirty`. Without a session the runtime still refuses a
+ *  removal that would lose work. */
+export function sessionCloseGuard(onDirty: DirtyCloseAnswer): CloseGuard {
+  return async (context) => {
+    const { session } = context
+    if (!session) return true
+    try {
+      await session.send({ kind: 'prepareClose', closing: [...context.closing] } satisfies PrepareCloseOp)
+      return true
+    } catch (err) {
+      if (!isRpcError(err, 'dirty')) throw err
+      return onDirty({ ...context, session }, err)
+    }
+  }
+}
 
 /** A close the guards agreed to, and the panels whose work it drops. */
 export interface ConfirmedClose {

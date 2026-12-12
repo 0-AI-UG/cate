@@ -273,7 +273,7 @@ struct Agent: Decodable, Equatable {
 
 /// Why an agent's status does not reach Cate (`MobileAgent.hooks`).
 struct AgentHooks: Decodable, Equatable, Hashable {
-    /// `off` or `needsApproval`.
+    /// `off`, `needsApproval` or `unconfirmed`.
     let issue: String
     /// The status line's short label: `Hooks off`, `Hooks need approval`.
     let label: String
@@ -517,8 +517,6 @@ struct AnyJSON: Decodable, Sendable {
 struct ActionResult: Decodable {
     let ok: Bool
     let message: String?
-    /// `panel.setWorktree`: the panel is busy; switching stops what runs.
-    var dirty: Bool?
 }
 
 /// `agents.start`'s answer.

@@ -12,5 +12,5 @@ registerPanelCloseGuard('editor', editorCloseGuard)
 registerEditorPathActions()
 
 export { installEditorSettings, type EditorSettingsSource } from './editorSettings'
-export { closeEditor, confirmUnsaved } from './editorActions'
+export { confirmUnsaved } from './editorActions'
 export { editorCloseGuard } from './closeGuard'

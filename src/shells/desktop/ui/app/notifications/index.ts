@@ -5,6 +5,5 @@
 export {
   createNotificationDisplay,
   runNotificationAction,
-  onNotificationFocus,
   type NotificationDisplayDeps,
 } from './display'

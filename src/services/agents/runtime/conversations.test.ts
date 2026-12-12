@@ -36,6 +36,7 @@ function setup() {
     onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     onStep: (listener) => { stepListeners.add(listener); return () => { stepListeners.delete(listener) } },
     onConversationReset: (listener) => { resetListeners.add(listener); return () => { resetListeners.delete(listener) } },
+    notePromptsPending: () => {},
     dispose: () => {},
   }
   const step = (panelId: string, next: AgentStep) => { for (const listener of stepListeners) listener(panelId, next) }
@@ -43,7 +44,7 @@ function setup() {
   const prompts = createAgentPrompts({ panels, terminals })
   const setStatus = (status: AgentStatus, activeSession = session) => {
     states.set('p1', {
-      panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', contextPolicy: null, status,
+      panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', status,
       present: true, canReceivePrompt: status === 'waitingForInput', session: activeSession,
     })
     for (const listener of listeners) listener('p1')

@@ -33,28 +33,10 @@ const fixtures: AgentLifecycleFixture[] = [
     turnEnd: { hook_event_name: 'Stop', session_id: SESSION },
   },
   {
-    agentId: 'cursor',
-    sessionStart: { hook_event_name: 'sessionStart', session_id: SESSION, workspace_roots: ['/workspace'] },
-    turnStart: { hook_event_name: 'beforeSubmitPrompt', session_id: SESSION, workspace_roots: ['/workspace'] },
-    turnEnd: { hook_event_name: 'stop', session_id: SESSION, workspace_roots: ['/workspace'] },
-  },
-  {
-    agentId: 'grok',
-    sessionStart: { hookEventName: 'session_start', sessionId: SESSION },
-    turnStart: { hookEventName: 'user_prompt_submit', sessionId: SESSION },
-    turnEnd: { hookEventName: 'stop', sessionId: SESSION },
-  },
-  {
     agentId: 'opencode',
     sessionStart: { type: 'session.created', sessionID: SESSION },
     turnStart: { type: 'session.status', sessionID: SESSION, status: { type: 'busy' } },
     turnEnd: { type: 'session.status', sessionID: SESSION, status: { type: 'idle' } },
-  },
-  {
-    agentId: 'kiro',
-    sessionStart: { hook_event_name: 'agentSpawn', session_id: SESSION },
-    turnStart: { hook_event_name: 'userPromptSubmit', session_id: SESSION },
-    turnEnd: { hook_event_name: 'stop', session_id: SESSION },
   },
 ]
 
@@ -75,15 +57,6 @@ const permissionFixtures: PermissionFixture[] = [
       session_id: SESSION,
       turn_id: 'turn-1',
       tool_name: 'Bash',
-    },
-  },
-  {
-    agentId: 'grok',
-    turnStart: { hookEventName: 'user_prompt_submit', sessionId: SESSION },
-    permissionWait: {
-      hookEventName: 'notification',
-      notificationType: 'permission_prompt',
-      sessionId: SESSION,
     },
   },
   {
@@ -248,9 +221,6 @@ describe('coding-agent hook status integration', () => {
   })
 
   it.each([
-    ['cursor', { hook_event_name: 'beforeShellExecution', command: 'echo ok' }],
-    ['kiro', { hook_event_name: 'PreToolUse', tool_name: 'execute_bash' }],
-    ['grok', { hookEventName: 'pre_tool_use', toolName: 'run_terminal_command' }],
     ['opencode', { type: 'tool.execute.before' }],
   ] as const)('%s ordinary tool checks never imply a human wait', (agentId, raw) => {
     emit(agentId, fixtures.find((f) => f.agentId === agentId)!.turnStart)

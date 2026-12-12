@@ -4,6 +4,7 @@ import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
 import { installMockClientUi } from '../../test/clientUi'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../test/clientWorkspace'
+import { createPanel } from './createPanel'
 import { registerPanelDefinitions } from './definitions'
 import { installLinkSettings, openClickedLink, openLink } from './links'
 import { installCanvasTargetPicker, type CanvasTargetRequest } from './panelTargetPicker'
@@ -25,6 +26,8 @@ const fixture = () => buildDocument([
 
 let ws: TestWorkspace | null = null
 const ops = vi.fn(async () => undefined)
+/** The workspace's links: `/repo/link.ts` is another name of `/repo/open.ts`. */
+const realPaths = vi.fn(async ({ paths }: { paths: string[] }) => paths.map((path) => path === '/repo/link.ts' ? '/repo/open.ts' : path))
 afterEach(() => {
   ws?.detach()
   ws = null
@@ -36,7 +39,7 @@ afterEach(() => {
 
 function attach(): TestWorkspace {
   ws = attachTestWorkspace('w', fixture())
-  setRuntimeResolver(() => ({ session: { op: ops } }) as unknown as RuntimeProxy)
+  setRuntimeResolver(() => ({ session: { op: ops }, file: { realPaths } }) as unknown as RuntimeProxy)
   return ws
 }
 
@@ -45,8 +48,9 @@ const newOf = (w: TestWorkspace, type: string) => Object.values(w.confirmed().pa
 describe('openLink', () => {
   it('opens a web URL in a panel placed from the panel it was clicked in', async () => {
     const w = attach()
-    expect(await openLink('w', { kind: 'url', url: 'https://example.com' }, { from: 't1' })).toBe(true)
+    const opened = await openLink('w', { kind: 'url', url: 'https://example.com' }, { from: 't1' })
     const [browser] = newOf(w, 'browser')
+    expect(opened).toBe(browser.id)
     expect(placementOf(w.confirmed(), browser.id)).toMatchObject({ stackId: 's1' })
   })
 
@@ -68,7 +72,7 @@ describe('openLink', () => {
   it('sends a web URL to the system browser when asked, but never a loopback URL', async () => {
     const ui = installMockClientUi()
     const w = attach()
-    await openLink('w', { kind: 'url', url: 'https://example.com/x' }, { from: 't1', external: true })
+    expect(await openLink('w', { kind: 'url', url: 'https://example.com/x' }, { from: 't1', external: true })).toBe('external')
     expect(ui.openExternal).toHaveBeenCalledWith('https://example.com/x')
     expect(newOf(w, 'browser')).toEqual([])
     await openLink('w', { kind: 'url', url: 'http://localhost:3000/' }, { from: 't1', external: true })
@@ -84,12 +88,39 @@ describe('openLink', () => {
     expect(ops).toHaveBeenCalledWith({ panelId: editor.id, op: { kind: 'openFile', path: '/repo/a.ts', line: 12, column: 5 } })
   })
 
-  it('reuses the panel already showing a file', async () => {
+  it('places a new panel where `place` says, without asking', async () => {
     const w = attach()
-    await openLink('w', { kind: 'file', path: '/repo/open.ts', line: 3 }, { from: 't2' })
+    const place = vi.fn(() => 'placed')
+    expect(await openLink('w', { kind: 'file', path: '/repo/b.ts', line: 2 }, { place })).toBe('placed')
+    expect(place).toHaveBeenCalledWith('editor', { filePath: '/repo/b.ts' })
+    expect(newOf(w, 'editor')).toHaveLength(1)
+    expect(ops).toHaveBeenCalledWith({ panelId: 'placed', op: { kind: 'openFile', path: '/repo/b.ts', line: 2, column: 1 } })
+  })
+
+  it('reuses the panel already showing a file, comparing paths as paths', async () => {
+    const w = attach()
+    expect(await openLink('w', { kind: 'file', path: '/repo/open.ts/', line: 3 }, { from: 't2' })).toBe('e1')
     expect(newOf(w, 'editor')).toHaveLength(1)
     expect(ops).toHaveBeenCalledWith({ panelId: 'e1', op: { kind: 'openFile', path: '/repo/open.ts', line: 3, column: 1 } })
     expect(w.state.getSnapshot().activeTabs.s1).toBe('e1')
+  })
+
+  it('reuses the panel showing a file under another name, keeping the name it has', async () => {
+    const w = attach()
+    expect(await openLink('w', { kind: 'file', path: '/repo/link.ts', line: 4 }, { from: 't2' })).toBe('e1')
+    expect(newOf(w, 'editor')).toHaveLength(1)
+    expect(ops).toHaveBeenCalledWith({ panelId: 'e1', op: { kind: 'openFile', path: '/repo/open.ts', line: 4, column: 1 } })
+  })
+
+  it('opens a file once however fast it is clicked, and without the runtime\'s answer', async () => {
+    const w = attach()
+    const link = { kind: 'file', path: '/repo/new.ts' } as const
+    const place = (type: string, options: Record<string, unknown>) => createPanel('w', type, options)
+    const [first, second] = await Promise.all([openLink('w', link, { place }), openLink('w', link, { place })])
+    expect(second).toBe(first)
+    realPaths.mockRejectedValueOnce(new Error('gone'))
+    await openLink('w', { kind: 'file', path: '/repo/other.ts' }, { from: 't1' })
+    expect(newOf(w, 'editor')).toHaveLength(3)
   })
 })
 

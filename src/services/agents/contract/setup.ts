@@ -12,7 +12,7 @@ export interface AgentSetupInfo {
   agentId: AgentId
   displayName: string
   downloadUrl: string
-  installation: { status: 'missing' | 'installed' | 'unsupported' | 'error'; version?: string; executable?: string; detail?: string }
+  installation: { status: 'missing' | 'installed' | 'error'; version?: string; executable?: string; detail?: string }
   authentication: AgentSetupAuthentication
   hooksReady?: boolean
   canLogin: boolean

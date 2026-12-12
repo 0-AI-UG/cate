@@ -10,4 +10,4 @@ export {
   workspaceDataDir,
   workspacesDir,
 } from './paths'
-export { liveRuntimes, readRuntimeInfo, socketAnswers, type LiveRuntime } from './liveRuntimes'
+export { liveRuntimes, pidAlive, readRuntimeInfo, socketAnswers, type LiveRuntime } from './liveRuntimes'

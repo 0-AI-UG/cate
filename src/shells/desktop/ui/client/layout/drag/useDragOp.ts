@@ -6,8 +6,8 @@ import type React from 'react'
 import { useCallback } from 'react'
 import { viewToCanvas, type Point, type Size } from '@workspace/canvas/contract'
 import { isCanvasDock, placementOf, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
-import { clientStateFor, documentStoreFor } from '@client/document'
-import { newId, panelDefaultSize, panelDropSize } from '@client/host'
+import { documentStoreFor } from '@client/document'
+import { activatePanel, newId, panelDefaultSize, panelDropSize } from '@client/host'
 import { canOpenWindow, moveIntoNewWindow } from '../windows/detach'
 import { detachBounds, dropChanges } from './commit'
 import { acquireBodyClass, releaseBodyClass } from './dom'
@@ -155,14 +155,8 @@ export function proposeDrop(workspaceId: string, changes: DocChange[], panelId: 
   const store = documentStoreFor(workspaceId)
   if (!store || changes.length === 0) return false
   const result = store.propose(changes.length === 1 ? changes[0] : { kind: 'batch', changes })
-  if (!result.ok || !activate) return result.ok
-  const placement = placementOf(store.getSnapshot(), panelId)
-  const state = clientStateFor(workspaceId)
-  if (placement && state) {
-    state.setActiveTab(placement.stackId, panelId)
-    state.focus(panelId)
-  }
-  return true
+  if (result.ok && activate) activatePanel(workspaceId, panelId)
+  return result.ok
 }
 
 /** Commits a local drop. A detach first asks the shell whether another

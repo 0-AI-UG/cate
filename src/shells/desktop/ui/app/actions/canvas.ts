@@ -7,10 +7,9 @@
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { clientStateFor, documentStoreFor } from '@client/document'
-import { closePanel, focusPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
+import { closePanel, dockLeaf, focusPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
 import {
   activeCanvasId,
-  activeNodePanelId,
   canvasViewFor,
   focusedNodeId,
   requestCanvasToolbarAction,
@@ -119,7 +118,7 @@ function focusedNodePanel(canvas: ActiveCanvas): string | null {
   const nodeId = focusedNodeId(state)
   const node = nodeId ? state.nodes[nodeId] : undefined
   if (!node) return null
-  return activeNodePanelId(node.dock, clientStateFor(canvas.workspaceId)?.getSnapshot().activeTabs) ?? null
+  return dockLeaf(node.dock, clientStateFor(canvas.workspaceId)?.getSnapshot().activeTabs) ?? null
 }
 
 async function toggleKeepAwake(workspaceId: string | null): Promise<void> {

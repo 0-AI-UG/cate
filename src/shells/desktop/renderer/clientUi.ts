@@ -43,17 +43,12 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       })
       return response === 0 ? 'save' : response === 1 ? 'discard' : 'cancel'
     },
-    async confirmCloseTerminal({ count, processName }) {
+    async confirmCloseTerminal({ processName }) {
       const name = processName?.trim()
-      const message = count > 1
-        ? `Close ${count} terminals that are still running?`
-        : name ? `“${name}” is still running. Close this terminal?` : 'This terminal is still running. Close it?'
       const response = await ask({
         type: 'warning',
-        message,
-        detail: count > 1
-          ? 'This stops their running processes.'
-          : 'This stops the running process.',
+        message: name ? `“${name}” is still running. Close this terminal?` : 'This terminal is still running. Close it?',
+        detail: 'This stops the running process.',
         buttons: ['Close', 'Cancel'],
         defaultId: 1,
         cancelId: 1,

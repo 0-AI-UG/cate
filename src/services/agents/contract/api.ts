@@ -1,4 +1,4 @@
-// `cate.agent.*`: start an agent in a new terminal panel, and observe and
+// `cate.agent.*`: start an agent in a terminal panel, and observe and
 // prompt the agents running in panels. Served by services/agents, which
 // resolves each panel to its agent session.
 
@@ -41,11 +41,13 @@ export const agentApi = defineCateApi(
     start: {
       access: 'control',
       handler: 'service',
-      summary: 'Start an agent on a prompt in a new terminal panel',
+      summary: 'Start an agent on a prompt in a new terminal panel, or in an idle one',
       args: {
         prompt: str.nonEmpty().maxLength(50_000).rest('prompt').help('The first prompt'),
         agentId: opt(str).flag('agent', 'id')
-          .help('Agent CLI: claude-code, codex, cursor, grok, kiro, opencode or pi (default: one set up in this workspace)'),
+          .help('Agent CLI: claude-code, codex, opencode or pi (default: one set up in this workspace)'),
+        terminalPanelId: opt(panel('terminal')).flag('panel', 'id')
+          .help('Run in this idle terminal panel instead of a new one (its shell is replaced)'),
         title: opt(str.maxLength(80)).help('Panel title, at most 80 characters'),
         worktreeId: opt(str).flag('worktree', 'id').help('Run in this existing worktree (default: the calling panel\'s checkout)'),
         newWorktree: opt(str).flag('new-worktree', 'name').help('Create a worktree with this name and run in it'),

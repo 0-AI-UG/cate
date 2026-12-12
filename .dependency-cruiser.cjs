@@ -131,12 +131,13 @@ const contractRules = [
     { path: NEW, pathNot: CONTRACT }),
 ]
 
-// The `cate` CLI: contracts, the rpc client and the panel index files.
+// The `cate` CLI: contracts, the rpc client, the panel index files and the
+// local transport's socket adapter (which pulls in nothing but node:net).
 const CLI = '^src/cli/'
 const cliRules = [
-  forbid('cli-zone', 'the cate CLI imports only contracts, kernel/rpc/client and the panel index files',
+  forbid('cli-zone', 'the cate CLI imports only contracts, kernel/rpc/client, the panel index files and the local socket transport',
     { path: CLI },
-    { path: '^src/', pathNot: [CLI, CONTRACT, '^src/kernel/rpc/client/index\\.ts$', '^src/panels/(definitions|api)\\.ts$'] }),
+    { path: '^src/', pathNot: [CLI, CONTRACT, '^src/kernel/rpc/client/index\\.ts$', '^src/panels/(definitions|api)\\.ts$', '^src/runtime/transports/node/local\\.ts$'] }),
 ]
 
 const higher = (index) => `^src/${any(LAYERS.slice(index + 1))}/`

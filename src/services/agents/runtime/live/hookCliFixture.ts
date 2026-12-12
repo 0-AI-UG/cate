@@ -1,6 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentId } from '../../contract'
 import { codexTrustedHash } from './codexTrust'
@@ -11,7 +9,7 @@ export const HOOK_SMOKE_PROMPT = 'Reply with only the number 41872 plus one. Do 
 export function cleanHookEnv(): Record<string, string> {
   return Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined
     && /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.*|TERM.*|TMPDIR|TMP|TEMP|SystemRoot|ComSpec|PATHEXT)$/i.test(key)
-    && !/^(CATE_HOOK_|CATE_TERMINAL_ID$|CLAUDE|ANTHROPIC|CODEX|GROK_)/.test(key))) as Record<string, string>
+    && !/^(CATE_HOOK_|CATE_TERMINAL_ID$|CLAUDE|ANTHROPIC|CODEX)/.test(key))) as Record<string, string>
 }
 
 /** `initialPrompt` null: the CLI opens its interactive session without one. */
@@ -58,52 +56,6 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
         `[projects.${JSON.stringify(cwd)}]`, 'trust_level = "trusted"', trust, '',
       ].join('\n'))
       return { args: prompt }
-    }
-    case 'cursor':
-      env.HOME = path.join(directory, 'cursor-home')
-      env.XDG_CONFIG_HOME = path.join(directory, 'cursor-xdg')
-      await mkdir(env.HOME)
-      env.CURSOR_CONFIG_DIR = path.join(directory, 'cursor-config')
-      env.CURSOR_DATA_DIR = path.join(directory, 'cursor-data')
-      env.CURSOR_API_KEY = 'cate-fake-key'
-      env.AGENT_CLI_CREDENTIAL_STORE = 'memory'
-      return { args: ['--trust', '--endpoint', mockUrl, '--model', 'auto', ...prompt] }
-    case 'grok': {
-      env.GROK_FOLDER_TRUST = '0'
-      env.GROK_HOME = path.join(directory, 'grok')
-      await mkdir(env.GROK_HOME)
-      await writeFile(path.join(env.GROK_HOME, 'config.toml'), [
-        '[cli]', 'auto_update = false', '[features]', 'remote_fetch = false', 'telemetry = false',
-        '[models]', 'default = "cate-mock"', '[model.cate-mock]', 'model = "cate-mock"',
-        `base_url = ${JSON.stringify(`${mockUrl}/v1`)}`, 'api_key = "cate-fake-key"', 'api_backend = "chat_completions"',
-      ].join('\n'))
-      return { args: ['--no-subagents', '--disable-web-search', '--model', 'cate-mock', ...prompt] }
-    }
-    case 'kiro': {
-      env.HOME = path.join(directory, 'kiro-home')
-      await mkdir(path.join(env.HOME, '.local/bin'), { recursive: true })
-      // Some macOS versions delegate to a separate chat binary under HOME.
-      if (process.platform === 'darwin') {
-        const chat = spawnSync('which', ['kiro-cli-chat'], { encoding: 'utf8' })
-        if (chat.status === 0) {
-          const chatBin = await realpath(chat.stdout.trim())
-          await symlink(chatBin, path.join(env.HOME, '.local/bin/kiro-cli-chat'))
-        }
-      }
-      // Keep the override and native default identical: older V3 builds can
-      // create KIRO_HOME/sessions but still write transcripts under HOME/.kiro.
-      env.KIRO_HOME = path.join(env.HOME, '.kiro')
-      env.KIRO_DATA_DIR = path.join(directory, 'kiro-data')
-      env.KIRO_API_KEY = 'cate-fake-key'
-      env.KIRO_KAS_ENDPOINT = mockUrl
-      env.KIRO_KAS_CONTROL_PLANE_ENDPOINT = mockUrl
-      env.KIRO_NO_AUTO_UPDATE = '1'
-      // Kiro V3 asks to trust a new workspace; it keeps the answer under
-      // workspace-roots/<first 16 hex of sha256(cwd)>, verified live.
-      const root = path.join(env.KIRO_HOME, 'workspace-roots', createHash('sha256').update(cwd).digest('hex').slice(0, 16))
-      await mkdir(root, { recursive: true })
-      await writeFile(path.join(root, 'permissions.yaml'), 'rules: []\nworkspaceTrusted: true\n')
-      return { args: ['chat', '--v3', ...prompt] }
     }
     case 'pi': {
       env.PI_CODING_AGENT_DIR = path.join(directory, 'pi')

@@ -2,7 +2,7 @@
 // and which tab each stack shows. Placement for new panels and routing of
 // shortcuts derive from these.
 
-import { placementOf, dockOf, dockStacks, type DockStack, type PanelId, type WorkspaceDocument } from '@workspace/document/contract'
+import { placementOf, dockOf, dockStacks, type DockNode, type DockStack, type PanelId, type WorkspaceDocument } from '@workspace/document/contract'
 import { clientStateFor, documentStoreFor, type ClientState } from '@client/document'
 
 /** The tab a stack shows: the client's choice while it is still in the
@@ -10,6 +10,13 @@ import { clientStateFor, documentStoreFor, type ClientState } from '@client/docu
 export function activeTabOf(activeTabs: ClientState['activeTabs'], stack: DockStack): PanelId {
   const chosen = activeTabs[stack.id]
   return chosen && stack.panels.includes(chosen) ? chosen : stack.panels[0]
+}
+
+/** The panel a dock shows first, its leaf: the shown tab of its first
+ *  stack (what a canvas node stands for). */
+export function dockLeaf(dock: DockNode | null | undefined, activeTabs: ClientState['activeTabs'] = {}): PanelId | null {
+  const stack = dockStacks(dock)[0]
+  return stack ? activeTabOf(activeTabs, stack) ?? null : null
 }
 
 export function focusPanel(workspaceId: string, panelId: PanelId | null): void {
@@ -20,13 +27,16 @@ export function focusedPanelId(workspaceId: string): PanelId | null {
   return clientStateFor(workspaceId)?.getSnapshot().focusedPanelId ?? null
 }
 
-/** Makes `panelId` the shown tab of its stack. */
-export function selectTab(workspaceId: string, panelId: PanelId): boolean {
+/** Makes `panelId` the shown tab of its stack and focuses it, where it is:
+ *  a tab click, a new panel, a drop. To bring a panel on screen from
+ *  elsewhere (other tabs, a canvas node out of view), use `revealPanel`. */
+export function activatePanel(workspaceId: string, panelId: PanelId): boolean {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
   const state = clientStateFor(workspaceId)
   const placement = doc ? placementOf(doc, panelId) : null
   if (!state || !placement) return false
   state.setActiveTab(placement.stackId, panelId)
+  state.focus(panelId)
   return true
 }
 
@@ -40,8 +50,7 @@ export function focusedLeafIn(doc: WorkspaceDocument, state: ClientState): Panel
   if (!canvasId) return doc.panels[focused] ? focused : null
   const nodeId = state.selection[canvasId]?.active
   if (!nodeId) return focused
-  const stacks = dockStacks(dockOf(doc, { canvasId, nodeId }))
-  return stacks[0] ? activeTabOf(state.activeTabs, stacks[0]) : focused
+  return dockLeaf(dockOf(doc, { canvasId, nodeId }), state.activeTabs) ?? focused
 }
 
 export function focusedLeafPanelId(workspaceId: string): PanelId | null {

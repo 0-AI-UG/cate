@@ -70,12 +70,10 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
  *  right click opens the modes (the menu of this button, `MenuButton`), the
  *  current one checked. */
 function ContextControl({ connections }: { connections: PanelConnectionsState }) {
-  const blocked = connections.transport?.blocked
-  const state = blocked ? { text: 'Not sent', className: '' }
-    : connections.justSent ? { text: 'Sent', className: 'text-[var(--git-added)]' }
-      : connections.armed ? { text: 'Next message', className: 'text-focus-blue' }
-        : connections.mode === 'off' ? { text: 'Off', className: 'text-muted' }
-          : { text: CONTEXT_MODE_LABELS[connections.mode], className: 'text-muted' }
+  const state = connections.justSent ? { text: 'Sent', className: 'text-[var(--git-added)]' }
+    : connections.armed ? { text: 'Next message', className: 'text-focus-blue' }
+      : connections.mode === 'off' ? { text: 'Off', className: 'text-muted' }
+        : { text: CONTEXT_MODE_LABELS[connections.mode], className: 'text-muted' }
   const entries = MODES.map((mode) => ({ id: mode, label: CONTEXT_MODE_LABELS[mode], checked: connections.mode === mode }))
   const pick = (id: string) => {
     const mode = MODES.find((candidate) => candidate === id)
@@ -87,11 +85,11 @@ function ContextControl({ connections }: { connections: PanelConnectionsState })
 
   return (
     <MenuButton label="Send connected context" buttonLabel={`Connected context: ${state.text}`}
-      tooltip={blocked ? `Not sent: ${blocked.reason}. Click to preview` : 'Preview context. Right-click for modes'}
+      tooltip="Preview context. Right-click for modes"
       entries={entries} onPick={pick} onClick={preview} align="start"
       className={`${CONTROL} ${state.className || 'hover:text-primary'}`} openClassName="bg-hover">
-      <span data-relation-context-label className="flex min-w-0 items-center gap-1.5" style={blocked ? { color: WARNING_TEXT } : undefined}>
-        {blocked ? <AlertTriangle size={12} className="shrink-0" /> : <Waypoints size={12} className={`shrink-0 ${connections.justSent ? '' : 'text-focus-blue'}`} />}
+      <span data-relation-context-label className="flex min-w-0 items-center gap-1.5">
+        <Waypoints size={12} className={`shrink-0 ${connections.justSent ? '' : 'text-focus-blue'}`} />
         <span className="truncate">{state.text}</span>
       </span>
     </MenuButton>

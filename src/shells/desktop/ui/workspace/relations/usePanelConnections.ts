@@ -60,7 +60,7 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
     direct,
     mode,
     transport,
-    armed: mode !== 'off' && transport?.pending === true && !transport.blocked,
+    armed: mode !== 'off' && transport?.pending === true,
     justSent,
     insert,
     disconnect,

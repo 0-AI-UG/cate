@@ -77,8 +77,6 @@ describe.runIf(process.env.CATE_LIVE_AGENT_CLIS === '1')('installed CLI authenti
       ...cleanHookEnv(), HOME: home,
       XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'), XDG_STATE_HOME: path.join(home, '.local/state'),
       CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-      CURSOR_CONFIG_DIR: path.join(home, 'cursor'), CURSOR_DATA_DIR: path.join(home, 'cursor-data'), AGENT_CLI_CREDENTIAL_STORE: 'memory',
-      KIRO_HOME: path.join(home, 'kiro'), KIRO_DATA_DIR: path.join(home, 'kiro-data'), GROK_HOME: path.join(home, 'grok'),
       PI_CODING_AGENT_DIR: path.join(home, '.pi/agent'), PI_OFFLINE: '1',
       OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', DISABLE_AUTOUPDATER: '1', NO_OPEN_BROWSER: '1',
     }
@@ -90,10 +88,7 @@ describe.runIf(process.env.CATE_LIVE_AGENT_CLIS === '1')('installed CLI authenti
       expect(help.code).toBe(0)
       expect(help.output).toMatch(/log ?in|sign in|authenticate/i)
       for (const flag of adapter.login.filter((arg) => arg.startsWith('--'))) expect(help.output).toContain(flag)
-      if (!adapter.status) {
-        expect(['grok']).toContain(agentId) // No invented whoami/config-token heuristic.
-        return
-      }
+      if (!adapter.status) throw new Error(`${agentId} has no account status command`)
       const signedOut = await invoke(command, adapter.status, env, home)
       expect(setupAuthentication(agentId, signedOut.output, signedOut.code).status).toBe('signed-out')
       // Exercise CLI-owned API credential persistence, without authenticating
@@ -102,17 +97,13 @@ describe.runIf(process.env.CATE_LIVE_AGENT_CLIS === '1')('installed CLI authenti
         expect((await invoke(command, ['login', '--with-api-key'], env, home, 'fixture-api-key\n')).code).toBe(0)
       } else if (agentId === 'claude-code') {
         Object.assign(env, { ANTHROPIC_API_KEY: 'fixture-api-key' })
-      } else if (agentId === 'kiro') {
-        Object.assign(env, { KIRO_API_KEY: 'fixture-api-key' })
-      } else if (agentId === 'cursor') {
-        Object.assign(env, { CURSOR_API_KEY: 'fixture-api-key' })
       } else if (agentId === 'opencode') {
         const dir = path.join(env.XDG_DATA_HOME, 'opencode')
         await mkdir(dir, { recursive: true })
         await writeFile(path.join(dir, 'auth.json'), JSON.stringify({ openai: { type: 'api', key: 'fixture-api-key' } }))
       } else return
       const signedIn = await invoke(command, adapter.status, env, home)
-      expect(setupAuthentication(agentId, signedIn.output, signedIn.code).status).toBe(agentId === 'cursor' ? 'signed-out' : 'signed-in')
+      expect(setupAuthentication(agentId, signedIn.output, signedIn.code).status).toBe('signed-in')
       expect(JSON.stringify(setupAuthentication(agentId, signedIn.output, signedIn.code))).not.toContain('fixture-api-key')
       const fixture = await createSetupFixture({ env: () => env, probe: undefined })
       try {

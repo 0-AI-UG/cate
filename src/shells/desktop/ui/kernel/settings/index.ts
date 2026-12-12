@@ -4,11 +4,9 @@
 // use and dropped when the workspace's runtime goes.
 
 import { useSyncExternalStore } from 'react'
-import { subscribeRuntimes, tryRuntimeFor } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { workspaceSettingsTable, type WorkspaceSettingKey, type WorkspaceSettings } from '@panels/settings'
 import { clientSettingsTable, type ClientSettingKey, type ClientSettings } from '../../../settings'
-import { createWorkspaceSettingsMirror, type ClientSettingsStore, type WorkspaceSettingsMirror } from '@kernel/settings/client'
+import { createWorkspaceSettingsMirrors, type ClientSettingsStore, type WorkspaceSettingsMirror } from '@kernel/settings/client'
 
 // --- Client settings -------------------------------------------------------
 
@@ -50,62 +48,11 @@ export function useClientSetting<K extends ClientSettingKey>(key: K): ClientSett
 
 // --- Workspace settings ----------------------------------------------------
 
-interface MirrorEntry {
-  runtime: RuntimeProxy
-  mirror: WorkspaceSettingsMirror<WorkspaceSettings>
-  values: WorkspaceSettings
-}
-
-const mirrors = new Map<string, MirrorEntry>()
-const workspaceListeners = new Map<string, Set<() => void>>()
-
-const notifyWorkspace = (workspaceId: string): void => {
-  for (const l of [...(workspaceListeners.get(workspaceId) ?? [])]) l()
-}
-
-function drop(workspaceId: string): void {
-  const entry = mirrors.get(workspaceId)
-  if (!entry) return
-  mirrors.delete(workspaceId)
-  entry.mirror.dispose()
-  notifyWorkspace(workspaceId)
-}
-
-subscribeRuntimes(() => {
-  for (const [workspaceId, entry] of [...mirrors]) {
-    if (tryRuntimeFor(workspaceId) !== entry.runtime) drop(workspaceId)
-  }
-  // Workspaces that just opened: let their subscribers make a mirror.
-  for (const workspaceId of workspaceListeners.keys()) {
-    if (!mirrors.has(workspaceId) && tryRuntimeFor(workspaceId)) notifyWorkspace(workspaceId)
-  }
-})
+const mirrors = createWorkspaceSettingsMirrors(workspaceSettingsTable)
 
 /** The settings mirror of an open workspace, or null when it is not open. */
 export function workspaceSettingsFor(workspaceId: string): WorkspaceSettingsMirror<WorkspaceSettings> | null {
-  const runtime = tryRuntimeFor(workspaceId)
-  if (!runtime) return null
-  const existing = mirrors.get(workspaceId)
-  if (existing?.runtime === runtime) return existing.mirror
-  if (existing) drop(workspaceId)
-  const mirror = createWorkspaceSettingsMirror(runtime.settings, workspaceSettingsTable)
-  const entry: MirrorEntry = { runtime, mirror, values: mirror.getAll() }
-  mirror.subscribe((values) => {
-    entry.values = values
-    notifyWorkspace(workspaceId)
-  })
-  mirrors.set(workspaceId, entry)
-  return mirror
-}
-
-function subscribeWorkspace(workspaceId: string, listener: () => void): () => void {
-  let set = workspaceListeners.get(workspaceId)
-  if (!set) workspaceListeners.set(workspaceId, (set = new Set()))
-  set.add(listener)
-  return () => {
-    set.delete(listener)
-    if (set.size === 0) workspaceListeners.delete(workspaceId)
-  }
+  return mirrors.of(workspaceId)
 }
 
 const noop = () => () => {}
@@ -113,11 +60,8 @@ const noop = () => () => {}
 /** All of a workspace's settings; the defaults while it is not open. */
 export function useWorkspaceSettings(workspaceId: string | null | undefined): WorkspaceSettings {
   return useSyncExternalStore(
-    workspaceId ? (l) => subscribeWorkspace(workspaceId, l) : noop,
-    () => {
-      if (!workspaceId || !workspaceSettingsFor(workspaceId)) return workspaceSettingsTable.defaults
-      return mirrors.get(workspaceId)!.values
-    },
+    workspaceId ? (l) => mirrors.subscribe(l, workspaceId) : noop,
+    () => (workspaceId ? mirrors.values(workspaceId) : workspaceSettingsTable.defaults),
   )
 }
 

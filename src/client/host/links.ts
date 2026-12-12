@@ -10,9 +10,10 @@
 // the answer (`openClickedLink`).
 
 import { clientUi } from '@kernel/interaction'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { runtimeFor, tryRuntimeFor } from '@kernel/rpc/client'
 import { isLoopbackUrl } from '@runtime/tunnel/contract'
 import type { LinkOpenTarget } from '@services/browser/contract'
+import { withPanelWorkingOn } from '@panels/framework/contract'
 import type { PanelId } from '@workspace/document/contract'
 import { documentStoreFor } from '@client/document'
 import { panelDefinition, panelTypeOpening } from './definitions'
@@ -51,32 +52,51 @@ export interface OpenLinkOptions {
   from?: PanelId
   /** A web URL opens in the system browser (a loopback URL still does not). */
   external?: boolean
+  /** Places a new panel without asking (a file opened from a list or a
+   *  drop): gets the type and its create options. Without it the new panel
+   *  is placed from `from` (`createPanelFrom`). */
+  place?: (type: string, options: Record<string, unknown>) => PanelId | null
 }
 
-/** False when nothing opened (no panel type for it, or the person cancelled
+/** Where a link opened: the panel, `external` for the system browser, or
+ *  null when nothing opened (no panel type for it, or the person cancelled
  *  the placement). */
-export async function openLink(workspaceId: string, target: LinkTarget, options: OpenLinkOptions = {}): Promise<boolean> {
+export type OpenedLink = PanelId | 'external' | null
+
+export async function openLink(workspaceId: string, target: LinkTarget, options: OpenLinkOptions = {}): Promise<OpenedLink> {
   if (target.kind === 'url') {
     const type = panelTypeOpening('url')
     const loopback = isLoopbackUrl(target.url)
     if (!loopback && (options.external || !type)) {
       clientUi().openExternal(target.url)
-      return true
+      return 'external'
     }
-    return !!type && await createPanelFrom(workspaceId, options.from, type, { url: target.url }) !== null
+    return type ? await createFrom(workspaceId, type, { url: target.url }, options) : null
   }
   const type = panelTypeOpening('file')
-  if (!type) return false
-  const existing = panelShowingFile(workspaceId, type, target.path)
-  const panelId = existing ?? await createPanelFrom(workspaceId, options.from, type, { filePath: target.path })
-  if (!panelId) return false
-  if (existing) void revealPanel(workspaceId, existing)
-  if (target.line !== undefined) {
-    // The `opens: ['file']` session contract: `openFile {path, line?, column?}`.
-    const op = { kind: 'openFile', path: target.path, line: target.line, column: target.column ?? 1 }
-    void tryRuntimeFor(workspaceId)?.session.op({ panelId, op }).catch(() => {})
+  if (!type) return null
+  const store = documentStoreFor(workspaceId)
+  const definition = panelDefinition(type)
+  if (!store || !definition) return null
+  // Without the runtime's answer about links only the paths themselves count.
+  const realPaths = async (paths: string[]) => {
+    try { return await runtimeFor(workspaceId).file.realPaths({ paths }) } catch { return paths }
   }
-  return true
+  return withPanelWorkingOn(() => store.getSnapshot(), definition, target.path, realPaths, async (existing) => {
+    const panelId = existing?.id ?? await createFrom(workspaceId, type, { filePath: target.path }, options)
+    if (!panelId) return null
+    if (existing) void revealPanel(workspaceId, existing.id)
+    if (target.line !== undefined) {
+      // The `opens: ['file']` session contract: `openFile {path, line?, column?}`.
+      const op = { kind: 'openFile', path: existing?.path ?? target.path, line: target.line, column: target.column ?? 1 }
+      void tryRuntimeFor(workspaceId)?.session.op({ panelId, op }).catch(() => {})
+    }
+    return panelId
+  })
+}
+
+function createFrom(workspaceId: string, type: string, createOptions: Record<string, unknown>, options: OpenLinkOptions): PanelId | null | Promise<PanelId | null> {
+  return options.place ? options.place(type, createOptions) : createPanelFrom(workspaceId, options.from, type, createOptions)
 }
 
 /** A link the person clicked or tapped: a web URL opens where the
@@ -92,15 +112,7 @@ export async function openClickedLink(workspaceId: string, target: LinkTarget, o
       linkSettings?.set('linkOpenTarget', choice)
       where = choice
     }
-    return openLink(workspaceId, target, { ...options, external: where === 'external' })
+    return (await openLink(workspaceId, target, { ...options, external: where === 'external' })) !== null
   }
-  return openLink(workspaceId, target, options)
-}
-
-/** The panel of `type` already working on `path`, if any. */
-export function panelShowingFile(workspaceId: string, type: string, path: string): PanelId | null {
-  const doc = documentStoreFor(workspaceId)?.getSnapshot()
-  const checkout = panelDefinition(type)?.checkoutPath
-  if (!doc || !checkout) return null
-  return Object.values(doc.panels).find((panel) => panel.type === type && checkout(panel) === path)?.id ?? null
+  return (await openLink(workspaceId, target, options)) !== null
 }

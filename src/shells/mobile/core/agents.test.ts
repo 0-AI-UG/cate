@@ -10,17 +10,21 @@ import type { MobileClient } from './boot'
 import { registerPanelDefinitions } from '@client/host'
 import { setClientAttentive } from '@client/document'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
-import { createActionHandlers, agentWorktreeName, wordsFor } from './actions'
-import { NOT_TAKEN } from './chatTimeline'
+import { AGENT_ERROR_WORDS, PROMPT_NOT_TAKEN } from '@services/agents/contract'
+import { declareErrorWords } from '@kernel/interaction'
+import { createActionHandlers, agentWorktreeName } from './actions'
 import { createMobileAgents } from './agents'
 import { createMobileConversations } from './conversations'
 import { add, attachTestWorkspace, buildDocument } from '../../../test/clientWorkspace'
 import { MAIN_WINDOW } from '@workspace/document/contract'
 
+// As the client core does when it starts.
+declareErrorWords(AGENT_ERROR_WORDS)
+
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const state = (patch: Partial<PanelAgentState> = {}): PanelAgentState => ({
-  panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', contextPolicy: null, status: 'running',
+  panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', status: 'running',
   present: true, canReceivePrompt: false, session: { agentId: 'claude-code', sessionId: 's', cwd: '/repo/.cate/worktrees/a' }, ...patch,
 })
 
@@ -169,7 +173,7 @@ describe('mobile actions', () => {
         generation: 0,
         status: 'waitingForInput',
         canReceivePrompt: true,
-        messages: [{ role: 'user', text: 'Complete this coding task:\n\nSay hi', createdAt: '2026-01-01T00:00:01.000Z' }, { role: 'assistant', text: 'Hi.' }],
+        messages: [{ role: 'user', text: 'Say hi', createdAt: '2026-01-01T00:00:01.000Z' }, { role: 'assistant', text: 'Hi.' }],
         steps: [],
         stepsSince: '2026-01-01T00:00:00.000Z',
         prompts: [],
@@ -217,7 +221,7 @@ describe('mobile actions', () => {
 
       // Not taken: the chat shows it failed, with what to do.
       conversation.emit({ kind: 'change', rev: 5, change: { prompts: [{ id: 'b', text: 'again', attachments: [], state: 'failed', error: 'agent-prompt-not-taken: no turn' }] } })
-      expect(events.at(-1)).toMatchObject({ queued: [], failed: [{ id: 'b', text: 'again', message: NOT_TAKEN }] })
+      expect(events.at(-1)).toMatchObject({ queued: [], failed: [{ id: 'b', text: 'again', message: PROMPT_NOT_TAKEN }] })
       // Refused only when no agent can take it.
       send.mockRejectedValueOnce(new RpcError('gone', 'agent-not-running'))
       await expect(actions['agents.send']({ workspaceId: 'ws', panelId: 'p1', prompt: 'again' }))
@@ -257,12 +261,6 @@ describe('mobile actions', () => {
   it('names a new agent worktree after its prompt', () => {
     expect(agentWorktreeName('Fix the flaky login test!', 'x1y2')).toBe('agent-fix-the-flaky-login-test-x1y2')
     expect(agentWorktreeName('???', 'x1y2')).toBe('agent-work-x1y2')
-  })
-
-  it('puts runtime error codes in words', () => {
-    expect(wordsFor('agent-busy')).toBe('The agent is in the middle of a turn.')
-    expect(wordsFor(new Error('agent-prompt-not-taken: the agent started no turn'))).toBe(NOT_TAKEN)
-    expect(wordsFor(new Error('Something else'))).toBe('Something else')
   })
 })
 

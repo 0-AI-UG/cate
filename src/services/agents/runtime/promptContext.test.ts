@@ -99,6 +99,13 @@ describe('automatic relation context', () => {
     return { context, document, modes, panels, relations }
   }
 
+  it('tells how to work with connected terminals only when one is connected', () => {
+    const { context, relations } = automatic()
+    expect(context.peek('source')).not.toContain('cate agent')
+    relations.push({ id: 's', fromPanelId: 'source', toPanelId: 'other' })
+    expect(context.peek('source')).toContain('cate agent start --panel <panel>')
+  })
+
   it('sends once per unchanged set of connections and re-arms after reset', () => {
     const { context, modes } = automatic()
     expect(context.peek('source')).toContain('Browser')
@@ -118,6 +125,7 @@ describe('automatic relation context', () => {
       'Panels connected from your panel. A nested panel is connected from the panel above it.',
       '- "Browser" (browser, panel browser)',
       '- "Other" (terminal, panel other)',
+      'To work with a connected terminal: cate agent list shows the agents running; prompt one with cate agent send <panel>, start one in an idle terminal with cate agent start --panel <panel> <prompt>.',
       '</cate-connected-panels>',
     ].join('\n'))
     relations[0].waypoint = { x: 20, y: 30 }
@@ -146,6 +154,7 @@ describe('automatic relation context', () => {
       '  - "Draft" (editor, panel draft, "/repo/draft.md")',
       '    - "Other" (terminal, panel other)',
       '    - "Browser" (browser, panel browser) (listed above)',
+      'To work with a connected terminal: cate agent list shows the agents running; prompt one with cate agent send <panel>, start one in an idle terminal with cate agent start --panel <panel> <prompt>.',
       '</cate-connected-panels>',
     ].join('\n'))
   })

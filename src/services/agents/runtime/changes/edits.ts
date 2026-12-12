@@ -91,7 +91,7 @@ export function filesFromTool(cwd: string, toolName: string, inputValue: unknown
   }
   const input = object(inputValue)
   const output = object(outputValue)
-  // ACP providers (Cursor/Grok) report before/after content as typed diffs.
+  // ACP providers report before/after content as typed diffs.
   const content = Array.isArray(output.content) ? output.content : Array.isArray(input.content) ? input.content : []
   const acpFiles = content.flatMap((value) => {
     const diff = object(value)

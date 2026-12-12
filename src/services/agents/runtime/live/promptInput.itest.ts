@@ -1,10 +1,9 @@
 // A prompt reaches each installed agent CLI the way the terminal agents
 // deliver it: typed with `typePrompt`, its attachments split by
 // `agentPromptInput` between the typed text (or launch argv) and the submit
-// hook. Pins the CLI behavior that delivery assumes: Cursor drops an Enter
-// read with the paste; Claude turns an image path anywhere in typed text into
-// an attachment of its own, and grok, opencode and Cursor one typed alone,
-// asynchronously, losing the Enter. Real CLIs against the fake provider, as
+// hook. Pins the CLI behavior that delivery assumes: Claude turns an image
+// path anywhere in typed text into an attachment of its own, and opencode one
+// typed alone, asynchronously, losing the Enter. Real CLIs against the fake provider, as
 // hookLifecycle.itest.ts runs them.
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -25,14 +24,12 @@ import { redactHookSmokeOutput, selectHookSmokeAgents } from './hookSmoke.config
 const selected = selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
-/** How the prompt goes: typed into the running CLI after a first turn, or
- *  as the launch prompt. */
+/** How a prompt goes, a started agent's first one included: typed into the
+ *  running CLI. */
 const CASES = [
-  { name: 'send text', via: 'send', prompt: 'CATE_SECOND reply briefly\nthanks', attach: false },
-  { name: 'send text with attachment', via: 'send', prompt: 'CATE_SECOND what is this', attach: true },
-  { name: 'send attachment only', via: 'send', prompt: '', attach: true },
-  { name: 'start text with attachment', via: 'start', prompt: 'CATE_FIRST what is this', attach: true },
-  { name: 'start attachment only', via: 'start', prompt: '', attach: true },
+  { name: 'send text', prompt: 'CATE_SECOND reply briefly\nthanks', attach: false },
+  { name: 'send text with attachment', prompt: 'CATE_SECOND what is this', attach: true },
+  { name: 'send attachment only', prompt: '', attach: true },
 ] as const
 
 describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent takes a prompt as the runtime delivers it', () => {
@@ -65,8 +62,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent takes
         const input = agentPromptInput(agentId, scenario.prompt, scenario.attach ? [image] : [])
         const turnStarts = () => events.filter((event) => event.kind === 'turn-start').length
         // An attachment given through the submit hook reached the model. A
-        // typed one went with the text the started turn took (Cursor's fake
-        // transport does not always show its prompt).
+        // typed one went with the text the started turn took.
         const viaHook = input.context !== null
         const attachmentSeen = () => provider.inputText.some((text) => text.includes(image))
         const env = cleanHookEnv()
@@ -78,14 +74,12 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent takes
           await writeFile(image, Buffer.from(PNG_BASE64, 'base64'))
           await runLiveCli('git', ['init', '-q'], { cwd, env })
           await hooks.prepareWorkspace(cwd, { [agentId]: 'on' })
-          const first = scenario.via === 'start' ? input.text : 'CATE_FIRST reply briefly'
-          const launch = await configureHookCli(agentId, directory, cwd, env, provider, first)
+          const launch = await configureHookCli(agentId, directory, cwd, env, provider, 'CATE_FIRST reply briefly')
           if (agentId === 'claude-code') launch.args.unshift('--permission-mode', 'default')
           await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
           hooks.registerChangeTerminal(terminalId, { cwd, panelId: terminalId })
           terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
           terminalEnv.CATE_HOOK_ENDPOINT = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
-          if (scenario.via === 'start') hooks.setPromptContext(terminalId, input.context)
 
           const outputListeners = new Set<() => void>()
           let write: (data: string) => void = () => {}
@@ -97,11 +91,10 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent takes
             cwd, env: terminalEnv, renderScreen: true, timeout: 90_000,
             onSpawn: (terminal) => {
               write = terminal.write
-              if (scenario.via === 'start') typedAt = Date.now()
             },
             onData: () => { for (const listener of [...outputListeners]) listener() },
             respond: () => {
-              if (scenario.via !== 'send' || typed) return undefined
+              if (typed) return undefined
               if (!events.some((event) => event.kind === 'turn-end') || !status.canReceivePrompt(terminalId)) return undefined
               // The race under test is between the paste and its Enter, not
               // with the first turn's last redraw.
@@ -118,7 +111,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent takes
             },
             complete: (rendered) => {
               screen = rendered
-              if (scenario.via === 'send' && !typedAt) return false
+              if (!typedAt) return false
               const started = turnStarts() > startsBefore
               if (started && (!viaHook || attachmentSeen())) return true
               if (typedAt && Date.now() - typedAt > 30_000) return true

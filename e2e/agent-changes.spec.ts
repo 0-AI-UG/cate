@@ -34,7 +34,7 @@ async function runFixture(panelId: string, agentId: string, session: string, fil
   await expectTerminalText(page, panelId, 'CAPTURE_FIXTURE_DONE')
 }
 
-for (const agentId of ['claude-code', 'codex', 'cursor', 'grok', 'kiro', 'opencode']) {
+for (const agentId of ['claude-code', 'codex', 'opencode']) {
   test(`${agentId}: real terminal hooks reach the filtered review without other sessions or Git changes`, async () => {
     writeFileSync(path.join(directory, 'unrelated.ts'), 'unreported workspace edit\n')
     const source = await seedOnCanvas(page, 'terminal', { x: 100, y: 100 })

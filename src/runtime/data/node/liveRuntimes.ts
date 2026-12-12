@@ -33,7 +33,9 @@ export function socketAnswers(endpoint: string, timeoutMs: number): Promise<bool
   })
 }
 
-function isAlive(pid: unknown): boolean {
+/** Whether a process `pid` lives on this machine (one owned by another user
+ *  counts). Anything but a positive integer is not a live pid. */
+export function pidAlive(pid: unknown): boolean {
   if (!Number.isInteger(pid) || (pid as number) <= 0) return false
   try {
     process.kill(pid as number, 0)
@@ -58,7 +60,7 @@ export async function liveRuntimes(options: { home?: string; skip?: (info: Runti
   const ids = await fs.readdir(dir).catch(() => [] as string[])
   const found = await Promise.all(ids.map(async (id): Promise<LiveRuntime | null> => {
     const info = await readRuntimeInfo(path.join(dir, id))
-    if (!info || typeof info.root !== 'string' || typeof info.endpoints?.local !== 'string' || !isAlive(info.pid)) return null
+    if (!info || typeof info.root !== 'string' || typeof info.endpoints?.local !== 'string' || !pidAlive(info.pid)) return null
     if (options.skip?.(info)) return null
     if (!(await socketAnswers(info.endpoints.local, 1000))) return null
     return { runtimeId: info.runtimeId ?? id, root: info.root, endpoint: info.endpoints.local }
