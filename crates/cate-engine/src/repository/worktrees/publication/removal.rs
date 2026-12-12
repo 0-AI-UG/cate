@@ -734,6 +734,42 @@ pub(crate) fn refresh_live_observations(
     Ok(())
 }
 
+/// Forget the creation and archive records of worktree `id`, whose checkout the
+/// user's Git removed. Returns the reference that kept its archived commit.
+pub(crate) fn retire(
+    storage: &Path,
+    id: &cate_model::WorktreeId,
+) -> Result<Option<String>, RpcError> {
+    let (mut creations, mut created) = load_creations(storage)?;
+    let mut token = None;
+    for intent in &created.intents {
+        if intent.phase == Phase::Ready && managed_document_id(intent)? == *id {
+            token = Some(intent.token.clone());
+        }
+    }
+    let Some(token) = token else {
+        return Ok(None);
+    };
+    let (mut removals, mut removed) = load_removals(storage)?;
+    let archived = removed
+        .entries
+        .iter()
+        .position(|entry| entry.creation_token == token);
+    let reference = archived
+        .map(|index| removed.entries.remove(index))
+        .and_then(|entry| entry.pin)
+        .map(|pin| pin.name());
+    // The creation goes last: it is what finds the other record on a retry.
+    if archived.is_some() {
+        removals
+            .save(&removed)
+            .map_err(|_| removal_journal_error())?;
+    }
+    created.intents.retain(|intent| intent.token != token);
+    creations.save(&created).map_err(|_| journal_error())?;
+    Ok(reference)
+}
+
 fn find_removal(storage: &Path, creation: &Intent) -> Result<Option<Removal>, RpcError> {
     let (_, ledger) = load_removals(storage)?;
     let entry = ledger

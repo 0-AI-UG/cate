@@ -4092,6 +4092,17 @@ inventory afterward.
   plus registration, index and sealed retention ref. It reopens Git and journal
   state before returning and preserves both archive trees and the ref.
 
+- `repository.worktreeSummary` reads what a checkout holds: branch, commit,
+  ahead and behind counts, changed files, and commits that no other branch,
+  remote branch or tag has.
+- `repository.discardWorktree` deletes a checkout and its branch with the
+  user's Git, then closes its panels, or moves them to the primary checkout
+  when `closeWorktreePanelsOnDelete` is off. The request carries the summary
+  the person saw and the panels whose running program or unsaved edit they
+  gave up; anything more to lose refuses it before Git starts. A folder Git no
+  longer knows is kept and only its record goes. A branch Git keeps is
+  reported. A moved terminal or editor starts again.
+
 ### Pull request checkouts
 
 - `repository.inspectPullRequest`: Worktrees' Open Pull Request accepts a

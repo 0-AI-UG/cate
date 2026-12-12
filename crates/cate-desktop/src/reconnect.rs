@@ -1664,6 +1664,35 @@ impl LocalReconnectSession {
             .await
     }
 
+    /// What a worktree's checkout holds that no other one does.
+    pub async fn repository_worktree_summary(
+        &mut self,
+        checkout: &cate_protocol::repository_rpc::WorktreeRepositorySelection,
+    ) -> Result<cate_protocol::repository_rpc::CheckoutSummary, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::WorktreeSummary>(checkout)
+            .await
+    }
+
+    /// Deletes a worktree's checkout, branch, panels and record.
+    pub async fn repository_discard_worktree(
+        &mut self,
+        request: &cate_protocol::repository_rpc::DiscardWorktreeRequest,
+    ) -> Result<cate_protocol::repository_rpc::DiscardedWorktree, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::DiscardWorktree>(request)
+            .await
+    }
+
+    /// The workspace's current settings, read once.
+    pub async fn read_workspace_settings(
+        &mut self,
+    ) -> Result<cate_protocol::runtime_rpc::WorkspaceSettingsFeed, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::runtime_rpc::WorkspaceSettings>(&())
+            .await
+    }
+
     pub async fn repository_restore_worktree(
         &mut self,
         request: &cate_protocol::repository_rpc::RestoreWorktreeRequest,

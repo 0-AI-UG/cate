@@ -28,6 +28,8 @@ mod commits;
 mod discards;
 #[path = "user_git_setup/remotes.rs"]
 mod remotes;
+#[path = "user_git_setup/worktrees.rs"]
+mod worktrees;
 
 const NOTES: &str = "notes.txt";
 

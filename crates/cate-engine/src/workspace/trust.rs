@@ -411,6 +411,80 @@ impl TrustHandle {
         .await
     }
 
+    /// Delete a worktree's checkout and branch, then its panels and records.
+    pub(crate) async fn discard_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        request: cate_protocol::repository_rpc::DiscardWorktreeRequest,
+        git: crate::repository::HostedGit,
+        close_panels: bool,
+    ) -> Result<cate_protocol::repository_rpc::DiscardedWorktree, cate_protocol::RpcError> {
+        use crate::repository::worktrees::discard;
+        use cate_protocol::{RpcError, RpcErrorCode};
+        let conflict = |message: &str| RpcError {
+            code: RpcErrorCode::Conflict,
+            message: message.into(),
+        };
+        let trust = self.clone();
+        let document = document.clone();
+        // Once Git has started, the records follow even if the RPC is canceled.
+        tokio::spawn(async move {
+            let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            document
+                .check_worktree_panels(
+                    request.worktree.clone(),
+                    close_panels,
+                    request.discard.clone(),
+                )
+                .await
+                .map_err(|_| {
+                    conflict(
+                        "A program or unsaved edit in this worktree was not part of your answer. Nothing was removed.",
+                    )
+                })?;
+            let observed = reservation.clone();
+            let worktree = request.worktree.clone();
+            let (receipt, retirement) = trust
+                .worktree_operation(move |root, storage, _| {
+                    let running = AtomicBool::new(false);
+                    let receipt = discard::discard(
+                        root,
+                        &git,
+                        &request,
+                        observed.document(),
+                        &running,
+                    )?;
+                    let retirement = discard::retire(
+                        root,
+                        storage,
+                        &git,
+                        &request.worktree,
+                        observed.document(),
+                        &running,
+                    )?;
+                    Ok((receipt, retirement))
+                })
+                .await?;
+            let kept = "The worktree was removed, but its panels and entry are still there. Discard it again.";
+            document
+                .release_worktree_panels(worktree, close_panels)
+                .await
+                .map_err(|_| conflict(kept))?;
+            if let Some(retirement) = retirement {
+                document
+                    .publish_worktree(reservation, retirement)
+                    .await
+                    .map_err(|_| conflict(kept))?;
+            }
+            Ok(receipt)
+        })
+        .await
+        .map_err(|_| RpcError {
+            code: RpcErrorCode::Gone,
+            message: "Git worktree worker stopped".into(),
+        })?
+    }
+
     pub(crate) async fn verify_worktree_archive(
         &self,
         request: cate_protocol::repository_rpc::VerifyWorktreeArchiveRequest,

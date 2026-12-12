@@ -1,6 +1,7 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
 //! settings service. Settings → Browser shows the browser keys under the
-//! device rows, Settings → Terminal the default shell and scrollback and the
+//! device rows, Settings → Worktrees whether discarding a worktree closes its
+//! panels, Settings → Terminal the default shell and scrollback and the
 //! Usage view's
 //! model prices the price overrides. The service is observed while any of
 //! them is open. Edits show at once through the optimistic client owner and
@@ -25,6 +26,7 @@ use gpui_kit::{
         button::Button,
         input::{Input, InputState},
         menu::{DropdownMenu, PopupMenuItem},
+        switch::Switch,
     },
     div,
     prelude::*,
@@ -45,6 +47,7 @@ const CLOSED: &str = "The connection closed before confirming the workspace sett
 pub(super) enum SettingsViewer {
     Browser,
     Cli,
+    Worktrees,
     Terminal,
     Prices,
 }
@@ -286,6 +289,45 @@ fn send(
         },
         cx,
     );
+}
+
+/// Settings → Worktrees.
+pub(super) fn worktrees(
+    screen: &WorkspaceSettingsScreen,
+    folder: &DesktopWorkspace,
+    cx: &mut Context<WorkspacesView>,
+) -> AnyElement {
+    const KEY: &str = "closeWorktreePanelsOnDelete";
+    const LABEL: &str = "Close panels when discarding a worktree";
+    let Some(closes) = screen.value(KEY).and_then(Value::as_bool) else {
+        return div()
+            .text_sm()
+            .child(screen.error.unwrap_or("Waiting for workspace settings…"))
+            .into_any_element();
+    };
+    let entity = cx.entity().downgrade();
+    let folder = folder.clone();
+    let switch = Switch::new(KEY)
+        .checked(closes)
+        .disabled(screen.saving)
+        .accessibility_label(LABEL)
+        .on_click(move |checked, _, cx| {
+            let intent = WorkspaceSettingsIntent::Set {
+                key: KEY,
+                value: json!(checked),
+            };
+            let _ = entity.update(cx, |view, cx| send(view, &folder, intent, cx));
+        });
+    let detail =
+        "Discarding a worktree also closes its terminals, agents, files, documents, and reviews.";
+    div()
+        .flex()
+        .flex_col()
+        .child(design::setting_row(LABEL, Some(detail.into()), switch, cx))
+        .when_some(screen.error, |page, error| {
+            page.child(div().text_sm().child(error))
+        })
+        .into_any_element()
 }
 
 /// The workspace rows of Settings → Browser.

@@ -642,7 +642,8 @@ impl WorkspaceCanvas {
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
                     view.dock_state.worktree_menu.more = None;
-                    view.send_worktree_intent(WorktreeIntent::PrepareDiscard(targets.clone()));
+                    let targets = view.discard_request(&targets, cx);
+                    view.send_worktree_intent(WorktreeIntent::PrepareDiscard(targets));
                     cx.notify();
                 })),
             );

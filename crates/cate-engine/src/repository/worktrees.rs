@@ -918,6 +918,7 @@ fn selected_checkout(
     Ok((directory, identity, path, owner))
 }
 
+pub(crate) mod discard;
 mod publication;
 mod stage;
 pub(crate) use publication::{

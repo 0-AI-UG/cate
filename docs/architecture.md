@@ -973,8 +973,23 @@ If Git has pruned the empty registration parent during archive recovery,
 startup can recreate it through the existing journaled repair once it has
 verified both quarantined directory identities and the vacant live checkout.
 
-Removing a worktree applies its panel-close policy and dirty guards. Missing Git
-registration does not authorize deleting a surviving folder or branch. Permission
+Discarding a worktree deletes its checkout and its branch, as legacy
+`discardWorktrees`. The client first reads a summary of the checkout: its branch
+and HEAD, the changed files, and the commits no other branch, remote or tag has.
+The confirmation shows what will be lost, the bound panels among it. The request
+carries that summary. The runtime refuses when the checkout has moved to other
+commits or has gained changes since, so only what was shown is deleted. The
+runtime then runs the user's Git: `git worktree remove`, forced when the person
+agreed to lose changes, and `git branch -D`. A branch Git will not delete is
+reported and does not undo the removal.
+The runtime closes the bound panels after Git removed the checkout, or moves
+them to the primary checkout when `closeWorktreePanelsOnDelete` is off. A
+terminal that moves starts again there. Before Git runs, the runtime checks that
+every bound panel with a running program or unsaved edits was named in the
+request. The document record and the runtime's creation and adoption records of
+the checkout go last, so a discard that was interrupted can be repeated.
+Missing Git registration does not authorize deleting a surviving folder or
+branch: only the record goes, and the receipt names the folder that stays. Permission
 errors are not evidence of absence. Recoverable stale metadata can be forgotten
 without a working Git installation. Forgetting a stale adoption first retires
 its document record. Panels still bound to that record block forgetting.

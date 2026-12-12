@@ -40,7 +40,7 @@ impl Pin {
         self.sealed
     }
 
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         format!("{REF_NAMESPACE}/{}", self.token)
     }
 }

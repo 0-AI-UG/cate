@@ -4,12 +4,15 @@
 //! error. The canvas only asks; the workspace's worktree lifecycle session
 //! calls the runtime.
 
-use super::{super::WorkspaceCanvas, MenuRow, RowKey, WorktreeMenu};
+use super::{
+    super::{WorkspaceCanvas, terminal_close::close_asks},
+    MenuRow, RowKey, WorktreeMenu,
+};
 use crate::native_ui::{
     bind_button_action,
     design::ActiveCateTheme,
     worker::Request,
-    worktree_lifecycle::{WorktreeBusy, WorktreeIntent, WorktreeLifecycleScreen},
+    worktree_lifecycle::{DiscardTargets, WorktreeBusy, WorktreeIntent, WorktreeLifecycleScreen},
 };
 use cate_model::WorktreeId;
 use gpui_kit::{
@@ -88,6 +91,31 @@ impl WorkspaceCanvas {
                 menu.create = None;
             }
             cx.notify();
+        }
+    }
+
+    /// Discarding `worktrees`, with their panels that ask before they close.
+    pub(super) fn discard_request(
+        &self,
+        worktrees: &[WorktreeId],
+        cx: &Context<Self>,
+    ) -> DiscardTargets {
+        let bound = self.document.panels.iter().filter(|(_, panel)| {
+            panel
+                .worktree
+                .as_ref()
+                .is_some_and(|id| worktrees.contains(id))
+        });
+        DiscardTargets {
+            worktrees: worktrees.to_vec(),
+            asking: bound
+                .map(|(panel, _)| panel)
+                .filter(|panel| {
+                    close_asks(self.terminals.get(*panel)).is_some()
+                        || self.unsaved_editor(panel, cx).is_some()
+                })
+                .cloned()
+                .collect(),
         }
     }
 

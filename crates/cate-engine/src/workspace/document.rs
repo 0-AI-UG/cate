@@ -214,6 +214,14 @@ enum Command {
         oneshot::Sender<Result<Option<[u8; 16]>, CommandError>>,
     ),
     ReserveWorktreeBindings(oneshot::Sender<Result<WorktreeBindingReservation, CommandError>>),
+    /// Take the panels off a worktree that is being discarded, or with the
+    /// panels the person agreed to lose, only check that nothing else is lost.
+    ReleaseWorktreePanels {
+        worktree: WorktreeId,
+        close: bool,
+        agreed: Option<BTreeSet<PanelId>>,
+        reply: oneshot::Sender<Result<(), CommandError>>,
+    },
     PublishWorktree(
         Box<(
             WorktreeBindingReservation,
@@ -675,6 +683,42 @@ impl DocumentHandle {
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
+    /// Whether closing (or moving, without `close`) the panels of `worktree`
+    /// loses only the running programs and unsaved edits of `agreed`.
+    pub(crate) async fn check_worktree_panels(
+        &self,
+        worktree: WorktreeId,
+        close: bool,
+        agreed: BTreeSet<PanelId>,
+    ) -> Result<(), CommandError> {
+        self.worktree_panels(worktree, close, Some(agreed)).await
+    }
+
+    /// Close or move the panels of `worktree`, whose checkout is gone.
+    pub(crate) async fn release_worktree_panels(
+        &self,
+        worktree: WorktreeId,
+        close: bool,
+    ) -> Result<(), CommandError> {
+        self.worktree_panels(worktree, close, None).await
+    }
+
+    async fn worktree_panels(
+        &self,
+        worktree: WorktreeId,
+        close: bool,
+        agreed: Option<BTreeSet<PanelId>>,
+    ) -> Result<(), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::ReleaseWorktreePanels {
+            worktree,
+            close,
+            agreed,
+            reply,
+        })?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
     pub(crate) async fn publish_worktree(
         &self,
         reservation: WorktreeBindingReservation,
@@ -890,6 +934,61 @@ impl Owner {
         })
     }
 
+    fn release_worktree_panels(
+        &mut self,
+        worktree: &WorktreeId,
+        close: bool,
+        agreed: Option<BTreeSet<PanelId>>,
+    ) -> Result<(), CommandError> {
+        let (operations, retired) = crate::repository::worktrees::discard::panel_operations(
+            &self.state.document,
+            worktree,
+            close,
+        );
+        if operations.is_empty() {
+            return Ok(());
+        }
+        let Some(agreed) = agreed else {
+            let key = self.next_key(REPOSITORY_CLIENT)?;
+            let batch = Batch {
+                operations,
+                discard: retired,
+            };
+            let mutation = DocumentMutation {
+                epoch: self.epoch.clone(),
+                base_sequence: self.state.sequence,
+                key,
+                batch,
+            };
+            return self.apply(mutation, false, false, None).map(drop);
+        };
+        let batch = Batch {
+            operations,
+            discard: agreed.intersection(&retired).cloned().collect(),
+        };
+        let guard = Arc::clone(&self.guard);
+        self.state
+            .document
+            .clone()
+            .apply_batch(&batch, |change| guard.check(change))
+            .map_err(|error| CommandError::InvalidBatch(error.to_string()))
+            .map(drop)
+    }
+
+    /// The next operation key of a reserved author.
+    fn next_key(&self, client: &str) -> Result<OperationKey, CommandError> {
+        let client = ClientId::new(client).expect("valid reserved client ID");
+        let counter = self
+            .state
+            .clients
+            .get(&client)
+            .copied()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        Ok(OperationKey { client, counter })
+    }
+
     async fn publish_worktree(
         &mut self,
         reservation: WorktreeBindingReservation,
@@ -944,20 +1043,12 @@ impl Owner {
                 worktree,
             }
         };
-        let client = ClientId::new(REPOSITORY_CLIENT).expect("valid reserved client ID");
-        let counter = self
-            .state
-            .clients
-            .get(&client)
-            .copied()
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or(CommandError::LimitExceeded)?;
+        let key = self.next_key(REPOSITORY_CLIENT)?;
         self.apply(
             DocumentMutation {
                 epoch: self.epoch.clone(),
                 base_sequence: self.state.sequence,
-                key: OperationKey { client, counter },
+                key,
                 batch: Batch {
                     operations: vec![operation],
                     discard: Default::default(),
@@ -1602,6 +1693,14 @@ impl Owner {
                         Some(Command::ReserveWorktreeBindings(reply)) => {
                             let result = self.reserve_worktree_bindings().await;
                             if result.is_ok() { due = None; }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::ReleaseWorktreePanels { worktree, close, agreed, reply }) => {
+                            let commits = agreed.is_none();
+                            let result = self.release_worktree_panels(&worktree, close, agreed);
+                            if commits && result.is_ok() {
+                                due.get_or_insert(Instant::now() + FLUSH_DELAY);
+                            }
                             let _ = reply.send(result);
                         }
                         Some(Command::PublishWorktree(publication, reply)) => {

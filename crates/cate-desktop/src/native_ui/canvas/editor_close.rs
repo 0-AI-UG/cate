@@ -25,7 +25,7 @@ impl WorkspaceCanvas {
     }
 
     /// The live Editor of `panel` when it holds unsaved edits.
-    fn unsaved_editor(&self, panel: &PanelId, cx: &App) -> Option<Entity<EditorPane>> {
+    pub(super) fn unsaved_editor(&self, panel: &PanelId, cx: &App) -> Option<Entity<EditorPane>> {
         let (body, browsing) = self.files_views.get(panel)?;
         if *browsing {
             return None;

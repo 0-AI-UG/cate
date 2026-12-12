@@ -1,5 +1,5 @@
 use super::*;
-use cate_model::{Panel, PanelId, PanelKind, Worktree};
+use cate_model::{Panel, PanelId, PanelKind, Worktree, WorktreeStatus};
 use cate_protocol::repository_rpc::LinkedWorktree;
 
 const PRIMARY_TIP: &str = "1111111111111111111111111111111111111111";
@@ -132,57 +132,126 @@ fn a_merge_needs_two_attached_distinct_branches() {
     );
 }
 
+fn targets(worktrees: &[&WorktreeId]) -> DiscardTargets {
+    DiscardTargets {
+        worktrees: worktrees.iter().map(|id| (*id).clone()).collect(),
+        ..DiscardTargets::default()
+    }
+}
+
+/// Legacy `discardWorktrees`: the confirmation names what is lost, and the
+/// request carries what was shown.
 #[test]
-fn discard_verifies_each_checkout_and_refuses_while_panels_are_bound() {
-    let (mut document, id, inventory) = fixture();
-    let confirmation =
-        discard_confirmation(&document, &inventory, std::slice::from_ref(&id)).unwrap();
-    assert_eq!(confirmation.message, "Discard “Feature A”?");
+fn one_confirmation_names_everything_a_discard_loses() {
+    let (mut document, id, _) = fixture();
+    let clean = CheckoutSummary {
+        branch: Some(FilePath::Utf8("refs/heads/feature".into())),
+        ..CheckoutSummary::default()
+    };
+    let confirm = |document: &Document, targets: &DiscardTargets, checkout, close| {
+        discard_confirmation(document, targets, vec![checkout], close).unwrap()
+    };
+    let shown = confirm(
+        &document,
+        &targets(&[&id]),
+        Checkout::Known(clean.clone()),
+        true,
+    );
+    assert_eq!(shown.message, "Discard “Feature A”?");
     assert_eq!(
-        confirmation.action,
+        shown.detail,
+        "This deletes the parallel branch and everything in it."
+    );
+    assert_eq!(
+        shown.action,
         Confirmed::Discard(vec![Discard {
-            id: id.clone(),
             label: "Feature A".into(),
-            request: RemoveWorktreeRequest {
-                registration: FilePath::Utf8("feature".into()),
-                observation: "a".repeat(64),
+            branch: Some("feature".into()),
+            request: DiscardWorktreeRequest {
+                worktree: id.clone(),
+                shown: Some(clean.clone()),
+                discard: BTreeSet::new(),
             },
         }])
     );
 
-    let mut unverified = inventory.clone();
-    unverified.linked[0].observation = None;
-    assert_eq!(
-        discard_confirmation(&document, &unverified, std::slice::from_ref(&id)).unwrap_err(),
-        "Cate could not verify “Feature A”."
-    );
-    assert_eq!(
-        discard_confirmation(
-            &document,
-            &WorktreeInventory {
-                linked: Vec::new(),
-                ..inventory.clone()
+    let mut add = |name: &str, kind, worktree: Option<&WorktreeId>| {
+        let panel = PanelId::new(name).unwrap();
+        document.panels.insert(
+            panel.clone(),
+            Panel {
+                kind,
+                title: name.into(),
+                canvas: None,
+                worktree: worktree.cloned(),
+                fields: Default::default(),
             },
-            std::slice::from_ref(&id)
-        )
-        .unwrap_err(),
-        "Git no longer lists “Feature A”."
+        );
+        panel
+    };
+    let terminal = add("terminal", PanelKind::Terminal, Some(&id));
+    add("editor", PanelKind::Editor, Some(&id));
+    let elsewhere = add("elsewhere", PanelKind::Terminal, None);
+    let dirty = Checkout::Known(CheckoutSummary {
+        untracked: 1,
+        unshared: 2,
+        ..clean
+    });
+    let mut asked = DiscardTargets {
+        asking: [elsewhere].into(),
+        ..targets(&[&id])
+    };
+    assert_eq!(
+        confirm(&document, &asked, dirty.clone(), true).detail,
+        "This deletes the parallel branch and everything in it.\n\
+         Its 2 open panels will be closed.\n\
+         WARNING: uncommitted changes here will be lost.\n\
+         WARNING: 2 unpublished commits will be lost."
+    );
+    assert!(
+        confirm(&document, &asked, dirty.clone(), false)
+            .detail
+            .contains("Its 2 open panels will move to the primary checkout.")
     );
 
-    document.panels.insert(
-        PanelId::new("terminal").unwrap(),
-        Panel {
-            kind: PanelKind::Terminal,
-            title: "Terminal".into(),
-            canvas: None,
-            worktree: Some(id.clone()),
-            fields: Default::default(),
-        },
-    );
+    // A running program or unsaved text is never ended by this answer.
+    asked.asking.insert(terminal);
     assert_eq!(
-        discard_confirmation(&document, &inventory, &[id]).unwrap_err(),
-        "Close the 1 panel open in “Feature A” first."
+        discard_confirmation(&document, &asked, vec![dirty], true).unwrap_err(),
+        "Close the running programs and unsaved files in “Feature A” first."
     );
+}
+
+#[test]
+fn a_missing_or_unreadable_checkout_says_so() {
+    let (mut document, id, _) = fixture();
+    let other = WorktreeId::new("other").unwrap();
+    let mut record = document.worktrees[&id].clone();
+    record.label = None;
+    record.path = "/work/.cate/worktrees/other".into();
+    document.worktrees.insert(other.clone(), record);
+    let shown = discard_confirmation(
+        &document,
+        &targets(&[&id, &other]),
+        vec![Checkout::Missing, Checkout::Unknown],
+        true,
+    )
+    .unwrap();
+    assert_eq!(shown.message, "Delete 2 worktrees?");
+    assert!(
+        shown.detail.starts_with(
+            "This deletes their checkouts and branches and closes their panels.\n\n\
+             “Feature A”\nThe worktree folder is missing. Its saved entry will be cleaned up.\n\n\
+             “other”\nWARNING: Git status could not be read."
+        ),
+        "{}",
+        shown.detail
+    );
+    let Confirmed::Discard(entries) = &shown.action else {
+        panic!("{shown:?}");
+    };
+    assert!(entries.iter().all(|entry| entry.request.shown.is_none()));
+    assert!(discard_confirmation(&document, &targets(&[]), Vec::new(), true).is_err());
 }
 
 /// One operation at a time: a request while another runs or while a
@@ -190,9 +259,13 @@ fn discard_verifies_each_checkout_and_refuses_while_panels_are_bound() {
 /// confirmation shown.
 #[test]
 fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
-    let (document, id, inventory) = fixture();
+    let (document, id, _) = fixture();
+    let confirmation = || {
+        let checkouts = vec![Checkout::Missing];
+        Arc::new(discard_confirmation(&document, &targets(&[&id]), checkouts, true).unwrap())
+    };
     let mut session = WorktreeLifecycle::default();
-    session.act(WorktreeIntent::PrepareDiscard(vec![id.clone()]));
+    session.act(WorktreeIntent::PrepareDiscard(targets(&[&id])));
     assert!(session.pending());
     assert_eq!(
         session.screen().busy,
@@ -205,14 +278,12 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
 
     // As step does once the confirmation is prepared.
     session.job = None;
-    let shown =
-        Arc::new(discard_confirmation(&document, &inventory, std::slice::from_ref(&id)).unwrap());
+    let shown = confirmation();
     session.screen.confirmation = Some(Arc::clone(&shown));
     session.act(WorktreeIntent::Update(id.clone()));
     assert!(!session.pending());
 
-    let stale =
-        Arc::new(discard_confirmation(&document, &inventory, std::slice::from_ref(&id)).unwrap());
+    let stale = confirmation();
     session.act(WorktreeIntent::Confirm(Arc::clone(&stale)));
     assert!(
         !session.pending(),

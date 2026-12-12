@@ -1204,6 +1204,7 @@ fn journal_error() -> RpcError {
 
 mod registration_parent;
 mod removal;
+pub(super) use removal::retire;
 pub(crate) use removal::{
     archives, recover_document_publications, refresh_live_observations, remove, restore,
     verify_archive,

@@ -1,0 +1,418 @@
+//! Discarding a worktree with the user's Git, its panels and its records.
+use super::super::{
+    caption_snapshot, panel_change, session_catalog, terminal_catalog, terminal_command,
+    terminal_options,
+};
+use super::{Workspace, call, refused};
+use cate_model::{
+    Batch, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    WorktreeId,
+};
+use cate_protocol::{
+    DocumentRpcResult, RpcErrorCode,
+    file_rpc::FilePath,
+    repository_rpc::{
+        AdoptWorktree, AdoptWorktreeRequest, CheckoutSummary, CreateWorktree,
+        CreateWorktreeRequest, DiscardWorktree, DiscardWorktreeRequest,
+        WorktreeRepositorySelection, WorktreeSummary, Worktrees,
+    },
+    runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
+    terminal_rpc as terminal,
+};
+use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+use tokio::time::{sleep, timeout};
+
+/// A worktree made in a terminal on a new branch `name`, and adopted.
+struct Checkout {
+    id: WorktreeId,
+    path: PathBuf,
+    selection: WorktreeRepositorySelection,
+}
+
+async fn document(workspace: &mut Workspace) -> Document {
+    caption_snapshot(&mut workspace.peer).await.document
+}
+
+async fn record_at(workspace: &mut Workspace, path: &str) -> WorktreeId {
+    let document = document(workspace).await;
+    let mut records = document.worktrees.iter();
+    let found = records.find(|(_, record)| record.path == path);
+    found.expect("a record of the checkout").0.clone()
+}
+
+async fn select(workspace: &mut Workspace, name: &str) -> WorktreeRepositorySelection {
+    let inventory = call::<Worktrees>(&mut workspace.peer, &()).await;
+    let registration = FilePath::Utf8(name.into());
+    let mut linked = inventory.linked.into_iter();
+    let linked = linked
+        .find(|linked| linked.registration == registration)
+        .unwrap();
+    WorktreeRepositorySelection {
+        registration,
+        observation: linked.observation.unwrap(),
+    }
+}
+
+async fn checkout(workspace: &mut Workspace, name: &str) -> Checkout {
+    let path = workspace.root.join(".cate/worktrees").join(name);
+    let text = path.to_str().unwrap().to_owned();
+    workspace.git(&["worktree", "add", "--quiet", "-b", name, &text]);
+    let selection = select(workspace, name).await;
+    call::<AdoptWorktree>(
+        &mut workspace.peer,
+        &AdoptWorktreeRequest {
+            registration: selection.registration.clone(),
+            observation: selection.observation.clone(),
+        },
+    )
+    .await;
+    Checkout {
+        id: record_at(workspace, &text).await,
+        path,
+        selection,
+    }
+}
+
+async fn summary(workspace: &mut Workspace, checkout: &Checkout) -> CheckoutSummary {
+    call::<WorktreeSummary>(&mut workspace.peer, &checkout.selection).await
+}
+
+fn request(checkout: &Checkout, shown: Option<CheckoutSummary>) -> DiscardWorktreeRequest {
+    DiscardWorktreeRequest {
+        worktree: checkout.id.clone(),
+        shown,
+        discard: Default::default(),
+    }
+}
+
+/// Opens a panel of `kind` named `id` in `worktree`, each as its own client
+/// edit number `counter`.
+async fn open(
+    workspace: &mut Workspace,
+    counter: u64,
+    id: &str,
+    kind: PanelKind,
+    worktree: Option<&WorktreeId>,
+) -> PanelId {
+    let snapshot = caption_snapshot(&mut workspace.peer).await;
+    let panel = PanelId::new(id).unwrap();
+    let stack = DockId::new("main").unwrap();
+    let target = if snapshot.document.panels.is_empty() {
+        PlacementTarget::Window {
+            window: WindowId::main(),
+            stack,
+        }
+    } else {
+        let index = snapshot.document.panels.len();
+        PlacementTarget::Tab { stack, index }
+    };
+    let batch = Batch {
+        operations: vec![Operation::CreatePanel {
+            id: panel.clone(),
+            panel: Panel {
+                kind,
+                title: id.into(),
+                canvas: None,
+                worktree: worktree.cloned(),
+                fields: BTreeMap::new(),
+            },
+            target,
+        }],
+        discard: Default::default(),
+    };
+    let (epoch, sequence) = (snapshot.epoch, snapshot.sequence);
+    let made = panel_change(&mut workspace.peer, &epoch, counter, sequence, batch).await;
+    assert!(matches!(made, DocumentRpcResult::Value(_)), "{made:?}");
+    panel
+}
+
+/// Starts the shell of `panel` and a program in it. Answers the terminal.
+async fn start_program(workspace: &mut Workspace, panel: &PanelId) -> u64 {
+    let sessions = session_catalog(&mut workspace.peer).await.sessions;
+    let session = sessions.into_iter().find(|item| item.id.panel == *panel);
+    let session = session.unwrap().id;
+    let epoch = session.epoch.clone();
+    let launched = call::<terminal::Shell>(
+        &mut workspace.peer,
+        &terminal::ShellLaunchRequest {
+            session,
+            operation: 1,
+            size: cate_protocol::terminal_screen::Size {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+            history_lines: 0,
+            palette: terminal_options().palette,
+        },
+    )
+    .await;
+    let terminal::LaunchOutcome::Started { terminal } = launched.launch.outcome else {
+        panic!("the shell did not start: {launched:?}");
+    };
+    let input = terminal::TerminalCommand {
+        epoch,
+        sequence: 1,
+        terminal,
+        action: terminal::TerminalAction::Input {
+            bytes: b"/bin/sleep 60\n".to_vec(),
+        },
+    };
+    let sent = terminal_command(&mut workspace.peer, &input).await;
+    assert!(matches!(sent, cate_protocol::Reply::Ok(_)), "{sent:?}");
+    timeout(Duration::from_secs(5), async {
+        while !terminal_catalog(&mut workspace.peer)
+            .await
+            .terminals
+            .iter()
+            .any(|entry| entry.cursor.terminal == terminal && entry.foreground.is_some())
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    terminal
+}
+
+fn branches(workspace: &Workspace) -> String {
+    workspace.git(&["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+}
+
+#[test]
+fn discarding_deletes_the_checkout_its_branch_and_its_panels() {
+    run_with(async |workspace| {
+        let gone = checkout(workspace, "gone").await;
+        let stays = checkout(workspace, "stays").await;
+        fs::write(gone.path.join("notes.txt"), "edited\n").unwrap();
+        fs::write(gone.path.join("new.txt"), "new\n").unwrap();
+        let shown = summary(workspace, &gone).await;
+        assert_eq!(shown.branch, Some(FilePath::Utf8("refs/heads/gone".into())));
+        assert_eq!((shown.staged, shown.unstaged, shown.untracked), (0, 1, 1));
+
+        let program = open(workspace, 1, "program", PanelKind::Terminal, Some(&gone.id)).await;
+        open(workspace, 2, "review", PanelKind::Review, Some(&gone.id)).await;
+        let other = open(workspace, 3, "other", PanelKind::Terminal, Some(&stays.id)).await;
+        let primary = open(workspace, 4, "primary", PanelKind::Terminal, None).await;
+        start_program(workspace, &program).await;
+
+        // The person was not told about the program.
+        let mut asked = request(&gone, Some(shown));
+        let error = refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert!(gone.path.join("new.txt").exists());
+        assert_eq!(document(workspace).await.panels.len(), 4);
+
+        asked.discard.insert(program);
+        let receipt = call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert_eq!(receipt, Default::default());
+        assert!(!gone.path.exists());
+        assert_eq!(branches(workspace), "main\nstays\n");
+        let document = document(workspace).await;
+        assert_eq!(
+            document.panels.keys().collect::<Vec<_>>(),
+            [&other, &primary]
+        );
+        assert_eq!(document.worktrees.keys().collect::<Vec<_>>(), [&stays.id]);
+        let sessions = session_catalog(&mut workspace.peer).await.sessions;
+        assert_eq!(sessions.len(), 2);
+
+        // Nothing else changed, and the name is free again.
+        assert_eq!(workspace.git(&["status", "--porcelain", "-uno"]), "");
+        assert!(stays.path.join("notes.txt").exists());
+        checkout(workspace, "gone").await;
+    });
+}
+
+#[test]
+fn a_checkout_that_changed_after_the_question_is_kept() {
+    run_with(async |workspace| {
+        let checkout = checkout(workspace, "topic").await;
+        let home = workspace.home.clone();
+        let clean = summary(workspace, &checkout).await;
+        assert!(!clean.dirty());
+        assert_eq!(clean.unshared, 0);
+        let asked = request(&checkout, Some(clean));
+
+        fs::write(checkout.path.join("new.txt"), "new\n").unwrap();
+        let error = refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        super::git(&checkout.path, &home, &["add", "new.txt"]);
+        super::git(
+            &checkout.path,
+            &home,
+            &["commit", "--quiet", "-m", "Only here"],
+        );
+        refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert!(checkout.path.join("new.txt").exists());
+
+        // The new summary says what would be lost: a commit no other
+        // reference has, until a tag keeps it.
+        let now = summary(workspace, &checkout).await;
+        assert_eq!((now.dirty(), now.unshared), (false, 1));
+        workspace.git(&["tag", "keep", "topic"]);
+        assert_eq!(summary(workspace, &checkout).await.unshared, 0);
+        let asked = request(&checkout, Some(now));
+        call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert_eq!(branches(workspace), "main\n");
+        assert_eq!(
+            workspace.git(&["log", "-1", "--format=%s", "keep"]),
+            "Only here\n"
+        );
+    });
+}
+
+#[test]
+fn panels_move_to_the_primary_checkout_when_the_setting_is_off() {
+    run_with(async |workspace| {
+        call::<SetWorkspaceSetting>(
+            &mut workspace.peer,
+            &WorkspaceSettingChange {
+                key: "closeWorktreePanelsOnDelete".into(),
+                value: false.into(),
+            },
+        )
+        .await;
+        let checkout = checkout(workspace, "topic").await;
+        let shell = open(
+            workspace,
+            1,
+            "shell",
+            PanelKind::Terminal,
+            Some(&checkout.id),
+        )
+        .await;
+        open(
+            workspace,
+            2,
+            "review",
+            PanelKind::Review,
+            Some(&checkout.id),
+        )
+        .await;
+        let running = start_program(workspace, &shell).await;
+        let mut asked = request(&checkout, Some(summary(workspace, &checkout).await));
+        refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        asked.discard.insert(shell.clone());
+        call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+
+        let document = document(workspace).await;
+        assert_eq!(document.panels.len(), 2);
+        assert!(
+            document
+                .panels
+                .values()
+                .all(|panel| panel.worktree.is_none())
+        );
+        assert!(document.worktrees.is_empty());
+        // The terminal's program ended with its folder; its shell is new.
+        let sessions = session_catalog(&mut workspace.peer).await.sessions;
+        let session = sessions.iter().find(|item| item.id.panel == shell).unwrap();
+        assert!(session.id.generation > 1, "{session:?}");
+        timeout(Duration::from_secs(5), async {
+            while terminal_catalog(&mut workspace.peer)
+                .await
+                .terminals
+                .iter()
+                .any(|entry| entry.cursor.terminal == running && entry.foreground.is_some())
+            {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn a_missing_or_unknown_folder_only_loses_its_record() {
+    run_with(async |workspace| {
+        let missing = checkout(workspace, "missing").await;
+        let unknown = checkout(workspace, "unknown").await;
+        fs::remove_dir_all(&missing.path).unwrap();
+        let receipt = call::<DiscardWorktree>(&mut workspace.peer, &request(&missing, None)).await;
+        assert!(!receipt.folder_kept);
+
+        // Its folder is no longer a worktree, and can hold anything.
+        fs::remove_file(unknown.path.join(".git")).unwrap();
+        fs::write(unknown.path.join("mine.txt"), "mine\n").unwrap();
+        let receipt = call::<DiscardWorktree>(&mut workspace.peer, &request(&unknown, None)).await;
+        assert!(receipt.folder_kept);
+        assert!(unknown.path.join("mine.txt").exists());
+        assert!(document(workspace).await.worktrees.is_empty());
+        assert_eq!(workspace.git(&["worktree", "list"]).lines().count(), 1);
+        // Branches whose checkout Git could not confirm stay.
+        assert_eq!(branches(workspace), "main\nmissing\nunknown\n");
+    });
+}
+
+#[test]
+fn a_locked_worktree_and_a_branch_git_keeps_are_reported() {
+    run_with(async |workspace| {
+        let checkout = checkout(workspace, "topic").await;
+        workspace.git(&["worktree", "lock", checkout.path.to_str().unwrap()]);
+        let asked = request(&checkout, Some(summary(workspace, &checkout).await));
+        let error = refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert!(error.message.contains("lock"), "{error:?}");
+        assert!(checkout.path.exists());
+        assert_eq!(document(workspace).await.worktrees.len(), 1);
+
+        workspace.git(&["worktree", "unlock", checkout.path.to_str().unwrap()]);
+        fs::write(workspace.root.join(".git/refs/heads/topic.lock"), "").unwrap();
+        let receipt = call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert!(receipt.branch_error.is_some(), "{receipt:?}");
+        assert!(!checkout.path.exists());
+        assert!(document(workspace).await.worktrees.is_empty());
+    });
+}
+
+#[test]
+fn a_worktree_cate_created_leaves_no_record_behind() {
+    run_with(async |workspace| {
+        let commit = workspace.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let create = CreateWorktreeRequest {
+            name: "managed".into(),
+            commit,
+        };
+        for _ in 0..2 {
+            call::<CreateWorktree>(&mut workspace.peer, &create).await;
+            let path = workspace.root.join(".cate/worktrees/managed");
+            let checkout = Checkout {
+                id: record_at(workspace, path.to_str().unwrap()).await,
+                selection: select(workspace, "managed").await,
+                path,
+            };
+            let asked = request(&checkout, Some(summary(workspace, &checkout).await));
+            call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+            assert!(!checkout.path.exists());
+            assert!(document(workspace).await.worktrees.is_empty());
+            let inventory = call::<Worktrees>(&mut workspace.peer, &()).await;
+            assert!(inventory.linked.is_empty() && inventory.records.is_empty());
+            assert!(inventory.archives.is_empty());
+        }
+    });
+}
+
+#[test]
+fn an_untrusted_workspace_discards_no_worktree() {
+    super::run(async {
+        let mut workspace = Workspace::start("", false).await;
+        let asked = DiscardWorktreeRequest {
+            worktree: WorktreeId::new("any").unwrap(),
+            shown: None,
+            discard: Default::default(),
+        };
+        let error = refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
+        assert_eq!(error.code, RpcErrorCode::Unauthorized);
+        workspace.stop().await;
+    });
+}
+
+fn run_with(test: impl AsyncFnOnce(&mut Workspace)) {
+    super::run(async {
+        let mut workspace = Workspace::start("", true).await;
+        test(&mut workspace).await;
+        workspace.stop().await;
+    });
+}

@@ -156,6 +156,17 @@ impl SettingsView {
             .unwrap_or(true)
     }
 
+    /// Whether discarding a worktree closes its panels
+    /// (`closeWorktreePanelsOnDelete`); otherwise they move to the primary.
+    pub(crate) fn close_worktree_panels(&self) -> bool {
+        self.0
+            .borrow()
+            .values
+            .get("closeWorktreePanelsOnDelete")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
     /// The workspace default shell (`defaultShellPath`); empty means the
     /// runtime's resolved shell.
     pub(crate) fn default_shell_path(&self) -> Option<std::path::PathBuf> {

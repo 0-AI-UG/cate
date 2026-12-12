@@ -239,7 +239,9 @@ in Git history and the sibling checkout.
 - Worktrees is Electron's read-only list: the primary checkout and each
   ready linked checkout, tagged "changes" for the current scope. A row
   click switches the Changes scope; a checkout Cate does not own yet is
-  adopted first. PR checkout from a GitHub link. Colors follow legacy
+  adopted first. The canvas worktree menu updates and merges checkouts and
+  discards them with their branch and panels after one confirmation; Settings >
+  Worktrees can keep the panels. PR checkout from a GitHub link. Colors follow legacy
   `pickWorktreeColor`, with green reserved for the primary.
 - Review shows authenticated agent edits from all seven providers per
   terminal source, grouped by conversation, commit and PR, with live
@@ -563,9 +565,9 @@ in Git history and the sibling checkout.
   link, and opening a Review panel and the chosen agents after a checkout,
   where the overlay shows the checkout's Changes instead.
 - More Git mutations in the Repository overlay and descriptor-bound Git
-  metadata access. The worktree menu creates, updates, merges and discards
-  checkouts, but has no base branch picker and refuses to discard a checkout
-  while panels are bound to it, where Electron closes them first.
+  metadata access. The worktree menu creates checkouts without a branch
+  and has no base branch picker. It refuses to discard a worktree with a
+  running program or unsaved file, where Electron asks about each first.
 - The rest of the legacy worktree toolbar menu (canvas lens, git and PR
   status), worktree choice for new Files and Review panels, and worktree
   submenus on "+" menus. A direct workspace has no primary row.

@@ -42,6 +42,7 @@ pub(crate) use comparison::{diff_sides, read_images, verify_image_scope};
 pub(crate) use git_identity::GitIdentity;
 pub(crate) use index_edits::commit::cleanup_signing_stages;
 pub(crate) use monitor::RepositoryMonitor;
+pub(crate) use user_git::HostedGit;
 
 pub(crate) async fn open_worktree_text(
     trust: &crate::TrustHandle,
@@ -86,6 +87,8 @@ pub(crate) struct HostGit<'a> {
     pub identity: &'a Arc<GitIdentity>,
     /// Their login shell names the user's Git and its environment.
     pub sessions: Option<&'a crate::TerminalSessions>,
+    /// Whether discarding a worktree closes its panels.
+    pub close_worktree_panels: bool,
 }
 
 pub(crate) async fn call(
@@ -100,6 +103,7 @@ pub(crate) async fn call(
         credential,
         identity: git_identity,
         sessions,
+        close_worktree_panels,
     } = host;
     match rpc::Call::decode(request.method, request.params) {
         Ok(rpc::Call::Worktrees(())) => {
@@ -193,6 +197,33 @@ pub(crate) async fn call(
             bounded_reply::<rpc::RemoveWorktree>(
                 trust
                     .remove_worktree(document, request, interruption.flag())
+                    .await,
+            )
+        }
+        Ok(rpc::Call::WorktreeSummary(selection)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            let interruption = status::Interruption::default();
+            let cancelled = interruption.flag();
+            bounded_reply::<rpc::WorktreeSummary>(
+                trust
+                    .read_worktree_repository(selection, move |repo, _| {
+                        repo.git = git;
+                        worktrees::discard::summary(repo, &cancelled)
+                    })
+                    .await,
+            )
+        }
+        Ok(rpc::Call::DiscardWorktree(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            bounded_reply::<rpc::DiscardWorktree>(
+                trust
+                    .discard_worktree(document, request, git, close_worktree_panels)
                     .await,
             )
         }

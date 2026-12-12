@@ -5,7 +5,7 @@ use super::{
     super::{
         files::{CreateKind, FilesSnapshot},
         files_session::FilesScreen,
-        worktree_lifecycle::WorktreeIntent,
+        worktree_lifecycle::{DiscardTargets, WorktreeIntent},
     },
     files_panel_test::{open_files_panel, open_worktree_files_panel, panel_files},
     lifecycle_test::fixture_device,
@@ -14,7 +14,7 @@ use super::{
 use cate_protocol::file_rpc::{
     CreateEntryRequest, FileEntryKind, FilePath, RemoveEntryRequest, RenameEntryRequest,
 };
-use cate_test_support::TestRun;
+use cate_test_support::{FixtureProcess, TestRun};
 use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
 
 fn git(root: &Path, args: &[&str]) {
@@ -383,6 +383,96 @@ async fn act_on_a_removed_worktree(mut worker: Worker, source: &Path, project: &
     assert_eq!(listing(project), untouched);
 }
 
+/// The menu's Discard: one confirmation, then the checkout, its panel and its
+/// record are gone.
+async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
+    let untouched = listing(project);
+    let (folder, panel, checkout) = bound_panel(&mut worker, source, project).await;
+    fs::write(checkout.join("notes.txt"), "edited").unwrap();
+    let document = |state: &Snapshot| match &state.screen {
+        Screen::Workspace {
+            document: Some(document),
+            worktree_lifecycle,
+            ..
+        } => Some((document.document.clone(), Arc::clone(worktree_lifecycle))),
+        _ => None,
+    };
+    let (shown, _) = document(&worker.snapshots.borrow()).unwrap();
+    let worktree = shown.panels[&panel].worktree.clone().unwrap();
+    let ask = |intent| Request::WorktreeLifecycle {
+        folder: folder.clone(),
+        intent,
+    };
+    let targets = DiscardTargets {
+        worktrees: vec![worktree.clone()],
+        ..DiscardTargets::default()
+    };
+    let prepare = ask(WorktreeIntent::PrepareDiscard(targets));
+    worker.requests.send(prepare).await.unwrap();
+    let settled = worker
+        .snapshots
+        .wait_for(|state| {
+            document(state).is_some_and(|(_, lifecycle)| {
+                lifecycle.confirmation.is_some() || lifecycle.error.is_some()
+            })
+        })
+        .await
+        .unwrap()
+        .clone();
+    let (_, lifecycle) = document(&settled).unwrap();
+    assert_eq!(lifecycle.error, None);
+    let confirmation = lifecycle.confirmation.clone().unwrap();
+    assert_eq!(
+        confirmation.detail,
+        "This deletes the parallel branch and everything in it.\n\
+         Its 1 open panel will be closed.\n\
+         WARNING: uncommitted changes here will be lost."
+    );
+    let confirm = ask(WorktreeIntent::Confirm(confirmation));
+    worker.requests.send(confirm).await.unwrap();
+    let settled = worker
+        .snapshots
+        .wait_for(|state| {
+            document(state).is_some_and(|(document, lifecycle)| {
+                !document.panels.contains_key(&panel) || lifecycle.error.is_some()
+            })
+        })
+        .await
+        .unwrap()
+        .clone();
+    assert_eq!(document(&settled).unwrap().1.error, None);
+    worker
+        .snapshots
+        .wait_for(|state| {
+            document(state).is_some_and(|(document, _)| !document.worktrees.contains_key(&worktree))
+        })
+        .await
+        .unwrap();
+    assert!(!checkout.exists());
+    assert_eq!(listing(project), untouched);
+}
+
+/// The runtime of `project`, whose shell and Git use a home folder of its own.
+async fn start_runtime(root: &Path, project: &Path) -> FixtureProcess {
+    let home = root.join("home");
+    fs::create_dir(&home).unwrap();
+    let mut runtime = FixtureProcess::spawn(
+        Command::new(std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine"))
+            .arg("serve")
+            .arg(project)
+            .arg("--data-root")
+            .arg(root.join("d"))
+            .args(["--shell", "/bin/sh", "--shell-home"])
+            .arg(&home)
+            .args(["--login-environment-program", "/usr/bin/env"])
+            .env("HOME", &home)
+            .current_dir(root),
+    )
+    .unwrap();
+    runtime.read_json("").await.unwrap();
+    runtime
+}
+
 /// Runs `actions` against a worker, a folder to copy from and a repository.
 async fn with_worker<F: Future<Output = ()> + Send + 'static>(
     actions: impl FnOnce(Worker, PathBuf, PathBuf) -> F,
@@ -396,6 +486,7 @@ async fn with_worker<F: Future<Output = ()> + Send + 'static>(
             fs::create_dir(&source).unwrap();
             fs::write(source.join("pasted.txt"), "pasted").unwrap();
             repository(&project);
+            let _runtime = start_runtime(&root, &project).await;
             let mut device = fixture_device(&root, root.join("d")).await;
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
@@ -453,6 +544,14 @@ async fn a_worktree_files_panel_changes_only_its_checkout() {
 async fn a_files_panel_whose_worktree_is_removed_refuses_every_action() {
     with_worker(|worker, source, project| async move {
         act_on_a_removed_worktree(worker, &source, &project).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn discarding_a_worktree_deletes_its_checkout_panel_and_record() {
+    with_worker(|worker, source, project| async move {
+        discard_a_worktree(worker, &source, &project).await;
     })
     .await;
 }

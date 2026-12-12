@@ -12,6 +12,8 @@ crate::rpc::methods! {
     InspectPullRequest, INSPECT_PULL_REQUEST, "repository.inspectPullRequest", InspectPullRequestRequest => PullRequestHead, Workspace, 12000;
     CheckoutPullRequest, CHECKOUT_PULL_REQUEST, "repository.checkoutPullRequest", CheckoutPullRequestRequest => LinkedWorktree, Workspace, 45000;
     RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
+    WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
+    DiscardWorktree, DISCARD_WORKTREE, "repository.discardWorktree", DiscardWorktreeRequest => DiscardedWorktree, Workspace, 120000;
     VerifyWorktreeArchive, VERIFY_WORKTREE_ARCHIVE, "repository.verifyWorktreeArchive", VerifyWorktreeArchiveRequest => WorktreeArchive, Workspace, 30000;
     RestoreWorktree, RESTORE_WORKTREE, "repository.restoreWorktree", RestoreWorktreeRequest => LinkedWorktree, Workspace, 30000;
     Status, STATUS, "repository.status", () => RepositoryStatus, Workspace, 10000;
@@ -198,6 +200,60 @@ pub struct RemoveWorktreeRequest {
     pub registration: FilePath,
     /// The managed registration and checkout binding confirmed by the caller.
     pub observation: String,
+}
+
+/// Where a linked checkout stands, as the user's Git reports it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckoutSummary {
+    /// Full object ID; absent before the first commit.
+    pub head: Option<String>,
+    /// Full reference name; absent on a detached HEAD.
+    pub branch: Option<FilePath>,
+    /// Commits the branch has and its upstream lacks, and the reverse. Zero
+    /// without an upstream.
+    pub ahead: u32,
+    pub behind: u32,
+    pub staged: u32,
+    /// Changed tracked files, conflicted ones included.
+    pub unstaged: u32,
+    pub untracked: u32,
+    /// Commits that no other branch, remote-tracking branch or tag reaches.
+    pub unshared: u32,
+}
+
+impl CheckoutSummary {
+    pub fn dirty(&self) -> bool {
+        self.staged > 0 || self.unstaged > 0 || self.untracked > 0
+    }
+
+    /// Whether discarding `now` loses nothing that `self` did not show.
+    pub fn covers(&self, now: &Self) -> bool {
+        self.head == now.head
+            && self.branch == now.branch
+            && self.unshared >= now.unshared
+            && (self.dirty() || !now.dirty())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscardWorktreeRequest {
+    pub worktree: cate_model::WorktreeId,
+    /// What the confirmation showed; absent when the folder was missing or Git
+    /// could not read it.
+    pub shown: Option<CheckoutSummary>,
+    /// The bound panels whose running program or unsaved edits may be lost.
+    pub discard: std::collections::BTreeSet<cate_model::PanelId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscardedWorktree {
+    /// The folder stays because Git no longer knows it as a worktree.
+    pub folder_kept: bool,
+    /// Why Git kept the branch.
+    pub branch_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
