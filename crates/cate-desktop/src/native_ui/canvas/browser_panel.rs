@@ -22,7 +22,7 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     rc::Rc,
     sync::{
@@ -140,7 +140,16 @@ pub(super) struct BrowserTarget {
 }
 
 #[derive(Default)]
-pub(super) struct BrowserSurfaces(BTreeMap<PanelId, BrowserSurface>);
+pub(super) struct BrowserSurfaces(
+    BTreeMap<PanelId, BrowserSurface>,
+    Vec<BrowserWindowVisibility>,
+);
+
+struct BrowserWindowVisibility {
+    window: AnyWindowHandle,
+    visible: bool,
+    _subscription: Subscription,
+}
 
 impl BrowserSurfaces {
     pub(super) fn is_focused(&self, window: &Window) -> bool {
@@ -173,6 +182,7 @@ impl BrowserSurfaces {
 
 struct BrowserSurface {
     window: AnyWindowHandle,
+    in_viewport: bool,
     visual: Rc<RefCell<BrowserVisual>>,
     focus: FocusHandle,
     copier: Option<MacosPageFrameCopy>,
@@ -184,6 +194,7 @@ impl BrowserSurface {
     fn new(window: AnyWindowHandle, focus: FocusHandle) -> Self {
         Self {
             window,
+            in_viewport: false,
             visual: Rc::default(),
             focus,
             copier: None,
@@ -574,11 +585,12 @@ impl WorkspaceCanvas {
     pub(super) fn prepare_browser_surfaces<'a>(
         &mut self,
         panels: impl IntoIterator<Item = &'a PanelId>,
+        visible: &BTreeSet<PanelId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.prepare_browser_addresses(window, cx);
-        let window = window.window_handle();
+        let handle = window.window_handle();
         let targets: BTreeMap<_, _> = panels
             .into_iter()
             .filter_map(|panel| {
@@ -586,17 +598,47 @@ impl WorkspaceCanvas {
                     .map(|target| (panel.clone(), target))
             })
             .collect();
+        if !targets.is_empty()
+            && !self
+                .browser_surface
+                .1
+                .iter()
+                .any(|entry| entry.window == handle)
+        {
+            let canvas = cx.weak_entity();
+            let subscription = window.observe_window_visibility(move |visibility, _, cx| {
+                let _ = canvas.update(cx, |canvas, _| {
+                    if let Some(entry) = canvas
+                        .browser_surface
+                        .1
+                        .iter_mut()
+                        .find(|entry| entry.window == handle)
+                    {
+                        entry.visible = visibility.is_visible();
+                        // Hidden windows do not render to publish this transition.
+                        canvas.publish_browser_demands();
+                    }
+                });
+            });
+            self.browser_surface.1.push(BrowserWindowVisibility {
+                window: handle,
+                visible: window.is_visible(),
+                _subscription: subscription,
+            });
+        }
         self.browser_surface
             .0
-            .retain(|panel, surface| surface.window != window || targets.contains_key(panel));
+            .retain(|panel, surface| surface.window != handle || targets.contains_key(panel));
         for (panel, target) in targets {
+            let in_viewport = visible.contains(&panel);
             let surface =
                 self.browser_surface.0.entry(panel).or_insert_with(|| {
-                    BrowserSurface::new(window, cx.focus_handle().tab_stop(false))
+                    BrowserSurface::new(handle, cx.focus_handle().tab_stop(false))
                 });
-            if surface.window != window {
-                *surface = BrowserSurface::new(window, cx.focus_handle().tab_stop(false));
+            if surface.window != handle {
+                *surface = BrowserSurface::new(handle, cx.focus_handle().tab_stop(false));
             }
+            surface.in_viewport = in_viewport;
             surface.visual.borrow_mut().select(Some(target));
         }
         self.publish_browser_demands();
@@ -716,6 +758,9 @@ impl WorkspaceCanvas {
         self.browser_surface
             .0
             .retain(|_, surface| surface.window != window);
+        self.browser_surface
+            .1
+            .retain(|entry| entry.window != window);
         self.publish_browser_demands();
     }
 
@@ -733,13 +778,33 @@ impl WorkspaceCanvas {
         }
     }
 
+    pub(super) fn visible_browser_panels(&self) -> BTreeSet<PanelId> {
+        self.browser_surface
+            .0
+            .iter()
+            .filter(|(_, surface)| {
+                surface.in_viewport
+                    && self
+                        .browser_surface
+                        .1
+                        .iter()
+                        .any(|entry| entry.window == surface.window && entry.visible)
+            })
+            .map(|(panel, _)| panel.clone())
+            .collect()
+    }
+
     fn publish_browser_demands(&self) {
         let demands: Vec<_> = self.browser_demands().into_values().collect();
+        let visible = self.visible_browser_panels();
         self.canvas_demand.send_if_modified(|current| {
-            if current.folder.as_ref() != Some(&self.folder) || current.browser == demands {
+            if current.folder.as_ref() != Some(&self.folder)
+                || (current.browser == demands && current.browser_visible == visible)
+            {
                 return false;
             }
             current.browser = demands;
+            current.browser_visible = visible;
             true
         });
     }

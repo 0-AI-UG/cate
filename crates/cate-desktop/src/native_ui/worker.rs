@@ -64,7 +64,7 @@ use kept::KeptWorkspaces;
 mod workspace_activity;
 use remote::{MACHINE_TIMEOUT, MachineFolders, PickedMachine, RemoteMachine};
 use std::{
-    collections::BTreeMap, ffi::OsString, io, num::NonZeroU64, os::unix::ffi::OsStringExt,
+    collections::{BTreeMap, BTreeSet}, ffi::OsString, io, num::NonZeroU64, os::unix::ffi::OsStringExt,
     path::PathBuf, sync::Arc, thread::JoinHandle,
 };
 use tokio::sync::{mpsc, watch};
@@ -125,6 +125,7 @@ pub(super) struct CanvasDemand {
     pub terminals: Vec<PanelId>,
     pub review: Vec<PanelId>,
     pub browser: Vec<BrowserCanvasDemand>,
+    pub browser_visible: BTreeSet<PanelId>,
     pub preferred_browser: Option<PanelId>,
     pub pdf: Option<BrowserCanvasDemand>,
 }
@@ -2168,7 +2169,7 @@ impl Owner {
                 }
             }
             review_watch_due &= repository.active();
-            let (wanted, wanted_review, wanted_page, wanted_pdf) = {
+            let (wanted, wanted_review, wanted_page, visible_browsers, wanted_pdf) = {
                 let demand = self.demanded_canvas.borrow_and_update();
                 if demand.folder.as_ref() == Some(&folder) {
                     let attachment = presence.screen().map(|screen| screen.attachment);
@@ -2180,10 +2181,11 @@ impl Owner {
                             .filter(|_| files.pdf().is_none())
                             .cloned()
                             .collect::<Vec<_>>(),
+                        demand.browser_visible.clone(),
                         demand.pdf_input(&folder, attachment, files.pdf()).cloned(),
                     )
                 } else {
-                    (Vec::new(), Vec::new(), Vec::new(), None)
+                    (Vec::new(), Vec::new(), Vec::new(), BTreeSet::new(), None)
                 }
             };
             let browser_focus = presence.screen().and_then(|screen| {
@@ -2205,6 +2207,7 @@ impl Owner {
                     workspaces,
                     connection,
                     &wanted_page,
+                    &visible_browsers,
                     wanted_pdf.as_ref(),
                     browser_updates.as_ref(),
                     !repository.mutating_worktree()

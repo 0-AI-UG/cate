@@ -40,6 +40,7 @@ use tokio::{
 
 const COPY_DEADLINE: Duration = Duration::from_secs(5);
 const FRAME_INTERVAL: Duration = Duration::from_millis(60);
+const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
 const BUSY_RETRY_LIMIT: u8 = 8;
 const MAX_PENDING_KEYS: usize = 16;
 
@@ -168,6 +169,7 @@ struct PageWork {
     navigation: Option<Navigation>,
     title: Option<(PagePull, String)>,
     driven: Option<driven::DrivenInput>,
+    automation_draw_until: Option<Instant>,
     settled: Vec<(u64, PageOperationOutcome)>,
 }
 
@@ -408,6 +410,7 @@ struct RefreshSchedule {
     due: Option<Instant>,
     changed_only: bool,
     busy_retries: u8,
+    suspended: bool,
 }
 
 impl RefreshSchedule {
@@ -422,8 +425,24 @@ impl RefreshSchedule {
     }
 
     fn take_due(&mut self, now: Instant) -> Option<bool> {
+        if self.suspended {
+            return None;
+        }
         self.due.take_if(|instant| *instant <= now)?;
         Some(self.changed_only)
+    }
+
+    fn set_drawing(&mut self, drawing: bool, now: Instant) {
+        let suspended = !drawing;
+        if self.suspended == suspended {
+            return;
+        }
+        self.suspended = suspended;
+        self.due = (drawing && self.demand.is_some()).then_some(now);
+    }
+
+    fn next_draw(&self) -> Option<Instant> {
+        self.due.filter(|_| !self.suspended)
     }
 
     fn finish(&mut self, demand: &BrowserCanvasDemand, outcome: PullOutcome, now: Instant) -> bool {
@@ -481,7 +500,20 @@ pub(super) enum Event {
 }
 
 impl PageWork {
+    fn observe_drawing(&mut self, visible: bool, now: Instant) {
+        if self.driven.is_some() {
+            self.automation_draw_until = Some(now + AUTOMATION_DRAW_GRACE);
+        }
+        self.refresh.set_drawing(
+            visible || self.automation_draw_until.is_some_and(|until| now < until),
+            now,
+        );
+    }
+
     fn observe(&mut self, active: Option<(&BrowserCanvasDemand, &str)>, now: Instant) {
+        if self.refresh.demand.as_ref() != active.map(|(demand, _)| demand) {
+            self.automation_draw_until = None;
+        }
         self.refresh.observe(active.map(|(demand, _)| demand), now);
         let Some((demand, url)) = active else {
             self.clear_observations();
@@ -1030,6 +1062,7 @@ impl BrowserPages {
         workspaces: &DesktopWorkspaces,
         connection: &mut DesktopWorkspaceConnection,
         demands: &[BrowserCanvasDemand],
+        visible: &BTreeSet<PanelId>,
         pdf_demand: Option<&BrowserCanvasDemand>,
         frames: Option<&mpsc::Sender<BrowserUpdate>>,
         normal_step: bool,
@@ -1064,7 +1097,12 @@ impl BrowserPages {
                 } else {
                     1
                 };
-                for demand in demands {
+                let visible_first = |demand: &&BrowserCanvasDemand| visible.contains(&demand.panel);
+                for demand in demands
+                    .iter()
+                    .filter(visible_first)
+                    .chain(demands.iter().filter(|demand| !visible_first(demand)))
+                {
                     if active.len() == limit {
                         break;
                     }
@@ -1095,6 +1133,13 @@ impl BrowserPages {
             active.is_some() || work.navigation.is_some()
         });
         self.route_operations(connection, &active).await;
+        for (demand, _) in &active {
+            let drawing = pdf_demand.is_some() || visible.contains(&demand.panel);
+            self.pages
+                .get_mut(&demand.panel)
+                .expect("observed page work")
+                .observe_drawing(drawing, now);
+        }
         if let Some(client) = connection.client() {
             if self.history.pending_panel().is_none()
                 && let Some((page, title)) = active
@@ -1210,7 +1255,7 @@ impl BrowserPages {
             self.pages
                 .values()
                 .filter(|work| work.navigation.is_none())
-                .filter_map(|work| work.refresh.due)
+                .filter_map(|work| work.refresh.next_draw())
                 .min()
         } else {
             None
@@ -1830,6 +1875,40 @@ mod tests {
         assert!(!pages.finish_refresh(&second, PullOutcome::Frame));
         assert!(!pages.pages[&first.panel].refresh.changed_only);
         assert!(pages.pages[&second.panel].refresh.changed_only);
+    }
+
+    #[test]
+    fn a_hidden_tab_keeps_its_admitted_page_without_scheduling_frames() {
+        let page = demand();
+        let now = Instant::now();
+        let mut work = PageWork::default();
+        work.observe(Some((&page, "https://page.example/")), now);
+        assert_eq!(work.refresh.take_due(now), Some(false));
+        work.refresh.finish(&page, PullOutcome::Frame, now);
+        work.observe_drawing(false, now);
+        assert_eq!(work.refresh.demand.as_ref(), Some(&page));
+        assert_eq!(work.refresh.next_draw(), None);
+        work.refresh.finish(&page, PullOutcome::Frame, now);
+        assert_eq!(work.refresh.next_draw(), None);
+        assert_eq!(work.refresh.take_due(now + FRAME_INTERVAL), None);
+
+        work.observe_drawing(true, now + FRAME_INTERVAL);
+        assert_eq!(work.refresh.take_due(now + FRAME_INTERVAL), Some(true));
+        assert_eq!(work.refresh.demand.as_ref(), Some(&page));
+    }
+
+    #[test]
+    fn a_hidden_tab_stops_drawing_when_automation_grace_ends() {
+        let page = demand();
+        let now = Instant::now();
+        let mut work = PageWork::default();
+        work.observe(Some((&page, "https://page.example/")), now);
+        work.automation_draw_until = Some(now + AUTOMATION_DRAW_GRACE);
+        work.observe_drawing(false, now);
+        assert_eq!(work.refresh.take_due(now), Some(false));
+        let expired = now + AUTOMATION_DRAW_GRACE;
+        work.observe_drawing(false, expired);
+        assert_eq!(work.refresh.next_draw(), None);
     }
 
     fn demand() -> BrowserCanvasDemand {

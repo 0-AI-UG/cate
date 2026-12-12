@@ -214,7 +214,7 @@ impl WorkspaceCanvas {
             });
         let terminals: BTreeSet<_> = demand.terminals.iter().cloned().collect();
         let browsers = demand.browsers.clone();
-        self.prepare_browser_surfaces(browsers.iter(), window, cx);
+        self.prepare_browser_surfaces(browsers.iter(), &browsers, window, cx);
         if changed {
             self.dock_state.detached_demand.insert(id.clone(), demand);
             // The main view publishes what every window shows.

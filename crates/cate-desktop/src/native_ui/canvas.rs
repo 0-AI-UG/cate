@@ -737,11 +737,13 @@ impl WorkspaceCanvas {
         }
         review.truncate(cate_client::MAX_REVIEW_PANELS);
         let browser: Vec<_> = self.browser_demands().into_values().collect();
+        let browser_visible = self.visible_browser_panels();
         self.canvas_demand.send_if_modified(|old| {
             if old.folder.as_ref() == Some(&self.folder)
                 && old.terminals == terminals
                 && old.review == review
                 && old.browser == browser
+                && old.browser_visible == browser_visible
                 && old.preferred_browser.as_ref() == preferred_browser
             {
                 return false;
@@ -751,6 +753,7 @@ impl WorkspaceCanvas {
                 terminals,
                 review,
                 browser,
+                browser_visible,
                 preferred_browser: preferred_browser.cloned(),
                 pdf: if old.folder.as_ref() == Some(&self.folder) {
                     old.pdf.clone()
@@ -1325,7 +1328,7 @@ impl WorkspaceCanvas {
             self.dock_state
                 .node_motion
                 .observe(None, None, &document, std::time::Instant::now());
-            self.prepare_browser_surfaces(None, window, cx);
+            self.prepare_browser_surfaces(None, &BTreeSet::new(), window, cx);
             self.publish_presence(BTreeSet::new(), None);
             self.publish_canvas_demand(Vec::new(), Vec::new(), None);
             return self.render_empty_window(cx);
@@ -1455,6 +1458,7 @@ impl WorkspaceCanvas {
                     }
                 }
             }
+            let visible_browsers = demanded_browsers.clone();
             // Off-screen nodes near the viewport, selected ones and those
             // showing a Browser stay mounted (legacy visibleNodes.ts): their
             // terminals keep a screen and their Browsers keep the page.
@@ -1492,7 +1496,7 @@ impl WorkspaceCanvas {
                     }
                 }
             }
-            self.prepare_browser_surfaces(demanded_browsers.iter(), window, cx);
+            self.prepare_browser_surfaces(demanded_browsers.iter(), &visible_browsers, window, cx);
             let lens = self.active_lens();
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
                 let rect = scene_rect(viewport, layout_rect, width, height)?;
@@ -1640,7 +1644,7 @@ impl WorkspaceCanvas {
                 }
             }
         } else {
-            self.prepare_browser_surfaces(demanded_browsers.iter(), window, cx);
+            self.prepare_browser_surfaces(demanded_browsers.iter(), &demanded_browsers, window, cx);
         }
         // Register after the midpoint controls so their capture-phase release
         // can clear the press state before the gesture claims the event.

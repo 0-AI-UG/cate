@@ -4,6 +4,7 @@ use cate_model::{
     Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::browser_data_rpc::{PageAction, PageOperationOutcome, PagePoint};
+use std::collections::BTreeSet;
 use tokio::time::Instant;
 
 fn browser() -> (Document, BrowserCanvasDemand) {
@@ -508,6 +509,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
         let local = workspaces.open(&worktree).await.unwrap();
         let mut connection = DesktopWorkspaceConnection::Local(Box::new(local));
         let (_, start) = browser();
+        let visible = BTreeSet::from([start.panel.clone()]);
         let (frames, mut updates) = mpsc::channel(2);
         let mut pages = BrowserPages::default();
 
@@ -516,6 +518,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
                 workspaces,
                 &mut connection,
                 std::slice::from_ref(&start),
+                &visible,
                 None,
                 Some(&frames),
                 false,
@@ -594,6 +597,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
                 workspaces,
                 &mut connection,
                 std::slice::from_ref(&start),
+                &visible,
                 None,
                 Some(&frames),
                 false,
@@ -639,6 +643,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
                 workspaces,
                 &mut connection,
                 std::slice::from_ref(&first),
+                &visible,
                 None,
                 Some(&frames),
                 false,
@@ -653,6 +658,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
                 workspaces,
                 &mut connection,
                 std::slice::from_ref(&second),
+                &visible,
                 None,
                 Some(&frames),
                 false,
@@ -684,6 +690,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
                 workspaces,
                 &mut connection,
                 std::slice::from_ref(&returned),
+                &visible,
                 None,
                 Some(&frames),
                 false,

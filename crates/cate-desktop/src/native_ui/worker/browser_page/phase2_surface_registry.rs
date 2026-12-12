@@ -127,6 +127,7 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
             .browser_inputs(&folder, Some(attachment))
             .cloned()
             .collect();
+        let visible = active.iter().map(|demand| demand.panel.clone()).collect();
         // Observe through the production worker without issuing host pulls. A
         // separate signed fixture supplies real host execution and pixels.
         pages
@@ -134,6 +135,7 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
                 workspaces,
                 &mut connection,
                 &active,
+                &visible,
                 None,
                 Some(&updates),
                 false,
@@ -153,6 +155,7 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
                 workspaces,
                 &mut connection,
                 &active,
+                &visible,
                 None,
                 Some(&updates),
                 false,
@@ -169,6 +172,7 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
                 workspaces,
                 &mut connection,
                 &active,
+                &visible,
                 None,
                 Some(&updates),
                 false,
@@ -190,6 +194,7 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
                 workspaces,
                 &mut connection,
                 &active,
+                &visible,
                 None,
                 Some(&updates),
                 false,
@@ -203,7 +208,16 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
         assert_eq!(pages.pages[&peer.panel].refresh.due, unchanged_due);
 
         pages
-            .reconcile(workspaces, &mut connection, &[], None, None, false, None)
+            .reconcile(
+                workspaces,
+                &mut connection,
+                &[],
+                &visible,
+                None,
+                None,
+                false,
+                None,
+            )
             .await;
         assert!(pages.pages.is_empty());
         assert!(pages.job.is_none());
