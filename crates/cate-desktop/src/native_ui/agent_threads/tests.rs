@@ -287,10 +287,12 @@ fn showing_another_workspace_keeps_a_held_wait_running() {
 fn an_action_waits_until_its_workspace_shows() {
     let action = ThreadAction::Reveal(local("/other"), panel("a"));
     assert!(ThreadSwitch::needed(&ThreadAction::ToggleAttention, &Screen::Welcome).is_none());
-    let switch = ThreadSwitch::needed(&action, &Screen::Welcome).unwrap();
+    let mut switch = ThreadSwitch::needed(&action, &Screen::Welcome).unwrap();
     assert_eq!(switch.workspace(), &local("/other"));
     assert_eq!(switch.progress(&Screen::Welcome), SwitchProgress::Waiting);
     assert_eq!(switch.progress(&Screen::Opening), SwitchProgress::Waiting);
+    // Back on Welcome after that: it failed to open.
+    assert_eq!(switch.progress(&Screen::Welcome), SwitchProgress::Elsewhere);
     assert_eq!(
         switch.progress(&Screen::Unavailable),
         SwitchProgress::Elsewhere
@@ -300,6 +302,7 @@ fn an_action_waits_until_its_workspace_shows() {
         action,
         to: local("/other"),
         from: Some(local("/shown")),
+        opening: false,
     };
     for (workspace, read, progress) in [
         ("/shown", true, SwitchProgress::Waiting),

@@ -227,6 +227,8 @@ pub(super) struct ThreadSwitch {
     pub action: ThreadAction,
     to: DesktopWorkspace,
     from: Option<DesktopWorkspace>,
+    /// The workspace started to open: Welcome now means that it failed.
+    opening: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -251,6 +253,7 @@ impl ThreadSwitch {
             action: action.clone(),
             to: to.clone(),
             from,
+            opening: false,
         })
     }
 
@@ -258,7 +261,7 @@ impl ThreadSwitch {
         &self.to
     }
 
-    pub(super) fn progress(&self, screen: &Screen) -> SwitchProgress {
+    pub(super) fn progress(&mut self, screen: &Screen) -> SwitchProgress {
         match screen {
             Screen::Workspace {
                 folder, document, ..
@@ -266,7 +269,12 @@ impl ThreadSwitch {
             Screen::OpeningFailed { .. } | Screen::RuntimeStopped { .. } | Screen::Unavailable => {
                 SwitchProgress::Elsewhere
             }
-            _ => SwitchProgress::Waiting,
+            Screen::Welcome if self.opening => SwitchProgress::Elsewhere,
+            Screen::Starting | Screen::Welcome => SwitchProgress::Waiting,
+            Screen::Opening | Screen::OpeningRuntimeUpdate { .. } | Screen::Trust { .. } => {
+                self.opening = true;
+                SwitchProgress::Waiting
+            }
         }
     }
 

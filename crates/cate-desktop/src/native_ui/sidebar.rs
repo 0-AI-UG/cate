@@ -867,7 +867,7 @@ impl WorkspacesView {
     /// Does what a thread of another workspace asked once that one shows.
     pub(super) fn finish_thread_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use agent_threads::SwitchProgress;
-        let Some(switch) = &self.thread_switch else {
+        let Some(switch) = &mut self.thread_switch else {
             return;
         };
         match switch.progress(&self.snapshot.screen) {
