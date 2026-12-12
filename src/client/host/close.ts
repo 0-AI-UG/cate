@@ -35,8 +35,10 @@ export type DirtyCloseAnswer = (context: CloseGuardContext & { session: SessionH
 /** The close guard of a type whose session decides what closing would lose:
  *  it asks the session (`prepareClose`) and asks the person only when the
  *  session answers `dirty`. Without a session the runtime still refuses a
- *  removal that would lose work. */
-export function sessionCloseGuard(onDirty: DirtyCloseAnswer): CloseGuard {
+ *  removal that would lose work. A compatible runtime of an earlier release
+ *  may not know the op: then `blockerIn` reads the session's snapshot for
+ *  what that runtime would refuse. */
+export function sessionCloseGuard<S = unknown>(onDirty: DirtyCloseAnswer, blockerIn?: (snapshot: S) => RpcError | null): CloseGuard {
   return async (context) => {
     const { session } = context
     if (!session) return true
@@ -44,13 +46,26 @@ export function sessionCloseGuard(onDirty: DirtyCloseAnswer): CloseGuard {
       await session.send({ kind: 'prepareClose', closing: [...context.closing] } satisfies PrepareCloseOp)
       return true
     } catch (err) {
-      // A compatible runtime of an earlier release does not know the op; it
-      // still refuses a removal that would lose work.
-      if (isRpcError(err, 'rejected')) return true
+      if (isRpcError(err, 'rejected')) {
+        const snapshot = blockerIn ? await firstSnapshot(session) : null
+        const blocker = snapshot === null ? null : blockerIn!(snapshot as S)
+        return blocker ? onDirty({ ...context, session }, blocker) : true
+      }
       if (!isRpcError(err, 'dirty')) throw err
       return onDirty({ ...context, session }, err)
     }
   }
+}
+
+/** The session's snapshot once it has one, or null after two seconds. */
+function firstSnapshot(session: SessionHandle): Promise<unknown> {
+  const current = () => session.getSnapshot()?.snapshot ?? null
+  if (current() !== null) return Promise.resolve(current())
+  return new Promise((resolve) => {
+    const finish = () => { clearTimeout(timer); off(); resolve(current()) }
+    const timer = setTimeout(finish, 2000)
+    const off = session.subscribe(() => { if (current() !== null) finish() })
+  })
 }
 
 /** A close the guards agreed to, and the panels whose work it drops. */

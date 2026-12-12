@@ -5,6 +5,8 @@
 
 import { sessionCloseGuard } from '@client/host'
 import { clientUi } from '@kernel/interaction'
+import { RpcError } from '@kernel/rpc/contract'
+import type { TerminalSnapshot } from '../contract'
 
 declare module '@kernel/interaction/contract' {
   interface ClientUi {
@@ -15,9 +17,11 @@ declare module '@kernel/interaction/contract' {
 
 /** A running program closes only with the person's answer, which the
  *  removal carries as `discard`. */
-export const terminalCloseGuard = sessionCloseGuard(async ({ record }, blocker) => {
+export const terminalCloseGuard = sessionCloseGuard<TerminalSnapshot>(async ({ record }, blocker) => {
   const data = blocker.data as { processName?: unknown } | undefined
   const processName = typeof data?.processName === 'string' && data.processName ? data.processName : null
   const answer = await clientUi().confirmCloseTerminal({ processName, panelTitle: record.title })
   return answer === 'close' ? 'discard' : false
-})
+}, ({ status, activity }) => status === 'running' && activity.type === 'running'
+  ? new RpcError('dirty', 'A program is running', { processName: activity.processName })
+  : null)
