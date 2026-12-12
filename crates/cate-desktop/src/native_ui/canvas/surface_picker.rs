@@ -555,7 +555,10 @@ impl WorkspaceCanvas {
 
 /// A fresh record of `definition`: no state of its own, a new canvas for a
 /// canvas panel, and a terminal in `worktree`.
-fn creatable_surfaces(on_canvas: bool, review_editable: bool) -> Vec<&'static PanelDefinition> {
+pub(super) fn creatable_surfaces(
+    on_canvas: bool,
+    review_editable: bool,
+) -> Vec<&'static PanelDefinition> {
     let registry = PanelRegistry::new([
         &SURFACE_DEFINITION,
         &EDITOR_DEFINITION,

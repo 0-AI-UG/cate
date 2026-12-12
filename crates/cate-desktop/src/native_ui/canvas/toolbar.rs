@@ -11,6 +11,7 @@
 use super::{
     WorkspaceCanvas,
     node_dock::active_panels,
+    surface_picker::creatable_surfaces,
     tools::{CanvasTool, SpawnKind},
 };
 use crate::native_ui::{
@@ -37,6 +38,19 @@ use gpui_kit::{
     px,
 };
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
+
+fn toolbar_spawns() -> impl Iterator<Item = SpawnKind> {
+    creatable_surfaces(true, true)
+        .into_iter()
+        .filter(|definition| definition.toolbar)
+        .filter_map(|definition| match definition.kind {
+            PanelKind::Editor => Some(SpawnKind::Files),
+            PanelKind::Terminal => Some(SpawnKind::Terminal),
+            PanelKind::Browser => Some(SpawnKind::Browser),
+            PanelKind::Review => Some(SpawnKind::Review),
+            PanelKind::Canvas | PanelKind::Surface => None,
+        })
+}
 
 /// Legacy hover intent: open after a short rest, close after a short grace
 /// so the pointer can travel from the button into the pop-over.
@@ -283,54 +297,50 @@ impl WorkspaceCanvas {
             cx,
             |view, _, cx| view.set_tool(CanvasTool::Hand, cx),
         );
-        let editor = self.spawn_button(
-            SpawnKind::Files,
-            editable,
-            tool_button(
-                "canvas-add-files",
-                "icons/file-text.svg",
-                "New files panel",
-                "Add Files Panel",
+        let spawn_buttons = toolbar_spawns().map(|kind| match kind {
+            SpawnKind::Files => self.spawn_button(
+                kind,
+                editable,
+                tool_button(
+                    "canvas-add-files",
+                    "icons/file-text.svg",
+                    "New files panel",
+                    "Add Files Panel",
+                ),
+                cx,
             ),
-            cx,
-        );
-        let review = self.spawn_button(
-            SpawnKind::Review,
-            self.review.layout_editable,
-            tool_button(
-                "canvas-add-review",
-                "icons/git-compare-arrows.svg",
-                "New review",
-                "Add Review Panel",
+            SpawnKind::Terminal => self.terminal_spawn(editable, horizontal, cx),
+            SpawnKind::Browser => self.spawn_button(
+                kind,
+                editable,
+                tool_button(
+                    "canvas-add-browser",
+                    "icons/globe.svg",
+                    "New browser",
+                    "Add Browser Panel",
+                ),
+                cx,
             ),
-            cx,
-        );
-        let browser = self.spawn_button(
-            SpawnKind::Browser,
-            editable,
-            tool_button(
-                "canvas-add-browser",
-                "icons/globe.svg",
-                "New browser",
-                "Add Browser Panel",
+            SpawnKind::Review => self.spawn_button(
+                kind,
+                self.review.layout_editable,
+                tool_button(
+                    "canvas-add-review",
+                    "icons/git-compare-arrows.svg",
+                    "New review",
+                    "Add Review Panel",
+                ),
+                cx,
             ),
-            cx,
-        );
-        let terminal = self.terminal_spawn(editable, horizontal, cx);
+        });
         let worktrees = self.worktree_menu(editable, horizontal, cx);
-        // Legacy creation order: files, terminal, browser, review. Keep
-        // Awake ends the horizontal bar and starts the compact column.
+        // Keep Awake ends the horizontal bar and starts the compact column.
         let keep_awake = self.keep_awake_button(horizontal, cx);
         let mut items = [select.into_any_element(), hand.into_any_element()]
             .into_iter()
             .chain(worktrees)
-            .chain([
-                divider().into_any_element(),
-                editor,
-                terminal,
-                browser,
-                review,
-            ])
+            .chain([divider().into_any_element()])
+            .chain(spawn_buttons)
             .collect::<Vec<_>>();
         if horizontal {
             items.extend([divider().into_any_element(), keep_awake]);
@@ -937,6 +947,19 @@ mod phase2_desktop_canvas_minimap;
 #[cfg(test)]
 mod tests {
     use super::{super::tools::MinimapCorner, *};
+
+    #[test]
+    fn the_toolbar_offers_only_declared_canvas_creations_in_order() {
+        assert_eq!(
+            toolbar_spawns().collect::<Vec<_>>(),
+            [
+                SpawnKind::Files,
+                SpawnKind::Terminal,
+                SpawnKind::Browser,
+                SpawnKind::Review,
+            ]
+        );
+    }
 
     #[test]
     fn the_agents_pop_over_opens_on_rest_and_survives_the_trip_into_it() {
