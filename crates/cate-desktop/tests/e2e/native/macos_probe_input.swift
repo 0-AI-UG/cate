@@ -510,9 +510,14 @@ import Vision
         default: 18
         }
         let deadline = clock.now.advanced(by: .seconds(timeLimit))
+        func keyboardStage(_ stage: String) {
+            if mode == .keyboard { trace("terminal keyboard: \(stage)") }
+        }
+        keyboardStage("probe entered")
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         var activated = false
+        var reportedWindow = false
         // The terminal starts its shell by itself; its screen appears once
         // the shell runs.
         let screen: AXUIElement = try await waitFor(
@@ -524,6 +529,10 @@ import Vision
                 activated = process.activate()
             }
             guard let window = focusedWindow(app, pid: pid) else { return nil }
+            if !reportedWindow {
+                keyboardStage("owned window found")
+                reportedWindow = true
+            }
             return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal")
         }
         try DisplayState().requireInputSession()
@@ -567,6 +576,7 @@ import Vision
         }
         if mode == .keyboard {
             try await captureMarker("CATEPTYREADY", to: "window.png")
+            keyboardStage("PTY readiness receipt read")
         } else {
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("window.png"),
                                               until: deadline, desktop: true,
@@ -589,6 +599,7 @@ import Vision
         }
         if mode != .mouse {
             try press(terminal.element, until: deadline, name: "Focus terminal")
+            keyboardStage("terminal focus action completed")
         }
         if mode == .mouse {
             // X10 reports one press from the ordinary pointer path. The PTY
@@ -646,10 +657,14 @@ import Vision
             // The fixture disables terminal signals and accepts exactly the
             // negotiated Kitty press and release for Control-C.
             try postKey(8, flags: .maskControl, app: app, window: window, pid: pid)
+            keyboardStage("Control-C posted")
             try await captureMarker("CATEPTYKEYPAIR", excluding: "CATEPTYKEYMISMATCH", to: "keyboard.png")
+            keyboardStage("Control-C receipt read")
             // With Kitty modes popped, Shift-Return sends legacy CSI u.
             try postKey(36, character: 0x0d, flags: .maskShift, app: app, window: window, pid: pid)
+            keyboardStage("Shift-Return posted")
             try await captureMarker("CATEPTYSHIFTENTER", excluding: "CATEPTYSHIFTMISMATCH", to: "shift-return.png")
+            keyboardStage("Shift-Return receipt read")
         } else {
             // Standard macOS virtual key codes for the A key and Return. The
             // printable key also carries explicit Unicode for the fixture input.
