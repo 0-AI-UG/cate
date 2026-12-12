@@ -1473,27 +1473,82 @@ extension MacOSProbeInput {
                                    activate: Bool = false) async throws {
         let clock = ContinuousClock()
         let target: AXUIElement
+        let owner: AXUIElement
         if let field {
+            guard let window = focusedWindow(app, pid: pid), owns(field, pid: pid) else {
+                throw ProbeError("the supplied Browser address field has no focused owned window")
+            }
             target = field
+            owner = window
         } else {
-            target = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
-                                              until: deadline, activate: activate, expectedValue: current).element
+            let control = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                                   until: deadline, activate: activate, expectedValue: current)
+            target = control.element
+            owner = control.window
         }
+
+        func mountedField(expected: String) throws -> AXUIElement? {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, owner) else { return nil }
+            if field != nil {
+                // A caller that chose one of several inputs must keep its exact node.
+                return attribute(target, kAXRoleAttribute) as? String == kAXTextFieldRole ? target : nil
+            }
+            if let exact = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
+                                      expectedValue: expected) {
+                return exact
+            }
+            // Read a live field even if the value is wrong, to diagnose the
+            // failure without mistaking another Browser's editor for this one.
+            return try? unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
+        }
+
         try DisplayState().requireInputSession()
-        let focus = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard focus == .success else {
-            throw ProbeError("the Browser Web address field did not accept focus (AXError \(focus.rawValue))")
+        let editDeadline = min(deadline, clock.now.advanced(by: .seconds(5)))
+        guard let mounted = try mountedField(expected: current),
+              (attribute(mounted, kAXValueAttribute) as? String ?? "") == current else {
+            throw ProbeError("the owned Browser address changed before its focus action")
         }
-        let write = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, address as CFString)
+        let status = AXUIElementSetAttributeValue(mounted, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard status == .success else {
+            throw ProbeError("the Browser Web address field did not accept focus (AXError \(status.rawValue))")
+        }
+
+        var observation = "no address field in the original window"
+        func report(_ live: AXUIElement, expected: String) {
+            let focus = attribute(live, kAXFocusedAttribute) as? Bool
+            let value = attribute(live, kAXValueAttribute) as? String
+            observation = "original AX node \(CFEqual(live, target)), focused \(String(describing: focus)), "
+                + "value observed \(value != nil), exact value \((value ?? "") == expected)"
+        }
+
+        let focused: AXUIElement
+        do {
+            focused = try await waitFor(until: editDeadline, failure: "the mounted Browser address did not take keyboard focus") {
+                guard let live = try mountedField(expected: current) else { return nil }
+                report(live, expected: current)
+                return attribute(live, kAXFocusedAttribute) as? Bool == true
+                    && (attribute(live, kAXValueAttribute) as? String ?? "") == current ? live : nil
+            }
+        } catch {
+            trace("Browser address focus: \(observation)")
+            throw error
+        }
+
+        let write = AXUIElementSetAttributeValue(focused, kAXValueAttribute as CFString, address as CFString)
         guard write == .success else {
             throw ProbeError("the Browser denied the Web address edit (AXError \(write.rawValue))")
         }
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(5))),
-            failure: "the Browser Web address field did not take the edited address with keyboard focus"
-        ) {
-            attribute(target, kAXValueAttribute) as? String == address
-                && attribute(target, kAXFocusedAttribute) as? Bool == true ? true : nil
+        let editedField: AXUIElement
+        do {
+            editedField = try await waitFor(until: editDeadline, failure: "the focused Browser address did not retain the exact edit") {
+                guard let live = try mountedField(expected: address) else { return nil }
+                report(live, expected: address)
+                return attribute(live, kAXValueAttribute) as? String == address
+                    && attribute(live, kAXFocusedAttribute) as? Bool == true ? live : nil
+            }
+        } catch {
+            trace("Browser address value: \(observation)")
+            throw error
         }
         guard current.isEmpty else {
             try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
@@ -1504,7 +1559,7 @@ extension MacOSProbeInput {
             until: min(deadline, clock.now.advanced(by: .seconds(5))),
             failure: "the Browser start page did not offer Open address beside its Web address field"
         ) {
-            var ancestor = target
+            var ancestor = editedField
             for _ in 0..<4 {
                 guard let raw = attribute(ancestor, kAXParentAttribute),
                       CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
@@ -2550,8 +2605,24 @@ extension MacOSProbeInput {
             guard focused.localRegion == initial.localRegion else {
                 throw ProbeError("the Browser panel moved during the field click")
             }
-            try postBrowserKeys(app: app, pid: pid, window: focused.window, windowID: focused.id,
-                                page: focused.region)
+            let verifyIme = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_IME"] == "1"
+            if verifyIme {
+                try requireBrowserDeadKeyLayout()
+                let a = try layoutKeyCode(for: "a")
+                let e = try layoutKeyCode(for: "e")
+                let x = try layoutKeyCode(for: "x")
+                // Cancel the first dead key. Then commit the same dead key with E.
+                // The page checks the full beforeinput sequence and exact text.
+                try postBrowserKeys(app: app, pid: pid, window: focused.window, windowID: focused.id,
+                                    page: focused.region, keys: [
+                                        (a, nil), (e, nil), (CGKeyCode(kVK_Escape), nil),
+                                        (e, nil), (e, nil), (x, nil), (CGKeyCode(kVK_Delete), nil),
+                                        (CGKeyCode(kVK_Return), nil),
+                                    ], flagsByIndex: [1: .maskAlternate, 3: .maskAlternate])
+            } else {
+                try postBrowserKeys(app: app, pid: pid, window: focused.window, windowID: focused.id,
+                                    page: focused.region)
+            }
             let submitted = try await capture("browser-canvas-submitted.png", address: address, palette: .changed)
             guard submitted.localRegion == initial.localRegion, origin.pageRequests == 1, origin.failure == nil else {
                 throw ProbeError("the Browser Canvas keyboard submission must stay on the original document")
@@ -2564,6 +2635,7 @@ extension MacOSProbeInput {
                 "browserPrintableKeys": 3,
                 "browserBackspaceKeys": 1,
                 "browserEnterKeys": 1,
+                "browserDeadKeyCommitAndCancel": verifyIme ? 1 : 0,
             ])
             return
         }
@@ -2956,6 +3028,18 @@ extension MacOSProbeInput {
             try await event("paired-fill")
         }
         let popupDismissed = try suggestion() == nil
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PASSWORD_FILL_ONLY"] == "1" {
+            let stored = try passwordFixtureCommand("inspect", workspace: workspace, authority: authority)
+            guard usernameOffer, ordinaryDismissed, offer != nil, anchored, popupDismissed,
+                  origin.credentialEvents.contains("paired-fill"),
+                  origin.pageRequests == 1, origin.failure == nil,
+                  stored.exactOrigin, stored.otherOriginEmpty, stored.autofillSeeded else {
+                throw ProbeError("the mounted form did not show and fill only its exact-origin saved login")
+            }
+            try MacOSWindowProbe.printJSON(["nativeBrowserSavedLoginFill": true,
+                                           "nativeBrowserSavedLoginAnchored": anchored])
+            return
+        }
 
         try await click(0.50, 0.68)
         try await event("formless-ready")
@@ -3155,6 +3239,17 @@ extension MacOSProbeInput {
         }
     }
 
+    private static func requireBrowserDeadKeyLayout() throws {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let identifier = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else {
+            throw ProbeError("the Browser IME witness could not identify the keyboard layout")
+        }
+        let layout = Unmanaged<CFString>.fromOpaque(identifier).takeUnretainedValue() as String
+        guard ["com.apple.keylayout.US", "com.apple.keylayout.ABC"].contains(layout) else {
+            throw ProbeError("the Browser IME witness uses the installed US or ABC dead-key layout")
+        }
+    }
+
     private static func postBrowserKeys(app: AXUIElement, pid: Int32, window: AXUIElement,
                                         windowID: CGWindowID, page: CGRect,
                                         keys: [(CGKeyCode, UInt16?)] = [
@@ -3163,8 +3258,9 @@ extension MacOSProbeInput {
             (CGKeyCode(kVK_ANSI_X), 0x0078),
             (CGKeyCode(kVK_Delete), nil),
             (CGKeyCode(kVK_Return), nil),
-        ]) throws {
-        for (code, character) in keys {
+        ], flagsByIndex: [Int: CGEventFlags] = [:]) throws {
+        for (index, key) in keys.enumerated() {
+            let (code, character) = key
             for keyDown in [true, false] {
                 try DisplayState().requireInputSession()
                 guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
@@ -3173,7 +3269,7 @@ extension MacOSProbeInput {
                       let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown) else {
                     throw ProbeError("the owned Browser window changed before a key event")
                 }
-                event.flags = []
+                event.flags = flagsByIndex[index] ?? []
                 if keyDown, var character {
                     event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
                 }
