@@ -2215,6 +2215,9 @@ impl LocalDocumentSession {
     /// whose listing and search closed.
     fn queue_files_lanes(&mut self) -> Result<(), DocumentTransportError> {
         let mut queued = Vec::new();
+        // The runtime replaces the previous text publication on each capture.
+        // Wait for its download and release before a different view captures.
+        let mut capture_available = !self.files_lanes.editor_capture_in_flight();
         for (view, lane) in self.files_lanes.lanes_mut() {
             for effect in lane.directories.take_requests()? {
                 if Some(effect.connection) != lane.directory_generation {
@@ -2234,7 +2237,11 @@ impl LocalDocumentSession {
             if let Some(message) = lane.path_watch.take_request() {
                 queued.push((RequestOwner::FilePathWatch(view), message));
             }
-            if let Some(message) = lane.editor.take_request() {
+            if let Some(message) = lane
+                .editor
+                .take_request_with_capture_slot(capture_available)
+            {
+                capture_available &= !lane.editor.capture_in_flight();
                 queued.push((RequestOwner::Editor(view), message));
             }
         }

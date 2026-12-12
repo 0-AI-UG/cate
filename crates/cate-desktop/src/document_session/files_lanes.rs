@@ -56,7 +56,7 @@ impl FilesLane {
         }
     }
 
-    /// Its runtime listing, search and watches are closed.
+    /// Its runtime listing, search and watches are closed and any capture was released.
     fn settled(&self) -> bool {
         matches!(
             self.directories.state(),
@@ -64,6 +64,7 @@ impl FilesLane {
         ) && self.search.idle()
             && self.editor_watch.idle()
             && self.path_watch.idle()
+            && !self.editor.capture_in_flight()
     }
 }
 
@@ -172,6 +173,12 @@ impl FilesLanes {
         for lane in self.lanes.values_mut() {
             lane.connection_lost();
         }
+    }
+
+    pub fn editor_capture_in_flight(&self) -> bool {
+        self.lanes
+            .values()
+            .any(|lane| lane.editor.capture_in_flight())
     }
 
     pub fn lanes_mut(&mut self) -> impl Iterator<Item = (FilesView, &mut FilesLane)> {

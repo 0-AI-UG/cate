@@ -270,12 +270,30 @@ impl EditorConnection {
     }
 
     pub fn take_request(&mut self) -> Option<Message> {
+        self.take_request_with_capture_slot(true)
+    }
+
+    /// The connection's single capture slot is held from request through release.
+    pub fn capture_in_flight(&self) -> bool {
+        matches!(
+            self.active,
+            Some((
+                EditorCommand::Capture(_),
+                Phase::Waiting | Phase::Download { .. } | Phase::Release { .. }
+            ))
+        )
+    }
+
+    /// Drain requests while leaving a new capture queued if another editor owns the slot.
+    pub fn take_request_with_capture_slot(&mut self, capture_available: bool) -> Option<Message> {
         if let Some(id) = self.cancel.take() {
             return Some(Message::Cancel { id });
         }
-        let (_, phase) = self.active.as_mut()?;
+        let (command, phase) = self.active.as_mut()?;
         match phase {
-            Phase::Queued(_) => {
+            Phase::Queued(_)
+                if capture_available || !matches!(command, EditorCommand::Capture(_)) =>
+            {
                 let Phase::Queued(message) = std::mem::replace(phase, Phase::Waiting) else {
                     unreachable!()
                 };
