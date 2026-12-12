@@ -66,6 +66,7 @@ mod relations;
 mod reveal;
 mod review_panel;
 mod review_terminal;
+pub(super) mod screenshots;
 mod shortcuts;
 mod surface_picker;
 mod tab_menu;
@@ -1668,6 +1669,7 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.render_relation_drop(cx));
+        scene = scene.children(self.screenshot_preview(cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {

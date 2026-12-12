@@ -54,6 +54,7 @@ pub(super) struct DockState {
     pub pan_samples: super::camera::PanSamples,
     /// New nodes fading in and closed nodes' frames leaving.
     pub node_motion: super::node_motion::NodeMotion,
+    pub screenshots: super::screenshots::Shelf,
     /// Nodes that left the mount margin mid-gesture stay mounted until the
     /// camera settles, and the redraw that then unmounts them.
     pub mount_linger: cate_desktop::MountLinger,

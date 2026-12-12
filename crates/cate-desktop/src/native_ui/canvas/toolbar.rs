@@ -350,11 +350,13 @@ impl WorkspaceCanvas {
         let worktrees = Some(self.worktree_menu(editable, horizontal, cx));
         // Keep Awake ends the horizontal bar and starts the compact column.
         let keep_awake = self.keep_awake_button(horizontal, cx);
+        let screenshots = self.screenshot_button(horizontal, cx);
         let mut items = [select.into_any_element(), hand.into_any_element()]
             .into_iter()
             .chain(worktrees)
             .chain([divider().into_any_element()])
             .chain(spawn_buttons)
+            .chain(screenshots)
             .collect::<Vec<_>>();
         if horizontal {
             items.extend([divider().into_any_element(), keep_awake]);

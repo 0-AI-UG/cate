@@ -181,6 +181,14 @@ pub(super) fn run() -> io::Result<()> {
     let workspaces = requested_workspaces(std::env::args_os().skip(1))?;
     let dev_workspace = dev_process::requested(workspaces.last().map(PathBuf::as_path))?;
     let dev_view = dev_process::requested_view(dev_workspace.is_some())?;
+    let screenshot_location = std::env::var_os("CATE_DESKTOP_SCREENSHOT_DIRECTORY")
+        .map(PathBuf::from)
+        .filter(|directory| directory.is_absolute())
+        .map(canvas::screenshots::Location::Folder)
+        .or_else(|| {
+            app_lease.as_ref()?;
+            std::env::home_dir().map(canvas::screenshots::Location::System)
+        });
     let Worker {
         window: first_window,
         windows,
@@ -294,6 +302,9 @@ pub(super) fn run() -> io::Result<()> {
             }
         })
         .detach();
+        let recent_screenshots = screenshot_location
+            .map(|location| canvas::screenshots::observe(cx.background_executor(), location));
+        let new_window_screenshots = recent_screenshots.clone();
         // File > New Window opens another main window on this device
         // (legacy `newMainWindow`); it starts on Welcome.
         let update_controls = app_update
@@ -303,6 +314,7 @@ pub(super) fn run() -> io::Result<()> {
             let Some(ports) = windows.open() else {
                 return;
             };
+            let screenshots = new_window_screenshots.clone();
             let controls = update_controls
                 .as_ref()
                 .map(app_updates::Controls::for_new_window);
@@ -310,7 +322,8 @@ pub(super) fn run() -> io::Result<()> {
             // read once the window dispatching this action is returned.
             cx.defer(move |cx| {
                 let bounds = window_geometry::cascaded(cx);
-                if let Err(error) = open_main_window(ports, controls, None, bounds, cx) {
+                if let Err(error) = open_main_window(ports, controls, None, bounds, screenshots, cx)
+                {
                     eprintln!("cate-desktop: opening a new window: {error}");
                 }
             });
@@ -336,7 +349,14 @@ pub(super) fn run() -> io::Result<()> {
                 .and_then(|state| state.main_window_bounds);
             cx.update(|cx| {
                 let bounds = window_geometry::restored(saved, cx);
-                let opened = open_main_window(first_window, app_update, dev_view, bounds, cx);
+                let opened = open_main_window(
+                    first_window,
+                    app_update,
+                    dev_view,
+                    bounds,
+                    recent_screenshots,
+                    cx,
+                );
                 match opened {
                     Ok((window, view)) => {
                         *opened_main_view.borrow_mut() = Some((window, view.downgrade()));
@@ -447,6 +467,7 @@ struct WorkspacesView {
     requests: mpsc::Sender<Request>,
     snapshot: Snapshot,
     canvas: Option<(DesktopWorkspace, Entity<WorkspaceCanvas>)>,
+    recent_screenshots: Option<canvas::screenshots::Recent>,
     terminal_ime_reset: CompositionReset,
     terminal_links: LinkResolver,
     repository: Option<(DesktopWorkspace, Entity<RepositoryPane>)>,
@@ -732,6 +753,7 @@ impl WorkspacesView {
             requests,
             snapshot,
             canvas: None,
+            recent_screenshots: None,
             terminal_ime_reset: CompositionReset::default(),
             terminal_links: LinkResolver::default(),
             repository: None,
@@ -1193,6 +1215,9 @@ impl WorkspacesView {
                         },
                         cx,
                     );
+                    if let Some(recent) = self.recent_screenshots.clone() {
+                        canvas.observe_screenshots(recent, cx);
+                    }
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
                     canvas.update_placement_picker(placement_picker);
@@ -1923,6 +1948,7 @@ fn open_main_window(
     app_update: Option<app_updates::Controls>,
     dev_view: Option<(dev_process::DevView, watch::Receiver<Snapshot>)>,
     bounds: Option<Bounds<gpui_kit::Pixels>>,
+    recent_screenshots: Option<canvas::screenshots::Recent>,
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::Result<(gpui_kit::AnyWindowHandle, Entity<WorkspacesView>)> {
     let worker::WindowPorts {
@@ -1976,7 +2002,7 @@ fn open_main_window(
             if let Some((view, snapshots)) = dev_view {
                 dev_process::show(view, snapshots, window, cx);
             }
-            WorkspacesView::new(
+            let mut view = WorkspacesView::new(
                 requests,
                 snapshots,
                 canvas_demand,
@@ -1984,7 +2010,16 @@ fn open_main_window(
                 presence,
                 app_update,
                 cx,
-            )
+            );
+            if let Some(recent) = recent_screenshots {
+                if let Some((_, canvas)) = &view.canvas {
+                    canvas.update(cx, |canvas, cx| {
+                        canvas.observe_screenshots(recent.clone(), cx)
+                    });
+                }
+                view.recent_screenshots = Some(recent);
+            }
+            view
         })
     })
 }
