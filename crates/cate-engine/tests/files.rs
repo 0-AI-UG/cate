@@ -4696,9 +4696,6 @@ if test -f reject-pre-commit; then
     printf 'private hook output marker\n' >&2
     exit 41
 fi
-if test -f change-shadow-index; then
-    git update-index --force-remove -- note.txt
-fi
 "#,
             ),
             (
@@ -4763,27 +4760,20 @@ exit 42
         );
         assert!(!order.exists());
 
-        for trigger in ["reject-pre-commit", "change-shadow-index"] {
-            let trigger_path = root.join(trigger);
-            fs::write(&trigger_path, b"").unwrap();
-            let reply = peer.call::<repo::CreateCommit>(&request).await;
-            let Reply::Error(error) = reply else {
-                panic!("unexpected reply: {reply:?}");
-            };
-            assert_eq!(error.code, RpcErrorCode::Conflict);
-            assert!(!error.message.contains("private hook output marker"));
-            let calls = fs::read_to_string(&order).unwrap();
-            assert!(calls.starts_with("pre-commit\n"));
-            assert!(!calls.contains("post-commit"));
-            if trigger == "reject-pre-commit" {
-                assert_eq!(calls, "pre-commit\n");
-            }
-            assert!(!branch.exists());
-            assert_eq!(fs::read(&index).unwrap(), original_index);
-            assert_eq!(fs::read(&tracked).unwrap(), b"uncommitted working bytes\n");
-            fs::remove_file(trigger_path).unwrap();
-            fs::remove_file(&order).unwrap();
-        }
+        let trigger = root.join("reject-pre-commit");
+        fs::write(&trigger, b"").unwrap();
+        let reply = peer.call::<repo::CreateCommit>(&request).await;
+        let Reply::Error(error) = reply else {
+            panic!("unexpected reply: {reply:?}");
+        };
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert!(!error.message.contains("private hook output marker"));
+        assert_eq!(fs::read_to_string(&order).unwrap(), "pre-commit\n");
+        assert!(!branch.exists());
+        assert_eq!(fs::read(&index).unwrap(), original_index);
+        assert_eq!(fs::read(&tracked).unwrap(), b"uncommitted working bytes\n");
+        fs::remove_file(trigger).unwrap();
+        fs::remove_file(&order).unwrap();
 
         let receipt = ok::<repo::CreateCommit>(&mut peer, &request).await;
         assert!(receipt.post_commit_hook_warning);

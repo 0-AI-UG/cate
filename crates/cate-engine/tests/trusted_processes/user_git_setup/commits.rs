@@ -1,5 +1,5 @@
-//! A commit holds what the staged view showed. The user's Git supplies their
-//! identity, signature, message rules and hooks.
+//! A commit starts from what the staged view showed. The user's Git supplies
+//! their identity, signature, message rules and hooks.
 use super::*;
 use cate_protocol::repository_rpc::{
     CommitPreparation, CommitPreparationRequest, CommitReceipt, CreateCommit, CreateCommitRequest,
@@ -139,8 +139,35 @@ fn a_hook_that_edits_files_changes_neither_the_commit_nor_the_staged_files() {
     });
 }
 
+/// What lint-staged does: format the staged files and stage them again.
 #[test]
-fn a_hook_that_stages_other_content_stops_the_commit() {
+fn a_commit_contains_what_the_pre_commit_hook_staged() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        install_round_trip(&workspace, SMUDGE);
+        let staged = ["work other\r\n", "stored other\n"];
+        fs::write(workspace.root.join("other.txt"), staged[0]).unwrap();
+        workspace.git(&["add", "--", "other.txt"]);
+        workspace.stage_an_edit();
+        install_hook(
+            &workspace,
+            "pre-commit",
+            "printf 'work formatted\\r\\n' > notes.txt && git add notes.txt",
+        );
+        workspace.commit("Formatted").await;
+        for side in ["HEAD:", ":"] {
+            let show = |name: &str| workspace.git(&["show", &format!("{side}{name}")]);
+            assert_eq!(show(NOTES), "stored formatted\n");
+            assert_eq!(show("other.txt"), staged[1]);
+        }
+        assert_eq!(workspace.git(&["status", "--porcelain"]), "");
+        workspace.git(&["fsck", "--strict"]);
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_refused_commit_keeps_what_a_hook_staged() {
     run(async {
         let mut workspace = Workspace::start(HOOKED, true).await;
         install_round_trip(&workspace, SMUDGE);
@@ -150,19 +177,29 @@ fn a_hook_that_stages_other_content_stops_the_commit() {
             "pre-commit",
             "printf 'work formatted\\r\\n' > notes.txt && git add notes.txt",
         );
-        let before = workspace.git(&["rev-parse", "HEAD", ":notes.txt"]);
-        let request = workspace.commit_request("Unseen").await;
-        let error = refused::<CreateCommit>(&mut workspace.peer, &request).await;
-        assert!(error.message.contains("changed the staged"), "{error:?}");
-        assert_eq!(workspace.git(&["rev-parse", "HEAD", ":notes.txt"]), before);
+        install_hook(&workspace, "commit-msg", "exit 1");
+        let request = workspace.commit_request("Refused").await;
+        refused::<CreateCommit>(&mut workspace.peer, &request).await;
+        assert_eq!(workspace.git(&["show", ":notes.txt"]), "stored formatted\n");
+        assert_eq!(workspace.git(&["rev-list", "--count", "HEAD"]), "1\n");
+        workspace.stop().await;
+    });
+}
 
-        // Once the user has staged what the hook wrote, it has nothing to add.
+#[test]
+fn an_index_changed_after_the_staged_view_stops_the_commit_before_its_hooks() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        install_round_trip(&workspace, SMUDGE);
+        workspace.stage_an_edit();
+        install_hook(&workspace, "pre-commit", ": > \"$HOME/hook-ran\"");
+        let request = workspace.commit_request("Stale").await;
         workspace.git(&["add", "--", NOTES]);
-        workspace.commit("Seen").await;
-        assert_eq!(
-            workspace.git(&["show", "HEAD:notes.txt"]),
-            "stored formatted\n"
-        );
+        let error = refused::<CreateCommit>(&mut workspace.peer, &request).await;
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert!(!workspace.home.join("hook-ran").exists());
+        assert_eq!(workspace.git(&["rev-list", "--count", "HEAD"]), "1\n");
+        assert_eq!(workspace.git(&["show", ":notes.txt"]), "stored edited\n");
         workspace.stop().await;
     });
 }

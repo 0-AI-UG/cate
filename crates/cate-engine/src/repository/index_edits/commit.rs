@@ -90,190 +90,215 @@ pub(in crate::repository) fn apply(
         return Err(stale());
     }
     let index = observed.index.as_ref().ok_or_else(stale)?;
+    let publish = |prepared: &mut hooks::Prepared, locked: &index::LockedIndex<'_>| {
+        let read = &observed.read;
+        let reference = match &observed.head.target {
+            Target::Symbolic(name) => name.clone(),
+            Target::Object(_) => observed.head.name.clone(),
+        };
+        let symbolic = matches!(&observed.head.target, Target::Symbolic(_));
+        let _head_lock = if symbolic {
+            Some(
+                gix::lock::Marker::acquire_to_hold_resource(
+                    read.layout.admin.join("HEAD"),
+                    Fail::Immediately,
+                    None,
+                    0,
+                )
+                .map_err(|_| stale())?,
+            )
+        } else {
+            None
+        };
+        let auto_reflog = read.repo.refs.write_reflog != WriteReflog::Disable;
+        let existing_ref_log = reflog_identity(read, &observed.head)?;
+        let verify = || {
+            check_cancelled(cancelled)?;
+            locked.verify().map_err(index_error)?;
+            verify_checkout(&checkout, read)?;
+            let live_ref_log = reflog_identity(read, &observed.head)?;
+            if !auto_reflog && live_ref_log != existing_ref_log {
+                return Err(stale());
+            }
+            if read_head(read)? != observed.head {
+                return Err(stale());
+            }
+            Ok(())
+        };
+        verify()?;
+        let displayed = write_tree(read, &observed.state, cancelled)?;
+        if displayed == observed.head.tree {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "there are no staged changes to commit",
+            ));
+        }
+        let native = git.as_deref().map(|git| native::NativeCommit {
+            git,
+            read,
+            deadline: Instant::now() + COMMIT_TIMEOUT,
+            cancelled,
+        });
+        let (signature, signing) = match &native {
+            Some(native) => (native.author()?, None),
+            None => identity.signature(&read.repo)?,
+        };
+        let draft = match &native {
+            Some(native) => native.clean(&request.message)?,
+            None => request.message.clone(),
+        };
+        let mut message = hooks::prepare(
+            read,
+            storage,
+            native.as_ref(),
+            &hooks::Draft {
+                index: &index.bytes,
+                message: &draft,
+                author: &signature,
+            },
+            prepared,
+            cancelled,
+        )?;
+        if let Some(native) = &native {
+            message = native.clean(&message)?;
+        }
+        verify()?;
+        let head_reflog = if symbolic {
+            reflog::HeadReflog::prepare(read).map_err(index_error)?
+        } else {
+            None
+        };
+        let tree = match &prepared.committed {
+            Some(staged) => {
+                let state = decode(Some(staged), read.repo.object_hash())?;
+                write_tree(read, &state, cancelled)?
+            }
+            None => displayed,
+        };
+        verify()?;
+
+        let title = message.lines().map(str::trim).find(|line| !line.is_empty());
+        let subject = format!(
+            "{}: {}",
+            if observed.head.parent.is_none() {
+                "commit (initial)"
+            } else {
+                "commit"
+            },
+            title.unwrap_or_default()
+        );
+        if !message.ends_with('\n') {
+            message.push('\n');
+        }
+        let (commit, committer) = if let Some(native) = &native {
+            let (id, commit) = native.create(tree, observed.head.parent, &signature, &message)?;
+            verify()?;
+            (id, commit.committer)
+        } else {
+            let mut commit = objs::Commit {
+                tree,
+                parents: observed.head.parent.into_iter().collect(),
+                author: signature.clone(),
+                committer: signature.clone(),
+                encoding: None,
+                message: message.into(),
+                extra_headers: Vec::new(),
+            };
+            if let Some(signing) = signing {
+                signing::sign(
+                    &mut commit,
+                    read.repo.object_hash(),
+                    signing,
+                    storage,
+                    cancelled,
+                )?;
+                verify()?;
+            }
+            (write_object(read, &commit)?, signature.clone())
+        };
+        let expected = observed
+            .head
+            .parent
+            .map_or(PreviousValue::MustNotExist, |id| {
+                PreviousValue::MustExistAndMatch(Target::Object(id))
+            });
+        let mut time = gix::date::parse::TimeBuf::default();
+        let committer = committer.to_ref(&mut time);
+        let head_line = head_reflog
+            .as_ref()
+            .map(|_| reflog::line(observed.head.parent, commit, committer, &subject))
+            .transpose()
+            .map_err(index_error)?;
+        let edit = RefEdit::update(reference.clone(), commit, expected, subject);
+        // Git appends to an existing reflog even when creation is disabled.
+        // This store has a single edit, whose log presence is sealed above.
+        let existing_log_store = (!auto_reflog && existing_ref_log.is_some()).then(|| {
+            let mut refs = read.repo.refs.clone();
+            refs.write_reflog = WriteReflog::Normal;
+            refs
+        });
+        let refs = existing_log_store.as_ref().unwrap_or(&read.repo.refs);
+        let transaction = refs
+            .transaction()
+            .prepare([edit], Fail::Immediately, Fail::Immediately)
+            .map_err(|_| stale())?;
+        verify()?;
+        if let Some(log) = &head_reflog {
+            log.verify(read).map_err(index_error)?;
+        }
+
+        // Before the commit, so that a failure in between leaves the state
+        // a stopped commit leaves.
+        if let Some(staged) = prepared.staged.take() {
+            locked.replace(&staged).map_err(index_error)?;
+        }
+
+        // The explicit ref remains the publication point. Check an errored
+        // transaction before reporting failure or recording the companion log.
+        if transaction.commit(committer).is_err()
+            && !(read.verify().is_ok()
+                && read
+                    .repo
+                    .try_find_reference(&reference)
+                    .is_ok_and(|current| {
+                        current
+                            .is_some_and(|reference| reference.target().try_id() == Some(&commit))
+                    }))
+        {
+            return Err(error(
+                RpcErrorCode::Internal,
+                "could not publish the Git commit",
+            ));
+        }
+        let head_reflog_warning = head_reflog
+            .zip(head_line)
+            .is_some_and(|(reflog, line)| reflog.append(read, &line).is_err());
+        Ok((
+            CommitReceipt {
+                commit: commit.to_string(),
+                head_reflog_warning,
+                post_commit_hook_warning: false,
+            },
+            PostCommit {
+                checkout: selection.cloned(),
+                authority: authority.clone(),
+                commit,
+                signature,
+            },
+        ))
+    };
     observed
         .directory
-        .with_locked_index(index, |verify_index| {
-            let read = &observed.read;
-            let reference = match &observed.head.target {
-                Target::Symbolic(name) => name.clone(),
-                Target::Object(_) => observed.head.name.clone(),
-            };
-            let symbolic = matches!(&observed.head.target, Target::Symbolic(_));
-            let _head_lock = if symbolic {
-                Some(
-                    gix::lock::Marker::acquire_to_hold_resource(
-                        read.layout.admin.join("HEAD"),
-                        Fail::Immediately,
-                        None,
-                        0,
-                    )
-                    .map_err(|_| stale())?,
-                )
-            } else {
-                None
-            };
-            let auto_reflog = read.repo.refs.write_reflog != WriteReflog::Disable;
-            let existing_ref_log = reflog_identity(read, &observed.head)?;
-            let verify = || {
-                check_cancelled(cancelled)?;
-                verify_index().map_err(index_error)?;
-                verify_checkout(&checkout, read)?;
-                let live_ref_log = reflog_identity(read, &observed.head)?;
-                if !auto_reflog && live_ref_log != existing_ref_log {
-                    return Err(stale());
-                }
-                if read_head(read)? != observed.head {
-                    return Err(stale());
-                }
-                Ok(())
-            };
-            verify()?;
-            let native = git.as_deref().map(|git| native::NativeCommit {
-                git,
-                read,
-                deadline: Instant::now() + COMMIT_TIMEOUT,
-                cancelled,
-            });
-            let (signature, signing) = match &native {
-                Some(native) => (native.author()?, None),
-                None => identity.signature(&read.repo)?,
-            };
-            let draft = match &native {
-                Some(native) => native.clean(&request.message)?,
-                None => request.message.clone(),
-            };
-            let mut message = hooks::prepare(
-                read,
-                storage,
-                native.as_ref(),
-                &index.bytes,
-                &draft,
-                &signature,
-                cancelled,
-            )?;
-            if let Some(native) = &native {
-                message = native.clean(&message)?;
-            }
-            verify()?;
-            let head_reflog = if symbolic {
-                reflog::HeadReflog::prepare(read).map_err(index_error)?
-            } else {
-                None
-            };
-            let tree = write_tree(read, &observed.state, cancelled)?;
-            if tree == observed.head.tree {
-                return Err(error(
-                    RpcErrorCode::Conflict,
-                    "there are no staged changes to commit",
-                ));
-            }
-            verify()?;
-
-            let title = message.lines().map(str::trim).find(|line| !line.is_empty());
-            let subject = format!(
-                "{}: {}",
-                if observed.head.parent.is_none() {
-                    "commit (initial)"
-                } else {
-                    "commit"
-                },
-                title.unwrap_or_default()
-            );
-            if !message.ends_with('\n') {
-                message.push('\n');
-            }
-            let (commit, committer) = if let Some(native) = &native {
-                let (id, commit) =
-                    native.create(tree, observed.head.parent, &signature, &message)?;
-                verify()?;
-                (id, commit.committer)
-            } else {
-                let mut commit = objs::Commit {
-                    tree,
-                    parents: observed.head.parent.into_iter().collect(),
-                    author: signature.clone(),
-                    committer: signature.clone(),
-                    encoding: None,
-                    message: message.into(),
-                    extra_headers: Vec::new(),
-                };
-                if let Some(signing) = signing {
-                    signing::sign(
-                        &mut commit,
-                        read.repo.object_hash(),
-                        signing,
-                        storage,
-                        cancelled,
-                    )?;
-                    verify()?;
-                }
-                (write_object(read, &commit)?, signature.clone())
-            };
-            let expected = observed
-                .head
-                .parent
-                .map_or(PreviousValue::MustNotExist, |id| {
-                    PreviousValue::MustExistAndMatch(Target::Object(id))
-                });
-            let mut time = gix::date::parse::TimeBuf::default();
-            let committer = committer.to_ref(&mut time);
-            let head_line = head_reflog
-                .as_ref()
-                .map(|_| reflog::line(observed.head.parent, commit, committer, &subject))
-                .transpose()
-                .map_err(index_error)?;
-            let edit = RefEdit::update(reference.clone(), commit, expected, subject);
-            // Git appends to an existing reflog even when creation is disabled.
-            // This store has a single edit, whose log presence is sealed above.
-            let existing_log_store = (!auto_reflog && existing_ref_log.is_some()).then(|| {
-                let mut refs = read.repo.refs.clone();
-                refs.write_reflog = WriteReflog::Normal;
-                refs
-            });
-            let refs = existing_log_store.as_ref().unwrap_or(&read.repo.refs);
-            let transaction = refs
-                .transaction()
-                .prepare([edit], Fail::Immediately, Fail::Immediately)
-                .map_err(|_| stale())?;
-            verify()?;
-            if let Some(log) = &head_reflog {
-                log.verify(read).map_err(index_error)?;
-            }
-
-            // The explicit ref remains the publication point. Check an errored
-            // transaction before reporting failure or recording the companion log.
-            if transaction.commit(committer).is_err()
-                && !(read.verify().is_ok()
-                    && read
-                        .repo
-                        .try_find_reference(&reference)
-                        .is_ok_and(|current| {
-                            current.is_some_and(|reference| {
-                                reference.target().try_id() == Some(&commit)
-                            })
-                        }))
+        .with_locked_index(index, |locked| {
+            let mut prepared = hooks::Prepared::default();
+            let result = publish(&mut prepared, locked);
+            // Git keeps what a hook staged when the commit then stops.
+            if result.is_err()
+                && let Some(staged) = prepared.staged.take()
             {
-                return Err(error(
-                    RpcErrorCode::Internal,
-                    "could not publish the Git commit",
-                ));
+                let _ = locked.replace(&staged);
             }
-            let head_reflog_warning = head_reflog
-                .zip(head_line)
-                .is_some_and(|(reflog, line)| reflog.append(read, &line).is_err());
-            Ok((
-                CommitReceipt {
-                    commit: commit.to_string(),
-                    head_reflog_warning,
-                    post_commit_hook_warning: false,
-                },
-                PostCommit {
-                    checkout: selection.cloned(),
-                    authority: authority.clone(),
-                    commit,
-                    signature,
-                },
-            ))
+            result
         })
         .map_err(index_error)?
 }

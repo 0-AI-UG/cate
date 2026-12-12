@@ -4,6 +4,7 @@ use rustix::fs::{
     unlinkat,
 };
 use std::{
+    cell::RefCell,
     fs::{File, Metadata, Permissions},
     io::{self, Read, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -47,24 +48,21 @@ impl IndexDirectory {
         Ok(snapshot)
     }
 
-    /// Keep the verified native Git index locked while restoring working bytes.
+    /// Keep the verified native Git index locked during `work`.
     pub(super) fn with_locked_index<T>(
         &self,
         expected: &IndexFile,
-        work: impl FnOnce(&dyn Fn() -> io::Result<()>) -> T,
+        work: impl FnOnce(&LockedIndex<'_>) -> T,
     ) -> io::Result<T> {
         self.verify_directory()?;
         let lock = IndexLock::acquire(&self.directory)?;
-        let verify = || {
-            lock.verify()?;
-            let current = self.read_file()?.ok_or_else(changed_index)?;
-            if current.bytes != expected.bytes || current.stamp() != expected.stamp() {
-                return Err(changed_index());
-            }
-            Ok(())
+        let locked = LockedIndex {
+            directory: self,
+            expected,
+            lock: RefCell::new(lock),
         };
-        verify()?;
-        Ok(work(&verify))
+        locked.verify()?;
+        Ok(work(&locked))
     }
 
     /// Commit prepared index bytes under Git's native lock. Recheck any
@@ -127,6 +125,45 @@ impl IndexDirectory {
 
     fn verify_directory(&self) -> io::Result<()> {
         verified_directory(&self.path, self.identity).map(drop)
+    }
+}
+
+/// The expected index under Git's native lock.
+pub(super) struct LockedIndex<'a> {
+    directory: &'a IndexDirectory,
+    expected: &'a IndexFile,
+    lock: RefCell<IndexLock<'a>>,
+}
+
+impl LockedIndex<'_> {
+    pub(super) fn verify(&self) -> io::Result<()> {
+        self.lock.borrow().verify()?;
+        let current = self.directory.read_file()?.ok_or_else(changed_index)?;
+        if current.bytes != self.expected.bytes || current.stamp() != self.expected.stamp() {
+            return Err(changed_index());
+        }
+        Ok(())
+    }
+
+    /// Replace the index, which also releases the lock.
+    pub(super) fn replace(&self, bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() as u64 > MAX_GIT_METADATA_BYTES {
+            return Err(index_too_large());
+        }
+        let mut lock = self.lock.borrow_mut();
+        lock.file.write_all(bytes)?;
+        lock.file.set_permissions(Permissions::from_mode(
+            self.expected.metadata.mode() & 0o777,
+        ))?;
+        lock.file.sync_all()?;
+        drop(lock);
+        self.verify()?;
+        let directory = &self.directory.directory;
+        renameat(directory, LOCK, directory, INDEX)?;
+        self.lock.borrow_mut().published = true;
+        // The replacement is in place. A failed sync cannot undo it.
+        let _ = directory.sync_all();
+        Ok(())
     }
 }
 

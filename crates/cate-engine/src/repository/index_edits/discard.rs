@@ -121,7 +121,7 @@ pub(in crate::repository) fn apply(
             || {
                 observed
                     .index
-                    .with_locked_index(&observed.index_file, |verify_index| {
+                    .with_locked_index(&observed.index_file, |locked| {
                         if writer.stage(&replacement, &restored).is_err() {
                             return abandon(&writer, &replacement);
                         }
@@ -133,7 +133,7 @@ pub(in crate::repository) fn apply(
                             });
                         if !current.is_ok_and(|current| {
                             current.observation == plan.observation && current.diff == plan.diff
-                        }) || verify_index().is_err()
+                        }) || locked.verify().is_err()
                             || cancelled.load(Ordering::Relaxed)
                         {
                             return abandon(&writer, &replacement);

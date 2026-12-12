@@ -1,7 +1,7 @@
 //! Typed Git hook execution for an explicit staged commit in a trusted checkout.
 
 use super::{
-    RepositoryRead, error, index,
+    RepositoryRead, decode, error, index,
     native::{NativeCommit, as_author},
     real_directory, same_content,
 };
@@ -33,15 +33,30 @@ const PREPARE_TIMEOUT: Duration = Duration::from_secs(25);
 const POST_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_FILE: &str = "COMMIT_EDITMSG";
 
-/// The message the hooks leave. They work on a copy of the staged index, and
-/// the commit is refused when they change what it contains.
+/// What the hooks before a commit are given.
+pub(super) struct Draft<'a> {
+    pub(super) index: &'a [u8],
+    pub(super) message: &'a str,
+    pub(super) author: &'a Signature,
+}
+
+/// What the hooks before a commit leave behind.
+#[derive(Default)]
+pub(super) struct Prepared {
+    /// The index to commit, when pre-commit staged other content.
+    pub(super) committed: Option<Vec<u8>>,
+    /// The index after every hook, when one staged other content. Git keeps it
+    /// even when a hook then stops the commit.
+    pub(super) staged: Option<Vec<u8>>,
+}
+
+/// Run the hooks on a copy of the staged index and return their message.
 pub(super) fn prepare(
     read: &RepositoryRead<'_>,
     storage: &Path,
     native: Option<&NativeCommit<'_>>,
-    expected_index: &[u8],
-    message: &str,
-    signature: &Signature,
+    draft: &Draft<'_>,
+    prepared: &mut Prepared,
     cancelled: &AtomicBool,
 ) -> Result<String, RpcError> {
     let deadline = native.map_or_else(
@@ -53,16 +68,15 @@ pub(super) fn prepare(
     let index_path = snapshot.path.join("index");
     let message_path = snapshot.path.join(MESSAGE_FILE);
     PrivateFolder::create(&index_path)?
-        .write_all(expected_index)
+        .write_all(draft.index)
         .map_err(|_| storage_error())?;
-    let mut draft = PrivateFolder::create(&message_path)?;
-    draft
-        .write_all(message.as_bytes())
+    let mut file = PrivateFolder::create(&message_path)?;
+    file.write_all(draft.message.as_bytes())
         .map_err(|_| storage_error())?;
-    if !message.ends_with('\n') {
-        draft.write_all(b"\n").map_err(|_| storage_error())?;
+    if !draft.message.ends_with('\n') {
+        file.write_all(b"\n").map_err(|_| storage_error())?;
     }
-    drop(draft);
+    drop(file);
 
     let directory = index::IndexDirectory::open(&snapshot.path, snapshot.identity)
         .map_err(|_| storage_error())?;
@@ -71,22 +85,32 @@ pub(super) fn prepare(
         Hook::PrepareCommitMessage(&message_path),
         Hook::CommitMessage(&message_path),
     ] {
-        run(
+        let before_commit = matches!(hook, Hook::PreCommit);
+        let outcome = run(
             read,
             native.map(|native| native.git),
             hook,
             Some(&index_path),
             deadline,
-            signature,
+            draft.author,
             cancelled,
-        )?;
-        let staged = directory.read().ok().flatten();
-        if !staged.is_some_and(|staged| same_content(read, &staged, expected_index)) {
-            return Err(error(
-                RpcErrorCode::Conflict,
-                "Git commit hook changed the staged index. Review and stage its changes before committing.",
-            ));
+        );
+        let staged = directory
+            .read()
+            .ok()
+            .flatten()
+            .filter(|staged| decode(Some(staged), read.repo.object_hash()).is_ok())
+            .ok_or_else(|| {
+                error(
+                    RpcErrorCode::Conflict,
+                    "A Git commit hook left an unreadable index.",
+                )
+            })?;
+        prepared.staged = (!same_content(read, &staged, draft.index)).then_some(staged);
+        if before_commit {
+            prepared.committed.clone_from(&prepared.staged);
         }
+        outcome?;
         drop(snapshot.open_message()?);
     }
     check_deadline(deadline, cancelled)?;
