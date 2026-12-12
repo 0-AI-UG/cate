@@ -36,4 +36,6 @@ pub use local::{LocalClientStream, LocalListener, connect_local};
 #[cfg(unix)]
 mod local_launcher;
 #[cfg(unix)]
-pub use local_launcher::{LocalLaunchSlot, connect_or_launch_local, probe_local_runtime};
+pub use local_launcher::{
+    LocalLaunchSlot, connect_or_launch_local, local_runtime_gone, probe_local_runtime,
+};

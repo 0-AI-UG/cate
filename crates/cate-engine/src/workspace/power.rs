@@ -561,7 +561,10 @@ exec /bin/sleep 30
                 epoch: epoch.clone(),
                 revision: 0,
                 always_available: false,
-                activity: rpc::LifetimeActivity::default(),
+                activity: rpc::LifetimeActivity {
+                    commands: true,
+                    ..Default::default()
+                },
             });
             let owner = PowerOwner::start(epoch.clone(), process_lifetime, presence, lifetime);
             let handle = owner.handle();

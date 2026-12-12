@@ -200,6 +200,57 @@ fn installed_boot_refuses_signed_wrong_metadata_and_the_real_cli_before_workspac
         }
     });
 }
+
+#[test]
+fn a_runtime_that_stops_between_the_probe_and_the_connection_is_started_again() {
+    run(async {
+        let (fixture, paths) = fixture();
+        let installed = install_fixture(&fixture.root().join("release"), &executable());
+        for directory in [
+            paths.data_root(),
+            &paths.data_root().join("workspaces"),
+            paths.directory(),
+        ] {
+            prepare_private_directory(directory).unwrap();
+        }
+        let stopping = cate_transport::LocalListener::bind(&paths.socket()).unwrap();
+        let mut candidate = None;
+        let verifier = InstalledEngineVerifier::new();
+        let opening = open_installed_local_workspace(
+            &verifier,
+            &paths,
+            &installed,
+            fixture.root().join("recovery"),
+            ClientDeclaration {
+                public_key: vec![1],
+                name: "reopening client".into(),
+                features: vec![],
+            },
+            &mut candidate,
+            Duration::from_secs(1),
+        );
+        let answers_once = async {
+            let probe = stopping.accept().await.unwrap();
+            cate_transport::NegotiatedConnection::accept(
+                probe,
+                cate_protocol::VersionInfo::default(),
+                tokio::time::Instant::now() + Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            drop(stopping.accept().await.unwrap());
+            drop(stopping);
+        };
+        let (opened, ()) = tokio::join!(opening, answers_once);
+        let mut client = opened.unwrap();
+        live(&mut client).await;
+        drop(client);
+        let mut started = candidate.expect("a runtime was started");
+        started.kill().unwrap();
+        started.wait().unwrap();
+    });
+}
+
 async fn live(driver: &mut LocalReconnectSession) {
     while !matches!(driver.state(), ReconnectState::Live { .. }) {
         assert!(

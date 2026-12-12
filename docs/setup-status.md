@@ -344,7 +344,7 @@ in Git history and the sibling checkout.
 - Settings pages: General, Appearance, Notifications, Canvas, Editor,
   Terminal, Browser, Agents, Skills (skill sources), Availability,
   Shortcuts (20 custom shortcuts) and Sidebar. Skills (Option-Command-S) is its own overlay. Availability
-  (Power) has Electron's After closing choice (Stop it, Finish running work,
+  (Power) has Electron's After closing choice (Stop it by default, Finish running work,
   Keep available, or Custom for any other trigger list), Include terminal
   commands for Finish, and Stop Workspace… with its confirmation. Device
   UI scale applies to text, chrome, terminal, Files, palette and toolbar.
@@ -641,12 +641,10 @@ in Git history and the sibling checkout.
 - Sidebar skills are not listed, so "Show skills" changes nothing.
 - In-workspace Retry only redials; a local runtime that exited without a
   stop record needs closing and reopening the workspace.
-- Availability: closing a workspace or quitting does not leave on purpose
-  (`runtime.leave` / `runtime.whenLeft`), and the default policy is still
-  Finish running work instead of Electron's Stop it. The page words its
-  choices for a machine that sleeps (the runtime does not report its
-  machine name or whether it is a server), shows no paired-device hint and
-  does not list the running work before Stop Workspace.
+- Availability: the page words its choices for a machine that sleeps (the
+  runtime does not report its machine name or whether it is a server), shows
+  no paired-device hint and does not list the running work before Stop
+  Workspace.
 - Join pairs while opening: a valid code leaves the shown workspace first,
   and a failed join returns to Welcome with the error in the picker's Join
   field (Electron pairs before leaving). The picker lists saved SSH machines

@@ -10,7 +10,7 @@ use cate_model::{ClientId, EpochId};
 use cate_protocol::{ClientDeclaration, VersionInfo};
 use cate_transport::{
     LocalClientStream, LocalLaunchSlot, NegotiatedConnection, connect_local,
-    connect_or_launch_local, probe_local_runtime,
+    connect_or_launch_local, local_runtime_gone, probe_local_runtime,
 };
 use std::{
     future::Future,
@@ -84,16 +84,20 @@ pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
             }
             launched.check_endpoint(&paths.socket())?;
             check_local_runtime_configuration(paths, idle_grace)?;
-            let session = open_document(paths, start.recovery, &declaration).await?;
-            launched.check_endpoint(&paths.socket())?;
-            let stream = connect_local(&paths.socket()).await?;
-            return adopt(session, paths, declaration, launched, stream).await;
+            // The connection keeps the runtime while the document opens.
+            let connected =
+                async { negotiate(connect_local(&paths.socket()).await?, &declaration).await };
+            match connected.await {
+                Ok(connection) => {
+                    let session = open_document(paths, start.recovery, &declaration).await?;
+                    return adopt(session, paths, declaration, launched, connection);
+                }
+                // It stopped since the probe; a new one starts below.
+                Err(error) if local_runtime_gone(&error) => {}
+                Err(error) => return Err(error.into()),
+            }
         }
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) => {}
+        Err(error) if local_runtime_gone(&error) => {}
         Err(error) => return Err(error.into()),
     }
     let installed = select.await?;
@@ -188,7 +192,9 @@ async fn open_with_command<S: LocalLaunchSlot + ?Sized>(
         }
         Err(error) => return Err(error.into()),
     };
-    adopt(session, paths, declaration, launched, stream).await
+    launched.check_endpoint(&paths.socket())?;
+    let connection = negotiate(stream, &declaration).await?;
+    adopt(session, paths, declaration, launched, connection)
 }
 
 pub(crate) async fn read_stop(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceStopped>> {
@@ -258,21 +264,25 @@ async fn open_document(
     session.enable_trust()?;
     Ok(session)
 }
-async fn adopt<S: LocalLaunchSlot + ?Sized>(
-    session: LocalDocumentSession,
-    paths: &WorkspacePaths,
-    declaration: ClientDeclaration,
-    launched: &mut S,
+async fn negotiate(
     stream: LocalClientStream,
-) -> Result<LocalReconnectSession, DocumentTransportError> {
-    launched.check_endpoint(&paths.socket())?;
-    let connection = NegotiatedConnection::connect_client(
+    declaration: &ClientDeclaration,
+) -> io::Result<NegotiatedConnection<LocalClientStream>> {
+    NegotiatedConnection::connect_client(
         stream,
         VersionInfo::default(),
         declaration.clone(),
         Instant::now() + Duration::from_secs(5),
     )
-    .await?;
+    .await
+}
+fn adopt<S: LocalLaunchSlot + ?Sized>(
+    session: LocalDocumentSession,
+    paths: &WorkspacePaths,
+    declaration: ClientDeclaration,
+    launched: &mut S,
+    connection: NegotiatedConnection<LocalClientStream>,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
     launched.check_endpoint(&paths.socket())?;
     LocalReconnectSession::adopt(
         session,

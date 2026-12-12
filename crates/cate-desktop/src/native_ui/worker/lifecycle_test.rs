@@ -1,5 +1,8 @@
 #[path = "phase2_connection_blocker.rs"]
 mod phase2_connection_blocker;
+#[path = "reopen_after_close.rs"]
+mod reopen_after_close;
+
 #[path = "phase2_desktop_app_opening.rs"]
 pub(super) mod phase2_desktop_app_opening;
 #[path = "phase2_desktop_quit.rs"]

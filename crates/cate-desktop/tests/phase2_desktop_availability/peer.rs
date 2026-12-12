@@ -52,7 +52,11 @@ impl AvailabilityPeer {
                 epoch,
                 revision: 3,
                 always_available: false,
-                activity: runtime::LifetimeActivity::default(),
+                activity: runtime::LifetimeActivity {
+                    agents: true,
+                    commands: true,
+                    clients: true,
+                },
             },
             guest: cate_protocol::pairing::format_direct_device_key(guest.public_key()).unwrap(),
             presence_revision: 0,

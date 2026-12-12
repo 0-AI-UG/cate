@@ -5049,8 +5049,12 @@ floor.
   (expiry observed without a new report; away or disconnect removes it at once);
   running agent turns; and Always Available for the current epoch. Desktop
   publishes attention from window activation. `runtime.setLifetimeActivity`
-  durably selects the agent, command and attentive-client triggers (all on by
-  default and when absent). Disabling agents or commands lets idle shutdown
+  durably selects the agent, command and attentive-client triggers (only
+  attentive clients by default and when absent, so a workspace its clients left
+  stops after two seconds). The desktop starts runtimes with Electron's
+  five-minute grace for dropped connections. A connection being admitted holds
+  off an idle stop, and opening a workspace whose runtime stops meanwhile starts
+  a new one. Disabling agents or commands lets idle shutdown
   proceed with that work running; explicit stop and update still check busy
   work. Disabling attention stops power requests while connected clients still
   retain the runtime. The desktop Availability page offers these as Electron's

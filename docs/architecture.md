@@ -264,8 +264,9 @@ non-agent terminal commands, attentive clients and an explicit always-available
 setting. Idle agent prompts are not active turns. Connected clients retain their
 runtime. Machine keep-awake follows workspace policy, including always-available,
 and explicit requests. Clients offer the policy as one question, After closing:
-stop it, finish running work (agents, and commands unless left out) or keep
-available; any other combination shows as custom.
+stop it (the default: only attentive clients retain it), finish running work
+(agents, and commands unless left out) or keep available; any other combination
+shows as custom.
 No client plus no retaining work leads to a bounded grace period, then shutdown.
 That grace period is for connections that drop. Open text buffers retain the
 runtime through it.

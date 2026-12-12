@@ -72,6 +72,15 @@ async fn probe_once(endpoint: &Path, deadline: Instant) -> io::Result<()> {
     Ok(())
 }
 
+/// No runtime serves the endpoint, or the one there is exiting.
+pub fn local_runtime_gone(error: &io::Error) -> bool {
+    closed_before_hello(error)
+        || matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
+}
+
 fn closed_before_hello(error: &io::Error) -> bool {
     matches!(
         error.kind(),

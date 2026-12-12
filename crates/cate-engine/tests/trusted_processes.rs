@@ -4334,13 +4334,14 @@ fn opting_out_of_command_retention_allows_idle_shutdown_during_a_command() {
             terminal::LaunchOutcome::Started { .. }
         ));
         ready(&marker).await;
+        finish_running_work(&mut peer, &epoch).await;
         drop(peer);
         assert!(timeout(grace * 2, &mut serving).await.is_err());
 
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
         let change = policy::LifetimeActivityChange {
             epoch,
-            expected_revision: 0,
+            expected_revision: 1,
             activity: policy::LifetimeActivity {
                 agents: true,
                 commands: false,
@@ -4411,8 +4412,12 @@ fn leaving_names_the_command_it_would_end_and_then_ends_it() {
         ));
         ready(&marker).await;
 
+        let default = value::<policy::WhenLeft>(&mut peer, &()).await;
+        assert!(default.stops, "the default policy stops a left workspace");
+        finish_running_work(&mut peer, &epoch).await;
         let held = value::<policy::WhenLeft>(&mut peer, &()).await;
-        assert!(!held.stops, "the default policy finishes commands");
+        assert!(!held.stops, "this policy finishes commands");
+        assert_eq!(default.work, held.work);
         let [work] = held.work.as_slice() else {
             panic!("expected one running command, got {:?}", held.work);
         };
@@ -4424,7 +4429,7 @@ fn leaving_names_the_command_it_would_end_and_then_ends_it() {
             &mut peer,
             &policy::LifetimeActivityChange {
                 epoch,
-                expected_revision: 0,
+                expected_revision: 1,
                 activity: policy::LifetimeActivity {
                     agents: false,
                     commands: false,
@@ -4701,6 +4706,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             .await,
             Reply::Ok(_)
         ));
+        finish_running_work(&mut workspace_peer, &epoch).await;
         create_caller_panels(&mut workspace_peer, &epoch, &["agent"]).await;
         let session = session_catalog(&mut workspace_peer)
             .await
@@ -9852,6 +9858,7 @@ fn interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt() {
         let grace = Duration::from_millis(350);
         let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
+        finish_running_work(&mut peer, &epoch).await;
         create_caller_panels(&mut peer, &epoch, &["shell"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let shell = sessions
@@ -10492,6 +10499,7 @@ fn one_shot_terminal_commands_hold_automatic_power_until_the_last_command_exits(
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
+        finish_running_work(&mut peer, &epoch).await;
         create_caller_panels(&mut peer, &epoch, &["shell", "first", "second"]).await;
         let catalog = session_catalog(&mut peer).await;
         let session = |name: &str| {
@@ -10989,6 +10997,25 @@ async fn caller_identity(
         }
     }
 }
+/// The policy "finish what's running" instead of the default, which stops a
+/// runtime its clients left.
+async fn finish_running_work(peer: &mut ScreenPeer, epoch: &cate_model::EpochId) {
+    use cate_protocol::{Reply, runtime_rpc as policy};
+
+    let finish = policy::LifetimeActivityChange {
+        epoch: epoch.clone(),
+        expected_revision: 0,
+        activity: policy::LifetimeActivity {
+            agents: true,
+            commands: true,
+            clients: true,
+        },
+    };
+    let Reply::Ok(_) = peer.call::<policy::SetLifetimeActivity>(&finish).await else {
+        panic!("lifetime activity change failed");
+    };
+}
+
 async fn create_caller_panels(peer: &mut ScreenPeer, epoch: &cate_model::EpochId, names: &[&str]) {
     let mut batch = cate_model::Batch {
         operations: vec![],

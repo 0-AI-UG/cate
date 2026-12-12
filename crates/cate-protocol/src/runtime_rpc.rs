@@ -241,11 +241,12 @@ pub struct LifetimeActivity {
     pub clients: bool,
 }
 
+/// Closing a workspace stops it, unless another client uses it.
 impl Default for LifetimeActivity {
     fn default() -> Self {
         Self {
-            agents: true,
-            commands: true,
+            agents: false,
+            commands: false,
             clients: true,
         }
     }

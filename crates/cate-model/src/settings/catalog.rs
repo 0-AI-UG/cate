@@ -182,7 +182,7 @@ pub static CATALOG: &[SettingDef] = &[
     def!(
         "keepRunningWhile",
         Workspace,
-        ["agents", "commands", "clients"],
+        ["clients"],
         |v| every_item(v, |item| one_of(
             item,
             &["agents", "commands", "clients", "always"]

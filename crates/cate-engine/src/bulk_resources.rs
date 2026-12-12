@@ -106,9 +106,19 @@ impl Drop for OwnerLease {
         self.0.bulk_owned.store(false, Ordering::Release);
     }
 }
+pub(crate) struct Arrival(Arc<Mutex<Budget>>);
+impl Drop for Arrival {
+    fn drop(&mut self) {
+        if let Ok(mut budget) = self.0.lock() {
+            budget.arriving -= 1;
+        }
+    }
+}
 struct Budget {
     usage: BulkResourceUsage,
     membership_revision: u64,
+    /// Connections accepted and not yet a session or turned away.
+    arriving: usize,
     per_session: BTreeMap<u64, SessionUsage>,
     activity: watch::Sender<usize>,
     _lease: OwnerLease,
@@ -621,6 +631,7 @@ impl RuntimeEndpoint {
             },
             per_session: BTreeMap::new(),
             membership_revision: 0,
+            arriving: 0,
             activity: watch::channel(0).0,
             _lease: OwnerLease(self.clone()),
         }));
@@ -663,6 +674,7 @@ impl BulkResources {
             .map_err(|_| BulkResourceError::Poisoned)?;
         if !self.inner.accepting.load(Ordering::Acquire)
             || budget.usage.sessions != expected
+            || (expected == 0 && budget.arriving != 0)
             || revision.is_some_and(|revision| {
                 revision != budget.membership_revision || revision == u64::MAX
             })
@@ -671,6 +683,17 @@ impl BulkResources {
         }
         self.inner.accepting.store(false, Ordering::Release);
         Ok(true)
+    }
+    /// Holds off an idle stop while a connection is being admitted: a client
+    /// that got the runtime's hello then finds it running. `None` once the
+    /// runtime refuses new work.
+    pub(crate) fn arrival(&self) -> Option<Arrival> {
+        let _state = self.inner.state.lock().ok()?;
+        if !self.inner.accepting.load(Ordering::Acquire) {
+            return None;
+        }
+        self.inner.budget.lock().ok()?.arriving += 1;
+        Some(Arrival(self.inner.budget.clone()))
     }
     pub(crate) fn membership(&self) -> Result<(u32, u64), BulkResourceError> {
         let budget = self
@@ -1605,6 +1628,32 @@ mod upload_worker_tests {
                 tunnel_slots: Arc::new(Semaphore::new(MAX_SESSION_TUNNELS)),
             }),
         }
+    }
+
+    #[test]
+    fn an_idle_stop_waits_for_a_connection_that_is_being_admitted() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("project");
+        fs::create_dir(&root).unwrap();
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _runtime = runtime.enter();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let resources = endpoint.open_bulk_resources().unwrap();
+
+        let arrival = resources.arrival().expect("a running runtime admits");
+        assert!(!resources.close_if_membership(0, None).unwrap());
+        drop(arrival);
+        assert!(resources.close_if_membership(0, None).unwrap());
+        assert!(
+            resources.arrival().is_none(),
+            "a stopping runtime turns away"
+        );
+        resources.resume_failed_stop();
+        assert!(resources.arrival().is_some());
     }
 
     #[test]

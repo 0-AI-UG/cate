@@ -225,7 +225,9 @@ pub(super) fn load() -> io::Result<DesktopDeviceConfig> {
         release_key,
         client_name: "Cate Desktop".into(),
         client_features: Vec::new(),
-        idle_grace: Duration::from_secs(30),
+        // For connections that drop: sleep, a network change, a restarting
+        // app (legacy `IDLE_GRACE_MS`). Leaving on purpose stops sooner.
+        idle_grace: Duration::from_secs(5 * 60),
         feed: None,
         bundled_engine: archive.map(|archive| DesktopBundledEngineConfig {
             archive,

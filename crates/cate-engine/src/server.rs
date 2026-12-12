@@ -283,6 +283,13 @@ impl RuntimeEndpoint {
                         drop(stream);
                         continue;
                     }
+                    let arrival = match &resources {
+                        Some(resources) => match resources.arrival() {
+                            Some(arrival) => Some(arrival),
+                            None => continue,
+                        },
+                        None => None,
+                    };
                     let factory = factory.clone();
                     let registry = registry.clone();
                     let resources=resources.clone();
@@ -348,6 +355,7 @@ impl RuntimeEndpoint {
                             (Some(resources),Some(client))=>Some(resources.session(client).map_err(io::Error::other)?),
                             _=>None,
                         };
+                        drop(arrival);
                         let local_repair = resources.is_some()
                             && connection.compatibility() == Compatibility::RecoveryOnly
                             && connection.peer_client().is_some()

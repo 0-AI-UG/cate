@@ -62,7 +62,7 @@ fn settings_keep_typed_runtime_defaults_and_reject_invalid_values() {
         commands,
         clients,
     } = LifetimeActivity::default();
-    assert!(agents && commands && clients);
+    assert!(!agents && !commands && clients);
     assert!(
         serde_json::from_value::<LifetimeActivity>(json!({
             "agents": true,

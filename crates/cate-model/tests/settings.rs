@@ -77,7 +77,7 @@ fn catalog_defaults_runtime_keys_and_validates_hook_injection_as_one_value() {
     let workspace = SettingsTable::workspace();
     assert_eq!(
         workspace.default_value("keepRunningWhile"),
-        Some(json!(["agents", "commands", "clients"]))
+        Some(json!(["clients"]))
     );
     assert!(workspace.validate("keepRunningWhile", &json!(["agents", "always"])));
     assert!(!workspace.validate("keepRunningWhile", &json!(["sometimes"])));

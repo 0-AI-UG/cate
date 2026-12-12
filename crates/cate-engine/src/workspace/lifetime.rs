@@ -321,6 +321,12 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
     use tokio::time::Instant;
 
+    const EVERY_ACTIVITY: rpc::LifetimeActivity = rpc::LifetimeActivity {
+        agents: true,
+        commands: true,
+        clients: true,
+    };
+
     #[test]
     fn lifetime_settings_decode_supported_triggers_independently_of_order() {
         for (triggers, always, agents, commands, clients) in [
@@ -436,7 +442,7 @@ mod tests {
             .expect("an unknown setting must not hide valid hand-edited settings");
         let snapshot = settings.subscribe().borrow().clone();
         assert!(snapshot.always_available);
-        assert_eq!(snapshot.activity, rpc::LifetimeActivity::default());
+        assert_eq!(snapshot.activity, EVERY_ACTIVITY);
     }
 
     #[tokio::test]
@@ -447,7 +453,7 @@ mod tests {
         let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
         let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
         let path = endpoint.paths().directory().join("settings.json");
-        let edited = br#"{"format":1,"keepRunningWhile":["clients","sometimes"]}"#;
+        let edited = br#"{"format":1,"keepRunningWhile":["agents","sometimes"]}"#;
         fs::write(&path, edited).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
@@ -475,7 +481,7 @@ mod tests {
         let settings = LifetimeSettings::open(endpoint).await.unwrap();
         let initial = settings.state.borrow().clone();
         assert!(initial.always_available);
-        assert_eq!(initial.activity, rpc::LifetimeActivity::default());
+        assert_eq!(initial.activity, EVERY_ACTIVITY);
         let start = Instant::now();
         assert_eq!(settings.poll(initial.cursor()).await.unwrap(), initial);
         assert_eq!(start.elapsed(), Duration::from_secs(25));
