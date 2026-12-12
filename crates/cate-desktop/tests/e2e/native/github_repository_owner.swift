@@ -93,8 +93,10 @@ struct GitHubRepositoryOwnerProbe {
         let _: AXUIElement = try await wait(.seconds(5), "the native repository toolbar") {
             self.button("Working Tree")
         }
-        let initialOverview = accountOverviewButton()
-        try await press("Worktrees")
+        let overview: AXUIElement = try await wait(.seconds(5), "the Pull Requests view tab") {
+            self.accountOverviewButton()
+        }
+        try press(overview)
         let _: AXUIElement = try await wait(.seconds(5), "the admitted direct pull-request command") {
             guard let control = self.button("Open Pull Request"), self.enabled(control) else { return nil }
             return control
@@ -102,14 +104,9 @@ struct GitHubRepositoryOwnerProbe {
         var row: [String: Any] = [
             "worktreesMounted": true,
             "directPullRequestFormAvailable": true,
-            "accountOverviewFound": initialOverview != nil || accountOverviewButton() != nil,
+            "accountOverviewFound": true,
         ]
         if mode == "overview" {
-            let overview: AXUIElement = try await wait(.seconds(5), "the Pull Requests toolbar control") {
-                self.accountOverviewButton()
-            }
-            row["accountOverviewFound"] = true
-            try press(overview)
             let _: String = try await wait(.seconds(8), "the fixture pull request in the mounted list") {
                 self.text(containing: "Fixture pull request #42")
             }
