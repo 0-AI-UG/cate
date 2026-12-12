@@ -18,11 +18,10 @@ import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relati
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText } from '@services/agents/contract'
 import { MenuButton, Spinner, Tooltip } from '../../kernel/interaction'
 import { usePanelConnections, type PanelConnectionsState } from '../../workspace/relations'
-import { agentChangesOpener, useAgentPanelState } from '../../services/agents'
+import { showAgentChanges, useAgentPanelState } from '../../services/agents'
 import { PanelTitle, usePanelTitles } from '../../client/host'
 
 const MODES: readonly RelationContextMode[] = ['auto', 'once', 'always', 'off']
-const CHANGES_FAILED = 'Could not open agent changes'
 const WARNING_TEXT = 'color-mix(in srgb, var(--activity-orange) 70%, var(--text-primary))'
 const CONTROL = 'flex h-[var(--ctl-h)] min-w-0 shrink-0 items-center gap-1.5 rounded-[var(--node-tab-radius,6px)] px-2 transition-colors hover:bg-hover disabled:opacity-60'
 
@@ -150,13 +149,10 @@ function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; co
 function ChangesButton({ workspaceId, panelId, additions, deletions }: { workspaceId: string; panelId: string; additions: number; deletions: number }) {
   const [busy, setBusy] = useState(false)
   const openChanges = async () => {
-    const opener = agentChangesOpener()
-    if (busy || !opener) return
+    if (busy) return
     setBusy(true)
-    try {
-      if (!(await opener({ workspaceId, panelId }))) clientUi().showError(CHANGES_FAILED)
-    } catch (cause) { clientUi().showError(errorMessage(cause, CHANGES_FAILED)) }
-    finally { setBusy(false) }
+    await showAgentChanges({ workspaceId, panelId })
+    setBusy(false)
   }
   return (
     <Tooltip label={`${additions} added, ${deletions} removed. Review changes from this panel`}>

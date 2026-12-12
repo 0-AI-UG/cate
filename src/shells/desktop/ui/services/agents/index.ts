@@ -14,7 +14,7 @@ export {
 } from './useAgentPanels'
 export { useAgentPanelDecorations } from './panelDecorations'
 export { agentContextPreview, useAgentContextTransport } from './contextTransport'
-export { agentChangesOpener, setAgentChangesOpener, type AgentChangesOpener, type AgentChangesRequest } from './changesOpener'
+export { setAgentChangesOpener, showAgentChanges, type AgentChangesOpener, type AgentChangesRequest } from './changesOpener'
 export { AgentSetupSettings } from './AgentSetupSettings'
 export { AgentSpawnFlyout } from './AgentSpawnFlyout'
 export { useAgentAvailability } from './useAgentAvailability'

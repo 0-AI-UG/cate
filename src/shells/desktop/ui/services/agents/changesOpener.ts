@@ -2,6 +2,10 @@
 // panels and document ops, which sit above this layer: the review panel's
 // view registers the opener.
 
+import { clientUi, errorMessage } from '@kernel/interaction'
+
+const CHANGES_FAILED = 'Could not open agent changes'
+
 export interface AgentChangesRequest {
   workspaceId: string
   /** The terminal panel whose changes to show. */
@@ -18,6 +22,11 @@ export function setAgentChangesOpener(next: AgentChangesOpener): () => void {
   return () => { if (opener === next) opener = null }
 }
 
-export function agentChangesOpener(): AgentChangesOpener | null {
-  return opener
+/** Opens the changes review of a panel's agent; a failure is shown to the
+ *  user. */
+export async function showAgentChanges(request: AgentChangesRequest): Promise<void> {
+  if (!opener) return
+  try {
+    if (!(await opener(request))) clientUi().showError(CHANGES_FAILED)
+  } catch (cause) { clientUi().showError(errorMessage(cause, CHANGES_FAILED)) }
 }

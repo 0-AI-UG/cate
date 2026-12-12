@@ -1119,6 +1119,10 @@ code, **share** a workspace.
   Clients see an agent start to wait only once it has waited 1.5 seconds
   (`createSettledAgentPanels` in the agents runtime, which also delays its
   attention notification), so a wait that a turn ends at once never shows.
+  A thread's own menu helps with the wait: review the agent's changes,
+  dismiss, rename, close. A dismissed thread stays away, in this window only,
+  until its agent works or asks something again; a question cannot be
+  dismissed.
   `workspacePlacement` puts each listed
   workspace in use or under **Not open**; its row shows a spinner while it
   connects and a warning triangle while it needs the person, and the
