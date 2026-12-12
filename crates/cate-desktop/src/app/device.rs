@@ -516,26 +516,6 @@ impl DesktopWorkspaces {
         .map_err(io::Error::other)?
     }
 
-    /// How this device shows diffs in every Review panel.
-    pub async fn review_preferences(&self) -> io::Result<super::ReviewPreferences> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || super::review_preferences::load(&directory))
-            .await
-            .map_err(io::Error::other)?
-    }
-
-    pub async fn save_review_preferences(
-        &self,
-        preferences: super::ReviewPreferences,
-    ) -> io::Result<()> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || {
-            super::review_preferences::save(&directory, preferences)
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
-
     /// The shell local runtimes started from now on give their terminals.
     pub fn set_runtime_shell(&self, shell: Option<crate::RuntimeShell>) {
         self.host.set_runtime_shell(shell);

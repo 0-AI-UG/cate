@@ -3,8 +3,6 @@ pub use appearance_preferences::AppearancePreferences;
 mod ui_state;
 pub use ui_state::DesktopUiState;
 mod canvas_preferences;
-mod review_preferences;
-pub use review_preferences::ReviewPreferences;
 mod editor_preferences;
 mod general_preferences;
 pub use editor_preferences::{EDITOR_FONT_SIZES, EditorPreferences};

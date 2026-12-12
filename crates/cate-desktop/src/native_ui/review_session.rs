@@ -40,9 +40,38 @@ pub(super) enum ReviewAction {
     },
 }
 
-/// Legacy review display settings, shared by every Review panel on this
-/// device and saved with the device's settings.
-pub(super) type ReviewDisplay = cate_desktop::ReviewPreferences;
+/// How one Review panel shows its diffs (legacy `DEFAULT_DISPLAY`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReviewDisplay {
+    pub split: bool,
+    pub word_diff: bool,
+    pub wrap: bool,
+}
+
+impl Default for ReviewDisplay {
+    fn default() -> Self {
+        Self {
+            split: false,
+            word_diff: true,
+            wrap: false,
+        }
+    }
+}
+
+/// Each Review panel's display, once changed. Client-only, like legacy.
+#[derive(Default)]
+pub(super) struct ReviewDisplays(BTreeMap<PanelId, ReviewDisplay>);
+
+impl ReviewDisplays {
+    pub(super) fn get(&self, panel: &PanelId) -> ReviewDisplay {
+        self.0.get(panel).copied().unwrap_or_default()
+    }
+
+    pub(super) fn toggle(&mut self, panel: &PanelId, option: ReviewOption) {
+        let display = option.toggled(self.get(panel));
+        self.0.insert(panel.clone(), display);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReviewOption {

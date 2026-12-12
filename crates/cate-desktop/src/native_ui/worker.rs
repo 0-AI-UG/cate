@@ -223,8 +223,6 @@ pub(super) enum Request {
     SaveSidebarPreferences(cate_desktop::SidebarPreferences),
     /// Persist this device's shell state (sidebar width, What's New seen).
     SaveUiState(cate_desktop::DesktopUiState),
-    /// Persist how this device shows diffs in every Review panel.
-    SaveReviewPreferences(cate_desktop::ReviewPreferences),
     /// Join a shared workspace with a pairing code or link (legacy
     /// `InlineJoinForm`): a shown workspace leaves once the code reads.
     JoinWorkspace(zeroize::Zeroizing<String>),
@@ -636,8 +634,6 @@ pub(super) struct Snapshot {
     pub sidebar_preferences: Option<cate_desktop::SidebarPreferences>,
     /// This device's shell state, once read.
     pub ui_state: Option<cate_desktop::DesktopUiState>,
-    /// How this device shows Review diffs (legacy defaults until read).
-    pub review_preferences: cate_desktop::ReviewPreferences,
     pub notification_feed: Option<notifications::Feed>,
     pub historical_usage: Arc<UsageScreen>,
     pub agents: Arc<AgentSpawnScreen>,
@@ -666,7 +662,6 @@ impl Snapshot {
             editor_preferences: None,
             sidebar_preferences: None,
             ui_state: None,
-            review_preferences: Default::default(),
             notification_feed: None,
             historical_usage: Arc::default(),
             agents: Arc::default(),
@@ -1008,9 +1003,6 @@ async fn observe_device_settings(
             workspaces.shortcut_preferences().await.map(Some),
             |s| &mut s.shortcuts,
         );
-        publish(&updates, workspaces.review_preferences().await, |s| {
-            &mut s.review_preferences
-        });
         publish(
             &updates,
             workspaces.editor_preferences().await.map(Some),
@@ -1126,15 +1118,6 @@ impl Owner {
             Err(error) => {
                 preference_error
                     .get_or_insert_with(|| format!("Could not read the sidebar state. {error}"));
-            }
-        }
-        match workspaces.review_preferences().await {
-            Ok(review) => self
-                .updates
-                .send_modify(|snapshot| snapshot.review_preferences = review),
-            Err(error) => {
-                preference_error
-                    .get_or_insert_with(|| format!("Could not read review settings. {error}"));
             }
         }
         match workspaces.editor_preferences().await {
@@ -1298,14 +1281,6 @@ impl Owner {
                     }
                     Request::SaveUiState(state) => {
                         if let Some(notice) = self.save_ui_state(workspaces, state).await {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveReviewPreferences(review) => {
-                        if let Some(notice) = self.save_review_preferences(workspaces, review).await
-                        {
                             self.updates
                                 .send_modify(|snapshot| snapshot.notice = Some(notice));
                         }
@@ -2913,9 +2888,6 @@ impl Owner {
                 Some(Request::SaveUiState(state)) => {
                     notice = self.save_ui_state(workspaces, state).await;
                 }
-                Some(Request::SaveReviewPreferences(review)) => {
-                    notice = self.save_review_preferences(workspaces, review).await;
-                }
                 Some(Request::ChangeNotificationPreference(change)) => {
                     notice = match workspaces.change_notification_preference(change).await {
                         Ok(settings) => {
@@ -4012,21 +3984,6 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save the sidebar state. {error}")),
-        }
-    }
-
-    async fn save_review_preferences(
-        &self,
-        workspaces: &DesktopWorkspaces,
-        review: cate_desktop::ReviewPreferences,
-    ) -> Option<String> {
-        match workspaces.save_review_preferences(review).await {
-            Ok(()) => {
-                self.updates
-                    .send_modify(|snapshot| snapshot.review_preferences = review);
-                None
-            }
-            Err(error) => Some(format!("Could not save review settings. {error}")),
         }
     }
 

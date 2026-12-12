@@ -453,8 +453,9 @@ struct WorkspacesView {
     /// The first-run tour, while it shows.
     tour: onboarding::Tour,
     /// The sidebar's threads and what they are watched with.
-    threads: agent_threads::WorkspaceThreads,
-    thread_watch: agent_threads::ThreadWatch,
+    threads: agent_threads::ThreadWatches,
+    /// A thread or warning of another workspace, until that one shows.
+    thread_switch: Option<agent_threads::ThreadSwitch>,
     thread_clock: std::time::Instant,
     /// Shows the next agent wait once it has lasted long enough.
     thread_wake: Option<(Duration, Task<()>)>,
@@ -723,7 +724,7 @@ impl WorkspacesView {
             whats_new_since: String::new(),
             tour: onboarding::Tour::default(),
             threads: Default::default(),
-            thread_watch: Default::default(),
+            thread_switch: None,
             thread_clock: std::time::Instant::now(),
             thread_wake: None,
             usage_price_editor: None,
@@ -842,7 +843,6 @@ impl WorkspacesView {
             self.settings_search = None;
             self.palette = None;
             self.whats_new_open = false;
-            self.thread_watch = Default::default();
             self.share_local = None;
             self.workspace_settings_inputs = Default::default();
         }
@@ -1081,7 +1081,6 @@ impl WorkspacesView {
     fn sync_canvas(&mut self, cx: &mut Context<Self>) {
         let snapping = self.snapshot.canvas_snapping;
         let placement_picker = self.snapshot.canvas_placement_picker;
-        let review_display = self.snapshot.review_preferences;
         let agents = Arc::clone(&self.snapshot.agents);
         let agent_activity = self.snapshot.agent_activity.clone();
         if let Screen::Workspace {
@@ -1118,7 +1117,6 @@ impl WorkspacesView {
                             .is_some()
                             .then(|| Arc::clone(document)),
                     );
-                    canvas.update_review_display(review_display, cx);
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
                     canvas.set_presence_attachment(
@@ -1153,7 +1151,6 @@ impl WorkspacesView {
                             .is_some()
                             .then(|| Arc::clone(document)),
                     );
-                    canvas.update_review_display(review_display, cx);
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
                     canvas.set_presence_attachment(
@@ -1306,6 +1303,7 @@ impl Render for WorkspacesView {
             self.window_title = title;
         }
         self.watch_threads(cx);
+        self.finish_thread_switch(window, cx);
         let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
             Some(page) => self.device_settings_content(page, window, cx),
             None => None,

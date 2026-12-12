@@ -139,8 +139,7 @@ pub(super) struct WorkspaceCanvas {
     agent_activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
     terminals: TerminalPanes,
     review: Arc<ReviewScreens>,
-    /// This device's Review display, shared by every Review panel.
-    review_display: super::review_session::ReviewDisplay,
+    review_displays: super::review_session::ReviewDisplays,
     /// Review panels' open search fields (client-only, like legacy).
     review_search: BTreeMap<PanelId, review_panel::ReviewSearch>,
     /// Each live Files panel's view, and whether it shows its tree.
@@ -268,7 +267,7 @@ impl WorkspaceCanvas {
             agent_activity: None,
             terminals,
             review,
-            review_display: Default::default(),
+            review_displays: Default::default(),
             review_search: BTreeMap::new(),
             files_views: BTreeMap::new(),
             close_after_save: None,

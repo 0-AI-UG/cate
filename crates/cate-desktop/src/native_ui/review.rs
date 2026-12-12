@@ -918,13 +918,13 @@ fn options_menu(
                 (ReviewOption::WordDiff, "Word differences"),
                 (ReviewOption::Wrap, "Wrap lines"),
             ] {
-                let canvas = canvas.clone();
+                let (canvas, panel) = (canvas.clone(), panel.clone());
                 menu = menu.item(
                     PopupMenuItem::new(label)
                         .checked(option.get(display))
                         .on_click(move |_, _, cx| {
-                            let _ = canvas.update(cx, |view, _| {
-                                view.save_review_display(option.toggled(display));
+                            let _ = canvas.update(cx, |view, cx| {
+                                view.toggle_review_display(&panel, option, cx);
                             });
                         }),
                 );
@@ -1157,6 +1157,7 @@ fn action(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native_ui::review_session::ReviewDisplays;
     use cate_model::{AgentProvider, EpochId};
     use cate_protocol::terminal_rpc::SessionId;
 
@@ -1294,6 +1295,33 @@ mod tests {
         let display = ReviewOption::WordDiff.toggled(ReviewOption::Split.toggled(display));
         assert!(ReviewOption::Split.get(display) && !ReviewOption::WordDiff.get(display));
         assert!(!ReviewOption::Wrap.get(display));
+    }
+
+    #[test]
+    fn two_review_panels_keep_different_displays() {
+        let [first, second] = ["first", "second"].map(|id| PanelId::new(id).unwrap());
+        let mut displays = ReviewDisplays::default();
+        displays.toggle(&first, ReviewOption::Split);
+        displays.toggle(&second, ReviewOption::Wrap);
+        displays.toggle(&second, ReviewOption::WordDiff);
+        assert_eq!(
+            displays.get(&first),
+            ReviewDisplay {
+                split: true,
+                word_diff: true,
+                wrap: false,
+            }
+        );
+        assert_eq!(
+            displays.get(&second),
+            ReviewDisplay {
+                split: false,
+                word_diff: false,
+                wrap: true,
+            }
+        );
+        let untouched = PanelId::new("third").unwrap();
+        assert_eq!(displays.get(&untouched), ReviewDisplay::default());
     }
 
     #[test]

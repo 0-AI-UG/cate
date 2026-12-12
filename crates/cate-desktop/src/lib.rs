@@ -31,6 +31,8 @@ mod app;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use app::DesktopBrowserPageSource;
 #[cfg(unix)]
+pub use app::DesktopUiState;
+#[cfg(unix)]
 pub use app::{
     AppearancePreferences, DesktopBrowserHostConfig, DesktopBundledEngineConfig, DesktopBusyUpdate,
     DesktopDevice, DesktopDeviceConfig, DesktopDiagramPreview, DesktopFeedConfig,
@@ -39,15 +41,13 @@ pub use app::{
     DesktopTrustPrompt, DesktopWindowOpening, DesktopWindowRequest, DesktopWindowStart,
     DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces, DeviceWorkspaceHistory,
     DirectSelectedWorkspace, MarkdownDiagramBlock, NotificationPreferenceChange, PreparedWorkspace,
-    ReviewPreferences, WorkspaceHistorySnapshot, is_pdf_path,
+    WorkspaceHistorySnapshot, is_pdf_path,
 };
 #[cfg(target_os = "macos")]
 pub use app::{
     DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdateState, DesktopAppUpdates,
     DesktopBonjourConfig,
 };
-#[cfg(unix)]
-pub use app::DesktopUiState;
 #[cfg(unix)]
 pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]

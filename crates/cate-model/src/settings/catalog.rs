@@ -125,10 +125,6 @@ pub static CATALOG: &[SettingDef] = &[
         v,
         &["panel", "beside"]
     )),
-    // Review (device).
-    def!("reviewSplitDiff", Device, false),
-    def!("reviewWordDiff", Device, true),
-    def!("reviewWrapLines", Device, false),
     // Browser (device).
     def!("browserProxyUrl", Device, ""),
     def!("linkOpenTarget", Device, "ask", |v| one_of(

@@ -1,7 +1,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     review,
-    review_session::{ReviewAction, ReviewDisplay, ReviewScreen},
+    review_session::{ReviewAction, ReviewOption, ReviewScreen},
     worker::Request,
 };
 use cate_model::{Operation, PanelId, PanelKind, REVIEW_DEFINITION};
@@ -31,14 +31,10 @@ impl WorkspaceCanvas {
                 panel,
                 screen,
                 &review::ReviewView {
-                    display: self.review_display,
-                    agents: self
-                        .agents
-                        .agents
-                        .as_deref()
-                        .filter(|_| {
-                            self.editable_epoch().is_some() && self.agents.starting.is_none()
-                        }),
+                    display: self.review_displays.get(panel),
+                    agents: self.agents.agents.as_deref().filter(|_| {
+                        self.editable_epoch().is_some() && self.agents.starting.is_none()
+                    }),
                     search: self.review_search.get(panel).map(|search| &search.input),
                     terminals: &self
                         .document
@@ -108,24 +104,15 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Saves this device's Review display; every Review panel shows it once
-    /// the device settings confirm it.
-    pub(in crate::native_ui) fn save_review_display(&self, display: ReviewDisplay) {
-        let _ = self
-            .requests
-            .try_send(Request::SaveReviewPreferences(display));
-    }
-
-    /// Shows this device's saved Review display.
-    pub(in crate::native_ui) fn update_review_display(
+    /// Flips one display option of this Review panel only.
+    pub(in crate::native_ui) fn toggle_review_display(
         &mut self,
-        display: ReviewDisplay,
+        panel: &PanelId,
+        option: ReviewOption,
         cx: &mut Context<Self>,
     ) {
-        if self.review_display != display {
-            self.review_display = display;
-            cx.notify();
-        }
+        self.review_displays.toggle(panel, option);
+        cx.notify();
     }
 
     fn review_layout(&self, operation: Operation) -> bool {
