@@ -14,7 +14,7 @@ use cate_desktop::e2e_channel::driver::{DriverChannel, DriverReply, DriverReques
 use objc2::{
     MainThreadMarker, class, msg_send,
     rc::{Retained, autoreleasepool},
-    runtime::AnyObject,
+    runtime::{AnyClass, AnyObject},
 };
 use objc2_app_kit::{NSApplication, NSWindow};
 use std::{ffi::c_void, io, path::PathBuf, sync::mpsc};
@@ -54,9 +54,13 @@ type Answer = (DriverReply, Option<Vec<u8>>);
 
 fn answer(request: DriverRequest) -> Answer {
     let result = match request {
-        DriverRequest::Windows => Ok(DriverReply::Windows(
-            emulation::windows().iter().map(|w| describe(w)).collect(),
-        )),
+        DriverRequest::Windows => {
+            let windows = emulation::windows();
+            draw_while_the_display_sleeps(&windows);
+            Ok(DriverReply::Windows(
+                windows.iter().map(|w| describe(w)).collect(),
+            ))
+        }
         DriverRequest::Elements { window } => {
             find(window).map(|window| DriverReply::Elements(accessibility::elements(&window)))
         }
@@ -109,6 +113,30 @@ fn answer(request: DriverRequest) -> Answer {
         }
     };
     (result.unwrap_or_else(DriverReply::Failed), None)
+}
+
+/// A display that is asleep asks no window for a frame, so the app would stop
+/// drawing. Every wait of a test lists the windows, which draws one here.
+fn draw_while_the_display_sleeps(windows: &[Retained<NSWindow>]) {
+    // SAFETY: Both functions only read the display's state.
+    if unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } == 0 {
+        return;
+    }
+    let Some(class) = AnyClass::get(c"GPUIView") else {
+        return;
+    };
+    for content in windows.iter().filter_map(|window| window.contentView()) {
+        for view in content.subviews().iter().chain([content]) {
+            // SAFETY: GPUI's view implements this method, ignores its argument
+            // and is called on the main thread, as AppKit does.
+            unsafe {
+                if msg_send![&*view, isKindOfClass: class] {
+                    let layer: Option<&AnyObject> = None;
+                    let () = msg_send![&*view, displayLayer: layer];
+                }
+            }
+        }
+    }
 }
 
 fn find(id: isize) -> Result<Retained<NSWindow>, String> {
@@ -174,6 +202,8 @@ struct DispatchQueue {
 }
 
 unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayIsAsleep(display: u32) -> u32;
     static _dispatch_main_q: DispatchQueue;
     fn dispatch_async_f(
         queue: *const DispatchQueue,
