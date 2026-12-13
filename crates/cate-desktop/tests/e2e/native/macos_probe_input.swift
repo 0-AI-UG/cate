@@ -1663,9 +1663,55 @@ import Vision
     /// Command-1, the canvas Zoom to Fit shortcut.
     static func zoomCanvasToFit(app: AXUIElement, pid: Int32,
                                 until deadline: ContinuousClock.Instant) async throws {
-        _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
-                                     until: deadline, activate: true)
-        try await pressShortcut(18, app: app, pid: pid, until: deadline)
+        let toolbar = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
+                                               until: deadline, activate: true)
+        if let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
+           hasLabel(focused, "Web address") {
+            try await clickCanvasBehindAddress(window: toolbar.window, app: app, pid: pid, until: deadline)
+        }
+        try await pressShortcut(try layoutKeyCode(for: "1"), app: app, pid: pid, until: deadline)
+    }
+
+    private static func clickCanvasBehindAddress(window: AXUIElement, app: AXUIElement, pid: Int32,
+                                                  until deadline: ContinuousClock.Instant) async throws {
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        try DisplayState().requireInputSession()
+        let windows = ownedWindowIDs(pid: pid)
+        guard windows.count == 1, let windowID = windows.first, let bounds = screenBounds(window),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw ProbeError("the Browser address fixture did not have one foreground Canvas window")
+        }
+        let margin = bounds.insetBy(dx: bounds.width * 0.18, dy: bounds.height * 0.16)
+        let points = [0.2, 0.8, 0.5].flatMap { x in
+            [0.75, 0.25, 0.5].map { y in
+                CGPoint(x: margin.minX + x * margin.width, y: margin.minY + y * margin.height)
+            }
+        }
+        guard let point = points.first(where: { point in
+            var raw: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &raw) == .success,
+                  let hit = raw, owns(hit, pid: pid) else { return false }
+            if CFEqual(hit, window) { return true }
+            guard attribute(hit, kAXRoleAttribute) as? String == kAXGroupRole,
+                  (attribute(hit, kAXTitleAttribute) as? String ?? "").isEmpty,
+                  (attribute(hit, kAXDescriptionAttribute) as? String ?? "").isEmpty,
+                  let frame = screenBounds(hit) else { return false }
+            return frame.width >= margin.width && frame.height >= margin.height
+        }) else { throw ProbeError("no empty Canvas point could take focus from the Browser address") }
+        let target = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: target)
+        defer { restore() }
+        _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: target,
+                                         click: true, wheel: false, physicalInput: true, deadline: deadline)
+        let _: Bool = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(4))),
+            failure: "the Browser address kept keyboard focus after clicking the Canvas"
+        ) {
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true else { return nil }
+            let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+            return focused.map { hasLabel($0, "Web address") } == true ? nil : true
+        }
     }
 
     /// The zoom the canvas zoom card shows, such as "60%": the value of its

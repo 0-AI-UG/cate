@@ -3075,7 +3075,12 @@
           "registration": "test"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "zoom_steps_by_ten_percent_and_stops_at_its_limits"
+        }
+      ]
     },
     {
       "id": "e2e/multi-client-local.spec.ts",
@@ -12879,6 +12884,22 @@
           },
           "path": "crates/cate-desktop/src/app/shortcut_preferences.rs",
           "test": "a_malformed_hand_edited_override_leaves_the_device_defaults_in_effect"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
+          "test": "the_selection_keys_can_be_changed_and_their_aliases_follow"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
+          "test": "a_chord_names_the_other_actions_that_have_it"
         }
       ],
       "targets": [
@@ -40477,7 +40498,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/shortcuts.rs",
+          "test": "changed_selection_keys_select_and_delete_every_panel"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/app/actions/useShortcuts.test.tsx",
@@ -42336,7 +42362,16 @@
       "id": "src/shells/desktop/ui/app/settings/pages/ShortcutsPage.test.tsx",
       "source_sha256": "1f2adca8cd8a185fa2dea33f7855f06a6e3dbd534068d4f2b00934aab9dc75d1",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 62,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/shortcuts.rs",
+          "test": "a_recorded_shortcut_names_the_action_that_has_it_and_clears_it_there"
+        }
+      ],
       "targets": [],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
@@ -49249,6 +49284,10 @@
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
           "test": "returning_to_a_tab_or_replacing_the_canvas_uses_a_new_demand"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "going_back_to_a_start_page_puts_the_keyboard_in_its_address_field"
         }
       ]
     },

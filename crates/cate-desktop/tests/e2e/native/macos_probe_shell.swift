@@ -196,23 +196,9 @@ extension MacOSProbeInput {
         try await pressDesktopControl("Shortcuts", app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Shortcuts", present: true, app: app, pid: pid, until: deadline)
         try await waitLabel("Quit Cate shortcut ⌘Q", present: false, app: app, pid: pid, until: deadline)
-        let showAll: AXUIElement = try await waitFor(until: deadline, failure: "Shortcuts has no Show all row") {
-            guard let window = focusedWindow(app, pid: pid) else { return nil }
-            var pending = [window]
-            var visited = 0
-            while let element = pending.popLast(), visited < 8192 {
-                visited += 1
-                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
-                   [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: {
-                       (attribute(element, $0) as? String)?.hasPrefix("Show all ") == true
-                   }) {
-                    return element
-                }
-                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
-            }
-            return nil
-        }
-        try press(showAll, until: deadline, name: "Show all shortcuts")
+        try await pressDesktopControl("Show all 53 shortcuts", app: app, pid: pid, until: deadline)
+        try await waitLabel("Select All Panels shortcut ⌘A", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Delete Selected Panels shortcut ⌫", present: true, app: app, pid: pid, until: deadline)
         try await waitLabel("Quit Cate shortcut ⌘Q", present: true, app: app, pid: pid, until: deadline)
         try await waitLabel("Command Palette shortcut ⌘K", present: true, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Device General settings", app: app, pid: pid, until: deadline)
