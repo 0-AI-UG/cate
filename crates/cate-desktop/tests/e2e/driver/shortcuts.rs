@@ -112,3 +112,32 @@ fn a_recorded_shortcut_names_the_action_that_has_it_and_clears_it_there() {
     app.wait_element("AXGroup", "Rename Panel shortcut None");
     app.wait_element("AXGroup", "Close Panel shortcut ⌘R");
 }
+
+/// The shared page zoom the Browser menu shows. The menu stays closed.
+fn page_zoom(app: &mut App, level: &str) {
+    app.click("AXButton", "Browser menu");
+    app.wait_for(level, |app| {
+        app.find("AXButton", "Reset zoom")
+            .filter(|button| button.value == level)
+    });
+    app.key("escape");
+    app.wait_gone("AXButton", "Reset zoom");
+}
+
+#[test]
+fn the_zoom_keys_zoom_the_page_of_a_focused_browser_and_not_the_canvas() {
+    let mut app = App::start("page-zoom-keys", &[], None);
+    app.click("AXButton", "Canvas");
+    app.click("AXButton", "Add Browser Panel");
+    app.wait_active("AXTextField", "Web address");
+    app.key("cmd--");
+    page_zoom(&mut app, "90%");
+    let canvas = app.wait_element("AXButton", "Reset Zoom").value;
+    assert_eq!(canvas, "100%", "Command-minus zoomed the canvas");
+    app.key("cmd-+");
+    page_zoom(&mut app, "100%");
+    app.key("cmd-+");
+    page_zoom(&mut app, "110%");
+    app.key("cmd-0");
+    page_zoom(&mut app, "100%");
+}
