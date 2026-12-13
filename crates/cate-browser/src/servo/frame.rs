@@ -11,8 +11,8 @@ use super::pdf_route::PdfRoute;
 use super::{PageFrameMode, PageFrameOutcome};
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
 use cate_protocol::browser_host::{
-    PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey, PageScrollRequest,
-    ProbeFrameStatus, valid_page_navigation_url, valid_page_title,
+    PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress,
+    PageScrollRequest, ProbeFrameStatus, valid_page_navigation_url, valid_page_title,
 };
 use dpi::PhysicalSize;
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -47,6 +47,12 @@ mod pdf_interaction;
 #[path = "frame/embedder_controls.rs"]
 mod embedder_controls;
 
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/key_press.rs"]
+mod key_press;
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+pub(super) use key_press::PressOutcome;
+
 #[cfg(test)]
 #[path = "frame/pdf_origin_probe.rs"]
 mod pdf_origin_probe;
@@ -58,6 +64,10 @@ mod pdf_viewer_probe;
 #[cfg(all(test, target_os = "macos", feature = "servo-page-routing"))]
 #[path = "frame/page_controls_probe.rs"]
 mod page_controls_probe;
+
+#[cfg(all(test, target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/key_press_probe.rs"]
+mod key_press_probe;
 
 struct Waker(SyncSender<()>);
 
@@ -78,6 +88,8 @@ struct FrameReady {
     pdf: Option<PdfRoute>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     pdf_interaction: Option<Rc<pdf_interaction::PdfInteraction>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    clipboard: Rc<key_press::PageClipboard>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     load_started: Cell<bool>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -110,7 +122,7 @@ impl FrameReady {
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
         let builder = match &ready.pdf_interaction {
             Some(interaction) => builder.clipboard_delegate(interaction.clone()),
-            None => builder,
+            None => builder.clipboard_delegate(ready.clipboard.clone()),
         };
         (builder.build(), ready)
     }
@@ -179,8 +191,9 @@ impl WebViewDelegate for FrameReady {
         &self,
         _: WebView,
         event: InputEventId,
-        _: servo::InputEventResult,
+        result: servo::InputEventResult,
     ) {
+        self.clipboard.input_handled(event, result);
         if let Some(interaction) = &self.pdf_interaction {
             interaction.input_handled(event);
         }
@@ -201,6 +214,7 @@ impl WebViewDelegate for FrameReady {
             self.clear_routed_repaint();
             self.load_started.set(true);
             self.controls.borrow_mut().clear();
+            self.clipboard.page_left();
         }
     }
 
@@ -670,25 +684,49 @@ impl LivePage {
         ProbeFrameStatus::Ok
     }
 
-    pub(super) fn key(&self, requested_navigation: u64, key: PageKey) -> ProbeFrameStatus {
+    /// The displayed page when it still shows `requested_navigation`.
+    fn key_target(&self, requested_navigation: u64) -> Result<&LoopbackRenderer, ProbeFrameStatus> {
         let (Some(renderer), Some((navigation, url, _))) = (&self.renderer, &self.request) else {
-            return ProbeFrameStatus::Unavailable;
+            return Err(ProbeFrameStatus::Unavailable);
         };
         if requested_navigation != *navigation {
-            return ProbeFrameStatus::Stale;
+            return Err(ProbeFrameStatus::Stale);
         }
         renderer.servo.spin_event_loop();
         let actual = renderer.view.url();
         if actual.as_ref().is_some_and(|actual| actual != url) {
-            return ProbeFrameStatus::Stale;
+            return Err(ProbeFrameStatus::Stale);
         }
         if !self.published
             || renderer.ready.load_started.get()
             || renderer.view.load_status() != LoadStatus::Complete
             || actual.is_none()
         {
-            return ProbeFrameStatus::Unavailable;
+            return Err(ProbeFrameStatus::Unavailable);
         }
+        Ok(renderer)
+    }
+
+    pub(super) fn press(
+        &self,
+        navigation: u64,
+        press: PageKeyPress,
+    ) -> Result<PressOutcome, ProbeFrameStatus> {
+        let renderer = self.key_target(navigation)?;
+        if renderer.ready.pdf.is_some() {
+            return Err(ProbeFrameStatus::Unavailable);
+        }
+        renderer
+            .ready
+            .clipboard
+            .press(&renderer.view, &renderer.servo, &renderer.events, press)
+    }
+
+    pub(super) fn key(&self, navigation: u64, key: PageKey) -> ProbeFrameStatus {
+        let renderer = match self.key_target(navigation) {
+            Ok(renderer) => renderer,
+            Err(status) => return status,
+        };
         let (key, code) = match key {
             PageKey::Text(text) if text == " " => (Key::Character(text), Code::Space),
             PageKey::Text(text) => (Key::Character(text), Code::Unidentified),

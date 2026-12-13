@@ -1,6 +1,7 @@
 #import <xpc/xpc.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <ctype.h>
 #include <poll.h>
 #include "launch-config.h"
 
@@ -1038,6 +1039,34 @@ static uint8_t key_status(int input, int output, uint64_t generation, uint8_t ki
     return reply;
 }
 
+/* A press with Command. Returns what the page copied, or nil. */
+static NSString *command_press(int input, int output, char key, NSString *lent) {
+    enum { PressPageKey = 37, Command = 8, Used = 1 };
+    NSData *text = [lent dataUsingEncoding:NSUTF8StringEncoding];
+    const uint32_t length = htonl(lent ? (uint32_t)text.length : UINT32_MAX);
+    uint8_t header[17] = {PressPageKey, 0, 0, 0, 0, 0, 0, 0, 1, Command, 0, 1, 4};
+    memcpy(header + 13, &length, sizeof(length));
+    const char name[] = {key, 'K', 'e', 'y', (char)toupper(key)};
+    write_request(input, header, sizeof(header));
+    write_request(input, name, sizeof(name));
+    if (text.length != 0) {
+        write_request(input, text.bytes, text.length);
+    }
+    uint8_t answer[2];
+    read_reply(output, answer, sizeof(answer));
+    require(answer[0] == 0 && answer[1] == Used, "the page used the Command key");
+    uint32_t copied;
+    read_reply(output, &copied, sizeof(copied));
+    copied = ntohl(copied);
+    if (copied == UINT32_MAX) {
+        return nil;
+    }
+    require(copied < 4096, "bounded copy from the fixture page");
+    NSMutableData *data = [NSMutableData dataWithLength:copied];
+    read_reply(output, data.mutableBytes, copied);
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
 static void key_request(int input, int output, uint64_t generation, uint8_t kind,
                         const char *value, uint8_t expected) {
     require(key_status(input, output, generation, kind, value) == expected,
@@ -1178,6 +1207,13 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
         key_request(input, output, 1, TextKey, "Cate ", Applied);
         key_request(input, output, 1, TextKey, "\xc3\xa9!", Applied);
         key_request(input, output, 1, BackspaceKey, NULL, Applied);
+        require(command_press(input, output, 'a', nil) == nil, "Command-A copies nothing");
+        require([command_press(input, output, 'c', nil) isEqual:@"Cate \u00e9"],
+                "Command-C returns the selected text");
+        require([command_press(input, output, 'x', nil) isEqual:@"Cate \u00e9"],
+                "Command-X returns the text it removes");
+        require(command_press(input, output, 'v', @"Cate \u00e9") == nil,
+                "Command-V pastes the lent text");
     }
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     key_request(input, output, 1, EnterKey, NULL, Applied);

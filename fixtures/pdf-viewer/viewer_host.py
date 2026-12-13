@@ -50,7 +50,7 @@ class PdfPipe:
     def __init__(self, process, document):
         self.process = process
         self.lock = threading.Lock()
-        bootstrap = b"CATEB\0\x04H" + os.urandom(32)
+        bootstrap = b"CATEB\0\x05H" + os.urandom(32)
         process.stdin.write(bootstrap)
         if self.read(40) != bootstrap[:7] + b"A" + bootstrap[8:]:
             raise ValueError("PDF host refused private bootstrap")

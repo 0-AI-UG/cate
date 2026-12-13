@@ -37,7 +37,7 @@ impl LoopbackPage {
         Self::start_with(deadline, Some(PAGE), 4096)
     }
 
-    fn start_with(
+    pub fn start_with(
         deadline: Instant,
         page: Option<&'static str>,
         missing: usize,

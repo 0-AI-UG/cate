@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
 
     uint8_t opening[40];
     read_exact(STDIN_FILENO, opening, sizeof(opening));
-    require(memcmp(opening, "CATEB\0\x04H", 8) == 0, "invalid host bootstrap");
+    require(memcmp(opening, "CATEB\0\x05H", 8) == 0, "invalid host bootstrap");
     opening[7] = 'A';
     write_exact(STDOUT_FILENO, opening, sizeof(opening));
     pid_t pid = getpid();

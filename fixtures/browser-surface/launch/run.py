@@ -162,7 +162,7 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", type=Path, help="optional audited cate-browser-host candidate")
-    parser.add_argument("--browser-protocol-version", type=int, choices=range(3, 5), default=4)
+    parser.add_argument("--browser-protocol-version", type=int, choices=range(3, 6), default=5)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--frames", action="store_true", help="verify the numbered frame lifecycle")
     mode.add_argument("--routed-frames", action="store_true", help="verify routed WebView pages")

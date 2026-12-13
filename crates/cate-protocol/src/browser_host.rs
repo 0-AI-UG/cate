@@ -1,11 +1,17 @@
 //! Bootstrap and status records for the browser host's private control pipes.
 
+mod key_press;
 mod pdf_interaction;
+pub use key_press::{
+    InvalidPageKeyPress, MAX_PAGE_CLIPBOARD_BYTES, PAGE_KEY_PRESS_HEADER_BYTES, PageEditCommand,
+    PageKeyModifiers, PageKeyPress, PageKeyPressHeader, PageKeyUse, decode_copied_len,
+    encode_copied_len,
+};
 pub use pdf_interaction::{
     MAX_PDF_INTERACTION_PAYLOAD_BYTES, PdfInteractionRequest, PdfInteractionTarget,
 };
 
-const OPEN: &[u8; 8] = b"CATEB\0\x04H";
+const OPEN: &[u8; 8] = b"CATEB\0\x05H";
 /// Version of the private Browser control stream, independent of workspace RPC.
 pub const BOOTSTRAP_VERSION: u8 = OPEN[6];
 pub const NONCE_BYTES: usize = 32;
@@ -90,6 +96,11 @@ pub const ANSWER_PAGE_DIALOG: u8 = 35;
 /// their paths to the pending file chooser. Replies with one frame status
 /// byte; `Stale` when no chooser is pending.
 pub const ANSWER_PAGE_FILES: u8 = 36;
+/// A `PageKeyPressHeader` and its payload. Ok is followed by one `PageKeyUse`
+/// byte and the text the page put on the clipboard while it handled the
+/// press: a big-endian u32 length (`u32::MAX` for none) and UTF-8 bytes.
+/// Every bootstrap version 5 host with page keyboard input takes it.
+pub const PRESS_PAGE_KEY: u8 = 37;
 /// Console messages a page keeps for `PAGE_CONTROL`.
 pub const MAX_PAGE_CONSOLE_MESSAGES: usize = 500;
 /// Files and total bytes one `ANSWER_PAGE_FILES` may carry.
@@ -852,6 +863,18 @@ pub fn bootstrap_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_stage_of_the_previous_version_is_refused_before_any_command() {
+        let opening = hello([7; NONCE_BYTES]);
+        assert_eq!(BOOTSTRAP_VERSION, 5);
+        let mut old = opening;
+        old[6] = 4;
+        assert_eq!(bootstrap_reply(old, BootstrapStatus::Accepted), None);
+        let mut answered = bootstrap_reply(opening, BootstrapStatus::Accepted).unwrap();
+        answered[6] = 4;
+        assert_eq!(bootstrap_status(opening, answered), None);
+    }
 
     #[test]
     fn retained_page_slot_wire_records_are_additive() {

@@ -747,6 +747,9 @@ Save is accepted while an earlier operation of this view is still running: the
 runtime also reports the view's own edits and saves back to it, and these do not
 count as intervening. A Save that cannot be carried out leaves its reason on
 screen until the text is saved or Save is used again.
+Save to restore on a deleted file and Save As follow the same rule: they write the
+text shown when they were used, and later typing stays an unsaved draft of the
+source. A file that came back meanwhile stops Save to restore.
 An edit can lose its answer with the connection. The view keeps the text that edit
 made. A capture with exactly that text is the view's own edit, a capture without
 it lets the view send the edit again, and only another text asks what to do with
@@ -1367,8 +1370,18 @@ button acts on its own tab identity, including when another tab is selected.
 Desktop sends ordinary text and editing keys to its focused Browser page.
 The host dispatches them to that page's focused element, and Desktop
 retires queued keys when the page or its focus changes.
-The host protocol has no record for a key with Command, Control, Option or
-a shifted arrow, so Desktop drops those the page keeps (12.4).
+A key with Command, Control or Option, Escape, Page Up, Page Down and other
+named keys go as a press record with their modifiers. The host waits a bounded
+time for the page to handle a press that needs an answer. It then says whether
+the page used it. A lent or copied clipboard text belongs to one such press.
+A page has no clipboard of its own. Desktop lends the person's clipboard text
+only with their own paste, from the key or the Edit menu, while that page has
+the keyboard, and for that one press, page and navigation. The host drops the
+text when the press ends, so no later script, tab or navigation can read it.
+Text goes to the person's clipboard only as the answer to their copy or cut. An
+empty selection or a password field leaves the clipboard as it was. Text beyond
+the bound is refused with a notice, never cut. Neither side logs the text.
+Automation gets no clipboard.
 When the WebView commits a different top-level URL, the host holds its
 frames until Desktop submits the URL against the displayed tab's confirmed
 generation and the runtime accepts it. Desktop then asks the host to adopt
@@ -1850,8 +1863,13 @@ a claiming panel, zoom acts on the canvas and the Files actions do nothing.
 A Browser's web page with the keyboard keeps the keys of Undo and Redo, of
 actions that yield to text, of actions a Files panel claims and of actions a held
 key must not repeat. Neither the app nor the menu bar runs them. Zoom, the
-command palette, a new or closed panel and Close Window work from a page, and so
-do actions without such a rule. A menu or palette pick always runs.
+command palette, a new or closed panel and Close Window work from a page and
+never reach it, like the Browser's own address, reload and history keys. The
+page gets the key of any other action first. The app runs the action once the
+page has answered that it neither cancelled nor used the key, or when the page
+could not get it. A page that does not answer in time keeps the key. Typed
+text asks for no answer. A menu or palette pick always runs. Cut, Copy,
+Paste, Delete and Select All in the Edit menu act in the page with the keyboard.
 
 A desktop app whose interface stops answering is asked about in a native alert
 shown by a separate process: keep waiting, or reload. Reloading ends the app and

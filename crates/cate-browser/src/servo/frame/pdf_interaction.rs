@@ -208,7 +208,7 @@ fn evaluate(
         .ok_or(ProbeFrameStatus::Unavailable)?
 }
 
-fn wait_for<T>(
+pub(super) fn wait_for<T>(
     servo: &Servo,
     events: &Receiver<()>,
     deadline: Instant,

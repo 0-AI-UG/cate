@@ -5,10 +5,10 @@ use cate_protocol::browser_host::{
     GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_FILE_NAME_BYTES, MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES,
     MAX_PAGE_KEY_TEXT_BYTES, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, OPEN_PAGE_SLOT,
     PAGE_CLICK_BYTES, PAGE_CONTROL, PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES,
-    PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES, PDF_ORIGIN_BYTES, POINTER_PAGE, PROBE_SURFACE,
-    PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME, PULL_PDF_FRAME,
-    PULL_PROBE_FRAME, PageClickRequest, PageFrameRequest, PageHistoryDirection, PageKey,
-    PageKeyHeader, PagePointer, PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME,
+    PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES, PDF_ORIGIN_BYTES, POINTER_PAGE, PRESS_PAGE_KEY,
+    PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
+    PULL_PDF_FRAME, PULL_PROBE_FRAME, PageClickRequest, PageFrameRequest, PageHistoryDirection,
+    PageKey, PageKeyHeader, PagePointer, PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME,
     RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM,
     TRAVERSE_PAGE_HISTORY,
 };
@@ -28,6 +28,9 @@ use page_slots::{FrameLease, PageSlots, SlotError};
 
 #[path = "pdf_interaction.rs"]
 mod pdf_interaction;
+
+#[path = "key_press.rs"]
+mod key_press;
 
 #[cfg(feature = "servo-frame-probe")]
 #[path = "frame.rs"]
@@ -207,6 +210,7 @@ impl Transfer {
                     | CLICK_PAGE
                     | ADOPT_PAGE_FRAME
                     | KEY_PAGE
+                    | PRESS_PAGE_KEY
                     | RELOAD_PAGE
                     | FORCE_RELOAD_PAGE
                     | SET_PAGE_ZOOM
@@ -296,6 +300,9 @@ impl Transfer {
                     .unwrap_or_else(|| self.key_page(header.navigation, key))
             };
             return output.write_all(&[status as u8]);
+        }
+        if opcode == PRESS_PAGE_KEY {
+            return self.control_key_press(input, output);
         }
         if matches!(opcode, RELOAD_PAGE | FORCE_RELOAD_PAGE) {
             let mut bytes = [0; 8];
