@@ -43484,6 +43484,10 @@
         {
           "path": "crates/cate-desktop/tests/document_session.rs",
           "test": "trust_resolution_gates_workspace_readiness_and_an_explicit_decline_keeps_it_untrusted"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/workspace_opening.rs",
+          "test": "the_trust_card_starts_on_the_safe_answer_and_only_a_deliberate_pick_trusts"
         }
       ]
     },
@@ -44292,6 +44296,10 @@
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/node_menu.rs",
           "test": "locks_toggle_and_removed_nodes_are_forgotten"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_dock.rs",
+          "test": "content_starts_where_the_scaled_tab_bars_end"
         }
       ]
     },
@@ -44567,6 +44575,10 @@
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
           "test": "the_minimap_docks_in_the_corner_the_pointer_ends_in"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/toolbar.rs",
+          "test": "a_press_on_a_scaled_minimap_reaches_the_point_drawn_there"
         }
       ],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
@@ -53187,7 +53199,28 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/leaving.rs",
+          "test": "stopping_names_the_work_that_ends_for_everyone"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
+          "test": "the_running_row_names_every_connected_device_once_and_the_version"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/workspace_power/lifetime.rs",
+          "test": "paired_devices_are_named_unless_the_workspace_stays_available"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/stop_question.rs",
+          "test": "only_work_in_a_new_place_was_not_named"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_name"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/services/agents/AgentChangesPill.test.tsx",
