@@ -934,6 +934,49 @@ extension MacOSProbeInput {
             guard try await git(["ls-files", "--stage"]) == index else {
                 throw ProbeError("Discard changed the index or the untracked file did not reach the injected trash")
             }
+        case "repository-create-form-ax":
+            try await openWorktrees(keyboard: true)
+            try await choose("Create new worktree…", role: kAXButtonRole, keyboard: true)
+            let name = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
+                                                app: app, pid: pid, until: deadline)
+            let clock = ContinuousClock()
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the application's AXFocusedUIElement did not identify the Worktrees name field"
+            ) {
+                ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                    .map { CFEqual($0, name.element) } == true ? true : nil
+            }
+            try await pressShortcut(48, flags: [], app: app, pid: pid, until: deadline)
+            var seenRole = "none"
+            var seenLabel = "none"
+            do {
+                let next: String = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                    failure: "Tab did not move the application's AXFocusedUIElement to a Worktrees form button"
+                ) {
+                    let actual = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                    seenRole = actual.flatMap { attribute($0, kAXRoleAttribute) as? String } ?? "none"
+                    seenLabel = actual.flatMap { element in
+                        [kAXTitleAttribute, kAXDescriptionAttribute]
+                            .compactMap { attribute(element, $0) as? String }.first { !$0.isEmpty }
+                    } ?? "none"
+                    guard let actual, let window = focusedWindow(app, pid: pid), CFEqual(window, name.window),
+                          let form = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Create new worktree")
+                    else { return nil }
+                    for label in ["Cancel", "Start", "based on fixture-main", "based on HEAD"] {
+                        if let button = try unique(in: form, pid: pid, role: kAXButtonRole, label: label),
+                           attribute(button, kAXEnabledAttribute) as? Bool == true, CFEqual(actual, button) {
+                            return label
+                        }
+                    }
+                    return nil
+                }
+                trace("Worktrees form AXFocusedUIElement after Tab: AXButton \(next)")
+            } catch {
+                trace("Worktrees form AXFocusedUIElement after Tab: \(seenRole), \(seenLabel)")
+                throw error
+            }
         case "repository-branch-mouse", "repository-branch-keys", "repository-pr-mouse", "repository-pr-keys":
             _ = try await create(pull: mode.hasPrefix("repository-pr-"), keyboard: mode.hasSuffix("-keys"),
                                  name: "fixture-start")

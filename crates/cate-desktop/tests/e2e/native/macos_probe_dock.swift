@@ -1028,8 +1028,20 @@ extension MacOSProbeInput {
             let editor: AXUIElement = try await waitFor(until: deadline, failure: "the detached Editor did not mount the original text") {
                 try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: originalText)
             }
-            guard AXUIElementSetAttributeValue(editor, kAXValueAttribute as CFString, dirty as CFString) == .success
-            else { throw ProbeError("the detached Editor did not accept its private fixture draft") }
+            guard AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+            else { throw ProbeError("the detached Editor did not accept keyboard focus") }
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "the application's AXFocusedUIElement did not identify the detached Editor"
+            ) {
+                guard focusedWindow(app, pid: pid).map({ CFEqual($0, detached) }) == true,
+                      let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
+                      let live = try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents")
+                else { return nil }
+                return CFEqual(focused, live) ? true : nil
+            }
+            try postDockKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: detached, pid: pid)
+            try typeDockText(dirty, app: app, window: detached, pid: pid)
             let _: AXUIElement = try await waitFor(until: deadline, failure: "the detached Editor did not receive the exact draft") {
                 try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: dirty)
             }

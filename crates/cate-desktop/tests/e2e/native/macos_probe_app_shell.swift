@@ -900,7 +900,10 @@ extension MacOSProbeInput {
                                              until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         let panelClaims = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_PANEL_CLAIMS"] == "1"
-        try await enableQuitWarning(app: app, pid: pid, until: deadline)
+        let menuMode = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_SHARED_MENU"]
+        if menuMode != "home-ax" {
+            try await enableQuitWarning(app: app, pid: pid, until: deadline)
+        }
         if panelClaims {
             try await verifyFilesAndEditorClaims(workspace: workspace, app: app, pid: pid, until: deadline)
         }
@@ -923,10 +926,24 @@ extension MacOSProbeInput {
             try await clock.sleep(for: .milliseconds(300))
             try requireNoFilesPanel(in: first, count: before, pid: pid)
         }
-        let menuMode = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_SHARED_MENU"]
-        let sharedMenu = menuMode == "1" || menuMode == "only"
+        let sharedMenu = menuMode == "1" || menuMode == "only" || menuMode == "home-ax"
         if sharedMenu {
-            try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline)
+            try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline,
+                                              homeOnly: menuMode == "home-ax")
+            if menuMode == "home-ax" {
+                try await pressDesktopControl("Focus terminal", app: app, pid: pid, until: deadline)
+                try postAppShellKey(try layoutKeyCode(for: "c"), flags: .maskControl,
+                                    to: first, app: app, pid: pid, until: deadline)
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                    failure: "the Tab Menu fixture's running command did not stop before Quit"
+                ) {
+                    try unique(in: first, pid: pid, role: kAXRadioButtonRole, label: "sleep") == nil ? true : nil
+                }
+                try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+                try MacOSWindowProbe.printJSON(["tabMenuHomeAXFocused": true])
+                return
+            }
             if menuMode == "only" {
                 try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
                 try MacOSWindowProbe.printJSON(["sharedContextMenuAccepted": true])
@@ -1004,6 +1021,7 @@ extension MacOSProbeInput {
         let browserWindow = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
         if panelClaims {
             try await verifyBrowserClaims(origin: origin, in: browserWindow, app: app, pid: pid, until: deadline)
+            trace("focused panel claims passed for Files, both Editors, Terminal and Browser")
         }
         // A Browser node can sit below the quit dialog on a fitted canvas.
         // Dock it so the fixture page occupies the area behind the dialog.
@@ -1161,6 +1179,7 @@ extension MacOSProbeInput {
             return target
         }
         try await save(from: mainEdit, to: detachedEdit, in: detached)
+        trace("Command-S saved exact file bytes from both the main and detached Editors")
         try closeAppShellWindow(detached, pid: pid, until: deadline)
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "the saved detached Editor did not close"
@@ -1234,7 +1253,8 @@ extension MacOSProbeInput {
     }
 
     private static func verifySharedContextMenu(in window: AXUIElement, workspace: URL, app: AXUIElement,
-                                                pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+                                                pid: Int32, until deadline: ContinuousClock.Instant,
+                                                homeOnly: Bool) async throws {
         let clock = ContinuousClock()
         guard let frame = screenBounds(window), let originalMouse = CGEvent(source: nil)?.location else {
             throw ProbeError("the shared menu fixture has no owned window geometry")
@@ -1319,6 +1339,10 @@ extension MacOSProbeInput {
         }
         try key(115) // Home
         try await focus(0, after: "Home")
+        if homeOnly {
+            try await dismiss(["Tab Menu"])
+            return
+        }
         try key(125) // Down
         try await focus(1, after: "Down")
         try key(126) // Up
