@@ -1,5 +1,5 @@
 use super::{ConnectionFailure, ConnectionProblem, describe};
-use cate_desktop::DocumentTransportError;
+use cate_desktop::{DesktopDevice, DesktopDeviceConfig, DocumentTransportError};
 use cate_test_support::TestRun;
 use std::{fs, io};
 
@@ -22,16 +22,44 @@ fn the_connection_card_explains_a_refused_connection_without_version_advice() {
     assert!(view.versions.is_none());
 }
 
-#[test]
-fn a_removed_workspace_folder_gets_a_folder_specific_connection_notice() {
+#[tokio::test]
+async fn a_removed_workspace_folder_gets_a_folder_specific_connection_notice() {
     let fixture = TestRun::new().unwrap();
     let folder = fixture.root().join("closed-workspace");
+    let engines = fixture.root().join("engines");
+    cate_foundation::prepare_private_directory(&engines).unwrap();
+    let (signer, _) = cate_foundation::SigningKey::generate().unwrap();
+    let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+        data_root: fixture.root().join("data"),
+        engine_root: engines,
+        release_key: *signer.public_key(),
+        client_name: "missing folder fixture".into(),
+        client_features: vec![],
+        idle_grace: std::time::Duration::from_secs(1),
+        feed: None,
+        bundled_engine: None,
+    })
+    .await
+    .unwrap();
     fs::create_dir(&folder).unwrap();
-    fs::remove_dir(&folder).unwrap();
-    let missing_folder = folder.canonicalize().unwrap_err();
-    assert_eq!(missing_folder.kind(), io::ErrorKind::NotFound);
+    // This device has no engine yet. That failure is about the runtime, even
+    // though it is a missing file too.
+    let no_engine = Box::pin(desktop.local().open(&folder))
+        .await
+        .err()
+        .expect("a device without an engine cannot open a workspace");
+    assert!(!matches!(
+        ConnectionProblem::from_open_error(&no_engine),
+        Some(ConnectionProblem::FolderMissing { .. })
+    ));
 
-    let problem = ConnectionProblem::from_open_error(&DocumentTransportError::Io(missing_folder))
+    fs::remove_dir(&folder).unwrap();
+    let missing_folder = Box::pin(desktop.local().open(&folder))
+        .await
+        .err()
+        .expect("a removed folder cannot open");
+    assert!(desktop.finish_exit().await.unwrap().is_empty());
+    let problem = ConnectionProblem::from_open_error(&missing_folder)
         .expect("the desktop must tell the user why this workspace cannot open");
     let view = describe(&problem);
     assert!(

@@ -89,6 +89,26 @@ pub enum ConnectionProblem {
     },
 }
 
+/// The cause inside a `NotFound` error when the selected folder itself is gone.
+/// Other `NotFound` errors come from sockets, the rendezvous service, saved
+/// records or programs and say nothing about the folder.
+#[derive(Debug)]
+pub(crate) struct FolderMissing;
+
+impl From<FolderMissing> for io::Error {
+    fn from(missing: FolderMissing) -> Self {
+        Self::new(io::ErrorKind::NotFound, missing)
+    }
+}
+
+impl std::fmt::Display for FolderMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("folder does not exist")
+    }
+}
+
+impl std::error::Error for FolderMissing {}
+
 impl ConnectionProblem {
     /// Map a terminal reconnect state. Waiting, dialing, synchronizing, live
     /// and stopped states are not problems.
@@ -159,7 +179,9 @@ impl ConnectionProblem {
             });
         }
         if let DocumentTransportError::Io(failure) = error
-            && failure.kind() == io::ErrorKind::NotFound
+            && failure
+                .get_ref()
+                .is_some_and(|cause| cause.is::<FolderMissing>())
         {
             return Some(Self::FolderMissing {
                 detail: error.to_string(),
@@ -2804,8 +2826,12 @@ mod problem_tests {
             })
         );
         assert!(matches!(
-            ConnectionProblem::from_open_error(&io(io::ErrorKind::NotFound)),
+            ConnectionProblem::from_open_error(&DocumentTransportError::Io(FolderMissing.into())),
             Some(ConnectionProblem::FolderMissing { .. })
+        ));
+        assert!(matches!(
+            ConnectionProblem::from_open_error(&io(io::ErrorKind::NotFound)),
+            Some(ConnectionProblem::Unreachable { .. })
         ));
         assert_eq!(
             ConnectionProblem::from_open_error(&io(io::ErrorKind::InvalidInput)),

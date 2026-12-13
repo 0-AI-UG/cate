@@ -312,6 +312,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- A workspace on another computer that Cate cannot find in the Rust desktop is shown as unavailable. Before, Cate said that its folder was missing. A folder that was moved or deleted still says so.
+
 - Command-Backspace in the Rust desktop closes only the panel you work in. A panel that an arrow key, Shift-click, a marquee or Select All merely selected stays open.
 
 - Auto Layout in the Rust desktop ends with Zoom to Fit, also when no panel moves.

@@ -1,4 +1,4 @@
-use crate::{SshAskpassClient, ssh_askpass::machine_command};
+use crate::{SshAskpassClient, reconnect::FolderMissing, ssh_askpass::machine_command};
 use cate_protocol::machine_folders::{
     FolderFailure, FolderListing, FolderReply, MAX_FOLDERS, MAX_NAME_BYTES, MAX_PATH_BYTES,
     MAX_REPLY_BYTES, canonical_machine_path,
@@ -214,7 +214,7 @@ fn invalid_reply() -> io::Error {
 fn folder_failure(failure: FolderFailure) -> io::Error {
     use io::ErrorKind;
     let (kind, message) = match failure {
-        FolderFailure::NotFound => (ErrorKind::NotFound, "machine folder does not exist"),
+        FolderFailure::NotFound => return FolderMissing.into(),
         FolderFailure::NotDirectory => (ErrorKind::NotADirectory, "machine path is not a folder"),
         FolderFailure::Denied => (ErrorKind::PermissionDenied, "machine folder access denied"),
         FolderFailure::InvalidPath => (ErrorKind::InvalidInput, "unsupported machine folder path"),

@@ -52,6 +52,9 @@ in Git history and the sibling checkout.
   need approval bound to the window and epoch, every client gets a Stop
   notice, and Start restores a stopped workspace. Opening a folder that
   overlaps an active workspace reports that workspace.
+- Folder Not Found is shown only for a folder that is gone, on this computer
+  or a machine. A workspace without a rendezvous entry, socket, engine or
+  saved pairing shows Workspace Runtime Unavailable.
 - Updates and repair: idle runtimes update in place, a busy sole workspace
   updates after confirmation, and older compatible engines upgrade once
   per connection. Incompatible engines are repaired when idle or after

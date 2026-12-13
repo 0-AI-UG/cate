@@ -13,6 +13,7 @@ use crate::{
         DirectPairingPin, direct_bind, join_direct_workspace_for, restore_direct_workspace_for,
     },
     local_workspace::LocalWorkspaceStart,
+    reconnect::FolderMissing,
 };
 use cate_client::{DocumentConnectionId, ReconnectError, ReconnectState};
 use cate_foundation::{
@@ -1078,6 +1079,11 @@ impl DesktopWorkspaces {
         tokio::task::spawn_blocking(move || WorkspacePaths::new(&workspace, &data))
             .await
             .map_err(io::Error::other)?
+            // Only the folder must exist; missing data directories are allowed.
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => FolderMissing.into(),
+                _ => error,
+            })
     }
 
     async fn open_local_paths(

@@ -2884,6 +2884,20 @@ exec /bin/cat "${0%/*}/$asset"
         assert_eq!(conflict.requested, nested.to_str().unwrap());
         assert_eq!(conflict.active, project);
         assert!(!nested_config.runtime.directory().exists());
+        let removed = fixture.root().join("removed machine folder");
+        let failure = Box::pin(desktop.workspaces().open_machine(
+            &prepared,
+            removed.to_str().unwrap(),
+            machine_data_root.clone(),
+            deadline(),
+        ))
+        .await
+        .err()
+        .expect("a missing machine folder opened");
+        assert!(matches!(
+            cate_desktop::ConnectionProblem::from_open_error(&failure),
+            Some(cate_desktop::ConnectionProblem::FolderMissing { .. })
+        ));
         assert_eq!(history.list().await.unwrap(), recorded);
         assert_eq!(binary_requests(), 2);
         let mut opened = DesktopWorkspaceConnection::Machine(Box::new(opened));
