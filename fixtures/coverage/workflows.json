@@ -6823,6 +6823,10 @@
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "leaving_names_the_command_it_would_end_and_then_ends_it"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
+          "test": "stopping_the_workspace_names_the_running_program_first"
         }
       ]
     },
@@ -10871,7 +10875,20 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-protocol/tests/runtime_machine.rs",
+          "test": "a_machine_name_from_a_peer_is_shown_only_when_short_and_printable"
+        },
+        {
+          "path": "crates/cate-desktop/src/app/workspace_history.rs",
+          "test": "a_paired_workspace_keeps_the_name_of_its_computer_until_it_changes"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_restart"
+        }
+      ]
     },
     {
       "id": "src/client/workspaces/naming.test.ts",
@@ -16077,6 +16094,10 @@
         {
           "path": "crates/cate-desktop/src/native_ui/browser_session/runtime_test.rs",
           "test": "browser_panel_star_history_tab_and_bookmarks_follow_the_runtime"
+        },
+        {
+          "path": "crates/cate-protocol/src/browser_host.rs",
+          "test": "a_host_stage_of_the_previous_version_is_refused_before_any_command"
         }
       ]
     },
@@ -16380,8 +16401,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
-          "test": "save_as_follows_the_saved_file_without_a_second_editor_action",
-          "gap": "editor-save-as-does-not-follow-the-saved-file"
+          "test": "save_as_follows_the_saved_file_without_a_second_editor_action"
         },
         {
           "source": {
@@ -17420,7 +17440,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "keys_typed_faster_than_the_runtime_answers_all_arrive"
+        }
+      ]
     },
     {
       "id": "src/runtime/connect/connect.test.ts",
@@ -20412,7 +20437,21 @@
           "registration": "it"
         }
       ],
-      "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
+      "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios.",
+      "foundation_tests": [
+        {
+          "path": "crates/cate-foundation/tests/file_lock.rs",
+          "test": "a_killed_first_setup_is_resumed_until_it_was_finished_once"
+        },
+        {
+          "path": "crates/cate-foundation/tests/file_lock.rs",
+          "test": "concurrent_first_setup_has_one_owner"
+        },
+        {
+          "path": "crates/cate-engine/src/direct_identity.rs",
+          "test": "a_host_key_whose_creation_was_cut_off_is_created_at_the_next_start"
+        }
+      ]
     },
     {
       "id": "src/runtime/pairing/pairing.test.ts",
@@ -20976,6 +21015,14 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime.rs",
           "test": "an_idle_macos_runtime_advertises_keep_awake_without_holding_an_assertion"
+        },
+        {
+          "source": {
+            "line": 11,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/workspace/machine.rs",
+          "test": "linux_sleeps_with_a_session_a_battery_or_under_wsl_and_not_as_a_server"
         }
       ],
       "targets": [],
@@ -33188,6 +33235,26 @@
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
           "test": "legacy_page_down_reaches_the_focused_browser"
+        },
+        {
+          "path": "crates/cate-desktop/tests/browser_key_presses.rs",
+          "test": "command_keys_select_copy_cut_and_paste_in_a_live_servo_page"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
+          "test": "a_web_page_keeps_the_same_default_keys_as_in_electron"
+        },
+        {
+          "path": "crates/cate-desktop/src/browser/host_frames.rs",
+          "test": "a_key_press_lends_the_clipboard_once_and_takes_back_only_a_copy"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/ime.rs",
+          "test": "an_option_key_types_its_character_as_one_press"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/shortcuts.rs",
+          "test": "a_recorded_key_is_left_to_a_web_page_and_frees_the_old_one"
         }
       ]
     },
@@ -38117,6 +38184,14 @@
         {
           "path": "crates/cate-desktop/tests/device_identity.rs",
           "test": "invalid_identity_evidence_never_gets_quarantined_or_replaced"
+        },
+        {
+          "path": "crates/cate-desktop/tests/device_identity.rs",
+          "test": "an_identity_whose_creation_was_cut_off_is_created_at_the_next_start"
+        },
+        {
+          "path": "crates/cate-desktop/tests/engine_pins.rs",
+          "test": "pins_whose_creation_was_cut_off_are_created_at_the_next_start"
         }
       ]
     },
@@ -42327,6 +42402,14 @@
         {
           "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
           "test": "tab_stays_in_each_overlay_and_the_keyboard_goes_back"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
+          "test": "an_overlay_keeps_the_keyboard_until_escape_closes_it"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/scale.rs",
+          "test": "tab_bars_and_minimap_follow_the_interface_size"
         }
       ]
     },
@@ -43587,6 +43670,14 @@
         {
           "path": "crates/cate-desktop/src/native_ui/workspace_opening.rs",
           "test": "the_trust_card_starts_on_the_safe_answer_and_only_a_deliberate_pick_trusts"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
+          "test": "the_trust_card_starts_on_the_safe_answer"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
+          "test": "the_trust_card_opens_the_workspace_only_after_a_deliberate_pick"
         }
       ]
     },
@@ -48049,6 +48140,26 @@
         {
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
           "test": "placements_locate_canvas_children_and_detached_tabs_after_a_round_trip"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/detached.rs",
+          "test": "a_detached_window_saves_its_file_before_it_closes"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/detached.rs",
+          "test": "a_detached_window_asks_about_its_running_program_itself"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/detached.rs",
+          "test": "a_detached_terminal_asks_before_it_moves_to_another_worktree"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/windows.rs",
+          "test": "closing_the_first_of_two_windows_keeps_cate_running"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/windows.rs",
+          "test": "the_window_that_asks_to_quit_can_be_closed"
         }
       ]
     },
@@ -48107,6 +48218,22 @@
         {
           "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
           "test": "tab_closes_a_menu_over_an_overlay_and_stays_in_the_overlay"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/menus.rs",
+          "test": "files_row_menu_is_used_by_keyboard_and_gives_the_focus_back"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/menus.rs",
+          "test": "repository_display_menu_is_used_by_keyboard_above_the_dialog"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/menus.rs",
+          "test": "status_line_menu_of_a_connected_panel_disconnects_it"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/menus.rs",
+          "test": "review_options_open_in_the_detached_window_that_asked"
         }
       ]
     },
@@ -48894,6 +49021,12 @@
           "title": "renders an svg for every icon name",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/design/icons.rs",
+          "test": "every_icon_path_named_in_the_source_is_embedded"
         }
       ]
     },
@@ -50254,7 +50387,16 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
+          "test": "closing_an_unsaved_editor_asks_and_undo_brings_it_back"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/questions.rs",
+          "test": "closing_a_canvas_asks_about_its_running_program_and_undo_restores_it"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/panels/editor/CodeEditor.test.tsx",
@@ -50837,6 +50979,118 @@
         {
           "path": "crates/cate-desktop/src/native_ui/editor.rs",
           "test": "save_as_resolves_only_inside_the_workspace_editor"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/saving_after_a_crash.rs",
+          "test": "retry_saves_after_the_runtime_is_killed_at_any_step_of_the_write"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/saving_after_a_crash.rs",
+          "test": "an_outside_change_after_the_crash_stays_a_conflict"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/lost_edit.rs",
+          "test": "our_own_edit_is_recognized_after_its_reply_was_lost"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/lost_edit.rs",
+          "test": "someone_elses_change_is_still_shown_after_a_lost_reply"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/lost_edit.rs",
+          "test": "an_edit_that_arrives_after_all_is_recognized_when_the_next_one_is_refused"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/lost_edit.rs",
+          "test": "a_runtime_that_never_answers_edits_is_not_asked_forever"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "typing_after_save_to_restore_stays_out_of_the_file_and_stays_unsaved"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "save_to_restore_never_replaces_a_file_that_came_back"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "save_as_takes_later_typing_to_the_copy_and_keeps_it_unsaved"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "someone_elses_edit_still_stops_a_save_as"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/saving.rs",
+          "test": "save_as_right_after_typing_takes_the_editor_and_the_keyboard_to_the_copy"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/saving.rs",
+          "test": "save_to_restore_creates_the_file_and_later_typing_stays_unsaved"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "changed_disk_retires_recreation_and_later_typing_does_not"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/save_as_follows.rs",
+          "test": "save_as_takes_the_panel_to_the_new_file_and_leaves_the_source_as_on_disk"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/save_as_follows.rs",
+          "test": "save_as_leaves_the_source_unsaved_in_another_editor"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/save_as_follows.rs",
+          "test": "save_as_replaces_a_file_that_another_panel_shows_but_not_its_unsaved_text"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/save_as_follows.rs",
+          "test": "text_someone_else_typed_in_the_source_keeps_the_editor_there"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/save_as_follows.rs",
+          "test": "text_typed_after_save_as_survives_a_runtime_that_dies_meanwhile"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "save_after_save_as_writes_the_copy"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "typing_and_save_that_name_the_source_reach_the_copy"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "save_as_replaces_a_file_that_another_editor_shows"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "save_as_never_replaces_unsaved_text_of_another_editor"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "a_failed_replacement_gives_the_other_editor_its_text_back"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "a_copy_that_cannot_open_leaves_the_editor_on_its_file"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/typing_after_save.rs",
+          "test": "save_as_to_the_same_file_saves_it"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/save_as.rs",
+          "test": "a_worktrees_editor_saves_and_follows_inside_its_checkout"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor_session/save_as.rs",
+          "test": "a_file_for_another_application_leaves_the_editor_on_its_text"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "recovered_editor_draft_can_be_copied_into_a_linked_git_checkout"
         }
       ]
     },
@@ -53405,6 +53659,22 @@
         {
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "stopping_beside_an_idle_shell_and_another_device_asks_nothing"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/workspace_power/lifetime.rs",
+          "test": "the_page_names_a_computer_that_sleeps_and_never_talks_of_sleep_on_a_server"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
+          "test": "the_running_row_names_the_computer"
+        },
+        {
+          "path": "crates/cate-protocol/tests/runtime_machine.rs",
+          "test": "a_machine_is_named_by_its_host_without_the_local_domain"
+        },
+        {
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
+          "test": "the_runtime_names_its_machine"
         }
       ]
     },
@@ -58139,6 +58409,22 @@
         {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "workspace_skill_sources_are_admitted_validated_and_durable"
+        },
+        {
+          "path": "crates/cate-protocol/tests/runtime_machine.rs",
+          "test": "a_bundled_reinstall_names_one_skill_and_counts_its_agents"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/cli_settings.rs",
+          "test": "a_reinstall_says_how_many_agents_have_the_skill_or_why_not"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "a_shown_workspace_names_its_computer_and_reports_a_refused_skill_reinstall"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/settings.rs",
+          "test": "availability_changes_and_a_skill_reinstall_says_how_it_ended"
         }
       ],
       "foundation_scope": "The native runtime lists, validates, adds and removes private workspace source records across runtime restarts. The settings UI, confirmation flow and rendered feedback remain pending.",
@@ -64482,6 +64768,18 @@
         {
           "path": "crates/cate-engine/src/workspace/files/disk_watches.rs",
           "test": "native_parent_watch_reports_an_atomic_replacement"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/saves.rs",
+          "test": "a_save_cut_off_while_staging_is_abandoned_and_the_next_one_works"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/persistence.rs",
+          "test": "a_first_publication_that_was_killed_starts_again_and_then_guards_its_registry"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/persistence.rs",
+          "test": "a_replaced_registry_is_refused_during_an_unfinished_first_publication"
         }
       ]
     },
@@ -65804,6 +66102,34 @@
         {
           "path": "crates/cate-engine/src/file_rpc/search.rs",
           "test": "search_keeps_native_paths_line_offsets_and_workspace_boundaries"
+        },
+        {
+          "path": "crates/cate-foundation/src/confined_directory/replacement/recovery/tests.rs",
+          "test": "a_writer_killed_at_any_step_leaves_the_old_file_or_the_intended_one"
+        },
+        {
+          "path": "crates/cate-foundation/src/confined_directory/replacement/recovery/tests.rs",
+          "test": "staged_files_that_were_cut_off_do_not_keep_a_save_undecided"
+        },
+        {
+          "path": "crates/cate-foundation/src/confined_directory/replacement/recovery/tests.rs",
+          "test": "a_change_after_the_crash_is_neither_a_save_nor_overwritten"
+        },
+        {
+          "path": "crates/cate-foundation/src/confined_directory/replacement/recovery/tests.rs",
+          "test": "a_replaced_folder_does_not_keep_a_save_undecided"
+        },
+        {
+          "path": "crates/cate-foundation/src/confined_directory/replacement/recovery/tests.rs",
+          "test": "a_displaced_change_returns_to_its_path_as_an_outside_change"
+        },
+        {
+          "path": "crates/cate-foundation/src/confined_directory/replacement/recovery/tests.rs",
+          "test": "discarding_keeps_what_the_save_did_not_write"
+        },
+        {
+          "path": "crates/cate-engine/src/text_buffers/saves.rs",
+          "test": "identical_byte_save_recovers_only_an_admitted_intent_without_a_write"
         }
       ]
     },
@@ -71431,6 +71757,14 @@
         {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "bundled_skill_update_replaces_only_unedited_managed_files"
+        },
+        {
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "a_reinstall_replaces_edits_and_returns_a_removed_skill_but_keeps_other_files"
+        },
+        {
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "a_reinstall_needs_trust_a_bundled_skill_and_a_free_destination"
         }
       ],
       "foundation_scope": "The runtime installs and removes owned bundled and public catalog skills in trusted workspaces. Updates and removal verify ownership and preserve local edits. Removal can retire a skill absent from the catalog. Legacy external ownership adoption, multi-root installs, and external worktree mirrors remain pending.",
