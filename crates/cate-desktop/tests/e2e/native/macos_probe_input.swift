@@ -1737,7 +1737,7 @@ import Vision
                 guard let target = try resolve() else { return nil }
                 try DisplayState().requireInputSession()
                 guard let current = try resolve(), CFEqual(current.window, target.window),
-                      CFEqual(current.element, target.element), ownedWindowIDs(pid: pid).count == 1 else {
+                      CFEqual(current.element, target.element), !ownedWindowIDs(pid: pid).isEmpty else {
                     return nil
                 }
                 return current
