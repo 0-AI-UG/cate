@@ -157,8 +157,11 @@ async fn signed_update_retries_while_running_and_activates_once_after_handoff() 
         EngineReleaseChannel::Stable,
     )
     .unwrap();
-    let result = updater::stage_online(&restored, restored_feed, Path::new("/usr/bin/false")).await;
-    assert!(matches!(result, Err(error) if error.to_string().contains("already completed")));
+    let error = updater::stage_online(&restored, restored_feed, Path::new("/usr/bin/false"))
+        .await
+        .err()
+        .expect("a completed rollback must prevent staging the same update");
+    assert!(error.to_string().contains("already completed"), "{error}");
 
     let saved_candidate = root.join("verified-candidate.app");
     fs::rename(&staged, &saved_candidate).unwrap();
