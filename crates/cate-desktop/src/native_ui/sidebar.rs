@@ -13,7 +13,7 @@ use super::{
     repository_session::RepositoryScreen,
     shell::{SettingsPage, drag_window, shown_page},
     sidebar_menu::MenuTarget,
-    worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen},
+    worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
     workspace_label,
     workspace_sections::{Section, sections, text_tooltip},
     workspace_share::ShareIntent,
@@ -23,7 +23,6 @@ use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use cate_model::{Document, PanelId, PanelKind, Placement, WindowId, WorktreeStatus};
 use cate_protocol::terminal_rpc::ForegroundProgram;
-use cate_transport::machine::MachineTarget;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement,
     MouseButton, MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
@@ -316,23 +315,13 @@ fn kind_glyph(kind: PanelKind) -> Glyph {
     }
 }
 
-/// Where a workspace that is not on this computer runs: its glyph, the name
-/// its pill shows and what the pill says about it.
-fn elsewhere(workspace: &DesktopWorkspace) -> Option<(Glyph, String, &'static str)> {
-    const MACHINE: &str = "Workspace on another computer";
+/// A workspace that is not on this computer: its glyph and what its pill says.
+fn elsewhere(workspace: &DesktopWorkspace) -> Option<(Glyph, &'static str)> {
     match workspace {
         DesktopWorkspace::Local(_) => None,
-        DesktopWorkspace::Remote {
-            target: MachineTarget::Ssh(target),
-            ..
-        } => Some((Glyph::Server, target.destination.clone(), MACHINE)),
-        DesktopWorkspace::Remote {
-            target: MachineTarget::Wsl { distribution },
-            ..
-        } => Some((Glyph::Server, format!("WSL: {distribution}"), MACHINE)),
+        DesktopWorkspace::Remote { .. } => Some((Glyph::Server, "Workspace on another computer")),
         DesktopWorkspace::Direct { .. } => Some((
             Glyph::Globe,
-            "Remote computer".into(),
             "Shared workspace, running on another computer",
         )),
     }
@@ -342,7 +331,7 @@ fn elsewhere(workspace: &DesktopWorkspace) -> Option<(Glyph, String, &'static st
 /// a globe for a shared workspace.
 fn workspace_glyph(workspace: &DesktopWorkspace, theme: &design::Palette) -> gpui_kit::Div {
     let shared = matches!(workspace, DesktopWorkspace::Direct { .. });
-    let glyph = elsewhere(workspace).map_or(Glyph::Folder, |(glyph, ..)| glyph);
+    let glyph = elsewhere(workspace).map_or(Glyph::Folder, |(glyph, _)| glyph);
     let slot = div()
         .size(ui_px(20.0))
         .flex_none()
@@ -370,9 +359,11 @@ fn workspace_glyph(workspace: &DesktopWorkspace, theme: &design::Palette) -> gpu
 fn place_pill(
     index: usize,
     workspace: &DesktopWorkspace,
+    history: &WorkspaceHistory,
     theme: &design::Palette,
 ) -> Option<AnyElement> {
-    let (glyph, name, title) = elsewhere(workspace)?;
+    let (glyph, title) = elsewhere(workspace)?;
+    let name = history.computer(workspace)?;
     let pill = div()
         .id(("sidebar-workspace-place", index))
         .max_w(ui_px(112.0))
@@ -685,7 +676,7 @@ impl WorkspacesView {
                     }),
             )
             .children(self.kept_status(workspace, cx))
-            .children(place_pill(index, workspace, &theme))
+            .children(place_pill(index, workspace, &self.snapshot.history, &theme))
             .children(share)
             .child(more_button(index, workspace, cx))
             .into_any_element()
@@ -1245,6 +1236,7 @@ impl WorkspacesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cate_transport::machine::MachineTarget;
 
     #[test]
     fn a_workspace_on_another_computer_shows_where_it_runs() {
@@ -1256,16 +1248,25 @@ mod tests {
         let wsl = remote(MachineTarget::Wsl {
             distribution: "Ubuntu".into(),
         });
-        let shown = |workspace| elsewhere(&workspace).map(|(glyph, name, _)| (glyph, name));
+        let shared = DesktopWorkspace::Direct { scope: [7; 32] };
+        let history = WorkspaceHistory {
+            computers: vec![(shared.clone(), "studio".into())],
+            ..Default::default()
+        };
+        let shown = |workspace: DesktopWorkspace| {
+            elsewhere(&workspace)
+                .map(|(glyph, _)| glyph)
+                .zip(history.computer(&workspace))
+        };
         assert_eq!(shown(DesktopWorkspace::Local("/project".into())), None);
         assert_eq!(
             shown(ssh),
             Some((Glyph::Server, "user@build.example".into()))
         );
         assert_eq!(shown(wsl), Some((Glyph::Server, "WSL: Ubuntu".into())));
-        let shared = DesktopWorkspace::Direct { scope: [7; 32] };
+        assert_eq!(shown(shared), Some((Glyph::Globe, "studio".into())));
         assert_eq!(
-            shown(shared),
+            shown(DesktopWorkspace::Direct { scope: [8; 32] }),
             Some((Glyph::Globe, "Remote computer".into()))
         );
     }

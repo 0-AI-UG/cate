@@ -59,13 +59,14 @@ use cate_protocol::{
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
-    runtime_rpc::UpdateOutcome,
+    runtime_rpc::{RuntimeMachine, UpdateOutcome},
     terminal_rpc::LaunchPalette,
 };
-use cate_transport::machine::SshTarget;
+use cate_transport::machine::{MachineTarget, SshTarget};
 use kept::{KeptSelection, KeptWorkspaces};
 mod workspace_activity;
 use remote::{MACHINE_TIMEOUT, MachineFolders, PickedMachine, RemoteMachine};
+use shown_machine::ShownMachine;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -120,6 +121,7 @@ mod repository_index_test;
 mod runtime_update_test;
 #[cfg(test)]
 mod share_test;
+mod shown_machine;
 #[cfg(test)]
 mod skill_catalog_test;
 mod stop_question;
@@ -410,6 +412,8 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: WorkspaceSettingsIntent,
     },
+    /// Replace the workspace's installed copies of the bundled cate-cli skill.
+    ReinstallSkill(DesktopWorkspace),
     SavedPasswords {
         folder: DesktopWorkspace,
         intent: SavedPasswordsIntent,
@@ -729,6 +733,8 @@ pub(super) struct WorkspaceHistory {
     pub recent: Vec<DesktopWorkspace>,
     /// Names a person gave workspaces (Rename Workspace).
     pub names: Vec<(DesktopWorkspace, String)>,
+    /// The computers paired workspaces run on, as their runtimes named them.
+    pub computers: Vec<(DesktopWorkspace, String)>,
     /// The SSH machines this device saved, for the picker's Other computers.
     pub machines: Vec<SshTarget>,
 }
@@ -743,6 +749,28 @@ impl WorkspaceHistory {
                 || super::workspace_name(workspace),
                 |(_, name)| name.clone(),
             )
+    }
+
+    /// The other computer a workspace runs on, as lists name it (Electron
+    /// `machineOf`). None for one on this computer.
+    pub fn computer(&self, workspace: &DesktopWorkspace) -> Option<String> {
+        match workspace {
+            DesktopWorkspace::Local(_) => None,
+            DesktopWorkspace::Remote {
+                target: MachineTarget::Ssh(target),
+                ..
+            } => Some(target.destination.clone()),
+            DesktopWorkspace::Remote {
+                target: MachineTarget::Wsl { distribution },
+                ..
+            } => Some(format!("WSL: {distribution}")),
+            DesktopWorkspace::Direct { .. } => Some(
+                self.computers
+                    .iter()
+                    .find(|(known, _)| known == workspace)
+                    .map_or_else(|| "Remote computer".into(), |(_, name)| name.clone()),
+            ),
+        }
     }
 }
 
@@ -2088,6 +2116,7 @@ impl Owner {
         let mut browser_pages = browser_page::BrowserPages::default();
         let mut power = WorkspacePower::default();
         let mut published_power = Arc::new(PowerScreen::default());
+        let mut machine = ShownMachine::default();
         let mut workspace_settings = WorkspaceSettingsOwner::default();
         let mut published_workspace_settings = Arc::new(WorkspaceSettingsScreen::default());
         let mut saved_passwords = SavedPasswordsOwner::default();
@@ -2277,6 +2306,15 @@ impl Owner {
             saved_passwords.reconcile(connection.client_mut());
             share.reconcile(connection.client_mut());
             power.reconcile_devices(connection.client_mut(), share.screen().open);
+            if machine.reconcile(connection.client(), &git_ended) {
+                power.set_machine(machine.known());
+                if matches!(folder, DesktopWorkspace::Direct { .. })
+                    && let Some(name) = machine.known().and_then(RuntimeMachine::name)
+                    && let Ok(true) = workspaces.history().remember_computer(&folder, name).await
+                {
+                    let _ = self.refresh_history(workspaces).await;
+                }
+            }
             skill_catalog.reconcile(connection.client_mut());
             historical_usage.reconcile(connection.client_mut());
             if let Some(message) = agent_spawn.reconcile(connection.client_mut(), &terminals) {
@@ -2945,6 +2983,9 @@ impl Owner {
                     intent,
                 }) if requested == folder => {
                     workspace_settings.act(connection.client_mut(), intent);
+                }
+                Some(Request::ReinstallSkill(requested)) if requested == folder => {
+                    workspace_settings.reinstall_skill(connection.client(), &git_ended);
                 }
                 Some(Request::SavedPasswords {
                     folder: requested,
@@ -4144,6 +4185,7 @@ impl Owner {
             .filter(|entry| !listed.contains(entry))
             .collect();
         let names = workspaces.history().names().await?;
+        let computers = workspaces.history().computers().await?;
         let machines = workspaces
             .ssh_machines()
             .await?
@@ -4156,6 +4198,7 @@ impl Owner {
             listed,
             recent,
             names,
+            computers,
             machines,
         };
         self.updates.send_if_modified(|snapshot| {

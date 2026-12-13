@@ -9,6 +9,7 @@ mod overlays;
 mod questions;
 mod saving;
 mod scale;
+mod settings;
 mod shortcuts;
 mod windows;
 

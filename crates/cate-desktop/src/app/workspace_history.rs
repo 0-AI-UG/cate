@@ -3,7 +3,7 @@ use crate::direct_pairing::{DirectPairingPin, forget_direct_pairing};
 use cate_client::{MAX_WORKSPACE_HISTORY, WorkspaceHistory};
 use cate_foundation::retry_file_lock;
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
-use cate_protocol::machine_folders::canonical_machine_path;
+use cate_protocol::{machine_folders::canonical_machine_path, runtime_rpc::valid_machine_name};
 use cate_transport::machine::MachineTarget;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -241,9 +241,13 @@ struct StoredNames {
 pub const MAX_WORKSPACE_NAME: usize = 128;
 const MAX_NAMES_BYTES: usize = 256 * 1024;
 
-fn names_store(directory: &Path) -> io::Result<JsonStore<StoredNames>> {
+const NAMES_FILE: &str = "workspace-names.json";
+/// The computers paired workspaces run on, as their runtimes last said.
+const COMPUTERS_FILE: &str = "workspace-computers.json";
+
+fn names_store(directory: &Path, file: &str) -> io::Result<JsonStore<StoredNames>> {
     JsonStore::new(
-        &directory.join("workspace-names.json"),
+        &directory.join(file),
         MAX_NAMES_BYTES,
         |state: &StoredNames| {
             state.names.len() <= MAX_WORKSPACE_HISTORY
@@ -303,9 +307,57 @@ impl DeviceWorkspaceHistory {
 
     /// The names given to workspaces, by workspace.
     pub async fn names(&self) -> io::Result<Vec<(DesktopWorkspace, String)>> {
+        self.stored_names(NAMES_FILE).await
+    }
+
+    /// The computers paired workspaces run on, by workspace.
+    pub async fn computers(&self) -> io::Result<Vec<(DesktopWorkspace, String)>> {
+        let mut computers = self.stored_names(COMPUTERS_FILE).await?;
+        computers.retain(|(_, name)| valid_machine_name(name));
+        Ok(computers)
+    }
+
+    /// Keeps the name a listed paired workspace's runtime gave its computer.
+    /// True when it was not known yet.
+    pub async fn remember_computer(
+        &self,
+        workspace: &DesktopWorkspace,
+        name: &str,
+    ) -> io::Result<bool> {
+        let location = Location::encode(workspace)?;
+        if !matches!(location, Location::Direct(_)) || !valid_machine_name(name) {
+            return Err(invalid("not a paired workspace's computer"));
+        }
+        let entry = (location, name.to_owned());
+        let directory = self.directory.clone();
+        self.run(move |_, state| {
+            let recent = state.history.recent();
+            let mut store = names_store(&directory, COMPUTERS_FILE)?;
+            let mut stored = store
+                .load_strict()
+                .map_err(io::Error::other)?
+                .unwrap_or_default();
+            if stored.names.contains(&entry) || !recent.contains(&entry.0) {
+                return Ok(false);
+            }
+            // Forgotten workspaces leave with the next change.
+            stored
+                .names
+                .retain(|(known, _)| *known != entry.0 && recent.contains(known));
+            stored.names.push(entry);
+            store.save(&stored).map_err(io::Error::other)?;
+            Ok(true)
+        })
+        .await
+    }
+
+    async fn stored_names(
+        &self,
+        file: &'static str,
+    ) -> io::Result<Vec<(DesktopWorkspace, String)>> {
         let directory = self.directory.clone();
         self.run(move |_, _| {
-            let names = names_store(&directory)?
+            let names = names_store(&directory, file)?
                 .load_strict()
                 .map_err(io::Error::other)?
                 .unwrap_or_default();
@@ -327,7 +379,7 @@ impl DeviceWorkspaceHistory {
         }
         let directory = self.directory.clone();
         self.run(move |_, _| {
-            let mut store = names_store(&directory)?;
+            let mut store = names_store(&directory, NAMES_FILE)?;
             let mut names = store
                 .load_strict()
                 .map_err(io::Error::other)?
@@ -1098,6 +1150,41 @@ mod tests {
         let long = "x".repeat(MAX_WORKSPACE_NAME + 1);
         assert!(reopened.rename(&a, &long).await.is_err());
         assert_eq!(reopened.names().await.unwrap(), [(a, "Client".to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn a_paired_workspace_keeps_the_name_of_its_computer_until_it_changes() {
+        let fixture = TestRun::new().unwrap();
+        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        let (runtime, _) = cate_foundation::SigningKey::generate().unwrap();
+        let (device, _) = cate_foundation::SigningKey::generate().unwrap();
+        let shared = remember_open_pairing(
+            &history,
+            fixture.root(),
+            1,
+            runtime.public_key(),
+            device.public_key(),
+        )
+        .await;
+        assert!(history.computers().await.unwrap().is_empty());
+        assert!(history.remember_computer(&shared, "studio").await.unwrap());
+        assert!(!history.remember_computer(&shared, "studio").await.unwrap());
+        assert!(history.remember_computer(&shared, "attic").await.unwrap());
+
+        // A peer's text is not kept when it cannot be shown, nor for a
+        // workspace this device does not list or names itself.
+        assert!(history.remember_computer(&shared, "a\nb").await.is_err());
+        let unlisted = DesktopWorkspace::Direct { scope: [9; 32] };
+        assert!(!history.remember_computer(&unlisted, "x").await.unwrap());
+        let local = DesktopWorkspace::Local(fixture.root().join("a"));
+        assert!(history.remember_computer(&local, "x").await.is_err());
+
+        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+        assert_eq!(
+            reopened.computers().await.unwrap(),
+            [(shared, "attic".to_owned())]
+        );
+        assert!(reopened.names().await.unwrap().is_empty());
     }
 
     #[tokio::test]

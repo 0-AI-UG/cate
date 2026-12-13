@@ -4,7 +4,9 @@ use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
     RpcErrorCode,
-    runtime_rpc::{LifetimeActivity, LifetimeActivityChange, LifetimeChange, LifetimeSnapshot},
+    runtime_rpc::{
+        LifetimeActivity, LifetimeActivityChange, LifetimeChange, LifetimeSnapshot, RuntimeMachine,
+    },
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, Role,
@@ -205,45 +207,103 @@ impl LifetimeScreen {
     }
 }
 
-/// Electron's descriptions, worded for a machine that sleeps: the runtime
-/// does not report its machine's name or whether it is a server.
-fn description(choice: Option<CloseChoice>) -> &'static str {
+/// The computer the workspace runs on, as the page's sentences name it.
+#[derive(Clone, Copy)]
+pub(super) struct Computer<'a> {
+    name: Option<&'a str>,
+    /// It does not sleep on its own. Unknown reads as one that sleeps.
+    pub server: bool,
+}
+
+impl<'a> Computer<'a> {
+    pub fn of(machine: Option<&'a RuntimeMachine>) -> Self {
+        Self {
+            name: machine.and_then(RuntimeMachine::name),
+            server: machine.is_some_and(|machine| !machine.sleeps),
+        }
+    }
+
+    pub fn name(self) -> &'a str {
+        self.name.unwrap_or("its computer")
+    }
+}
+
+/// Electron's descriptions, worded for a computer that sleeps or a server.
+fn description(choice: Option<CloseChoice>, computer: Computer<'_>) -> String {
+    let server = computer.server;
     match choice {
         Some(CloseChoice::Stop) => {
-            "Closing the workspace or quitting Cate stops it, after asking when something is still running. It keeps running while another device uses it."
+            "Closing the workspace or quitting Cate stops it, after asking when something is still running. It keeps running while another device uses it.".into()
         }
-        Some(CloseChoice::Finish { commands: true }) => {
-            "Agents and commands keep going until they are done. Its computer stays awake until then, then sleeps as usual."
+        Some(CloseChoice::Finish { commands }) => {
+            let work = if commands { "Agents and commands" } else { "Agents" };
+            if server {
+                format!("{work} keep going until they are done, then it stops. Opening it over SSH starts it again.")
+            } else {
+                let name = computer.name.unwrap_or("Its computer");
+                format!("{work} keep going until they are done. {name} stays awake until then, then sleeps as usual.")
+            }
         }
-        Some(CloseChoice::Finish { commands: false }) => {
-            "Agents keep going until they are done. Its computer stays awake until then, then sleeps as usual."
+        Some(CloseChoice::Always) if server => {
+            "Keeps running so collaborators and your other devices can connect at any time.".into()
         }
-        Some(CloseChoice::Always) => {
-            "Keeps running and keeps its computer awake, so collaborators and your other devices can connect at any time. Uses more battery."
-        }
+        Some(CloseChoice::Always) => format!(
+            "Keeps running and keeps {} awake, so collaborators and your other devices can connect at any time. Uses more battery.",
+            computer.name()
+        ),
         None => {
-            "Set by hand in this workspace's settings.json. Picking another option replaces it."
+            "Set by hand in this workspace's settings.json. Picking another option replaces it.".into()
         }
+    }
+}
+
+fn commands_description(computer: Computer<'_>) -> String {
+    if computer.server {
+        "Builds, dev servers and scripts keep it running too.".into()
+    } else {
+        format!(
+            "Builds, dev servers and scripts keep it running too and {} awake.",
+            computer.name()
+        )
     }
 }
 
 /// Who cannot connect any more under `choice`.
-fn hint(choice: Option<CloseChoice>, paired: &[String]) -> Option<String> {
+fn hint(choice: Option<CloseChoice>, paired: &[String], computer: Computer<'_>) -> Option<String> {
     if choice == Some(CloseChoice::Always) {
         return None;
     }
     let names = super::paired::names(paired)?;
-    Some(format!(
-        "{names} cannot connect once the workspace stops or its computer sleeps."
-    ))
+    Some(if computer.server {
+        format!("{names} cannot connect once the workspace stops.")
+    } else {
+        format!(
+            "{names} cannot connect once the workspace stops or {} sleeps.",
+            computer.name()
+        )
+    })
 }
 
-fn label(choice: Option<CloseChoice>) -> &'static str {
+fn label(choice: Option<CloseChoice>, server: bool) -> &'static str {
     match choice {
         Some(CloseChoice::Stop) => "Stop it",
         Some(CloseChoice::Finish { .. }) => "Finish running work",
+        Some(CloseChoice::Always) if server => "Keep available (recommended)",
         Some(CloseChoice::Always) => "Keep available",
         None => "Custom",
+    }
+}
+
+/// The choices in order. A server is meant to stay available: that comes first.
+fn options(current: Option<CloseChoice>, server: bool) -> Vec<CloseChoice> {
+    // Choosing Finish again keeps the commands setting.
+    let finish = current
+        .filter(|choice| matches!(choice, CloseChoice::Finish { .. }))
+        .unwrap_or(CloseChoice::Finish { commands: true });
+    if server {
+        vec![CloseChoice::Always, CloseChoice::Stop, finish]
+    } else {
+        vec![CloseChoice::Stop, finish, CloseChoice::Always]
     }
 }
 
@@ -252,11 +312,13 @@ fn label(choice: Option<CloseChoice>) -> &'static str {
 pub(super) fn render(
     screen: &LifetimeScreen,
     paired: &[String],
+    computer: Computer<'_>,
     folder: &cate_desktop::DesktopWorkspace,
     cx: &Context<WorkspacesView>,
 ) -> Option<AnyElement> {
     let snapshot = screen.snapshot.as_deref()?;
     let current = CloseChoice::of(snapshot);
+    let server = computer.server;
     let choose = {
         let entity = cx.entity().downgrade();
         let folder = folder.clone();
@@ -276,30 +338,21 @@ pub(super) fn render(
     let dropdown = Button::new("availability-after-closing")
         .outline()
         .small()
-        .label(label(current))
-        .accessibility_label(format!("After closing: {}", label(current)))
+        .label(label(current, server))
+        .accessibility_label(format!("After closing: {}", label(current, server)))
         .disabled(screen.updating)
         .icon(design::icon(design::Glyph::ChevronDown))
         .dropdown_menu(move |mut menu, _, _| {
-            let options = [
-                CloseChoice::Stop,
-                // Choosing Finish again keeps the commands setting.
-                match current {
-                    Some(finish @ CloseChoice::Finish { .. }) => finish,
-                    _ => CloseChoice::Finish { commands: true },
-                },
-                CloseChoice::Always,
-            ];
-            for choice in options {
+            for choice in options(current, server) {
                 let pick = pick.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(label(Some(choice)))
+                    PopupMenuItem::new(label(Some(choice), server))
                         .checked(Some(choice) == current)
                         .on_click(move |_, _, cx| pick(choice, cx)),
                 );
             }
             if current.is_none() {
-                menu = menu.item(PopupMenuItem::new(label(None)).checked(true));
+                menu = menu.item(PopupMenuItem::new(label(None, server)).checked(true));
             }
             menu
         });
@@ -309,11 +362,11 @@ pub(super) fn render(
         .flex_col()
         .child(design::setting_row(
             "After closing",
-            Some(description(current).into()),
+            Some(description(current, computer).into()),
             dropdown,
             cx,
         ))
-        .when_some(hint(current, paired), |page, hint| {
+        .when_some(hint(current, paired, computer), |page, hint| {
             page.child(
                 div()
                     .id("availability-paired-hint")
@@ -345,10 +398,7 @@ pub(super) fn render(
             |page, commands| {
                 page.child(design::setting_row(
                     "Include terminal commands",
-                    Some(
-                        "Builds, dev servers and scripts keep it running too and its computer awake."
-                            .into(),
-                    ),
+                    Some(commands_description(computer).into()),
                     Switch::new("availability-include-commands")
                         .checked(commands)
                         .disabled(screen.updating)
@@ -397,22 +447,67 @@ mod tests {
             names.iter().map(|name| (*name).to_owned()).collect()
         };
         let stop = Some(CloseChoice::Stop);
-        assert_eq!(hint(stop, &[]), None);
-        assert_eq!(hint(Some(CloseChoice::Always), &devices(&["Phone"])), None);
+        let unknown = Computer::of(None);
+        assert_eq!(hint(stop, &[], unknown), None);
         assert_eq!(
-            hint(stop, &devices(&["Phone"])).unwrap(),
+            hint(Some(CloseChoice::Always), &devices(&["Phone"]), unknown),
+            None
+        );
+        assert_eq!(
+            hint(stop, &devices(&["Phone"]), unknown).unwrap(),
             "Phone cannot connect once the workspace stops or its computer sleeps."
         );
         assert!(
-            hint(None, &devices(&["Phone", "Pad"]))
+            hint(None, &devices(&["Phone", "Pad"]), unknown)
                 .unwrap()
                 .starts_with("Phone and Pad cannot connect")
         );
         assert!(
-            hint(stop, &devices(&["Phone", "Pad", "Book"]))
+            hint(stop, &devices(&["Phone", "Pad", "Book"]), unknown)
                 .unwrap()
                 .starts_with("3 paired devices cannot connect")
         );
+    }
+
+    #[test]
+    fn the_page_names_a_computer_that_sleeps_and_never_talks_of_sleep_on_a_server() {
+        let finish = Some(CloseChoice::Finish { commands: true });
+        let always = Some(CloseChoice::Always);
+        let paired = ["Phone".to_owned()];
+        let laptop = RuntimeMachine::new("MacBook.local", true);
+        let laptop = Computer::of(Some(&laptop));
+        assert_eq!(
+            description(finish, laptop),
+            "Agents and commands keep going until they are done. MacBook stays awake until then, then sleeps as usual."
+        );
+        assert!(description(always, laptop).contains("keeps MacBook awake"));
+        assert!(commands_description(laptop).ends_with("too and MacBook awake."));
+        assert!(
+            hint(finish, &paired, laptop)
+                .unwrap()
+                .ends_with("or MacBook sleeps.")
+        );
+        assert_eq!(options(finish, false)[0], CloseChoice::Stop);
+
+        let server = RuntimeMachine::new("vps-1", false);
+        let server = Computer::of(Some(&server));
+        assert_eq!(options(finish, true)[0], CloseChoice::Always);
+        assert_eq!(label(always, true), "Keep available (recommended)");
+        for text in [
+            description(finish, server),
+            description(always, server),
+            commands_description(server),
+            hint(finish, &paired, server).unwrap(),
+        ] {
+            for word in ["awake", "sleep", "battery"] {
+                assert!(!text.contains(word), "{text}");
+            }
+        }
+
+        // Unknown reads as one that sleeps.
+        let unknown = Computer::of(None);
+        assert!(description(finish, unknown).contains("done. Its computer stays awake"));
+        assert!(description(always, unknown).contains("keeps its computer awake"));
     }
 
     #[test]

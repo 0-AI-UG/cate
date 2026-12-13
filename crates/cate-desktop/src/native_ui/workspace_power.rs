@@ -6,7 +6,7 @@ use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
     RpcErrorCode,
-    runtime_rpc::{KeepAwake, PowerChange, PowerSnapshot},
+    runtime_rpc::{KeepAwake, PowerChange, PowerSnapshot, RuntimeMachine},
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, Role,
@@ -23,7 +23,7 @@ use tokio::time::Instant;
 
 mod lifetime;
 mod paired;
-use lifetime::{CloseChoice, LifetimeScreen};
+use lifetime::{CloseChoice, Computer, LifetimeScreen};
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const READ_ERROR: &str = "Could not read workspace power status. Retrying…";
@@ -43,6 +43,8 @@ pub(super) struct PowerScreen {
     paired: Vec<String>,
     /// The connected runtime's Cate version.
     version: Option<String>,
+    /// The computer it runs on, once it answered.
+    machine: Option<RuntimeMachine>,
 }
 
 /// The canvas button's view of the manual keep-awake request.
@@ -179,6 +181,12 @@ impl WorkspacePower {
             share_open,
             &mut self.screen.paired,
         );
+    }
+
+    pub(super) fn set_machine(&mut self, machine: Option<&RuntimeMachine>) {
+        if self.screen.machine.as_ref() != machine {
+            self.screen.machine = machine.cloned();
+        }
     }
 
     /// The paired devices may have changed.
@@ -352,6 +360,11 @@ fn toggled(snapshot: &PowerSnapshot) -> Option<PowerChange> {
 
 impl PowerScreen {
     #[cfg(test)]
+    pub(super) fn computer(&self) -> Option<&str> {
+        self.machine.as_ref()?.name()
+    }
+
+    #[cfg(test)]
     pub(super) fn paired_devices(&self) -> &[String] {
         &self.paired
     }
@@ -402,6 +415,7 @@ pub(super) fn render(
         .children(lifetime::render(
             &screen.lifetime,
             &screen.paired,
+            Computer::of(screen.machine.as_ref()),
             folder,
             cx,
         ))
@@ -409,6 +423,7 @@ pub(super) fn render(
             page.child(stop_row(
                 folder,
                 name,
+                running_label(screen.machine.as_ref()),
                 running_line(screen, presence),
                 control,
                 cx,
@@ -418,6 +433,16 @@ pub(super) fn render(
             page.child(div().py_2().text_sm().text_color(theme.danger).child(error))
         })
         .into_any_element()
+}
+
+/// "Running on MacBook", "Running on vps-1 (server)".
+fn running_label(machine: Option<&RuntimeMachine>) -> String {
+    let Some(machine) = machine else {
+        return "Running".into();
+    };
+    let computer = Computer::of(Some(machine));
+    let server = if computer.server { " (server)" } else { "" };
+    format!("Running on {}{server}", computer.name())
 }
 
 /// "Connected: this device, Studio · Cate 2.1.0".
@@ -441,6 +466,7 @@ fn running_line(screen: &PowerScreen, presence: Option<&PresenceScreen>) -> Stri
 fn stop_row(
     folder: &cate_desktop::DesktopWorkspace,
     name: &str,
+    running: String,
     connected: String,
     control: &RuntimeStopControl,
     cx: &Context<WorkspacesView>,
@@ -457,7 +483,7 @@ fn stop_row(
             move |view, _, cx| view.request(Request::AskRuntimeStop(folder.clone()), cx),
         )
     };
-    let row = design::setting_row("Running", Some(connected.into()), stop, cx);
+    let row = design::setting_row(running, Some(connected.into()), stop, cx);
     let RuntimeStopControl::Confirm { request, work } = control else {
         return row.into_any_element();
     };
@@ -595,6 +621,15 @@ mod tests {
             running_line(&screen, Some(&presence)),
             "Connected: this device, Studio · Cate 2.1.0"
         );
+    }
+
+    #[test]
+    fn the_running_row_names_the_computer() {
+        let label = |host, sleeps| running_label(Some(&RuntimeMachine::new(host, sleeps)));
+        assert_eq!(running_label(None), "Running");
+        assert_eq!(label("MacBook.local", true), "Running on MacBook");
+        assert_eq!(label("vps-1", false), "Running on vps-1 (server)");
+        assert_eq!(label("", true), "Running on its computer");
     }
 
     #[test]

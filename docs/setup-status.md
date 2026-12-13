@@ -85,7 +85,8 @@ in Git history and the sibling checkout.
 - PTY callers get API-only admission checked per request. CLI policy has
   Electron's `cliEnabled` and `cliControlEnabled`, both on in a fresh
   workspace, and refuses browser passwords until they are turned on. Settings
-  has the CLI page for them, without Reinstall skill. A corrupt
+  has the CLI page for them, with Reinstall skill for the workspace's
+  installed copies of the Cate CLI skill. A corrupt
   `workspace-settings.json` is quarantined, shows `SettingsQuarantined`
   and refuses the CLI until a valid file exists.
 - Agent hook reports bind to the session by terminal credential and Unix
@@ -398,7 +399,8 @@ in Git history and the sibling checkout.
   (Power) has Electron's After closing choice (Stop it by default, Finish running work,
   Keep available, or Custom for any other trigger list), Include terminal
   commands for Finish, the paired devices that cannot connect once the
-  workspace stops (with Stay available), who is connected, the Cate version,
+  workspace stops (with Stay available), the computer it runs on and wording
+  for one that sleeps or a server, who is connected, the Cate version,
   and Stop Workspace…, whose question names the running work and which stops
   at once when none runs. Device
   UI scale applies to text, chrome, terminal, Files, palette, toolbar, tab
@@ -686,8 +688,6 @@ in Git history and the sibling checkout.
   no Rust implementation, so Settings has no Updates page.
 - The sidebar is opaque on macOS. Electron draws it on the native `sidebar`
   material, which GPUI does not offer.
-- Availability: the page words its choices for a machine that sleeps, because
-  the runtime does not report its machine name or whether it is a server.
 - The workspace picker does not list WSL distributions.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).

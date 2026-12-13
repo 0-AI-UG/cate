@@ -110,7 +110,7 @@ impl WorkspacesView {
                 .iter()
                 .filter(|workspace| !history.recent.contains(workspace)),
         );
-        let row = |id: SharedString, glyph: Glyph, label: String, detail: Option<&str>| {
+        let row = |id: SharedString, glyph: Glyph, label: String, detail: Option<SharedString>| {
             Button::new(id)
                 .ghost()
                 .small()
@@ -122,7 +122,7 @@ impl WorkspacesView {
                     div()
                         .text_size(ui_px(TEXT_XS))
                         .text_color(cx.cate().app.text_muted)
-                        .child(detail.to_owned())
+                        .child(detail)
                 }))
                 .child(div().flex_1())
         };
@@ -165,10 +165,7 @@ impl WorkspacesView {
                                 },
                             )
                         });
-                        let detail = match workspace {
-                            DesktopWorkspace::Local(_) => None,
-                            _ => Some("Remote computer"),
-                        };
+                        let detail = history.computer(workspace).map(Into::into);
                         div()
                             .flex()
                             .items_center()
@@ -192,7 +189,7 @@ impl WorkspacesView {
                     "open-folder".into(),
                     Glyph::Folder,
                     "Open Folder…".into(),
-                    Some("This device"),
+                    Some("This device".into()),
                 )
                 .disabled(self.picker_open),
                 Pick::Folder,
@@ -210,7 +207,7 @@ impl WorkspacesView {
                             format!("ssh-machine-{index}").into(),
                             Glyph::Server,
                             label.clone(),
-                            Some("SSH"),
+                            Some("SSH".into()),
                         ),
                         Pick::Machine(target.clone()),
                     )))
@@ -238,7 +235,7 @@ impl WorkspacesView {
                                 format!("ssh-config-{}", target.destination).into(),
                                 Glyph::Server,
                                 target.destination.clone(),
-                                Some("SSH config"),
+                                Some("SSH config".into()),
                             ),
                             Pick::Machine(target.clone()),
                         )

@@ -2118,3 +2118,152 @@ async fn a_live_desktop_window_observes_an_independent_ui_state_write() {
         "the open window did not publish the externally changed tour flag"
     );
 }
+
+async fn shown_power(window: &mut OpeningWindow) -> Arc<PowerScreen> {
+    let state = window
+        .snapshots
+        .wait_for(|state| {
+            matches!(&state.screen, Screen::Workspace { power, .. } if power.computer().is_some())
+        })
+        .await
+        .unwrap();
+    let Screen::Workspace { power, .. } = &state.screen else {
+        unreachable!()
+    };
+    Arc::clone(power)
+}
+
+fn this_computer() -> String {
+    let output = Command::new("/usr/bin/uname").arg("-n").output().unwrap();
+    let host = String::from_utf8(output.stdout).unwrap();
+    let host = host.trim();
+    host.strip_suffix(".local").unwrap_or(host).to_owned()
+}
+
+#[tokio::test]
+async fn a_shown_workspace_names_its_computer_and_reports_a_refused_skill_reinstall() {
+    with_window(false, |mut window, _| async move {
+        window.open_and_accept().await;
+        let power = shown_power(&mut window).await;
+        assert_eq!(power.computer(), Some(this_computer().as_str()));
+
+        // This engine carries no bundled skills.
+        window
+            .requests
+            .send(Request::ReinstallSkill(window.workspace()))
+            .await
+            .unwrap();
+        let state = window
+            .snapshots
+            .wait_for(|state| {
+                matches!(&state.screen, Screen::Workspace { workspace_settings, .. }
+                    if workspace_settings.reinstall.outcome.is_some())
+            })
+            .await
+            .unwrap();
+        let Screen::Workspace {
+            workspace_settings, ..
+        } = &state.screen
+        else {
+            unreachable!()
+        };
+        assert!(!workspace_settings.reinstall.running);
+        assert_eq!(
+            workspace_settings.reinstall.outcome,
+            Some(Err(
+                "Could not reinstall the skill: bundled skill is unavailable.".into()
+            ))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_restart() {
+    let bind = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = bind.local_addr().unwrap();
+    drop(bind);
+    with_window(false, |mut host, _| async move {
+        host.open_and_accept().await;
+        let folder = host.workspace();
+        let share = |intent| {
+            host.requests.send(Request::Share {
+                folder: folder.clone(),
+                intent,
+            })
+        };
+        share(ShareIntent::Toggle).await.unwrap();
+        let shown = |share: &ShareScreen| share.network.as_ref().is_some_and(|it| it.can_change);
+        let scope = {
+            let state = host
+                .snapshots
+                .wait_for(|state| {
+                    matches!(&state.screen, Screen::Workspace { share, .. } if shown(share))
+                })
+                .await
+                .unwrap();
+            let Screen::Workspace { share, .. } = &state.screen else {
+                unreachable!()
+            };
+            share.scope.clone()
+        };
+        share(ShareIntent::Invite {
+            scope,
+            bind: Some(address),
+        })
+        .await
+        .unwrap();
+        let link = {
+            let state = host
+                .snapshots
+                .wait_for(|state| {
+                    matches!(&state.screen, Screen::Workspace { share, .. } if share.code.is_some())
+                })
+                .await
+                .unwrap();
+            let Screen::Workspace { share, .. } = &state.screen else {
+                unreachable!()
+            };
+            share.code.as_ref().unwrap().link()
+        };
+
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let data = run.root().join("guest");
+        let engines = run.root().join("engines");
+        prepare_private_directory(&engines).unwrap();
+        let mut guest = open_fixture_device(data.clone(), engines.clone()).await;
+        let join = Request::JoinWorkspace(zeroize::Zeroizing::new(link.to_string()));
+        let computer = this_computer();
+        let expected = computer.as_str();
+        drive_opening_window(
+            &guest,
+            run.root(),
+            run.root().to_owned(),
+            Some(join),
+            |mut window| async move {
+                // Keeps the request sender too: without it the window closes.
+                let window = &mut window;
+                let state = window
+                    .snapshots
+                    .wait_for(|state| !state.history.computers.is_empty())
+                    .await
+                    .unwrap();
+                let [(joined, _)] = state.history.computers.as_slice() else {
+                    panic!("one joined workspace");
+                };
+                assert!(matches!(joined, DesktopWorkspace::Direct { .. }));
+                assert_eq!(state.history.computer(joined).as_deref(), Some(expected));
+            },
+        )
+        .await;
+        assert!(guest.finish_exit().await.unwrap().is_empty());
+        drop(guest);
+
+        let mut reopened = open_fixture_device(data, engines).await;
+        let computers = reopened.workspaces().history().computers().await.unwrap();
+        assert_eq!(computers.len(), 1);
+        assert_eq!(computers[0].1, computer);
+        assert!(reopened.finish_exit().await.unwrap().is_empty());
+    })
+    .await;
+}
