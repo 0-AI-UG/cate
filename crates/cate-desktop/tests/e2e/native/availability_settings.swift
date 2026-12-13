@@ -47,28 +47,29 @@ struct AvailabilitySettingsProbe {
         }
         let output = try FileHandle(forWritingTo: log)
         defer { try? output.close() }
-        let desktop = Process()
-        desktop.executableURL = URL(fileURLWithPath: args[0])
-        desktop.currentDirectoryURL = home
-        desktop.environment = [
-            "HOME": home.path, "PATH": "/usr/bin:/bin", "CATE_DESKTOP_DATA_ROOT": data.path,
-            "CATE_DESKTOP_ENGINE_ROOT": engines.path, "CATE_DESKTOP_RELEASE_KEY": args[2],
-        ]
-        desktop.arguments = ["--workspace", args[3]]
-        desktop.standardInput = FileHandle.nullDevice
-        desktop.standardOutput = output
-        desktop.standardError = output
-        try desktop.run()
+        func launch() throws -> Process {
+            let desktop = Process()
+            desktop.executableURL = URL(fileURLWithPath: args[0])
+            desktop.currentDirectoryURL = home
+            desktop.environment = [
+                "HOME": home.path, "PATH": "/usr/bin:/bin", "CATE_DESKTOP_DATA_ROOT": data.path,
+                "CATE_DESKTOP_ENGINE_ROOT": engines.path, "CATE_DESKTOP_RELEASE_KEY": args[2],
+            ]
+            desktop.arguments = ["--workspace", args[3]]
+            desktop.standardInput = FileHandle.nullDevice
+            desktop.standardOutput = output
+            desktop.standardError = output
+            try desktop.run()
+            return desktop
+        }
+
+        let desktop = try launch()
         defer { stop(desktop) }
 
         let pid = desktop.processIdentifier
         let deadline = clock.now.advanced(by: .seconds(32))
         try await activate(pid, until: deadline)
-        let initial: String = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(8))),
-                                             "the private workspace did not mount") {
-            ["Trust and open", "Open Workspace…"].first { control($0, pid: pid) != nil }
-        }
-        if initial == "Trust and open" { try await press(initial, pid: pid, until: deadline) }
+        try await waitForWorkspace(pid, until: deadline)
         try await openShare(pid, until: deadline)
         _ = try await control("Hide Share", pid: pid, until: deadline)
         do {
@@ -90,10 +91,11 @@ struct AvailabilitySettingsProbe {
             let view = try await screenshot(pid).map { try readText($0) } ?? "no private window"
             throw AvailabilityProbeError("could not observe the recovered policy: \(error): \(view)")
         }
-        let initialPolicy = try await paint("After closing", pid: pid, until: deadline)
+        _ = try await paint("Running on Studio Mac", pid: pid, until: deadline)
+        let initialPolicy = try await paint("Studio Mac stays awake", pid: pid, until: deadline)
         try await click(finish, pid: pid, until: deadline)
-        let presets = ["Stop it", "Finish running work", "Keep available"]
-            .filter { control($0, role: kAXMenuItemRole, pid: pid) != nil }
+        let laptopPresets = ["Stop it", "Finish running work", "Keep available"]
+        let laptopOrder = try await presetOrder(laptopPresets, pid: pid, until: deadline)
         try await press("Finish running work", role: kAXMenuItemRole, pid: pid, until: deadline)
         try await press("Include terminal commands", role: kAXCheckBoxRole, pid: pid, until: deadline)
         let disabled: Bool = try await wait(until: deadline, "saving did not disable After closing") {
@@ -114,23 +116,37 @@ struct AvailabilitySettingsProbe {
         _ = try await control("After closing: Stop it", pid: pid, until: deadline)
         try await press("Hide Power", pid: pid, until: deadline)
 
+        // Desktop asks for machine identity once per connection.
+        stop(desktop)
         try Data().write(to: root.appendingPathComponent("empty-device-roster"), options: .atomic)
-        try await openShare(pid, until: deadline)
-        _ = try await paint("No devices have Direct access", pid: pid, until: deadline)
-        try await press("Hide Share", pid: pid, until: deadline)
-        try await openAvailability(pid, until: deadline)
-        _ = try await control("After closing: Custom", pid: pid, until: deadline)
-        let current = try await paint("Set by hand", pid: pid, until: deadline)
+        let server = try launch()
+        defer { stop(server) }
+        let serverPID = server.processIdentifier
+        let serverDeadline = clock.now.advanced(by: .seconds(22))
+        try await activate(serverPID, until: serverDeadline)
+        try await waitForWorkspace(serverPID, until: serverDeadline)
+        try await openShare(serverPID, until: serverDeadline)
+        _ = try await paint("No devices have Direct access", pid: serverPID, until: serverDeadline)
+        try await press("Hide Share", pid: serverPID, until: serverDeadline)
+        try await openAvailability(serverPID, until: serverDeadline)
+        let custom = "After closing: Custom"
+        _ = try await control(custom, pid: serverPID, until: serverDeadline)
+        _ = try await paint("Running on Build Server (server)", pid: serverPID, until: serverDeadline)
+        let current = try await paint("Set by hand", pid: serverPID, until: serverDeadline)
+        let serverPresets = ["Keep available (recommended)", "Stop it", "Finish running work"]
+        try await click(custom, pid: serverPID, until: serverDeadline)
+        let serverOrder = try await presetOrder(serverPresets, pid: serverPID, until: serverDeadline)
         return [
-            "laptopModePresent": initialPolicy.contains("running on") && initialPolicy.contains("stays awake"),
-            "laptopPresetsPresent": presets.count == 3,
-            "serverModePresent": current.contains("running on") && current.contains("(server)"),
-            "recommendedPresetPresent": current.contains("keep available (recommended)"),
+            "laptopModePresent": initialPolicy.contains("running on studio mac") &&
+                initialPolicy.contains("studio mac stays awake") && !initialPolicy.contains("studio mac.local"),
+            "laptopPresetsPresent": laptopOrder == laptopPresets,
+            "serverModePresent": current.contains("running on build server (server)"),
+            "recommendedPresetPresent": serverOrder == serverPresets,
             "pairedDeviceWarning": initialPolicy.contains("cannot connect once the workspace stops"),
             "stayAvailableAffordance": initialPolicy.contains("stay available"),
             "customTriggersPresent": current.contains("set by hand") && current.contains("settings.json"),
             "inlineShareAffordance": current.contains("share workspace") ||
-                control("Share workspace…", pid: pid, enabled: false) != nil,
+                control("Share workspace…", pid: serverPID, enabled: false) != nil,
             "runtimeVersionVisible": initialPolicy.contains("cate 9.9.9"),
             "runtimeErrorDetailVisible": error.contains("runtime unreachable"),
             "loadingRemovedOnError": true,
@@ -147,6 +163,31 @@ struct AvailabilitySettingsProbe {
             "pairedDeviceInShare": true,
             "emptyDevicesInShare": true,
         ]
+    }
+
+    private static func waitForWorkspace(_ pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+        let initial: String = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                                             "the private workspace did not mount") {
+            ["Trust and open", "Open Workspace…"].first { control($0, pid: pid) != nil }
+        }
+        if initial == "Trust and open" { try await press(initial, pid: pid, until: deadline) }
+    }
+
+    private static func presetOrder(_ labels: [String], pid: Int32,
+                                    until deadline: ContinuousClock.Instant) async throws -> [String] {
+        try await wait(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                       "Availability did not show all three presets") {
+            let rows = labels.compactMap { label -> (label: String, y: CGFloat)? in
+                guard let row = control(label, role: kAXMenuItemRole, pid: pid),
+                      let position = attribute(row, kAXPositionAttribute),
+                      CFGetTypeID(position) == AXValueGetTypeID() else { return nil }
+                var point = CGPoint.zero
+                guard AXValueGetValue(position as! AXValue, .cgPoint, &point) else { return nil }
+                return (label, point.y)
+            }
+            guard rows.count == labels.count else { return nil }
+            return rows.sorted { $0.y < $1.y }.map(\.label)
+        }
     }
 
     private static func openAvailability(_ pid: Int32, until deadline: ContinuousClock.Instant) async throws {

@@ -64,11 +64,13 @@ extension MacOSProbeInput {
             return
         }
         let claimProbe = environment["CATE_NATIVE_APP_SHELL_PANEL_CLAIMS"]
-        if ["browser-only", "browser-zoom", "browser-zoom-out", "browser-zoom-burst"].contains(claimProbe ?? "") {
+        if ["browser-only", "browser-clipboard", "browser-zoom", "browser-zoom-out", "browser-zoom-burst"]
+            .contains(claimProbe ?? "") {
+            let clipboardOnly = claimProbe == "browser-clipboard"
             let zoomOnly = claimProbe != "browser-only"
             let zoomOut = claimProbe == "browser-zoom-out"
             let zoomSteps = claimProbe == "browser-zoom-burst" ? 3 : 1
-            let origin = try AppShellBrowserOrigin(panelClaims: true)
+            let origin = try AppShellBrowserOrigin(panelClaims: !clipboardOnly, clipboard: clipboardOnly)
             defer { origin.stop() }
             let clock = ContinuousClock()
             let port: NWEndpoint.Port = try await waitFor(
@@ -79,18 +81,40 @@ extension MacOSProbeInput {
             }
             let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
             let window = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
+            if clipboardOnly {
+                try await verifyBrowserClipboard(origin: origin, in: window, app: app, pid: pid, until: deadline)
+                try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+                try MacOSWindowProbe.printJSON(["browserCopiedExactFixtureText": true, "browserPastedExactFixtureText": true])
+                return
+            }
             try await verifyBrowserClaims(origin: origin, in: window, workspace: workspace, app: app, pid: pid,
-                                          checkFindShortcut: !zoomOnly, zoomOut: zoomOut, zoomSteps: zoomSteps,
-                                          until: deadline)
+                                          checkFindShortcut: !zoomOnly, checkZoom: zoomOnly, zoomOut: zoomOut,
+                                          zoomSteps: zoomSteps, until: deadline)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            var result = ["browserZoomKeptCanvasZoom": true, "browserPageFocusedWithoutClick": true]
-            if zoomSteps == 3 { result["browserZoomBurstReached150Percent"] = true }
-            if !zoomOnly { result["browserReceivedUnclaimedShortcut"] = true }
+            var result = ["browserPageFocusedWithoutClick": true]
+            if zoomOnly {
+                result["browserZoomKeptCanvasZoom"] = true
+                result["browserZoomResetKeptCanvasZoom"] = true
+                if zoomSteps == 3 { result["browserZoomBurstReached150Percent"] = true }
+            } else {
+                result["browserReceivedUnclaimedShortcut"] = true
+                result["browserReceivedModifiedAndNavigationKeys"] = true
+            }
             try MacOSWindowProbe.printJSON(result)
             return
         }
         if environment["CATE_NATIVE_APP_SHELL_MESSAGE_DIALOG"] == "1" {
             try await verifyMessageDialog(app: app, pid: pid, report: report, workspace: workspace, until: deadline)
+            return
+        }
+        if environment["CATE_NATIVE_APP_SHELL_CLI_REINSTALL"] == "1" {
+            try await verifyCliSkillReinstall(workspace: workspace, app: app, pid: pid, until: deadline)
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+            try MacOSWindowProbe.printJSON([
+                "reinstalledOneAgentTarget": true,
+                "restoredExactSkillBytes": true,
+                "keptNeighboringFile": true,
+            ])
             return
         }
         if environment["CATE_NATIVE_APP_SHELL_CLI_SETTINGS"] == "1" {
@@ -1255,7 +1279,8 @@ extension MacOSProbeInput {
     @MainActor
     private static func verifyBrowserClaims(origin: AppShellBrowserOrigin, in window: AXUIElement,
                                             workspace: URL, app: AXUIElement, pid: Int32,
-                                            checkFindShortcut: Bool = true, zoomOut: Bool = false, zoomSteps: Int = 1,
+                                            checkFindShortcut: Bool = true, checkZoom: Bool = true,
+                                            zoomOut: Bool = false, zoomSteps: Int = 1,
                                             until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         let _: AppShellBrowserOrigin.PageMetrics = try await waitFor(
@@ -1265,9 +1290,7 @@ extension MacOSProbeInput {
             return origin.metrics
         }
         let count = try revealedPanelCount(in: window, pid: pid)
-        let zoom = try await canvasZoom(app: app, pid: pid, until: deadline)
         let page = try await waitForBrowserPageKeyboard(in: window, app: app, pid: pid, until: deadline)
-        guard let bounds = screenBounds(page) else { throw ProbeError("the visible Browser page had no screen bounds") }
         trace("the fixture page acquired keyboard focus without a click")
         if checkFindShortcut {
             try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
@@ -1279,7 +1302,26 @@ extension MacOSProbeInput {
                 return origin.findShortcutReceipts == 1 ? true : nil
             }
             try requireNoFilesPanel(in: window, count: count, pid: pid)
+            let keys: [(code: CGKeyCode, flags: CGEventFlags, receipt: String)] = [
+                (try layoutKeyCode(for: "k"), .maskControl, "control-k"),
+                (try layoutKeyCode(for: "j"), .maskAlternate, "option"),
+                (53, [], "escape"),
+                (121, [], "page-down"),
+            ]
+            for key in keys {
+                try postAppShellKey(key.code, flags: key.flags, to: window, app: app, pid: pid, until: deadline)
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                    failure: "the web page did not receive \(key.receipt)"
+                ) {
+                    if let failure = origin.failure { throw ProbeError(failure) }
+                    return origin.keyReceipts.contains(key.receipt) ? true : nil
+                }
+            }
         }
+        guard checkZoom else { return }
+        let zoom = try await canvasZoom(app: app, pid: pid, until: deadline)
+        guard let bounds = screenBounds(page) else { throw ProbeError("the visible Browser page had no screen bounds") }
         try await clock.sleep(for: .milliseconds(200))
         guard let before = origin.metrics else { throw ProbeError("the Browser did not retain its initial viewport") }
         let zoomKey = try zoomOut ? layoutKeyCode(for: "-") : (try? layoutKeyCode(for: "=")) ?? layoutKeyCode(for: "+")
@@ -1290,16 +1332,19 @@ extension MacOSProbeInput {
         for _ in 0..<zoomSteps {
             try postAppShellKey(zoomKey, flags: .maskCommand, to: window, app: app, pid: pid, until: deadline)
         }
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(8))),
-            failure: "the fixture Browser did not persist page zoom at \(Int(expected * 100))%"
-        ) {
-            let snapshot = try JSONDecoder().decode(BrowserFixtureDocument.self, from: Data(contentsOf: document))
-            let browsers = snapshot.document.panels.values.compactMap(\.fields.browser)
-                .filter { $0.tabs.contains { $0.url.hasSuffix(origin.page) } }
-            guard browsers.count == 1, let browser = browsers.first else { return nil }
-            return browser.zoom == expected ? true : nil
+        func waitForPersistedZoom(_ expected: Double) async throws {
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "the fixture Browser did not persist page zoom at \(Int(expected * 100))%"
+            ) {
+                let snapshot = try JSONDecoder().decode(BrowserFixtureDocument.self, from: Data(contentsOf: document))
+                let browsers = snapshot.document.panels.values.compactMap(\.fields.browser)
+                    .filter { $0.tabs.contains { $0.url.hasSuffix(origin.page) } }
+                guard browsers.count == 1, let browser = browsers.first else { return nil }
+                return (browser.zoom ?? 1) == expected ? true : nil
+            }
         }
+        try await waitForPersistedZoom(expected)
         do {
             let _: Bool = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(8))),
@@ -1327,7 +1372,87 @@ extension MacOSProbeInput {
               abs(observed.width - bounds.width) <= 1, abs(observed.height - bounds.height) <= 1 else {
             throw ProbeError("the Browser zoom key also changed Canvas zoom or panel geometry")
         }
+        try postAppShellKey(try layoutKeyCode(for: "0"), flags: .maskCommand, to: window, app: app, pid: pid,
+                            until: deadline)
+        try await waitForPersistedZoom(1)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "Command-0 did not reset the live Browser viewport"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            guard let metrics = origin.metrics else { return nil }
+            return metrics.width == before.width && metrics.pixelRatio == before.pixelRatio ? true : nil
+        }
+        let resetPage = try await waitForBrowserPageKeyboard(in: window, app: app, pid: pid, until: deadline)
+        guard try await canvasZoom(app: app, pid: pid, until: deadline) == zoom,
+              let resetBounds = screenBounds(resetPage),
+              abs(resetBounds.width - bounds.width) <= 1, abs(resetBounds.height - bounds.height) <= 1 else {
+            throw ProbeError("resetting Browser zoom also changed Canvas zoom or panel geometry")
+        }
         try requireNoFilesPanel(in: window, count: count, pid: pid)
+    }
+
+    @MainActor
+    private static func verifyBrowserClipboard(origin: AppShellBrowserOrigin, in window: AXUIElement,
+                                               app: AXUIElement, pid: Int32,
+                                               until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        _ = try await waitForBrowserPageKeyboard(in: window, app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "the clipboard fixture field did not focus"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.clipboardReady ? true : nil
+        }
+        let pasteboard = NSPasteboard.general
+        let original = try ProbeClipboardSnapshot(pasteboard)
+        var fixtureChange: Int?
+        do {
+            try postAppShellKey(try layoutKeyCode(for: "a"), flags: .maskCommand, to: window, app: app, pid: pid,
+                                until: deadline)
+            guard pasteboard.changeCount == original.changeCount else {
+                throw ProbeError("the clipboard changed before the fixture copied")
+            }
+            try postAppShellKey(try layoutKeyCode(for: "c"), flags: .maskCommand, to: window, app: app, pid: pid,
+                                until: deadline)
+            let copied: Int = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "Command-C did not copy the exact selected Browser fixture text"
+            ) {
+                let count = pasteboard.changeCount
+                guard count != original.changeCount,
+                      pasteboard.string(forType: .string) == origin.copyText,
+                      pasteboard.changeCount == count else { return nil }
+                return count
+            }
+            fixtureChange = copied
+            guard pasteboard.changeCount == copied else {
+                throw ProbeError("the clipboard changed before the fixture pasted")
+            }
+            fixtureChange = pasteboard.clearContents()
+            guard pasteboard.setString(origin.pasteText, forType: .string) else {
+                throw ProbeError("could not write the synthetic Browser clipboard fixture")
+            }
+            fixtureChange = pasteboard.changeCount
+            try postAppShellKey(try layoutKeyCode(for: "a"), flags: .maskCommand, to: window, app: app, pid: pid,
+                                until: deadline)
+            guard pasteboard.changeCount == fixtureChange else {
+                throw ProbeError("the clipboard changed before Command-V")
+            }
+            try postAppShellKey(try layoutKeyCode(for: "v"), flags: .maskCommand, to: window, app: app, pid: pid,
+                                until: deadline)
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "Command-V did not paste the exact synthetic clipboard text into the Browser field"
+            ) {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.pastedFixture ? true : nil
+            }
+        } catch {
+            if let fixtureChange { try original.restore(pasteboard, after: fixtureChange) }
+            throw error
+        }
+        if let fixtureChange { try original.restore(pasteboard, after: fixtureChange) }
     }
 
     private static func verifySharedContextMenu(in window: AXUIElement, workspace: URL, app: AXUIElement,
@@ -1800,7 +1925,10 @@ private final class AppShellBrowserOrigin {
     }
 
     let page = "/app-shell-" + UUID().uuidString.lowercased()
+    let copyText = "cate-copy-" + UUID().uuidString.lowercased()
+    let pasteText = "cate-paste-" + UUID().uuidString.lowercased()
     private let panelClaims: Bool
+    private let clipboard: Bool
     private let listener: NWListener
     private let queue = DispatchQueue(label: "cate.fixture.app-shell-browser")
     private var connections: [ObjectIdentifier: NWConnection] = [:]
@@ -1808,12 +1936,16 @@ private final class AppShellBrowserOrigin {
     private(set) var port: NWEndpoint.Port?
     private(set) var pageRequests = 0
     private(set) var findShortcutReceipts = 0
+    private(set) var keyReceipts: Set<String> = []
+    private(set) var clipboardReady = false
+    private(set) var pastedFixture = false
     private(set) var metrics: PageMetrics?
     private(set) var failure: String?
     var heldChanges: Int { held.count }
 
-    init(panelClaims: Bool = false) throws {
+    init(panelClaims: Bool = false, clipboard: Bool = false) throws {
         self.panelClaims = panelClaims
+        self.clipboard = clipboard
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -1884,6 +2016,17 @@ private final class AppShellBrowserOrigin {
                         event.preventDefault();
                         fetch('\(page)/find-shortcut');
                     }
+                    let receipt;
+                    if (event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'k') {
+                        receipt = 'control-k';
+                    } else if (event.altKey && !event.ctrlKey && !event.metaKey) {
+                        receipt = 'option';
+                    } else if (event.key === 'Escape') {
+                        receipt = 'escape';
+                    } else if (event.key === 'PageDown') {
+                        receipt = 'page-down';
+                    }
+                    if (receipt) fetch('\(page)/key/' + receipt);
                 });
                 let last = '';
                 function reportViewport() {
@@ -1895,11 +2038,23 @@ private final class AppShellBrowserOrigin {
                 reportViewport();
                 setInterval(reportViewport, 100);
                 """ : ""
+            let clipboardField = clipboard ? """
+                <input id="clipboard" aria-label="Clipboard fixture" value="\(copyText)">
+                <script>
+                const field = document.getElementById('clipboard');
+                field.addEventListener('focus', () => fetch('\(page)/clipboard-ready'), {once: true});
+                field.addEventListener('input', () => {
+                    if (field.value === '\(pasteText)') fetch('\(page)/clipboard-pasted');
+                });
+                field.focus();
+                </script>
+                """ : ""
             send(connection, contentType: "text/html; charset=utf-8", body: """
                 <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
                 <style>html{background:#1d67bb}body{margin:0}
                 aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
                 html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}</style><aside></aside>
+                \(clipboardField)
                 <script>fetch('\(page)/change').then(r=>r.text()).then(body=>{
                 if(body==='paint')document.documentElement.classList.add('changed')});
                 \(claimsScript)</script>
@@ -1908,6 +2063,16 @@ private final class AppShellBrowserOrigin {
             held.append(connection)
         } else if panelClaims && line == "GET \(page)/find-shortcut HTTP/1.1" {
             findShortcutReceipts += 1
+            send(connection, contentType: "text/plain", body: "ok")
+        } else if panelClaims && line.hasPrefix("GET \(page)/key/") && line.hasSuffix(" HTTP/1.1") {
+            let receipt = String(line.dropFirst("GET \(page)/key/".count).dropLast(" HTTP/1.1".count))
+            keyReceipts.insert(receipt)
+            send(connection, contentType: "text/plain", body: "ok")
+        } else if clipboard && line == "GET \(page)/clipboard-ready HTTP/1.1" {
+            clipboardReady = true
+            send(connection, contentType: "text/plain", body: "ok")
+        } else if clipboard && line == "GET \(page)/clipboard-pasted HTTP/1.1" {
+            pastedFixture = true
             send(connection, contentType: "text/plain", body: "ok")
         } else if panelClaims && line.hasPrefix("GET \(page)/viewport/") && line.hasSuffix(" HTTP/1.1") {
             let values = line.dropFirst("GET \(page)/viewport/".count).dropLast(" HTTP/1.1".count).split(separator: "/")

@@ -59,6 +59,37 @@ extension MacOSProbeInput {
         ])
     }
 
+    static func verifyCliSkillReinstall(workspace: URL, app: AXUIElement, pid: Int32,
+                                        until deadline: ContinuousClock.Instant) async throws {
+        let bundle = workspace.deletingLastPathComponent().appendingPathComponent("reinstall-skill-bundle")
+        let expected = try Data(contentsOf: bundle.appendingPathComponent("skills/cate-cli/SKILL.md"))
+        let target = workspace.appendingPathComponent(".codex/skills/cate-cli")
+        let skill = target.appendingPathComponent("SKILL.md")
+        let ownership = target.appendingPathComponent(".cate-skill.json")
+        let neighbor = target.appendingPathComponent("notes.txt")
+        let notes = Data("Keep this neighboring file.\n".utf8)
+        let _: Bool = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(10))),
+            failure: "the runtime did not seed the private bundled skill"
+        ) {
+            guard FileManager.default.fileExists(atPath: ownership.path),
+                  (try? Data(contentsOf: skill)) == expected else { return nil }
+            return true
+        }
+        try Data("An edit to the private bundled skill.\n".utf8).write(to: skill, options: .atomic)
+        try notes.write(to: neighbor, options: .atomic)
+        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+        try await sidebarWaitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Agents settings", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("CLI", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reinstall skill", app: app, pid: pid, until: deadline)
+        try await sidebarWaitLabel("Reinstalled for 1 agent target.", present: true, app: app, pid: pid, until: deadline)
+        guard try Data(contentsOf: skill) == expected, try Data(contentsOf: neighbor) == notes else {
+            throw ProbeError("Reinstall skill did not restore the bundle bytes and preserve the neighboring file")
+        }
+        try await pressDesktopControl("Hide CLI", app: app, pid: pid, until: deadline)
+    }
+
     /// A switch's on state, as Accessibility reports it.
     private static func sidebarSwitchValue(_ element: AXUIElement) -> Bool? {
         let value = attribute(element, kAXValueAttribute)

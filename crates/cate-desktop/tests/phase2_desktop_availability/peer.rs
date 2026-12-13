@@ -154,6 +154,14 @@ impl AvailabilityPeer {
                 automatic: false,
             })
             .unwrap(),
+            runtime::MACHINE => {
+                let machine = if self.root.join("empty-device-roster").exists() {
+                    runtime::RuntimeMachine::new("Build Server", false)
+                } else {
+                    runtime::RuntimeMachine::new("Studio Mac.local", true)
+                };
+                runtime::Machine::reply(&machine).unwrap()
+            }
             runtime::LIFETIME_POLICY => {
                 self.read_attempts += 1;
                 // Keep the retry error observable until the signed probe has captured it.

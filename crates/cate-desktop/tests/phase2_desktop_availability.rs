@@ -78,6 +78,10 @@ async fn signed_availability_replaces_loading_with_the_error_and_a_manual_retry(
 #[tokio::test]
 async fn signed_availability_recovers_and_writes_only_the_typed_lifetime_policy() {
     let result = observe().await;
+    assert_eq!(result["laptopModePresent"], true, "{result}");
+    assert_eq!(result["laptopPresetsPresent"], true, "{result}");
+    assert_eq!(result["serverModePresent"], true, "{result}");
+    assert_eq!(result["recommendedPresetPresent"], true, "{result}");
     assert_eq!(result["automaticErrorVisible"], true, "{result}");
     assert_eq!(result["recoveredAutomatically"], true, "{result}");
     assert_eq!(result["commandRetentionChanged"], true, "{result}");

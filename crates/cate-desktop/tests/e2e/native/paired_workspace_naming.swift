@@ -27,7 +27,7 @@ struct PairedWorkspaceNamingProbe {
     private static func verify() async throws -> [String: Any] {
         let args = Array(CommandLine.arguments.dropFirst())
         guard args.count == 10,
-              ["folder", "rename", "join-success", "join-pending", "join-cancel", "sidebar-connection",
+              ["folder", "rename", "machine", "join-success", "join-pending", "join-cancel", "sidebar-connection",
                "sidebar-bulk-delete"].contains(args[0]) else {
             throw NamingProbeError("expected scenario, runtime name, scope label, app, data, engines, key, home, invitation, and log")
         }
@@ -117,6 +117,12 @@ struct PairedWorkspaceNamingProbe {
                     && labelled("Pairing code", role: kAXTextFieldRole, app: app, pid: pid) == nil,
             ]
         }
+        if args[0] == "machine" {
+            guard let machine = ProcessInfo.processInfo.environment["CATE_PAIRED_NAMING_MACHINE"],
+                  !machine.isEmpty else { throw NamingProbeError("the private runtime did not supply a machine name") }
+            return try await verifyMachine(machine, app: app, pid: pid,
+                                           workspaceLabels: [args[1], args[2]], until: deadline)
+        }
         let visible = try await namedRows(pid: pid, expected: args[1], until: deadline)
         var result: [String: Any] = [
             "runtimeFolderVisible": visible.contains(args[1]),
@@ -163,6 +169,28 @@ struct PairedWorkspaceNamingProbe {
             pid: pid, expected: custom, until: deadline, requireExpected: true
         ).contains(custom)
         return result
+    }
+
+    private static func verifyMachine(_ machine: String, app: AXUIElement, pid: Int32,
+                                      workspaceLabels: [String], until deadline: ContinuousClock.Instant) async throws
+        -> [String: Bool] {
+        let name = machine.lowercased()
+        // The narrow sidebar pill can truncate a long host name. The picker
+        // has room for the whole name.
+        let sidebarName = String(name.prefix(8))
+        func workspaceRow() async throws -> AXUIElement {
+            try await waitFor(until: deadline, "the paired workspace row did not appear") {
+                workspaceLabels.lazy.compactMap { labelled($0, role: kAXButtonRole, app: app, pid: pid) }.first
+            }
+        }
+        _ = try await waitForPaint(pid: pid, until: deadline, matching: { $0.contains(sidebarName) })
+        try click(try await workspaceRow(), pid: pid, right: true)
+        try click(try await control("Close Workspace", role: kAXMenuItemRole, app: app, pid: pid, until: deadline), pid: pid)
+        _ = try await waitForPaint(pid: pid, until: deadline, matching: { $0.contains(name) })
+        try press(try await workspaceRow(), pid: pid)
+        _ = try await control("Open Workspace…", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await waitForPaint(pid: pid, until: deadline, matching: { $0.contains(sidebarName) })
+        return ["sidebarComputerVisible": true, "pickerComputerVisible": true, "reopenedComputerVisible": true]
     }
 
     private static func verifyPendingJoin(

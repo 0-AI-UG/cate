@@ -11,7 +11,7 @@ use cate_foundation::{
     prepare_private_directory,
 };
 use cate_model::ClientId;
-use cate_protocol::ClientDeclaration;
+use cate_protocol::{ClientDeclaration, runtime_rpc::Machine};
 use cate_test_support::{FixtureProcess, TestRun};
 use serde_json::Value;
 use std::{
@@ -49,6 +49,15 @@ async fn signed_direct_workspace_retains_the_user_name_after_reopen() {
         "the native workspace menu must let the person give this paired workspace a name: {result}"
     );
     assert_eq!(result["customNameVisibleAfterReopen"], true, "{result}");
+}
+
+#[tokio::test]
+#[ignore = "requires an unlocked macOS console and signed fixture"]
+async fn signed_direct_workspace_shows_its_computer_after_reopen() {
+    let result = run_native("machine").await;
+    assert_eq!(result["sidebarComputerVisible"], true, "{result}");
+    assert_eq!(result["pickerComputerVisible"], true, "{result}");
+    assert_eq!(result["reopenedComputerVisible"], true, "{result}");
 }
 
 async fn run_native(scenario: &str) -> Value {
@@ -140,6 +149,29 @@ async fn run_native(scenario: &str) -> Value {
     .await
     .expect("private Direct runtime did not become trusted");
 
+    let machine = if scenario == "machine" {
+        let requests = owner.repository_requests();
+        let request = requests.call::<Machine>(&());
+        tokio::pin!(request);
+        let answer = timeout(Duration::from_secs(8), async {
+            loop {
+                tokio::select! {
+                    reply = &mut request => break reply.unwrap(),
+                    step = owner.step() => { step.unwrap(); }
+                }
+            }
+        })
+        .await
+        .expect("private Direct runtime did not report its machine");
+        Some(
+            answer
+                .name()
+                .expect("a named Mac fixture is required")
+                .to_owned(),
+        )
+    } else {
+        None
+    };
     let invitation_file = invitation_dir.join("invitation.txt");
     let code = fs::read_to_string(&invitation_file).unwrap();
     let invitation = parse_direct_invitation(code.trim()).unwrap();
@@ -232,6 +264,10 @@ async fn run_native(scenario: &str) -> Value {
     );
     let output = Command::new(helper)
         .arg(scenario)
+        .env(
+            "CATE_PAIRED_NAMING_MACHINE",
+            machine.as_deref().unwrap_or(""),
+        )
         .arg(
             sidebar
                 .as_ref()
@@ -273,6 +309,10 @@ async fn run_native(scenario: &str) -> Value {
     }
     let mut device = DesktopDevice::open(guest_config()).await.unwrap();
     let history = device.workspaces().history().list().await.unwrap();
+    if let Some(machine) = machine {
+        let computers = device.workspaces().history().computers().await.unwrap();
+        assert!(computers.contains(&(location.clone(), machine)));
+    }
     if matches!(scenario, "join-pending" | "join-cancel") {
         assert!(
             history.recent.is_empty() && history.sidebar.is_empty(),

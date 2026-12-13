@@ -1119,6 +1119,35 @@ esac
             .arg(&self.folder)
             .arg("--data-root")
             .arg(&self.data);
+        if self.kind == FixtureKind::Canvas
+            && std::env::var("CATE_NATIVE_APP_SHELL_CLI_REINSTALL").as_deref() == Ok("1")
+        {
+            let bundle = self.root.join("reinstall-skill-bundle");
+            let entry = "skills/cate-cli/SKILL.md";
+            let skill = b"---\nname: cate-cli\n---\nPrivate reinstall fixture.\n";
+            let license = b"Private fixture license.";
+            fs::create_dir_all(bundle.join("skills/cate-cli"))?;
+            fs::create_dir_all(bundle.join("licenses"))?;
+            fs::create_dir_all(self.folder.join(".codex"))?;
+            fs::write(bundle.join(entry), skill)?;
+            fs::write(bundle.join("licenses/fixture.txt"), license)?;
+            fs::write(
+                bundle.join(cate_foundation::ENGINE_SKILL_CATALOG),
+                serde_json::to_vec(&serde_json::json!({
+                    "schema": 2,
+                    "pending": [],
+                    "assets": [{
+                        "path": format!("assets/{entry}"),
+                        "sha256": cate_foundation::sha256_hex(skill),
+                        "source": "https://fixture.invalid/skill",
+                        "license": "MIT",
+                        "license_file": "assets/licenses/fixture.txt",
+                        "license_sha256": cate_foundation::sha256_hex(license),
+                    }],
+                }))?,
+            )?;
+            command.arg("--bundled-skills").arg(bundle);
+        }
         let launcher = std::env::var("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER").ok();
         if self.kind == FixtureKind::Canvas && launcher.as_deref() == Some("setup-navigation") {
             let agent = self.root.join("claude");
