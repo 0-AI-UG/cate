@@ -110,3 +110,25 @@ fn a_pan_key_moves_the_canvas_by_one_hundred_and_twenty_points() {
         });
     }
 }
+
+/// Electron enlarges up to 300%, with 60 points around the panels.
+#[test]
+fn zoom_to_fit_enlarges_a_small_panel() {
+    let mut app = App::start("zoom-to-fit", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXTextField", "Filter files");
+    app.key("escape");
+    // With one panel, and then with none selected, both keys show the same.
+    for clear in [false, true] {
+        if clear {
+            app.key("escape");
+        }
+        for key in ["cmd-1", "cmd-2"] {
+            app.click("AXButton", "Reset Zoom");
+            zoomed_to(&mut app, "100%");
+            app.key(key);
+            zoomed_to(&mut app, "110%");
+        }
+    }
+}

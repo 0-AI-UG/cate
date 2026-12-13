@@ -348,6 +348,8 @@ Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser ar
 
 - Shift with an arrow key moves the canvas in the Rust desktop by 120 points instead of 100, as in Electron.
 
+- Zoom to Fit in the Rust desktop enlarges small panels up to 300%, and Zoom to Selection one panel up to 150%, as in Electron. Without a selection, Zoom to Selection shows every panel.
+
 - The canvas zoom buttons, menu items and keys in the Rust desktop add or take 10%, between 30% and 300%, as in Electron. The wheel, a pinch and Zoom to Fit keep to the same limits.
 
 - The trust question in the Rust desktop starts on Don't open and takes the arrow keys, Enter and Escape. Tab bars and the minimap follow the UI scale.

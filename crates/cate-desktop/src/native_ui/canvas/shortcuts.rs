@@ -1,6 +1,6 @@
 //! Runs the canvas actions of the shared registry from key presses.
 
-use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, ZOOM_STEP, canvas_bounds, tools::CanvasTool};
+use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, ZOOM_STEP, tools::CanvasTool};
 use crate::native_ui::shortcuts::canvas_action;
 use cate_desktop::{CanvasArrangement, CanvasDirection, CanvasViewport};
 use cate_model::{
@@ -57,25 +57,8 @@ impl WorkspaceCanvas {
             ZoomIn => self.zoom_by(ZOOM_STEP, window, cx),
             ZoomOut => self.zoom_by(-ZOOM_STEP, window, cx),
             ZoomReset => self.set_zoom(1.0, window, cx),
-            ZoomToFit => {
-                self.fit(window);
-                cx.notify();
-            }
-            ZoomToSelection => {
-                let selected = self.canvas().and_then(|canvas| {
-                    let nodes = canvas
-                        .nodes
-                        .iter()
-                        .filter(|(id, _)| self.selection.contains(*id))
-                        .map(|(id, node)| (id.clone(), node.clone()))
-                        .collect();
-                    canvas_bounds(&cate_model::Canvas { nodes })
-                });
-                if let Some(bounds) = selected {
-                    self.fit_rect(window, bounds);
-                    cx.notify();
-                }
-            }
+            ZoomToFit => self.zoom_to_fit(window, cx),
+            ZoomToSelection => self.zoom_to_selection(window, cx),
             FocusNext | FocusPrevious => self.cycle_node(action == FocusNext, window, cx),
             AutoLayout => self.arrange(CanvasArrangement::AutoLayout, window, cx),
             TidyGrid => self.arrange(CanvasArrangement::TidyGrid, window, cx),

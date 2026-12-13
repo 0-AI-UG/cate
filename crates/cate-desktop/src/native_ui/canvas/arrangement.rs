@@ -73,10 +73,7 @@ impl WorkspaceCanvas {
             MenuRow::new(
                 "canvas-menu-fit",
                 "Zoom to Fit",
-                cx.listener(|view, _: &Picked, window, cx| {
-                    view.fit(window);
-                    cx.notify();
-                }),
+                cx.listener(|view, _: &Picked, window, cx| view.zoom_to_fit(window, cx)),
             )
             .chord("cmd-1"),
             MenuRow::new(

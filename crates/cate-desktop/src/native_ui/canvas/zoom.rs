@@ -1,8 +1,63 @@
-use super::WorkspaceCanvas;
+use super::{MAX_ZOOM, MIN_ZOOM, WorkspaceCanvas, canvas_bounds};
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
-use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, div, prelude::*};
+use cate_model::{Canvas, Rect};
+use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div, prelude::*};
+
+/// Canvas points Zoom to Fit and Zoom to Selection leave around the panels.
+const FIT_PADDING: f64 = 60.0;
+/// One selected panel is not enlarged beyond this.
+const ONE_PANEL_ZOOM: f64 = 1.5;
+
+/// The zoom that shows `bounds` and its padding in a `width` by `height`
+/// scene, up to `limit` (legacy `fitRects`).
+fn fit_zoom(bounds: Rect, width: f64, height: f64, limit: f64) -> f64 {
+    (width / (bounds.width + 2.0 * FIT_PADDING))
+        .min(height / (bounds.height + 2.0 * FIT_PADDING))
+        .clamp(MIN_ZOOM, limit)
+}
 
 impl WorkspaceCanvas {
+    /// Shows every panel, enlarged up to the zoom limit.
+    pub(super) fn zoom_to_fit(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(bounds) = self.canvas().and_then(canvas_bounds) {
+            self.zoom_to(bounds, MAX_ZOOM, window, cx);
+        }
+    }
+
+    /// Shows the selected panels, or every panel without a selection.
+    pub(super) fn zoom_to_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let selected = self.canvas().map(|canvas| Canvas {
+            nodes: canvas
+                .nodes
+                .iter()
+                .filter(|(id, _)| self.selection.contains(*id))
+                .map(|(id, node)| (id.clone(), node.clone()))
+                .collect(),
+        });
+        let Some(selected) = selected.filter(|canvas| !canvas.nodes.is_empty()) else {
+            return self.zoom_to_fit(window, cx);
+        };
+        let limit = if selected.nodes.len() == 1 {
+            ONE_PANEL_ZOOM
+        } else {
+            MAX_ZOOM
+        };
+        if let Some(bounds) = canvas_bounds(&selected) {
+            self.zoom_to(bounds, limit, window, cx);
+        }
+    }
+
+    fn zoom_to(&mut self, bounds: Rect, limit: f64, window: &Window, cx: &mut Context<Self>) {
+        if self.gesture_active() {
+            return;
+        }
+        let (width, height) = self.scene_dimensions(window);
+        self.zoom = fit_zoom(bounds, width, height, limit);
+        self.center_on(bounds, window);
+        self.fitted = true;
+        cx.notify();
+    }
+
     /// The zoom card's percent (legacy): a click eases the zoom back to
     /// 100%. Its accessible value is the shown percent.
     pub(super) fn zoom_button(&self, cx: &Context<Self>) -> AnyElement {
@@ -32,5 +87,27 @@ impl WorkspaceCanvas {
             .on_click(cx.listener(|view, _, window, cx| view.set_zoom(1.0, window, cx)))
             .child(percent)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitting_enlarges_small_panels_up_to_the_limit() {
+        let bounds = |width, height| Rect {
+            x: -500.0,
+            y: 80.0,
+            width,
+            height,
+        };
+        let fit = |bounds, limit| fit_zoom(bounds, 1200.0, 800.0, limit);
+        // The padding counts in canvas points, so it scales with the panels.
+        assert_eq!(fit(bounds(480.0, 200.0), MAX_ZOOM), 2.0);
+        assert_eq!(fit(bounds(480.0, 200.0), ONE_PANEL_ZOOM), 1.5);
+        assert_eq!(fit(bounds(480.0, 680.0), MAX_ZOOM), 1.0);
+        assert_eq!(fit(bounds(100.0, 60.0), MAX_ZOOM), 3.0);
+        assert_eq!(fit(bounds(90_000.0, 60.0), MAX_ZOOM), 0.3);
     }
 }
