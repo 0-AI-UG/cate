@@ -3955,30 +3955,63 @@ relay forwards an end-to-end TLS byte stream; only the client and workspace
 engine terminate the inner TLS connection. Separate outer TLS connections
 authenticate access to the relay service. Rendezvous and relay services run in
 Rust on Tokio and [Hyper](https://github.com/hyperium/hyper), using HTTPS
-requests and streaming responses for signaling.
+requests and held polls for signaling. The service is `crates/cate-connect`, a
+separate deployable that no application crate depends on. Its
+[runbook](../crates/cate-connect/README.md) covers configuration and operation.
 
-Rendezvous contract (pinned mutual TLS, bounded JSON over HTTP/1.1):
+Who may do what (no accounts):
 
-- `POST /v1/runtime/register`: a runtime registers up to eight QUIC endpoints
-  for an opaque 32-byte workspace scope. The service derives the runtime key
-  from TLS and checks its registration grant for that scope. Advertisements
-  expire after 60 seconds. A new registration replaces that key and scope's
-  endpoints.
+| Party | Proof | May |
+| --- | --- | --- |
+| Any key | Outer TLS possession | Connect within the address and key limits. Nothing else |
+| Runtime | Its own key | Register, refresh and withdraw scopes under that key, upload the device keys of each scope, offer one pairing ticket per scope, poll its relay offers, send pushes while registered |
+| Granted device | Its key is in the newest registration | Look up that runtime and scope, request relay routes to it |
+| Guest with an invitation | Ticket in the newest registration | Request a bounded number of pairing routes to that runtime and scope |
+
+Scopes are filed under the registering key, so a scope chosen by two runtimes
+names two registrations. A stranger's registration cannot reach a device that
+asks for the pinned runtime key.
+
+Rendezvous contract (pinned mutual TLS with raw Ed25519 keys, one bounded JSON
+request per HTTP/1.1 connection):
+
+- `POST /v1/runtime/register`: scope, up to eight QUIC endpoints, up to 128
+  device keys and an optional pairing ticket. The service derives the runtime
+  key from TLS. A registration expires after 60 seconds and replaces the former
+  one of that key and scope whole, so a device key left out is withdrawn and its
+  undelivered offers are dropped. The reply says whether the service sends
+  pushes.
+- `POST /v1/runtime/withdraw`: ends the registration at once.
 - `POST /v1/workspace/lookup`: a device posts the pinned runtime key and scope.
-  Endpoints are returned only when the device has a grant for that pair.
-  Absent, expired and ungranted advertisements all return the same HTTP 404.
-  The device still pins the runtime during QUIC authentication.
-- `POST /v1/workspace/relay`: after Direct reachability expires, a device
-  requests one relay route with the same key and scope. The service checks the
-  device's grant and creates one expiring route for the two authenticated peers.
+  Endpoints are returned only to a granted device. Absent, expired and ungranted
+  registrations all return the same HTTP 404. The device still pins the runtime
+  during QUIC authentication.
+- `POST /v1/workspace/relay`: after Direct reachability expires, a granted
+  device requests one relay route with the same key and scope. The service
+  creates one expiring route for the two authenticated keys. A newer request
+  replaces the device's undelivered offer.
+- `POST /v1/workspace/pair`: a guest without a grant posts key, scope and
+  ticket and gets a pairing route. The same 404 answers a wrong ticket.
 - `POST /v1/runtime/relay/next`: the runtime polls with its scope. The service
-  derives the runtime key from TLS and delivers each offer once. Both replies
-  identify the route and requesting device. An empty poll returns HTTP 204. A
-  denied request reveals no route.
-- Pairing grants and relay route delivery are separate service operations.
+  holds the poll for up to 25 seconds, delivers each offer once and answers HTTP
+  204 when none came. A newer poll ends an older one. An unregistered scope
+  returns 404, which tells a runtime to register again after a service restart.
+- Both offer replies identify the route, the requesting key and whether it is a
+  pairing route.
+- `POST /v1/runtime/push`: a registered runtime sends one device-sealed push.
+- HTTP 429 and 503 mean a limit was reached. Retry later.
 - Both peers use separately configured relay address and key pins. The runtime
   checks that the requesting device still has a live local grant before joining
-  and uses the same grant to fence the inner connection.
+  and uses the same grant to fence the inner connection. It joins a pairing
+  route only while that invitation is pending.
+
+Pairing through the relay: the ticket is HMAC-SHA256 under the invitation secret
+over a label, the scope and the runtime key. The inner TLS uses its own ALPN,
+pins the runtime key and accepts any guest key. The guest proves the invitation
+secret over the TLS exporter exactly as on the Direct pairing endpoint, and the
+runtime acknowledges after the durable grant. The runtime drops the ticket from
+its next registration when the invitation ends. The ticket is not an admission:
+a service that learned it can only reach the proof check.
 
 Publication: an explicitly configured runtime publishes its bound Direct
 endpoint when the listener starts serving. It refreshes every 30 seconds on
@@ -4004,7 +4037,10 @@ Relay admission (`cate-relay-admission/1` over pinned outer TLS):
   after this receipt and keeps its own key checks.
 - The route table is bounded. A parked join retires its route on disconnect,
   cancellation, handshake deadline or route expiry. The service owns
-  registration, listener concurrency and route identifier issuance.
+  registration, listener concurrency, forwarding limits and route identifier
+  issuance.
+- The outer TLS of the relay accepts any key. Only the two keys of a live route
+  can join it.
 
 Relay transport:
 
@@ -4072,7 +4108,7 @@ Cate Connect work without local discovery.
 
 - Shipping iOS enrollment and relay invitation exchange.
 - Native pairing, endpoint entry and relay service delivery in the desktop.
-- Production rendezvous and relay service deployment.
+- Deployment of the Cate Connect service, which the user decides.
 - Portable invitation support for IPv6 link-local zones.
 
 ## Repository and review
@@ -4538,6 +4574,7 @@ crates/
     services/                     terminal, browser data/page control, agents
     panels/                       framework and six panel session types
     api/                          handlers calling the same domain operations
+  cate-connect/src/                Cate Connect service: rendezvous, relay, push
   cate-client/src/
     core/                         boot, injected ports, subscription lifetime
     connections/                  proxies, availability, reconnect, updates
@@ -5304,11 +5341,12 @@ UI notification methods. Do not reintroduce a Review API or editor-content API
 removed from the current model. Review remains recorded agent changes; repository
 comparisons and mutations remain separate repository views.
 
-Cate Connect services stay in their separate deployment repository. Define the new
-QUIC/rendezvous/TCP relay and push contracts in cate-protocol, export the
-service-facing schema and run a local stand-in in tests. Coordinate its release
-with the native clients; successful workspace communication must never rely on the
-old WebRTC/Noise service protocol.
+The Cate Connect service lives in `crates/cate-connect` as its own deployable.
+Define the rendezvous, relay and push contracts in cate-protocol, put the
+encryption both sides need in cate-transport and start the real service in
+tests. Coordinate its release with the native clients. The Electron service in
+its own repository keeps running unchanged; workspace communication must never
+rely on its WebRTC/Noise protocol.
 
 ## Test system
 

@@ -388,11 +388,38 @@ It shows public device state, requests confirmation before revocation, and
 copies a freshly issued code or link on an explicit action. View snapshots carry
 public status only.
 
-Cate Connect is a separate deployment. Runtime registration proves ownership of
-the advertised identity. Rendezvous exchanges endpoints; relays forward encrypted
-workspace traffic without terminating its inner TLS. Service compromise can
-prevent delivery but cannot impersonate a pinned peer or read workspace traffic.
-Push delivery carries only device-sealed content and opaque delivery targets.
+Cate Connect is a separate deployment built from `crates/cate-connect` in this
+workspace. It shares the wire contract with its peers through `cate-protocol` and
+`cate-transport`. No application links it. It is independent of the Electron
+app's service, which speaks another protocol. Rendezvous exchanges endpoints;
+relays forward encrypted workspace traffic without terminating its inner TLS.
+Service compromise can prevent delivery but cannot impersonate a pinned peer or
+read workspace traffic. Push delivery carries only device-sealed content and
+opaque delivery targets.
+
+Cate Connect has no accounts. A key proven in the TLS handshake is the only
+identity, and the runtime is the only authority over its workspace:
+
+- A runtime registers scopes under its own key. The service files a registration
+  under key and scope together, so nobody can claim or disturb another
+  runtime's scope.
+- The runtime uploads the device keys that may look the scope up with every
+  registration. The newest list replaces the former one; leaving a key out
+  withdraws it.
+- An unknown guest presents a route ticket derived one way from the invitation
+  secret. It opens a bounded number of relay routes to that runtime while the
+  runtime offers the invitation. The service cannot derive the secret from it,
+  and the runtime still demands the invitation proof inside the pinned inner
+  TLS.
+- The service grants nothing the runtime does not check again. It answers alike
+  for an absent, expired and ungranted workspace.
+
+The service keeps registrations, offers and routes in memory only. A runtime
+registers again after a restart, which restores everything. Only the service's
+private key is durable, because clients pin its public half. Every table, queue,
+connection count, byte rate and wait is bounded per address, per key or in total.
+Logs hold counts and error kinds, never keys, scopes, tickets, push targets or
+peer addresses.
 
 ### 7.8 Protocol
 
