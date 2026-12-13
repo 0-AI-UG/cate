@@ -15,6 +15,10 @@ extension MacOSProbeInput {
     }
 
     static func verifyShell(pid: Int32, report: URL, workspace: URL) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_SHELL_CANVAS_ZOOM"] == "1" {
+            try await verifyCanvasZoom(pid: pid)
+            return
+        }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_SHARED_SURFACES"] == "1" {
             try await verifySharedSurfaces(pid: pid)
             return
@@ -483,6 +487,166 @@ extension MacOSProbeInput {
             tabPresses: tabPresses, tooltipOnFocus: tooltipOnFocus, tooltipAfterEscape: tooltipAfterEscape,
             tooltipOnHover: tooltipOnHover
         ))
+    }
+
+    private static func verifyCanvasZoom(pid: Int32) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(85))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let title = try await desktopControl("Fixture Canvas", role: kAXRadioButtonRole, app: app,
+                                             pid: pid, until: deadline, activate: true)
+        let window = title.window
+        let left = "Left Fixture Panel"
+        let right = "Right Fixture Panel"
+        guard let windowID = appShellWindowID(window, pid: pid), let windowFrame = screenBounds(window),
+              let bar = ownedElement(title.element, kAXParentAttribute, pid: pid),
+              attribute(bar, kAXRoleAttribute) as? String == kAXTabGroupRole,
+              let tabBar = screenBounds(bar), windowFrame.maxY > tabBar.maxY else {
+            throw ProbeError("the fixture Canvas did not expose its scene bounds")
+        }
+        // The singly docked Canvas fills the space directly underneath its tab bar.
+        let scene = CGRect(x: tabBar.minX, y: tabBar.maxY, width: tabBar.width,
+                           height: windowFrame.maxY - tabBar.maxY)
+        func frame(_ name: String) throws -> CGRect? {
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  let tab = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: name),
+                  let group = ownedElement(tab, kAXParentAttribute, pid: pid),
+                  attribute(group, kAXRoleAttribute) as? String == kAXTabGroupRole,
+                  let bounds = screenBounds(group), !bounds.isEmpty else { return nil }
+            return bounds
+        }
+        func settled(_ name: String) async throws -> CGRect {
+            try await waitForPanelToStandStill(name, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+            guard let bounds = try frame(name) else { throw ProbeError("the settled \(name) tab lost its bounds") }
+            return bounds
+        }
+        func key(_ code: CGKeyCode, _ flags: CGEventFlags = .maskCommand) async throws {
+            try await pressShortcut(code, flags: flags, app: app, pid: pid, until: deadline)
+        }
+        func focusCanvas() async throws {
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            let candidates = [0.2, 0.8, 0.5].map { x in
+                CGPoint(x: scene.minX + x * scene.width, y: scene.minY + 0.84 * scene.height)
+            }
+            guard let point = candidates.first(where: { point in
+                var hit: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                      let hit, owns(hit, pid: pid) else { return false }
+                if CFEqual(hit, window) { return true }
+                guard attribute(hit, kAXRoleAttribute) as? String == kAXGroupRole,
+                      [kAXTitleAttribute, kAXDescriptionAttribute].allSatisfy({
+                          (attribute(hit, $0) as? String ?? "").isEmpty
+                      }), let bounds = screenBounds(hit) else { return false }
+                return bounds.width >= scene.width * 0.9 && bounds.height >= scene.height * 0.9
+            }) else { throw ProbeError("the fixture Canvas did not have an empty focus target") }
+            let hitArea = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: hitArea)
+            defer { restore() }
+            try auditInputFocus("focus empty Canvas", pid: pid, expectedWindow: window)
+            _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                             page: hitArea, click: true, wheel: false, physicalInput: true,
+                                             deadline: deadline)
+        }
+
+        try await pressMenu("View", "Reset Zoom", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
+        try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(110, app: app, pid: pid, until: deadline)
+        try await pressMenu("View", "Zoom Out", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
+        for (steps, button, limit) in [(-7, "Zoom Out", 30), (20, "Zoom In", 300)] {
+            try await stepCanvasZoom(steps, app: app, pid: pid, until: deadline)
+            try await pressDesktopControl(button, app: app, pid: pid, until: deadline)
+            try await waitForCanvasZoom(limit, app: app, pid: pid, until: deadline)
+            guard try await canvasZoom(app: app, pid: pid, until: deadline) == "\(limit)%" else {
+                throw ProbeError("the Canvas zoom card stepped past its \(limit)% limit")
+            }
+        }
+        trace("Canvas zoom stepped by ten points in the View menu and card, clamping at 30% and 300%")
+
+        // The fixture seeds two 240×160 panels whose combined bounds are 520×160.
+        let fitZoom = min(3.0, max(0.3, min(scene.width / 640, scene.height / 280)))
+        let expectedFit = Int((fitZoom * 100).rounded())
+        try await zoomCanvasToFit(app: app, pid: pid, in: window, until: deadline)
+        let fitLeft = try await settled(left)
+        let fitRight = try await settled(right)
+        let fitLabel = try await canvasZoom(app: app, pid: pid, until: deadline)
+        guard let fitPercent = Int(fitLabel.dropLast()), abs(fitPercent - expectedFit) <= 1,
+              abs(fitLeft.union(fitRight).midX - scene.midX) < 3 else {
+            throw ProbeError("Canvas Fit showed \(fitLabel); 60-point padding predicts \(expectedFit)% centered in \(scene)")
+        }
+        trace("Canvas Fit framed both fixture panels with 60 canvas points of padding at \(fitLabel)")
+
+        try await stepCanvasZoom(-1, app: app, pid: pid, until: deadline)
+        try await focusCanvas()
+        let start = try await settled(right)
+        let route: [(CGKeyCode, CGFloat, CGFloat)] = [(124, -120, 0), (125, -120, -120), (123, 0, -120), (126, 0, 0)]
+        for (code, x, y) in route {
+            try await key(code, .maskShift)
+            let _: CGRect = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                               failure: "Canvas pan key \(code) did not reach offset (\(x), \(y))") {
+                guard let moved = try frame(right), abs(moved.midX - start.midX - x) < 2,
+                      abs(moved.midY - start.midY - y) < 2 else { return nil }
+                return moved
+            }
+            let moved = try await settled(right)
+            guard abs(moved.midX - start.midX - x) < 2, abs(moved.midY - start.midY - y) < 2 else {
+                throw ProbeError("Canvas pan key \(code) settled at (\(moved.midX - start.midX), \(moved.midY - start.midY)) rather than (\(x), \(y))")
+            }
+        }
+        trace("each Canvas pan key moved by 120 screen points at 90%")
+
+        try await zoomCanvasToFit(app: app, pid: pid, in: window, until: deadline)
+        try await key(124) // Command-Right selects the right fixture panel.
+        guard min(scene.width / 360, scene.height / 280) > 1.5 else {
+            throw ProbeError("the fixture Canvas is too small to exercise the single-panel 150% cap")
+        }
+        let _: CGRect = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                           failure: "Command-Right did not center the right fixture panel") {
+            guard let selected = try frame(right), abs(selected.midX - scene.midX) < 3 else { return nil }
+            return selected
+        }
+        try await key(try layoutKeyCode(for: "2"))
+        try await waitForCanvasZoom(150, app: app, pid: pid, until: deadline)
+        try await key(53, []) // Escape clears Canvas selection.
+        try await key(try layoutKeyCode(for: "2"))
+        try await waitForCanvasZoom(fitPercent, app: app, pid: pid, until: deadline)
+        _ = try await settled(left)
+        _ = try await settled(right)
+        trace("Zoom to Selection capped one panel at 150% and fit both panels after clearing selection")
+
+        try await stepCanvasZoom(-5, app: app, pid: pid, until: deadline)
+        try await key(try layoutKeyCode(for: "l"), [.maskCommand, .maskShift])
+        let _: String = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                           failure: "Auto Layout did not change Canvas zoom from 50%") {
+            guard let reset = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Reset Zoom"),
+                  let zoom = attribute(reset, kAXValueAttribute) as? String, zoom != "50%" else { return nil }
+            return zoom
+        }
+        let arranged = try await [settled(left), settled(right)]
+        let arrangedZoom = try await canvasZoom(app: app, pid: pid, until: deadline)
+        try await zoomCanvasToFit(app: app, pid: pid, in: window, until: deadline)
+        let fitted = try await [settled(left), settled(right)]
+        let fittedZoom = try await canvasZoom(app: app, pid: pid, until: deadline)
+        guard arrangedZoom != "50%", arrangedZoom == fittedZoom,
+              zip(arranged, fitted).allSatisfy({ abs($0.midX - $1.midX) < 2 && abs($0.midY - $1.midY) < 2 }) else {
+            throw ProbeError("Auto Layout ended at \(arrangedZoom), then explicit Fit produced \(fittedZoom) or moved a panel")
+        }
+        trace("Auto Layout ended with the same zoom and panel positions as explicit Fit")
+
+        try await stepCanvasZoom(-5, app: app, pid: pid, until: deadline)
+        try await key(123, .maskShift)
+        let away = try await settled(left)
+        try await pressDesktopControl("Reveal \(left)", app: app, pid: pid, until: deadline)
+        let revealed = try await settled(left)
+        try await waitForCanvasZoom(50, app: app, pid: pid, until: deadline)
+        guard abs(revealed.midX - scene.midX) < 3, abs(revealed.midX - away.midX) > 3 else {
+            throw ProbeError("Reveal did not center the panned panel at the existing zoom")
+        }
+        try MacOSWindowProbe.printJSON(["minimumZoom": 30, "maximumZoom": 300, "panPoints": 120,
+                                       "fitPercent": fitPercent, "onePanelFitLimit": 150, "revealZoom": 50])
     }
 
     private static func verifyCanvasCapture(pid: Int32, workspace: URL, probe: String) async throws {

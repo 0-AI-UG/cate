@@ -465,6 +465,7 @@ struct PairedWorkspaceNamingProbe {
                 throw NamingProbeError("could not construct pointer input for the selected workspace")
             }
             event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
             event.post(tap: .cghidEventTap)
         }
     }
@@ -475,6 +476,7 @@ struct PairedWorkspaceNamingProbe {
                   let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
                 throw NamingProbeError("the paired workspace lost keyboard focus")
             }
+            event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
             event.post(tap: .cghidEventTap)
         }
     }

@@ -1351,6 +1351,15 @@ int main(void) {
                 "if printf '\\033[13;2u' | /usr/bin/cmp -s \"$shift_bytes\" -; then printf 'CATEPTYSHIFTENTER\\n'; ",
                 "else printf 'CATEPTYSHIFTMISMATCH\\n'; fi; ",
                 "/usr/bin/od -An -v -tx1 \"$shift_bytes\"; ",
+                "if [ \"${1:-}\" = burst ]; then ",
+                "/bin/stty min 0 time 50 || exit; ",
+                ": > \"$HOME/terminal-burst-ready\" || exit; ",
+                "burst=\"$HOME/terminal-burst.part\"; ",
+                "/bin/dd bs=1 count=1 of=\"$burst\" 2>/dev/null || exit; ",
+                "if [ -s \"$burst\" ]; then ",
+                "/bin/stty min 0 time 10 || exit; ",
+                "/bin/dd bs=1 count=64 >> \"$burst\" 2>/dev/null || exit; fi; ",
+                "/bin/mv \"$burst\" \"$HOME/terminal-burst.raw\" || exit; fi; ",
                 "/bin/stty sane; IFS= read -r keep",
             )),
             FixtureKind::TerminalFit => Some(concat!(
@@ -1408,6 +1417,11 @@ int main(void) {
                 .args(["--shell", "/bin/sh", "--shell-home"])
                 .arg(&self.root)
                 .args(["--shell-arg=-c", script]);
+            if self.kind == FixtureKind::TerminalKeyboard
+                && std::env::var("CATE_NATIVE_TERMINAL_BURST").as_deref() == Ok("1")
+            {
+                command.args(["--shell-arg=terminal-keyboard", "--shell-arg=burst"]);
+            }
         } else if self.kind == FixtureKind::WorktreeIntegration
             && std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE")
                 .is_ok_and(|mode| mode.starts_with("repository-"))

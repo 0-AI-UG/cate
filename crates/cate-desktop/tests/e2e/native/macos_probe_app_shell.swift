@@ -957,7 +957,8 @@ extension MacOSProbeInput {
         let clock = ContinuousClock()
         let panelClaims = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_PANEL_CLAIMS"] == "1"
         let menuMode = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_SHARED_MENU"]
-        if menuMode != "home-ax" {
+        let menuOnly = menuMode == "only" || menuMode == "home-ax"
+        if !menuOnly {
             try await enableQuitWarning(app: app, pid: pid, until: deadline)
         }
         if panelClaims {
@@ -986,23 +987,19 @@ extension MacOSProbeInput {
         if sharedMenu {
             try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline,
                                               homeOnly: menuMode == "home-ax")
-            if menuMode == "home-ax" {
+            if menuOnly {
                 try await pressDesktopControl("Focus terminal", app: app, pid: pid, until: deadline)
                 try postAppShellKey(try layoutKeyCode(for: "c"), flags: .maskControl,
                                     to: first, app: app, pid: pid, until: deadline)
                 let _: Bool = try await waitFor(
                     until: min(deadline, clock.now.advanced(by: .seconds(6))),
-                    failure: "the Tab Menu fixture's running command did not stop before Quit"
+                    failure: "the shared menu fixture's running command did not stop before Quit"
                 ) {
                     try unique(in: first, pid: pid, role: kAXRadioButtonRole, label: "sleep") == nil ? true : nil
                 }
                 try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-                try MacOSWindowProbe.printJSON(["tabMenuHomeAXFocused": true])
-                return
-            }
-            if menuMode == "only" {
-                try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-                try MacOSWindowProbe.printJSON(["sharedContextMenuAccepted": true])
+                let result = menuMode == "home-ax" ? "tabMenuHomeAXFocused" : "sharedContextMenuAccepted"
+                try MacOSWindowProbe.printJSON([result: true])
                 return
             }
             try await pressDesktopControl("Focus terminal", app: app, pid: pid, until: deadline)
@@ -1407,9 +1404,17 @@ extension MacOSProbeInput {
         let pasteboard = NSPasteboard.general
         let original = try ProbeClipboardSnapshot(pasteboard)
         var fixtureChange: Int?
+        func checkCancellation() throws {
+            if let path = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_CANCEL_FILE"],
+               FileManager.default.fileExists(atPath: path) {
+                throw ProbeError("signed focus audit interrupted: clipboard probe cancelled")
+            }
+        }
         do {
+            try checkCancellation()
             try postAppShellKey(try layoutKeyCode(for: "a"), flags: .maskCommand, to: window, app: app, pid: pid,
                                 until: deadline)
+            try checkCancellation()
             guard pasteboard.changeCount == original.changeCount else {
                 throw ProbeError("the clipboard changed before the fixture copied")
             }
@@ -1420,10 +1425,12 @@ extension MacOSProbeInput {
                 failure: "Command-C did not copy the exact selected Browser fixture text"
             ) {
                 let count = pasteboard.changeCount
-                guard count != original.changeCount,
-                      pasteboard.string(forType: .string) == origin.copyText,
-                      pasteboard.changeCount == count else { return nil }
-                return count
+                if count != original.changeCount, pasteboard.string(forType: .string) == origin.copyText,
+                   pasteboard.changeCount == count {
+                    fixtureChange = count
+                }
+                try checkCancellation()
+                return fixtureChange
             }
             fixtureChange = copied
             guard pasteboard.changeCount == copied else {
@@ -1434,8 +1441,10 @@ extension MacOSProbeInput {
                 throw ProbeError("could not write the synthetic Browser clipboard fixture")
             }
             fixtureChange = pasteboard.changeCount
+            try checkCancellation()
             try postAppShellKey(try layoutKeyCode(for: "a"), flags: .maskCommand, to: window, app: app, pid: pid,
                                 until: deadline)
+            try checkCancellation()
             guard pasteboard.changeCount == fixtureChange else {
                 throw ProbeError("the clipboard changed before Command-V")
             }
@@ -1445,6 +1454,7 @@ extension MacOSProbeInput {
                 until: min(deadline, clock.now.advanced(by: .seconds(5))),
                 failure: "Command-V did not paste the exact synthetic clipboard text into the Browser field"
             ) {
+                try checkCancellation()
                 if let failure = origin.failure { throw ProbeError(failure) }
                 return origin.pastedFixture ? true : nil
             }

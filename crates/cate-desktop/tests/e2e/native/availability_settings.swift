@@ -264,6 +264,7 @@ struct AvailabilitySettingsProbe {
                                       mouseButton: .left) else {
                 throw AvailabilityProbeError("could not click \(label)")
             }
+            event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
             event.post(tap: .cghidEventTap)
             try await clock.sleep(for: .milliseconds(30))
         }

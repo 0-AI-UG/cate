@@ -727,6 +727,33 @@ import Vision
                 try await captureMarker("CATEPTYSHIFTENTER", excluding: "CATEPTYSHIFTMISMATCH", to: "shift-return.png")
             }
             keyboardStage("Shift-Return receipt read")
+            if ProcessInfo.processInfo.environment["CATE_NATIVE_TERMINAL_BURST"] == "1" {
+                guard let rawReceipt else { throw ProbeError("the Terminal burst needs its private PTY receipts") }
+                let ready = rawReceipt.appendingPathComponent("terminal-burst-ready")
+                let receipt = rawReceipt.appendingPathComponent("terminal-burst.raw")
+                let _: Bool = try await waitFor(until: deadline, failure: "the PTY was not ready for rapid typing") {
+                    FileManager.default.fileExists(atPath: ready.path) ? true : nil
+                }
+                let typed = "qwertyuiopasdfghjklzxcvbnm"
+                let events = try printableKeyEvents(typed)
+                try DisplayState().requireInputSession()
+                try auditInputFocus("Terminal key burst", pid: pid, expectedWindow: window)
+                guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true else {
+                    throw ProbeError("the owned Terminal lost its window before the key burst")
+                }
+                for event in events { event.postToPid(pid) }
+                keyboardStage("posted \(typed.utf8.count) printable keys without waiting between events")
+                let bytes: Data = try await waitFor(until: deadline, failure: "the PTY did not finish its raw burst read") {
+                    guard FileManager.default.fileExists(atPath: receipt.path) else { return nil }
+                    return try Data(contentsOf: receipt)
+                }
+                try bytes.write(to: report.appendingPathComponent("terminal-burst.raw"))
+                guard bytes == Data(typed.utf8) else {
+                    let hex = bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
+                    throw ProbeError("Terminal burst expected \(typed.utf8.count) ordered bytes, read \(bytes.count) [\(hex)]")
+                }
+                try MacOSWindowProbe.printJSON(["terminalBurstBytes": bytes.count])
+            }
         } else {
             // Standard macOS virtual key codes for the A key and Return. The
             // printable key also carries explicit Unicode for the fixture input.
@@ -1550,6 +1577,24 @@ import Vision
         down.postToPid(pid)
         try auditInputFocus("key up", pid: pid, expectedWindow: window)
         up.postToPid(pid)
+    }
+
+    private static func printableKeyEvents(_ text: String) throws -> [CGEvent] {
+        try text.flatMap { character -> [CGEvent] in
+            let code = try layoutKeyCode(for: character)
+            guard var unicode = character.utf16.first,
+                  let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
+                throw ProbeError("could not prepare printable key \(character)")
+            }
+            down.flags = []
+            up.flags = []
+            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unicode)
+            for event in [down, up] {
+                event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
+            }
+            return [down, up]
+        }
     }
 
     static func auditInputFocus(_ action: String, pid: Int32, expectedWindow: AXUIElement? = nil) throws {
@@ -3589,7 +3634,9 @@ import Vision
         let original = "CATECLOSEORIGINAL\n"
         let draft = "CATECLOSEDRAFT\n"
         let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"]
-        let immediateSave = keys == "clicked-save-immediate" || keys == "focused-save-immediate"
+        let typingAfterSave = keys == "focused-save-then-type"
+        let immediateSave = keys == "clicked-save-immediate" || keys == "focused-save-immediate" || typingAfterSave
+        let suffix = typingAfterSave ? "later" : ""
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         func openEditor(expected: String = original) async throws -> AXUIElement {
@@ -3671,6 +3718,7 @@ import Vision
             }
             if immediateSave {
                 let save = try layoutKeyCode(for: "s")
+                let laterKeys = try printableKeyEvents(suffix)
                 try DisplayState().requireInputSession()
                 try auditInputFocus("Return and immediate Command-S", pid: pid, expectedWindow: window)
                 guard let actual = focusedWindow(app, pid: pid), CFEqual(actual, window),
@@ -3685,6 +3733,9 @@ import Vision
                 returnUp.flags = []
                 saveDown.flags = .maskCommand
                 saveUp.flags = .maskCommand
+                for event in [returnDown, returnUp, saveDown, saveUp] {
+                    event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
+                }
                 returnDown.postToPid(pid)
                 // Post both events before reading AX or waiting for the draft.
                 let started = clock.now
@@ -3692,13 +3743,15 @@ import Vision
                 saveDown.postToPid(pid)
                 let dispatchTime = started.duration(to: clock.now).components
                 saveUp.postToPid(pid)
+                for event in laterKeys { event.postToPid(pid) }
                 let milliseconds = Double(dispatchTime.seconds) * 1_000 + Double(dispatchTime.attoseconds) / 1e15
                 trace("Immediate Editor save posted Return-up and Command-S-down in \(String(format: "%.3f", milliseconds)) ms")
+                if typingAfterSave { trace("posted the later text without reading AX after Command-S") }
             } else {
                 try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
             }
             _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                         until: deadline, expectedValue: draft, maximumWait: .seconds(6))
+                                         until: deadline, expectedValue: draft + suffix, maximumWait: .seconds(6))
             trace("Editor accepted the exact draft through \(keys) key events")
         }
 
@@ -3812,7 +3865,24 @@ import Vision
                 try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
             }
             let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not write the typed draft") {
-                try Data(contentsOf: file) == Data(draft.utf8) ? true : nil
+                let bytes = try Data(contentsOf: file)
+                if typingAfterSave, bytes == Data((draft + suffix).utf8) {
+                    throw ProbeError("the first Command-S saved text typed after the key press")
+                }
+                return bytes == Data(draft.utf8) ? true : nil
+            }
+            if typingAfterSave {
+                try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+                guard try Data(contentsOf: file) == Data(draft.utf8) else {
+                    throw ProbeError("the later Editor text no longer remained unsaved")
+                }
+                trace("the first Command-S wrote its exact draft and left the later text unsaved")
+                try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
+                let _: Bool = try await waitFor(until: deadline, failure: "the second Command-S did not write the later text") {
+                    try Data(contentsOf: file) == Data((draft + suffix).utf8) ? true : nil
+                }
+                try MacOSWindowProbe.printJSON(["firstSaveKeptLaterTextUnsaved": true, "secondSaveWroteLaterText": true])
+                return
             }
             var result = ["commandSSavedExactDraft": true]
             if keys == "focused-save-immediate" {
