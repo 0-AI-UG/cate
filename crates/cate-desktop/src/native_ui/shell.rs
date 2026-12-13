@@ -3,7 +3,7 @@
 //! It composes the views the other modules render; it owns no workspace state.
 
 use super::{
-    WorkspacesView, app_updates, bind_button_action,
+    RepositoryIntent, WorkspacesView, app_updates, bind_button_action,
     design::{
         self, ActiveCateTheme, Glyph,
         metrics::{
@@ -563,6 +563,7 @@ impl WorkspacesView {
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-dialog")))
+                    .track_focus(&self.overlay_focus)
                     .role(Role::Dialog)
                     .aria_label(title.clone())
                     .w(relative(0.92))
@@ -880,8 +881,37 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// Escape on a shell overlay (legacy): What's New closes; settings clears
-    /// its search first, then closes; Skills closes. The palette handles its own Escape.
+    /// Whether a dialog of `overlay_sized` covers the window's content.
+    fn overlay_shown(&self) -> bool {
+        self.whats_new_open
+            || shown_page(self.settings_page, self.open_pages()).is_some()
+            || self.repository.is_some()
+            || match &self.snapshot.screen {
+                super::Screen::Workspace { skills, share, .. } => {
+                    skills.catalog.open || share.open || self.snapshot.historical_usage.open
+                }
+                _ => false,
+            }
+    }
+
+    /// An overlay takes the keyboard when it opens and gives it back when it
+    /// closes (Electron `Modal`), so that no key reaches what it covers.
+    pub(super) fn hold_overlay_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay_shown() {
+            if self.overlay_before.is_none() {
+                self.overlay_before = Some(window.focused(cx));
+                self.overlay_focus.focus(window, cx);
+            }
+        } else if let Some(before) = self.overlay_before.take()
+            && let Some(before) = before
+            && (self.overlay_focus.contains_focused(window, cx) || window.focused(cx).is_none())
+        {
+            before.focus(window, cx);
+        }
+    }
+
+    /// Escape closes the shown overlay; settings clears its search first, and
+    /// the prices over Usage close alone. The palette handles its own Escape.
     pub(super) fn escape_overlay(
         &mut self,
         event: &gpui_kit::KeyDownEvent,
@@ -920,6 +950,20 @@ impl WorkspacesView {
         {
             let folder = folder.clone();
             self.toggle_skill_catalog(&folder, cx);
+        } else if let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen
+            && share.open
+        {
+            let (folder, intent) = (folder.clone(), ShareIntent::Toggle);
+            self.request(Request::Share { folder, intent }, cx);
+        } else if let Some((folder, _)) = &self.repository {
+            let (folder, intent) = (folder.clone(), RepositoryIntent::Close);
+            self.request(Request::Repository { folder, intent }, cx);
+        } else if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen
+            && self.snapshot.historical_usage.open
+        {
+            let folder = folder.clone();
+            let intent = self.snapshot.historical_usage.close_top();
+            self.request(Request::HistoricalUsage { folder, intent }, cx);
         } else if !self.clear_sidebar_selection(cx) {
             return;
         }

@@ -3,6 +3,7 @@
 //! prove.
 
 mod menus;
+mod overlays;
 
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{

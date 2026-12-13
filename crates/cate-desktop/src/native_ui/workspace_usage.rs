@@ -115,6 +115,15 @@ enum State {
 }
 
 impl UsageScreen {
+    /// Closes the custom prices over Usage, else Usage itself.
+    pub fn close_top(&self) -> UsageIntent {
+        if self.prices.open {
+            UsageIntent::Prices(PriceIntent::Toggle)
+        } else {
+            UsageIntent::Toggle
+        }
+    }
+
     #[cfg(test)]
     fn data(&self) -> Option<&UsageData> {
         match &self.state {
