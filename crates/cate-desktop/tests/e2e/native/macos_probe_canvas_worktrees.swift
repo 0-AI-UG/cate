@@ -701,6 +701,167 @@ extension MacOSProbeInput {
 
         trace("Round 6 repository fixture: \(mode)")
         switch mode {
+        case "repository-hook-responsiveness":
+            let clock = ContinuousClock()
+            let worktree = "fixture-hook"
+            let exclude = workspace.appendingPathComponent(".git/info/exclude")
+            try files.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let existingExcludes = (try? Data(contentsOf: exclude)) ?? Data()
+            try (existingExcludes + Data("\n/.cate/\n".utf8)).write(to: exclude)
+            _ = try await create(pull: false, keyboard: false, name: worktree)
+            let primary = try await git(["rev-parse", "HEAD"])
+            let topic = try await git(["rev-parse", worktree])
+            let release = root.appendingPathComponent("release-merge-hook")
+            defer { try? Data().write(to: release) }
+            let hookPID = root.appendingPathComponent("merge-hook.pid")
+            let hook = root.appendingPathComponent("fixture-hooks/pre-merge-commit")
+            try files.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try await git(["config", "--local", "core.hooksPath", hook.deletingLastPathComponent().path])
+            func shellPath(_ path: URL) -> String {
+                "'" + path.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            }
+            try Data("""
+                #!/bin/sh
+                printf '%s\\n' "$$" > \(shellPath(hookPID))
+                for step in $(/usr/bin/jot 600); do
+                  [ ! -f \(shellPath(release)) ] || exit 0
+                  /bin/sleep 0.1
+                done
+                exit 1
+                """.utf8).write(to: hook, options: .withoutOverwriting)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hook.path)
+            for command in ["hookready", "hookfirst"] {
+                let script = root.appendingPathComponent("fixture-bin/\(command)")
+                try Data("#!/bin/sh\nprintf '%s\\n' \"$PPID\" > \"$HOME/\(command).pid\"\n".utf8)
+                    .write(to: script, options: .withoutOverwriting)
+                try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            }
+            func receipt(_ name: String, at file: URL) async throws -> Int32 {
+                try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                                  failure: "no live PID receipt for \(name)") {
+                    guard let text = try? String(contentsOf: file, encoding: .utf8),
+                          let process = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                          process > 1, kill(process, 0) == 0 else { return nil }
+                    return process
+                }
+            }
+            func terminalCommand(_ name: String) async throws -> Int32 {
+                try await type(name)
+                try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+                return try await receipt(name, at: root.appendingPathComponent("\(name).pid"))
+            }
+            func addPrimaryPanel(_ label: String, kind: String) async throws {
+                if let window = focusedWindow(app, pid: pid),
+                   try unique(in: window, pid: pid, role: kAXMenuRole, label: "Worktrees") != nil {
+                    try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+                }
+                try await button(label)
+                if let primary = try? await desktopControl("fixture-main (primary)", role: kAXMenuItemRole,
+                                                           app: app, pid: pid, until: deadline,
+                                                           maximumWait: .seconds(2)) {
+                    try clickRepositoryFixture(primary.element, pid: pid)
+                }
+                if let placement = try? await desktopControl("Create new \(kind) at position 1", role: kAXButtonRole,
+                                                             app: app, pid: pid, until: deadline,
+                                                             maximumWait: .seconds(2)) {
+                    try press(placement.element, until: deadline, name: "Place \(kind) in the primary workspace")
+                }
+            }
+            func addTerminal() async throws {
+                let before = try snapshot().panels
+                try await addPrimaryPanel("Add Terminal", kind: "terminal")
+                let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                                                failure: "the workspace did not add a Terminal") {
+                    try snapshot().panels.contains { id, panel in
+                        before[id] == nil && panel.kind == "terminal" && panel.worktree == nil
+                    } ? true : nil
+                }
+            }
+            try await addTerminal()
+            try await button("Focus terminal")
+            let first = try await terminalCommand("hookready")
+            guard try await git(["status", "--porcelain"]).isEmpty else {
+                throw ProbeError("the primary fixture was dirty before requesting Merge")
+            }
+            try await openWorktrees()
+            try await more(worktree)
+            let merge: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "the linked worktree's actions did not expose a Merge destination"
+            ) {
+                guard let window = focusedWindow(app, pid: pid),
+                      let menu = try unique(in: window, pid: pid, role: kAXMenuRole, label: "Worktree Actions")
+                else { return nil }
+                return elements(menu, kAXChildrenAttribute).first { item in
+                    owns(item, pid: pid) && attribute(item, kAXRoleAttribute) as? String == kAXMenuItemRole
+                        && [kAXTitleAttribute, kAXDescriptionAttribute].contains {
+                            (attribute(item, $0) as? String)?.hasPrefix("Merge into ") == true
+                        }
+                }
+            }
+            try clickRepositoryFixture(merge, pid: pid)
+            let confirm: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "Merge did not ask for confirmation"
+            ) {
+                guard let window = focusedWindow(app, pid: pid),
+                      let menu = try unique(in: window, pid: pid, role: kAXMenuRole, label: "Worktrees")
+                else { return nil }
+                return try unique(in: menu, pid: pid, role: kAXButtonRole, label: "Merge")
+            }
+            try press(confirm, until: deadline, name: "Confirm the fixture merge")
+            let waitingHook: Int32
+            do {
+                waitingHook = try await receipt("the merge hook", at: hookPID)
+            } catch {
+                let head = (try? await git(["rev-parse", "HEAD"])).map { String(decoding: $0, as: UTF8.self) }
+                let status = (try? await git(["status", "--short"])).map { String(decoding: $0, as: UTF8.self) }
+                trace("merge hook did not wait. Current HEAD \(head ?? "unreadable"), "
+                      + "expected original \(String(decoding: primary, as: UTF8.self)), status \(status ?? "unreadable").")
+                try? await MacOSWindowProbe.capture(
+                    pid: pid, to: report.appendingPathComponent("merge-hook-start.png"), emitSummary: false,
+                    until: min(deadline, clock.now.advanced(by: .seconds(3))), desktop: true,
+                    expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first
+                )
+                throw error
+            }
+            trace("the Worktrees menu started the pre-merge-commit hook, PID \(waitingHook)")
+
+            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+            let firstFocus = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            try press(firstFocus.element, until: deadline, name: "Focus the original Terminal")
+            guard try await terminalCommand("hookfirst") == first else {
+                throw ProbeError("terminal input did not reach the shell that was already open")
+            }
+            trace("the existing shell received input while the merge hook waited")
+            try await addTerminal()
+            trace("the workspace opened a second Terminal while the merge hook waited")
+
+            try await addPrimaryPanel("Add Files Panel", kind: "files")
+            try await button("shared.txt")
+            let edited = "SAVED WHILE THE MERGE HOOK WAITED\n"
+            try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: "PRIMARY\n", to: edited,
+                                         app: app, pid: pid, until: deadline)
+            try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+            try await pressShortcut(try layoutKeyCode(for: "s"), app: app, pid: pid, until: deadline)
+            let file = workspace.appendingPathComponent("shared.txt")
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                                            failure: "Command-S did not save while the hook was waiting") {
+                (try? Data(contentsOf: file)) == Data(edited.utf8) ? true : nil
+            }
+            guard kill(waitingHook, 0) == 0, try await git(["rev-parse", "HEAD"]) == primary else {
+                throw ProbeError("the merge hook must still be waiting after both terminals and the save")
+            }
+            trace("Command-S wrote the exact text while the original merge hook still waited")
+            try Data().write(to: release, options: .withoutOverwriting)
+            try await awaitGit("the released merge did not finish with both expected parents") {
+                guard try await git(["rev-parse", "HEAD"]) != primary else { return false }
+                return try await git(["rev-parse", "HEAD^1", "HEAD^2"]) == primary + topic
+            }
+            guard try Data(contentsOf: file) == Data(edited.utf8) else {
+                throw ProbeError("the completed merge overwrote the Editor save")
+            }
+            trace("the released merge recorded both parents and kept the Editor save")
         case "repository-conflict":
             let parent = try await git(["rev-parse", "HEAD"])
             let other = try await git(["rev-parse", "fixture-conflicting"])
