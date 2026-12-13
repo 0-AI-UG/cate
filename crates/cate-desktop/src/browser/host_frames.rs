@@ -15,7 +15,8 @@ use cate_protocol::browser_host::{
 use cate_protocol::browser_host::{
     CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_CAPTURE_SIDE,
     MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_ZOOM_MILLIS,
-    MIN_PAGE_ZOOM_MILLIS, SET_PAGE_ZOOM,
+    MIN_PAGE_ZOOM_MILLIS, PRESS_PAGE_KEY, PageKeyPress, PageKeyUse, SET_PAGE_ZOOM,
+    decode_copied_len,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
@@ -211,6 +212,54 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
             .ok_or_else(|| invalid("invalid browser key request"))?;
         let record = [&[KEY_PAGE], header.as_slice(), text].concat();
         self.page_input(&record).await
+    }
+
+    /// Dispatch a press with modifiers or an Edit command. The answer says
+    /// what the page did with it and carries what the page copied.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn press_page(
+        &mut self,
+        navigation: u64,
+        press: &PageKeyPress,
+    ) -> io::Result<Result<(PageKeyUse, Option<String>), PageScrollOutcome>> {
+        let request = press
+            .encode(navigation)
+            .ok_or_else(|| invalid("invalid browser key press"))?;
+        if self.pending.is_some() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
+        self.exchange(
+            DEADLINE,
+            "browser key press deadline",
+            async |input, output| {
+                input.write_all(&[PRESS_PAGE_KEY]).await?;
+                input.write_all(&request).await?;
+                input.flush().await?;
+                match status(output.read_u8().await?)? {
+                    ProbeFrameStatus::Ok => {
+                        let used = PageKeyUse::decode(output.read_u8().await?)
+                            .ok_or_else(|| invalid("invalid browser key press answer"))?;
+                        let copied = decode_copied_len(output.read_u32().await?)
+                            .filter(|copied| copied.is_none() || press.copies())
+                            .ok_or_else(|| invalid("invalid browser copy length"))?;
+                        let Some(length) = copied else {
+                            return Ok(Ok((used, None)));
+                        };
+                        let mut text = vec![0; length];
+                        output.read_exact(&mut text).await?;
+                        // The error must not carry the text.
+                        String::from_utf8(text)
+                            .map(|text| Ok((used, Some(text))))
+                            .map_err(|_| invalid("browser copy is not UTF-8"))
+                    }
+                    ProbeFrameStatus::Busy => Ok(Err(PageScrollOutcome::Busy)),
+                    ProbeFrameStatus::Unavailable => Ok(Err(PageScrollOutcome::Unavailable)),
+                    ProbeFrameStatus::Stale => Ok(Err(PageScrollOutcome::Stale)),
+                    _ => Err(invalid("unexpected browser key press status")),
+                }
+            },
+        )
+        .await
     }
 
     #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
@@ -913,6 +962,73 @@ mod tests {
         assert_eq!(input.read_u8().await.unwrap(), RELEASE_PROBE_FRAME);
         assert_eq!(input.read_u64().await.unwrap(), sequence);
         output.write_u8(ProbeFrameStatus::Ok as u8).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_key_press_lends_the_clipboard_once_and_takes_back_only_a_copy() {
+        use cate_protocol::browser_host::{
+            PAGE_KEY_PRESS_HEADER_BYTES, PageKeyModifiers, PageKeyPressHeader,
+        };
+        let press = |key: &str, clipboard: Option<&str>| PageKeyPress {
+            modifiers: PageKeyModifiers {
+                command: true,
+                ..PageKeyModifiers::default()
+            },
+            repeat: false,
+            answer: false,
+            key: key.into(),
+            code: String::new(),
+            clipboard: clipboard.map(str::to_owned),
+        };
+        let sent = [
+            press("v", Some("lent")),
+            press("c", None),
+            press("k", None),
+            press("k", None),
+        ];
+        let expected = sent.clone();
+        let (input, mut host_input) = tokio::io::duplex(256);
+        let (output, mut host_output) = tokio::io::duplex(256);
+        let peer = tokio::spawn(async move {
+            accept(&mut host_input, &mut host_output).await;
+            let replies: [&[u8]; 4] = [
+                &[0, 1, 255, 255, 255, 255],
+                b"\0\x01\0\0\0\x04copy",
+                &[ProbeFrameStatus::Stale as u8],
+                // Text for a key that copies nothing ends the connection.
+                b"\0\x01\0\0\0\x04copy",
+            ];
+            for (press, reply) in expected.into_iter().zip(replies) {
+                assert_eq!(host_input.read_u8().await.unwrap(), PRESS_PAGE_KEY);
+                let mut header = [0; PAGE_KEY_PRESS_HEADER_BYTES];
+                host_input.read_exact(&mut header).await.unwrap();
+                let header = PageKeyPressHeader::decode(header).unwrap();
+                assert_eq!(header.navigation, 7);
+                let mut payload = vec![0; header.payload_len()];
+                host_input.read_exact(&mut payload).await.unwrap();
+                assert_eq!(header.decode_press(payload), Ok(press));
+                host_output.write_all(reply).await.unwrap();
+            }
+        });
+        let mut frames = BrowserFrameProbe::<_, _, ()>::connect(input, output)
+            .await
+            .unwrap();
+        let [paste, copy, stale, forged] = &sent;
+        assert_eq!(
+            frames.press_page(7, paste).await.unwrap(),
+            Ok((PageKeyUse::Used, None))
+        );
+        assert_eq!(
+            frames.press_page(7, copy).await.unwrap(),
+            Ok((PageKeyUse::Used, Some("copy".into())))
+        );
+        assert_eq!(
+            frames.press_page(7, stale).await.unwrap(),
+            Err(PageScrollOutcome::Stale)
+        );
+        let error = frames.press_page(7, forged).await.unwrap_err();
+        assert!(!error.to_string().contains("copy\0") && !frames.is_open());
+        peer.await.unwrap();
     }
 
     #[tokio::test]

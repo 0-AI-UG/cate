@@ -4,7 +4,7 @@ use crate::{
     PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
     browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
-use cate_protocol::browser_host::{PageHistoryDirection, PageKey};
+use cate_protocol::browser_host::{PageHistoryDirection, PageKey, PageKeyPress, PageKeyUse};
 use std::{io, path::PathBuf, sync::Arc};
 
 /// Access to the shared browser slot on one admitted workspace attachment.
@@ -182,6 +182,24 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    /// Presses a key with modifiers or runs an Edit command in the page.
+    /// Returns what the page did with it and what it copied.
+    pub async fn press(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        press: PageKeyPress,
+    ) -> io::Result<Result<(PageKeyUse, Option<String>), PageScrollOutcome>> {
+        Ok(self
+            .browsers
+            .page_query(&self.profile, launch, demand, PageQuery::Press(press))
+            .await?
+            .and_then(|answer| match answer {
+                PageAnswer::Pressed { used, copied } => Ok((used, copied)),
+                _ => Err(PageScrollOutcome::Unavailable),
+            }))
+    }
+
     pub async fn reload(
         &self,
         launch: &PageLaunch,
@@ -228,7 +246,7 @@ impl DesktopBrowserPageSource {
             .await?
             .and_then(|answer| match answer {
                 PageAnswer::Json(json) => Ok(json),
-                PageAnswer::Rgba { .. } => Err(PageScrollOutcome::Unavailable),
+                _ => Err(PageScrollOutcome::Unavailable),
             }))
     }
 
@@ -295,7 +313,7 @@ impl DesktopBrowserPageSource {
             .await?
             .and_then(|answer| match answer {
                 PageAnswer::Json(json) => Ok(json),
-                PageAnswer::Rgba { .. } => Err(PageScrollOutcome::Unavailable),
+                _ => Err(PageScrollOutcome::Unavailable),
             }))
     }
 
@@ -315,7 +333,7 @@ impl DesktopBrowserPageSource {
                     height,
                     pixels,
                 } => Ok((width, height, pixels)),
-                PageAnswer::Json(_) => Err(PageScrollOutcome::Unavailable),
+                _ => Err(PageScrollOutcome::Unavailable),
             }))
     }
 

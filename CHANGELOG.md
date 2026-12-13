@@ -304,6 +304,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- A web page in the Rust desktop gets the keys with Command, Control or Option, Escape, Page Up, Page Down and shifted arrows. Copy, cut, paste and select all work in its text fields, by key and from the Edit menu. Most app shortcuts run only when the page leaves the key alone.
+
+- Fast typing into a slow web page loses no keys in the Rust desktop.
+
 - The zoom keys and the zoom buttons of the Browser menu zoom the page in the Rust desktop. Before, nothing happened.
 
 - In the Rust desktop, text typed quickly or while a program prints all reaches the terminal. Closing one of several windows closes only that one, also while it asks to quit. Moving a terminal that runs a program to another worktree works after you confirm. The Worktrees, Review, Lock and connection buttons show their icons, Escape closes every overlay, and the Files, Review, Repository and worktree menus work by keyboard.

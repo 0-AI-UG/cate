@@ -14,7 +14,8 @@ use cate_model::PanelId;
 use cate_protocol::browser_host::{
     ADOPT_PAGE_FRAME, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
     PULL_PDF_FRAME, PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey,
-    PageScrollRequest, PdfInteractionRequest, PdfInteractionTarget, RendererStatus,
+    PageKeyPress, PageKeyUse, PageScrollRequest, PdfInteractionRequest, PdfInteractionTarget,
+    RendererStatus,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -388,6 +389,8 @@ pub(crate) enum PageInput {
 /// A page read that returns data. Hosts without page controls report
 /// `Unavailable`.
 pub(crate) enum PageQuery {
+    /// A key press with modifiers, answered with what the page did with it.
+    Press(PageKeyPress),
     /// A script whose JSON result comes back.
     Script(String),
     /// The viewport as RGBA.
@@ -398,6 +401,10 @@ pub(crate) enum PageQuery {
 }
 
 pub(crate) enum PageAnswer {
+    Pressed {
+        used: PageKeyUse,
+        copied: Option<String>,
+    },
     Json(String),
     Rgba {
         width: u16,
@@ -968,11 +975,19 @@ impl BrowserHost {
             Ok(selected) => selected,
             Err(status) => return Ok(Err(status)),
         };
-        if !renderer.supports_page_controls() {
+        let supported = match query {
+            PageQuery::Press(_) => renderer.supports_page_keyboard(),
+            _ => renderer.supports_page_controls(),
+        };
+        if !supported {
             return Ok(Err(PageScrollOutcome::Unavailable));
         }
         let control = self.control.as_mut().ok_or_else(no_host)?;
         Ok(match query {
+            PageQuery::Press(press) => control
+                .press_page(navigation, &press)
+                .await?
+                .map(|(used, copied)| PageAnswer::Pressed { used, copied }),
             PageQuery::Script(script) => control
                 .evaluate_page_script(navigation, &script)
                 .await?

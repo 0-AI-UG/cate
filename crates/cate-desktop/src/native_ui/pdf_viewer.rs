@@ -583,7 +583,7 @@ impl Render for PdfViewer {
                             .try_send(Request::BrowserPageKey {
                                 folder: view.folder.clone(),
                                 demand,
-                                key,
+                                key: key.into(),
                                 focus,
                             })
                             .is_ok()

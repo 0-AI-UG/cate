@@ -55,7 +55,7 @@ use cate_foundation::WorkspaceStopped;
 use cate_model::{EpochId, PanelId, PanelKind};
 use cate_protocol::{
     DocumentWarning, PersistenceProblem,
-    browser_host::{PageHistoryDirection, PageKey},
+    browser_host::PageHistoryDirection,
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
@@ -86,7 +86,8 @@ mod browser_tabs;
 #[cfg(test)]
 mod canvas_editor_test;
 pub(super) use browser_page::{
-    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate,
+    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePressed,
+    PageStroke,
 };
 #[cfg(test)]
 mod canvas_drop_test;
@@ -324,7 +325,7 @@ pub(super) enum Request {
     BrowserPageKey {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        key: PageKey,
+        key: PageStroke,
         focus: Arc<BrowserKeyboardFocus>,
     },
     BrowserPageReload {

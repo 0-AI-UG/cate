@@ -17,7 +17,7 @@ use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
     browser_host::{
         MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, PageHistoryDirection, PageHistoryState,
-        PageKey, page_zoom_millis, valid_page_key_text,
+        PageKey, PageKeyPress, PageKeyUse, page_zoom_millis, valid_page_key_text,
     },
     browser_password_rpc::SavedLogin,
     file_rpc::{FilePath, FileSourcePage},
@@ -46,7 +46,10 @@ const COPY_DEADLINE: Duration = Duration::from_secs(5);
 const FRAME_INTERVAL: Duration = Duration::from_millis(60);
 const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
 const BUSY_RETRY_LIMIT: u8 = 8;
-const MAX_PENDING_KEYS: usize = 16;
+/// As many as a window's request queue holds, so a slow page loses no typing.
+const MAX_PENDING_KEYS: usize = 1024;
+/// Between attempts while the host still shows a frame or handles a press.
+const BUSY_KEY_RETRY: Duration = Duration::from_millis(15);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::native_ui) struct BrowserCanvasDemand {
@@ -146,6 +149,38 @@ impl BrowserKeyboardFocus {
     }
 }
 
+/// One key for the page that has the keyboard.
+#[derive(Debug)]
+pub(in crate::native_ui) enum PageStroke {
+    /// Typed text or an editing key without modifiers.
+    Typed(PageKey),
+    /// Any other key or an Edit command. Dropping the sender says that the
+    /// page never got it.
+    Press(Box<PageKeyPress>, Option<oneshot::Sender<PagePressed>>),
+}
+
+impl From<PageKey> for PageStroke {
+    fn from(key: PageKey) -> Self {
+        Self::Typed(key)
+    }
+}
+
+/// What the page did with a press.
+pub(in crate::native_ui) struct PagePressed {
+    pub used: PageKeyUse,
+    pub copied: Option<String>,
+}
+
+impl fmt::Debug for PagePressed {
+    /// Without the copied text.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PagePressed")
+            .field("used", &self.used)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct BrowserPages {
     history: BrowserHistory,
@@ -197,6 +232,8 @@ pub(super) enum JobOutcome {
     Pulled(PullOutcome, Option<(PagePull, Option<String>)>),
     Navigation(PagePull, String),
     Input(PageScrollOutcome),
+    /// A key, which comes back when the host was busy.
+    Key(PageScrollOutcome, Option<Box<QueuedKey>>),
     Focused(Option<(String, login_form::ObservedForm)>),
     Reload(PageScrollOutcome),
     PdfInteraction(PdfInteractionOutcome),
@@ -367,10 +404,10 @@ struct PendingFill {
     password: Option<zeroize::Zeroizing<String>>,
 }
 
-struct QueuedKey {
+pub(super) struct QueuedKey {
     demand: BrowserCanvasDemand,
     url: String,
-    key: PageKey,
+    key: PageStroke,
     focus: Arc<BrowserKeyboardFocus>,
 }
 
@@ -386,6 +423,50 @@ impl QueuedKey {
     fn enqueue(self, queue: &mut VecDeque<Self>) {
         if queue.len() < MAX_PENDING_KEYS && self.focus.is_current() {
             queue.push_back(self);
+        }
+    }
+
+    async fn send(
+        mut self,
+        source: &DesktopBrowserPageSource,
+        launch: &PageLaunch,
+        frame: &FrameDemand,
+    ) -> io::Result<JobOutcome> {
+        if !self.focus.is_current() {
+            return Ok(JobOutcome::Key(PageScrollOutcome::Stale, None));
+        }
+        let outcome = match &mut self.key {
+            PageStroke::Typed(key) => source.key(launch, frame, key.clone()).await?,
+            PageStroke::Press(press, reply) => {
+                let pressed = source.press(launch, frame, (**press).clone()).await;
+                let answer = match &pressed {
+                    Ok(Err(_)) => None,
+                    // The page may have got it before the host failed.
+                    Err(_) => Some((PageKeyUse::Unknown, None)),
+                    Ok(Ok((used, copied))) => Some((*used, copied.clone())),
+                };
+                if let Some((used, copied)) = answer
+                    && let Some(reply) = reply.take()
+                {
+                    let _ = reply.send(PagePressed { used, copied });
+                }
+                match pressed? {
+                    Ok(_) => PageScrollOutcome::Applied,
+                    Err(outcome) => outcome,
+                }
+            }
+        };
+        if outcome == PageScrollOutcome::Busy {
+            tokio::time::sleep(BUSY_KEY_RETRY).await;
+            return Ok(JobOutcome::Key(outcome, Some(Box::new(self))));
+        }
+        Ok(JobOutcome::Key(outcome, None))
+    }
+
+    /// Puts a key the host was too busy for back in front of later ones.
+    fn retry(self, queue: &mut VecDeque<Self>) {
+        if self.focus.is_current() {
+            queue.push_front(self);
         }
     }
 
@@ -677,16 +758,8 @@ impl PageWork {
         {
             let frame = key.demand.frame(generation);
             return Some(Job {
-                demand: Some(key.demand),
-                task: tokio::spawn(async move {
-                    if !key.focus.is_current() {
-                        return Ok(JobOutcome::Input(PageScrollOutcome::Stale));
-                    }
-                    source
-                        .key(&launch, &frame, key.key)
-                        .await
-                        .map(JobOutcome::Input)
-                }),
+                demand: Some(key.demand.clone()),
+                task: tokio::spawn(async move { key.send(&source, &launch, &frame).await }),
             });
         }
         let wheel = self.wheel.take()?;
@@ -1078,10 +1151,14 @@ impl BrowserPages {
         connection: &DesktopWorkspaceConnection,
         current: Option<&BrowserCanvasDemand>,
         demand: BrowserCanvasDemand,
-        key: PageKey,
+        key: PageStroke,
         focus: Arc<BrowserKeyboardFocus>,
     ) {
-        if matches!(&key, PageKey::Text(text) if !valid_page_key_text(text)) {
+        if !match &key {
+            PageStroke::Typed(PageKey::Text(text)) => valid_page_key_text(text),
+            PageStroke::Typed(_) => true,
+            PageStroke::Press(press, _) => press.valid(),
+        } {
             return;
         }
         let Some(url) = self.input_url(connection, current, &demand) else {
@@ -1515,7 +1592,19 @@ impl BrowserPages {
                             }
                         }
                     }
-                    Ok(JobOutcome::Input(PageScrollOutcome::Applied)) => {
+                    Ok(JobOutcome::Key(PageScrollOutcome::Busy, Some(key))) => {
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                            && work.reload.is_none()
+                            && work.navigation.is_none()
+                        {
+                            key.retry(&mut work.keys);
+                        }
+                    }
+                    Ok(
+                        JobOutcome::Input(PageScrollOutcome::Applied)
+                        | JobOutcome::Key(PageScrollOutcome::Applied, _),
+                    ) => {
                         if let Some(demand) = demand
                             && let Some(work) = self.pages.get_mut(&demand.panel)
                         {
@@ -1585,7 +1674,7 @@ impl BrowserPages {
                             work.refresh.due = Some(Instant::now());
                         }
                     }
-                    Ok(JobOutcome::Input(_) | JobOutcome::Retired) => {}
+                    Ok(JobOutcome::Input(_) | JobOutcome::Key(..) | JobOutcome::Retired) => {}
                 }
             }
             Event::RefreshDue => {}
@@ -2384,7 +2473,7 @@ mod tests {
         let key = |index: usize| QueuedKey {
             demand: page.clone(),
             url: url.into(),
-            key: PageKey::Text(index.to_string()),
+            key: PageKey::Text(index.to_string()).into(),
             focus: Arc::clone(&focus),
         };
         let mut queue = VecDeque::new();
@@ -2392,11 +2481,19 @@ mod tests {
             key(index).enqueue(&mut queue);
         }
         assert_eq!(queue.len(), MAX_PENDING_KEYS);
-        assert_eq!(queue.pop_front().unwrap().key, PageKey::Text("0".into()));
-        assert_eq!(queue.pop_front().unwrap().key, PageKey::Text("1".into()));
+        let text = |key: &QueuedKey| match &key.key {
+            PageStroke::Typed(PageKey::Text(text)) => text.clone(),
+            key => panic!("{key:?} is not typed text"),
+        };
+        let first = queue.pop_front().unwrap();
+        assert_eq!(text(&first), "0");
+        // A busy host gets the same key again before any later one.
+        first.retry(&mut queue);
+        assert_eq!(text(&queue.pop_front().unwrap()), "0");
+        assert_eq!(text(&queue.pop_front().unwrap()), "1");
         assert_eq!(
-            queue.back().unwrap().key,
-            PageKey::Text((MAX_PENDING_KEYS - 1).to_string())
+            text(queue.back().unwrap()),
+            (MAX_PENDING_KEYS - 1).to_string()
         );
         let queued = queue.front().unwrap();
         assert!(queued.matches(&page, url));
@@ -2409,6 +2506,7 @@ mod tests {
         focus.retire();
         queue.retain(|key| key.matches(&page, url));
         key(0).enqueue(&mut queue);
+        key(0).retry(&mut queue);
         assert!(queue.is_empty());
     }
 
@@ -2425,7 +2523,7 @@ mod tests {
         let key = QueuedKey {
             demand: demand.clone(),
             url: url.into(),
-            key: PageKey::Enter,
+            key: PageKey::Enter.into(),
             focus: Arc::new(BrowserKeyboardFocus::new()),
         };
         let wheel = Wheel {

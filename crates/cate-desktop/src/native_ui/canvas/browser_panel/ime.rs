@@ -1,16 +1,20 @@
 //! AppKit keeps marked text until the input method commits it. Servo's key
 //! path receives only that committed text, so cancellation leaves the page
 //! and any selection it will replace intact.
-use super::{BrowserCanvasDemand, BrowserKeyboardFocus, Request, WorkspaceCanvas};
+use super::{BrowserCanvasDemand, BrowserKeyboardFocus, PageStroke, Request, WorkspaceCanvas};
 use crate::native_ui::canvas::terminal_ime::{CompositionReset, DiscardComposition};
-use cate_protocol::browser_host::{PageKey, valid_page_key_text};
+use cate_protocol::browser_host::{PageKey, PageKeyPress, valid_page_key_text};
 use gpui_kit::{
     App, Bounds, FocusHandle, InputHandler, Pixels, Point, UTF16Selection, WeakEntity, Window,
 };
 use std::{ops::Range, sync::Arc};
 
 #[derive(Default)]
-pub(super) struct BrowserIme(Option<Marked>);
+pub(super) struct BrowserIme {
+    marked: Option<Marked>,
+    /// A key held with Option that has not typed its character yet.
+    option: Option<Box<PageKeyPress>>,
+}
 
 struct Marked {
     text: String,
@@ -21,22 +25,37 @@ struct Marked {
 
 impl BrowserIme {
     pub(super) fn composing(&self) -> bool {
-        self.0.is_some()
+        self.marked.is_some()
+    }
+
+    /// The press the next committed character belongs to.
+    pub(super) fn expect_option(&mut self, press: Option<Box<PageKeyPress>>) {
+        self.option = press;
     }
 
     pub(super) fn discard(&mut self) {
-        if let Some(marked) = self.0.take() {
+        self.option = None;
+        if let Some(marked) = self.marked.take() {
             marked.reset.discard(&marked.discard);
         }
     }
 
-    fn commit(&mut self, range: Option<Range<usize>>, text: &str) -> Option<PageKey> {
-        let length = self
-            .0
-            .take()
+    fn commit(&mut self, range: Option<Range<usize>>, text: &str) -> Option<PageStroke> {
+        let marked = self.marked.take();
+        let length = marked
+            .as_ref()
             .map_or(0, |marked| marked.text.encode_utf16().count());
-        (range.is_none_or(|range| within(&range, length)) && valid_page_key_text(text))
-            .then(|| PageKey::Text(text.to_owned()))
+        let option = self.option.take().filter(|_| marked.is_none());
+        if range.is_some_and(|range| !within(&range, length)) || !valid_page_key_text(text) {
+            return None;
+        }
+        if let Some(mut press) = option
+            && text.chars().nth(1).is_none()
+        {
+            text.clone_into(&mut press.key);
+            return Some(PageStroke::Press(press, None));
+        }
+        Some(PageKey::Text(text.to_owned()).into())
     }
 }
 
@@ -110,14 +129,17 @@ impl InputHandler for Handler {
         cx: &mut App,
     ) -> Option<UTF16Selection> {
         self.with(window, cx, |ime| UTF16Selection {
-            range: ime.0.as_ref().map_or(0..0, |mark| mark.selection.clone()),
+            range: ime
+                .marked
+                .as_ref()
+                .map_or(0..0, |mark| mark.selection.clone()),
             reversed: false,
         })
     }
 
     fn marked_text_range(&mut self, window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
         self.with(window, cx, |ime| {
-            ime.0
+            ime.marked
                 .as_ref()
                 .map(|mark| 0..mark.text.encode_utf16().count())
         })?
@@ -131,7 +153,7 @@ impl InputHandler for Handler {
         cx: &mut App,
     ) -> Option<String> {
         self.with(window, cx, |ime| {
-            let mark = ime.0.as_ref()?;
+            let mark = ime.marked.as_ref()?;
             let units: Vec<_> = mark.text.encode_utf16().collect();
             String::from_utf16(units.get(range)?).ok()
         })?
@@ -165,7 +187,8 @@ impl InputHandler for Handler {
         cx: &mut App,
     ) {
         self.update(window, cx, |_, ime| {
-            ime.0 = valid_page_key_text(text).then(|| {
+            ime.option = None;
+            ime.marked = valid_page_key_text(text).then(|| {
                 let length = text.encode_utf16().count();
                 Marked {
                     text: text.to_owned(),
@@ -180,7 +203,7 @@ impl InputHandler for Handler {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
-        self.update(window, cx, |_, ime| ime.0 = None);
+        self.update(window, cx, |_, ime| ime.marked = None);
     }
 
     fn bounds_for_range(
@@ -215,12 +238,22 @@ mod tests {
     use super::*;
 
     fn composing() -> BrowserIme {
-        BrowserIme(Some(Marked {
-            text: "日🚀".to_owned(),
-            selection: 1..3,
-            discard: DiscardComposition::without_window(),
-            reset: CompositionReset::default(),
-        }))
+        BrowserIme {
+            marked: Some(Marked {
+                text: "日🚀".to_owned(),
+                selection: 1..3,
+                discard: DiscardComposition::without_window(),
+                reset: CompositionReset::default(),
+            }),
+            option: None,
+        }
+    }
+
+    fn typed(stroke: Option<PageStroke>) -> Option<String> {
+        stroke.map(|stroke| match stroke {
+            PageStroke::Typed(PageKey::Text(text)) => text,
+            other => panic!("{other:?} is not text"),
+        })
     }
 
     #[test]
@@ -228,18 +261,45 @@ mod tests {
         let mut ime = composing();
         ime.discard();
         assert!(!ime.composing());
-        assert_eq!(ime.commit(Some(0..3), "古い"), None);
-        assert_eq!(ime.commit(None, "新"), Some(PageKey::Text("新".into())));
+        assert_eq!(typed(ime.commit(Some(0..3), "古い")), None);
+        assert_eq!(typed(ime.commit(None, "新")).as_deref(), Some("新"));
     }
 
     #[test]
     fn commit_accepts_the_appkit_utf16_range_and_only_the_final_text() {
         let mut ime = composing();
         assert_eq!(
-            ime.commit(Some(0..3), "日本"),
-            Some(PageKey::Text("日本".into()))
+            typed(ime.commit(Some(0..3), "日本")).as_deref(),
+            Some("日本")
         );
         assert!(!ime.composing());
-        assert_eq!(ime.commit(Some(0..3), "日本"), None);
+        assert_eq!(typed(ime.commit(Some(0..3), "日本")), None);
+    }
+
+    #[test]
+    fn an_option_key_types_its_character_as_one_press() {
+        let option = || {
+            let mut press = super::super::page_presses::select_all_press();
+            press.modifiers = cate_protocol::browser_host::PageKeyModifiers {
+                option: true,
+                ..Default::default()
+            };
+            Some(Box::new(press))
+        };
+        let mut ime = BrowserIme::default();
+        ime.expect_option(option());
+        match ime.commit(None, "å") {
+            Some(PageStroke::Press(press, None)) => {
+                assert_eq!((press.key.as_str(), press.code.as_str()), ("å", "KeyA"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(typed(ime.commit(None, "å")).as_deref(), Some("å"));
+
+        // An accent's character belongs to the key after it.
+        let mut ime = composing();
+        ime.expect_option(option());
+        assert_eq!(typed(ime.commit(None, "é")).as_deref(), Some("é"));
+        assert!(ime.option.is_none());
     }
 }

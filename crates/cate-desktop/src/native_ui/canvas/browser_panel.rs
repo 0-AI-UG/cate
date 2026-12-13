@@ -1,7 +1,4 @@
-use super::{
-    WorkspaceCanvas, layout_history::history_direction, panel_of_kind,
-    surface_picker::panel_opening,
-};
+use super::{WorkspaceCanvas, panel_of_kind, surface_picker::panel_opening};
 use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
@@ -12,7 +9,7 @@ use crate::native_ui::{
     window_view::shows,
     worker::{
         AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus,
-        BrowserPageSource, Request,
+        BrowserPageSource, PageStroke, Request,
     },
 };
 use cate_desktop::MacosPageFrameCopy;
@@ -22,7 +19,8 @@ use cate_model::{
     NodeId, Operation, PanelClaim, PanelId, PanelKind, PanelOpen, Placement, WindowId,
 };
 use cate_protocol::browser_host::{
-    MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, valid_page_key_text,
+    MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress,
+    valid_page_key_text,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -76,8 +74,10 @@ mod address_suggestions;
 use address_suggestions::AddressSuggestions;
 mod browser_data;
 mod ime;
+mod page_presses;
 pub(super) use browser_data::BrowserChrome;
 use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
+use page_presses::PageRoute;
 
 pub(in crate::native_ui) const KEYBOARD_CONTEXT: &str = "CateBrowserKeyboard";
 
@@ -1080,6 +1080,7 @@ impl WorkspaceCanvas {
         let press_panel = target.panel.clone();
         let click_panel = target.panel.clone();
         let key_panel = target.panel.clone();
+        let edit_panel = target.panel.clone();
         let scroll_panel = target.panel.clone();
         let demands = self.canvas_demand.clone();
         let folder = self.folder.clone();
@@ -1089,6 +1090,7 @@ impl WorkspaceCanvas {
         let clicked = Rc::clone(&painted);
         let scrolled = Rc::clone(&painted);
         let keyed = Rc::clone(&painted);
+        let edited = Rc::clone(&painted);
         let (has_frame, keyboard_input, failed, autofill) = {
             let visual = measuring.borrow();
             let current = visual.target.as_ref() == Some(&target);
@@ -1120,7 +1122,15 @@ impl WorkspaceCanvas {
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .when(keyboard_input, |page| page.key_context(KEYBOARD_CONTEXT))
+            .when(keyboard_input, |page| {
+                self.page_edit_actions(
+                    page.key_context(KEYBOARD_CONTEXT),
+                    &edit_panel,
+                    surface,
+                    &edited,
+                    cx,
+                )
+            })
             .track_focus(&surface.focus)
             .on_mouse_down(
                 MouseButton::Left,
@@ -1188,21 +1198,18 @@ impl WorkspaceCanvas {
                 cx.notify();
             }))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                let Some(page) = keyed.get() else {
-                    return;
-                };
-                if !page.keyboard_input
-                    || !window.is_window_active()
-                    || !key_focus.is_focused(window)
-                    || key_visual.borrow().focused_generation != Some(page.generation)
-                {
-                    return;
-                }
-                let Some(demand) = view.visible_browser_demand(&key_panel, page.generation, window)
-                else {
-                    return;
-                };
                 let stroke = &event.keystroke;
+                let app = shortcuts::page_then_app(stroke, cx);
+                let Some(demand) =
+                    view.keyboard_page(&key_panel, keyed.get(), &key_focus, &key_visual, window)
+                else {
+                    // The keymap leaves the key to a page that cannot take it.
+                    if let Some(action) = app {
+                        cx.stop_propagation();
+                        window.dispatch_action(action, cx);
+                    }
+                    return;
+                };
                 if key_visual.borrow_mut().autofill_offer.take().is_some() {
                     cx.notify();
                     if stroke.key == "escape" && !stroke.modifiers.modified() {
@@ -1210,6 +1217,7 @@ impl WorkspaceCanvas {
                         return;
                     }
                 }
+                key_visual.borrow_mut().ime.expect_option(None);
                 if key_visual.borrow().ime.composing()
                     && !stroke.modifiers.control
                     && !stroke.modifiers.platform
@@ -1221,32 +1229,34 @@ impl WorkspaceCanvas {
                     cx.stop_propagation();
                     return;
                 }
-                if stroke.key == "tab" && stroke.modifiers == gpui_kit::Modifiers::shift() {
-                    key_visual.borrow_mut().retire_keyboard_focus();
-                    window.focus_prev(cx);
-                    if key_focus.is_focused(window) {
-                        window.blur(cx);
+                match (
+                    page_presses::route(stroke, window.modifiers(), event.is_held),
+                    app,
+                ) {
+                    (PageRoute::Typed(key), _) => {
+                        view.send_page_stroke(&key_panel, demand, key.into(), window, cx);
                     }
-                    cx.stop_propagation();
-                    return;
+                    (PageRoute::Press(press), app) => {
+                        view.press_page_key(&key_panel, demand, *press, app, window, cx);
+                    }
+                    (PageRoute::Option(_) | PageRoute::System, Some(action)) => {
+                        window.dispatch_action(action, cx);
+                    }
+                    (PageRoute::Option(press), None) => {
+                        // The input handler gets the character or an accent.
+                        let _ = view.browser_keyboard_focus(&key_panel, window, cx);
+                        key_visual.borrow_mut().ime.expect_option(Some(press));
+                        return;
+                    }
+                    (PageRoute::System, None) => {
+                        // The page's own key ends here: the menu bar would
+                        // take it next.
+                        if shortcuts::page_keeps(stroke, cx) {
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
                 }
-                let Some(key) = page_key(stroke) else {
-                    // The page's own key ends here: the menu bar would take
-                    // it next. The host has no record for keys with modifiers.
-                    if history_direction(stroke).is_some() || shortcuts::page_keeps(stroke, cx) {
-                        cx.stop_propagation();
-                    }
-                    return;
-                };
-                let Some(focus) = view.browser_keyboard_focus(&key_panel, window, cx) else {
-                    return;
-                };
-                let _ = view.requests.try_send(Request::BrowserPageKey {
-                    folder: view.folder.clone(),
-                    demand,
-                    key,
-                    focus,
-                });
                 cx.stop_propagation();
             }))
             .on_scroll(cx.listener(move |view, event: &ScrollEvent, window, cx| {
@@ -1555,6 +1565,68 @@ impl WorkspaceCanvas {
         let frame = visual.frame.as_ref().filter(|frame| frame.reload)?;
         self.visible_browser_demand(panel, frame.demand.generation, window)
             .filter(|demand| demand == &frame.demand)
+    }
+
+    /// The page that takes keys in this window now.
+    fn keyboard_page(
+        &self,
+        panel: &PanelId,
+        painted: Option<PaintedPage>,
+        focus: &FocusHandle,
+        visual: &RefCell<BrowserVisual>,
+        window: &Window,
+    ) -> Option<BrowserCanvasDemand> {
+        let page = painted.filter(|page| page.keyboard_input)?;
+        if !window.is_window_active()
+            || !focus.is_focused(window)
+            || visual.borrow().focused_generation != Some(page.generation)
+        {
+            return None;
+        }
+        self.visible_browser_demand(panel, page.generation, window)
+    }
+
+    /// The Edit menu's items for the page with the keyboard.
+    fn page_edit_actions(
+        &self,
+        page: gpui_kit::Stateful<gpui_kit::Div>,
+        panel: &PanelId,
+        surface: &BrowserSurface,
+        painted: &Rc<Cell<Option<PaintedPage>>>,
+        cx: &Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        use cate_protocol::browser_host::PageEditCommand;
+        use gpui_kit::base::input;
+
+        let pick = |press: PageKeyPress| {
+            let panel = panel.clone();
+            let painted = Rc::clone(painted);
+            let focus = surface.focus.clone();
+            let visual = Rc::clone(&surface.visual);
+            move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                if let Some(demand) =
+                    view.keyboard_page(&panel, painted.get(), &focus, &visual, window)
+                {
+                    view.press_page_key(&panel, demand, press.clone(), None, window, cx);
+                }
+            }
+        };
+        let cut = pick(page_presses::edit_press(PageEditCommand::Cut));
+        let copy = pick(page_presses::edit_press(PageEditCommand::Copy));
+        let paste = pick(page_presses::edit_press(PageEditCommand::Paste));
+        let select_all = pick(page_presses::select_all_press());
+        let delete = pick(page_presses::delete_press());
+        page.on_action(cx.listener(move |view, _: &input::Cut, window, cx| cut(view, window, cx)))
+            .on_action(cx.listener(move |view, _: &input::Copy, window, cx| copy(view, window, cx)))
+            .on_action(
+                cx.listener(move |view, _: &input::Paste, window, cx| paste(view, window, cx)),
+            )
+            .on_action(cx.listener(move |view, _: &input::SelectAll, window, cx| {
+                select_all(view, window, cx);
+            }))
+            .on_action(
+                cx.listener(move |view, _: &input::Delete, window, cx| delete(view, window, cx)),
+            )
     }
 
     fn browser_keyboard_focus(
@@ -2457,7 +2529,7 @@ mod browser_tests {
     }
 
     #[test]
-    fn page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell() {
+    fn page_keys_use_typed_characters_and_leave_shortcuts_to_presses() {
         let mut typed = Keystroke {
             key: "a".into(),
             key_char: Some("É".into()),
@@ -2513,11 +2585,13 @@ mod browser_tests {
     }
 
     #[test]
-    #[ignore = "gap: browser-page-down-key-route"]
     fn legacy_page_down_reaches_the_focused_browser() {
         let stroke = Keystroke::parse("pagedown").expect("PageDown key");
         assert!(
-            page_key(&stroke).is_some(),
+            matches!(
+                page_presses::route(&stroke, stroke.modifiers, false),
+                PageRoute::Press(press) if press.key == "PageDown"
+            ),
             "the focused Browser drops PageDown before it can scroll the page"
         );
     }
