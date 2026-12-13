@@ -976,6 +976,16 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                         .data,
                 );
             }
+            if matches!(mode, WindowMode::DesktopTerminalKeyboard) {
+                let fixture = workspace
+                    .as_ref()
+                    .ok_or("native terminal keyboard verification requires its workspace fixture")?;
+                let root = fixture
+                    .folder
+                    .parent()
+                    .ok_or("native terminal keyboard verification requires its private fixture root")?;
+                probe.env("CATE_PTY_SHIFT_RECEIPT_DIR", root);
+            }
             if matches!(mode, WindowMode::DesktopDock) {
                 probe.env(
                     "CATE_NATIVE_FIXTURE_DOCK_WORKSPACE",

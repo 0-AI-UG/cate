@@ -666,16 +666,49 @@ import Vision
             }
             try pastePrevious.restore(pasteboard, after: fixtureChange)
         } else if mode == .keyboard {
+            let rawReceipt = ProcessInfo.processInfo.environment["CATE_PTY_SHIFT_RECEIPT_DIR"].map {
+                URL(fileURLWithPath: $0, isDirectory: true)
+            }
             // The fixture disables terminal signals and accepts exactly the
             // negotiated Kitty press and release for Control-C.
             try postKey(8, flags: .maskControl, app: app, window: window, pid: pid)
             keyboardStage("Control-C posted")
-            try await captureMarker("CATEPTYKEYPAIR", excluding: "CATEPTYKEYMISMATCH", to: "keyboard.png")
+            if let rawReceipt {
+                let expected = Data("\u{1b}[99;5:1u\u{1b}[99;5:3u".utf8)
+                let _: Bool = try await waitFor(until: deadline, failure: "the PTY did not record the exact Control-C pair") {
+                    let control = rawReceipt.appendingPathComponent("control-c.raw")
+                    return (try? Data(contentsOf: control)) == expected ? true : nil
+                }
+                let modeReply = rawReceipt.appendingPathComponent("kitty-after-pop.raw")
+                if FileManager.default.fileExists(atPath: modeReply.path) {
+                    let reply = try Data(contentsOf: modeReply)
+                    guard reply == Data("\u{1b}[?0u".utf8) else {
+                        let hex = reply.map { String(format: "%02x", $0) }.joined(separator: " ")
+                        throw ProbeError("unexpected Kitty mode reply before Shift-Return [\(hex)]")
+                    }
+                }
+            } else {
+                try await captureMarker("CATEPTYKEYPAIR", excluding: "CATEPTYKEYMISMATCH", to: "keyboard.png")
+            }
             keyboardStage("Control-C receipt read")
             // With Kitty modes popped, Shift-Return sends legacy CSI u.
             try postKey(36, character: 0x0d, flags: .maskShift, app: app, window: window, pid: pid)
-            keyboardStage("Shift-Return posted")
-            try await captureMarker("CATEPTYSHIFTENTER", excluding: "CATEPTYSHIFTMISMATCH", to: "shift-return.png")
+            keyboardStage("Shift-Return posted at epoch \(Date().timeIntervalSince1970)")
+            if let rawReceipt {
+                let bytes: Data = try await waitFor(until: deadline, failure: "the PTY Shift-Return raw read did not finish") {
+                    let log = rawReceipt.appendingPathComponent("shift-return-read.log")
+                    guard (try? String(contentsOf: log, encoding: .utf8))?.contains("read_finished=") == true else { return nil }
+                    return try Data(contentsOf: rawReceipt.appendingPathComponent("shift-return.raw"))
+                }
+                try bytes.write(to: report.appendingPathComponent("shift-return.raw"))
+                let hex = bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
+                keyboardStage("Shift-Return read \(bytes.count) raw bytes [\(hex)]")
+                guard bytes == Data("\u{1b}[13;2u".utf8) else {
+                    throw ProbeError("unexpected Shift-Return PTY bytes [\(hex)]")
+                }
+            } else {
+                try await captureMarker("CATEPTYSHIFTENTER", excluding: "CATEPTYSHIFTMISMATCH", to: "shift-return.png")
+            }
             keyboardStage("Shift-Return receipt read")
         } else {
             // Standard macOS virtual key codes for the A key and Return. The
