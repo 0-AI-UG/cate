@@ -18,11 +18,10 @@ import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relati
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText } from '@services/agents/contract'
 import { MenuButton, Spinner, Tooltip } from '../../kernel/interaction'
 import { usePanelConnections, type PanelConnectionsState } from '../../workspace/relations'
-import { agentChangesOpener, useAgentPanelState } from '../../services/agents'
+import { showAgentChanges, useAgentPanelState } from '../../services/agents'
 import { PanelTitle, usePanelTitles } from '../../client/host'
 
 const MODES: readonly RelationContextMode[] = ['auto', 'once', 'always', 'off']
-const CHANGES_FAILED = 'Could not open agent changes'
 const WARNING_TEXT = 'color-mix(in srgb, var(--activity-orange) 70%, var(--text-primary))'
 const CONTROL = 'flex h-[var(--ctl-h)] min-w-0 shrink-0 items-center gap-1.5 rounded-[var(--node-tab-radius,6px)] px-2 transition-colors hover:bg-hover disabled:opacity-60'
 
@@ -113,7 +112,8 @@ function PreviewButton({ connections }: { connections: PanelConnectionsState }) 
 
 /** Each panel of the relation graph as every panel label renders it: a click
  *  pastes its reference at the prompt, the menu (right click) reveals it or,
- *  for a panel this one connects to, disconnects it. */
+ *  for a panel this one connects to, disconnects it. More panels than fit
+ *  scroll sideways, the faded edge showing where there are more. */
 function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; connections: PanelConnectionsState }) {
   const titles = usePanelTitles(workspaceId)
   const menu = async (target: PanelRecord) => {
@@ -128,11 +128,12 @@ function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; co
     else if (choice === 'disconnect') connections.disconnect(target)
   }
   return (
-    <div data-panel-references className="flex min-w-0 shrink items-center gap-0.5 overflow-hidden">
+    <div data-panel-references className="no-scrollbar scroll-fade-x flex min-w-0 shrink items-center gap-0.5 overflow-x-auto"
+      onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}>
       {connections.connected.map((target) => (
         <Tooltip key={target.id} label={`Insert a reference to ${target.title} at the prompt. Right-click for more.`}>
         <button type="button" aria-label={`Insert reference to ${target.title}`}
-          className={`${CONTROL} max-w-[160px] shrink text-secondary hover:text-primary`}
+          className={`${CONTROL} max-w-[160px] text-secondary hover:text-primary`}
           onClick={() => connections.insert(target)}
           onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); void menu(target) }}>
           <PanelTitle {...titles.props(target)} iconSize={12} className="min-w-0" iconClassName="text-muted" />
@@ -148,13 +149,10 @@ function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; co
 function ChangesButton({ workspaceId, panelId, additions, deletions }: { workspaceId: string; panelId: string; additions: number; deletions: number }) {
   const [busy, setBusy] = useState(false)
   const openChanges = async () => {
-    const opener = agentChangesOpener()
-    if (busy || !opener) return
+    if (busy) return
     setBusy(true)
-    try {
-      if (!(await opener({ workspaceId, panelId }))) clientUi().showError(CHANGES_FAILED)
-    } catch (cause) { clientUi().showError(errorMessage(cause, CHANGES_FAILED)) }
-    finally { setBusy(false) }
+    await showAgentChanges({ workspaceId, panelId })
+    setBusy(false)
   }
   return (
     <Tooltip label={`${additions} added, ${deletions} removed. Review changes from this panel`}>

@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { machineName, machineOf, type WorkspaceEntry } from '@client/workspaces'
-import { matchesSearch } from '@kernel/interaction/contract'
-import { mergeThreads, workspaceThreads, type Thread, type UnreportedAgents, type WorkspaceThreads as Reported } from '@services/agents/client'
+import { matchesSearch, type ContextMenuItem } from '@kernel/interaction/contract'
+import { agentPhase, type PanelAgentState } from '@services/agents/contract'
+import { mergeThreads, threadKey, workspaceThreads, type Thread, type UnreportedAgents, type WorkspaceThreads as Reported } from '@services/agents/client'
 import { useClientState, useDocument } from '../../client/document'
-import { Tooltip } from '../../kernel/interaction'
+import { showContextMenu, Tooltip } from '../../kernel/interaction'
 import { useConnectionState } from '../../client/connections'
-import { useAgentPanels } from '../../services/agents'
+import { showAgentChanges, useAgentPanels } from '../../services/agents'
 import { clientApp } from '../app'
 import { revealPanel, selectWorkspace } from '../navigation'
-import { endPeek, peekPanel } from '@client/host'
+import { endPeek, peekPanel, runPanelMenuItem } from '@client/host'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
 import { useUIStore } from '../state/uiStore'
+import { PanelRenameInput } from './PanelRenameInput'
 import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
 
 /** How long a peek outlasts the pointer leaving a row, for it to reach the
@@ -20,10 +22,31 @@ const PEEK_LEAVE_MS = 150
 
 /** A thread as the sidebar shows it: focused when its panel has focus, its
  *  title drawn like every other panel title (icon, tint). */
-type SidebarThread = Thread & { focused: boolean; titleProps: PanelTitleProps }
+type SidebarThread = Thread & { agent: PanelAgentState; focused: boolean; titleProps: PanelTitleProps }
 
-/** One observer per connected workspace: reports its threads to the list. */
-function WorkspaceThreads({ entry, report }: { entry: WorkspaceEntry; report: (read: Reported<SidebarThread>) => void }) {
+/** A question stays listed until it is answered. */
+const canDismiss = (thread: SidebarThread): boolean => agentPhase(thread.agent) === 'attention'
+
+/** A card's menu: what helps with an agent that waits. The panel's own menu
+ *  (its tab, its sidebar row) has the layout and view items; Rename and Close
+ *  are its actions. */
+function threadMenuItems(thread: SidebarThread): ContextMenuItem[] {
+  const lines = thread.agent.changedLines
+  const items: ContextMenuItem[] = [
+    ...(lines ? [{ id: 'review', label: `Review Changes (+${lines.additions} −${lines.deletions})` }] : []),
+    ...(canDismiss(thread) ? [{ id: 'dismiss', label: 'Dismiss' }] : []),
+  ]
+  return [
+    ...items,
+    ...(items.length > 0 ? [{ type: 'separator' as const }] : []),
+    { id: 'renamePanel', label: 'Rename…', action: 'renamePanel' },
+    { id: 'closePanel', label: 'Close Agent', action: 'closePanel' },
+  ]
+}
+
+/** One observer per connected workspace: reports its threads to the list, and
+ *  which of its agents stopped waiting at their prompt (`onActive`). */
+function WorkspaceThreads({ entry, report, onActive }: { entry: WorkspaceEntry; report: (read: Reported<SidebarThread>) => void; onActive: (keys: readonly string[]) => void }) {
   const panels = useDocument(entry.id, (doc) => doc.panels)
   const focusedId = useClientState(entry.id, (state) => state.focusedPanelId)
   const agents = useAgentPanels(entry.id, (states) => states)
@@ -32,10 +55,13 @@ function WorkspaceThreads({ entry, report }: { entry: WorkspaceEntry; report: (r
   const read = useMemo((): Reported<SidebarThread> => {
     if (!connected) return { workspaceId: entry.id, threads: [], unreported: 0 }
     const { threads, unreported } = workspaceThreads({ workspaceId: entry.id, workspaceName: entry.name, machineName: machineName(machineOf(entry)), panels, agents })
-    return { workspaceId: entry.id, unreported, threads: threads.map((thread) => ({ ...thread, focused: focusedId === thread.panel.id, titleProps: titles.props(thread.panel) })) }
+    return { workspaceId: entry.id, unreported, threads: threads.map((thread) => ({ ...thread, agent: agents[thread.panel.id], focused: focusedId === thread.panel.id, titleProps: titles.props(thread.panel) })) }
   }, [connected, panels, agents, entry, focusedId, titles])
   useEffect(() => { report(read) }, [read, report])
   useEffect(() => () => report({ workspaceId: entry.id, threads: [], unreported: 0 }), [entry.id, report])
+  useEffect(() => {
+    onActive(Object.entries(agents).filter(([, agent]) => agentPhase(agent) !== 'attention').map(([panelId]) => threadKey(entry.id, panelId)))
+  }, [agents, entry.id, onActive])
   return null
 }
 
@@ -66,8 +92,17 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
     setByWorkspace((prev) => ({ ...prev, [read.workspaceId]: read }))
   }, [])
   const { threads, unreported } = mergeThreads(entries.filter((e) => open.includes(e.id)).flatMap((e) => byWorkspace[e.id] ?? []))
+  const latestThreads = useRef(threads)
+  latestThreads.current = threads
+  // Dismissed threads stay away until their agent works or asks something
+  // again. Only this window knows them.
+  const [dismissed, setDismissed] = useState<readonly string[]>([])
+  const onActive = useCallback((keys: readonly string[]) => {
+    setDismissed((prev) => (prev.some((key) => keys.includes(key)) ? prev.filter((key) => !keys.includes(key)) : prev))
+  }, [])
+  const [renamingKey, setRenamingKey] = useState<string | null>(null)
   const search = query.trim()
-  const listed = threads.filter((thread) => matchesSearch(search, thread.title, thread.workspaceName))
+  const listed = threads.filter((thread) => !dismissed.includes(thread.key) && matchesSearch(search, thread.title, thread.workspaceName))
   const attentionCollapsed = useSectionCollapsed('attention')
 
   // Hovering a thread peeks its panel (client/host): its tabs, window and
@@ -79,13 +114,34 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
   const enter = (thread: SidebarThread) => { cancelLeave(); peekPanel(thread.workspaceId, thread.panel.id) }
   const leave = () => { cancelLeave(); leaveTimer.current = setTimeout(() => { leaveTimer.current = undefined; endPeek() }, PEEK_LEAVE_MS) }
   useEffect(() => () => { clearTimeout(leaveTimer.current); endPeek() }, [])
+  const reveal = (thread: SidebarThread) => { cancelLeave(); useUIStore.getState().closeOverlay(); return revealPanel(thread.workspaceId, thread.panel.id) }
+  const openMenu = async (event: MouseEvent, thread: SidebarThread) => {
+    event.preventDefault()
+    event.stopPropagation()
+    // The row may go away under the pointer, which then never leaves it.
+    cancelLeave()
+    endPeek()
+    const id = await showContextMenu(threadMenuItems(thread))
+    if (id === 'dismiss') {
+      // Not one that went to work while the menu was open: its next wait shows.
+      const now = latestThreads.current.find(({ key }) => key === thread.key)
+      if (now && canDismiss(now)) setDismissed((prev) => [...prev, thread.key])
+    } else if (id === 'review') {
+      // Where the review goes is picked around the agent's panel.
+      if (await reveal(thread)) await showAgentChanges({ workspaceId: thread.workspaceId, panelId: thread.panel.id })
+    } else if (id) await runPanelMenuItem(thread.workspaceId, thread.panel.id, id, { rename: () => setRenamingKey(thread.key) })
+  }
   const row = (thread: SidebarThread) => (
-    <div key={thread.key} onMouseEnter={() => enter(thread)} onMouseLeave={leave} className={`mx-2 my-1.5 rounded-lg transition-colors motion-safe:animate-sidebar-view-in ${thread.focused && thread.workspaceId === selectedWorkspaceId ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3 focus-within:bg-surface-3'}`} data-thread={thread.key}>
+    <div key={thread.key} onContextMenu={(event) => void openMenu(event, thread)} onMouseEnter={() => enter(thread)} onMouseLeave={leave} className={`mx-2 my-1.5 rounded-lg transition-colors motion-safe:animate-sidebar-view-in ${thread.focused && thread.workspaceId === selectedWorkspaceId ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3 focus-within:bg-surface-3'}`} data-thread={thread.key}>
       <button type="button" className="block w-full min-w-0 rounded-md px-2.5 py-2.5 text-left focus-visible:outline-offset-[-2px]"
         aria-label={`${thread.title}, ${thread.workspaceName}`}
-        onClick={() => { cancelLeave(); useUIStore.getState().closeOverlay(); void revealPanel(thread.workspaceId, thread.panel.id) }}>
+        onClick={() => void reveal(thread)}>
         <span className="flex min-w-0 text-primary">
-          <PanelTitle {...thread.titleProps} iconSize={14} className="gap-2" textClassName="text-[14px] font-medium leading-5" />
+          <PanelTitle {...thread.titleProps} iconSize={14} className="gap-2" textClassName="text-[14px] font-medium leading-5">
+            {renamingKey === thread.key
+              ? <PanelRenameInput workspaceId={thread.workspaceId} record={thread.panel} className="text-[14px] font-medium leading-5" onDone={() => setRenamingKey(null)} />
+              : undefined}
+          </PanelTitle>
         </span>
         <span className="mt-1 block truncate text-[11px] text-muted">{thread.workspaceName}</span>
       </button>
@@ -93,7 +149,7 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
   )
   return (
     <div className="flex flex-col flex-1 min-h-0" aria-label="Threads">
-      {entries.filter((e) => open.includes(e.id)).map((entry) => <WorkspaceThreads key={entry.id} entry={entry} report={report} />)}
+      {entries.filter((e) => open.includes(e.id)).map((entry) => <WorkspaceThreads key={entry.id} entry={entry} report={report} onActive={onActive} />)}
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-20">
         {/* Content scrolling up fades out under the search field. */}
         <div aria-hidden className="sticky top-0 z-10 -mb-3 h-3 pointer-events-none" style={{ background: 'linear-gradient(to bottom, var(--surface-1), transparent)' }} />

@@ -342,6 +342,21 @@
   scrollbar-width: none;
 }
 
+/* Fades the edges of a sideways scroller that hide more content, in place of a
+   scrollbar. Driven by its scroll position: without overflow nothing fades. */
+@property --fade-left { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-right { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes scroll-fade-x {
+  0% { --fade-left: 0px; --fade-right: 28px; }
+  10%, 90% { --fade-left: 28px; --fade-right: 28px; }
+  100% { --fade-left: 28px; --fade-right: 0px; }
+}
+.scroll-fade-x {
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+  animation: scroll-fade-x linear both;
+  animation-timeline: scroll(self inline);
+}
+
 /* Electron window drag region */
 .titlebar-drag {
   -webkit-app-region: drag;

@@ -9,7 +9,7 @@ import { declaredActions } from '@kernel/interaction'
 import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
 import { useConnectionState, useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
-import { actionSupported, canRunAction, closePanels, panelRowLabel, renamePanel, runAction } from '@client/host'
+import { actionSupported, canRunAction, closePanels, panelRowLabel, runAction } from '@client/host'
 import { machineOf, type WorkspaceEntry } from '@client/workspaces'
 import type { PanelRecord } from '@workspace/document/contract'
 import { InlineEditInput, canvasKey, toggleCollapsed, useTreeCollapseStore } from '../../workspace/files'
@@ -19,6 +19,7 @@ import { revealPanel, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useWindowId } from '../state/windowContext'
 import { WorkspaceStatus } from './connectionStatus'
+import { PanelRenameInput } from './PanelRenameInput'
 import { ShareSlot } from './ShareSlot'
 import { workspacePanelTree, type WindowTree } from './panelTree'
 
@@ -36,11 +37,6 @@ interface WorkspaceRowProps {
   onClick: (e?: React.MouseEvent) => void
   /** Handles a right-click on a multi-selection; true when it did. */
   onBulkContextMenu?: (e: React.MouseEvent) => Promise<boolean>
-}
-
-interface RenameState {
-  panelId: string
-  value: string
 }
 
 /** A folder for this computer's workspaces, a server for another computer's and a link for shared ones. */
@@ -72,7 +68,7 @@ export function WorkspaceRow({
   const collapsed = useTreeCollapseStore((s) => s.collapsed)
 
   const [renamingWorkspace, setRenamingWorkspace] = useState<string | null>(null)
-  const [rename, setRename] = useState<RenameState | null>(null)
+  const [renamingPanelId, setRenamingPanelId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const renameInputRef = useRef<HTMLInputElement>(null)
 
@@ -128,18 +124,11 @@ export function WorkspaceRow({
     await openWorkspaceMenu()
   }
 
-  const beginPanelRename = (record: PanelRecord) => setRename({ panelId: record.id, value: panelRowLabel(record) })
-
   /** The panel's menu, the same as its tab's; a rename edits this row. */
   const handlePanelMenu = async (e: React.MouseEvent, record: PanelRecord) => {
     e.preventDefault()
     e.stopPropagation()
-    await showPanelMenu(workspaceId, record.id, { rename: () => beginPanelRename(record) })
-  }
-
-  const submitPanelRename = () => {
-    if (rename) renamePanel(workspaceId, rename.panelId, rename.value)
-    setRename(null)
+    await showPanelMenu(workspaceId, record.id, { rename: () => setRenamingPanelId(record.id) })
   }
 
   const renderPanel = (record: PanelRecord, indent: boolean) => (
@@ -152,13 +141,10 @@ export function WorkspaceRow({
       onClick={(e) => { e.stopPropagation(); void revealPanel(workspaceId, record.id) }}
       onClose={() => void closePanels(workspaceId, [record.id])}
       onContextMenu={(e) => void handlePanelMenu(e, record)}
-      rename={rename?.panelId === record.id ? {
-        value: rename.value,
-        onChange: (value) => setRename({ ...rename, value }),
-        onSubmit: submitPanelRename,
-        onCancel: () => setRename(null),
-      } : null}
-      onBeginRename={() => beginPanelRename(record)}
+      renameField={renamingPanelId === record.id
+        ? <PanelRenameInput workspaceId={workspaceId} record={record} className="text-[13px]" onDone={() => setRenamingPanelId(null)} />
+        : undefined}
+      onBeginRename={() => setRenamingPanelId(record.id)}
     />
   )
 
@@ -300,13 +286,6 @@ export function WorkspaceRow({
   )
 }
 
-interface PanelRowRename {
-  value: string
-  onChange: (value: string) => void
-  onSubmit: () => void
-  onCancel: () => void
-}
-
 interface WorkspacePanelRowProps {
   record: PanelRecord
   indent: boolean
@@ -317,7 +296,8 @@ interface WorkspacePanelRowProps {
   /** Middle-click closes. */
   onClose?: () => void
   onContextMenu?: (e: React.MouseEvent) => void
-  rename?: PanelRowRename | null
+  /** Shown in the title's place while it is renamed. */
+  renameField?: React.ReactNode
   onBeginRename?: () => void
 }
 
@@ -329,15 +309,10 @@ export function WorkspacePanelRow({
   onClick,
   onClose,
   onContextMenu,
-  rename,
+  renameField,
   onBeginRename,
 }: WorkspacePanelRowProps): JSX.Element {
   const label = panelTitleLabel(record, decoration)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const renaming = !!rename
-  useEffect(() => {
-    if (renaming) { inputRef.current?.focus(); inputRef.current?.select() }
-  }, [renaming])
 
   return (
     <Tooltip label={label} placement="right">
@@ -359,14 +334,7 @@ export function WorkspacePanelRow({
     >
       <PanelTitle record={record} decoration={decoration} worktreeKey={worktreeKey} iconSize={11}
         onDoubleClick={(event) => { event.stopPropagation(); onBeginRename?.() }}>
-        {rename ? <InlineEditInput
-          ref={inputRef}
-          className="flex-1 min-w-0 text-[13px] bg-surface-3 border border-subtle rounded px-1 py-0 outline-none text-primary"
-          value={rename.value}
-          onChange={rename.onChange}
-          onSubmit={rename.onSubmit}
-          onCancel={rename.onCancel}
-        /> : undefined}
+        {renameField}
       </PanelTitle>
     </button>
     </Tooltip>

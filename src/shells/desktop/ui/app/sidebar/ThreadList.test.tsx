@@ -1,29 +1,33 @@
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import type { PanelAgentState } from '@services/agents/contract'
 import type { PanelRecord } from '@workspace/document/contract'
 import { ThreadList } from './ThreadList'
 import { revealPanel, selectWorkspace } from '../navigation'
+import { showAgentChanges } from '../../services/agents'
+import { ContextMenuHost } from '../../kernel/interaction'
+import { runPanelMenuItem } from '@client/host'
 
 const data = vi.hoisted(() => ({
   panels: {} as Record<string, PanelRecord>, agents: {} as Record<string, PanelAgentState>, connected: true,
 }))
 vi.mock('../../client/document', () => ({ useClientState: () => null, useDocument: (_id: string, select: (d: unknown) => unknown) => select({ panels: data.panels }) }))
 vi.mock('../../client/connections', () => ({ useConnectionState: () => ({ kind: data.connected ? 'connected' : 'offline' }) }))
-vi.mock('../../services/agents', () => ({ useAgentPanels: (_id: string, select: (s: unknown) => unknown) => select(data.agents), AgentMark: () => null }))
+vi.mock('../../services/agents', () => ({ useAgentPanels: (_id: string, select: (s: unknown) => unknown) => select(data.agents), AgentMark: () => null, showAgentChanges: vi.fn(async () => {}) }))
 vi.mock('../app', () => ({ clientApp: () => ({ connections: { get: () => undefined } }) }))
 const titles = vi.hoisted(() => ({ props: (record: { title: string }) => ({ record }) }))
 vi.mock('../../client/host', () => ({
   usePanelTitles: () => titles,
-  PanelTitle: ({ record }: { record: PanelRecord }) => <span>{record.title}</span>,
+  PanelTitle: ({ record, children }: { record: PanelRecord; children?: ReactNode }) => <span>{children ?? record.title}</span>,
 }))
+vi.mock('@client/host', async (original) => ({ ...await original<object>(), runPanelMenuItem: vi.fn(async () => true) }))
 vi.mock('../navigation', () => ({ revealPanel: vi.fn(async () => true), selectWorkspace: vi.fn(async () => true) }))
 
 let host: HTMLDivElement
 let root: Root
 const entries = [{ id: 'ws', kind: 'local' as const, name: 'Cate', root: '/cate', lastOpenedAt: 1 }]
-const render = () => act(() => root.render(<ThreadList entries={entries} open={['ws']} />))
+const render = () => act(() => root.render(<><ThreadList entries={entries} open={['ws']} /><ContextMenuHost /></>))
 const panel = (id: string) => { data.panels[id] = { id, type: 'terminal', title: id, fields: {} } }
 const agent = (id: string, status: PanelAgentState['status'], canReceivePrompt = false) => {
   panel(id)
@@ -125,4 +129,78 @@ it('searches across open workspaces', () => {
   expect(rows()).toHaveLength(2)
   act(() => root.render(<ThreadList entries={entries} open={['ws']} query="no matches" />))
   expect(host.textContent).toContain('No matching threads')
+})
+
+const menuRows = () => [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu] [role^=menuitem]')]
+const openMenu = (row: Element) => act(async () => { row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+const pick = (label: string) => act(async () => { menuRows().find((row) => row.textContent?.startsWith(label))!.click() })
+
+it('dismisses a thread until its agent works again', async () => {
+  agent('ready', 'waitingForInput', true); render()
+  await openMenu(rows()[0])
+  await pick('Dismiss')
+  expect(rows()).toHaveLength(0)
+  // A dropped connection keeps it dismissed.
+  data.connected = false; render()
+  data.connected = true; render()
+  expect(rows()).toHaveLength(0)
+  agent('ready', 'running'); render()
+  agent('ready', 'waitingForInput', true); render()
+  expect(rows()).toHaveLength(1)
+})
+
+it('shows a dismissed thread again when its agent asks something, which cannot be dismissed', async () => {
+  agent('ready', 'waitingForInput', true); render()
+  await openMenu(rows()[0])
+  await pick('Dismiss')
+  agent('ready', 'waitingForInput'); render()
+  expect(rows()).toHaveLength(1)
+  await openMenu(rows()[0])
+  expect(menuRows().map((row) => row.textContent)).toEqual(['Rename…', 'Close Agent'])
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+})
+
+it('reviews the changes of the agent from its menu, showing its panel first', async () => {
+  agent('ready', 'waitingForInput', true)
+  data.agents.ready.changedLines = { additions: 42, deletions: 7 }
+  render()
+  await openMenu(rows()[0])
+  await pick('Review Changes (+42 −7)')
+  expect(revealPanel).toHaveBeenCalledWith('ws', 'ready')
+  expect(showAgentChanges).toHaveBeenCalledWith({ workspaceId: 'ws', panelId: 'ready' })
+})
+
+it('renames and closes through the panel actions, the rename editing the card', async () => {
+  agent('ready', 'waitingForInput', true); render()
+  await openMenu(rows()[0])
+  await pick('Close Agent')
+  expect(runPanelMenuItem).toHaveBeenLastCalledWith('ws', 'ready', 'closePanel', expect.anything())
+  vi.mocked(runPanelMenuItem).mockImplementationOnce(async (_ws, _panel, _id, options) => { options!.rename!(); return true })
+  await openMenu(rows()[0])
+  await pick('Rename…')
+  expect(rows()[0].querySelector('input')!.value).toBe('ready')
+})
+
+it('keeps rename keystrokes away from sidebar shortcuts', async () => {
+  const sidebarKeyDown = vi.fn()
+  agent('ready', 'waitingForInput', true)
+  act(() => root.render(<div onKeyDown={sidebarKeyDown}>
+    <ThreadList entries={entries} open={['ws']} />
+    <ContextMenuHost />
+  </div>))
+  vi.mocked(runPanelMenuItem).mockImplementationOnce(async (_ws, _panel, _id, options) => { options!.rename!(); return true })
+  await openMenu(rows()[0])
+  await pick('Rename…')
+  const input = rows()[0].querySelector('input')!
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })) })
+  expect(sidebarKeyDown).not.toHaveBeenCalled()
+})
+
+it('keeps showing the next wait of an agent that went to work while its menu was open', async () => {
+  agent('ready', 'waitingForInput', true); render()
+  await openMenu(rows()[0])
+  agent('ready', 'running'); render()
+  await pick('Dismiss')
+  agent('ready', 'waitingForInput', true); render()
+  expect(rows()).toHaveLength(1)
 })
