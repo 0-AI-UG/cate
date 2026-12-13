@@ -2841,6 +2841,13 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
             .await
             .unwrap();
         assert_eq!(stop.readiness(), Readiness::Busy);
+        // What the question names before it ends.
+        assert!(
+            stop.work()
+                .iter()
+                .map(|work| work.label.as_str())
+                .eq(["sleep"])
+        );
         assert!(
             Box::pin(workspace.answer_runtime_stop(stop, false))
                 .await

@@ -6,13 +6,12 @@ use super::{
     WorkspacesView,
     agent_threads::matches_search,
     design::{self, ActiveCateTheme, At, Glyph, metrics::TEXT_XS, ui_px},
-    leaving::work_summary,
+    leaving::stop_warning,
     sidebar_menu::MenuTarget,
     worker::{Request, RunningIntent},
     workspace_label,
 };
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
-use cate_protocol::runtime_rpc::RunningWork;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, IntoElement, MouseButton, MouseDownEvent, PromptLevel, Role,
     SharedString, Window,
@@ -44,19 +43,6 @@ pub(super) fn placement_changes_at(connection: OpenConnection, now: Instant) -> 
 
 fn in_use(connection: OpenConnection, now: Instant) -> bool {
     connection == OpenConnection::Connected || placement_changes_at(connection, now).is_some()
-}
-
-/// What stopping a workspace with `work` ends (Electron `stopWarning`).
-fn stop_detail(work: &[RunningWork]) -> String {
-    let ends = if work.len() == 1 {
-        "It ends"
-    } else {
-        "They end"
-    };
-    format!(
-        "Still running: {}. {ends} for everyone in the workspace.",
-        work_summary(work)
-    )
 }
 
 fn text_tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
@@ -383,11 +369,11 @@ impl WorkspacesView {
                 return;
             };
             if !work.is_empty() {
-                let detail = stop_detail(&work);
+                let (message, detail) = stop_warning(&name, &work, true);
                 let answer = view.update_in(cx, |_, window, cx| {
                     window.prompt(
                         PromptLevel::Critical,
-                        &format!("Stop {name}?"),
+                        &message,
                         Some(&detail),
                         &["Stop", "Cancel"],
                         cx,

@@ -387,7 +387,9 @@ in Git history and the sibling checkout.
   Shortcuts (20 custom shortcuts) and Sidebar. Skills (Option-Command-S) is its own overlay. Availability
   (Power) has Electron's After closing choice (Stop it by default, Finish running work,
   Keep available, or Custom for any other trigger list), Include terminal
-  commands for Finish, and Stop Workspace… with its confirmation. Device
+  commands for Finish, the paired devices that cannot connect once the
+  workspace stops (with Stay available), who is connected, the Cate version,
+  and Stop Workspace…, whose question names the running work. Device
   UI scale applies to text, chrome, terminal, Files, palette and toolbar.
   Workspace settings are a generic service over the full legacy catalog.
 - Help > Show Tutorial, Check for Updates, What's New and Warn before quit
@@ -667,10 +669,9 @@ in Git history and the sibling checkout.
   no Rust implementation, so Settings has no Updates page.
 - The sidebar is opaque on macOS. Electron draws it on the native `sidebar`
   material, which GPUI does not offer.
-- Availability: the page words its choices for a machine that sleeps (the
-  runtime does not report its machine name or whether it is a server), shows
-  no paired-device hint and does not list the running work before Stop
-  Workspace.
+- Availability: the page words its choices for a machine that sleeps, because
+  the runtime does not report its machine name or whether it is a server.
+  Stop Workspace also asks when nothing runs; Electron then stops at once.
 - The workspace picker does not list WSL distributions.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the

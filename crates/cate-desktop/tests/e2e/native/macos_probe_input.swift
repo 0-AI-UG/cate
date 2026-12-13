@@ -118,7 +118,7 @@ import Vision
         try await press("Runtime settings")
         try await press("Power")
         try await press("Stop Workspace…")
-        _ = try await desktopControl("Running work ends.",
+        _ = try await desktopControl("Its terminals and agents end for everyone in the workspace.",
             role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
         try await press("Cancel")
         try await press("Stop Workspace…")

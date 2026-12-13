@@ -1,6 +1,6 @@
 use super::{
-    WorkspacesView, bind_button_action, design,
-    worker::{Request, RuntimeStopControl},
+    WorkspacesView, bind_button_action, design, leaving,
+    worker::{PresenceScreen, Request, RuntimeStopControl},
 };
 use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
@@ -22,6 +22,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 mod lifetime;
+mod paired;
 use lifetime::{CloseChoice, LifetimeScreen};
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -38,6 +39,10 @@ pub(super) struct PowerScreen {
     request_failed: bool,
     error: Option<&'static str>,
     lifetime: LifetimeScreen,
+    /// Names of the paired devices, while the page is open.
+    paired: Vec<String>,
+    /// The connected runtime's Cate version.
+    version: Option<String>,
 }
 
 /// The canvas button's view of the manual keep-awake request.
@@ -84,6 +89,7 @@ pub(super) struct WorkspacePower {
     toggle: KeepAwakeToggle,
     /// The mode the flyout requested; `None` toggles (the shortcut).
     target: Option<KeepAwake>,
+    devices: paired::PairedDevices,
 }
 
 /// Progress of a keep-awake toggle requested by the shortcut.
@@ -155,6 +161,29 @@ impl WorkspacePower {
     pub(super) fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
         self.step(client);
         self.screen.requesting = self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
+    }
+
+    /// After Share's own turn: the two share one kind of request.
+    pub(super) fn reconcile_devices(
+        &mut self,
+        client: Option<&mut LocalReconnectSession>,
+        share_open: bool,
+    ) {
+        self.screen.version = client
+            .as_deref()
+            .and_then(|client| client.session().peer_version())
+            .map(|version| version.product.clone());
+        self.devices.reconcile(
+            client,
+            self.screen.open,
+            share_open,
+            &mut self.screen.paired,
+        );
+    }
+
+    /// The paired devices may have changed.
+    pub(super) fn refresh_devices(&mut self) {
+        self.devices.refresh();
     }
 
     fn step(&mut self, mut client: Option<&mut LocalReconnectSession>) {
@@ -322,6 +351,11 @@ fn toggled(snapshot: &PowerSnapshot) -> Option<PowerChange> {
 }
 
 impl PowerScreen {
+    #[cfg(test)]
+    pub(super) fn paired_devices(&self) -> &[String] {
+        &self.paired
+    }
+
     pub(super) fn keep_awake(&self) -> KeepAwakeStatus {
         KeepAwakeStatus {
             state: self
@@ -353,6 +387,8 @@ impl PowerScreen {
 pub(super) fn render(
     screen: &PowerScreen,
     folder: &cate_desktop::DesktopWorkspace,
+    name: &str,
+    presence: Option<&PresenceScreen>,
     runtime_stop: Option<&RuntimeStopControl>,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
@@ -363,9 +399,20 @@ pub(super) fn render(
         .flex_col()
         .px_4()
         .py_2()
-        .children(lifetime::render(&screen.lifetime, folder, cx))
+        .children(lifetime::render(
+            &screen.lifetime,
+            &screen.paired,
+            folder,
+            cx,
+        ))
         .when_some(runtime_stop, |page, control| {
-            page.child(stop_row(folder, control, cx))
+            page.child(stop_row(
+                folder,
+                name,
+                running_line(screen, presence),
+                control,
+                cx,
+            ))
         })
         .when_some(error, |page, error| {
             page.child(div().py_2().text_sm().text_color(theme.danger).child(error))
@@ -373,9 +420,28 @@ pub(super) fn render(
         .into_any_element()
 }
 
+/// "Connected: this device, Studio · Cate 2.1.0".
+fn running_line(screen: &PowerScreen, presence: Option<&PresenceScreen>) -> String {
+    let mut connected = vec!["this device"];
+    for entry in presence.map_or(&[][..], |presence| &presence.collaborators) {
+        if presence.is_none_or(|presence| presence.device != entry.device)
+            && !connected.contains(&entry.name.as_str())
+        {
+            connected.push(&entry.name);
+        }
+    }
+    let mut line = format!("Connected: {}", connected.join(", "));
+    if let Some(version) = &screen.version {
+        line.push_str(&format!(" · Cate {version}"));
+    }
+    line
+}
+
 /// The Running row's Stop Workspace…, then Electron's `RunningWorkConfirm`.
 fn stop_row(
     folder: &cate_desktop::DesktopWorkspace,
+    name: &str,
+    connected: String,
     control: &RuntimeStopControl,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
@@ -391,28 +457,18 @@ fn stop_row(
             move |view, _, cx| view.request(Request::AskRuntimeStop(folder.clone()), cx),
         )
     };
-    let row = design::setting_row("Running", None, stop, cx);
-    let RuntimeStopControl::Confirm {
-        request,
-        clients,
-        busy,
-    } = *control
-    else {
+    let row = design::setting_row("Running", Some(connected.into()), stop, cx);
+    let RuntimeStopControl::Confirm { request, work } = control else {
         return row.into_any_element();
     };
+    let request = *request;
     let theme = cx.theme();
-    let others = clients.saturating_sub(1);
-    let work = match (busy, others) {
-        (false, 0) => "Nothing is running.".to_owned(),
-        (true, 0) => "Running work ends.".to_owned(),
-        (false, 1) => "1 other device disconnects.".to_owned(),
-        (true, 1) => "Running work ends and 1 other device disconnects.".to_owned(),
-        (false, others) => format!("{others} other devices disconnect."),
-        (true, others) => format!("Running work ends and {others} other devices disconnect."),
-    };
-    let answer = |label: &'static str, approved: bool| {
+    // A paired device cannot start the workspace again.
+    let starts_again = !matches!(folder, cate_desktop::DesktopWorkspace::Direct { .. });
+    let (question, detail) = leaving::stop_warning(name, work, starts_again);
+    let answer = |label: &'static str, name: &'static str, approved: bool| {
         let folder = folder.clone();
-        let button = Button::new(label).label(label);
+        let button = Button::new(name).label(label).accessibility_label(name);
         bind_button_action(
             if approved {
                 button.danger()
@@ -450,24 +506,22 @@ fn stop_row(
                 .border_1()
                 .border_color(theme.border)
                 .text_sm()
-                .child(
-                    "Stopping ends everything below for everyone in this workspace. Opening the workspace on its machine, or over SSH or WSL, starts it again; paired devices cannot.",
-                )
+                .child(question)
                 .child(
                     div()
                         .id("workspace-runtime-stop-summary")
                         .role(Role::Label)
-                        .aria_value(work.clone())
+                        .aria_value(detail.clone())
                         .text_color(theme.muted_foreground)
-                        .child(work),
+                        .child(detail),
                 )
                 .child(
                     div()
                         .flex()
                         .justify_end()
                         .gap_2()
-                        .child(answer("Cancel", false))
-                        .child(answer("Stop workspace", true)),
+                        .child(answer("Cancel", "Cancel", false))
+                        .child(answer("Stop", "Stop workspace", true)),
                 ),
         )
         .into_any_element()
@@ -511,6 +565,37 @@ mod tests {
     use cate_test_support::{FixtureProcess, TestRun};
     use rustix::process::{Pid, Signal, kill_process};
     use std::{fs, path::Path, process::Command};
+
+    #[test]
+    fn the_running_row_names_every_connected_device_once_and_the_version() {
+        let entry =
+            |connection, device: &str, name: &str| cate_protocol::presence_rpc::PresenceEntry {
+                connection,
+                device: device.into(),
+                name: name.into(),
+                features: Default::default(),
+                viewed: Default::default(),
+                focused: None,
+                attention: cate_protocol::presence_rpc::Attention::Active,
+                last_activity_ms: None,
+            };
+        let presence = PresenceScreen {
+            attachment: 1,
+            device: "own".into(),
+            collaborators: vec![
+                entry(1, "own", "Laptop"),
+                entry(2, "a", "Studio"),
+                entry(3, "a", "Studio"),
+            ],
+        };
+        let mut screen = PowerScreen::default();
+        assert_eq!(running_line(&screen, None), "Connected: this device");
+        screen.version = Some("2.1.0".into());
+        assert_eq!(
+            running_line(&screen, Some(&presence)),
+            "Connected: this device, Studio · Cate 2.1.0"
+        );
+    }
 
     #[test]
     fn the_keep_awake_button_names_its_state_and_time_left() {

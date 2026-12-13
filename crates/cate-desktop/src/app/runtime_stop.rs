@@ -1,6 +1,6 @@
 use super::{DesktopNavigation, DesktopWindowRequest, DesktopWorkspaceConnection};
 use cate_client::ReconnectState;
-use cate_protocol::runtime_rpc::{Readiness, StopStatus, UpdateOutcome};
+use cate_protocol::runtime_rpc::{Readiness, RunningWork, StopStatus, UpdateOutcome};
 use std::{io, num::NonZeroU64};
 
 /// A runtime stop shown for one workspace window and connection attempt.
@@ -8,6 +8,7 @@ pub struct DesktopRuntimeStop {
     window: DesktopWindowRequest,
     state: ReconnectState,
     status: StopStatus,
+    work: Vec<RunningWork>,
 }
 
 impl DesktopRuntimeStop {
@@ -21,6 +22,11 @@ impl DesktopRuntimeStop {
 
     pub fn busy(&self) -> bool {
         self.status.busy
+    }
+
+    /// What runs now and ends with the runtime.
+    pub fn work(&self) -> &[RunningWork] {
+        &self.work
     }
 
     pub async fn withdrawn(&mut self) {
@@ -41,6 +47,10 @@ impl DesktopWorkspaceConnection {
         let client = self.client_mut().ok_or_else(expired)?;
         let state = client.state();
         let status = client.runtime_stop_readiness().await?;
+        let work = client
+            .leave_outcome()
+            .await
+            .map_or_else(Vec::new, |outcome| outcome.work);
         if client.state() != state || !scope.is_active() {
             return Err(expired());
         }
@@ -48,6 +58,7 @@ impl DesktopWorkspaceConnection {
             window: scope,
             state,
             status,
+            work,
         })
     }
 

@@ -7,11 +7,11 @@ use cate_protocol::{
     runtime_rpc::{LifetimeActivity, LifetimeActivityChange, LifetimeChange, LifetimeSnapshot},
 };
 use gpui_kit::{
-    AnyElement, Context, IntoElement,
+    AnyElement, Context, InteractiveElement, IntoElement, Role,
     base::Disableable,
     component::{
-        Sizable,
-        button::Button,
+        ActiveTheme, Sizable,
+        button::{Button, ButtonVariants},
         menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
     },
@@ -227,6 +227,17 @@ fn description(choice: Option<CloseChoice>) -> &'static str {
     }
 }
 
+/// Who cannot connect any more under `choice`.
+fn hint(choice: Option<CloseChoice>, paired: &[String]) -> Option<String> {
+    if choice == Some(CloseChoice::Always) {
+        return None;
+    }
+    let names = super::paired::names(paired)?;
+    Some(format!(
+        "{names} cannot connect once the workspace stops or its computer sleeps."
+    ))
+}
+
 fn label(choice: Option<CloseChoice>) -> &'static str {
     match choice {
         Some(CloseChoice::Stop) => "Stop it",
@@ -240,6 +251,7 @@ fn label(choice: Option<CloseChoice>) -> &'static str {
 /// the policy is known.
 pub(super) fn render(
     screen: &LifetimeScreen,
+    paired: &[String],
     folder: &cate_desktop::DesktopWorkspace,
     cx: &Context<WorkspacesView>,
 ) -> Option<AnyElement> {
@@ -291,6 +303,7 @@ pub(super) fn render(
             }
             menu
         });
+    let stay = choose.clone();
     let page = div()
         .flex()
         .flex_col()
@@ -300,6 +313,30 @@ pub(super) fn render(
             dropdown,
             cx,
         ))
+        .when_some(hint(current, paired), |page, hint| {
+            page.child(
+                div()
+                    .id("availability-paired-hint")
+                    .role(Role::Group)
+                    .aria_label(hint.clone())
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .py_2()
+                    .text_size(design::ui_px(design::metrics::TEXT_XS))
+                    .text_color(cx.theme().warning)
+                    .child(hint)
+                    .child(
+                        Button::new("availability-stay-available")
+                            .link()
+                            .xsmall()
+                            .label("Stay available")
+                            .disabled(screen.updating)
+                            .on_click(move |_, _, cx| stay(CloseChoice::Always, cx)),
+                    ),
+            )
+        })
         .when_some(
             match current {
                 Some(CloseChoice::Finish { commands }) => Some(commands),
@@ -352,6 +389,30 @@ mod tests {
                 clients,
             },
         }
+    }
+
+    #[test]
+    fn paired_devices_are_named_unless_the_workspace_stays_available() {
+        let devices = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let stop = Some(CloseChoice::Stop);
+        assert_eq!(hint(stop, &[]), None);
+        assert_eq!(hint(Some(CloseChoice::Always), &devices(&["Phone"])), None);
+        assert_eq!(
+            hint(stop, &devices(&["Phone"])).unwrap(),
+            "Phone cannot connect once the workspace stops or its computer sleeps."
+        );
+        assert!(
+            hint(None, &devices(&["Phone", "Pad"]))
+                .unwrap()
+                .starts_with("Phone and Pad cannot connect")
+        );
+        assert!(
+            hint(stop, &devices(&["Phone", "Pad", "Book"]))
+                .unwrap()
+                .starts_with("3 paired devices cannot connect")
+        );
     }
 
     #[test]

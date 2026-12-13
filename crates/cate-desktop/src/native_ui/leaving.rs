@@ -47,6 +47,34 @@ pub(super) fn work_summary(work: &[RunningWork]) -> String {
     }
 }
 
+/// The message and detail to ask with before `name` stops for everyone
+/// (Electron `stopWarning`).
+pub(super) fn stop_warning(
+    name: &str,
+    work: &[RunningWork],
+    starts_again: bool,
+) -> (String, String) {
+    let running = if work.is_empty() {
+        String::new()
+    } else {
+        format!("Still running: {}. ", work_summary(work))
+    };
+    let ends = match work.len() {
+        0 => "Its terminals and agents end",
+        1 => "It ends",
+        _ => "They end",
+    };
+    let again = if starts_again {
+        ""
+    } else {
+        " Only its own machine can start it again."
+    };
+    (
+        format!("Stop {name}?"),
+        format!("{running}{ends} for everyone in the workspace.{again}"),
+    )
+}
+
 /// The message and detail to ask with before leaving `stopping`, or `None`
 /// when leaving stops no running work.
 pub(super) fn warning(
@@ -215,6 +243,35 @@ mod tests {
         assert_eq!(
             next_after_close(&listed[1..], &a, std::slice::from_ref(&a)),
             None
+        );
+    }
+
+    #[test]
+    fn stopping_names_the_work_that_ends_for_everyone() {
+        let work = |labels: &[&str]| -> Vec<_> {
+            labels
+                .iter()
+                .map(|label| RunningWork {
+                    kind: WorkKind::Commands,
+                    label: (*label).into(),
+                    panel: None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            stop_warning("api", &work(&["npm"]), true),
+            (
+                "Stop api?".into(),
+                "Still running: npm. It ends for everyone in the workspace.".into()
+            )
+        );
+        assert_eq!(
+            stop_warning("api", &work(&["Claude", "npm"]), false).1,
+            "Still running: Claude and npm. They end for everyone in the workspace. Only its own machine can start it again."
+        );
+        assert_eq!(
+            stop_warning("api", &[], true).1,
+            "Its terminals and agents end for everyone in the workspace."
         );
     }
 

@@ -75,6 +75,7 @@ use std::{
     sync::Arc,
     thread::JoinHandle,
 };
+use stop_question::StopQuestion;
 use tokio::sync::{Notify, mpsc, watch};
 pub(super) use workspace_activity::RunningIntent;
 
@@ -119,6 +120,7 @@ mod runtime_update_test;
 mod share_test;
 #[cfg(test)]
 mod skill_catalog_test;
+mod stop_question;
 mod terminal_startup_probe;
 mod windows;
 #[cfg(test)]
@@ -802,8 +804,8 @@ pub(super) enum RuntimeStopControl {
     Ready,
     Confirm {
         request: u64,
-        clients: u32,
-        busy: bool,
+        /// What runs there and ends.
+        work: Arc<[cate_protocol::runtime_rpc::RunningWork]>,
     },
 }
 
@@ -815,14 +817,18 @@ pub(super) struct RuntimeUpdateControl {
 
 impl RuntimeUpdateControl {
     fn new(next_prompt: &mut u64, target: &cate_protocol::VersionInfo) -> io::Result<Self> {
-        *next_prompt = next_prompt
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("workspace request IDs exhausted"))?;
         Ok(Self {
-            request: *next_prompt,
+            request: next_request(next_prompt)?,
             target: target.clone(),
         })
     }
+}
+
+fn next_request(last: &mut u64) -> io::Result<u64> {
+    *last = last
+        .checked_add(1)
+        .ok_or_else(|| io::Error::other("workspace request IDs exhausted"))?;
+    Ok(*last)
 }
 
 /// The runtime epoch of a live, admitted workspace connection.
@@ -2043,7 +2049,7 @@ impl Owner {
         let mut published_terminals = TerminalPanes::default();
         let mut terminals = TerminalViews::default();
         let mut terminal_startup_probe = terminal_startup_probe::TerminalStartupProbe::enabled();
-        let mut stop_prompt: Option<(u64, cate_desktop::DesktopRuntimeStop)> = None;
+        let mut stop_prompt: Option<StopQuestion> = None;
         let mut published_runtime_stop: Option<Arc<RuntimeStopControl>> = None;
         let mut update_prompt: Option<(
             Arc<RuntimeUpdateControl>,
@@ -2180,11 +2186,15 @@ impl Owner {
             if !stop_available {
                 stop_prompt = None;
             }
+            if let Some(question) = &mut stop_prompt
+                && question.update()
+            {
+                question.request = next_request(next_prompt)?;
+            }
             let runtime_stop = stop_available.then(|| match &stop_prompt {
-                Some((request, displayed)) => RuntimeStopControl::Confirm {
-                    request: *request,
-                    clients: displayed.clients(),
-                    busy: displayed.busy(),
+                Some(question) => RuntimeStopControl::Confirm {
+                    request: question.request,
+                    work: Arc::clone(question.work()),
                 },
                 None => RuntimeStopControl::Ready,
             });
@@ -2256,6 +2266,7 @@ impl Owner {
             saved_passwords.reconcile(connection.client_mut());
             historical_usage.observe_prices(workspace_settings.screen(), connection.client_mut());
             share.reconcile(connection.client_mut());
+            power.reconcile_devices(connection.client_mut(), share.screen().open);
             skill_catalog.reconcile(connection.client_mut());
             historical_usage.reconcile(connection.client_mut());
             if let Some(message) = agent_spawn.reconcile(connection.client_mut(), &terminals) {
@@ -2665,8 +2676,14 @@ impl Owner {
                         if terminal_find_retry.is_some() => continue,
                     _ = tokio::time::sleep_until(agent_providers_retry.unwrap_or_else(tokio::time::Instant::now)),
                         if agent_providers_retry.is_some() => continue,
-                    _ = refresh.tick(), if !wanted.is_empty() || !wanted_review.is_empty() || repository.active() || browser.download_save_active() || share.screen().open => {
+                    _ = refresh.tick(), if !wanted.is_empty() || !wanted_review.is_empty() || repository.active() || browser.download_save_active() || share.screen().open || power.screen().open || stop_prompt.is_some() => {
                         share.refresh();
+                        power.refresh_devices();
+                        if let Some(question) = &mut stop_prompt
+                            && let Some(client) = connection.client()
+                        {
+                            question.refresh(client, &git_ended);
+                        }
                         if !wanted.is_empty()
                             && let Some(client) = connection.client_mut()
                         {
@@ -2806,10 +2823,8 @@ impl Owner {
                 {
                     match Box::pin(connection.request_runtime_stop(navigation, WINDOW)).await {
                         Ok(displayed) => {
-                            *next_prompt = next_prompt.checked_add(1).ok_or_else(|| {
-                                io::Error::other("workspace request IDs exhausted")
-                            })?;
-                            stop_prompt = Some((*next_prompt, displayed));
+                            stop_prompt =
+                                Some(StopQuestion::new(next_request(next_prompt)?, displayed));
                             notice = None;
                         }
                         Err(error) => {
@@ -2824,7 +2839,7 @@ impl Owner {
                 }) if requested == folder
                     && stop_prompt
                         .as_ref()
-                        .is_some_and(|(shown, _)| *shown == request) =>
+                        .is_some_and(|question| question.request == request) =>
                 {
                     if approved && !files.can_leave_editor() {
                         notice = Some(
@@ -2832,19 +2847,36 @@ impl Owner {
                         );
                         continue;
                     }
-                    let Some((_, displayed)) = stop_prompt.take() else {
+                    let Some(question) = stop_prompt.take() else {
                         continue;
                     };
-                    notice =
-                        match Box::pin(connection.answer_runtime_stop(displayed, approved)).await {
-                            Ok(
-                                None | Some(cate_protocol::runtime_rpc::UpdateOutcome::Committed),
-                            ) => None,
-                            Ok(Some(_)) => {
-                                Some("The runtime changed. Check its stop status again.".into())
+                    let displayed = if approved {
+                        match Box::pin(connection.request_runtime_stop(navigation, WINDOW)).await {
+                            Ok(current) if !question.names(current.work()) => {
+                                stop_prompt =
+                                    Some(StopQuestion::new(next_request(next_prompt)?, current));
+                                continue;
                             }
-                            Err(error) => Some(format!("Could not confirm runtime stop. {error}")),
-                        };
+                            current => current,
+                        }
+                    } else {
+                        Ok(question.displayed)
+                    };
+                    let answered = match displayed {
+                        Ok(displayed) => {
+                            Box::pin(connection.answer_runtime_stop(displayed, approved)).await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    notice = match answered {
+                        Ok(None | Some(cate_protocol::runtime_rpc::UpdateOutcome::Committed)) => {
+                            None
+                        }
+                        Ok(Some(_)) => {
+                            Some("The runtime changed. Check its stop status again.".into())
+                        }
+                        Err(error) => Some(format!("Could not confirm runtime stop. {error}")),
+                    };
                 }
                 Some(Request::AnswerRuntimeUpdate {
                     folder: requested,

@@ -1531,7 +1531,14 @@ impl Render for WorkspacesView {
                         ))
                     }
                     shell::SettingsPage::Availability => power.open.then(|| {
-                        workspace_power::render(power, folder, runtime_stop.as_deref(), cx)
+                        workspace_power::render(
+                            power,
+                            folder,
+                            &self.snapshot.history.name(folder),
+                            presence.as_deref(),
+                            runtime_stop.as_deref(),
+                            cx,
+                        )
                     }),
                     shell::SettingsPage::Providers => {
                         Some(agent_settings::render(&self.snapshot.agents, folder, cx))

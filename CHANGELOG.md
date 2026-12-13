@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - The Rust desktop asks whether to keep waiting or reload when it stops responding. Editor text that has not reached its workspace holds the reload back.
 
+- Settings › Availability in the Rust desktop names the terminals and agents that Stop Workspace ends and keeps the question current while it is open. It also shows who is connected and which paired devices cannot connect once the workspace stops.
+
 - `cate agent start --panel` runs an agent in an idle terminal, and `--new-worktree` creates a worktree for it first.
 
 - Refresh in the Usage view also downloads current model prices.

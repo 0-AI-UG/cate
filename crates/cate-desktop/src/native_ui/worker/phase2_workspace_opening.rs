@@ -826,6 +826,219 @@ async fn a_window_stays_connected_to_a_workspace_it_stops_showing_until_it_is_cl
     .expect("private open workspaces fixture deadline");
 }
 
+/// Runs `program` in a new terminal beside the surface `save_trust_and_layout`
+/// made.
+async fn run_in_new_terminal(
+    client: &mut cate_desktop::LocalReconnectSession,
+    name: &str,
+    program: &str,
+    args: &[&str],
+) {
+    use cate_client::{SessionActionOutcome, TerminalConnectionIssue};
+    use cate_protocol::{file_rpc::FilePath, terminal_rpc, terminal_screen::Size};
+
+    let panel = PanelId::new(name).unwrap();
+    client
+        .submit(Batch {
+            operations: vec![Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: name.into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Tab {
+                    stack: DockId::new("retained-dock").unwrap(),
+                    index: 0,
+                },
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    let session = loop {
+        let catalog = client.session().terminal_sessions().catalog();
+        if let Some(entry) = catalog.and_then(|catalog| {
+            catalog
+                .sessions
+                .iter()
+                .find(|session| session.id.panel == panel)
+        }) {
+            break entry.id.clone();
+        }
+        // Refused while one is on its way.
+        let _ = client.refresh_terminal_sessions();
+        client.step().await.unwrap();
+    };
+    let request = terminal_rpc::LaunchRequest {
+        session,
+        operation: 1,
+        program: FilePath::Utf8(program.into()),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
+        environment: Default::default(),
+        size: Size {
+            cols: 80,
+            rows: 24,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        history_lines: 0,
+        palette: terminal_rpc::LaunchPalette {
+            ansi: [[0; 3]; 16],
+            foreground: [255; 3],
+            background: [0; 3],
+            cursor: [255; 3],
+        },
+    };
+    let launch = loop {
+        match client.launch_terminal(request.clone()) {
+            Ok(launch) => break launch,
+            // The catalog is still on its way again.
+            Err(TerminalConnectionIssue::NotReady) => client.step().await.unwrap(),
+            Err(issue) => panic!("{issue:?}"),
+        };
+    };
+    let result = loop {
+        if let Some(result) = client.take_terminal_action_result() {
+            break result;
+        }
+        client.step().await.unwrap();
+    };
+    assert_eq!(result.action, launch);
+    assert!(matches!(
+        result.result,
+        Ok(SessionActionOutcome::Launch(
+            terminal_rpc::LaunchOutcome::Started { .. }
+        ))
+    ));
+}
+
+/// The open Stop question's request and the work it names, once it names
+/// `count` of them.
+async fn stop_question(window: &mut OpeningWindow, count: usize) -> (u64, Vec<String>) {
+    let mut question = None;
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        window.snapshots.wait_for(|snapshot| {
+            let Screen::Workspace {
+                runtime_stop: Some(control),
+                ..
+            } = &snapshot.screen
+            else {
+                return false;
+            };
+            let RuntimeStopControl::Confirm { request, work } = control.as_ref() else {
+                return false;
+            };
+            let mut labels: Vec<_> = work.iter().map(|work| work.label.clone()).collect();
+            labels.sort();
+            question = Some((*request, labels));
+            work.len() == count
+        }),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("no question for {count}: {question:?}"))
+    .unwrap();
+    question.unwrap()
+}
+
+#[tokio::test]
+async fn the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_name() {
+    tokio::time::timeout(
+        Duration::from_secs(40),
+        Box::pin(async {
+            let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let data = run.root().join("d");
+            let engine_root = run.root().join("empty-engine-root");
+            let folder = run.root().join("p");
+            fs::create_dir(run.root().join("home")).unwrap();
+            fs::create_dir(&folder).unwrap();
+            prepare_private_directory(&engine_root).unwrap();
+            let folder = folder.canonicalize().unwrap();
+            let mut runtime = start_fixture_runtime(run.root(), &folder, &data).await;
+            let paths = WorkspacePaths::new(&folder, &DataPaths::new(&data).unwrap()).unwrap();
+            save_trust_and_layout(&paths).await;
+            let mut other = cate_desktop::LocalReconnectSession::new(
+                LocalDocumentSession::new(ClientId::new("other").unwrap()),
+                paths.socket(),
+                ClientDeclaration {
+                    public_key: vec![112],
+                    name: "other".into(),
+                    features: vec![],
+                },
+            );
+            other.enable_trust().unwrap();
+            while !other.session().workspace_ready() {
+                other.step().await.unwrap();
+            }
+            run_in_new_terminal(&mut other, "first", "/bin/sleep", &["60"]).await;
+
+            let mut device = open_fixture_device(data, engine_root).await;
+            let other = &mut other;
+            drive_opening_window(
+                &device,
+                run.root(),
+                folder.clone(),
+                Some(Request::Open(folder)),
+                |mut window| async move {
+                    let folder = window.workspace();
+                    let answer = |request| Request::AnswerRuntimeStop {
+                        folder: folder.clone(),
+                        request,
+                        approved: true,
+                    };
+                    window
+                        .snapshots
+                        .wait_for(|snapshot| {
+                            matches!(&snapshot.screen,
+                                Screen::Workspace { runtime_stop: Some(stop), .. }
+                                    if **stop == RuntimeStopControl::Ready)
+                        })
+                        .await
+                        .unwrap();
+                    window
+                        .requests
+                        .send(Request::AskRuntimeStop(folder.clone()))
+                        .await
+                        .unwrap();
+                    let (first, work) = stop_question(&mut window, 1).await;
+                    assert_eq!(work, ["sleep"]);
+
+                    // The open question names what starts now, as a new one.
+                    run_in_new_terminal(other, "second", "/usr/bin/tail", &["-f", "/dev/null"])
+                        .await;
+                    let (second, work) = stop_question(&mut window, 2).await;
+                    assert_eq!(work, ["sleep", "tail"]);
+                    assert_ne!(first, second);
+                    window.requests.send(answer(first)).await.unwrap();
+
+                    // An answer that meets work the question did not name yet.
+                    run_in_new_terminal(other, "third", "/bin/cat", &[]).await;
+                    window.requests.send(answer(second)).await.unwrap();
+                    let (third, work) = stop_question(&mut window, 3).await;
+                    assert_eq!(work, ["cat", "sleep", "tail"]);
+                    assert_ne!(second, third);
+
+                    window.requests.send(answer(third)).await.unwrap();
+                    window
+                        .snapshots
+                        .wait_for(|snapshot| {
+                            matches!(snapshot.screen, Screen::RuntimeStopped { .. })
+                        })
+                        .await
+                        .unwrap();
+                },
+            )
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            assert!(runtime.wait().await.unwrap().success());
+        }),
+    )
+    .await
+    .expect("private stop question fixture deadline");
+}
+
 async fn wait_for_close_sidebar(
     window: &mut OpeningWindow,
     shown: Option<&DesktopWorkspace>,

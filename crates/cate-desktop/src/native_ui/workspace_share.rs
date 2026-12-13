@@ -549,7 +549,9 @@ fn lists(access: &rpc::DirectAccessSnapshot, key: &str) -> bool {
     access.devices.iter().any(|device| device.device_key == key)
 }
 
-fn live_binding(client: &LocalReconnectSession) -> Option<(ConnectionAttempt, &EpochId)> {
+pub(super) fn live_binding(
+    client: &LocalReconnectSession,
+) -> Option<(ConnectionAttempt, &EpochId)> {
     let ReconnectState::Live { attempt } = client.state() else {
         return None;
     };
