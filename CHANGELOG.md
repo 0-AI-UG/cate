@@ -319,13 +319,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - When the connection drops while you type in the Rust desktop's Editor, it no longer says that the shared draft changed if only you typed. A real change by someone else is still shown.
 
+- If the runtime or the Rust desktop ends at the moment it stores its very first key, the next start works. Before, a workspace or the app could refuse to start for good.
+
 - If the runtime of the Rust desktop ends while it writes a file, Retry now always decides the save: the file has the saved text, or Retry saves it, or the Editor shows the change from outside. Before, the Editor could stay read-only for good.
 
 - Typing on right after Command-S in the Rust desktop no longer stops the save. The file gets the text as it was at Command-S, and what you typed later stays unsaved.
 
 - Command-S right after typing in the Rust desktop is no longer lost now and then. When a save cannot happen, the Editor says why until you save again.
-
-- If the runtime or the Rust desktop ends at the moment it stores its very first key, the next start works. Before, a workspace or the app could refuse to start for good.
 
 - Closing a detached window in the Rust desktop asks in that window, not in the main one.
 
