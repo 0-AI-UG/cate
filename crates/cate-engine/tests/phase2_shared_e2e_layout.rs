@@ -25,6 +25,7 @@ use std::{
 use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
 
 const NESTED_CANVAS: &str = "canvas cannot be placed on a canvas";
+const FIXTURE_PATH: &str = "/usr/bin:/bin";
 
 struct Pair {
     _fixture: TestRun,
@@ -51,11 +52,14 @@ impl Pair {
     async fn start_workspace(with_git: bool) -> Self {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().join("project");
+        let home = fixture.root().join("shell-home");
         fs::create_dir(&root).unwrap();
+        fs::create_dir(&home).unwrap();
         if with_git {
-            git(&root, &["init", "-b", "main"]);
+            git(&root, &home, &["init", "-b", "main"]);
             git(
                 &root,
+                &home,
                 &[
                     "-c",
                     "user.name=Cate Fixture",
@@ -70,8 +74,6 @@ impl Pair {
             );
         }
         let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
-        let home = fixture.root().join("shell-home");
-        fs::create_dir(&home).unwrap();
         let runtime = config
             .start_local_terminals_with_shell(TerminalShellProfile {
                 preferred: Some(ShellCandidate {
@@ -84,7 +86,12 @@ impl Pair {
                 fallbacks: vec![],
                 home,
                 terminal_type: "xterm-256color".into(),
-                environment: Default::default(),
+                environment: [
+                    ("PATH".into(), FIXTURE_PATH.into()),
+                    ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+                    ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
+                ]
+                .into(),
             })
             .await
             .unwrap();
@@ -214,8 +221,11 @@ impl Pair {
     }
 }
 
-fn git(root: &Path, args: &[&str]) {
-    let output = Command::new("git")
+fn git(root: &Path, home: &Path, args: &[&str]) {
+    let output = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", FIXTURE_PATH)
         .current_dir(root)
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
