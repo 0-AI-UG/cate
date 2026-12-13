@@ -60,6 +60,28 @@ extension MacOSProbeInput {
             try MacOSWindowProbe.printJSON(["browserAddressEnteredAndLoaded": true])
             return
         }
+        let claimProbe = environment["CATE_NATIVE_APP_SHELL_PANEL_CLAIMS"]
+        if claimProbe == "browser-only" || claimProbe == "browser-zoom" {
+            let zoomOnly = claimProbe == "browser-zoom"
+            let origin = try AppShellBrowserOrigin(panelClaims: true)
+            defer { origin.stop() }
+            let clock = ContinuousClock()
+            let port: NWEndpoint.Port = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the private Browser origin did not open"
+            ) {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.port
+            }
+            let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
+            let window = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
+            try await verifyBrowserClaims(origin: origin, in: window, app: app, pid: pid,
+                                          checkFindShortcut: !zoomOnly, until: deadline)
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+            var result = ["browserZoomKeptCanvasZoom": true]
+            if !zoomOnly { result["browserReceivedUnclaimedShortcut"] = true }
+            try MacOSWindowProbe.printJSON(result)
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_MESSAGE_DIALOG"] == "1" {
             try await verifyMessageDialog(app: app, pid: pid, report: report, workspace: workspace, until: deadline)
             return
@@ -1221,7 +1243,8 @@ extension MacOSProbeInput {
 
     @MainActor
     private static func verifyBrowserClaims(origin: AppShellBrowserOrigin, in window: AXUIElement,
-                                            app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+                                            app: AXUIElement, pid: Int32, checkFindShortcut: Bool = true,
+                                            until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         let _: AppShellBrowserOrigin.PageMetrics = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(12))), failure: "the Browser page did not report its initial viewport"
@@ -1244,15 +1267,18 @@ extension MacOSProbeInput {
             if let failure = origin.failure { throw ProbeError(failure) }
             return origin.focusClicks > 0 ? true : nil
         }
-        try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
-                            to: window, app: app, pid: pid, until: deadline)
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(7))), failure: "the web page did not receive Shift-Command-F"
-        ) {
-            if let failure = origin.failure { throw ProbeError(failure) }
-            return origin.findShortcutReceipts == 1 ? true : nil
+        trace("the fixture page received its native focus click")
+        if checkFindShortcut {
+            try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                                to: window, app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(7))), failure: "the web page did not receive Shift-Command-F"
+            ) {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.findShortcutReceipts == 1 ? true : nil
+            }
+            try requireNoFilesPanel(in: window, count: count, pid: pid)
         }
-        try requireNoFilesPanel(in: window, count: count, pid: pid)
         try await clock.sleep(for: .milliseconds(200))
         guard let before = origin.metrics else { throw ProbeError("the Browser did not retain its initial viewport") }
         let zoomKey = try (try? layoutKeyCode(for: "=")) ?? layoutKeyCode(for: "+")
