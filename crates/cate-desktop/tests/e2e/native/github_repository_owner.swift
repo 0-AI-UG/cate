@@ -2,6 +2,8 @@ import AppKit
 import ApplicationServices
 import Darwin
 import Foundation
+import ScreenCaptureKit
+import Vision
 
 private struct RepositoryProbeError: Error, CustomStringConvertible {
     let description: String
@@ -226,17 +228,22 @@ struct GitHubRepositoryOwnerProbe {
             self.text(containing: account)
         }
         result["fixtureAccountShown"] = true
-        try key(53, flags: [])
+        try await press("Hide GitHub")
         let _: Bool = try await wait(.seconds(6), "Settings to close") {
             self.control("Search settings", role: kAXTextFieldRole) == nil ? true : nil
         }
         try await press("Repository")
-        let headerSettings: AXUIElement = try await wait(.seconds(8), "the fixture GitHub remote and its actions") {
-            guard self.control("Repository remote", role: kAXGroupRole) != nil,
-                  self.text(containing: "cate-test/workspace-origin") != nil,
-                  ["GitHub", "Issues", "Actions", "New pull request"].allSatisfy({ self.button($0) != nil })
-            else { return nil }
-            return self.button("GitHub settings")
+        let _: AXUIElement = try await wait(.seconds(5), "the Repository remote group") {
+            self.control("Repository remote", role: kAXGroupRole)
+        }
+        for label in ["GitHub", "Issues", "Actions", "New pull request"] {
+            let _: AXUIElement = try await wait(.seconds(3), "the Repository remote's \(label) action") {
+                self.button(label)
+            }
+        }
+        try await requirePaintedRemote("cate-test/workspace-origin")
+        let headerSettings: AXUIElement = try await wait(.seconds(3), "the Repository remote's GitHub settings action") {
+            self.button("GitHub settings")
         }
         result["fixtureRemoteAndActionsShown"] = true
         try press(headerSettings)
@@ -245,6 +252,30 @@ struct GitHubRepositoryOwnerProbe {
         }
         result["repositoryHeaderOpenedSameAccount"] = true
         return result
+    }
+
+    /// The remote name is plain paint, beside the accessible link controls.
+    private func requirePaintedRemote(_ slug: String) async throws {
+        guard foreground else { throw RepositoryProbeError("Cate lost focus before the Repository capture") }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let windows = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+        guard windows.count == 1, let window = windows.first else {
+            throw RepositoryProbeError("the fixture did not have one owned Repository window")
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let config = SCStreamConfiguration()
+        config.width = Int(window.frame.width * CGFloat(filter.pointPixelScale))
+        config.height = Int(window.frame.height * CGFloat(filter.pointPixelScale))
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let read = VNRecognizeTextRequest()
+        read.recognitionLevel = .accurate
+        read.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([read])
+        let lines = (read.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        guard lines.contains(where: { $0.contains(slug) }) else {
+            throw RepositoryProbeError("the Repository header did not paint \(slug): \(lines.prefix(30))")
+        }
     }
 
     private var foreground: Bool {
