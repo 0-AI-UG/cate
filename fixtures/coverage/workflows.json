@@ -53219,6 +53219,10 @@
         {
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_name"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "stopping_beside_an_idle_shell_and_another_device_asks_nothing"
         }
       ]
     },
