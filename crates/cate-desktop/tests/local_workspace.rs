@@ -1365,9 +1365,11 @@ fn cached_native_archive(
         .sign(&engine_release_signing_message(&manifest).unwrap())
         .unwrap();
     let file = fs::File::create(package.join(ENGINE_ARCHIVE_FILE)).unwrap();
+    // Stored blocks: unoptimized inflate of this large an unoptimized engine
+    // would take most of a test's deadline.
     let encoder = flate2::GzBuilder::new()
         .mtime(0)
-        .write(file, flate2::Compression::fast());
+        .write(file, flate2::Compression::none());
     let mut tar = tar::Builder::new(encoder);
     for (name, path) in [("cate-engine", engine), ("cate", cli)] {
         let file = fs::File::open(path).unwrap();
@@ -1935,13 +1937,13 @@ fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup(
 
 #[test]
 fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_release() {
+    let (fixture, paths) = fixture();
+    let root = fixture.root().join("engines");
+    prepare_private_directory(&root).unwrap();
+    let (signer, _) = SigningKey::generate().unwrap();
+    let expected = cate_protocol::VersionInfo::default();
+    let (_, entry, bundled) = cached_native_archive(&fixture, &signer, &expected, true);
     run(Box::pin(async {
-        let (fixture, paths) = fixture();
-        let root = fixture.root().join("engines");
-        prepare_private_directory(&root).unwrap();
-        let (signer, _) = SigningKey::generate().unwrap();
-        let expected = cate_protocol::VersionInfo::default();
-        let (_, entry, bundled) = cached_native_archive(&fixture, &signer, &expected, true);
         let signature = bundled.archive.join("archive.sig");
         let valid_signature = fs::read(&signature).unwrap();
         fs::write(&signature, [0u8; 64]).unwrap();
