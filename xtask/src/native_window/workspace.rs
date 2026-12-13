@@ -528,23 +528,27 @@ impl Fixture {
         engines: &Path,
         secret: &SecretKeyDer,
     ) -> Result {
-        let mut build = cargo();
-        build.args([
-            "test",
-            "--no-run",
-            "-p",
-            "cate-desktop",
-            "--test",
-            "local_workspace",
-        ]);
-        let harness = building::executables(
-            build,
-            Some(RUNTIME_LIFECYCLE_BUILD),
-            "test",
-            &["local_workspace"],
-        )?
-        .remove("local_workspace")
-        .ok_or("Cargo did not report the runtime lifecycle fixture producer")?;
+        let harness = if let Some(path) = std::env::var_os("CATE_NATIVE_FIXTURE_RUNTIME_SEED") {
+            PathBuf::from(path).canonicalize()?
+        } else {
+            let mut build = cargo();
+            build.args([
+                "test",
+                "--no-run",
+                "-p",
+                "cate-desktop",
+                "--test",
+                "local_workspace",
+            ]);
+            building::executables(
+                build,
+                Some(RUNTIME_LIFECYCLE_BUILD),
+                "test",
+                &["local_workspace"],
+            )?
+            .remove("local_workspace")
+            .ok_or("Cargo did not report the runtime lifecycle fixture producer")?
+        };
         let mut child = std::process::Command::new(harness)
             .args([
                 "--ignored",
