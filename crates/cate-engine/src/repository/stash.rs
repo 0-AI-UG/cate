@@ -2,7 +2,7 @@ use super::{
     RepositoryRead,
     branch_mutation::{
         GIT_MUTATION_TIMEOUT, check_ready, git_mutation_config, mutation_command, read_head,
-        run_mutation, verify_reflog,
+        run_mutation, verify_reflog, verify_result,
     },
     comparison::commit_id,
     error, unverifiable,
@@ -98,7 +98,14 @@ pub(super) fn apply(
                 "Git could not pop the stash. Refresh to check the stash and any working changes."
             }
         };
-        run_mutation(command, git, patience, cancelled, refusal)
+        run_mutation(command, git, patience, cancelled, refusal)?;
+        verify_result(
+            root,
+            storage,
+            expected.checkout.as_ref(),
+            &read.layout,
+            expected.branch.as_ref(),
+        )
     })
 }
 

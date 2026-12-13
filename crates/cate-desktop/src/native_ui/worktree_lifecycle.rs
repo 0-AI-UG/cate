@@ -652,17 +652,22 @@ impl WorktreeLifecycle {
 
     /// Takes what finished and starts what is queued. It runs beside the
     /// workspace's other work; `ended` wakes the worker for the next call.
-    pub fn drive(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) {
+    /// Answers whether a Git operation ended, also one that was refused.
+    pub fn drive(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) -> bool {
+        let mut changed = false;
         match self.running.take() {
             Some(Done::Moved(request, error)) => {
                 let count = self.screen.kept_editor.as_ref().map_or(0, |kept| kept.0);
                 self.screen.kept_editor = Some((count + 1, KeptEditor { request, error }));
             }
-            Some(Done::Job(outcome)) => self.finish(outcome),
+            Some(Done::Job(outcome)) => {
+                changed = !matches!(outcome, Ok(JobResult::Confirm(_)));
+                self.finish(outcome);
+            }
             Some(Done::Quiet) | None => {}
         }
         if self.running.running() {
-            return;
+            return changed;
         }
         let requests = client.repository_requests();
         if let Some(request) = self.editor_moves.pop_front() {
@@ -674,10 +679,10 @@ impl WorktreeLifecycle {
                 };
                 Done::Moved(request, error)
             });
-            return;
+            return changed;
         }
         let Some(job) = self.job.take() else {
-            return;
+            return changed;
         };
         let document = client
             .session()
@@ -691,6 +696,7 @@ impl WorktreeLifecycle {
                 Some(document) => run(&requests, &document, job).await,
             })
         });
+        changed
     }
 
     /// Whether a Git operation of this menu is under way.

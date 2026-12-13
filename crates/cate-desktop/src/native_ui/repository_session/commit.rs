@@ -206,18 +206,24 @@ impl RepositorySession {
         request: &CreateCommitRequest,
         result: Result<CommitReceipt, DocumentTransportError>,
     ) {
+        let checkout = &request.preparation.checkout;
+        let created = result.as_ref().is_ok_and(CommitReceipt::valid);
+        if created {
+            self.commit.drafts.remove(&draft_key(checkout));
+        }
+        // The view can have been closed and opened again meanwhile.
         let RepositoryScreen::Open(snapshot) = &mut self.screen else {
             return;
         };
+        if &snapshot.checkout != checkout {
+            return;
+        }
         let Some(commit) = Arc::make_mut(snapshot).commit.as_mut() else {
             return;
         };
         commit.busy = false;
         commit.message = Some(match result {
-            Ok(receipt) if receipt.valid() => {
-                self.commit
-                    .drafts
-                    .remove(&draft_key(&request.preparation.checkout));
+            Ok(receipt) if created => {
                 commit.draft.clear();
                 let id = &receipt.commit[..12];
                 let mut message = format!("Created commit {id}");
@@ -235,10 +241,6 @@ impl RepositorySession {
             Ok(_) => "The runtime returned an invalid commit receipt.".into(),
             Err(error) => format!("Could not commit staged changes. {error}"),
         });
-        self.retire_commit_preparation();
-        if !self.invalidate_combined() {
-            self.pending |= self.review.invalidate_working_comparison(true);
-        }
     }
 }
 

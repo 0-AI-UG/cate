@@ -1,7 +1,7 @@
 //! Branch mutations for an explicitly selected, verified checkout.
 
 use super::{
-    MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, RepositoryRead,
+    GitLayout, MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, RepositoryRead,
     comparison::commit_id,
     error, native, real_directory, unverifiable,
     user_git::{FetchMapping, GitCommand, HostedGit, Patience, UserGit},
@@ -286,23 +286,32 @@ fn execute(
         Some(selection) => {
             let selected = SelectedIndexCheckout::open(root, storage, selection)?;
             let read = selected.repository()?;
-            run_switch(
+            let branch = run_switch(
                 &read,
                 git,
                 request,
                 || selected.verify(),
                 patience,
                 cancelled,
+            )?;
+            verify_result(
+                root,
+                storage,
+                Some(selection),
+                &read.layout,
+                branch.as_ref(),
             )
         }
         None => {
             let read = RepositoryRead::open(root)?
                 .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-            run_switch(&read, git, request, || Ok(()), patience, cancelled)
+            let branch = run_switch(&read, git, request, || Ok(()), patience, cancelled)?;
+            verify_result(root, storage, None, &read.layout, branch.as_ref())
         }
     }
 }
 
+/// Answers the branch Git switched to.
 fn run_switch(
     read: &RepositoryRead<'_>,
     git: Option<&UserGit>,
@@ -310,7 +319,7 @@ fn run_switch(
     verify_selection: impl FnOnce() -> Result<(), RpcError>,
     patience: Patience,
     cancelled: &AtomicBool,
-) -> Result<(), RpcError> {
+) -> Result<Option<FilePath>, RpcError> {
     let mappings = match git {
         Some(git) => git.fetch_mappings(read, patience.deadline, cancelled)?,
         None => builtin_fetch_mappings(read)?,
@@ -365,14 +374,15 @@ fn run_switch(
     } else {
         "Git refused to switch branches. Check the branch name, linked checkouts, and local changes."
     };
+    let destination = native(target.destination.as_os_str());
     if git.is_none() {
-        return run_git_mutation_command(command, patience.deadline, cancelled, refusal);
+        run_git_mutation_command(command, patience.deadline, cancelled, refusal)?;
+        return Ok(destination);
     }
     let Err(failed) = UserGit::mutate(command, patience, cancelled)? else {
-        return Ok(());
+        return Ok(destination);
     };
     // Git runs the hook after switching and ends with the hook's status.
-    let destination = native(target.destination.as_os_str());
     if destination.is_some()
         && destination != *expected_branch
         && read_head(read).is_ok_and(|(_, branch)| branch == destination)
@@ -644,6 +654,35 @@ fn verify_head(
         return Err(stale_head());
     }
     Ok(())
+}
+
+/// Terminals and other programs go on while Git runs. Its success is one of the
+/// request only if the checkout is still the same and on `branch`.
+pub(super) fn verify_result(
+    root: &Path,
+    storage: &Path,
+    selection: Option<&WorktreeRepositorySelection>,
+    started: &GitLayout,
+    branch: Option<&FilePath>,
+) -> Result<(), RpcError> {
+    let same = || {
+        // Git changes the folder's times, so this opens it again.
+        let selected = selection
+            .map(|selection| SelectedIndexCheckout::open(root, storage, selection))
+            .transpose()?;
+        let read = match &selected {
+            Some(selected) => selected.repository()?,
+            None => RepositoryRead::open(root)?.ok_or_else(unverifiable)?,
+        };
+        Ok::<_, RpcError>(read.layout == *started && read_head(&read)?.1.as_ref() == branch)
+    };
+    if same().unwrap_or(false) {
+        return Ok(());
+    }
+    Err(error(
+        RpcErrorCode::Conflict,
+        "Git finished, but this checkout changed meanwhile and may be on another branch. Check it before you go on.",
+    ))
 }
 
 pub(super) fn read_head(

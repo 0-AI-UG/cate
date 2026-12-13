@@ -584,10 +584,11 @@ in Git history and the sibling checkout.
   in a terminal. Commit hooks need Git 2.36. Stage still refuses files over 16
   MiB.
 - While Git runs for one change, other changes to the same repository wait up to
-  20 seconds and then say that Git is still running. Discarding a worktree still
+  8 seconds and then say that Git is still running. Discarding a worktree still
   holds the document's worktree bindings, so a terminal in any worktree cannot
   start until its checkout is removed. A merge or a new worktree that withdrawn
-  trust stopped stays unfinished on disk, because no Git may run there then.
+  trust or the end of the runtime stopped stays unfinished on disk, because no
+  Git may run there then.
 - More Git mutations in the Repository overlay and descriptor-bound Git
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. Discard, Remove and Clean up ask about each

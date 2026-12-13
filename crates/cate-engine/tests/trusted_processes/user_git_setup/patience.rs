@@ -14,7 +14,11 @@ use cate_protocol::{
         SwitchBranchRequest, UpdateWorktree,
     },
 };
-use std::{fs, process::Command, time::Duration};
+use std::{
+    fs,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 const SILENCE: Duration = Duration::from_secs(2);
 const STOPPED: &str = "Git wrote nothing for 2 seconds and was stopped.";
@@ -241,25 +245,25 @@ fn a_silent_hook_stops_a_commit_a_push_and_a_switch() {
 }
 
 #[test]
-fn a_stopping_runtime_waits_until_its_merge_is_taken_back() {
+fn a_runtime_that_ends_stops_its_git_and_leaves_the_merge() {
     run(async {
-        let mut workspace = Workspace::start_patient(HOOKED, SILENCE).await;
+        let mut workspace = Workspace::start_patient(HOOKED, Duration::from_secs(60)).await;
         let topic = diverged(&mut workspace).await;
         install_hook(&workspace, "pre-merge-commit", SILENT);
-        let before = primary_state(&workspace);
         let request = topic.merge(&workspace);
         workspace.peer.send::<MergeWorktree>(&request).await;
         let note = workspace.home.join("silent");
         while !fs::read_to_string(&note).is_ok_and(|text| text.ends_with('\n')) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        let asked = Instant::now();
         workspace.shutdown.send(()).unwrap();
         workspace.serving.await.unwrap().unwrap();
-        let after = fs::exists(workspace.root.join("topic.txt")).unwrap();
-        assert!(!after, "the merge was taken back");
-        let (root, home) = (&workspace.root, &workspace.home);
-        let status = super::git(root, home, &["status", "--porcelain"]);
-        assert!(status.is_empty(), "{status:?} after {before:?}");
-        assert!(!root.join(".git/MERGE_HEAD").exists());
+        assert!(asked.elapsed() < Duration::from_secs(15));
+        let hook = fs::read_to_string(&note).unwrap();
+        let probe = Command::new("/bin/kill").args(["-0", hook.trim()]).output();
+        assert!(!probe.unwrap().status.success(), "the hook still runs");
+        assert!(workspace.root.join("topic.txt").exists());
+        assert!(workspace.root.join(".git/AUTO_MERGE").exists());
     });
 }

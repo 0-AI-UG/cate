@@ -1434,9 +1434,6 @@ impl RepositorySession {
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             Arc::make_mut(snapshot).index_all = None;
         }
-        self.revision = None;
-        self.set_worktree_cursor(None);
-        self.invalidate_combined();
         if let Some(message) = failure {
             self.fail(message);
         }
@@ -2092,20 +2089,9 @@ impl RepositorySession {
                 request,
                 BranchMutation::Create(_) | BranchMutation::Switch(_)
             );
-        let refresh_status =
-            changes_checkout || (matches!(request, BranchMutation::Fetch(_)) && result.is_ok());
-        if refresh_status {
-            self.revision = None;
-            self.set_worktree_cursor(None);
-        }
-        if changes_checkout {
-            self.retire_commit_preparation();
-            if pulling || result.is_ok() {
-                self.compare(Comparison::Working);
-            }
-        }
-        if refresh_status && !self.invalidate_combined() {
-            self.pending |= self.review.invalidate_working_comparison(true);
+        if pulling || (changes_checkout && result.is_ok()) {
+            self.compare(Comparison::Working);
+            self.refresh_after_git();
         }
         self.request_source(SourceRequest::Branches);
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {

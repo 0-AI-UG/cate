@@ -2,7 +2,7 @@ use super::{
     GitIdentity, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES, RepositoryRead,
     branch_mutation::{
         GIT_MUTATION_TIMEOUT, check_ready, run_git_mutation_command, run_git_mutation_status,
-        safe_reference, verify_branch_tip, verify_exact_path,
+        safe_reference, verify_branch_tip, verify_exact_path, verify_result,
     },
     comparison::commit_id,
     error, metadata_limit,
@@ -115,7 +115,8 @@ pub(super) fn merge_worktree(
     if let Some(git) = git {
         let merge = Merge { expected, target };
         let Err(ended) = merge.run(git, &primary, &source, patience, cancelled)? else {
-            return Ok(());
+            let branch = Some(&request.destination.name);
+            return verify_result(root, storage, None, &primary.layout, branch);
         };
         return Err(merge.take_back(git, root, &ended)?);
     }
@@ -216,15 +217,19 @@ pub(super) fn update_worktree(
     verify(&linked, None)?;
     if let Some(git) = git {
         let merge = Merge { expected, target };
+        let finished = |outcome| {
+            let (checkout, branch) = (Some(&request.checkout), Some(&request.linked.name));
+            verify_result(root, storage, checkout, &linked.layout, branch).map(|()| outcome)
+        };
         let Err(ended) = merge.run(git, &linked, &source, patience, cancelled)? else {
-            return Ok(UpdateWorktreeOutcome::Updated);
+            return finished(UpdateWorktreeOutcome::Updated);
         };
         // Conflicts change the folder's times. Open it again to look inside.
         let current = SelectedIndexCheckout::open(root, storage, &request.checkout)?;
         let left = merge.left(git, &current.repository()?)?;
         return match (left, &ended) {
             (Some(Left::Conflicts { .. }), Ended::Refused(_)) => {
-                Ok(UpdateWorktreeOutcome::Conflicts)
+                finished(UpdateWorktreeOutcome::Conflicts)
             }
             (Some(Left::Conflicts { .. } | Left::Uncommitted), _) => Err(ended.because(
                 "The merge was not committed. Commit it in the worktree, or abort it in a terminal there.",

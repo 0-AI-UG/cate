@@ -32,8 +32,6 @@ pub(crate) const SILENCE: Duration = Duration::from_secs(120);
 /// However much it writes, Git is stopped after this long. The calls that wait
 /// for it wait longer.
 const LONGEST: Duration = Duration::from_secs(60 * 60);
-/// What Git still gets once its runtime stops.
-const LAST_CALL: Duration = Duration::from_secs(30);
 /// Between asking Git to end, so that it removes its locks, and ending it.
 const CLOSING: Duration = Duration::from_secs(2);
 
@@ -61,7 +59,7 @@ impl Patience {
     }
 
     /// Why Git must stop now, having last written at `heard`.
-    fn over(&self, heard: Instant, stopping: &mut Option<Instant>) -> Option<String> {
+    fn over(&self, heard: Instant) -> Option<String> {
         let late = Instant::now() >= self.deadline;
         let Some(limits) = &self.hooks else {
             return late.then(|| {
@@ -69,11 +67,6 @@ impl Patience {
                     .into()
             });
         };
-        if limits.stopping.load(Ordering::Acquire)
-            && stopping.get_or_insert_with(Instant::now).elapsed() >= LAST_CALL
-        {
-            return Some("Git was stopped because the workspace is stopping.".into());
-        }
         if late {
             return Some("Git ran for an hour and was stopped.".into());
         }
@@ -94,8 +87,6 @@ pub(crate) struct Limits {
     pub silence: Duration,
     /// The trust grant this Git was admitted with.
     pub grant: Grant,
-    /// Set once the runtime stops.
-    pub stopping: Arc<AtomicBool>,
 }
 
 impl Default for Limits {
@@ -103,7 +94,6 @@ impl Default for Limits {
         Self {
             silence: SILENCE,
             grant: Grant::default(),
-            stopping: Arc::default(),
         }
     }
 }
@@ -121,8 +111,34 @@ struct GrantState {
 
 #[derive(Default)]
 struct GrantUse {
-    ended: bool,
+    ended: Option<GrantEnd>,
     running: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GrantEnd {
+    Withdrawn,
+    /// The runtime ends, and with it everything of the workspace.
+    Stopping,
+}
+
+impl GrantEnd {
+    /// No Git runs after this, so what it left stays.
+    fn error(self) -> RpcError {
+        let (code, cause) = match self {
+            Self::Withdrawn => (
+                RpcErrorCode::Unauthorized,
+                "this workspace is no longer trusted",
+            ),
+            Self::Stopping => (RpcErrorCode::Gone, "the workspace was closed"),
+        };
+        error(
+            code,
+            &format!(
+                "Git was stopped because {cause}. An unfinished merge or other change can be left in the checkout. Check it in a terminal."
+            ),
+        )
+    }
 }
 
 impl Grant {
@@ -133,13 +149,13 @@ impl Grant {
             .unwrap_or_else(|error| error.into_inner())
     }
 
-    pub(crate) fn ended(&self) -> bool {
+    pub(crate) fn ended(&self) -> Option<GrantEnd> {
         self.state().ended
     }
 
     /// Starts no further process and lets the running ones be stopped.
-    pub(crate) fn end(&self) {
-        self.state().ended = true;
+    pub(crate) fn end(&self, cause: GrantEnd) {
+        self.state().ended.get_or_insert(cause);
     }
 
     /// Waits until the processes of an ended grant are gone.
@@ -154,8 +170,8 @@ impl Grant {
     /// Held while one process runs.
     fn admit(&self) -> Result<Running, RpcError> {
         let mut state = self.state();
-        if state.ended {
-            return Err(withdrawn());
+        if let Some(end) = state.ended {
+            return Err(end.error());
         }
         state.running += 1;
         Ok(Running(self.clone()))
@@ -169,14 +185,6 @@ impl Drop for Running {
         self.0.state().running -= 1;
         self.0.0.idle.notify_all();
     }
-}
-
-/// No Git runs after this, so what it left stays.
-fn withdrawn() -> RpcError {
-    error(
-        RpcErrorCode::Unauthorized,
-        "Git was stopped because this workspace is no longer trusted. An unfinished merge or other change can be left in the checkout. Check it in a terminal.",
-    )
 }
 
 /// A command that runs only under its grant. One made `From` a plain command
@@ -286,15 +294,18 @@ fn wait(
     heard: &Heard,
 ) -> Result<ExitStatus, RpcError> {
     let group = rustix::process::Pid::from_child(&child);
-    let mut stopping = None;
     let problem = loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
-            Ok(None) if running.0.ended() => break withdrawn(),
-            Ok(None) => match patience.over(heard.last(), &mut stopping) {
-                None => thread::sleep(Duration::from_millis(20)),
-                Some(reason) => break error(RpcErrorCode::DeadlineExceeded, &reason),
-            },
+            Ok(None) => {
+                if let Some(end) = running.0.ended() {
+                    break end.error();
+                }
+                if let Some(reason) = patience.over(heard.last()) {
+                    break error(RpcErrorCode::DeadlineExceeded, &reason);
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
             Err(_) => break error(RpcErrorCode::Gone, "Git operation was interrupted"),
         }
     };
@@ -508,7 +519,6 @@ impl UserGit {
             let output = output.clone();
             move |part| output.add(part) <= limit
         });
-        let mut stopping = None;
         let finished = loop {
             match child.try_wait() {
                 Ok(Some(status)) if printed.is_finished() && reasons.is_finished() => {
@@ -517,10 +527,10 @@ impl UserGit {
                 Ok(_) => {}
                 Err(_) => break Err(error(RpcErrorCode::Gone, "Git operation was interrupted")),
             }
-            if running.0.ended() {
-                break Err(withdrawn());
+            if let Some(end) = running.0.ended() {
+                break Err(end.error());
             }
-            if let Some(reason) = patience.over(heard.last(), &mut stopping) {
+            if let Some(reason) = patience.over(heard.last()) {
                 break Err(error(RpcErrorCode::DeadlineExceeded, &reason));
             }
             if cancelled.load(Ordering::Relaxed) {

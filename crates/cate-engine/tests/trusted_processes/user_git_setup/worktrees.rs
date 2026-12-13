@@ -82,11 +82,11 @@ pub(super) async fn checkout(workspace: &mut Workspace, name: &str) -> Checkout 
     }
 }
 
-async fn summary(workspace: &mut Workspace, checkout: &Checkout) -> CheckoutSummary {
+pub(super) async fn summary(workspace: &mut Workspace, checkout: &Checkout) -> CheckoutSummary {
     call::<WorktreeSummary>(&mut workspace.peer, &checkout.selection).await
 }
 
-fn request(checkout: &Checkout, shown: Option<CheckoutSummary>) -> DiscardWorktreeRequest {
+pub(super) fn request(checkout: &Checkout, shown: Option<CheckoutSummary>) -> DiscardWorktreeRequest {
     DiscardWorktreeRequest {
         worktree: checkout.id.clone(),
         shown,

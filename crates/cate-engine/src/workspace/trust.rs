@@ -1,4 +1,5 @@
 use crate::RuntimeEndpoint;
+use crate::repository::GrantEnd;
 mod agent_activity;
 mod agent_edits;
 mod agent_policy;
@@ -37,8 +38,9 @@ use tokio::sync::{Semaphore, watch};
 
 const MAX_TRUST_WORKER_WAITERS: usize = 16;
 const MAX_REPOSITORY_WORK: usize = 8;
-/// How long a change waits for the one before it.
-const REPOSITORY_CHANGE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long a change waits for the one that runs. Shorter than the shortest
+/// call that can wait, so that its refusal still arrives.
+const REPOSITORY_CHANGE_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 /// How long a worktree operation waits for a terminal that is starting.
 const WORKTREE_RESERVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -107,7 +109,6 @@ struct Inner {
     conversation_readers: Arc<Semaphore>,
     accepting: AtomicBool,
     /// Set when this owner stops, which also ends Git that runs hooks.
-    git_stopping: Arc<AtomicBool>,
     /// Set where Git may stay silent for another time than usual.
     git_silence: std::sync::OnceLock<std::time::Duration>,
     process_admission: AtomicBool,
@@ -231,10 +232,8 @@ impl TrustHandle {
     pub(crate) async fn repository_worktrees(
         &self,
     ) -> Result<cate_protocol::repository_rpc::WorktreeInventory, cate_protocol::RpcError> {
-        self.worktree_operation(|root, storage, _| {
-            crate::repository::worktrees::list(root, storage)
-        })
-        .await
+        self.read_repository_records(crate::repository::worktrees::list)
+            .await
     }
 
     pub(crate) async fn recover_worktree_document(&self, document: &crate::DocumentHandle) {
@@ -244,10 +243,11 @@ impl TrustHandle {
             return;
         }
         let outcome = async {
+            let lane = self.repository_lane(None).await?;
             let (_operation, reservation) = self.worktree_binding_reservation(document).await?;
             let observed = reservation.clone();
             let publications = self
-                .worktree_operation(move |root, storage, identity| {
+                .worktree_operation(&lane, move |root, storage, identity| {
                     crate::repository::worktrees::recover_document_publications(
                         root,
                         storage,
@@ -339,7 +339,7 @@ impl TrustHandle {
         let (trust, document) = (self.clone(), document.clone());
         // Once Git has started, the record follows even if the RPC is canceled.
         tokio::spawn(async move {
-            let lane = trust.repository_lane(None).await?;
+            let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
             // Hooks can take long here. Terminals need the bindings meanwhile.
             let (_, observed) = trust.worktree_binding_reservation(&document).await?;
             let known = observed.document().clone();
@@ -358,7 +358,10 @@ impl TrustHandle {
                         &known,
                         &running,
                     )?;
-                    if !git.as_ref().is_some_and(|git| git.limits.grant.ended()) {
+                    if !git
+                        .as_ref()
+                        .is_some_and(|git| git.limits.grant.ended().is_some())
+                    {
                         crate::skill_catalog::reconcile_linked_catalog_skills(
                             root,
                             &storage,
@@ -460,11 +463,12 @@ impl TrustHandle {
         // Retire the document record first: a failed forget can be retried,
         // and the adoption it leaves can publish its record again.
         tokio::spawn(async move {
+            let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
             let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
             let observed = reservation.clone();
             let checked = request.clone();
             let retirement = trust
-                .worktree_operation(move |root, storage, _| {
+                .worktree_operation(&lane, move |root, storage, _| {
                     worktrees::forget_retirement(root, storage, &checked, observed.document())
                 })
                 .await?;
@@ -478,7 +482,7 @@ impl TrustHandle {
                     })?;
             }
             trust
-                .worktree_operation(move |root, storage, _| {
+                .worktree_operation(&lane, move |root, storage, _| {
                     worktrees::forget(root, storage, request)
                 })
                 .await
@@ -528,6 +532,7 @@ impl TrustHandle {
         discard::answers_only(&request.discard)?;
         // Once Git has started, the records follow even if the RPC is canceled.
         tokio::spawn(async move {
+            let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
             let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
             let newer = document
                 .check_worktree_panels(&request.worktree, close_panels, &request.discard)
@@ -549,7 +554,7 @@ impl TrustHandle {
                 .await;
             let removed = async {
             let (mut receipt, retirement) = trust
-                .worktree_operation(move |root, storage, _| {
+                .worktree_operation(&lane, move |root, storage, _| {
                     let running = AtomicBool::new(false);
                     let receipt = discard::discard(
                         root,
@@ -618,10 +623,11 @@ impl TrustHandle {
         let document = document.clone();
         discard::answers_only(&request.discard)?;
         tokio::spawn(async move {
+            let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
             let (operation, reservation) = trust.worktree_binding_reservation(&document).await?;
             let user_git = git.clone();
             let mut missing = trust
-                .worktree_operation(move |root, _, _| {
+                .worktree_operation(&lane, move |root, _, _| {
                     overview::prune(root, &user_git)?;
                     overview::missing(root, reservation.document())
                 })
@@ -654,7 +660,7 @@ impl TrustHandle {
                 let observed = reservation.clone();
                 let (git, id) = (git.clone(), worktree.clone());
                 let retirement = trust
-                    .worktree_operation(move |root, storage, _| {
+                    .worktree_operation(&lane, move |root, storage, _| {
                         // It can have come back since.
                         if !overview::missing(root, observed.document())?.contains(&id) {
                             return Ok(None);
@@ -699,7 +705,8 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::VerifyWorktreeArchiveRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::WorktreeArchive, cate_protocol::RpcError> {
-        self.worktree_operation(move |root, storage, identity| {
+        let lane = self.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
+        self.worktree_operation(&lane, move |root, storage, identity| {
             crate::repository::worktrees::verify_archive(
                 root, storage, request, &cancelled, identity,
             )
@@ -750,8 +757,9 @@ impl TrustHandle {
         // Keep the repository operation and its reservation alive through the
         // native work and durable metadata receipt, even if the RPC is canceled.
         tokio::spawn(async move {
+            let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
             let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
-            let (result, publication, reservation) = trust.worktree_operation(move |root, storage, identity| {
+            let (result, publication, reservation) = trust.worktree_operation(&lane, move |root, storage, identity| {
                 let (result, publication) = mutate(root, storage, &reservation, identity)?;
                 Ok((result, publication, reservation))
             }).await?;
@@ -815,8 +823,11 @@ impl TrustHandle {
         Ok((operation, reservation))
     }
 
+    /// The caller took `lane` before any worktree binding reservation. Taken
+    /// the other way round, two changes would wait for each other.
     async fn worktree_operation<T: Send + 'static>(
         &self,
+        lane: &RepositoryLane,
         operation: impl FnOnce(
             &std::path::Path,
             &std::path::Path,
@@ -827,8 +838,7 @@ impl TrustHandle {
     ) -> Result<T, cate_protocol::RpcError> {
         let storage = self.inner._endpoint.paths().directory().to_owned();
         let workspace_identity = self.inner.root_identity;
-        let lane = self.repository_lane(None).await?;
-        self.repository_operation(Some(lane), move |root, _| {
+        self.repository_operation(Some(lane.clone()), move |root, _| {
             operation(root, &storage, workspace_identity)
         })
         .await
@@ -840,7 +850,6 @@ impl TrustHandle {
             silence: (self.inner.git_silence.get().copied())
                 .unwrap_or(crate::repository::GIT_SILENCE),
             grant: self.inner.git_grant().clone(),
-            stopping: self.inner.git_stopping.clone(),
         }
     }
 
@@ -1154,7 +1163,6 @@ impl RuntimeEndpoint {
                 git_grant: Mutex::default(),
                 conversation_readers: Arc::new(Semaphore::new(2)),
                 accepting: AtomicBool::new(true),
-                git_stopping: Arc::default(),
                 git_silence: std::sync::OnceLock::new(),
                 process_admission: AtomicBool::new(true),
                 process_activity: watch::channel(0).0,
@@ -1196,7 +1204,7 @@ impl TrustOwner {
             .acquire()
             .await
             .map_err(|_| TrustError::Stopped)?;
-        // A merge that its stopping cut short is taken back first.
+        // Git ends with its grant. What ran it must be gone first.
         let _repository_work = self
             .inner
             .repository_work
@@ -1237,7 +1245,7 @@ impl Inner {
     /// Ends the current grant for Git. The next one starts with a new grant.
     fn end_git_grant(&self) -> crate::repository::GitGrant {
         let ended = std::mem::take(&mut *self.git_grant());
-        ended.end();
+        ended.end(GrantEnd::Withdrawn);
         ended
     }
 
@@ -1309,7 +1317,7 @@ impl Inner {
             return;
         }
         self.process_admission.store(false, Ordering::Release);
-        self.git_stopping.store(true, Ordering::Release);
+        self.git_grant().end(GrantEnd::Stopping);
         self.agent_activity.send_modify(|_| {});
         let mut stopped = self.changed.borrow().clone();
         stopped.trusted = false;

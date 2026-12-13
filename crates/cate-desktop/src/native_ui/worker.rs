@@ -2342,7 +2342,9 @@ impl Owner {
                     repository.act(RepositoryAction::PullRequests(PullRequestsIntent::Refresh));
                 }
                 worktree_lifecycle.reconcile(client);
-                worktree_lifecycle.drive(client, &git_ended);
+                if worktree_lifecycle.drive(client, &git_ended) {
+                    repository.refresh_after_git();
+                }
                 repository.drive(client, worktree_lifecycle.working(), &git_ended);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()

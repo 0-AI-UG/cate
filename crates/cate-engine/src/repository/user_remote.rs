@@ -4,7 +4,7 @@
 
 use super::{
     RepositoryRead,
-    branch_mutation::check_ready,
+    branch_mutation::{check_ready, verify_result},
     comparison::commit_id,
     error,
     pull::verify_head,
@@ -130,6 +130,13 @@ impl Transfer<'_> {
         let expected = commit_id(&read.repo, &displayed.expected_head)?;
         verify_head(&read, &displayed.expected_branch, expected)?;
         self.run(command, refusal)?;
+        verify_result(
+            root,
+            storage,
+            displayed.checkout.as_ref(),
+            &read.layout,
+            Some(&displayed.expected_branch),
+        )?;
         Ok(read.root.to_owned())
     }
 

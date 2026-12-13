@@ -69468,7 +69468,7 @@
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/patience.rs",
-          "test": "a_stopping_runtime_waits_until_its_merge_is_taken_back"
+          "test": "a_runtime_that_ends_stops_its_git_and_leaves_the_merge"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/worker/worktree_files_test.rs",

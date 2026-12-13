@@ -2,9 +2,9 @@
 use super::{
     NOTES, Workspace, call,
     commits::install_hook,
-    run,
+    refused, run,
     worktree_merges::{HOOKED, Topic, commit, primary_state},
-    worktrees::{open, type_into_shell},
+    worktrees::{checkout, open, request, summary, type_into_shell},
 };
 use crate::{ScreenPeer, screen_offer, session_catalog, terminal_command};
 use cate_model::{PanelId, PanelKind, TextEdit};
@@ -12,7 +12,8 @@ use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
     file_rpc::{self, FilePath, text},
     repository_rpc::{
-        Branches, MergeWorktree, StartWorktree, StartWorktreeRequest, Status, WorktreeBase,
+        Branches, DiscardWorktree, MergeWorktree, StartWorktree, StartWorktreeRequest, Status,
+        WorktreeBase, Worktrees,
     },
     screen_rpc::ScreenNext,
     terminal_rpc::{SessionState, TerminalAction, TerminalCommand},
@@ -82,7 +83,8 @@ async fn use_terminal(workspace: &mut Workspace, terminal: u64, sequence: u64, n
     assert!(exit.is_none() && after.revision > before.revision);
 }
 
-async fn save_notes(workspace: &mut Workspace) {
+/// Opens `draft.txt` and types at its start, without saving.
+async fn edit_draft(workspace: &mut Workspace) -> text::PrepareSave {
     let path = FilePath::Utf8("draft.txt".into());
     let opened = call::<file_rpc::OpenText>(&mut workspace.peer, &text::Open { path }).await;
     let edit = text::Edit {
@@ -95,7 +97,7 @@ async fn save_notes(workspace: &mut Workspace) {
         },
     };
     let edited = call::<file_rpc::EditText>(&mut workspace.peer, &edit).await;
-    let prepare = text::PrepareSave {
+    text::PrepareSave {
         buffer: opened.buffer,
         operation: 1,
         expected: edited.version,
@@ -104,10 +106,14 @@ async fn save_notes(workspace: &mut Workspace) {
         overwrite: None,
         destination: None,
         recreate: false,
-    };
+    }
+}
+
+async fn save_draft(workspace: &mut Workspace) {
+    let prepare = edit_draft(workspace).await;
     call::<file_rpc::PrepareTextSave>(&mut workspace.peer, &prepare).await;
     let save = text::Save {
-        buffer: opened.buffer,
+        buffer: prepare.buffer,
         operation: 1,
     };
     let saved = call::<file_rpc::SaveText>(&mut workspace.peer, &save).await;
@@ -141,24 +147,26 @@ fn a_waiting_hook_stops_nothing_else() {
         type_into_shell(&mut workspace, 3, &second, ": > \"$HOME/second\"\n").await;
         let started = workspace.home.join("second");
         until("a second terminal starts", || started.exists()).await;
-        save_notes(&mut workspace).await;
+        save_draft(&mut workspace).await;
         let text = fs::read_to_string(workspace.root.join("draft.txt")).unwrap();
         assert_eq!(text, "saved draft\n");
         call::<Status>(&mut workspace.peer, &()).await;
         call::<Branches>(&mut workspace.peer, &()).await;
+        call::<Worktrees>(&mut workspace.peer, &()).await;
 
-        // Another change waits for this one.
-        let plan = workspace
-            .peer
-            .send::<cate_protocol::repository_rpc::PrepareIndexEdit>(&Workspace::request())
-            .await;
-        sleep(Duration::from_millis(300)).await;
+        // Another change waits for this one, then says why it did not run.
+        let error = refused::<cate_protocol::repository_rpc::PrepareIndexEdit>(
+            &mut workspace.peer,
+            &Workspace::request(),
+        )
+        .await;
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert!(error.message.contains("still running"), "{error:?}");
         assert!(workspace.root.join("topic.txt").exists());
         assert!(runs(&hook_waits(&workspace).await), "Git still waits");
 
         fs::write(workspace.home.join("go"), "").unwrap();
         answer::<MergeWorktree>(&mut workspace.peer, merge).await;
-        workspace.peer.receive(plan).await;
         let merged = workspace.git(&["log", "--format=%s", "-1"]);
         assert!(merged.starts_with("Merge branch"), "{merged}");
         workspace.stop().await;
@@ -238,4 +246,84 @@ async fn running(workspace: &mut Workspace, panel: &PanelId) {
     let sessions = session_catalog(&mut workspace.peer).await.sessions;
     let session = sessions.into_iter().find(|item| item.id.panel == *panel);
     assert_eq!(session.unwrap().state, SessionState::Running);
+}
+
+#[test]
+fn a_save_does_not_replace_what_a_merge_wrote_meanwhile() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        commit(&workspace, "draft.txt", "draft\n");
+        let topic = Topic::start(&mut workspace).await;
+        commit(&workspace, "primary.txt", "primary\n");
+        topic.commit(&workspace, "draft.txt", "merged\n");
+        install_hook(&workspace, "pre-merge-commit", HELD);
+        let prepare = edit_draft(&mut workspace).await;
+        let request = topic.merge(&workspace);
+        let merge = workspace.peer.send::<MergeWorktree>(&request).await;
+        hook_waits(&workspace).await;
+
+        let error = refused::<file_rpc::PrepareTextSave>(&mut workspace.peer, &prepare).await;
+        assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+        let draft = workspace.root.join("draft.txt");
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "merged\n");
+
+        fs::write(workspace.home.join("go"), "").unwrap();
+        answer::<MergeWorktree>(&mut workspace.peer, merge).await;
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "merged\n");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_merge_does_not_report_success_for_a_checkout_that_moved_on() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        let topic = Topic::start(&mut workspace).await;
+        commit(&workspace, "primary.txt", "primary\n");
+        topic.commit(&workspace, "topic.txt", "topic\n");
+        install_hook(&workspace, "post-merge", HELD);
+        let request = topic.merge(&workspace);
+        let merge = workspace.peer.send::<MergeWorktree>(&request).await;
+        hook_waits(&workspace).await;
+        // Git refuses to switch here, but other programs write this file too.
+        workspace.git(&["branch", "elsewhere"]);
+        workspace.git(&["symbolic-ref", "HEAD", "refs/heads/elsewhere"]);
+
+        fs::write(workspace.home.join("go"), "").unwrap();
+        let Reply::Error(error) = workspace.peer.receive(merge).await else {
+            panic!("the displayed branch is no longer checked out");
+        };
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert!(error.message.starts_with("Git finished, but"), "{error:?}");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn discarding_a_worktree_waits_for_one_that_starts() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        let start = |name: &str| StartWorktreeRequest {
+            name: name.into(),
+            from: WorktreeBase::Head,
+        };
+        let ready = checkout(&mut workspace, "ready").await;
+        let shown = summary(&mut workspace, &ready).await;
+        install_hook(&workspace, "post-checkout", HELD);
+        let slow = workspace.peer.send::<StartWorktree>(&start("slow")).await;
+        hook_waits(&workspace).await;
+        let gone = request(&ready, Some(shown));
+        let discard = workspace.peer.send::<DiscardWorktree>(&gone).await;
+        sleep(Duration::from_millis(500)).await;
+        assert!(ready.path.exists(), "Git still runs for the other worktree");
+
+        fs::write(workspace.home.join("go"), "").unwrap();
+        let finished = timeout(Duration::from_secs(20), async {
+            answer::<StartWorktree>(&mut workspace.peer, slow).await;
+            answer::<DiscardWorktree>(&mut workspace.peer, discard).await;
+        });
+        finished.await.expect("neither waits for the other");
+        assert!(!ready.path.exists());
+        workspace.stop().await;
+    });
 }

@@ -549,13 +549,19 @@ Foreground content-search and skill requests use bounded waiting for the trust
 worker. They revalidate trust before starting native work.
 Repository work holds neither the trust worker nor its lock while Git runs. The
 runtime checks trust and the workspace folder on that worker, releases it, runs
-the work, and checks the folder again there before it answers. One repository
-change runs at a time per workspace and later ones wait; reads, terminals,
-typing, launches and file edits go on beside it. Git with the user's setup runs
-under the trust grant it was admitted with. Ending that grant stops its process
-groups and starts no further Git for it, not even to take a merge back: such a
-merge stays in the checkout and the answer says so. A trust change is complete
-only after those processes ended.
+the work, and checks the folder again there before it answers. Other programs
+can change the checkout meanwhile. An operation that moves a checkout therefore
+opens it again and reports success only if it is the same checkout on the
+expected branch. One repository change runs at a time per workspace, worktree
+removal included. Later ones wait a few seconds and are then refused. They take
+their turn before any worktree binding reservation. Reads, terminals, typing,
+launches and file edits go on beside it. A save is refused as a conflict when
+Git replaced the file's contents. Git with the user's setup runs under the trust
+grant it was admitted with. Ending that grant, by withdrawing trust or ending the
+runtime, stops its process groups and starts no further Git for it, not even to
+take a merge back: such a merge stays in the checkout, and an answer that can
+still be sent says so. A trust change is complete only after those processes
+ended.
 Idle background observers yield the worker. Trusted startup and successful
 trust or skill-policy transitions reconcile the eligible skill state.
 
@@ -792,7 +798,7 @@ Operations that can run the user's hooks, signing or transfers have the patience
 of Electron: the runtime stops Git once it wrote nothing for two minutes, not
 after a total time. An hour is the outer bound, and the calls that wait for such
 an operation wait longer than that, so a client never reports a failure while
-Git still works. A stopping runtime gives Git 30 seconds more. Stopping asks the
+Git still works. A runtime that ends stops its Git at once. Stopping asks the
 whole process group to end, so that Git removes its locks, and then ends it.
 
 Create and switch branch is an explicit operation on the selected checkout.

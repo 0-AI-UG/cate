@@ -2,12 +2,13 @@
 //! beside the workspace's other work until its answer is settled here.
 
 use super::{
-    BranchMutation, RepositorySession, WorktreeRequest, access_withdrawn, file_path_label,
+    BranchMutation, RepositorySession, SourceRequest, WorktreeRequest, access_withdrawn,
+    file_path_label,
 };
 use crate::native_ui::{
     RepositoryScreen,
     background::Background,
-    repository::{RepositoryDiscard, RepositoryIndexEdit},
+    repository::{RepositoryDiscard, RepositoryIndexEdit, RepositorySources},
 };
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
 use cate_protocol::{
@@ -40,6 +41,11 @@ enum Answer {
 }
 
 impl Answer {
+    /// The others show another checkout or the list of worktrees next.
+    fn changes_shown(&self) -> bool {
+        !matches!(self, Self::Adopt(..) | Self::Open(..) | Self::Checkout(..))
+    }
+
     fn withdrawn(&self) -> bool {
         match self {
             Self::Stash(result) => result.as_ref().is_err_and(access_withdrawn),
@@ -184,6 +190,9 @@ impl RepositorySession {
             client.refresh_trust();
             return;
         }
+        if answer.changes_shown() {
+            self.refresh_after_git();
+        }
         match answer {
             Answer::Stash(result) => self.finish_stash(result),
             Answer::Branch(mutation, result) => self.finish_branch_mutation(&mutation, result),
@@ -204,20 +213,32 @@ impl RepositorySession {
         }
     }
 
+    /// Reads the shown checkout again. Git, or something beside it, may have
+    /// changed it, also when Git refused.
+    pub fn refresh_after_git(&mut self) {
+        let RepositoryScreen::Open(snapshot) = &self.screen else {
+            return;
+        };
+        let branches = matches!(snapshot.sources, Some(RepositorySources::Branches(_)));
+        self.revision = None;
+        self.set_worktree_cursor(None);
+        self.retire_commit_preparation();
+        if !self.invalidate_combined() {
+            self.pending |= self.review.invalidate_working_comparison(true);
+        }
+        if branches && self.source_request.is_none() {
+            self.request_source(SourceRequest::Branches);
+        }
+    }
+
     fn finish_stash(&mut self, result: Outcome<Option<()>>) {
         let error = match result {
             Ok(Some(())) => None,
             Ok(None) => Some("There is nothing to stash or pop.".to_owned()),
             Err(error) => Some(format!("Stash operation failed. {error}")),
         };
-        self.revision = None;
-        self.set_worktree_cursor(None);
-        self.retire_commit_preparation();
         self.set_index_state(None);
         self.set_discard_state(None);
-        if !self.invalidate_combined() {
-            self.pending |= self.review.invalidate_working_comparison(true);
-        }
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             let snapshot = Arc::make_mut(snapshot);
             snapshot.stash_mutating = false;
@@ -228,19 +249,15 @@ impl RepositorySession {
     fn finish_index_edit(&mut self, result: Outcome<()>) {
         match result {
             Ok(()) => {
-                self.revision = None;
-                self.set_worktree_cursor(None);
-                if !self.invalidate_combined() {
-                    self.pending |= self.review.invalidate_working_comparison(true);
+                if !self.shows_combined() {
                     self.set_index_state(None);
                 }
             }
             Err(error) => {
                 let message = format!("The runtime did not confirm the index edit. {error}");
-                if self.invalidate_combined() {
+                if self.shows_combined() {
                     self.fail(message);
                 } else {
-                    self.pending |= self.review.invalidate_working_comparison(true);
                     self.set_index_state(Some(RepositoryIndexEdit::Refused(message)));
                 }
             }
@@ -248,15 +265,16 @@ impl RepositorySession {
     }
 
     fn finish_discard(&mut self, result: Outcome<()>) {
-        self.revision = None;
-        self.set_worktree_cursor(None);
-        if !self.invalidate_combined() {
-            self.pending |= self.review.invalidate_working_comparison(true);
+        if !self.shows_combined() {
             self.set_index_state(None);
         }
         if let Err(error) = result {
             self.fail(format!("The runtime did not confirm the discard. {error}"));
         }
+    }
+
+    fn shows_combined(&self) -> bool {
+        matches!(&self.screen, RepositoryScreen::Open(snapshot) if snapshot.combined.is_some())
     }
 
     fn finish_adoption(
@@ -360,4 +378,39 @@ async fn change_index(
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::CombinedRepository;
+    use super::*;
+    use crate::native_ui::repository::RepositorySnapshot;
+
+    #[test]
+    fn git_that_ended_makes_the_shown_rows_and_branches_load_again() {
+        let branches = rpc::BranchInventory {
+            repository_present: true,
+            head: None,
+            current: None,
+            branches: Vec::new(),
+        };
+        let mut session = RepositorySession {
+            screen: RepositoryScreen::Open(Arc::new(RepositorySnapshot {
+                inventory_ready: true,
+                combined: Some(CombinedRepository::default()),
+                sources: Some(RepositorySources::Branches(Arc::new(branches))),
+                ..RepositorySnapshot::default()
+            })),
+            ..RepositorySession::default()
+        };
+        assert!(!session.pending());
+        session.refresh_after_git();
+        assert!(session.pending());
+        assert!(matches!(
+            session.source_request,
+            Some(SourceRequest::Branches)
+        ));
+        assert!(matches!(&session.screen, RepositoryScreen::Open(snapshot)
+            if !snapshot.inventory_ready));
+    }
 }
