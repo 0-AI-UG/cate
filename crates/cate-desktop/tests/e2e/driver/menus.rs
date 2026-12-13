@@ -104,8 +104,15 @@ fn status_line_menu_of_a_connected_panel_disconnects_it() {
     app.click("AXMenuItem", "Untitled");
 
     const PANEL: &str = "Insert reference to Untitled";
+    // The elements are those of the last drawn frame, so wait for the one in
+    // which the canvas has moved.
+    let before = app.wait_element("AXButton", PANEL).center();
     app.click("AXButton", "Reveal Terminal");
-    let panel = app.wait_element("AXButton", PANEL).center();
+    let panel = app.wait_for("the canvas to show the terminal", |app| {
+        app.find("AXButton", PANEL)
+            .map(|panel| panel.center())
+            .filter(|at| *at != before)
+    });
     app.press_at(MouseButton::Right, panel);
     app.wait_element("AXMenuItem", "Disconnect");
     for item in ["Insert reference", "Reveal panel", "Disconnect"] {
