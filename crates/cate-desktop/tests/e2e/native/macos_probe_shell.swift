@@ -106,8 +106,10 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         step("View > Toggle Sidebar and Command-B")
 
+        let priorFocus = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
         try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
+        try await verifyOverlayTabCycle("Settings", app: app, pid: pid, until: deadline)
         let settingsSearch = try await desktopControl("Search settings", role: kAXTextFieldRole,
                                                        app: app, pid: pid, until: deadline)
         guard AXUIElementSetAttributeValue(settingsSearch.element, kAXFocusedAttribute as CFString,
@@ -123,11 +125,18 @@ extension MacOSProbeInput {
         try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Appearance", present: false, app: app, pid: pid, until: deadline)
-        step("Settings search clears on the first Escape and closes on the second")
+        if let priorFocus {
+            let _: Bool = try await waitFor(until: deadline, failure: "Settings did not return keyboard focus") {
+                ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                    .map { CFEqual($0, priorFocus) } == true ? true : nil
+            }
+        }
+        step("Settings traps Tab, clears search on Escape, and returns focus on close")
 
         try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Command Palette", app: app, pid: pid, until: deadline)
         try await waitLabel("Command palette", present: true, app: app, pid: pid, until: deadline)
+        try await verifyOverlayTabCycle("Command palette", app: app, pid: pid, until: deadline)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
         try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
         step("Command Palette and Escape")
@@ -1004,26 +1013,29 @@ extension MacOSProbeInput {
         }
         let previous = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
         defer { _ = CGWarpMouseCursorPosition(previous) }
-        let setup = try await desktopControl("Set up AI agents", role: kAXButtonRole, app: app, pid: pid,
-                                             until: deadline)
-        guard owns(setup.element, pid: pid),
-              attribute(setup.element, kAXEnabledAttribute) as? Bool == true else {
-            throw ProbeError("the empty launcher did not expose an enabled setup control")
-        }
-        guard let window = focusedWindow(app, pid: pid) else {
-            throw ProbeError("the agent launcher lost its fixture window")
+        let menu = try await desktopControl("Start an agent", role: kAXMenuRole, app: app, pid: pid,
+                                            until: deadline)
+        let setup: AXUIElement = try await waitFor(
+            until: deadline, failure: "the empty launcher did not hand the keyboard to Set up agents"
+        ) {
+            guard let item = try unique(in: menu.element, pid: pid, role: kAXMenuItemRole, label: "Set up agents"),
+                  attribute(item, kAXEnabledAttribute) as? Bool == true,
+                  let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
+                  CFEqual(item, focused) else { return nil }
+            return item
         }
         for name in names {
-            guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "New \(name)") == nil else {
+            guard try unique(in: menu.element, pid: pid, role: kAXMenuItemRole, label: "New \(name)") == nil else {
                 throw ProbeError("the private fixture unexpectedly offered \(name)")
             }
         }
-        guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "API provider") == nil else {
-            throw ProbeError("the launcher offered an unconfigured API provider")
+        guard try unique(in: menu.element, pid: pid, role: kAXMenuItemRole, label: "API provider") == nil,
+              let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid), CFEqual(focused, setup) else {
+            throw ProbeError("the launcher offered an unconfigured provider or lost keyboard focus")
         }
-        try press(setup.element, until: deadline, name: "Set up AI agents")
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Set up AI agents", present: false, app: app, pid: pid, until: deadline)
+        try await waitLabel("Start an agent", present: false, app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON([
             "launcherOpenedOnHover": true, "setupEnabledForEmptyLauncher": true,
             "offeredUnconfiguredProvider": false, "openedProviders": true, "dismissedLauncher": true
@@ -1166,7 +1178,10 @@ extension MacOSProbeInput {
         }
         let cursor = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
         defer { _ = CGWarpMouseCursorPosition(cursor) }
-        try await pressDesktopControl("Set up AI agents", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Start an agent", role: kAXMenuRole, app: app, pid: pid, until: deadline)
+        let setup = try await desktopControl("Set up agents", role: kAXMenuItemRole, app: app, pid: pid,
+                                             until: deadline)
+        try press(setup.element, until: deadline, name: "Set up agents")
         try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Sign in", app: app, pid: pid, until: deadline)
         let ready = workspace.appendingPathComponent("setup-navigation-ready")
@@ -1181,6 +1196,8 @@ extension MacOSProbeInput {
         try await pressDesktopControl("Open setup terminal", app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Agents", present: false, app: app, pid: pid, until: deadline)
         try await waitLabel("Sign in to Claude Code", present: true, app: app, pid: pid, until: deadline)
+        try await waitForPanelToStandStill("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
+                                            until: deadline)
         trace("the exact synthetic sign-in panel appeared and Providers dismissed")
         func sendInput() async throws {
             try await pressShortcut(try layoutKeyCode(for: "z"), flags: [], app: app, pid: pid, until: deadline)
@@ -1207,6 +1224,28 @@ extension MacOSProbeInput {
         }
         try MacOSWindowProbe.printJSON(["providersVisibleBeforeReveal": true,
                                        "focusedExactSetupTerminal": focusedByReveal, "acceptedTerminalInput": true])
+    }
+
+    private static func verifyOverlayTabCycle(_ label: String, app: AXUIElement, pid: Int32,
+                                              until deadline: ContinuousClock.Instant) async throws {
+        for flags: CGEventFlags in [[], [], .maskShift, .maskShift] {
+            try await pressShortcut(48, flags: flags, app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(
+                until: min(deadline, ContinuousClock().now.advanced(by: .seconds(3))),
+                failure: "Tab moved keyboard focus out of \(label)"
+            ) {
+                guard let window = focusedWindow(app, pid: pid),
+                      let dialog = try unique(in: window, pid: pid, role: kAXWindowRole, label: label)
+                else { return nil }
+                var focus = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                for _ in 0..<20 {
+                    guard let node = focus else { return nil }
+                    if CFEqual(node, dialog) { return true }
+                    focus = ownedElement(node, kAXParentAttribute, pid: pid)
+                }
+                return nil
+            }
+        }
     }
 
     /// Waits until a control with `label` (any role) shows or leaves.

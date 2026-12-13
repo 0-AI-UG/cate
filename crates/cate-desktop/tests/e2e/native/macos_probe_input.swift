@@ -1225,6 +1225,8 @@ import Vision
         // RFC 6666 discard-only address leaves the Browser page unreachable.
         let external = "http://[100::1]/external"
         try await pressDesktopControl("Reveal Fixture Terminal", app: app, pid: pid, until: deadline)
+        try await waitForPanelToStandStill("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
+                                            until: deadline)
         try await pressDesktopControl("Focus terminal", app: app, pid: pid, until: deadline)
         try postKey(layoutKeyCode(for: "b"), character: 0x62, app: app, window: window, pid: pid)
         try await MacOSWindowProbe.capture(
@@ -1320,6 +1322,8 @@ import Vision
             return current.count == 1 ? current : nil
         }
         try await pressDesktopControl("Reveal Fixture Terminal", app: app, pid: pid, until: deadline)
+        try await waitForPanelToStandStill("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
+                                            until: deadline)
         try await commandClickExternal()
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
@@ -1657,6 +1661,29 @@ import Vision
                 throw ProbeError("no focused Cate window received the canvas shortcut")
             }
             try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Pointer targets must stop moving before input is aimed at a revealed panel.
+    static func waitForPanelToStandStill(_ label: String, role: String, app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let control = try await desktopControl(label, role: role, app: app, pid: pid, until: deadline)
+        var previous: CGRect?
+        var since = clock.now
+        let _: Bool = try await waitFor(until: deadline, failure: "\(label) did not settle after Reveal") {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, control.window),
+                  let live = try unique(in: window, pid: pid, role: role, label: label),
+                  let frame = screenBounds(live), let bounds = screenBounds(window),
+                  !frame.isEmpty, bounds.intersects(frame) else {
+                previous = nil
+                return nil
+            }
+            if previous != frame {
+                previous = frame
+                since = clock.now
+            }
+            return since.duration(to: clock.now) >= .milliseconds(150) ? true : nil
         }
     }
 

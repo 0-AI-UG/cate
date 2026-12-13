@@ -488,6 +488,8 @@ extension MacOSProbeInput {
                                            until: min(deadline, clock.now.advanced(by: .seconds(8))))
             try await pressDesktopControl("Reveal Browser", app: app, pid: pid,
                                            until: min(deadline, clock.now.advanced(by: .seconds(8))))
+            try await waitForPanelToStandStill("Browser", role: kAXRadioButtonRole, app: app, pid: pid,
+                                                until: deadline)
             guard let rename = appShellMenuItem("File", "Rename Panel", app: app) else {
                 throw ProbeError("File had no Rename Panel item")
             }
@@ -683,6 +685,8 @@ extension MacOSProbeInput {
             else { return nil }
             return panel
         }
+        try await waitForPanelToStandStill("Canvas Files", role: kAXGroupRole, app: app, pid: pid,
+                                            until: deadline)
         trace("Files tree mounted and Find in Files is enabled for the revealed panel")
         try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
                                 app: app, pid: pid, until: deadline)

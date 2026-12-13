@@ -62,7 +62,21 @@ extension MacOSProbeInput {
         try await tutorialPressMenu("Help", "Show Tutorial", app: app, pid: pid, until: deadline)
         try await tutorialWaitLabel(tutorialTitles[0], present: true, app: app, pid: pid, until: deadline)
         try await tutorialWaitCompleted(false, uiState, until: deadline)
-        try await pressDesktopControl("Next", app: app, pid: pid, until: deadline)
+        for (flags, name): (CGEventFlags, String) in [
+            ([], "Skip tour"), ([], "Next"), (.maskShift, "Skip tour"), ([], "Next"),
+        ] {
+            try await pressShortcut(48, flags: flags, app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(
+                until: min(deadline, ContinuousClock().now.advanced(by: .seconds(4))),
+                failure: "the tutorial did not focus \(name) with Tab"
+            ) {
+                guard let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
+                      attribute(focused, kAXRoleAttribute) as? String == kAXButtonRole,
+                      hasLabel(focused, name) else { return nil }
+                return true
+            }
+        }
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
         try await tutorialWaitLabel(tutorialTitles[1], present: true, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Previous", app: app, pid: pid, until: deadline)
         try await tutorialWaitLabel(tutorialTitles[0], present: true, app: app, pid: pid, until: deadline)
@@ -70,7 +84,7 @@ extension MacOSProbeInput {
         try await tutorialWaitLabel(tutorialTitles[0], present: false, app: app, pid: pid, until: deadline)
         try await tutorialWaitLabel("Skip tour", present: false, app: app, pid: pid, until: deadline)
         try await tutorialWaitCompleted(true, uiState, until: deadline)
-        step("a replay goes back with Previous and Skip tour persists completion")
+        step("Tab stays in the tutorial, Return presses Next, and Skip tour persists completion")
 
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("tutorial.png"),
                                            emitSummary: false, until: deadline, desktop: true, expectedLabels: [])

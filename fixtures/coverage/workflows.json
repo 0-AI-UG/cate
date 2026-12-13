@@ -955,7 +955,7 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_to_presses"
         }
       ]
     },
@@ -33097,7 +33097,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_to_presses"
         },
         {
           "source": {
@@ -33106,15 +33106,6 @@
           },
           "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
           "test": "the_browser_press_command_names_unsupported_keys_before_contacting_the_runtime"
-        },
-        {
-          "source": {
-            "line": 12,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "legacy_page_down_reaches_the_focused_browser",
-          "gap": "browser-page-down-key-route"
         },
         {
           "source": {
@@ -33174,11 +33165,15 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_to_presses"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
           "test": "shifted_native_punctuation_reaches_the_page_without_synthesizing_shortcuts"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "legacy_page_down_reaches_the_focused_browser"
         }
       ]
     },
@@ -34427,7 +34422,7 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_to_presses"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
@@ -40286,7 +40281,7 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
-          "test": "page_keys_use_typed_characters_and_leave_shortcuts_in_the_shell"
+          "test": "page_keys_use_typed_characters_and_leave_shortcuts_to_presses"
         }
       ]
     },
@@ -40524,6 +40519,10 @@
         {
           "path": "crates/cate-desktop/tests/e2e/driver/shortcuts.rs",
           "test": "changed_selection_keys_select_and_delete_every_panel"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "command_backspace_keeps_a_panel_that_is_only_selected"
         }
       ]
     },
@@ -41312,7 +41311,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
+          "test": "the_tutorial_keeps_the_keyboard_and_return_presses_its_button"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/app/pairing/DevicesPage.test.tsx",
@@ -41569,6 +41573,10 @@
         {
           "path": "crates/cate-desktop/src/native_ui/palette.rs",
           "test": "command_rows_dispatch_the_action_their_shortcut_is_bound_to"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
+          "test": "tab_stays_in_the_palette_and_in_save_as"
         }
       ]
     },
@@ -42301,7 +42309,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
+          "test": "tab_stays_in_each_overlay_and_the_keyboard_goes_back"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/app/settings/agentSetupNavigation.test.ts",
@@ -45641,6 +45654,14 @@
         {
           "path": "crates/cate-desktop/src/layout/arrange.rs",
           "test": "tidy_grid_uses_reading_order_and_widest_and_tallest_cell_extents"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "auto_layout_ends_with_zoom_to_fit"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "reveal_centres_the_panel_and_keeps_the_zoom"
         }
       ]
     },
@@ -48066,6 +48087,12 @@
           "title": "toggles closed when opened again at the same anchor, and gives focus back",
           "suites": [],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/overlays.rs",
+          "test": "tab_closes_a_menu_over_an_overlay_and_stays_in_the_overlay"
         }
       ]
     },
@@ -53815,6 +53842,10 @@
         {
           "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
           "test": "provider_query_coalesces_and_reports_the_runtime_list"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/menus.rs",
+          "test": "agents_menu_of_the_toolbar_is_used_by_pointer_and_keyboard"
         }
       ],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
