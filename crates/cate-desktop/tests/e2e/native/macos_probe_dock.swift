@@ -476,7 +476,11 @@ extension MacOSProbeInput {
             if mode == "canvas-close-running-shell-undo" {
                 let directory = workspace.appendingPathComponent("dockcwd", isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                let expected = directory.resolvingSymlinksInPath().path
+                guard let resolved = directory.path.withCString({ realpath($0, nil) }) else {
+                    throw ProbeError("cannot resolve the fixture shell directory")
+                }
+                defer { free(resolved) }
+                let expected = String(cString: resolved)
                 let receipt = workspace.appendingPathComponent("dock-shell-pwd")
                 let quotedReceipt = "'" + receipt.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
                 // The child reports its inherited directory and the interactive shell's PID.
