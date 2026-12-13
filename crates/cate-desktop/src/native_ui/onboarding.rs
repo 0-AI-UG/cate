@@ -373,7 +373,10 @@ impl WorkspacesView {
         {
             return;
         }
+        // Return presses the button Tab went to.
+        let on_button = window.focused(cx).is_some_and(|focus| focus.tab_stop);
         let change = match event.keystroke.key.as_str() {
+            "enter" if on_button => return,
             "escape" => Move::Skip,
             "right" | "enter" => Move::Next,
             "left" => Move::Back,
@@ -484,7 +487,8 @@ impl WorkspacesView {
         )
         .absolute()
         .size_0();
-        Some(overlay.child(card).child(settle).into_any_element())
+        let overlay = overlay.child(card).child(settle);
+        Some(design::dialog("onboarding-tour", overlay).into_any_element())
     }
 
     fn tour_card(

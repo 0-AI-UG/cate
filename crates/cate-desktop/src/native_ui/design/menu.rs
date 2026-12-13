@@ -14,8 +14,8 @@ use super::{
 use crate::native_ui::on_press;
 use gpui_kit::{
     Action, Anchor, AnyElement, App, AsKeystroke, Bounds, Context, Entity, EntityId, FocusHandle,
-    Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, Pixels, Point, Role,
-    SharedString, Subscription, Toggled, Window, WindowId, anchored,
+    Global, KeyBinding, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, NoAction, Pixels,
+    Point, Role, SharedString, Subscription, Toggled, Window, WindowId, anchored,
     base::{Button, Selectable},
     canvas,
     component::{Sizable, button::Button as StyledButton, kbd::Kbd},
@@ -31,6 +31,9 @@ const MAX_WIDTH: f32 = 320.0;
 const MARGIN: f32 = 8.0;
 /// Between a flyout and its button.
 const FLYOUT_GAP: f32 = 10.0;
+
+/// Where an open menu has the keyboard.
+const KEYBOARD_CONTEXT: &str = "CateMenu";
 
 /// What a row's handler gets, so `Context::listener` can make one.
 pub(in crate::native_ui) struct Picked;
@@ -253,6 +256,10 @@ struct Open {
 
 pub(in crate::native_ui) fn install_menus(cx: &mut App) {
     cx.set_global(OpenMenus::default());
+    // The list handles Tab itself, before the window moves the keyboard on.
+    cx.bind_keys(
+        ["tab", "shift-tab"].map(|key| KeyBinding::new(key, NoAction {}, Some(KEYBOARD_CONTEXT))),
+    );
     cx.on_window_closed(|cx, closed| {
         cx.global_mut::<OpenMenus>().0.remove(&closed);
     })
@@ -738,6 +745,7 @@ impl Render for MenuList {
             .role(Role::Menu)
             .aria_label(self.label.clone())
             .track_focus(&self.focus)
+            .key_context(KEYBOARD_CONTEXT)
             .on_key_down(cx.listener(Self::key))
             .min_w(ui_px(MIN_WIDTH))
             .max_w(ui_px(MAX_WIDTH))

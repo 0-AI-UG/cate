@@ -303,6 +303,6 @@ pub(super) fn render(
         .text_color(theme.text_primary)
         .text_size(ui_px(TEXT_MD))
         .child(div().flex_none().h(relative(DIALOG_TOP)))
-        .child(card)
+        .child(design::dialog("ssh-prompt-dialog", card))
         .into_any_element()
 }

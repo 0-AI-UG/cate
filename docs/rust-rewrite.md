@@ -155,6 +155,9 @@ Graphite and Light Subtle by default). The choice is this device's
 stock GPUI Kit components already use Cate's palette, radii and 13px text. Do not
 hard-code colors; read `cx.cate().app` (surfaces, borders, text, accent, git and
 panel colors) or `cx.cate().terminal`. `design::metrics` holds legacy sizes.
+Every overlay's card goes through `design::dialog(id, card)`. It takes the
+keyboard when it opens, keeps Tab and Shift-Tab inside and gives the keyboard
+back when it goes away, unless something else took it meanwhile.
 Controls: `icon_button` (quiet square button; label is its tooltip and accessible
 name), `button`/`primary_button`, `nav_item` (full-width row), `section_label`,
 `card`, `setting_row`, `inline_notice` and `icon(Glyph)`/`logo`. Use GPUI Kit's

@@ -391,7 +391,8 @@ in Git history and the sibling checkout.
   app is in front), What's New and Electron's update icon button (Check for
   updates, Restart to update, Update failed. Click to retry.). Restart to
   update opens the update dialog. The plus button and Command-O
-  open the workspace picker over the workspace. Multi-select, reorder, rename, close,
+  open the workspace picker over the workspace. Tab stays inside an open
+  overlay, and closing it gives the keyboard back. Multi-select, reorder, rename, close,
   resize (220 to 400) and right-click menus.
 - Settings pages: General, Appearance, Notifications, Canvas, Editor,
   Terminal, Browser, Agents, Skills (skill sources), Availability,

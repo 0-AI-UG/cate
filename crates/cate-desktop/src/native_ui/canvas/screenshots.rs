@@ -7,12 +7,12 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, ui_px},
+    design::{self, ActiveCateTheme, ui_px},
 };
 use cate_foundation::ConfinedDirectory;
 use gpui_kit::{
     AnyElement, BackgroundExecutor, Context, ExternalDragPayload, ExternalPaths, FileDragPaths,
-    FocusHandle, ImageSource, IntoElement, MouseButton, ObjectFit, RenderImage, Role, Task, Window,
+    ImageSource, IntoElement, MouseButton, ObjectFit, RenderImage, Role, Task, Window,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
@@ -70,7 +70,6 @@ struct Preview {
     capture: Capture,
     image: Option<Arc<RenderImage>>,
     loaded: bool,
-    focus: FocusHandle,
 }
 
 impl WorkspaceCanvas {
@@ -115,17 +114,14 @@ impl WorkspaceCanvas {
         });
     }
 
-    fn open_screenshot(&mut self, capture: Capture, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_screenshot(&mut self, capture: Capture, cx: &mut Context<Self>) {
         let shelf = &mut self.dock_state.screenshots;
         shelf.hover.close();
         shelf.hover_task = None;
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
         shelf.preview = Some(Preview {
             capture: capture.clone(),
             image: None,
             loaded: false,
-            focus,
         });
         let task = cx.background_executor().spawn(async move {
             let image = capture.render(2048);
@@ -146,11 +142,10 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    fn close_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_screenshot(&mut self, cx: &mut Context<Self>) {
         let shelf = &mut self.dock_state.screenshots;
         shelf.preview = None;
         shelf.preview_loader = None;
-        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -172,9 +167,9 @@ impl WorkspaceCanvas {
         visible.next().map(|shot| shot.capture.clone())
     }
 
-    fn move_screenshot(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_screenshot(&mut self, step: isize, cx: &mut Context<Self>) {
         if let Some(capture) = self.adjacent_screenshot(step) {
-            self.open_screenshot(capture, window, cx);
+            self.open_screenshot(capture, cx);
         }
     }
 
@@ -294,7 +289,7 @@ impl WorkspaceCanvas {
                         .h(ui_px(if large { 42.0 } else { 16.0 })),
                 ),
             cx,
-            move |view, window, cx| view.open_screenshot(capture.clone(), window, cx),
+            move |view, _, cx| view.open_screenshot(capture.clone(), cx),
         );
         div()
             .id(format!("{id}-drag"))
@@ -323,7 +318,7 @@ impl WorkspaceCanvas {
                 .label("Close")
                 .accessibility_label("Close screenshot preview"),
             cx,
-            Self::close_screenshot,
+            |view, _, cx| view.close_screenshot(cx),
         );
         let status = if preview.loaded {
             "Could not read the screenshot."
@@ -343,7 +338,6 @@ impl WorkspaceCanvas {
                 .id("canvas-screenshot-preview")
                 .role(Role::Dialog)
                 .aria_label("Screenshot preview")
-                .track_focus(&preview.focus)
                 .absolute()
                 .inset_0()
                 .occlude()
@@ -352,19 +346,18 @@ impl WorkspaceCanvas {
                 .flex_col()
                 .p_8()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_key_down(
-                    cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
-                        match event.keystroke.key.as_str() {
-                            "escape" => view.close_screenshot(window, cx),
-                            "left" => view.move_screenshot(-1, window, cx),
-                            "right" => view.move_screenshot(1, window, cx),
-                            _ => {}
-                        }
-                        cx.stop_propagation();
-                    }),
-                )
+                .on_key_down(cx.listener(|view, event: &gpui_kit::KeyDownEvent, _, cx| {
+                    match event.keystroke.key.as_str() {
+                        "escape" => view.close_screenshot(cx),
+                        "left" => view.move_screenshot(-1, cx),
+                        "right" => view.move_screenshot(1, cx),
+                        _ => {}
+                    }
+                    cx.stop_propagation();
+                }))
                 .child(div().flex().justify_end().child(close))
                 .child(div().flex_1().min_h_0().child(body))
+                .map(|card| design::dialog("canvas-screenshot-preview", card))
                 .into_any_element(),
         )
     }

@@ -827,10 +827,13 @@ impl WorkspacesView {
             return;
         }
         let state = cx.new(|cx| CommandState::new(window, cx));
-        let focus = state.downgrade();
-        window.on_next_frame(move |window, cx| {
-            let _ = focus.update(cx, |state, cx| state.focus(window, cx));
-        });
+        // The tour only shows it and keeps the keyboard.
+        if self.tour.step().is_none() {
+            let focus = state.downgrade();
+            window.on_next_frame(move |window, cx| {
+                let _ = focus.update(cx, |state, cx| state.focus(window, cx));
+            });
+        }
         self.palette = Some(OpenPalette {
             state,
             restore: window.focused(cx),
@@ -1040,7 +1043,11 @@ impl WorkspacesView {
                                 .child(hint(&["↑", "↓"], "Navigate"))
                                 .child(hint(&["Enter"], "Run"))
                                 .child(hint(&["Esc"], "Close")),
-                        ),
+                        )
+                        .map(|card| match self.tour.step() {
+                            Some(_) => card.into_any_element(),
+                            None => design::dialog("command-palette-card", card).into_any_element(),
+                        }),
                 )
                 .into_any_element(),
         )

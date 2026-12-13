@@ -160,6 +160,14 @@ impl WorkspacesView {
         ))
     }
 
+    /// Escape leaves a new folder's name first, then the dialog.
+    pub(super) fn escape_machine_folder(&mut self, cx: &mut Context<Self>) {
+        let inputs = self.machine_folder_inputs.as_mut();
+        if inputs.is_none_or(|inputs| inputs.new_folder.take().is_none()) {
+            self.request(Request::CloseMachineFolder, cx);
+        }
+    }
+
     /// Before the folders: reaching the machine, or why that failed.
     fn machine_setup(
         &self,

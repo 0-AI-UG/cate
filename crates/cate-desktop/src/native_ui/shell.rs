@@ -564,7 +564,6 @@ impl WorkspacesView {
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-dialog")))
-                    .track_focus(&self.overlay_focus)
                     .role(Role::Dialog)
                     .aria_label(title.clone())
                     .w(relative(0.92))
@@ -635,7 +634,8 @@ impl WorkspacesView {
                                     .pb_6()
                                     .child(body),
                             ),
-                    ),
+                    )
+                    .map(|card| design::dialog(format!("{id}-dialog"), card)),
             )
             .into_any_element()
     }
@@ -882,35 +882,6 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// Whether a dialog of `overlay_sized` covers the window's content.
-    fn overlay_shown(&self) -> bool {
-        self.whats_new_open
-            || shown_page(self.settings_page, self.open_pages()).is_some()
-            || self.repository.is_some()
-            || match &self.snapshot.screen {
-                super::Screen::Workspace { skills, share, .. } => {
-                    skills.catalog.open || share.open || self.snapshot.historical_usage.open
-                }
-                _ => false,
-            }
-    }
-
-    /// An overlay takes the keyboard when it opens and gives it back when it
-    /// closes (Electron `Modal`), so that no key reaches what it covers.
-    pub(super) fn hold_overlay_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay_shown() {
-            if self.overlay_before.is_none() {
-                self.overlay_before = Some(window.focused(cx));
-                self.overlay_focus.focus(window, cx);
-            }
-        } else if let Some(before) = self.overlay_before.take()
-            && let Some(before) = before
-            && (self.overlay_focus.contains_focused(window, cx) || window.focused(cx).is_none())
-        {
-            before.focus(window, cx);
-        }
-    }
-
     /// Escape closes the shown overlay; settings clears its search first, and
     /// the prices over Usage close alone. The palette handles its own Escape.
     pub(super) fn escape_overlay(
@@ -932,7 +903,15 @@ impl WorkspacesView {
             cx.stop_propagation();
             return;
         }
-        if self.whats_new_open {
+        if let Some(prompt) = self.snapshot.ssh_prompt.clone() {
+            self.request(Request::CancelSshPrompt(prompt), cx);
+        } else if self.snapshot.machine_folder.is_some() {
+            self.escape_machine_folder(cx);
+        } else if self.workspace_picker_open {
+            self.close_workspace_picker();
+        } else if self.update_dialog_shown() {
+            self.update_dialog_dismissed = true;
+        } else if self.whats_new_open {
             self.whats_new_open = false;
         } else if let Some(folder) = match &self.snapshot.screen {
             super::Screen::Workspace { folder, .. } => Some(Some(folder.clone())),
@@ -1426,7 +1405,8 @@ impl WorkspacesView {
                                 .bg(theme.surface[0])
                                 .child(later)
                                 .child(restart),
-                        ),
+                        )
+                        .map(|card| design::dialog("update-ready-dialog", card)),
                 )
                 .into_any_element(),
         )

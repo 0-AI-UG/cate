@@ -496,7 +496,8 @@ impl WorkspacesView {
                                 cx.notify();
                             },
                         ))
-                        .child(self.workspace_picker(cx)),
+                        .child(self.workspace_picker(cx))
+                        .map(|card| design::dialog("workspace-picker-popover", card)),
                 ),
             )
             .with_priority(1)

@@ -539,9 +539,6 @@ struct WorkspacesView {
     /// The shown workspace's recently opened files the palette lists.
     palette_recent: palette::RecentFiles,
     whats_new_open: bool,
-    /// The keyboard's place while an overlay shows, and what had it before.
-    overlay_focus: gpui_kit::FocusHandle,
-    overlay_before: Option<Option<gpui_kit::FocusHandle>>,
     /// The version last seen when What's New opened: the notes since then show.
     whats_new_since: String,
     /// The first-run tour, while it shows.
@@ -830,8 +827,6 @@ impl WorkspacesView {
             palette: None,
             palette_recent: palette::RecentFiles::default(),
             whats_new_open: false,
-            overlay_focus: cx.focus_handle(),
-            overlay_before: None,
             whats_new_since: String::new(),
             tour: onboarding::Tour::default(),
             threads: Default::default(),
@@ -1430,7 +1425,6 @@ impl Render for WorkspacesView {
                 cx.notify();
             }));
         }
-        self.hold_overlay_focus(window, cx);
         if shell::shown_page(self.settings_page, self.open_pages()).is_some() {
             self.ensure_settings_search(window, cx);
         }
@@ -1981,7 +1975,9 @@ fn open_main_window(
             // A closed view's focused field leaves the window without
             // a keyboard target, which would also disable the menu bar.
             cx.on_focus_lost(window, |view: &mut WorkspacesView, window, cx| {
-                view.restore_focus(window, cx)
+                if !design::dialog_gave_back(window, cx) {
+                    view.restore_focus(window, cx);
+                }
             })
             .detach();
             if let Some((view, snapshots)) = dev_view {

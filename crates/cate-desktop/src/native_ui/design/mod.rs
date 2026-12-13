@@ -3,6 +3,7 @@
 //! docs/rust-rewrite.md for usage.
 
 mod controls;
+mod dialog;
 mod icons;
 pub(super) mod list_nav;
 mod menu;
@@ -12,6 +13,7 @@ pub(super) use controls::{
     backdrop, button, card, dialog_border, icon, icon_button, inline_notice, kbd, logo,
     primary_button, section_label, setting_row,
 };
+pub(super) use dialog::{dialog, dialog_gave_back};
 pub(super) use icons::{Assets, Glyph};
 pub(super) use list_nav::digit_of;
 pub(super) use menu::{

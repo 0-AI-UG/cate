@@ -310,6 +310,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Tab and Shift-Tab stay inside an open overlay in the Rust desktop: Settings, Repository, Usage, the command palette, Save As, the pickers and the tutorial. In an open menu, Tab closes the menu. When an overlay closes, the keyboard goes back to where it was.
+
 - A web page in the Rust desktop gets the keys with Command, Control or Option, Escape, Page Up, Page Down and shifted arrows. Copy, cut, paste and select all work in its text fields, by key and from the Edit menu. Most app shortcuts run only when the page leaves the key alone.
 
 - Fast typing into a slow web page loses no keys in the Rust desktop.

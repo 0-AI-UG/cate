@@ -1,0 +1,107 @@
+//! The keyboard of every dialog drawn over a window (Electron `Modal`): it
+//! takes the keyboard when it opens, Tab and Shift-Tab stay inside, and it
+//! gives the keyboard back when it goes away.
+
+use gpui_kit::{
+    App, Context, Div, FocusHandle, Global, SharedString, Stateful, WeakEntity, Window, WindowId,
+    base::FocusTrapElement, prelude::*,
+};
+
+#[derive(IntoElement)]
+pub(in crate::native_ui) struct Dialog {
+    id: SharedString,
+    card: Stateful<Div>,
+}
+
+/// Holds the keyboard in `card`, the dialog `id`, for as long as it is drawn.
+pub(in crate::native_ui) fn dialog(id: impl Into<SharedString>, card: Stateful<Div>) -> Dialog {
+    Dialog {
+        id: id.into(),
+        card,
+    }
+}
+
+impl RenderOnce for Dialog {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let held = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
+            cx.on_release_in(window, Held::give_back).detach();
+            Held {
+                focus: cx.focus_handle(),
+                opened: false,
+                before: None,
+                inside: None,
+            }
+        });
+        // After this frame, which is the first to know what the dialog holds.
+        let drawn = held.downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = drawn.update(cx, |held, cx| held.drawn(window, cx));
+        });
+        self.card.focus_trap(self.id, &held.read(cx).focus)
+    }
+}
+
+/// The dialogs on screen, oldest first, and what had the keyboard before each.
+#[derive(Default)]
+struct Shown(Vec<(WindowId, WeakEntity<Held>, FocusHandle)>);
+
+impl Global for Shown {}
+
+/// For a window that lost its keyboard place in the frame it just drew: gives
+/// it back if a dialog went away with it, else returns false.
+pub(in crate::native_ui) fn dialog_gave_back(window: &mut Window, cx: &mut App) -> bool {
+    let id = window.window_handle().window_id();
+    let before = cx.try_global::<Shown>().and_then(|shown| {
+        let mut gone = shown.0.iter();
+        gone.find(|(window, held, _)| *window == id && held.upgrade().is_none())
+            .map(|(_, _, before)| before.clone())
+    });
+    if let Some(before) = &before {
+        before.focus(window, cx);
+        // GPUI draws no frame for a focus moved while it reports the loss.
+        window.defer(cx, |window, _| window.refresh());
+    }
+    before.is_some()
+}
+
+struct Held {
+    focus: FocusHandle,
+    opened: bool,
+    /// What had the keyboard before the dialog took it.
+    before: Option<FocusHandle>,
+    /// What has it in the dialog, as last drawn. `None` while something
+    /// outside has it.
+    inside: Option<FocusHandle>,
+}
+
+impl Held {
+    fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opens = !std::mem::replace(&mut self.opened, true);
+        // A field of its own may have the keyboard already.
+        if opens && !self.focus.contains_focused(window, cx) {
+            self.before = window.focused(cx);
+            self.focus.focus(window, cx);
+            if let Some(before) = self.before.clone() {
+                let shown = (window.window_handle().window_id(), cx.weak_entity(), before);
+                cx.default_global::<Shown>().0.push(shown);
+            }
+        }
+        let inside = self.focus.contains_focused(window, cx);
+        self.inside = window.focused(cx).filter(|_| inside);
+    }
+
+    /// Unless the keyboard went elsewhere meanwhile.
+    fn give_back(&mut self, window: &mut Window, cx: &mut App) {
+        let shown = &mut cx.default_global::<Shown>().0;
+        shown.retain(|(_, held, _)| held.upgrade().is_some());
+        let focused = window.focused(cx);
+        if focused.is_some() && focused != self.inside {
+            return;
+        }
+        match &self.before {
+            Some(before) => before.focus(window, cx),
+            // The canvas takes the keyboard when nothing has it.
+            None => window.blur(cx),
+        }
+    }
+}

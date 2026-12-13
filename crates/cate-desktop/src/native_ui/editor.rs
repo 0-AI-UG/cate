@@ -752,7 +752,8 @@ impl EditorPane {
                     .when(self.snapshot.checking_destination, |dialog| {
                         dialog.child(div().text_sm().text_color(muted).child("Checking…"))
                     })
-                    .child(footer),
+                    .child(footer)
+                    .map(|card| super::design::dialog("editor-save-as-dialog", card)),
             )
     }
 
