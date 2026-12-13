@@ -3,10 +3,14 @@
 //! prove.
 
 mod canvas;
+mod detached;
 mod menus;
 mod overlays;
+mod questions;
 mod saving;
+mod scale;
 mod shortcuts;
+mod windows;
 
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{
@@ -45,6 +49,21 @@ impl App {
         files: &[(&str, &str)],
         script: Option<&str>,
         device: &[(&str, &str)],
+    ) -> Self {
+        let mut app = Self::launch(name, files, script, device, true);
+        app.wait_for("the workspace window", |app| {
+            app.find("AXGroup", "Open a surface")
+        });
+        app
+    }
+
+    /// Starts the app with the workspace. Without `trusted` it asks first.
+    fn launch(
+        name: &'static str,
+        files: &[(&str, &str)],
+        script: Option<&str>,
+        device: &[(&str, &str)],
+        trusted: bool,
     ) -> Self {
         // Unix socket names need a short root, and the app compares real paths.
         let base = Path::new("/tmp").canonicalize().unwrap();
@@ -106,7 +125,6 @@ impl App {
         launch
             .env("CATE_DESKTOP_DATA_ROOT", root)
             .env("CATE_DESKTOP_DEV_CONTROL", "1")
-            .env("CATE_DESKTOP_DEV_TRUST", "1")
             .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
             .env("CATE_DESKTOP_RELEASE_KEY", root.join("engine-release.spki"))
             .arg("--workspace")
@@ -115,6 +133,9 @@ impl App {
             .stdout(Stdio::null())
             .stderr(fs::File::create(root.join("desktop.log")).unwrap())
             .process_group(0);
+        if trusted {
+            launch.env("CATE_DESKTOP_DEV_TRUST", "1");
+        }
         let mut desktop = launch.spawn().expect("launch the desktop under test");
         let driver = match listener.accept() {
             Ok(driver) => driver,
@@ -125,17 +146,13 @@ impl App {
                 panic!("the desktop did not start its driver: {error}\n{log}");
             }
         };
-        let mut app = Self {
+        Self {
             name,
             driver,
             desktop,
             _engine: engine,
             fixture,
-        };
-        app.wait_for("the workspace window", |app| {
-            app.find("AXGroup", "Open a surface")
-        });
-        app
+        }
     }
 
     fn project(&self) -> PathBuf {
