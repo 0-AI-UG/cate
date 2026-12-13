@@ -10,6 +10,19 @@ impl App {
         });
     }
 
+    /// Moves the panel of this tab into its own window, which takes the keys.
+    pub(super) fn detach(&mut self, tab: &str) -> isize {
+        let main = self.window().unwrap().id;
+        let at = self.wait_element("AXRadioButton", tab).center();
+        self.press_at(MouseButton::Right, at);
+        self.click("AXMenuItem", "Move Panel into New Window");
+        let window = self.wait_for("the detached window", |app| {
+            app.window().filter(|window| window.id != main)
+        });
+        self.wait_element("AXRadioButton", tab);
+        window.id
+    }
+
     pub(super) fn wait_gone(&mut self, role: &str, label: &str) {
         self.wait_for(&format!("no {role} named {label}"), |app| {
             app.find(role, label).is_none().then_some(())
@@ -53,4 +66,72 @@ fn files_row_menu_is_used_by_keyboard_and_gives_the_focus_back() {
     app.key("down");
     app.key("enter");
     app.wait_element("AXTextArea", "File contents");
+}
+
+#[test]
+fn repository_display_menu_is_used_by_keyboard_above_the_dialog() {
+    let mut app = App::start("display-menu", &[("notes.txt", "")], None);
+    app.click("AXButton", "Repository");
+    app.click("AXButton", "Display");
+    app.wait_element("AXMenuItem", "Wrap lines");
+    for item in ["Split diff", "Word differences", "Wrap lines"] {
+        app.key("down");
+        app.wait_active("AXMenuItem", item);
+    }
+    app.key("enter");
+    app.wait_gone("AXMenu", "Display");
+    app.click("AXButton", "Display");
+    let wrap = app.wait_element("AXMenuItem", "Wrap lines");
+    assert_eq!(wrap.value, "1");
+    app.key("escape");
+    app.wait_gone("AXMenu", "Display");
+    app.wait_active("AXWindow", "Repository");
+}
+
+#[test]
+fn status_line_menu_of_a_connected_panel_disconnects_it() {
+    let mut app = App::start("status-menu", &[("notes.txt", "")], None);
+    app.key("c");
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Create new files at position 1");
+    app.key("enter");
+    app.wait_element("AXTextField", "Filter files");
+    let terminal = app.wait_element("AXRadioButton", "Terminal").center();
+    app.press_at(MouseButton::Right, terminal);
+    app.click("AXMenuItem", "Connect to");
+    app.click("AXMenuItem", "Untitled");
+
+    const PANEL: &str = "Insert reference to Untitled";
+    app.click("AXButton", "Reveal Terminal");
+    let panel = app.wait_element("AXButton", PANEL).center();
+    app.press_at(MouseButton::Right, panel);
+    app.wait_element("AXMenuItem", "Disconnect");
+    for item in ["Insert reference", "Reveal panel", "Disconnect"] {
+        app.key("down");
+        app.wait_active("AXMenuItem", item);
+    }
+    app.key("enter");
+    app.wait_gone("AXMenu", "Connected panel");
+    app.wait_gone("AXButton", PANEL);
+}
+
+/// One view draws the panels of every window, so a menu could open in the
+/// window that was drawn last.
+#[test]
+fn review_options_open_in_the_detached_window_that_asked() {
+    let mut app = App::start("review-menu", &[("notes.txt", "")], None);
+    let main = app.window().unwrap().id;
+    app.click("AXButton", "Review");
+    app.detach("Review");
+    for wrap in ["0", "1"] {
+        app.click("AXButton", "More review options");
+        let item = app.wait_element("AXMenuItem", "Wrap lines");
+        assert_eq!(item.value, wrap);
+        let others = app.driver.elements(main).unwrap();
+        assert!(others.iter().all(|element| element.role != "AXMenu"));
+        app.key("3");
+        app.wait_gone("AXMenu", "More review options");
+    }
 }
