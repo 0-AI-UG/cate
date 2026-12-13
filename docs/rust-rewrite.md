@@ -2170,7 +2170,7 @@ current connection. `cate terminal shell-profile` is a metadata read.
 #### Worktree-bound launches
 
 On Unix, an explicit shell or command launch can use a panel's Ready worktree
-binding. The runtime reserves its durable document bindings and verifies that
+binding. The runtime holds that worktree's durable binding and verifies that
 native Git still resolves the managed or adopted checkout to the recorded
 identity. The PTY child uses the verified directory descriptor, so a path swap
 between verification and spawn cannot redirect it. Binding changes retire the
@@ -4114,8 +4114,9 @@ inventory afterward.
   replays missing document publication under its binding reservation before
   serving clients.
 - Worktree lifecycle operations can reserve the document owner's durable
-  binding snapshot. The reservation blocks worktree metadata changes and new or
-  reassigned panel bindings, allows unrelated document edits, and retains the
+  binding snapshot. The reservation blocks worktree metadata changes, and
+  program starts and new or reassigned panel bindings in the worktree it was
+  taken for. It allows unrelated document edits and launches, and retains the
   endpoint lease through native work so a new runtime cannot admit competing
   mutations. The owner refuses reservations while persistence is blocked or the
   original document is quarantined.

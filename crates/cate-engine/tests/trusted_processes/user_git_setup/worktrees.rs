@@ -86,7 +86,10 @@ pub(super) async fn summary(workspace: &mut Workspace, checkout: &Checkout) -> C
     call::<WorktreeSummary>(&mut workspace.peer, &checkout.selection).await
 }
 
-pub(super) fn request(checkout: &Checkout, shown: Option<CheckoutSummary>) -> DiscardWorktreeRequest {
+pub(super) fn request(
+    checkout: &Checkout,
+    shown: Option<CheckoutSummary>,
+) -> DiscardWorktreeRequest {
     DiscardWorktreeRequest {
         worktree: checkout.id.clone(),
         shown,
@@ -172,6 +175,32 @@ async fn agree(workspace: &mut Workspace, panels: &[&PanelId]) -> BTreeMap<Panel
         .collect()
 }
 
+async fn shell_launch(workspace: &mut Workspace, panel: &PanelId) -> terminal::ShellLaunchRequest {
+    let sessions = session_catalog(&mut workspace.peer).await.sessions;
+    let session = sessions.into_iter().find(|item| item.id.panel == *panel);
+    terminal::ShellLaunchRequest {
+        session: session.unwrap().id,
+        operation: 1,
+        size: cate_protocol::terminal_screen::Size {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        history_lines: 0,
+        palette: terminal_options().palette,
+    }
+}
+
+/// Why the shell of `panel` does not start.
+pub(super) async fn shell_refused(
+    workspace: &mut Workspace,
+    panel: &PanelId,
+) -> cate_protocol::RpcError {
+    let launch = shell_launch(workspace, panel).await;
+    refused::<terminal::Shell>(&mut workspace.peer, &launch).await
+}
+
 /// Starts the shell of `panel` and types `text` as the peer's input number
 /// `sequence`. Answers the terminal.
 pub(super) async fn type_into_shell(
@@ -180,26 +209,9 @@ pub(super) async fn type_into_shell(
     panel: &PanelId,
     text: &str,
 ) -> u64 {
-    let sessions = session_catalog(&mut workspace.peer).await.sessions;
-    let session = sessions.into_iter().find(|item| item.id.panel == *panel);
-    let session = session.unwrap().id;
-    let epoch = session.epoch.clone();
-    let launched = call::<terminal::Shell>(
-        &mut workspace.peer,
-        &terminal::ShellLaunchRequest {
-            session,
-            operation: 1,
-            size: cate_protocol::terminal_screen::Size {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
-            history_lines: 0,
-            palette: terminal_options().palette,
-        },
-    )
-    .await;
+    let launch = shell_launch(workspace, panel).await;
+    let epoch = launch.session.epoch.clone();
+    let launched = call::<terminal::Shell>(&mut workspace.peer, &launch).await;
     let terminal::LaunchOutcome::Started { terminal } = launched.launch.outcome else {
         panic!("the shell did not start: {launched:?}");
     };

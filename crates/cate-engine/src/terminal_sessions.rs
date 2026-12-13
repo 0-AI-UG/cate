@@ -810,7 +810,7 @@ impl TerminalSessions {
             .clone()
             .ok_or(TerminalSessionError::NotReady)?;
         let binding = document
-            .reserve_worktree_bindings()
+            .use_worktree(worktree)
             .await
             .map_err(|cause| match cause {
                 cate_protocol::DocumentCommandError::LimitExceeded => TerminalSessionError::Busy,
@@ -893,20 +893,6 @@ impl TerminalSessions {
         if !trust.current().trusted {
             return;
         }
-        let worktrees = if slots.iter().any(|slot| slot.worktree.is_some()) {
-            let document = self
-                .0
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .document
-                .clone();
-            match document {
-                Some(document) => document.reserve_worktree_bindings().await.ok(),
-                None => None,
-            }
-        } else {
-            None
-        };
         let mut callers = Vec::new();
         for slot in &slots {
             let idle = matches!(
@@ -916,20 +902,8 @@ impl TerminalSessions {
             if !idle {
                 continue;
             }
-            let binding = if let Some(worktree) = &slot.worktree {
-                let Some(binding) = worktrees.as_ref().filter(|binding| {
-                    let document = binding.document();
-                    document
-                        .panels
-                        .get(&slot.id.panel)
-                        .and_then(|panel| terminal_binding(document, panel))
-                        .is_some_and(|(observed, path)| observed == worktree && path.is_some())
-                }) else {
-                    continue;
-                };
-                Some(binding.clone())
-            } else {
-                None
+            let Ok(binding) = self.bind_launch_worktree(slot).await else {
+                continue;
             };
             let caller = self.durable_caller(slot, false).await;
             if caller.durable_incarnation.is_some() {

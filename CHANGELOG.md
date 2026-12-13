@@ -28,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Merge into Primary and Update from Primary in the Rust desktop use your own Git setup, with your merge settings, hooks, merge drivers and signing. A merge into the primary checkout that stops on conflicts is aborted.
 
+- While the Rust desktop discards or restores a worktree or checks out a pull request, terminals in your other worktrees start at once.
+
 - Terminals, agents, the Editor and the rest of a workspace in the Rust desktop go on while Git waits for your hooks. Withdrawing trust or ending the workspace's runtime stops such a Git and leaves an unfinished merge as it is. The Repository view loads again after every Git operation, also a refused one.
 
 - Git hooks in the Rust desktop may take as long as they need while they print something. Git is stopped after two minutes without output, and a merge into the primary checkout is then taken back.

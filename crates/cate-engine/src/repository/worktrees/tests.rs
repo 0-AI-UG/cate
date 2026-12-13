@@ -148,6 +148,8 @@ fn adoption_is_explicit_and_rechecks_the_live_reciprocal_checkout() {
     let gitfile = fs::read(path.join(".git")).unwrap();
     let adopted = adopt(&root, &storage, request.clone()).unwrap();
     assert_eq!(adopted, discovered.linked[0]);
+    let recorded = recorded(&storage, &adopted.registration).unwrap().unwrap();
+    assert!(recorded.as_str().starts_with("adopted-"), "{recorded:?}");
     assert_eq!(adopted, adopt(&root, &storage, request.clone()).unwrap());
     assert_eq!(
         list(&root, &storage).unwrap().records,

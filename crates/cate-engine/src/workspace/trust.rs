@@ -1,5 +1,6 @@
 use crate::RuntimeEndpoint;
 use crate::repository::GrantEnd;
+use crate::workspace::ReservedWorktrees;
 mod agent_activity;
 mod agent_edits;
 mod agent_policy;
@@ -244,7 +245,9 @@ impl TrustHandle {
         }
         let outcome = async {
             let lane = self.repository_lane(None).await?;
-            let (_operation, reservation) = self.worktree_binding_reservation(document).await?;
+            let (_operation, reservation) = self
+                .worktree_binding_reservation(document, ReservedWorktrees::Every)
+                .await?;
             let observed = reservation.clone();
             let publications = self
                 .worktree_operation(&lane, move |root, storage, identity| {
@@ -290,18 +293,23 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         request: cate_protocol::repository_rpc::AdoptWorktreeRequest,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
-        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
-            let worktree = crate::repository::worktrees::adopt(root, storage, request)?;
-            crate::skill_catalog::reconcile_linked_catalog_skills(
-                root, storage, identity, &worktree,
-            );
-            let publication = crate::repository::worktrees::adoption_record(
-                storage,
-                &worktree,
-                reservation.document(),
-            )?;
-            Ok((worktree, publication))
-        })
+        let named = Some(request.registration.clone());
+        self.with_worktree_publication(
+            document,
+            named,
+            move |root, storage, reservation, identity| {
+                let worktree = crate::repository::worktrees::adopt(root, storage, request)?;
+                crate::skill_catalog::reconcile_linked_catalog_skills(
+                    root, storage, identity, &worktree,
+                );
+                let publication = crate::repository::worktrees::adoption_record(
+                    storage,
+                    &worktree,
+                    reservation.document(),
+                )?;
+                Ok((worktree, publication))
+            },
+        )
         .await
     }
 
@@ -311,7 +319,7 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::CreateWorktreeRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
-        self.with_worktree_publication(document, move |root, storage, _, identity| {
+        self.with_worktree_publication(document, None, move |root, storage, _, identity| {
             let (worktree, publication) =
                 crate::repository::worktrees::create_with_document_record(
                     root,
@@ -340,8 +348,10 @@ impl TrustHandle {
         // Once Git has started, the record follows even if the RPC is canceled.
         tokio::spawn(async move {
             let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
-            // Hooks can take long here. Terminals need the bindings meanwhile.
-            let (_, observed) = trust.worktree_binding_reservation(&document).await?;
+            // Hooks can take long here, and other holders wait for the records.
+            let (_, observed) = trust
+                .worktree_binding_reservation(&document, ReservedWorktrees::None)
+                .await?;
             let known = observed.document().clone();
             drop(observed);
             let storage = trust.storage().to_owned();
@@ -391,7 +401,10 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         publication: crate::repository::worktrees::PublishedWorktree,
     ) -> Result<(), cate_protocol::RpcError> {
-        let reserved = match self.worktree_binding_reservation(document).await {
+        let reserved = match self
+            .worktree_binding_reservation(document, ReservedWorktrees::None)
+            .await
+        {
             Ok((_operation, reservation)) => document
                 .publish_worktree(reservation, publication)
                 .await
@@ -427,7 +440,7 @@ impl TrustHandle {
         )
         .await?;
         let trust = self.clone();
-        self.with_worktree_publication(document, move |root, storage, _, identity| {
+        self.with_worktree_publication(document, None, move |root, storage, _, identity| {
             if credential.is_some() && trust.current().cursor != authority {
                 return Err(cate_protocol::RpcError {
                     code: cate_protocol::RpcErrorCode::Unauthorized,
@@ -464,7 +477,12 @@ impl TrustHandle {
         // and the adoption it leaves can publish its record again.
         tokio::spawn(async move {
             let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
-            let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            let reserved = trust
+                .registered_worktree(&lane, request.registration.clone())
+                .await?;
+            let (_operation, reservation) = trust
+                .worktree_binding_reservation(&document, reserved)
+                .await?;
             let observed = reservation.clone();
             let checked = request.clone();
             let retirement = trust
@@ -500,16 +518,21 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::RemoveWorktreeRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::WorktreeArchive, cate_protocol::RpcError> {
-        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
-            crate::repository::worktrees::remove(
-                root,
-                storage,
-                request,
-                reservation,
-                &cancelled,
-                identity,
-            )
-        })
+        let named = Some(request.registration.clone());
+        self.with_worktree_publication(
+            document,
+            named,
+            move |root, storage, reservation, identity| {
+                crate::repository::worktrees::remove(
+                    root,
+                    storage,
+                    request,
+                    reservation,
+                    &cancelled,
+                    identity,
+                )
+            },
+        )
         .await
     }
 
@@ -533,7 +556,9 @@ impl TrustHandle {
         // Once Git has started, the records follow even if the RPC is canceled.
         tokio::spawn(async move {
             let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
-            let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            let reserved = ReservedWorktrees::One(request.worktree.clone());
+            let (_operation, reservation) =
+                trust.worktree_binding_reservation(&document, reserved).await?;
             let newer = document
                 .check_worktree_panels(&request.worktree, close_panels, &request.discard)
                 .await
@@ -624,7 +649,9 @@ impl TrustHandle {
         discard::answers_only(&request.discard)?;
         tokio::spawn(async move {
             let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
-            let (operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            let (operation, reservation) = trust
+                .worktree_binding_reservation(&document, ReservedWorktrees::None)
+                .await?;
             let user_git = git.clone();
             let mut missing = trust
                 .worktree_operation(&lane, move |root, _, _| {
@@ -655,8 +682,10 @@ impl TrustHandle {
             }
             let mut stayed = false;
             for worktree in missing {
-                let (_operation, reservation) =
-                    trust.worktree_binding_reservation(&document).await?;
+                let reserved = ReservedWorktrees::One(worktree.clone());
+                let (_operation, reservation) = trust
+                    .worktree_binding_reservation(&document, reserved)
+                    .await?;
                 let observed = reservation.clone();
                 let (git, id) = (git.clone(), worktree.clone());
                 let retirement = trust
@@ -720,26 +749,32 @@ impl TrustHandle {
         request: cate_protocol::repository_rpc::RestoreWorktreeRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, cate_protocol::RpcError> {
-        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
-            let (worktree, publication) = crate::repository::worktrees::restore(
-                root,
-                storage,
-                request,
-                reservation,
-                &cancelled,
-                identity,
-            )?;
-            crate::skill_catalog::reconcile_linked_catalog_skills(
-                root, storage, identity, &worktree,
-            );
-            Ok((worktree, publication))
-        })
+        let named = Some(request.registration.clone());
+        self.with_worktree_publication(
+            document,
+            named,
+            move |root, storage, reservation, identity| {
+                let (worktree, publication) = crate::repository::worktrees::restore(
+                    root,
+                    storage,
+                    request,
+                    reservation,
+                    &cancelled,
+                    identity,
+                )?;
+                crate::skill_catalog::reconcile_linked_catalog_skills(
+                    root, storage, identity, &worktree,
+                );
+                Ok((worktree, publication))
+            },
+        )
         .await
     }
 
     async fn with_worktree_publication<T: Send + 'static>(
         &self,
         document: &crate::DocumentHandle,
+        registration: Option<cate_protocol::file_rpc::FilePath>,
         mutate: impl FnOnce(
             &std::path::Path,
             &std::path::Path,
@@ -758,7 +793,12 @@ impl TrustHandle {
         // native work and durable metadata receipt, even if the RPC is canceled.
         tokio::spawn(async move {
             let lane = trust.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
-            let (_operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            let reserved = match registration {
+                Some(registration) => trust.registered_worktree(&lane, registration).await?,
+                None => ReservedWorktrees::None,
+            };
+            let (_operation, reservation) =
+                trust.worktree_binding_reservation(&document, reserved).await?;
             let (result, publication, reservation) = trust.worktree_operation(&lane, move |root, storage, identity| {
                 let (result, publication) = mutate(root, storage, &reservation, identity)?;
                 Ok((result, publication, reservation))
@@ -776,9 +816,25 @@ impl TrustHandle {
         })?
     }
 
+    /// The worktree a change to the checkout of `registration` reserves. Its
+    /// record keeps naming that checkout while the caller holds `lane`.
+    async fn registered_worktree(
+        &self,
+        lane: &RepositoryLane,
+        registration: cate_protocol::file_rpc::FilePath,
+    ) -> Result<ReservedWorktrees, cate_protocol::RpcError> {
+        let recorded = self
+            .worktree_operation(lane, move |_, storage, _| {
+                crate::repository::worktrees::recorded(storage, &registration)
+            })
+            .await?;
+        Ok(recorded.map_or(ReservedWorktrees::None, ReservedWorktrees::One))
+    }
+
     async fn worktree_binding_reservation(
         &self,
         document: &crate::DocumentHandle,
+        worktrees: ReservedWorktrees,
     ) -> Result<
         (
             tokio::sync::OwnedMutexGuard<()>,
@@ -803,7 +859,7 @@ impl TrustHandle {
         }
         let waiting = tokio::time::Instant::now();
         let reservation = loop {
-            match document.reserve_worktree_bindings().await {
+            match document.reserve_worktrees(worktrees.clone()).await {
                 Err(DocumentCommandError::LimitExceeded)
                     if waiting.elapsed() < WORKTREE_RESERVATION_WAIT =>
                 {

@@ -1,4 +1,5 @@
 use super::{TrustError, TrustHandle};
+use crate::workspace::ReservedWorktrees;
 use crate::{
     AgentLaunchProfile, DocumentHandle, HistoricalCodexUsage, HistoricalUsageIncrement,
     TerminalSessions, UsagePrices,
@@ -106,7 +107,10 @@ impl TrustHandle {
             .clone()
             .try_acquire_owned()
             .map_err(|_| busy())?;
-        let reservation = Arc::new(self.worktree_binding_reservation(document).await?);
+        let reservation = Arc::new(
+            self.worktree_binding_reservation(document, ReservedWorktrees::None)
+                .await?,
+        );
         let authority = self.historical_usage_authority().await?;
         let root = self.inner._endpoint.paths().workspace().to_owned();
         let storage = self.inner._endpoint.paths().directory().to_owned();
@@ -223,7 +227,7 @@ impl TrustedHistoricalUsage {
             .map_err(|_| busy())?;
         let reservation = Arc::new(
             self.trust
-                .worktree_binding_reservation(&self.document)
+                .worktree_binding_reservation(&self.document, ReservedWorktrees::None)
                 .await?,
         );
         let held = Arc::clone(&reservation);
@@ -270,7 +274,7 @@ impl TrustedHistoricalUsage {
             .map_err(|_| busy())?;
         let reservation = Arc::new(
             self.trust
-                .worktree_binding_reservation(&self.document)
+                .worktree_binding_reservation(&self.document, ReservedWorktrees::None)
                 .await?,
         );
         if self.trust.historical_usage_authority().await? != self.authority {

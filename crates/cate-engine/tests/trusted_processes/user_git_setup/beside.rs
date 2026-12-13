@@ -4,7 +4,7 @@ use super::{
     commits::install_hook,
     refused, run,
     worktree_merges::{HOOKED, Topic, commit, primary_state},
-    worktrees::{checkout, open, request, summary, type_into_shell},
+    worktrees::{checkout, open, request, shell_refused, summary, type_into_shell},
 };
 use crate::{ScreenPeer, screen_offer, session_catalog, terminal_command};
 use cate_model::{PanelId, PanelKind, TextEdit};
@@ -238,6 +238,83 @@ fn a_new_worktree_waits_for_its_hook_without_stopping_terminals_in_others() {
         let snapshot = crate::caption_snapshot(&mut workspace.peer).await;
         assert_eq!(snapshot.document.worktrees.len(), 2);
         assert!(workspace.root.join(NOTES).exists());
+        workspace.stop().await;
+    });
+}
+
+/// Starts the shell of `panel` in the worktree `kept`.
+async fn starts_in_kept(workspace: &mut Workspace, sequence: u64, panel: &PanelId) {
+    let note = workspace.home.join(panel.as_str());
+    let typed = format!("pwd > {0}.new; mv {0}.new {0}\n", note.display());
+    type_into_shell(workspace, sequence, panel, &typed).await;
+    until("a terminal starts in the other worktree", || note.exists()).await;
+    let folder = fs::read_to_string(note).unwrap();
+    assert!(folder.ends_with("/kept\n"), "{folder}");
+}
+
+/// `git branch -D` waits in the user's hook, after the checkout is gone.
+#[test]
+fn a_discard_that_waits_leaves_the_terminals_of_other_worktrees_alone() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        let gone = checkout(&mut workspace, "gone").await;
+        let kept = checkout(&mut workspace, "kept").await;
+        let refused_panel = open(
+            &mut workspace,
+            1,
+            "gone",
+            PanelKind::Terminal,
+            Some(&gone.id),
+        )
+        .await;
+        let first = open(
+            &mut workspace,
+            2,
+            "first",
+            PanelKind::Terminal,
+            Some(&kept.id),
+        )
+        .await;
+        let shown = summary(&mut workspace, &gone).await;
+        let also = summary(&mut workspace, &kept).await;
+        install_hook(&workspace, "reference-transaction", HELD);
+        let discard = request(&gone, Some(shown));
+        let discard = workspace.peer.send::<DiscardWorktree>(&discard).await;
+        hook_waits(&workspace).await;
+
+        starts_in_kept(&mut workspace, 1, &first).await;
+
+        // A second change waits its turn, and holds up no terminal either.
+        let second = request(&kept, Some(also));
+        let second = workspace.peer.send::<DiscardWorktree>(&second).await;
+        let beside = open(
+            &mut workspace,
+            3,
+            "beside",
+            PanelKind::Terminal,
+            Some(&kept.id),
+        )
+        .await;
+        starts_in_kept(&mut workspace, 2, &beside).await;
+        let Reply::Error(error) = workspace.peer.receive(second).await else {
+            panic!("the first one still runs");
+        };
+        assert!(error.message.contains("still running"), "{error:?}");
+        assert!(kept.path.exists());
+
+        // Nothing starts where the checkout is going away.
+        let error = shell_refused(&mut workspace, &refused_panel).await;
+        assert_eq!(error.code, RpcErrorCode::ResourceExhausted, "{error:?}");
+
+        fs::write(workspace.home.join("go"), "").unwrap();
+        let receipt = answer::<DiscardWorktree>(&mut workspace.peer, discard).await;
+        assert_eq!(receipt.panels_kept, 0);
+        let snapshot = crate::caption_snapshot(&mut workspace.peer).await;
+        let worktrees: Vec<_> = snapshot.document.worktrees.keys().collect();
+        assert_eq!(worktrees, [&kept.id]);
+        assert!(!snapshot.document.panels.contains_key(&refused_panel));
+        running(&mut workspace, &first).await;
+        running(&mut workspace, &beside).await;
         workspace.stop().await;
     });
 }

@@ -334,6 +334,23 @@ pub(crate) fn forget(
     store.save(&state).map_err(|_| blocked())
 }
 
+/// The document identity of the checkout that Cate created or adopted as
+/// `registration`.
+pub(crate) fn recorded(
+    storage: &Path,
+    registration: &FilePath,
+) -> Result<Option<cate_model::WorktreeId>, RpcError> {
+    if let Some(managed) = publication::recorded(storage, registration)? {
+        return Ok(Some(managed));
+    }
+    let (_, state) = load(storage)?;
+    (state.adopted.iter())
+        .find(|entry| entry.registration == *registration)
+        .and_then(|entry| entry.provenance.as_ref())
+        .map(adoption_id)
+        .transpose()
+}
+
 /// The document identity an adoption's durable generation names.
 fn adoption_id(provenance: &AdoptionProvenance) -> Result<cate_model::WorktreeId, RpcError> {
     let generation: String = provenance

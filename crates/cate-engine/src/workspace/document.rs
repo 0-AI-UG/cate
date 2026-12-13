@@ -168,8 +168,29 @@ impl AgentCaptionScope {
     }
 }
 
-/// A durable view of the worktree bindings while their owner excludes changes.
-/// Hold it for the entire resource operation, including any native worker.
+/// The worktrees a reservation keeps to its holder. No panel is bound to them
+/// and nothing starts in them meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReservedWorktrees {
+    Every,
+    One(WorktreeId),
+    /// The holder adds a worktree, or only reads the records.
+    None,
+}
+
+impl ReservedWorktrees {
+    fn holds(&self, worktree: &WorktreeId) -> bool {
+        match self {
+            Self::Every => true,
+            Self::One(id) => id == worktree,
+            Self::None => false,
+        }
+    }
+}
+
+/// A durable view of the worktree bindings while the owner excludes changes to
+/// those it was asked for. Hold it for the entire resource operation, including
+/// any native worker.
 #[derive(Clone)]
 pub struct WorktreeBindingReservation {
     document: Arc<Document>,
@@ -238,7 +259,14 @@ enum Command {
         PanelId,
         oneshot::Sender<Result<Option<[u8; 16]>, CommandError>>,
     ),
-    ReserveWorktreeBindings(oneshot::Sender<Result<WorktreeBindingReservation, CommandError>>),
+    ReserveWorktreeBindings(
+        ReservedWorktrees,
+        oneshot::Sender<Result<WorktreeBindingReservation, CommandError>>,
+    ),
+    UseWorktree(
+        WorktreeId,
+        oneshot::Sender<Result<WorktreeBindingReservation, CommandError>>,
+    ),
     /// Take the panels off a worktree that is being discarded, or without
     /// `commit` only try it. Answers the panels with work `agreed` does not
     /// cover; those stay.
@@ -578,7 +606,8 @@ impl RuntimeEndpoint {
             warnings,
             problem: None,
             republish: false,
-            worktree_reservation: Weak::new(),
+            worktree_reservation: (Weak::new(), ReservedWorktrees::None),
+            worktree_uses: Vec::new(),
             notifications: notifications.clone(),
             storage: Storage {
                 store: Arc::new(Mutex::new(store)),
@@ -747,8 +776,27 @@ impl DocumentHandle {
     pub async fn reserve_worktree_bindings(
         &self,
     ) -> Result<WorktreeBindingReservation, CommandError> {
+        self.reserve_worktrees(ReservedWorktrees::Every).await
+    }
+
+    /// One holder at a time, which alone changes the worktree records.
+    pub(crate) async fn reserve_worktrees(
+        &self,
+        worktrees: ReservedWorktrees,
+    ) -> Result<WorktreeBindingReservation, CommandError> {
         let (reply, receive) = oneshot::channel();
-        self.enqueue_mutation(Command::ReserveWorktreeBindings(reply))?;
+        self.enqueue_mutation(Command::ReserveWorktreeBindings(worktrees, reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    /// For a program that starts in `worktree`: nobody reserves that one until
+    /// it has started. Refused while somebody does; any number start at once.
+    pub(crate) async fn use_worktree(
+        &self,
+        worktree: &WorktreeId,
+    ) -> Result<WorktreeBindingReservation, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::UseWorktree(worktree.clone(), reply))?;
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
@@ -989,7 +1037,9 @@ struct Owner {
     problem: Option<PersistenceProblem>,
     /// The file no longer holds the durable state and must be written again.
     republish: bool,
-    worktree_reservation: Weak<()>,
+    worktree_reservation: (Weak<()>, ReservedWorktrees),
+    /// Programs that start now, each with its worktree.
+    worktree_uses: Vec<(Weak<()>, WorktreeId)>,
     notifications: crate::workspace_notifications::WorkspaceNotifications,
 }
 impl Owner {
@@ -1039,19 +1089,50 @@ impl Owner {
 
     async fn reserve_worktree_bindings(
         &mut self,
+        worktrees: ReservedWorktrees,
     ) -> Result<WorktreeBindingReservation, CommandError> {
-        if self.worktree_reservation.strong_count() != 0 {
+        self.worktree_uses
+            .retain(|(lease, _)| lease.strong_count() != 0);
+        if self.reserved_worktrees().is_some()
+            || self.worktree_uses.iter().any(|(_, id)| worktrees.holds(id))
+        {
             return Err(CommandError::LimitExceeded);
         }
+        let reservation = self.lease_worktree_bindings().await?;
+        self.worktree_reservation = (Arc::downgrade(&reservation._lease), worktrees);
+        Ok(reservation)
+    }
+
+    async fn use_worktree(
+        &mut self,
+        worktree: WorktreeId,
+    ) -> Result<WorktreeBindingReservation, CommandError> {
+        if (self.reserved_worktrees()).is_some_and(|reserved| reserved.holds(&worktree)) {
+            return Err(CommandError::LimitExceeded);
+        }
+        let reservation = self.lease_worktree_bindings().await?;
+        self.worktree_uses
+            .retain(|(lease, _)| lease.strong_count() != 0);
+        self.worktree_uses
+            .push((Arc::downgrade(&reservation._lease), worktree));
+        Ok(reservation)
+    }
+
+    fn reserved_worktrees(&self) -> Option<&ReservedWorktrees> {
+        let (lease, worktrees) = &self.worktree_reservation;
+        (lease.strong_count() != 0).then_some(worktrees)
+    }
+
+    async fn lease_worktree_bindings(
+        &mut self,
+    ) -> Result<WorktreeBindingReservation, CommandError> {
         if self.problem.is_some() || self.warnings.contains(&DocumentWarning::QuarantinedState) {
             return Err(CommandError::PersistenceBlocked);
         }
         self.flush().await?;
-        let lease = Arc::new(());
-        self.worktree_reservation = Arc::downgrade(&lease);
         Ok(WorktreeBindingReservation {
             document: Arc::new(self.state.document.clone()),
-            _lease: lease,
+            _lease: Arc::new(()),
             _endpoint: self.storage.endpoint.clone(),
         })
     }
@@ -1188,6 +1269,7 @@ impl Owner {
     ) -> Result<WorktreeId, CommandError> {
         if !self
             .worktree_reservation
+            .0
             .ptr_eq(&Arc::downgrade(&reservation._lease))
             || self.problem.is_some()
             || self.warnings.contains(&DocumentWarning::QuarantinedState)
@@ -1633,20 +1715,22 @@ impl Owner {
                 DocumentError::Gone(reason) => CommandError::Gone(reason.into()),
                 error => CommandError::InvalidBatch(error.to_string()),
             })?;
-        if !repository_publication
-            && self.worktree_reservation.strong_count() != 0
-            && (self.state.document.worktrees != next.document.worktrees
-                || next.document.panels.iter().any(|(id, panel)| {
-                    panel.worktree.is_some()
-                        && self
-                            .state
-                            .document
-                            .panels
-                            .get(id)
-                            .and_then(|old| old.worktree.as_ref())
+        let (known, changed) = (&self.state.document, &next.document);
+        let reserved = self.reserved_worktrees().is_some_and(|reserved| {
+            known.worktrees != changed.worktrees
+                || changed.panels.iter().any(|(id, panel)| {
+                    panel
+                        .worktree
+                        .as_ref()
+                        .is_some_and(|worktree| reserved.holds(worktree))
+                        && known.panels.get(id).and_then(|old| old.worktree.as_ref())
                             != panel.worktree.as_ref()
-                }))
-        {
+                })
+        });
+        let used = self.worktree_uses.iter().any(|(lease, id)| {
+            lease.strong_count() != 0 && known.worktrees.get(id) != changed.worktrees.get(id)
+        });
+        if !repository_publication && (reserved || used) {
             return Err(CommandError::InvalidBatch(
                 "worktree bindings are reserved".into(),
             ));
@@ -1895,8 +1979,13 @@ impl Owner {
                             };
                             let _ = reply.send(result);
                         }
-                        Some(Command::ReserveWorktreeBindings(reply)) => {
-                            let result = self.reserve_worktree_bindings().await;
+                        Some(Command::ReserveWorktreeBindings(worktrees, reply)) => {
+                            let result = self.reserve_worktree_bindings(worktrees).await;
+                            if result.is_ok() { due = None; }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::UseWorktree(worktree, reply)) => {
+                            let result = self.use_worktree(worktree).await;
                             if result.is_ok() { due = None; }
                             let _ = reply.send(result);
                         }
@@ -2017,6 +2106,125 @@ mod tests {
         trust_rpc::{TrustCursor, TrustHealth, TrustSnapshot},
     };
 
+    struct Accept;
+    impl DocumentGuard for Accept {
+        fn check(&self, _: Change<'_>) -> Result<(), DocumentError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reserved_worktree_keeps_only_its_own_bindings_and_starts() {
+        let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        std::fs::create_dir(&root).unwrap();
+        let task = crate::EngineConfig::new(&root, &fixture.root().join("d"))
+            .unwrap()
+            .acquire_local_endpoint()
+            .unwrap()
+            .start_document(Arc::new(Accept))
+            .await
+            .unwrap();
+        let epoch = task.endpoint.epoch().clone();
+        let handle = &task.handle;
+        let worktree = |name: &str| WorktreeId::new(name).unwrap();
+        let set = |name: &str, label: &str| Operation::SetWorktree {
+            id: worktree(name),
+            worktree: cate_model::Worktree {
+                path: root.join(name).to_str().unwrap().into(),
+                color: String::new(),
+                label: Some(label.into()),
+                pr_number: None,
+                status: WorktreeStatus::Ready,
+            },
+        };
+        let apply = |counter, operations| {
+            handle.apply(DocumentMutation {
+                epoch: epoch.clone(),
+                base_sequence: counter - 1,
+                key: OperationKey {
+                    client: ClientId::new("reservation-fixture").unwrap(),
+                    counter,
+                },
+                batch: Batch {
+                    operations,
+                    discard: Default::default(),
+                },
+            })
+        };
+        let panel = PanelId::new("terminal").unwrap();
+        let bind = |name: &str| {
+            vec![Operation::SetPanelWorktree {
+                id: panel.clone(),
+                worktree: Some(worktree(name)),
+            }]
+        };
+        let create = Operation::CreatePanel {
+            id: panel.clone(),
+            panel: Panel {
+                kind: PanelKind::Terminal,
+                title: "terminal".into(),
+                canvas: None,
+                worktree: None,
+                fields: Default::default(),
+            },
+            target: PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: DockId::new("main").unwrap(),
+            },
+        };
+        apply(1, vec![set("gone", ""), set("kept", ""), create])
+            .await
+            .unwrap();
+        let reserve = |worktrees| handle.reserve_worktrees(worktrees);
+        let full = |result: Result<WorktreeBindingReservation, CommandError>| {
+            assert!(matches!(result, Err(CommandError::LimitExceeded)));
+        };
+        let blocked = |result: Result<DocumentAck, CommandError>| {
+            let reserved = CommandError::InvalidBatch("worktree bindings are reserved".into());
+            assert_eq!(result.unwrap_err(), reserved);
+        };
+
+        let gone = reserve(ReservedWorktrees::One(worktree("gone")))
+            .await
+            .unwrap();
+        full(handle.use_worktree(&worktree("gone")).await);
+        blocked(apply(2, bind("gone")).await);
+        blocked(apply(2, vec![set("kept", "renamed")]).await);
+        // The other one: programs start there, two at once, and panels move in.
+        let first = handle.use_worktree(&worktree("kept")).await.unwrap();
+        let second = handle.use_worktree(&worktree("kept")).await.unwrap();
+        apply(2, bind("kept")).await.unwrap();
+        // One change at a time, also of another worktree.
+        full(reserve(ReservedWorktrees::None).await);
+        drop(gone);
+
+        // A change waits for what starts in its own worktree only.
+        full(reserve(ReservedWorktrees::One(worktree("kept"))).await);
+        full(reserve(ReservedWorktrees::Every).await);
+        blocked(apply(3, vec![set("kept", "renamed")]).await);
+        drop(
+            reserve(ReservedWorktrees::One(worktree("gone")))
+                .await
+                .unwrap(),
+        );
+        drop((first, second));
+        let kept = reserve(ReservedWorktrees::One(worktree("kept")))
+            .await
+            .unwrap();
+        full(handle.use_worktree(&worktree("kept")).await);
+        drop(kept);
+
+        // Adding a worktree holds up none of those there are.
+        let adding = reserve(ReservedWorktrees::None).await.unwrap();
+        drop(handle.use_worktree(&worktree("gone")).await.unwrap());
+        apply(3, bind("gone")).await.unwrap();
+        drop(adding);
+        apply(4, vec![set("kept", "renamed")]).await.unwrap();
+        task.handle.shutdown().await.unwrap();
+        task.task.await.unwrap().unwrap();
+    }
+
     #[test]
     fn document_receipts_keep_the_digest_of_preupgrade_float_batches() {
         let batch = Batch {
@@ -2034,12 +2242,6 @@ mod tests {
 
     #[tokio::test]
     async fn automatic_terminal_caption_fences_retired_conversations_and_incarnations() {
-        struct Accept;
-        impl DocumentGuard for Accept {
-            fn check(&self, _: Change<'_>) -> Result<(), DocumentError> {
-                Ok(())
-            }
-        }
         let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().join("p");
         std::fs::create_dir(&root).unwrap();

@@ -1148,6 +1148,20 @@ fn document_record(
     ))
 }
 
+pub(super) fn recorded(
+    storage: &Path,
+    registration: &FilePath,
+) -> Result<Option<cate_model::WorktreeId>, RpcError> {
+    let FilePath::Utf8(name) = registration else {
+        return Ok(None);
+    };
+    let (_, state) = load_creations(storage)?;
+    (state.intents.iter())
+        .find(|intent| intent.name == *name && intent.phase == Phase::Ready)
+        .map(managed_document_id)
+        .transpose()
+}
+
 fn managed_document_id(intent: &Intent) -> Result<cate_model::WorktreeId, RpcError> {
     cate_model::WorktreeId::new(format!("managed-{}", intent.token)).map_err(|_| journal_error())
 }

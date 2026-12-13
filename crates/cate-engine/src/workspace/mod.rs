@@ -1,5 +1,7 @@
 mod document;
-pub(crate) use document::{AGENT_START_CLIENT, GUARD_BUSY, RelationContextRequest};
+pub(crate) use document::{
+    AGENT_START_CLIENT, GUARD_BUSY, RelationContextRequest, ReservedWorktrees,
+};
 pub use document::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
     DocumentSubscription, DocumentTask, WorktreeBindingReservation,
@@ -28,10 +30,10 @@ pub(crate) use trust::TrustedHistoricalUsage;
 pub(crate) use trust::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };
+pub(crate) use trust::{KEPT_AGENT, ReturnedAgent};
 pub use trust::{
     MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, TrustError, TrustHandle, TrustOwner,
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
-pub(crate) use trust::{KEPT_AGENT, ReturnedAgent};
 pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch, TerminalWork};

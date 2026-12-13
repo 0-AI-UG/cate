@@ -559,9 +559,13 @@ can change the checkout meanwhile. An operation that moves a checkout therefore
 opens it again and reports success only if it is the same checkout on the
 expected branch. One repository change runs at a time per workspace, worktree
 removal included. Later ones wait a few seconds and are then refused. They take
-their turn before any worktree binding reservation. Reads, terminals, typing,
-launches and file edits go on beside it. A save is refused as a conflict when
-Git replaced the file's contents. Git with the user's setup runs under the trust
+their turn before any worktree binding reservation. A worktree operation
+reserves only the worktree it changes: until it ends, no panel is bound to that
+one and nothing starts in it, and it first waits for what is starting there. The
+document's worktree records change only through the operation meanwhile. A
+program that starts holds its own worktree until it runs, beside any other.
+Reads, terminals, typing, launches elsewhere and file edits go on beside it. A
+save is refused as a conflict when Git replaced the file's contents. Git with the user's setup runs under the trust
 grant it was admitted with. Ending that grant, by withdrawing trust or ending the
 runtime, stops its process groups and starts no further Git for it, not even to
 take a merge back: such a merge stays in the checkout, and an answer that can
@@ -1036,9 +1040,8 @@ the checkout and publishes its Ready record. A checkout that Git or `gh` could
 not finish is taken back; one whose post-checkout hook failed is kept and the
 hook's message shown. `.cate/.gitignore` is written once and never replaced. A
 host without a login shell refuses to start a worktree this way.
-Git runs here without the document's worktree reservation, which terminals in
-other worktrees need. The runtime takes it only to read the known worktrees and
-to publish the new record.
+Git runs here without the document's worktree reservation. The runtime takes it
+only to read the known worktrees and to publish the new record.
 While the menu is open, the runtime reports each checkout's Git status and, in a
 separate answer, the pull request `gh` finds for its branch or recorded number.
 Publishing a branch pushes it to `origin` by name with the user's Git. Creating a
