@@ -10,7 +10,7 @@ use super::{
     worktree_lens::LensSource, worktree_menu::menu_rows, worktree_tint::worktree_choices,
 };
 use crate::native_ui::{
-    design::{ActiveCateTheme, Glyph, ui_px},
+    design::{ActiveCateTheme, ui_px},
     worker::Request,
     worktree_lifecycle::{KeptEditor, WorktreeIntent},
 };
@@ -164,7 +164,7 @@ impl WorkspaceCanvas {
             .when(open.is_some(), move |button| button.bg(hover))
             .child(
                 Icon::default()
-                    .path(Glyph::GitFork.path())
+                    .path("icons/git-branch.svg")
                     .xsmall()
                     .text_color(color),
             )
