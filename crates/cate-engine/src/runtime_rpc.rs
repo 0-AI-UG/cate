@@ -35,6 +35,23 @@ pub(crate) enum Quiet {
     Processes,
 }
 
+/// Tries `freeze` until it is decided. A held lock is not running work, so this
+/// waits for it, up to `LOCK_WAIT`.
+pub(crate) async fn freeze_past_locks(
+    mut freeze: impl FnMut() -> io::Result<Freeze>,
+) -> io::Result<bool> {
+    let deadline = tokio::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match freeze()? {
+            Freeze::Frozen => return Ok(true),
+            Freeze::LockHeld if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(LOCK_POLL).await;
+            }
+            Freeze::Refused | Freeze::LockHeld => return Ok(false),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct RuntimeUpdateService {
     pub(crate) epoch: EpochId,
@@ -62,29 +79,26 @@ impl StopAdmission {
         quiet: Quiet,
         membership: Option<u64>,
     ) -> io::Result<bool> {
-        let deadline = tokio::time::Instant::now() + LOCK_WAIT;
-        loop {
-            match self.freeze_texts_and(quiet == Quiet::Processes, clients, quiet, membership)? {
-                Freeze::Frozen => return Ok(true),
-                Freeze::LockHeld if tokio::time::Instant::now() < deadline => {
-                    tokio::time::sleep(LOCK_POLL).await;
-                }
-                Freeze::Refused | Freeze::LockHeld => return Ok(false),
-            }
-        }
+        freeze_past_locks(|| {
+            self.freeze_texts_and(quiet == Quiet::Processes, clients, quiet, membership)
+        })
+        .await
     }
 
     /// No client is left to edit, and unsaved texts are recovered when the
     /// runtime starts again, so they do not hold a runtime left on purpose.
-    pub(crate) fn freeze_after_leaving(&self, activity: rpc::LifetimeActivity) -> io::Result<bool> {
-        Ok(self.freeze_texts_and(false, 0, Quiet::Retaining(activity), None)? == Freeze::Frozen)
+    pub(crate) fn freeze_after_leaving(
+        &self,
+        activity: rpc::LifetimeActivity,
+    ) -> io::Result<Freeze> {
+        self.freeze_texts_and(false, 0, Quiet::Retaining(activity), None)
     }
 
     pub(crate) fn freeze_after_idle_grace(
         &self,
         activity: rpc::LifetimeActivity,
-    ) -> io::Result<bool> {
-        Ok(self.freeze_texts_and(true, 0, Quiet::Retaining(activity), None)? == Freeze::Frozen)
+    ) -> io::Result<Freeze> {
+        self.freeze_texts_and(true, 0, Quiet::Retaining(activity), None)
     }
     fn freeze_texts_and(
         &self,

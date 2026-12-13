@@ -464,12 +464,16 @@ impl LocalRuntime {
                         result = power_state.changed() => { if result.is_err() { return Err(io::Error::other("workspace power owner stopped")); } },
                         () = tokio::time::sleep(grace), if count == 0 && !retaining_processes && !buffers && !always_available && !keep_awake => {
                             if lifetime.refresh_external().await?
-                                && power_state.borrow().mode == cate_protocol::runtime_rpc::KeepAwake::Off
-                                && lifetime.freeze_idle(|activity| if left {
-                                    admission.freeze_after_leaving(activity)
-                                } else {
-                                    admission.freeze_after_idle_grace(activity)
-                                })? {
+                                && crate::runtime_rpc::freeze_past_locks(|| {
+                                    if power_state.borrow().mode != cate_protocol::runtime_rpc::KeepAwake::Off {
+                                        return Ok(crate::runtime_rpc::Freeze::Refused);
+                                    }
+                                    lifetime.freeze_idle(|activity| if left {
+                                        admission.freeze_after_leaving(activity)
+                                    } else {
+                                        admission.freeze_after_idle_grace(activity)
+                                    })
+                                }).await? {
                             return Ok(());
                         }
                     },

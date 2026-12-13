@@ -1,4 +1,4 @@
-use crate::RuntimeEndpoint;
+use crate::{RuntimeEndpoint, runtime_rpc::Freeze};
 use cate_foundation::{JsonStore, StoreError};
 use cate_model::settings::SettingsTable;
 use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
@@ -126,12 +126,12 @@ impl LifetimeSettings {
         }
     }
 
-    /// A successful observation holds the same writer lock as a command.
+    /// A successful observation holds the same writer lock as a command. It
+    /// waits for another holder: an expired idle grace that met the poll of
+    /// `drive_disk` here would otherwise start again in full.
     /// A fresh store keeps missing or invalid reads from changing its baseline.
     pub(crate) async fn refresh_external(&self) -> io::Result<bool> {
-        let Ok(mut writer) = self.writer.clone().try_lock_owned() else {
-            return Ok(false);
-        };
+        let mut writer = self.writer.clone().lock_owned().await;
         let owner = self.clone();
         tokio::task::spawn_blocking(move || {
             if writer.stopping {
@@ -165,17 +165,17 @@ impl LifetimeSettings {
 
     pub(crate) fn freeze_idle(
         &self,
-        freeze: impl FnOnce(rpc::LifetimeActivity) -> io::Result<bool>,
-    ) -> io::Result<bool> {
+        freeze: impl FnOnce(rpc::LifetimeActivity) -> io::Result<Freeze>,
+    ) -> io::Result<Freeze> {
         let Ok(mut writer) = self.writer.try_lock() else {
-            return Ok(false);
+            return Ok(Freeze::LockHeld);
         };
         let policy = self.state.borrow();
         if policy.always_available {
-            return Ok(false);
+            return Ok(Freeze::Refused);
         }
         let frozen = freeze(policy.activity)?;
-        writer.stopping |= frozen;
+        writer.stopping |= frozen == Freeze::Frozen;
         Ok(frozen)
     }
 
@@ -485,6 +485,39 @@ mod tests {
         let start = Instant::now();
         assert_eq!(settings.poll(initial.cursor()).await.unwrap(), initial);
         assert_eq!(start.elapsed(), Duration::from_secs(25));
+    }
+
+    #[tokio::test]
+    async fn an_expired_idle_grace_waits_for_a_running_settings_poll() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("project");
+        fs::create_dir(&project).unwrap();
+        let config = crate::EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
+        let settings = LifetimeSettings::open(Arc::new(config.acquire_local_endpoint().unwrap()))
+            .await
+            .unwrap();
+        let freeze = || settings.freeze_idle(|_| Ok(Freeze::Frozen));
+
+        let polling = settings.writer.clone().lock_owned().await;
+        let observed = settings.refresh_external();
+        tokio::pin!(observed);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut observed)
+                .await
+                .is_err()
+        );
+        assert_eq!(freeze().unwrap(), Freeze::LockHeld);
+        drop(polling);
+        assert!(observed.await.unwrap());
+
+        let polling = settings.writer.clone().lock_owned().await;
+        let (frozen, ()) =
+            tokio::join!(crate::runtime_rpc::freeze_past_locks(freeze), async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                drop(polling);
+            });
+        assert!(frozen.unwrap());
+        assert!(!settings.refresh_external().await.unwrap());
     }
 
     #[tokio::test]

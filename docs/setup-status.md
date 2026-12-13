@@ -64,6 +64,8 @@ in Git history and the sibling checkout.
   agents, commands and clients triggers each hold the runtime and the
   automatic keep-awake while set. Manual keep-awake holds a macOS
   `caffeinate` assertion.
+  An expired idle grace waits for the runtime's own settings poll and short
+  jobs, up to a second, instead of starting again.
 - Foreground repository, search and skill work waits for the serialized
   trust worker (16 queued slots). Retained warnings reach admitted clients
   through a notification poll. Presence supports 64 connections.
