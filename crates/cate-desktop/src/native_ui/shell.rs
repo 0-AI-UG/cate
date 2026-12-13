@@ -962,7 +962,7 @@ impl WorkspacesView {
             && self.snapshot.historical_usage.open
         {
             let folder = folder.clone();
-            let intent = self.snapshot.historical_usage.close_top();
+            let intent = UsageIntent::Toggle;
             self.request(Request::HistoricalUsage { folder, intent }, cx);
         } else if !self.clear_sidebar_selection(cx) {
             return;

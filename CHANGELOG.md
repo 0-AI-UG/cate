@@ -322,6 +322,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Removed
 
+- Custom model prices in the Rust desktop's Usage view, as in Electron. Costs come from what the agent recorded, then from public model rates.
+
 - Cursor, Grok and Kiro are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Review under the agent's id.
 
 ## [2.1.0] - Unreleased

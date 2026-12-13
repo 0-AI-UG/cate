@@ -4398,10 +4398,6 @@ Pull Requests list:
 | Claude Code | Configured store; deduplicates stable responses across sessions after applying the date range |
 | Pi | Explicit `PI_CODING_AGENT_DIR`; checkout bucket and session header must agree; continuations recheck file identity and header and keep the original day and pricing scope; skips inherited fork entries, deduplicates responses |
 
-- `agent.usagePriceSettings` / `agent.setUsagePrice` (trusted): apply one
-  override against the observed revision of all rates in the private price file,
-  preserving other rates. A stale revision requires reload. The price file format
-  is in [Development](development.md).
 - `skill.catalogInstallations` returns verified managed targets for one skill,
   with bundled and external ownership.
 

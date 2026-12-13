@@ -76,20 +76,6 @@ fn custom_theme(value: &Value) -> bool {
     text(value, "id").is_some_and(|id| !id.is_empty())
 }
 
-fn price(value: &Value) -> bool {
-    value.as_f64().is_some_and(|value| value >= 0.0)
-}
-
-fn usage_price(model: &str, value: &Value) -> bool {
-    let optional = |key| value.get(key).is_none_or(price);
-    !model.trim().is_empty()
-        && value.is_object()
-        && value.get("inputCostPerMillionTokens").is_some_and(price)
-        && value.get("outputCostPerMillionTokens").is_some_and(price)
-        && optional("cacheReadCostPerMillionTokens")
-        && optional("cacheWriteCostPerMillionTokens")
-}
-
 macro_rules! def {
     ($key:literal, $scope:expr, $default:tt) => {
         SettingDef::new($key, $scope, || json!($default), any)
@@ -164,10 +150,6 @@ pub static CATALOG: &[SettingDef] = &[
     def!("agentHookInjection", Workspace, {}, |v| every_value(
         v,
         |_, mode| one_of(mode, &["auto", "on", "off"])
-    )),
-    def!("usagePriceOverrides", Workspace, {}, |v| every_value(
-        v,
-        usage_price
     )),
     // Browser (workspace).
     def!("browserSearchEngine", Workspace, "google", |v| one_of(

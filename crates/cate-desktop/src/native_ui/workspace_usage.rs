@@ -43,13 +43,8 @@ mod limits;
 #[cfg(test)]
 #[path = "phase2_usage_overview.rs"]
 mod phase2_usage_overview;
-#[path = "workspace_usage_prices.rs"]
-mod prices;
 #[path = "workspace_usage_summary.rs"]
 mod summary;
-use super::workspace_settings::{WorkspaceSettingsIntent, WorkspaceSettingsScreen};
-pub(super) use prices::PriceEditor;
-use prices::{PriceController, PriceIntent, PriceScreen};
 
 type Attachment = (DocumentConnectionId, EpochId);
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -80,7 +75,6 @@ pub(super) enum UsageIntent {
     Toggle,
     Period(UsagePeriod),
     Refresh,
-    Prices(PriceIntent),
     /// Show the subscription limits instead of the history (legacy Limits).
     ShowLimits(bool),
 }
@@ -90,7 +84,6 @@ pub(super) struct UsageScreen {
     pub open: bool,
     period: UsagePeriod,
     state: State,
-    prices: PriceScreen,
     limits_shown: bool,
     limits: limits::LimitsState,
 }
@@ -115,15 +108,6 @@ enum State {
 }
 
 impl UsageScreen {
-    /// Closes the custom prices over Usage, else Usage itself.
-    pub fn close_top(&self) -> UsageIntent {
-        if self.prices.open {
-            UsageIntent::Prices(PriceIntent::Toggle)
-        } else {
-            UsageIntent::Toggle
-        }
-    }
-
     #[cfg(test)]
     fn data(&self) -> Option<&UsageData> {
         match &self.state {
@@ -171,7 +155,6 @@ pub(super) struct WorkspaceUsage {
     scan: Option<Scan>,
     /// The person asked to read again, model prices included.
     refresh_prices: bool,
-    prices: PriceController,
 }
 
 impl WorkspaceUsage {
@@ -179,22 +162,10 @@ impl WorkspaceUsage {
         &self.screen
     }
 
-    /// Act on `intent`; model prices answer with the workspace settings
-    /// change they ask for.
-    pub(super) fn act(
-        &mut self,
-        client: Option<&mut LocalReconnectSession>,
-        intent: UsageIntent,
-    ) -> Option<WorkspaceSettingsIntent> {
-        let mut settings = None;
+    pub(super) fn act(&mut self, client: Option<&mut LocalReconnectSession>, intent: UsageIntent) {
         match intent {
             UsageIntent::Toggle => {
                 self.screen.open = !self.screen.open;
-                if !self.screen.open && self.screen.prices.open {
-                    settings = self
-                        .prices
-                        .act(&mut self.screen.prices, PriceIntent::Toggle);
-                }
                 self.screen.limits = limits::LimitsState::Idle;
                 self.retire(client);
             }
@@ -218,23 +189,7 @@ impl WorkspaceUsage {
                 self.retire(client);
                 self.refresh_prices = true;
             }
-            UsageIntent::Prices(intent) if self.screen.open => {
-                settings = self.prices.act(&mut self.screen.prices, intent);
-            }
             _ => {}
-        }
-        settings
-    }
-
-    /// Follow the model prices in the workspace settings. Saved prices
-    /// change every cost: read again.
-    pub(super) fn observe_prices(
-        &mut self,
-        settings: &WorkspaceSettingsScreen,
-        client: Option<&mut LocalReconnectSession>,
-    ) {
-        if self.prices.observe(&mut self.screen.prices, settings) && self.screen.open {
-            self.retire(client);
         }
     }
 
@@ -522,16 +477,14 @@ fn request(folder: &DesktopWorkspace, intent: UsageIntent) -> Pick<()> {
 pub(super) fn render(
     screen: &UsageScreen,
     folder: &DesktopWorkspace,
-    price_editor: &mut Option<PriceEditor>,
     window: &mut Window,
     cx: &mut Context<WorkspacesView>,
-) -> (AnyElement, Option<AnyElement>) {
+) -> AnyElement {
     let state = window.use_keyed_state("usage-overview-view", cx, |_, _| ViewState {
         metric: Metric::Cost,
         breakdown: Breakdown::Model,
         hover: None,
     });
-    let price_panel = prices::render(price_editor, &screen.prices, folder, window, cx);
     let (metric, breakdown, hover) = {
         let view = state.read(cx);
         (view.metric, view.breakdown, view.hover)
@@ -582,26 +535,12 @@ pub(super) fn render(
             format_day_short(days.end - 1)
         )
     });
-    let prices_open = screen.prices.open;
     let toolbar = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_3()
         .text_size(ui_px(TEXT_MD))
-        .child({
-            let toggle = request(folder, UsageIntent::Prices(PriceIntent::Toggle));
-            bind_button_action(
-                design::button("usage-model-prices", "Model prices")
-                    .selected(prices_open)
-                    .disabled(matches!(
-                        screen.state,
-                        State::Connecting | State::TrustRequired
-                    )),
-                cx,
-                move |view, window, cx| toggle((), view, window, cx),
-            )
-        })
         .when(scanning && !limits_shown, |row| {
             row.child(
                 div()
@@ -695,7 +634,7 @@ pub(super) fn render(
             .child(status(state))
             .into_any_element(),
     };
-    let usage = div()
+    div()
         .id("historical-usage")
         .aria_label("Usage overview")
         .flex()
@@ -705,8 +644,7 @@ pub(super) fn render(
         .text_color(theme.text_primary)
         .child(toolbar)
         .child(content)
-        .into_any_element();
-    (usage, price_panel)
+        .into_any_element()
 }
 
 fn screen_days(screen: &UsageScreen) -> Option<std::ops::Range<i64>> {

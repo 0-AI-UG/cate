@@ -100,8 +100,7 @@ fn save_as_parent_creation_requires_an_explicit_create_only_destination() {
 }
 
 #[test]
-fn usage_price_rates_use_the_catalog_override_shape() {
-    use cate_model::settings::SettingsTable;
+fn usage_price_rates_name_their_unit_and_reject_other_shapes() {
     use cate_protocol::agent_rpc::UsagePriceRate;
 
     let rate = UsagePriceRate {
@@ -123,10 +122,6 @@ fn usage_price_rates_use_the_catalog_override_shape() {
         serde_json::from_value::<UsagePriceRate>(value.clone()).unwrap(),
         rate
     );
-    assert!(SettingsTable::workspace().validate(
-        "usagePriceOverrides",
-        &serde_json::json!({"provider/model": value})
-    ));
     assert!(
         !UsagePriceRate {
             output_per_million: f64::INFINITY,

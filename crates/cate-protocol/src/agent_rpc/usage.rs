@@ -164,9 +164,7 @@ pub struct HistoricalUsageCost {
     pub unpriced_records: u64,
 }
 
-/// One model's price, shaped like an entry of the catalog's
-/// `usagePriceOverrides` workspace setting. Unset cache rates bill at the
-/// input rate.
+/// One model's price. Unset cache rates bill at the input rate.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UsagePriceRate {

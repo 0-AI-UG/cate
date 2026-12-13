@@ -279,7 +279,7 @@ in Git history and the sibling checkout.
 - Pinned installed-provider gates run Claude Code, Codex, OpenCode and Pi
   against loopback fixtures in confined sandboxes.
 - Permission and needs-input alerts, sidebar threads of every open
-  workspace, and a Usage view (cost, tokens, price overrides and Claude Code
+  workspace, and a Usage view (cost, tokens and Claude Code
   and Codex limits).
 - Skills: bundled, curated and registered GitHub skills can be previewed,
   installed, updated and removed; mirrors follow linked worktrees.

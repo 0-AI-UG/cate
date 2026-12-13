@@ -504,9 +504,7 @@ committed preference applies to the owned terminal screens, including
 retained screens and new launches. Each screen honors its grid and transport
 limits. Clearing the workspace override restores each terminal's launch
 preference.
-An agent usage price change sets or removes one exact model override against
-the observed workspace price revision. The runtime verifies trust and owns
-publication. History scans keep their admitted rate snapshot.
+History scans keep their admitted rate snapshot.
 
 ## 9. Workspace
 
@@ -1520,7 +1518,7 @@ path.
 Stream latest conversation pages and incremental changes; load older pages on
 request. Preserve provider tree/leaf semantics and compaction boundaries. Usage
 reads only workspace-associated sessions, incrementally scans stores, deduplicates
-records, applies price overrides/reported costs/rates and reports subscription
+records, applies reported costs/rates and reports subscription
 limits when the provider exposes them.
 
 Live usage for Codex, Claude Code and OpenCode is queried by exact terminal resource

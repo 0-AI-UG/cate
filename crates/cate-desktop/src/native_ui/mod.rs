@@ -562,7 +562,6 @@ struct WorkspacesView {
     thread_navigation: Option<Task<()>>,
     thread_peek_return: Option<(DesktopWorkspace, canvas::peek::PeekReturn)>,
     sidebar_search: Option<Entity<InputState>>,
-    usage_price_editor: Option<workspace_usage::PriceEditor>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
@@ -845,7 +844,6 @@ impl WorkspacesView {
             thread_navigation: None,
             thread_peek_return: None,
             sidebar_search: None,
-            usage_price_editor: None,
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
             editor_settings_inputs: None,
@@ -1488,11 +1486,6 @@ impl Render for WorkspacesView {
             }
         };
         let machine_folder = self.machine_folder_dialog(window, cx);
-        if !matches!(self.snapshot.screen, Screen::Workspace { .. })
-            || !self.snapshot.historical_usage.open
-        {
-            self.usage_price_editor = None;
-        }
         self.focus_trust_question(window, cx);
         let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
         if let Screen::Workspace {
@@ -1674,15 +1667,9 @@ impl Render for WorkspacesView {
                     cx,
                 ))
             } else if usage.open {
-                let (panel, prices) = workspace_usage::render(
-                    usage,
-                    folder,
-                    &mut self.usage_price_editor,
-                    window,
-                    cx,
-                );
+                let panel = workspace_usage::render(usage, folder, window, cx);
                 let folder = folder.clone();
-                let overlay = self.overlay(
+                Some(self.overlay(
                     "usage-overlay",
                     "Usage".into(),
                     "Hide Usage",
@@ -1698,17 +1685,7 @@ impl Render for WorkspacesView {
                     None,
                     panel,
                     cx,
-                );
-                // Custom model prices open as a dialog over Usage.
-                Some(match prices {
-                    Some(prices) => div()
-                        .absolute()
-                        .inset_0()
-                        .child(overlay)
-                        .child(prices)
-                        .into_any_element(),
-                    None => overlay,
-                })
+                ))
             } else if self.whats_new_open {
                 Some(self.overlay_sized(
                     "whats-new-overlay",

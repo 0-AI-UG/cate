@@ -122,8 +122,8 @@ struct Inner {
     /// A prompt longer than a terminal takes at once is being typed.
     typing_long_prompt: AtomicBool,
     root_identity: (u64, u64),
-    /// The workspace settings: the `cli*` caller policy, the terminal
-    /// scrollback and the usage price overrides.
+    /// The workspace settings: the `cli*` caller policy and the terminal
+    /// scrollback.
     settings: crate::workspace::SettingsView,
     /// Set where the runtime may download public model rates.
     model_rates: std::sync::OnceLock<Arc<crate::agent_usage::ModelRates>>,

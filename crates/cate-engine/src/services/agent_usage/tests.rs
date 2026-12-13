@@ -31,21 +31,18 @@ fn rate(input: f64) -> UsageRate {
 
 #[test]
 fn usage_aliases_bare_names_and_never_prices_synthetic_or_family_names() {
-    let prices = UsagePrices::new(
-        BTreeMap::from([
-            ("openai/gpt-5".into(), rate(1.25e-6)),
-            ("claude-sonnet-4-5".into(), rate(3e-6)),
-            ("sonnet".into(), rate(3e-6)),
-            ("anthropic/<synthetic>".into(), rate(3e-6)),
-            ("one/conflict".into(), rate(1e-6)),
-            ("two/conflict".into(), rate(2e-6)),
-            ("one/agreed".into(), rate(2e-6)),
-            ("two/agreed".into(), rate(2e-6)),
-            ("canonical".into(), rate(3e-6)),
-            ("one/canonical".into(), rate(2e-6)),
-        ]),
-        BTreeMap::new(),
-    );
+    let prices = UsagePrices::new(BTreeMap::from([
+        ("openai/gpt-5".into(), rate(1.25e-6)),
+        ("claude-sonnet-4-5".into(), rate(3e-6)),
+        ("sonnet".into(), rate(3e-6)),
+        ("anthropic/<synthetic>".into(), rate(3e-6)),
+        ("one/conflict".into(), rate(1e-6)),
+        ("two/conflict".into(), rate(2e-6)),
+        ("one/agreed".into(), rate(2e-6)),
+        ("two/agreed".into(), rate(2e-6)),
+        ("canonical".into(), rate(3e-6)),
+        ("one/canonical".into(), rate(2e-6)),
+    ]));
     let expected = [
         ("gpt-5", Some(rate(1.25e-6))),
         (" Claude-Sonnet-4-5[1m] ", Some(rate(3e-6))),
@@ -63,11 +60,8 @@ fn usage_aliases_bare_names_and_never_prices_synthetic_or_family_names() {
 }
 
 #[test]
-fn usage_prefers_override_then_reported_cost_then_known_rate() {
-    let prices = UsagePrices::new(
-        BTreeMap::from([("openai/gpt-5".into(), rate(1.25e-6))]),
-        BTreeMap::from([(" gpt-5[custom] ".into(), rate(2e-6))]),
-    );
+fn usage_prefers_the_reported_cost_then_the_known_rate() {
+    let prices = UsagePrices::new(BTreeMap::from([("openai/gpt-5".into(), rate(1.25e-6))]));
     let tokens = UsageTokens {
         uncached_input: 1_000_000,
         cache_read: 100_000,
@@ -76,7 +70,6 @@ fn usage_prefers_override_then_reported_cost_then_known_rate() {
         reasoning: 100_000,
     };
     let cases = [
-        (" gpt-5[custom] ", Some(9.0), 3.2, 0, 0),
         ("GPT-5[custom]", Some(9.0), 9.0, 1, 0),
         ("gpt-5", None, 2.0, 0, 0),
         ("gpt-5", Some(f64::NAN), 2.0, 0, 0),
@@ -106,10 +99,7 @@ fn usage_prefers_override_then_reported_cost_then_known_rate() {
 
 #[test]
 fn usage_buckets_by_local_day_and_counts_a_repeated_response_once() {
-    let prices = UsagePrices::new(
-        BTreeMap::from([("claude-sonnet-4-5".into(), rate(3e-6))]),
-        BTreeMap::new(),
-    );
+    let prices = UsagePrices::new(BTreeMap::from([("claude-sonnet-4-5".into(), rate(3e-6))]));
     let record = || UsageRecord {
         response_id: Some("response".into()),
         ..record("claude-sonnet-4-5")
@@ -203,18 +193,15 @@ fn usage_accepts_local_days_with_different_lengths_and_rejects_invalid_boundarie
 
 #[test]
 fn usage_keeps_cache_savings_separate_and_rejects_overflow() {
-    let prices = UsagePrices::new(
-        BTreeMap::from([(
-            "model".into(),
-            UsageRate {
-                input: 0.5,
-                cache_read: 0.25,
-                cache_write: 0.75,
-                output: 1.0,
-            },
-        )]),
-        BTreeMap::new(),
-    );
+    let prices = UsagePrices::new(BTreeMap::from([(
+        "model".into(),
+        UsageRate {
+            input: 0.5,
+            cache_read: 0.25,
+            cache_write: 0.75,
+            output: 1.0,
+        },
+    )]));
     let scope = BTreeSet::from([(ClaudeCode, "session")]);
     let window = &[NY_OCT_1, NY_OCT_2];
     let buckets = aggregate_agent_usage(

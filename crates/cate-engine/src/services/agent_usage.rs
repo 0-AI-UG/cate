@@ -114,13 +114,12 @@ impl UsageRate {
 #[derive(Debug, Default)]
 pub struct UsagePrices {
     known: BTreeMap<String, UsageRate>,
-    overrides: BTreeMap<String, UsageRate>,
 }
 
 impl UsagePrices {
     /// Known rates accept unambiguous bare aliases and strip observed bracketed
-    /// model variants. Overrides use the exact trimmed model ID.
-    pub fn new(known: BTreeMap<String, UsageRate>, overrides: BTreeMap<String, UsageRate>) -> Self {
+    /// model variants.
+    pub fn new(known: BTreeMap<String, UsageRate>) -> Self {
         let mut known: BTreeMap<_, _> = known
             .into_iter()
             .filter_map(|(name, rate)| {
@@ -145,14 +144,7 @@ impl UsagePrices {
             .filter_map(|(name, rate)| rate.map(|rate| (name.to_owned(), rate)))
             .collect();
         known.extend(aliases);
-        let overrides = overrides
-            .into_iter()
-            .filter_map(|(name, rate)| {
-                let key = name.trim();
-                (!key.is_empty() && rate.valid()).then(|| (key.to_owned(), rate))
-            })
-            .collect();
-        Self { known, overrides }
+        Self { known }
     }
 
     fn known_rate(&self, model: &str) -> Option<UsageRate> {
@@ -206,18 +198,15 @@ impl Bucket {
         prices: &UsagePrices,
         record: &UsageRecord,
     ) -> Result<(), UsageAggregationError> {
-        let price_override = prices.overrides.get(record.model.trim()).copied();
-        let rate = price_override.or_else(|| prices.known_rate(&record.model));
-        let (cost_usd, reported, unpriced) = if let Some(cost) =
-            record.reported_cost_usd.filter(|&cost| valid_cost(cost))
-            && price_override.is_none()
-        {
-            (cost, 1, 0)
-        } else if let Some(rate) = rate {
-            (rate.price(record.tokens), 0, 0)
-        } else {
-            (0.0, 0, 1)
-        };
+        let rate = prices.known_rate(&record.model);
+        let (cost_usd, reported, unpriced) =
+            if let Some(cost) = record.reported_cost_usd.filter(|&cost| valid_cost(cost)) {
+                (cost, 1, 0)
+            } else if let Some(rate) = rate {
+                (rate.price(record.tokens), 0, 0)
+            } else {
+                (0.0, 0, 1)
+            };
         self.merge(Self {
             tokens: record.tokens,
             records: 1,

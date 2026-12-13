@@ -115,7 +115,6 @@ impl TrustHandle {
         let root = self.inner._endpoint.paths().workspace().to_owned();
         let storage = self.inner._endpoint.paths().directory().to_owned();
         let root_identity = self.inner.root_identity;
-        let price_overrides = self.inner.settings.usage_price_overrides();
         let model_rates = match self.inner.model_rates.get() {
             Some(rates) => rates.current(false).await,
             None => None,
@@ -148,13 +147,12 @@ impl TrustHandle {
                 return Err(stale());
             }
             let prices =
-                UsagePrices::load_workspace(&storage, model_rates.as_deref(), &price_overrides)
-                    .map_err(|_| {
-                        error(
-                            RpcErrorCode::InvalidRequest,
-                            "invalid workspace usage price file",
-                        )
-                    })?;
+                UsagePrices::load_workspace(&storage, model_rates.as_deref()).map_err(|_| {
+                    error(
+                        RpcErrorCode::InvalidRequest,
+                        "invalid workspace usage price file",
+                    )
+                })?;
             Ok((scope, reader, prices))
         })
         .await

@@ -136,16 +136,6 @@ impl SettingsView {
             .expect("the catalog bounds terminalScrollback")
     }
 
-    /// The `usagePriceOverrides` object: model ID to catalog-shaped rate.
-    pub(crate) fn usage_price_overrides(&self) -> Value {
-        self.0
-            .borrow()
-            .values
-            .get("usagePriceOverrides")
-            .cloned()
-            .unwrap_or_default()
-    }
-
     /// Whether relations give agents context (`panelRelationsEnabled`).
     pub(crate) fn panel_relations_enabled(&self) -> bool {
         self.0

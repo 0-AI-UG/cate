@@ -921,34 +921,34 @@ warning. A new runtime epoch returns a fresh snapshot.
 
 ## Usage prices
 
-In workspace **Usage**, open **Price Overrides** to edit or remove an exact
-model's rates. The runtime saves the change against the displayed revision.
-Reload if another client changed the file first.
+Usage costs come from what the agent recorded, then from public model rates
+the runtime downloads once a day and when you press Refresh.
 
-Historical Usage for Codex and Claude Code reads rates from
+To price models yourself, for example in a fixture, put rates in
 `agent-usage-prices.json` in the engine's private workspace runtime directory
 under the injected data root. The `runtime_directory` field from
 `cate-engine inspect <workspace> --data-root <data-root>` gives that path. Use
-an owner-only file with mode `0600`. Rates are USD per million tokens.
-Optional cache rates default to the input rate. `overrides` uses the exact
-model ID. An example with fixture rates:
+an owner-only file with mode `0600`. Its rates replace downloaded ones. They
+are USD per million tokens, and optional cache rates default to the input
+rate. An example with fixture rates:
 
 ```json
 {
   "format": 1,
   "known": {
-    "provider/example-model": {"inputPerMillion": 2, "outputPerMillion": 8}
-  },
-  "overrides": {
-    "example-model": {"inputPerMillion": 1.5, "cacheReadPerMillion": 0.25, "outputPerMillion": 6}
+    "provider/example-model": {
+      "inputCostPerMillionTokens": 2,
+      "cacheReadCostPerMillionTokens": 0.25,
+      "outputCostPerMillionTokens": 8
+    }
   }
 }
 ```
 
-Refresh starts a scan with the current file. Continue keeps the existing
-scan's rate snapshot. With no file or matching rate, the panel shows token
-totals with an unavailable cost. An invalid file produces a usage error and
-stays available for correction.
+Refresh starts a scan with the current file. A started scan keeps its rates.
+Without a matching rate, the panel shows token totals with an unavailable
+cost. An invalid file produces a usage error and stays available for
+correction.
 
 ## Runtime Git identity
 

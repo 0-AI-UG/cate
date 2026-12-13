@@ -1,11 +1,9 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
 //! settings service. Settings → Browser shows the browser keys under the
 //! device rows, Settings → Worktrees whether discarding a worktree closes its
-//! panels, Settings → Terminal the default shell and scrollback and the
-//! Usage view's
-//! model prices the price overrides. The service is observed while any of
-//! them is open. Edits show at once through the optimistic client owner and
-//! roll back when the runtime refuses them.
+//! panels, Settings → Terminal the default shell and scrollback. The service
+//! is observed while any of them is open. Edits show at once through the
+//! optimistic client owner and roll back when the runtime refuses them.
 
 use super::{WorkspacesView, bind_button_action, design, worker::Request};
 use crate::native_ui::design::ui_px;
@@ -49,7 +47,6 @@ pub(super) enum SettingsViewer {
     Cli,
     Worktrees,
     Terminal,
-    Prices,
 }
 
 #[derive(Clone)]
@@ -69,16 +66,6 @@ pub(super) struct WorkspaceSettingsScreen {
 }
 
 impl WorkspaceSettingsScreen {
-    /// A screen showing `values`, for views built on it in tests.
-    #[cfg(test)]
-    pub(super) fn shown(values: Map<String, Value>, saving: bool) -> Self {
-        Self {
-            values: Some(values),
-            saving,
-            ..Self::default()
-        }
-    }
-
     pub(super) fn viewing(&self, viewer: SettingsViewer) -> bool {
         self.viewers.contains(&viewer)
     }
@@ -747,22 +734,16 @@ mod tests {
             None,
             WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
         );
-        owner.act(
-            None,
-            WorkspaceSettingsIntent::Toggle(SettingsViewer::Prices),
-        );
+        owner.act(None, WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli));
         assert!(owner.screen().viewing(SettingsViewer::Browser));
         owner.act(
             None,
             WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
         );
         assert!(!owner.screen().viewing(SettingsViewer::Browser));
-        assert!(owner.screen().viewing(SettingsViewer::Prices));
+        assert!(owner.screen().viewing(SettingsViewer::Cli));
         assert!(owner.screen().open());
-        owner.act(
-            None,
-            WorkspaceSettingsIntent::Toggle(SettingsViewer::Prices),
-        );
+        owner.act(None, WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli));
         assert!(!owner.screen().open());
     }
 

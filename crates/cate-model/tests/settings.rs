@@ -140,14 +140,6 @@ fn catalog_checks_values() {
     assert!(workspace.validate("browserSearchEngine", &json!("brave")));
     assert!(!workspace.validate("browserSearchEngine", &json!("yahoo")));
     assert!(!workspace.validate("runtimeNetwork", &json!("lan")));
-    assert!(workspace.validate(
-        "usagePriceOverrides",
-        &json!({"m": {"inputCostPerMillionTokens": 1, "outputCostPerMillionTokens": 2}})
-    ));
-    assert!(!workspace.validate(
-        "usagePriceOverrides",
-        &json!({" ": {"inputCostPerMillionTokens": 1, "outputCostPerMillionTokens": 2}})
-    ));
 }
 
 #[test]
@@ -188,7 +180,6 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
         "cliEnabled",
         "cliBrowserPasswordsEnabled",
         "terminalScrollback",
-        "usagePriceOverrides",
         "defaultShellPath",
     ] {
         assert!(keys.contains(&key), "{key}");

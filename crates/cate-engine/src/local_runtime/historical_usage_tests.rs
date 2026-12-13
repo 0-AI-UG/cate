@@ -4,10 +4,6 @@ use cate_protocol::{
     ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo,
     agent_rpc::{HistoricalUsage, HistoricalUsageReply, HistoricalUsageRequest, LiveUsageModel},
     repository_rpc::{CreateWorktreeRequest, LinkedCheckout},
-    runtime_rpc::{
-        SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettings as WorkspaceSettingsRpc,
-        WorkspaceSettingsFeed,
-    },
     trust_rpc::TrustChange,
 };
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
@@ -693,8 +689,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     let mut prices =
         cate_foundation::JsonStore::new(&price_file, 4096, |_: &serde_json::Value| true).unwrap();
     assert_eq!(prices.load_strict().unwrap(), None);
-    // Known rates come from the price file; the person's overrides are the
-    // `usagePriceOverrides` workspace setting, both in the catalog shape.
     let known_prices = |input| {
         json!({
             "format": 1,
@@ -703,8 +697,7 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
             }},
         })
     };
-    prices.save(&known_prices(1.0)).unwrap();
-    assert_settled(second.set_prices(json!({"gpt-5": price(2.0)})).await);
+    prices.save(&known_prices(2.0)).unwrap();
 
     // In a zone five hours west of UTC, the same sessions cross later cutoffs.
     let local = HistoricalUsageRequest {
@@ -716,11 +709,8 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         ..request.clone()
     };
     let local_scan = progress(first.call(&local).await);
-    assert_settled(second.set_prices(json!({"gpt-5": price(3.0)})).await);
-    assert_eq!(
-        second.settings().await["usagePriceOverrides"],
-        json!({"gpt-5": price(3.0)})
-    );
+    // A started scan keeps the prices it began with.
+    prices.save(&known_prices(3.0)).unwrap();
     let local = HistoricalUsageRequest {
         scan: Some(local_scan),
         ..local
@@ -757,7 +747,7 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     };
     assert_eq!(buckets[0].cost.unwrap().usd_micros, 213);
     assert_eq!(buckets[1].cost.unwrap().usd_micros, 21);
-    assert_eq!(prices.load_strict().unwrap(), Some(known_prices(1.0)));
+    assert_eq!(prices.load_strict().unwrap(), Some(known_prices(3.0)));
     let invalid_prices = known_prices(-1.0);
     prices.save(&invalid_prices).unwrap();
     assert_rejected(first.call(&request).await, RpcErrorCode::InvalidRequest);
@@ -801,70 +791,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     server.await.unwrap().unwrap();
 }
 
-#[tokio::test]
-async fn usage_price_overrides_are_a_workspace_setting_in_the_catalog_shape() {
-    let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
-    let fixture_root = fixture.root().canonicalize().unwrap();
-    let root = fixture_root.join("project");
-    fs::create_dir(&root).unwrap();
-    let config = EngineConfig::new(&root, &fixture_root.join("d")).unwrap();
-    let file = config.runtime.directory().join("workspace-settings.json");
-    let runtime = config.start_local_terminals().await.unwrap();
-    let (stop, stopped) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(runtime.serve(async move {
-        let _ = stopped.await;
-    }));
-    let mut visitor = UsagePeer::connect(&config, None).await;
-    let mut first = UsagePeer::connect(&config, Some(3)).await;
-    let mut second = UsagePeer::connect(&config, Some(4)).await;
-    let overrides = json!({
-        "gpt-5": price(3.0),
-        "claude-sonnet": {
-            "inputCostPerMillionTokens": 3.0,
-            "outputCostPerMillionTokens": 15.0,
-            "cacheReadCostPerMillionTokens": 0.3,
-        },
-    });
-    assert_rejected(
-        visitor.set_prices(overrides.clone()).await,
-        RpcErrorCode::Unauthorized,
-    );
-    assert_eq!(first.settings().await["usagePriceOverrides"], json!({}));
-    assert_settled(first.set_prices(overrides.clone()).await);
-    assert_eq!(second.settings().await["usagePriceOverrides"], overrides);
-    // Rates outside the catalog shape are refused and change nothing.
-    for invalid in [
-        json!({"gpt-5": {"inputPerMillion": 1.0, "outputPerMillion": 4.0}}),
-        json!({"gpt-5": {"inputCostPerMillionTokens": -1.0, "outputCostPerMillionTokens": 4.0}}),
-        json!({" ": price(1.0)}),
-    ] {
-        assert_rejected(
-            second.set_prices(invalid).await,
-            RpcErrorCode::InvalidRequest,
-        );
-    }
-    let persisted: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    assert_eq!(persisted["usagePriceOverrides"], overrides);
-    assert_eq!(
-        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-
-    drop((first, second, visitor));
-    stop.send(()).unwrap();
-    server.await.unwrap().unwrap();
-    let runtime = config.start_local_terminals().await.unwrap();
-    let (stop, stopped) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(runtime.serve(async move {
-        let _ = stopped.await;
-    }));
-    let mut peer = UsagePeer::connect(&config, Some(3)).await;
-    assert_eq!(peer.settings().await["usagePriceOverrides"], overrides);
-    drop(peer);
-    stop.send(()).unwrap();
-    server.await.unwrap().unwrap();
-}
-
 struct UsagePeer {
     read: FrameReader<tokio::io::ReadHalf<tokio::net::UnixStream>>,
     write: FrameWriter<tokio::io::WriteHalf<tokio::net::UnixStream>>,
@@ -900,26 +826,6 @@ impl UsagePeer {
         self.rpc::<HistoricalUsage>(request).await
     }
 
-    async fn settings(&mut self) -> serde_json::Map<String, serde_json::Value> {
-        let Reply::Ok(value) = self.rpc::<WorkspaceSettingsRpc>(&()).await else {
-            panic!("workspace settings refused");
-        };
-        let WorkspaceSettingsFeed::Snapshot { values, .. } =
-            WorkspaceSettingsRpc::decode_output(value).unwrap()
-        else {
-            panic!("workspace settings did not answer with a snapshot");
-        };
-        values
-    }
-
-    async fn set_prices(&mut self, overrides: serde_json::Value) -> Reply {
-        self.rpc::<SetWorkspaceSetting>(&WorkspaceSettingChange {
-            key: "usagePriceOverrides".into(),
-            value: overrides,
-        })
-        .await
-    }
-
     async fn rpc<M: RpcMethod>(&mut self, request: &M::Params) -> Reply {
         self.id += 1;
         self.write
@@ -937,17 +843,6 @@ impl UsagePeer {
         assert_eq!(id, self.id);
         reply
     }
-}
-
-fn assert_settled(reply: Reply) {
-    assert!(
-        matches!(reply, Reply::Ok(_)),
-        "usage prices refused: {reply:?}"
-    );
-}
-
-fn price(input_per_million: f64) -> serde_json::Value {
-    json!({"inputCostPerMillionTokens": input_per_million, "outputCostPerMillionTokens": 4.0})
 }
 
 fn assert_rejected(reply: Reply, code: RpcErrorCode) {

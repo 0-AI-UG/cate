@@ -2274,7 +2274,6 @@ impl Owner {
             power.reconcile(connection.client_mut());
             workspace_settings.reconcile(connection.client_mut());
             saved_passwords.reconcile(connection.client_mut());
-            historical_usage.observe_prices(workspace_settings.screen(), connection.client_mut());
             share.reconcile(connection.client_mut());
             power.reconcile_devices(connection.client_mut(), share.screen().open);
             skill_catalog.reconcile(connection.client_mut());
@@ -2968,9 +2967,7 @@ impl Owner {
                     folder: requested,
                     intent,
                 }) if requested == folder => {
-                    if let Some(intent) = historical_usage.act(connection.client_mut(), intent) {
-                        workspace_settings.act(connection.client_mut(), intent);
-                    }
+                    historical_usage.act(connection.client_mut(), intent);
                 }
                 Some(Request::PaletteFiles {
                     folder: requested,
