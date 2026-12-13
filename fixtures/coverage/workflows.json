@@ -541,6 +541,15 @@
         },
         {
           "source": {
+            "line": 305,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/browser_key_presses.rs",
+          "test": "fields_undo_and_editable_elements_take_text_in_a_live_servo_page",
+          "gap": "browser-field-undo and browser-rich-text-editing"
+        },
+        {
+          "source": {
             "line": 574,
             "column": 1
           },
@@ -16064,7 +16073,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/browser_session/runtime_test.rs",
+          "test": "browser_panel_star_history_tab_and_bookmarks_follow_the_runtime"
+        }
+      ]
     },
     {
       "id": "src/panels/definitions.test.ts",
@@ -49369,6 +49383,26 @@
         {
           "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
           "test": "choosing_another_start_page_tab_focuses_the_address"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/browser_focus.rs",
+          "test": "a_page_takes_the_keyboard_with_its_address_and_its_tab"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/browser_focus.rs",
+          "test": "going_back_to_a_page_on_the_canvas_puts_the_keyboard_in_it"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/browser_focus.rs",
+          "test": "a_page_that_changes_by_itself_leaves_a_field_its_keyboard"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/browser_focus.rs",
+          "test": "a_page_takes_no_keyboard_from_an_open_dialog"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
+          "test": "a_page_takes_the_keyboard_before_and_after_it_has_a_size"
         }
       ]
     },
@@ -49938,7 +49972,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/shortcuts.rs",
+          "test": "the_zoom_keys_zoom_the_page_of_a_focused_browser_and_not_the_canvas"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/panels/browser/parts/BrowserTabStrip.test.tsx",

@@ -53,17 +53,21 @@ extension MacOSProbeInput {
             }
             let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
             let browser = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
+            _ = try await waitForBrowserPageKeyboard(in: browser, app: app, pid: pid, until: deadline)
             try await captureAppShellPage("browser-address.png", window: browser, address: address,
                                           changed: false, origin: origin, pid: pid, report: report,
                                           until: min(deadline, clock.now.advanced(by: .seconds(20))))
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            try MacOSWindowProbe.printJSON(["browserAddressEnteredAndLoaded": true])
+            try MacOSWindowProbe.printJSON([
+                "browserAddressEnteredAndLoaded": true, "browserPageFocusedWithoutClick": true,
+            ])
             return
         }
         let claimProbe = environment["CATE_NATIVE_APP_SHELL_PANEL_CLAIMS"]
-        if claimProbe == "browser-only" || claimProbe == "browser-zoom" || claimProbe == "browser-zoom-out" {
+        if ["browser-only", "browser-zoom", "browser-zoom-out", "browser-zoom-burst"].contains(claimProbe ?? "") {
             let zoomOnly = claimProbe != "browser-only"
             let zoomOut = claimProbe == "browser-zoom-out"
+            let zoomSteps = claimProbe == "browser-zoom-burst" ? 3 : 1
             let origin = try AppShellBrowserOrigin(panelClaims: true)
             defer { origin.stop() }
             let clock = ContinuousClock()
@@ -75,10 +79,12 @@ extension MacOSProbeInput {
             }
             let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
             let window = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
-            try await verifyBrowserClaims(origin: origin, in: window, app: app, pid: pid,
-                                          checkFindShortcut: !zoomOnly, zoomOut: zoomOut, until: deadline)
+            try await verifyBrowserClaims(origin: origin, in: window, workspace: workspace, app: app, pid: pid,
+                                          checkFindShortcut: !zoomOnly, zoomOut: zoomOut, zoomSteps: zoomSteps,
+                                          until: deadline)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            var result = ["browserZoomKeptCanvasZoom": true]
+            var result = ["browserZoomKeptCanvasZoom": true, "browserPageFocusedWithoutClick": true]
+            if zoomSteps == 3 { result["browserZoomBurstReached150Percent"] = true }
             if !zoomOnly { result["browserReceivedUnclaimedShortcut"] = true }
             try MacOSWindowProbe.printJSON(result)
             return
@@ -1046,7 +1052,8 @@ extension MacOSProbeInput {
         let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
         let browserWindow = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
         if panelClaims {
-            try await verifyBrowserClaims(origin: origin, in: browserWindow, app: app, pid: pid, until: deadline)
+            try await verifyBrowserClaims(origin: origin, in: browserWindow, workspace: workspace,
+                                          app: app, pid: pid, until: deadline)
             trace("focused panel claims passed for Files, both Editors, Terminal and Browser")
         }
         // A Browser node can sit below the quit dialog on a fitted canvas.
@@ -1247,8 +1254,9 @@ extension MacOSProbeInput {
 
     @MainActor
     private static func verifyBrowserClaims(origin: AppShellBrowserOrigin, in window: AXUIElement,
-                                            app: AXUIElement, pid: Int32, checkFindShortcut: Bool = true,
-                                            zoomOut: Bool = false, until deadline: ContinuousClock.Instant) async throws {
+                                            workspace: URL, app: AXUIElement, pid: Int32,
+                                            checkFindShortcut: Bool = true, zoomOut: Bool = false, zoomSteps: Int = 1,
+                                            until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         let _: AppShellBrowserOrigin.PageMetrics = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(12))), failure: "the Browser page did not report its initial viewport"
@@ -1258,20 +1266,9 @@ extension MacOSProbeInput {
         }
         let count = try revealedPanelCount(in: window, pid: pid)
         let zoom = try await canvasZoom(app: app, pid: pid, until: deadline)
-        guard let id = appShellWindowID(window, pid: pid),
-              let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
-              let bounds = screenBounds(page) else { throw ProbeError("the visible Browser page had no screen bounds") }
-        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: id, page: bounds)
-        defer { restore() }
-        _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: id, page: bounds,
-                                         click: true, wheel: false, physicalInput: true, deadline: deadline)
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the web page did not receive the focus click"
-        ) {
-            if let failure = origin.failure { throw ProbeError(failure) }
-            return origin.focusClicks > 0 ? true : nil
-        }
-        trace("the fixture page received its native focus click")
+        let page = try await waitForBrowserPageKeyboard(in: window, app: app, pid: pid, until: deadline)
+        guard let bounds = screenBounds(page) else { throw ProbeError("the visible Browser page had no screen bounds") }
+        trace("the fixture page acquired keyboard focus without a click")
         if checkFindShortcut {
             try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
                                 to: window, app: app, pid: pid, until: deadline)
@@ -1287,9 +1284,22 @@ extension MacOSProbeInput {
         guard let before = origin.metrics else { throw ProbeError("the Browser did not retain its initial viewport") }
         let zoomKey = try zoomOut ? layoutKeyCode(for: "-") : (try? layoutKeyCode(for: "=")) ?? layoutKeyCode(for: "+")
         let shortcut = zoomOut ? "Command-minus" : "Command-plus or equal"
-        trace("posting \(shortcut) via key code \(zoomKey), Canvas \(zoom)")
-        try postAppShellKey(zoomKey, flags: .maskCommand,
-                            to: window, app: app, pid: pid, until: deadline)
+        let document = try browserFixtureDocument(in: workspace)
+        let expected = zoomOut ? 0.9 : zoomSteps == 3 ? 1.5 : 1.1
+        trace("posting \(zoomSteps) \(shortcut) presses via key code \(zoomKey), Canvas \(zoom)")
+        for _ in 0..<zoomSteps {
+            try postAppShellKey(zoomKey, flags: .maskCommand, to: window, app: app, pid: pid, until: deadline)
+        }
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))),
+            failure: "the fixture Browser did not persist page zoom at \(Int(expected * 100))%"
+        ) {
+            let snapshot = try JSONDecoder().decode(BrowserFixtureDocument.self, from: Data(contentsOf: document))
+            let browsers = snapshot.document.panels.values.compactMap(\.fields.browser)
+                .filter { $0.tabs.contains { $0.url.hasSuffix(origin.page) } }
+            guard browsers.count == 1, let browser = browsers.first else { return nil }
+            return browser.zoom == expected ? true : nil
+        }
         do {
             let _: Bool = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(8))),
@@ -1311,8 +1321,9 @@ extension MacOSProbeInput {
             }
             throw error
         }
+        let livePage = try await waitForBrowserPageKeyboard(in: window, app: app, pid: pid, until: deadline)
         guard try await canvasZoom(app: app, pid: pid, until: deadline) == zoom,
-              let observed = screenBounds(page),
+              let observed = screenBounds(livePage),
               abs(observed.width - bounds.width) <= 1, abs(observed.height - bounds.height) <= 1 else {
             throw ProbeError("the Browser zoom key also changed Canvas zoom or panel geometry")
         }
@@ -1796,7 +1807,6 @@ private final class AppShellBrowserOrigin {
     private var held: [NWConnection] = []
     private(set) var port: NWEndpoint.Port?
     private(set) var pageRequests = 0
-    private(set) var focusClicks = 0
     private(set) var findShortcutReceipts = 0
     private(set) var metrics: PageMetrics?
     private(set) var failure: String?
@@ -1868,7 +1878,6 @@ private final class AppShellBrowserOrigin {
         if line == "GET \(page) HTTP/1.1" {
             pageRequests += 1
             let claimsScript = panelClaims ? """
-                addEventListener('pointerdown', () => fetch('\(page)/focus-click'));
                 addEventListener('keydown', event => {
                     if ((event.code === 'KeyF' || event.key.toLowerCase() === 'f') &&
                         event.metaKey && event.shiftKey && !event.repeat) {
@@ -1897,9 +1906,6 @@ private final class AppShellBrowserOrigin {
                 """)
         } else if line == "GET \(page)/change HTTP/1.1" {
             held.append(connection)
-        } else if panelClaims && line == "GET \(page)/focus-click HTTP/1.1" {
-            focusClicks += 1
-            send(connection, contentType: "text/plain", body: "ok")
         } else if panelClaims && line == "GET \(page)/find-shortcut HTTP/1.1" {
             findShortcutReceipts += 1
             send(connection, contentType: "text/plain", body: "ok")

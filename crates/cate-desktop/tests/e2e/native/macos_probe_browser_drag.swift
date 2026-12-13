@@ -110,6 +110,8 @@ extension MacOSProbeInput {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reset Zoom", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
         let control = try await desktopControl("Web address", role: kAXTextFieldRole, app: app,
                                               pid: pid, until: deadline)
         let window = control.window
@@ -128,9 +130,18 @@ extension MacOSProbeInput {
         try requiresBlankUnfocusedAddress()
         try await dragBrowserTitle(app: app, pid: pid, window: window, windowID: id, workspace: workspace,
                                    report: report, until: deadline, whileHeld: requiresBlankUnfocusedAddress)
-        try requiresBlankUnfocusedAddress()
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(4))),
+            failure: "the Browser tab drag did not focus the blank address on release"
+        ) {
+            guard let address = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address"),
+                  attribute(address, kAXValueAttribute) as? String == "",
+                  let focus = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
+                  CFEqual(address, focus) else { return nil }
+            return true
+        }
         try MacOSWindowProbe.printJSON(["browserCanvasDragX": 180, "browserCanvasDragY": 120,
-                                        "browserDragPreviewObserved": 1, "browserAddressFocusChanges": 0])
+                                        "browserDragPreviewObserved": 1, "browserAddressFocusChanges": 1])
     }
 
     /// The centered fixture leaves the title bar visible. Move the Canvas up
@@ -187,10 +198,11 @@ extension MacOSProbeInput {
         let tab = try await desktopControl("Browser", role: kAXRadioButtonRole, app: app,
                                           pid: pid, until: deadline, activate: true)
         guard CFEqual(tab.window, window), let before = try browserDragTabBar(in: window, pid: pid),
+              let tabBounds = screenBounds(tab.element), before.contains(tabBounds),
               bounds.contains(before), before.width > 390 else {
-            throw ProbeError("the Browser title bar did not expose its 100% Canvas geometry")
+            throw ProbeError("the Browser title bar did not expose its tab at 100% Canvas zoom")
         }
-        let start = CGPoint(x: before.midX, y: before.midY)
+        let start = CGPoint(x: tabBounds.midX, y: tabBounds.midY)
         let preview = CGPoint(x: start.x + 20, y: start.y + 10)
         let end = CGPoint(x: start.x + 180, y: start.y + 120)
         guard bounds.contains(end), bounds.contains(before.offsetBy(dx: 180, dy: 120)) else {

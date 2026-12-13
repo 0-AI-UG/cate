@@ -959,7 +959,10 @@ struct BrowserFixtureDocument: Decodable {
 
     struct Panel: Decodable {
         struct Fields: Decodable {
-            struct Browser: Decodable { let tabs: [Tab] }
+            struct Browser: Decodable {
+                let tabs: [Tab]
+                let zoom: Double?
+            }
             let url: String?
             let browser: Browser?
         }
@@ -1468,6 +1471,27 @@ extension MacOSProbeInput {
     /// `current`, writes `address` and submits it with the start page's
     /// "Open address" button, or with Return in the focused field on any other
     /// page. Pass `field` when several Browser panels show the same address.
+    /// Re-read the focused page after navigation or a tab change. A click
+    /// here would hide a failure to transfer keyboard focus.
+    static func waitForBrowserPageKeyboard(in window: AXUIElement, app: AXUIElement, pid: Int32,
+                                            until deadline: ContinuousClock.Instant) async throws -> AXUIElement {
+        try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(6))),
+            failure: "the Browser page did not take keyboard focus after navigation"
+        ) {
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                  let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page")
+            else { return nil }
+            var focus = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+            for _ in 0..<20 {
+                guard let node = focus else { return nil }
+                if CFEqual(node, page) { return page }
+                focus = ownedElement(node, kAXParentAttribute, pid: pid)
+            }
+            return nil
+        }
+    }
+
     static func openBrowserAddress(_ address: String, from current: String, field: AXUIElement? = nil,
                                    app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant,
                                    activate: Bool = false) async throws {
@@ -1812,6 +1836,9 @@ extension MacOSProbeInput {
             startField = field
         }
         if verifyTitleDrag {
+            // The drag compares screen deltas to saved world coordinates.
+            try await pressDesktopControl("Reset Zoom", app: app, pid: pid, until: deadline)
+            try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
             try await panBrowserDragFixture(app: app, pid: pid, window: owned.window,
                                             windowID: owned.id, until: deadline)
         }
@@ -2510,14 +2537,13 @@ extension MacOSProbeInput {
             }
             try await witness("toolbar-back", address: address, palette: .initial, generation: 2)
             try await clickToolbar("Forward")
-            let forwardPage = try await witness("toolbar-forward", address: linkedAddress,
-                                                palette: .changed, generation: 3)
+            try await witness("toolbar-forward", address: linkedAddress, palette: .changed, generation: 3)
 
             let keys = try browserTraversalKeys()
-            try await click(forwardPage)
+            _ = try await waitForBrowserPageKeyboard(in: initial.window, app: app, pid: pid, until: deadline)
             try await pressShortcut(keys.back, app: app, pid: pid, until: deadline)
-            let backPage = try await witness("keyboard-back", address: address, palette: .initial, generation: 4)
-            try await click(backPage)
+            try await witness("keyboard-back", address: address, palette: .initial, generation: 4)
+            _ = try await waitForBrowserPageKeyboard(in: initial.window, app: app, pid: pid, until: deadline)
             try await pressShortcut(keys.forward, app: app, pid: pid, until: deadline)
             try await witness("keyboard-forward", address: linkedAddress, palette: .changed, generation: 5)
 
