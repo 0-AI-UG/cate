@@ -11,13 +11,14 @@ use super::{
     metrics::ROW_HEIGHT,
     ui_px,
 };
+use crate::native_ui::on_press;
 use gpui_kit::{
     Action, Anchor, AnyElement, App, AsKeystroke, Bounds, Context, Entity, EntityId, FocusHandle,
     Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, Pixels, Point, Role,
     SharedString, Subscription, Toggled, Window, WindowId, anchored,
-    base::Button,
+    base::{Button, Selectable},
     canvas,
-    component::{Sizable, kbd::Kbd},
+    component::{Sizable, button::Button as StyledButton, kbd::Kbd},
     deferred, div, point,
     prelude::*,
     px, relative,
@@ -170,6 +171,66 @@ impl At {
             | Self::Above(button)
             | Self::Left(button) => Some(button),
         }
+    }
+}
+
+type Rows = dyn Fn(&mut Window, &mut App) -> Vec<Vec<MenuRow>>;
+
+/// A button that opens a menu under itself (Electron `MenuButton`).
+#[derive(IntoElement)]
+pub(in crate::native_ui) struct MenuButton {
+    button: StyledButton,
+    id: SharedString,
+    label: SharedString,
+    at: fn(Bounds<Pixels>) -> At,
+    rows: Rc<Rows>,
+}
+
+impl MenuButton {
+    /// The menu `id`, unique in the window, named `label`. Its rows are made
+    /// when it opens.
+    pub fn new(
+        button: StyledButton,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        rows: impl Fn(&mut Window, &mut App) -> Vec<Vec<MenuRow>> + 'static,
+    ) -> Self {
+        Self {
+            button,
+            id: id.into(),
+            label: label.into(),
+            at: At::Button,
+            rows: Rc::new(rows),
+        }
+    }
+
+    /// Lines the menu up with the button's left edge.
+    pub fn start(mut self) -> Self {
+        self.at = At::ButtonStart;
+        self
+    }
+}
+
+impl RenderOnce for MenuButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = menu_shows(&self.id, window, cx);
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let drawn = Rc::clone(&place);
+        let button = self.button.when(open, |button| button.selected(true));
+        let press = move |window: &mut Window, cx: &mut App| {
+            let menu = Menu {
+                id: self.id.clone(),
+                label: self.label.clone(),
+                groups: (self.rows)(window, cx),
+                at: (self.at)(place.get()),
+            };
+            show_menu(menu, window, cx);
+        };
+        div().relative().child(on_press(button, press)).child(
+            canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                .absolute()
+                .inset_0(),
+        )
     }
 }
 

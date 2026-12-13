@@ -1,7 +1,7 @@
 use super::{
     bind_button_action,
     canvas::WorkspaceCanvas,
-    design::{self, Glyph},
+    design::{self, Glyph, MenuButton, MenuRow},
     repository::file_path_label,
     review_session::{ReviewAction, ReviewCommitGroup, ReviewDisplay, ReviewOption, ReviewScreen},
 };
@@ -19,7 +19,6 @@ use gpui_kit::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputState},
-        menu::{DropdownMenu, PopupMenuItem},
     },
     div,
     prelude::*,
@@ -314,31 +313,38 @@ fn scope_chip(
     let sources = Arc::clone(&screen.sources);
     let selected = screen.source.clone();
     let picking = panel.clone();
-    let pick = design::icon_button(
+    let button = design::icon_button(
         "review-scope-pick",
         Glyph::Terminal,
         "Select source terminal",
     )
     .xsmall()
-    .disabled(screen.sources.is_empty())
-    .dropdown_menu(move |mut menu, _, _| {
-        for source in sources.iter() {
-            let (canvas, panel, id) = (canvas.clone(), picking.clone(), source.id.clone());
-            menu = menu.item(
-                PopupMenuItem::new(source.label.clone())
-                    .checked(selected.as_ref() == Some(&source.id))
-                    .on_click(move |_, _, cx| {
+    .disabled(screen.sources.is_empty());
+    let pick = MenuButton::new(
+        button,
+        format!("review-scope-menu-{}", panel.as_str()),
+        "Select source terminal",
+        move |_, _| {
+            let rows = sources.iter().enumerate().map(|(index, source)| {
+                let (canvas, panel, id) = (canvas.clone(), picking.clone(), source.id.clone());
+                MenuRow::new(
+                    format!("source-{index}"),
+                    source.label.clone(),
+                    move |_, _, cx| {
                         let _ = canvas.update(cx, |view, _| {
                             view.review_action(
                                 panel.clone(),
                                 ReviewAction::Source(Some(id.clone())),
                             );
                         });
-                    }),
-            );
-        }
-        menu
-    });
+                    },
+                )
+                .checked(selected.as_ref() == Some(&source.id))
+            });
+            vec![rows.collect()]
+        },
+    )
+    .start();
     let label = scope.unwrap_or("All terminals").to_owned();
     let live = screen
         .source
@@ -878,28 +884,33 @@ fn review_with_menu(
         .is_some_and(|page| !page.records.is_empty());
     let (panel, source) = (panel.clone(), screen.source.clone());
     let choices = agents.map(<[_]>::to_vec).unwrap_or_default();
-    design::icon_button("review-with", Glyph::Terminal, "Review with…")
-        .disabled(agents.is_none() || !recorded || screen.error.is_some())
-        .dropdown_menu(move |mut menu, _, _| {
+    let button = design::icon_button("review-with", Glyph::Terminal, "Review with…")
+        .disabled(agents.is_none() || !recorded || screen.error.is_some());
+    MenuButton::new(
+        button,
+        format!("review-with-menu-{}", panel.as_str()),
+        "Review with…",
+        move |_, _| {
             if choices.is_empty() {
-                return menu.item(
-                    PopupMenuItem::new("No agent CLI has Cate integration on").disabled(true),
-                );
+                return vec![vec![MenuRow::note("No agent CLI has Cate integration on")]];
             }
-            for &provider in &choices {
+            let rows = choices.iter().map(|&provider| {
                 let (canvas, panel, source) = (canvas.clone(), panel.clone(), source.clone());
                 let name = provider.definition().display_name;
-                menu = menu.item(PopupMenuItem::new(format!("Review with {name}")).on_click(
+                MenuRow::new(
+                    provider.as_str(),
+                    format!("Review with {name}"),
                     move |_, window, cx| {
                         let _ = canvas.update(cx, |view, cx| {
                             view.review_with_agent(&panel, provider, source.clone(), window, cx);
                         });
                     },
-                ));
-            }
-            menu
-        })
-        .into_any_element()
+                )
+            });
+            vec![rows.collect()]
+        },
+    )
+    .into_any_element()
 }
 
 /// Electron "More review options": the display toggles, checked when on,
@@ -912,36 +923,37 @@ fn options_menu(
 ) -> AnyElement {
     let canvas = cx.entity().downgrade();
     let panel = panel.clone();
-    design::icon_button("review-options", Glyph::Ellipsis, "More review options")
-        .dropdown_menu(move |mut menu, _, _| {
-            for (option, label) in [
+    let button = design::icon_button("review-options", Glyph::Ellipsis, "More review options");
+    MenuButton::new(
+        button,
+        format!("review-options-menu-{}", panel.as_str()),
+        "More review options",
+        move |_, _| {
+            let options = [
                 (ReviewOption::Split, "Side-by-side diff"),
                 (ReviewOption::WordDiff, "Word differences"),
                 (ReviewOption::Wrap, "Wrap lines"),
-            ] {
+            ];
+            let options = options.map(|(option, label)| {
                 let (canvas, panel) = (canvas.clone(), panel.clone());
-                menu = menu.item(
-                    PopupMenuItem::new(label)
-                        .checked(option.get(display))
-                        .on_click(move |_, _, cx| {
-                            let _ = canvas.update(cx, |view, cx| {
-                                view.toggle_review_display(&panel, option, cx);
-                            });
-                        }),
-                );
-            }
+                MenuRow::new(label, label, move |_, _, cx| {
+                    let _ = canvas.update(cx, |view, cx| {
+                        view.toggle_review_display(&panel, option, cx);
+                    });
+                })
+                .checked(option.get(display))
+            });
             let (canvas, panel) = (canvas.clone(), panel.clone());
-            menu.separator().item(
-                PopupMenuItem::new("Collapse all files")
-                    .disabled(!expanded)
-                    .on_click(move |_, _, cx| {
-                        let _ = canvas.update(cx, |view, _| {
-                            view.review_action(panel.clone(), ReviewAction::CollapseAll);
-                        });
-                    }),
-            )
-        })
-        .into_any_element()
+            let collapse = MenuRow::new("collapse", "Collapse all files", move |_, _, cx| {
+                let _ = canvas.update(cx, |view, _| {
+                    view.review_action(panel.clone(), ReviewAction::CollapseAll);
+                });
+            })
+            .enabled(expanded);
+            vec![options.into(), vec![collapse]]
+        },
+    )
+    .into_any_element()
 }
 
 /// Legacy `pairLines`: context rows, and each run of removed rows with the

@@ -138,13 +138,18 @@ fn bind_button_action<T: 'static>(
     cx: &Context<T>,
     action: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> Button {
+    let action = cx.listener(move |view, _: &(), window, cx| action(view, window, cx));
+    on_press(button, move |window, cx| action(&(), window, cx))
+}
+
+fn on_press(button: Button, action: impl Fn(&mut Window, &mut gpui_kit::App) + 'static) -> Button {
     // GPUI's fallback for AX press synthesizes a click at the node's bounds.
     // Dispatch by node instead so overlapping or clipped controls cannot receive it.
-    let activate = Rc::new(cx.listener(move |view, _: &(), window, cx| action(view, window, cx)));
+    let activate = Rc::new(action);
     let click = Rc::clone(&activate);
-    StatefulButton(button.on_click(move |_, window, cx| click(&(), window, cx)))
+    StatefulButton(button.on_click(move |_, window, cx| click(window, cx)))
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            activate(&(), window, cx);
+            activate(window, cx);
         })
         .0
 }
