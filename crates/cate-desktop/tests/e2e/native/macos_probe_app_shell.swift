@@ -56,6 +56,7 @@ extension MacOSProbeInput {
             try await captureAppShellPage("browser-address.png", window: browser, address: address,
                                           changed: false, origin: origin, pid: pid, report: report,
                                           until: min(deadline, clock.now.advanced(by: .seconds(20))))
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
             try MacOSWindowProbe.printJSON(["browserAddressEnteredAndLoaded": true])
             return
         }
@@ -916,6 +917,7 @@ extension MacOSProbeInput {
         if sharedMenu {
             try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline)
             if menuMode == "only" {
+                try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
                 try MacOSWindowProbe.printJSON(["sharedContextMenuAccepted": true])
                 return
             }
