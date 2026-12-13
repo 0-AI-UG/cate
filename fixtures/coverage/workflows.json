@@ -68093,7 +68093,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/document_session/repository_requests.rs",
+          "test": "a_seen_request_wakes_the_session_once_and_gets_its_own_answer"
+        }
+      ]
     },
     {
       "id": "src/workspace/repository/client/gitStatusStore.test.ts",
@@ -69476,6 +69481,26 @@
         {
           "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
           "test": "detached_head_preserves_commit_identity_and_filters_whitespace_only_changes"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
+          "test": "a_waiting_hook_stops_nothing_else"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
+          "test": "withdrawing_trust_ends_the_hook_and_runs_no_more_git"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
+          "test": "a_new_worktree_waits_for_its_hook_without_stopping_terminals_in_others"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/patience.rs",
+          "test": "a_stopping_runtime_waits_until_its_merge_is_taken_back"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/worktree_files_test.rs",
+          "test": "a_merge_that_waits_in_a_hook_leaves_the_worker_free"
         }
       ]
     },
