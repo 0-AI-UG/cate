@@ -17,6 +17,7 @@ pub(crate) fn client() -> Result<Client, DownloadError> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(NETWORK_DEADLINE)
+        .http1_only()
         .user_agent("Cate-skills")
         .build()
         .map_err(|_| DownloadError::Unavailable)

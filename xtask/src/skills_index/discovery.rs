@@ -151,6 +151,7 @@ impl Github {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
+            .http1_only()
             .user_agent("Cate-skills-index")
             .build()?;
         Ok(Self {

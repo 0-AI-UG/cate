@@ -157,6 +157,7 @@ fn github_client_builder() -> reqwest::ClientBuilder {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(REQUEST_TIMEOUT)
+        .http1_only()
         .user_agent("Cate-repository")
 }
 
