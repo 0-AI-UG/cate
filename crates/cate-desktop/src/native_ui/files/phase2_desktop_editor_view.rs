@@ -770,7 +770,7 @@ async fn recreating_a_deleted_editor_file_saves_the_exact_dirty_buffer() {
 
     fs::remove_file(&disk_path).unwrap();
     let missing = editor_snapshot(&mut files, &mut client, generation, |view| {
-        view.recreate.is_some() && !view.busy
+        view.restore_source.is_some() && !view.busy
     })
     .await;
     assert_eq!(missing.text.as_deref(), Some(draft));
@@ -780,11 +780,11 @@ async fn recreating_a_deleted_editor_file_saves_the_exact_dirty_buffer() {
     files.editor_action(
         &mut client,
         generation,
-        EditorAction::Recreate(missing.recreate.clone().unwrap()),
+        EditorAction::Save(missing.observe_restore(1, draft.into()).unwrap()),
         &mut generation,
     );
     let restored = editor_snapshot(&mut files, &mut client, generation, |view| {
-        !view.dirty && !view.busy && view.recreate.is_none()
+        !view.dirty && !view.busy && view.restore_source.is_none()
     })
     .await;
     assert_eq!(restored.text.as_deref(), Some(draft));

@@ -93,7 +93,8 @@ pub(super) struct EditorSnapshot {
     pub pending_save_source: Option<ObservedSaveSource>,
     pub copy_source: Option<ObservedSaveSource>,
     pub disk: Option<DiskObservation>,
-    pub recreate: Option<ObservedRecreation>,
+    /// The source of Save to restore while the file is gone.
+    pub restore_source: Option<ObservedSaveSource>,
     pub overwrite: Option<OverwriteConfirmation>,
     pub checking_destination: bool,
     pub resolution: Option<ConflictObservation>,
@@ -152,8 +153,27 @@ impl EditorSnapshot {
     }
 
     pub(super) fn observe_save(&self, revision: u64, text: Arc<str>) -> Option<Arc<ObservedSave>> {
+        self.observe(self.ordinary_save_source()?, false, revision, text)
+    }
+
+    pub(super) fn observe_restore(
+        &self,
+        revision: u64,
+        text: Arc<str>,
+    ) -> Option<Arc<ObservedSave>> {
+        self.observe(self.restore_source.as_ref()?, true, revision, text)
+    }
+
+    fn observe(
+        &self,
+        source: &ObservedSaveSource,
+        restore: bool,
+        revision: u64,
+        text: Arc<str>,
+    ) -> Option<Arc<ObservedSave>> {
         Some(Arc::new(ObservedSave {
-            source: self.ordinary_save_source()?.clone(),
+            source: source.clone(),
+            restore,
             basis: self.draft_basis.clone(),
             revision,
             pending_edit: self.busy || revision > self.edited_through,
@@ -268,16 +288,12 @@ pub(super) struct ObservedSaveSource {
 
 pub(super) struct ObservedSave {
     pub source: ObservedSaveSource,
+    /// Save to restore: the file was gone, and the save creates it again.
+    pub restore: bool,
     pub basis: Option<DraftBasis>,
     pub revision: u64,
     pub pending_edit: bool,
     pub text: Arc<str>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct ObservedRecreation {
-    pub source: ObservedSaveSource,
-    pub operation: u64,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -318,7 +334,6 @@ pub(super) enum EditorAction {
     Save(Arc<ObservedSave>),
     /// Save was asked for while the file cannot take one.
     SaveUnavailable,
-    Recreate(ObservedRecreation),
     SaveAs {
         destination: FilePath,
         source: ObservedSaveSource,
@@ -360,6 +375,8 @@ pub(super) struct EditorPane {
     return_focus: bool,
     /// The Save As dialog's file name field while the dialog is open.
     save_as_path: Option<Entity<InputState>>,
+    /// The field of a finished Save As, which may still have the keyboard.
+    closed_save_as: Option<Entity<InputState>>,
     go_to_line: Option<Entity<InputState>>,
     /// Dismiss on the deleted-file banner hides it until the file returns.
     missing_dismissed: bool,
@@ -389,6 +406,7 @@ impl EditorPane {
             revealed_generation: None,
             return_focus: false,
             save_as_path: None,
+            closed_save_as: None,
             go_to_line: None,
             missing_dismissed: false,
             requested_diagrams: Vec::new(),
@@ -400,7 +418,7 @@ impl EditorPane {
             return;
         }
         if snapshot.saved_as.is_some() && snapshot.saved_as != self.snapshot.saved_as {
-            self.save_as_path = None;
+            self.closed_save_as = self.save_as_path.take();
         }
         if snapshot.disk != Some(DiskObservation::Missing) {
             self.missing_dismissed = false;
@@ -501,13 +519,29 @@ impl EditorPane {
         can_save
     }
 
-    fn recreation(&self) -> Option<&ObservedRecreation> {
-        self.snapshot.recreate.as_ref().filter(|_| {
-            self.can_edit()
-                && self.revision <= self.snapshot.edited_through
+    fn can_restore(&self) -> bool {
+        self.can_edit() && !self.too_large() && self.snapshot.restore_source.is_some()
+    }
+
+    fn restore(&mut self) {
+        if self.can_restore()
+            && let Some(input) = &self.input
+            && let Some(observed) = self
+                .snapshot
+                .observe_restore(self.revision, Arc::from(input.committed.to_string()))
+        {
+            self.last_save = Some(Arc::clone(&observed));
+            (self.on_action)(EditorAction::Save(observed));
+        }
+    }
+
+    /// Whether Save As can copy the shown text, now or once the runtime has it.
+    fn can_copy(&self) -> bool {
+        self.observed_copy_source().is_some()
+            || self.can_edit()
                 && !self.too_large()
-                && !self.snapshot.busy
-        })
+                && !self.snapshot.conflict
+                && (self.snapshot.busy || self.revision > self.snapshot.edited_through)
     }
 
     fn open_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -515,7 +549,7 @@ impl EditorPane {
             path.update(cx, |path, cx| path.focus(window, cx));
             return;
         }
-        if self.snapshot.busy || self.observed_copy_source().is_none() {
+        if !self.can_copy() {
             return;
         }
         let name = self
@@ -913,7 +947,12 @@ impl EditorPane {
             });
         }
         let input = self.input.as_mut().expect("loaded file has editor state");
-        if std::mem::take(&mut self.return_focus) {
+        // The finished Save As gives the keyboard back, unless it is elsewhere.
+        let closed_save_as = self
+            .closed_save_as
+            .take()
+            .is_some_and(|path| path.read(cx).focus_handle(cx).contains_focused(window, cx));
+        if std::mem::take(&mut self.return_focus) || closed_save_as {
             input.state.update(cx, |state, cx| state.focus(window, cx));
         }
         if opened || self.revealed_generation != Some(self.snapshot.reveal_generation) {
@@ -1199,7 +1238,6 @@ impl Render for EditorPane {
                 )
             })
             .when(missing, |pane| {
-                let observed = self.recreation().cloned();
                 pane.child(
                     banner("Deleted on disk. Save to restore, or lose it on close.")
                         .child(bind_button_action(
@@ -1218,15 +1256,9 @@ impl Render for EditorPane {
                                 .ghost()
                                 .small()
                                 .label("Save to restore")
-                                .disabled(observed.is_none()),
+                                .disabled(!self.can_restore()),
                             cx,
-                            move |view, _, _| {
-                                if let Some(request) = &observed
-                                    && view.recreation() == Some(request)
-                                {
-                                    (view.on_action)(EditorAction::Recreate(request.clone()));
-                                }
-                            },
+                            |view, _, _| view.restore(),
                         )),
                 )
             })

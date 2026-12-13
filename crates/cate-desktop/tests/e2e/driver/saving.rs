@@ -67,3 +67,42 @@ fn typing_right_after_command_s_is_not_saved_and_not_lost() {
     app.wait_shown(&format!("{typed}end\n"), false);
     assert_eq!(fs::read_to_string(&file).unwrap(), format!("{typed}end\n"));
 }
+
+#[test]
+fn save_as_right_after_typing_copies_it_and_gives_the_keyboard_back() {
+    let mut app = App::start("save-as-while-typing", &[("notes.txt", "end\n")], None);
+    app.edit_notes();
+    app.key("cmd-up");
+    app.text("one ");
+    app.key("cmd-shift-s");
+    app.wait_focused("AXTextField File name");
+    app.key("cmd-a");
+    app.text("copy.txt");
+    app.wait_element("AXButton", "Save");
+    app.key("enter");
+    app.wait_focused("AXTextArea File contents");
+    app.text("two ");
+    app.wait_shown("one two end\n", true);
+    let read = |file: &str| fs::read_to_string(app.project().join(file)).unwrap();
+    assert_eq!(read("copy.txt"), "one end\n");
+    assert_eq!(read("notes.txt"), "end\n");
+}
+
+#[test]
+fn save_to_restore_creates_the_file_and_later_typing_stays_unsaved() {
+    let mut app = App::start("save-to-restore", &[("notes.txt", "end\n")], None);
+    app.edit_notes();
+    app.key("cmd-up");
+    app.text("one ");
+    app.wait_shown("one end\n", true);
+    let file = app.project().join("notes.txt");
+    fs::remove_file(&file).unwrap();
+    app.wait_element("AXButton", "Save to restore");
+    app.click("AXButton", "Save to restore");
+    app.click("AXTextArea", "File contents");
+    app.key("cmd-up");
+    app.text("two ");
+    app.wait_shown("two one end\n", true);
+    app.wait_for("the restored file", |_| fs::read_to_string(&file).ok());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "one end\n");
+}

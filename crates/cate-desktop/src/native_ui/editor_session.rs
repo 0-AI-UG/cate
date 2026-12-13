@@ -1,8 +1,8 @@
 use super::{
     editor::{
         ConflictChoice, ConflictObservation, DraftBasis, EditorAction, EditorSnapshot,
-        ObservedConflict, ObservedRecreation, ObservedSave, ObservedSaveReconciliation,
-        ObservedSaveSource, ObservedSavedCopy, OverwriteConfirmation, PreviewScope,
+        ObservedConflict, ObservedSave, ObservedSaveReconciliation, ObservedSaveSource,
+        ObservedSavedCopy, OverwriteConfirmation, PreviewScope,
     },
     editor_markdown::DiagramFeedback,
     editor_preview_resources::{PreviewImages, is_markdown},
@@ -50,7 +50,7 @@ pub(super) struct EditorSession {
     watch: bool,
     capture: bool,
     open: bool,
-    save: Option<SaveRequest>,
+    save: Option<Arc<ObservedSave>>,
     /// The last Save the view asked for. It comes by itself and again with
     /// each later draft.
     last_save: Option<Arc<ObservedSave>>,
@@ -72,11 +72,6 @@ pub(super) struct EditorSession {
 
 const SAVE_UNAVAILABLE: &str =
     "This file was not saved because Cate is not connected to it. Save again once it is.";
-
-enum SaveRequest {
-    Existing(Arc<ObservedSave>),
-    Recreate(ObservedRecreation),
-}
 
 #[derive(Clone)]
 enum ScopedOpen {
@@ -186,7 +181,7 @@ impl EditorSession {
                 pending_save_source: None,
                 copy_source: None,
                 disk: None,
-                recreate: None,
+                restore_source: None,
                 overwrite: None,
                 checking_destination: false,
                 resolution: None,
@@ -389,29 +384,20 @@ impl EditorSession {
                     if !self.lost_save {
                         snapshot.error = None;
                     }
-                } else if self.save.take().is_some() {
-                    self.save_changed();
+                } else if let Some(save) = self.save.take() {
+                    self.save_changed(save.restore);
                 }
                 if competes {
                     self.mark_competing_draft();
                 }
             }
             EditorAction::Save(observed) => self.request_save(observed),
-            EditorAction::SaveUnavailable => self.refuse_save(),
-            EditorAction::Recreate(request)
-                if self.snapshot.recreate.as_ref() == Some(&request)
-                    && self.recreate_request().as_ref() == Some(&request) =>
-            {
-                self.save = Some(SaveRequest::Recreate(request));
-                Arc::make_mut(&mut self.snapshot).error = None;
-            }
+            EditorAction::SaveUnavailable => self.refuse_save(false),
             EditorAction::SaveAs {
                 destination,
                 source,
                 create_parents,
-            } if self.snapshot.copy_source.as_ref() == Some(&source)
-                && self.copy_source().as_ref() == Some(&source) =>
-            {
+            } if self.synced_copy_source().as_ref() == Some(&source) => {
                 self.cancel_overwrite();
                 let snapshot = Arc::make_mut(&mut self.snapshot);
                 snapshot.saved_as = None;
@@ -438,7 +424,7 @@ impl EditorSession {
             }
             EditorAction::ConfirmOverwrite(confirmation)
                 if self.overwrite.as_ref() == Some(&confirmation)
-                    && self.save_source().as_ref() == Some(&confirmation.source) =>
+                    && self.synced_source().as_ref() == Some(&confirmation.source) =>
             {
                 self.overwrite = None;
                 let snapshot = Arc::make_mut(&mut self.snapshot);
@@ -493,14 +479,14 @@ impl EditorSession {
             && self
                 .head
                 .as_ref()
-                .is_some_and(|head| head.disk_observation == wire::DiskObservation::Present)
+                .is_some_and(|head| head.disk_observation == disk_to_save(observed.restore))
         {
-            self.save = Some(SaveRequest::Existing(observed));
+            self.save = Some(observed);
             if std::mem::take(&mut self.lost_save) {
                 Arc::make_mut(&mut self.snapshot).error = None;
             }
         } else {
-            self.refuse_save();
+            self.refuse_save(observed.restore);
         }
     }
 
@@ -520,8 +506,9 @@ impl EditorSession {
         let (Some(source), Some(synced)) = (self.observed_source(head), &self.synced) else {
             return;
         };
-        self.save = Some(SaveRequest::Existing(Arc::new(ObservedSave {
+        self.save = Some(Arc::new(ObservedSave {
             source,
+            restore: false,
             basis: self.snapshot.draft_basis.clone(),
             revision: self.snapshot.edited_through,
             pending_edit: self.desired.is_some(),
@@ -529,15 +516,15 @@ impl EditorSession {
                 .desired
                 .as_deref()
                 .map_or_else(|| Arc::clone(synced), Arc::from),
-        })));
+        }));
     }
 
-    fn refuse_save(&mut self) {
+    fn refuse_save(&mut self, restore: bool) {
         if self.oversized_draft || self.competing_draft {
             return;
         }
         if self.ready && !self.open {
-            self.save_changed();
+            self.save_changed(restore);
         } else {
             self.lose_save(SAVE_UNAVAILABLE);
         }
@@ -691,7 +678,9 @@ impl EditorSession {
     fn publish_snapshot(&mut self, client: &LocalReconnectSession, view: FilesView) {
         if self.lost_save
             && self.desired.is_none()
-            && self.head.as_ref().is_some_and(|head| !head.dirty)
+            && self.head.as_ref().is_some_and(|head| {
+                !head.dirty && head.disk_observation != wire::DiskObservation::Missing
+            })
         {
             self.lost_save = false;
             Arc::make_mut(&mut self.snapshot).error = None;
@@ -715,7 +704,7 @@ impl EditorSession {
         let pending_save_source = busy.then(|| self.pending_save_source()).flatten();
         let copy_source = (!busy).then(|| self.copy_source()).flatten();
         let disk = head.map(|head| head.disk_observation);
-        let recreate = (!busy).then(|| self.recreate_request()).flatten();
+        let restore_source = self.restore_source();
         let checking_destination = self.destination_check.is_some();
         let resolution = (!busy).then(|| self.conflict_observation()).flatten();
         let text = self.desired.as_deref().or(self.synced.as_deref());
@@ -732,7 +721,7 @@ impl EditorSession {
             || snapshot.pending_save_source != pending_save_source
             || snapshot.copy_source != copy_source
             || snapshot.disk != disk
-            || snapshot.recreate != recreate
+            || snapshot.restore_source != restore_source
             || snapshot.overwrite != self.overwrite
             || snapshot.checking_destination != checking_destination
             || snapshot.resolution != resolution
@@ -751,7 +740,7 @@ impl EditorSession {
             snapshot.pending_save_source = pending_save_source;
             snapshot.copy_source = copy_source;
             snapshot.disk = disk;
-            snapshot.recreate = recreate;
+            snapshot.restore_source = restore_source;
             snapshot.overwrite = self.overwrite.clone();
             snapshot.checking_destination = checking_destination;
             snapshot.resolution = resolution;
@@ -824,7 +813,7 @@ impl EditorSession {
         snapshot.overwrite = None;
         snapshot.checking_destination = false;
         snapshot.disk = None;
-        snapshot.recreate = None;
+        snapshot.restore_source = None;
         snapshot.error =
             Some("This file view is out of date. Close and reopen the file to continue.".into());
         true
@@ -882,8 +871,24 @@ impl EditorSession {
         self.observed_source(head)
     }
 
+    /// The source for creating the missing file again, also while an operation
+    /// is still running.
+    fn restore_source(&self) -> Option<ObservedSaveSource> {
+        self.writable_head()
+            .filter(|head| !self.open && head.disk_observation == wire::DiskObservation::Missing)
+            .and_then(|head| self.observed_source(head))
+    }
+
     fn copy_source(&self) -> Option<ObservedSaveSource> {
-        let head = self.settled_head()?;
+        self.desired
+            .is_none()
+            .then(|| self.synced_copy_source())
+            .flatten()
+    }
+
+    /// The source for copying the text the runtime has confirmed.
+    fn synced_copy_source(&self) -> Option<ObservedSaveSource> {
+        let head = self.editable_head()?;
         if head.external.is_some()
             && !(head.dirty && head.disk_observation == wire::DiskObservation::Unavailable)
         {
@@ -903,26 +908,19 @@ impl EditorSession {
 
     fn destination_source(&self, overwrite: bool) -> Option<ObservedSaveSource> {
         if overwrite {
-            self.save_source()
+            self.synced_source()
         } else {
-            self.copy_source()
+            self.synced_copy_source()
         }
     }
 
-    fn recreate_request(&self) -> Option<ObservedRecreation> {
-        let head = self.settled_head()?;
-        if head.disk_observation != wire::DiskObservation::Missing {
-            return None;
+    /// The source for saving the confirmed text to the file itself.
+    fn file_source(&self, restore: bool) -> Option<ObservedSaveSource> {
+        if restore {
+            self.restore_source().filter(|_| !self.capture)
+        } else {
+            self.synced_source()
         }
-        Some(ObservedRecreation {
-            source: ObservedSaveSource {
-                attachment: self.attachment?,
-                buffer: head.buffer,
-                expected: head.version.clone(),
-                baseline: head.baseline,
-            },
-            operation: head.save_counter.checked_add(1)?,
-        })
     }
 
     fn cancel_overwrite(&mut self) {
@@ -1191,9 +1189,8 @@ impl EditorSession {
             return None;
         }
         if let EditorRequest::Command(EditorCommand::PrepareSave(save)) = &request
-            && !save.recreate
             && save.destination.is_none()
-            && (self.synced_source().is_none_or(|source| {
+            && (self.file_source(save.recreate).is_none_or(|source| {
                 Some(source.attachment) != attachment
                     || source.buffer != save.buffer
                     || source.expected != save.expected
@@ -1202,25 +1199,13 @@ impl EditorSession {
                 .head
                 .as_ref()
                 .filter(|head| {
-                    head.dirty && head.disk_observation == wire::DiskObservation::Present
+                    (head.dirty || save.recreate)
+                        && head.disk_observation == disk_to_save(save.recreate)
                 })
                 .and_then(|head| head.save_counter.checked_add(1))
                 != Some(save.operation))
         {
-            self.save_changed();
-            return None;
-        }
-        if let EditorRequest::Command(EditorCommand::PrepareSave(save)) = &request
-            && save.recreate
-            && save.destination.is_none()
-            && self.recreate_request().is_none_or(|observed| {
-                observed.operation != save.operation
-                    || observed.source.buffer != save.buffer
-                    || observed.source.expected != save.expected
-                    || observed.source.baseline != save.baseline
-            })
-        {
-            self.recreation_changed();
+            self.save_changed(save.recreate);
             return None;
         }
         if let EditorRequest::Command(EditorCommand::PrepareSave(save)) = &request
@@ -1316,14 +1301,9 @@ impl EditorSession {
     /// The waiting Save when the view has been typed in since. The runtime has
     /// to hold exactly its text to save it, so the newer text follows later.
     fn save_before_typing(&self) -> Option<&ObservedSave> {
-        match &self.save {
-            Some(SaveRequest::Existing(observed))
-                if self.desired.is_some() && observed.revision < self.snapshot.edited_through =>
-            {
-                Some(observed)
-            }
-            _ => None,
-        }
+        self.save.as_deref().filter(|observed| {
+            self.desired.is_some() && observed.revision < self.snapshot.edited_through
+        })
     }
 
     fn edit_to(&mut self, text: &str) -> Option<EditorCommand> {
@@ -1375,88 +1355,61 @@ impl EditorSession {
 
     fn take_save(&mut self) -> Option<EditorCommand> {
         let head = self.head.as_ref()?;
-        match self.save.take()? {
-            SaveRequest::Existing(observed)
-                if head.dirty
-                    && head.disk_observation == wire::DiskObservation::Present
-                    && self.synced_source().is_some_and(|source| {
-                        source.attachment == observed.source.attachment
-                            && source.buffer == observed.source.buffer
-                            && (source.baseline == observed.source.baseline
-                                || self.own_save
-                                    == Some((observed.source.baseline, source.baseline)))
-                            && (source.expected == observed.source.expected
-                                || observed.pending_edit
-                                    && self.acknowledged_edit.as_ref().is_some_and(
-                                        |(revision, version)| {
-                                            *revision == observed.revision
-                                                && version == &source.expected
-                                        },
-                                    ))
-                    })
-                    && self.snapshot.edited_through >= observed.revision
-                    && self.synced.as_ref() == Some(&observed.text) =>
-            {
-                head.save_counter.checked_add(1).map(|operation| {
-                    EditorCommand::PrepareSave(wire::PrepareSave {
-                        create_parents: false,
-                        buffer: head.buffer,
-                        operation,
-                        expected: head.version.clone(),
-                        baseline: head.baseline,
-                        recreate: false,
-                        destination: None,
-                        overwrite: None,
-                    })
-                })
-            }
-            SaveRequest::Recreate(request)
-                if self.recreate_request().as_ref() == Some(&request) =>
-            {
-                Some(EditorCommand::PrepareSave(wire::PrepareSave {
+        let observed = self.save.take()?;
+        let restore = observed.restore;
+        if (head.dirty || restore)
+            && head.disk_observation == disk_to_save(restore)
+            && self.file_source(restore).is_some_and(|source| {
+                source.attachment == observed.source.attachment
+                    && source.buffer == observed.source.buffer
+                    && (source.baseline == observed.source.baseline
+                        || self.own_save == Some((observed.source.baseline, source.baseline)))
+                    && (source.expected == observed.source.expected
+                        || observed.pending_edit
+                            && self.acknowledged_edit.as_ref().is_some_and(
+                                |(revision, version)| {
+                                    *revision == observed.revision && version == &source.expected
+                                },
+                            ))
+            })
+            && self.snapshot.edited_through >= observed.revision
+            && self.synced.as_ref() == Some(&observed.text)
+        {
+            return head.save_counter.checked_add(1).map(|operation| {
+                EditorCommand::PrepareSave(wire::PrepareSave {
                     create_parents: false,
-                    buffer: request.source.buffer,
-                    operation: request.operation,
-                    expected: request.source.expected,
-                    baseline: request.source.baseline,
-                    recreate: true,
+                    buffer: head.buffer,
+                    operation,
+                    expected: head.version.clone(),
+                    baseline: head.baseline,
+                    recreate: restore,
                     destination: None,
                     overwrite: None,
-                }))
-            }
-            SaveRequest::Recreate(_) => {
-                self.recreation_changed();
-                None
-            }
-            // An earlier save already wrote the text this one asked for.
-            SaveRequest::Existing(observed)
-                if !head.dirty
-                    && head.external.is_none()
-                    && head.disk_observation == wire::DiskObservation::Present
-                    && self.synced.as_ref() == Some(&observed.text) =>
-            {
-                None
-            }
-            SaveRequest::Existing(_) => {
-                self.save_changed();
-                None
-            }
+                })
+            });
         }
+        // An earlier save may already have written the text this one asked for.
+        let written = !head.dirty
+            && head.external.is_none()
+            && head.disk_observation == wire::DiskObservation::Present
+            && self.synced.as_ref() == Some(&observed.text);
+        if !written {
+            self.save_changed(restore);
+        }
+        None
     }
 
-    fn save_changed(&mut self) {
-        self.lose_save("The draft changed before saving. Review it and try again.");
+    fn save_changed(&mut self, restore: bool) {
+        self.lose_save(if restore {
+            "The draft or the file changed before it was restored. Review it and try again."
+        } else {
+            "The draft changed before saving. Review it and try again."
+        });
     }
 
     fn lose_save(&mut self, reason: &str) {
         self.fail(reason.into());
         self.lost_save = true;
-    }
-
-    fn recreation_changed(&mut self) {
-        self.fail(
-            "The file state changed before recreation. Review the draft and try again.".into(),
-        );
     }
 
     fn take_save_as(&mut self) -> Option<EditorCommand> {
@@ -1666,7 +1619,7 @@ impl EditorSession {
                 // A disk conflict, a missing file or a failed save explains
                 // itself on screen.
                 if std::mem::take(&mut self.refused_save) && savable && !self.competing_draft {
-                    self.save_changed();
+                    self.save_changed(false);
                 }
             }
             (command, Ok(EditorValue::Head(head))) => {
@@ -1796,6 +1749,15 @@ impl EditorSession {
     }
 }
 
+/// How the runtime has to see the file for a save to it.
+fn disk_to_save(restore: bool) -> wire::DiskObservation {
+    if restore {
+        wire::DiskObservation::Missing
+    } else {
+        wire::DiskObservation::Present
+    }
+}
+
 fn spliced(text: &str, edit: &TextEdit) -> String {
     let start = edit.start as usize;
     let mut text = text.to_owned();
@@ -1899,6 +1861,7 @@ mod tests {
                 expected: head.version.clone(),
                 baseline: head.baseline,
             },
+            restore: false,
             basis: editor.snapshot.draft_basis.clone(),
             revision,
             pending_edit: revision > editor.snapshot.edited_through,
@@ -2046,7 +2009,7 @@ mod tests {
         assert_eq!(snapshot.text.as_deref(), Some("local draft"));
         assert_eq!(snapshot.disk, Some(wire::DiskObservation::Missing));
         // The idle client has no admitted file attachment for the action.
-        assert!(snapshot.recreate.is_none());
+        assert!(snapshot.restore_source.is_none());
         assert!(matches!(
             EditorSession::new(path.clone(), None).open_command(),
             EditorCommand::Open(request) if request.path == path
@@ -2728,14 +2691,24 @@ mod tests {
         assert!(editor.retry.is_none());
     }
 
-    fn missing_file() -> (EditorSession, ObservedRecreation) {
+    fn missing_file() -> (EditorSession, Arc<ObservedSave>) {
         let (mut editor, _) = conflict();
         let head = editor.head.as_mut().unwrap();
         head.disk_observation = wire::DiskObservation::Missing;
         head.external = None;
-        let observed = editor.recreate_request().unwrap();
-        Arc::make_mut(&mut editor.snapshot).recreate = Some(observed.clone());
+        editor.open = false;
+        let observed = visible_restore(&mut editor);
         (editor, observed)
+    }
+
+    /// What the view sends for Save to restore.
+    fn visible_restore(editor: &mut EditorSession) -> Arc<ObservedSave> {
+        editor.open = false;
+        editor.publish_snapshot(&idle_client(), FilesView::new(1));
+        editor
+            .snapshot
+            .observe_restore(0, "local draft".into())
+            .unwrap()
     }
 
     #[test]
@@ -2744,14 +2717,14 @@ mod tests {
         editor.act(visible_save(&editor, 0, "local draft"));
         assert!(editor.take_save().is_none());
 
-        editor.act(EditorAction::Recreate(observed.clone()));
+        editor.act(EditorAction::Save(Arc::clone(&observed)));
         let Some(EditorCommand::PrepareSave(request)) = editor.take_save() else {
             panic!("confirmed recreation did not prepare");
         };
         assert_eq!(request.buffer, observed.source.buffer);
         assert_eq!(request.expected, observed.source.expected);
         assert_eq!(request.baseline, observed.source.baseline);
-        assert_eq!(request.operation, observed.operation);
+        assert_eq!(request.operation, 1);
         assert!(request.recreate && request.destination.is_none() && request.overwrite.is_none());
         assert_eq!(editor.synced.as_deref(), Some("local draft"));
     }
@@ -2764,9 +2737,8 @@ mod tests {
         let first = Some(files.attach().unwrap());
         editor.reconcile_attachment(first, true, false, None);
         capture(&mut editor, retained.clone(), "local draft");
-        let observed = editor.recreate_request().unwrap();
-        Arc::make_mut(&mut editor.snapshot).recreate = Some(observed.clone());
-        editor.act(EditorAction::Recreate(observed));
+        let observed = visible_restore(&mut editor);
+        editor.act(EditorAction::Save(observed));
         let Some(EditorCommand::PrepareSave(request)) = editor.take_save() else {
             panic!("confirmed recreation did not prepare");
         };
@@ -2837,16 +2809,15 @@ mod tests {
         let first = files.attach().unwrap();
         editor.reconcile_attachment(Some(first), true, false, None);
         capture(&mut editor, retained.clone(), "local draft");
-        let old_recreation = editor.recreate_request().unwrap();
+        let old_recreation = visible_restore(&mut editor);
         let old_source = editor.save_source().unwrap();
 
         let replacement = files.attach().unwrap();
         editor.reconcile_attachment(Some(replacement), true, false, None);
         capture(&mut editor, retained, "local draft");
-        let recreation = editor.recreate_request().unwrap();
+        let recreation = visible_restore(&mut editor);
         let source = editor.save_source().unwrap();
         let snapshot = Arc::make_mut(&mut editor.snapshot);
-        snapshot.recreate = Some(recreation.clone());
         snapshot.save_source = Some(source.clone());
         snapshot.copy_source = Some(source.clone());
         let destination = FilePath::Utf8("copy.txt".into());
@@ -2856,12 +2827,12 @@ mod tests {
             create_parents: false,
         };
 
-        editor.act(EditorAction::Recreate(old_recreation));
+        editor.act(EditorAction::Save(old_recreation));
         editor.act(save_as(old_source));
         assert!(editor.take_save().is_none());
         assert!(editor.take_save_as().is_none());
 
-        editor.act(EditorAction::Recreate(recreation));
+        editor.act(EditorAction::Save(recreation));
         assert!(
             matches!(editor.take_save(), Some(EditorCommand::PrepareSave(request))
             if request.recreate && request.destination.is_none())
@@ -2874,20 +2845,21 @@ mod tests {
     }
 
     #[test]
-    fn changed_disk_or_draft_retires_recreation_before_dispatch_or_busy_retry() {
+    fn changed_disk_retires_recreation_and_later_typing_does_not() {
         let (mut editor, observed) = missing_file();
-        editor.act(EditorAction::Recreate(observed));
+        editor.act(EditorAction::Save(observed));
         editor.head.as_mut().unwrap().disk_observation = wire::DiskObservation::Present;
         assert!(editor.take_save().is_none());
+        assert!(editor.snapshot.error.is_some());
 
         let (mut editor, observed) = missing_file();
         editor.head.as_mut().unwrap().disk_observation = wire::DiskObservation::Unavailable;
-        editor.act(EditorAction::Recreate(observed));
+        editor.act(EditorAction::Save(observed));
         assert!(editor.save.is_none());
-        assert!(editor.recreate_request().is_none());
+        assert!(editor.restore_source().is_none());
 
         let (mut editor, observed) = missing_file();
-        editor.act(EditorAction::Recreate(observed));
+        editor.act(EditorAction::Save(observed));
         let command = editor.take_save().unwrap();
         editor.receive(EditorResult {
             command,
@@ -2897,8 +2869,18 @@ mod tests {
             })),
         });
         draft(&mut editor, 1, "new source draft");
-        assert!(editor.take_retry(None).is_none());
+        let (retry, deadline) = editor.retry.take().unwrap();
+        let EditorRequest::Command(EditorCommand::PrepareSave(request)) = &retry else {
+            panic!("the recreation waits for the busy runtime");
+        };
+        let again = EditorRequest::Command(EditorCommand::PrepareSave(request.clone()));
+        editor.retry = Some((retry, deadline));
+        assert!(matches!(editor.take_retry(editor.attachment),
+            Some(EditorRequest::Command(EditorCommand::PrepareSave(request))) if request.recreate));
         assert_eq!(editor.desired.as_deref(), Some("new source draft"));
+        editor.retry = Some((again, deadline));
+        editor.head.as_mut().unwrap().disk_observation = wire::DiskObservation::Present;
+        assert!(editor.take_retry(editor.attachment).is_none());
     }
 
     #[test]
@@ -3375,10 +3357,15 @@ mod tests {
         assert!(editor.take_retry(attachment).is_none());
         editor.head.as_mut().unwrap().save_counter = original_counter;
 
+        // Later typing is not part of the copy and does not stop it.
         queue_retry(&mut editor);
         draft(&mut editor, 1, "new source draft");
-        assert!(editor.take_retry(attachment).is_none());
+        assert!(editor.take_retry(attachment).is_some());
         assert_eq!(editor.desired.as_deref(), Some("new source draft"));
+
+        queue_retry(&mut editor);
+        editor.head.as_mut().unwrap().version.heads = vec![[7; 32]];
+        assert!(editor.take_retry(attachment).is_none());
     }
 
     #[test]
@@ -3419,7 +3406,8 @@ mod tests {
             })),
         });
         draft(&mut editor, 1, "new source draft");
-        assert!(editor.take_retry(None).is_none());
+        editor.head.as_mut().unwrap().version.heads = vec![[7; 32]];
+        assert!(editor.take_retry(editor.attachment).is_none());
         assert_eq!(editor.desired.as_deref(), Some("new source draft"));
     }
 }

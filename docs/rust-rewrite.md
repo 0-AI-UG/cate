@@ -3138,8 +3138,10 @@ Recreate and Save As:
   rather than accepting an unrelated file with identical bytes. Recreated files
   use mode 0600. As in legacy ConflictBanner, the editor shows "Deleted on
   disk" with Dismiss and Save to restore when the source is observed missing;
-  the action binds the exact revision and next save counter and is retired if
-  draft or disk state changes. Automatic recreation is unsupported.
+  the action binds the shown text and its revision like Save, also while that
+  text is still on its way to the runtime. Later typing stays unsaved. Another
+  participant's edit or a file at the path retires it. Automatic recreation is
+  unsupported.
 - Save As is a create-only save to an explicit destination. Source buffer,
   baseline, conflict evidence and history stay bound to the original path. The
   receipt names the new file so the client opens a distinct buffer. Exact
@@ -3172,10 +3174,13 @@ Editor save behavior:
   Keep both. View diff is pending: Rust has no merge view.
 - Save carries the displayed attachment, draft and baseline. It can be queued
   while the editor's own edit is in flight or awaiting a busy retry;
-  acknowledgment of that edit can advance the Save's causal head. A newer draft
-  retires the request. A busy retry must still match causal head, baseline and
-  next operation. Save As after a busy response resubmits only while the same
-  attachment, source revision, baseline and next operation are current.
+  acknowledgment of that edit can advance the Save's causal head. Later
+  typing waits until the save has ended. A busy retry must still match causal
+  head, baseline and next operation. Save As after a busy response resubmits only
+  while the same attachment, source revision, baseline and next operation are
+  current; later typing does not stop it. Save As opens its dialog also while
+  typed text is on its way to the runtime, and gives the keyboard back to the
+  editor when the copy is written.
 
 Pending: full directory-sync fault injection, manual recovery of divergent or
 partial artifacts, ownership/ACL/xattr preservation.
