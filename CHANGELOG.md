@@ -309,17 +309,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A new Browser or browser tab in the Rust desktop puts the keyboard in its address field, as in Electron.
 - Shortcuts changed in the Rust desktop's Settings work from the start of the app again, not only after the next change.
 - With the keyboard in a web page in the Rust desktop, Command-Z no longer undoes a change to the canvas, and the keys for Open Folder, Repository, Close Other Tabs, Parallel Worktrees, Toggle Keep Awake and the canvas toolbar no longer run them, as in Electron.
+- When the connection drops while you type in the Rust desktop's Editor, it no longer says that the shared draft changed if only you typed. A real change by someone else is still shown.
+
+- If the runtime of the Rust desktop ends while it writes a file, Retry now always decides the save: the file has the saved text, or Retry saves it, or the Editor shows the change from outside. Before, the Editor could stay read-only for good.
+
 - Typing on right after Command-S in the Rust desktop no longer stops the save. The file gets the text as it was at Command-S, and what you typed later stays unsaved.
 
 - Command-S right after typing in the Rust desktop is no longer lost now and then. When a save cannot happen, the Editor says why until you save again.
 
 - Closing a detached window in the Rust desktop asks in that window, not in the main one.
-
-- When the connection drops while you type in the Rust desktop's Editor, it no longer says that the shared draft changed if only you typed. A real change by someone else is still shown.
-
-- If the runtime of the Rust desktop ends while it writes a file, Retry now always decides the save: the file has the saved text, or Retry saves it, or the Editor shows the change from outside. Before, the Editor could stay read-only for good.
-
-- If the runtime of the Rust desktop ends while it writes a file, Retry now always decides the save: the file has the saved text, or Retry saves it, or the Editor shows the change from outside. Before, the Editor could stay read-only for good.
 
 - VoiceOver and other assistive tools on the Mac can find the focused control in Rust desktop windows.
 
