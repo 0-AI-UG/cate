@@ -3508,22 +3508,26 @@ import Vision
                 return
             }
 
-            // Activate this private probe as the second app. No events go to another app.
-            let switcher = NSApplication.shared
-            let policy = switcher.activationPolicy()
-            guard switcher.setActivationPolicy(.regular) else {
-                throw ProbeError("the private focus switcher could not become a regular app")
+            guard let switcherPath = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AX_SWITCHER"],
+                  switcherPath.hasPrefix("/"), switcherPath.hasSuffix(".app"),
+                  let cate = NSRunningApplication(processIdentifier: pid) else {
+                throw ProbeError("the comparison requires its isolated focus switcher bundle")
             }
-            defer { _ = switcher.setActivationPolicy(policy) }
-            let switcherPID = ProcessInfo.processInfo.processIdentifier
+            // Launch the private switcher without sending input to another app.
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = true
+            let switcher = try await NSWorkspace.shared.openApplication(
+                at: URL(fileURLWithPath: switcherPath, isDirectory: true), configuration: config
+            )
+            defer { _ = switcher.terminate() }
             let comparisonDeadline = min(deadline, clock.now.advanced(by: .seconds(10)))
-            switcher.activate()
             let _: Bool = try await waitFor(until: comparisonDeadline, failure: "the private switcher did not become frontmost") {
                 try DisplayState().requireInputSession()
-                return NSWorkspace.shared.frontmostApplication?.processIdentifier == switcherPID ? true : nil
+                return NSWorkspace.shared.frontmostApplication?.processIdentifier == switcher.processIdentifier ? true : nil
             }
             trace("the private switcher became frontmost")
-            guard NSRunningApplication(processIdentifier: pid)?.activate() == true else {
+            guard cate.activate() else {
                 throw ProbeError("the fixture app could not be reactivated")
             }
             let _: Bool = try await waitFor(until: comparisonDeadline, failure: "Cate's original window did not regain focus") {
