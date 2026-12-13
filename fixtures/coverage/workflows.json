@@ -70341,6 +70341,14 @@
         {
           "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
           "test": "discarding_a_worktree_waits_for_one_that_starts"
+        },
+        {
+          "path": "crates/cate-engine/src/workspace/document.rs",
+          "test": "a_reserved_worktree_keeps_only_its_own_bindings_and_starts"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
+          "test": "a_discard_that_waits_leaves_the_terminals_of_other_worktrees_alone"
         }
       ],
       "foundation_scope": "The runtime inventories real Git worktree registrations and distinguishes ready, missing and unverified checkouts. It can forget a verified stale adoption while preserving a replacement directory, Git metadata and branch references. Recovery also preserves competing directories. Native trusted repository coverage includes staged and working changed-file lists, file diffs, checkout history, and branch comparisons through an immutable merge base.",
