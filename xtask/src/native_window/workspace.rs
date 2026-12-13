@@ -1297,9 +1297,11 @@ int main(void) {
                 "else printf 'CATEPTYKEYMISMATCH\\n'; fi; ",
                 // Without Kitty modes Shift-Return is legacy CSI u.
                 "/bin/stty -icanon -echo min 0 time 80 || exit; ",
-                "received=$(/bin/dd bs=1 count=7 2>/dev/null); ",
-                "if [ \"$received\" = \"$(printf '\\033[13;2u')\" ]; then printf 'CATEPTYSHIFTENTER\\n'; ",
-                "else printf 'CATEPTYSHIFTMISMATCH\\n'; printf '%s' \"$received\" | /usr/bin/od -An -tx1; fi; ",
+                "shift_bytes=\"$HOME/cate-shift-return.raw\"; ",
+                "/bin/dd bs=1 count=7 of=\"$shift_bytes\" 2>/dev/null; ",
+                "if printf '\\033[13;2u' | /usr/bin/cmp -s \"$shift_bytes\" -; then printf 'CATEPTYSHIFTENTER\\n'; ",
+                "else printf 'CATEPTYSHIFTMISMATCH\\n'; fi; ",
+                "/usr/bin/od -An -v -tx1 \"$shift_bytes\"; ",
                 "/bin/stty sane; IFS= read -r keep",
             )),
             FixtureKind::TerminalFit => Some(concat!(
