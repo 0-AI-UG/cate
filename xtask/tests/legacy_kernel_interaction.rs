@@ -76,7 +76,7 @@ fn desktop_sessions_and_workspace_worker_do_not_invoke_native_ui_ports() {
         assert!(path.is_file() && session_source(&path), "{owner}");
     }
 
-    let native_picker = shell.join("canvas/terminal_prompt_queue.rs");
+    let native_picker = shell.join("settings_pages.rs");
     assert!(!session_source(&native_picker));
     assert!(
         !native_ui_calls(&shell, &|path| path == native_picker).is_empty(),

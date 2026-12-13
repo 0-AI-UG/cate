@@ -3823,7 +3823,8 @@ mod tests {
     #[test]
     fn full_wire_map_defers_fairly_and_cancels_without_sending_unpublished_requests() {
         let mut session = LocalDocumentSession::new(ClientId::new("queue-fixture").unwrap());
-        for id in 1..=16 {
+        let capacity = cate_client::MAX_PENDING_REQUESTS;
+        for id in 1..=capacity as u64 {
             session
                 .queue_control(RequestOwner::Document, request(id))
                 .unwrap();
@@ -3842,7 +3843,7 @@ mod tests {
         session
             .queue_control(RequestOwner::Document, Message::Cancel { id: 1 })
             .unwrap();
-        assert_eq!(session.outbound.len(), 15);
+        assert_eq!(session.outbound.len(), capacity - 1);
         assert!(
             session
                 .outbound
@@ -3874,6 +3875,6 @@ mod tests {
         session.disconnect();
         assert!(session.outbound.is_empty());
         assert!(session.deferred.is_empty());
-        assert_eq!(session.requests.available(), 16);
+        assert_eq!(session.requests.available(), capacity);
     }
 }
