@@ -662,8 +662,11 @@ in Git history and the sibling checkout.
 - Editing in `contenteditable`, which many web editors use: an element with
   it takes no typed text, paste, cut or deletion. Its page sees the key and the
   paste event. Servo 0.8.0 types and deletes there only with its preference
-  `dom_exec_command_enabled`, which the host does not set. Paste and cut are
-  missing in Servo. `browser_key_presses` holds the test for both points.
+  `dom_exec_command_enabled`, which the host leaves off: text typed over a
+  selection gets `<font size="7">`, Backspace cuts an emoji in half, and one key
+  can end or hang the page. The clipboard rule holds with it. Paste and cut are
+  missing in Servo. `browser_key_presses` and the live probe
+  `an_editable_element_keeps_a_persons_text_whole_in_a_live_page` hold the tests.
 - Rich text, images or files on the clipboard.
 - Remaining favicon formats and favicon display in Browser library rows.
 - Whole-document PDF Command-A and Command-C.

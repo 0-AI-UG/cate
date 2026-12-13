@@ -4,6 +4,7 @@
 use super::{DEADLINE, LoopbackRenderer, evaluate_script, loopback_page::LoopbackPage};
 use cate_protocol::browser_host::{PageKeyModifiers, PageKeyPress, PageKeyUse, ProbeFrameStatus};
 use serde_json::{Value, json};
+use servo::{DevicePoint, InputEvent, MouseButton, MouseButtonAction, MouseButtonEvent};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -27,16 +28,22 @@ struct Page {
 }
 
 impl Page {
-    fn open(profile: &std::path::Path) -> Self {
+    fn open(edit_commands: bool) -> Self {
+        let profile = PathBuf::from(std::env::var_os("CATE_SERVO_KEYS_PROBE_PROFILE").unwrap());
+        assert!(profile.is_absolute() && profile.read_dir().unwrap().next().is_none());
         let deadline = Instant::now() + DEADLINE;
         let page = LoopbackPage::start_with(deadline, Some(PAGE), 0).unwrap();
         let url = Url::parse(&format!("http://{}/frame", page.address)).unwrap();
-        let mut renderer = LoopbackRenderer::new(profile, url.clone());
+        let mut renderer = LoopbackRenderer::new(&profile, url.clone());
         // Pages have no script clipboard by default. With one, the delegate
         // alone has to keep them out.
         renderer
             .servo
             .set_preference("dom_async_clipboard_enabled", servo::PrefValue::Bool(true));
+        renderer.servo.set_preference(
+            "dom_exec_command_enabled",
+            servo::PrefValue::Bool(edit_commands),
+        );
         renderer
             .render(page, &url, deadline, |_, complete| Ok(complete))
             .unwrap();
@@ -63,6 +70,30 @@ impl Page {
 
     fn press(&self, held: &str, key: &str, code: &str) -> (PageKeyUse, Option<String>) {
         self.send(press(held, key, code)).unwrap()
+    }
+
+    fn click(&self, x: f32, y: f32) {
+        for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
+            self.renderer
+                .view
+                .notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                    action,
+                    MouseButton::Primary,
+                    DevicePoint::new(x, y).into(),
+                )));
+        }
+    }
+
+    /// Gives a new editable element the keyboard, with `text` up to the caret
+    /// or from `start` to `end` selected.
+    fn edit(&self, html: &str, start: u32, end: u32) {
+        let html = json!(html);
+        self.run(&format!(
+            "document.querySelector('#rich')?.remove();
+            document.body.insertAdjacentHTML('beforeend', {html}); rich.focus();
+            window.text = document.createTreeWalker(rich, NodeFilter.SHOW_TEXT).nextNode();
+            getSelection().setBaseAndExtent(text, {start}, text, {end}); 0"
+        ));
     }
 
     /// What the page saw since the last call, once every key is up again.
@@ -104,9 +135,7 @@ fn paste(key: &str, text: &str) -> PageKeyPress {
 #[ignore = "requires an explicit private candidate profile"]
 fn a_live_page_takes_every_key_and_sees_the_clipboard_only_in_a_persons_paste() {
     use PageKeyUse::{Unknown, Unused, Used};
-    let profile = PathBuf::from(std::env::var_os("CATE_SERVO_KEYS_PROBE_PROFILE").unwrap());
-    assert!(profile.is_absolute() && profile.read_dir().unwrap().next().is_none());
-    let page = Page::open(&profile);
+    let page = Page::open(false);
 
     // Select all, copy, cut and paste by key.
     page.run("field.focus(); field.value = 'alpha beta'; field.setSelectionRange(0, 0); 0");
@@ -271,4 +300,150 @@ fn a_live_page_takes_every_key_and_sees_the_clipboard_only_in_a_persons_paste() 
     assert_eq!(page.run("field.value"), json!(""));
     assert_eq!(page.send(paste("v", "next")), Ok((Used, None)));
     assert_eq!(page.run("field.value"), json!("next"));
+}
+
+/// With `document.execCommand` in the page, only the person's own press still
+/// reaches the clipboard.
+#[test]
+#[ignore = "requires an explicit private candidate profile"]
+fn edit_commands_give_a_script_no_clipboard() {
+    let page = Page::open(true);
+    page.run(
+        "window.ran = []; window.attempt = when => {
+            for (const command of ['copy', 'cut', 'paste'])
+                ran.push([when, document.execCommand(command), document.queryCommandEnabled(command)]);
+        }; 0",
+    );
+    let refused = |when: &str| {
+        json!([
+            [when, false, false],
+            [when, false, false],
+            [when, false, false]
+        ])
+    };
+
+    // Without a gesture, in a click and in a key that is no copy.
+    page.edit("<div id=rich contenteditable>private text</div>", 0, 12);
+    page.run("attempt('script'); 0");
+    assert_eq!(page.run("ran.splice(0)"), refused("script"));
+    page.run(
+        "document.body.insertAdjacentHTML('beforeend',
+            '<button id=cover style=\"position:fixed;inset:0;width:100%;height:100%\">c</button>');
+        cover.onmousedown = event => event.preventDefault();
+        cover.onclick = event => event.isTrusted && attempt('click'); 0",
+    );
+    let deadline = Instant::now() + DEADLINE;
+    while page.run("ran.length") == json!(0.0) {
+        assert!(Instant::now() < deadline, "the click reaches the button");
+        page.renderer.servo.spin_event_loop();
+        if page.renderer.ready.ready.replace(false) {
+            page.renderer.view.paint();
+        }
+        page.click(32.0, 32.0);
+    }
+    assert_eq!(page.run("ran.slice(0, 3)"), refused("click"));
+    page.run(
+        "cover.remove(); ran.length = 0; rich.focus(); getSelection().selectAllChildren(rich);
+        addEventListener('keydown', () => attempt('key'), {once: true}); 0",
+    );
+    assert_eq!(page.press("command", "k", "KeyK").1, None);
+    assert_eq!(page.run("ran.splice(0)"), refused("key"));
+
+    // In the person's paste the page has the text in its paste event alone.
+    page.run(
+        "addEventListener('keydown', () => attempt('keydown'), {once: true});
+        addEventListener('paste', event => {
+            window.pasted = event.clipboardData.getData('text/plain'); attempt('paste');
+        }, {once: true}); 0",
+    );
+    page.send(paste("v", "lent")).unwrap();
+    assert_eq!(page.run("pasted"), json!("lent"));
+    assert_eq!(page.run("ran.slice(0, 3)"), refused("keydown"));
+    assert_eq!(page.run("ran.splice(0).slice(3)"), refused("paste"));
+    page.run("attempt('later'); 0");
+    assert_eq!(page.run("ran.splice(0)"), refused("later"));
+
+    // A password stays in its field.
+    page.run(
+        "secret.focus(); secret.value = 'hunter2'; secret.select(); attempt('password');
+        addEventListener('keydown', () => attempt('copy key'), {once: true}); 0",
+    );
+    assert_eq!(page.run("ran.splice(0)"), refused("password"));
+    assert_eq!(page.press("command", "c", "KeyC").1, None);
+    assert_eq!(page.run("ran.splice(0)"), refused("copy key"));
+    assert_eq!(page.press("command", "x", "KeyX").1, None);
+    assert_eq!(page.run("secret.value"), json!("hunter2"));
+}
+
+/// What an editable element has to do before `RenderEnvironment::new` may turn
+/// `dom_exec_command_enabled` on. Lists everything that is wrong.
+#[test]
+#[ignore = "gap: browser-rich-text-editing"]
+fn an_editable_element_keeps_a_persons_text_whole_in_a_live_page() {
+    let page = Page::open(true);
+    let mut wrong = Vec::new();
+    let mut check =
+        |what: &str, html: &str, at: (u32, u32), keys: &[(&str, &str)], expected: &str| {
+            page.edit(html, at.0, at.1);
+            for (held, key) in keys {
+                page.press(held, key, "");
+            }
+            // Servo types in a later task, sometimes after the press is over.
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let mut seen = page.run("rich.innerHTML");
+            while seen != json!(expected) && Instant::now() < deadline {
+                seen = page.run("rich.innerHTML");
+            }
+            if seen != json!(expected) {
+                wrong.push(format!("{what}: {seen} instead of {expected:?}"));
+            }
+        };
+    let div = |text: &str| format!("<div id=rich contenteditable>{text}</div>");
+    let (enter, back) = (("", "Enter"), ("", "Backspace"));
+    check(
+        "typing",
+        &div("ab"),
+        (2, 2),
+        &[("", "c"), ("", "é")],
+        "abcé",
+    );
+    check("Option", &div("ab"), (2, 2), &[("option", "™")], "ab™");
+    check("Backspace", &div("ab"), (2, 2), &[back], "a");
+    check("Delete", &div("ab"), (0, 0), &[("", "Delete")], "b");
+    check(
+        "Enter in a paragraph",
+        &div("<p>ab</p>"),
+        (1, 1),
+        &[enter],
+        "<p>a</p><p>b</p>",
+    );
+    check(
+        "Enter in plain text",
+        &div("ab"),
+        (1, 1),
+        &[enter],
+        "a<div>b</div>",
+    );
+    check(
+        "typing over a selection",
+        &div("abc"),
+        (1, 2),
+        &[("", "x")],
+        "axc",
+    );
+    check(
+        "Backspace after an emoji",
+        &div("a🙂"),
+        (3, 3),
+        &[back],
+        "a",
+    );
+    // Editors keep comments in an empty element. This one comes last: the page
+    // may not survive it.
+    page.run("rich.innerHTML = '<!--c-->'; getSelection().selectAllChildren(rich); 0");
+    page.press("", "x", "KeyX");
+    if evaluate_script(&page.renderer, "rich.textContent").is_err() {
+        wrong.push("typing over a comment ended the page".into());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
