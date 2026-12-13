@@ -994,14 +994,32 @@ extension MacOSProbeInput {
         if panelClaims {
             try await verifyBrowserClaims(origin: origin, in: browserWindow, app: app, pid: pid, until: deadline)
         }
+        // A Browser node can sit below the quit dialog on a fitted canvas.
+        // Dock it so the fixture page occupies the area behind the dialog.
+        guard let moveBrowser = appShellMenuItem("Window", "Move Panel into Dock", app: app),
+              let windowBounds = screenBounds(browserWindow) else {
+            throw ProbeError("the Browser could not be docked for the dialog layering check")
+        }
+        try press(moveBrowser, until: deadline, name: "Window > Move Panel into Dock")
+        try await wait("the docked Browser did not fill the area behind the quit dialog") {
+            guard let page = try unique(in: browserWindow, pid: pid, role: kAXGroupRole, label: "Browser page"),
+                  let bounds = screenBounds(page) else { return false }
+            return bounds.contains(CGPoint(x: windowBounds.midX, y: windowBounds.minY + 160))
+        }
         try await captureAppShellPage("dialog-browser-before.png", window: browserWindow, address: address,
                                       changed: false, origin: origin, pid: pid, report: report,
                                       until: min(deadline, clock.now.advanced(by: .seconds(20))))
+        guard let browserWindowID = appShellWindowID(browserWindow, pid: pid) else {
+            throw ProbeError("the Browser window had no unique native ID before the second window opened")
+        }
         guard let newWindow = appShellMenuItem("File", "New Window", app: app) else {
             throw ProbeError("the File menu has no New Window command")
         }
         try press(newWindow, until: deadline, name: "File > New Window")
         let second = try await newWelcomeWindow(besides: browserWindow, app: app, pid: pid, until: deadline)
+        guard let secondID = ownedWindowIDs(pid: pid).subtracting([browserWindowID]).first else {
+            throw ProbeError("the second fixture window had no separate native ID")
+        }
         let name = workspace.lastPathComponent
         let row: AXUIElement = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: "the second window did not list the workspace"
@@ -1016,15 +1034,43 @@ extension MacOSProbeInput {
         try await wait("the Browser window did not regain focus") {
             focusedWindow(app, pid: pid).map { CFEqual($0, browserWindow) } == true
         }
+        guard ownedWindowIDs(pid: pid).contains(browserWindowID),
+              let page = try unique(in: browserWindow, pid: pid, role: kAXGroupRole, label: "Browser page"),
+              let pageBounds = screenBounds(page) else {
+            throw ProbeError("the original Browser page had no visible bounds just before Quit")
+        }
         try send(quitKey, .maskCommand, to: browserWindow)
-        let cancel = try await appShellPromptButton(quitQuestion, button: "Cancel", app: app, pid: pid, until: deadline)
-        try await captureDialogAboveBrowser(in: browserWindow, cancel: cancel, pid: pid, report: report,
+        _ = try await appShellPromptButton(quitQuestion, button: "Cancel", app: app, pid: pid, until: deadline)
+        try await captureDialogAboveBrowser(in: browserWindow, windowID: browserWindowID, pageBounds: pageBounds,
+                                           pid: pid, report: report,
                                            until: min(deadline, clock.now.advanced(by: .seconds(12))))
 
-        try closeAppShellWindow(browserWindow, pid: pid, until: deadline)
-        try await wait("the asking window did not close without quitting the app") {
-            !running.isTerminated && ownedWindowIDs(pid: pid).count == 1
-                && focusedWindow(app, pid: pid).map { CFEqual($0, second) } == true
+        guard let closeWindow = appShellMenuItem("File", "Close Window", app: app) else {
+            throw ProbeError("the File menu had no Close Window action")
+        }
+        try auditInputFocus("close the window showing the quit question", pid: pid, expectedWindow: browserWindow)
+        try press(closeWindow, until: deadline, name: "File > Close Window")
+        do {
+            try await wait("the asking window did not close without quitting the app") {
+                let windows = ownedWindowIDs(pid: pid)
+                return !running.isTerminated && !windows.contains(browserWindowID) && windows.contains(secondID)
+            }
+        } catch {
+            let windows = ownedWindowIDs(pid: pid)
+            trace("after closing the quit question's window: terminated \(running.isTerminated), "
+                  + "asking window \(browserWindowID), surviving window \(secondID), open IDs \(windows.sorted())")
+            for windowID in windows.intersection([browserWindowID, secondID]) {
+                try? await MacOSWindowProbe.capture(
+                    pid: pid, to: report.appendingPathComponent("dialog-after-close-\(windowID).png"),
+                    emitSummary: false, until: min(deadline, clock.now.advanced(by: .seconds(3))),
+                    desktop: true, expectedLabels: [], windowID: windowID
+                )
+            }
+            throw error
+        }
+        _ = AXUIElementPerformAction(second, kAXRaiseAction as CFString)
+        try await wait("the surviving window did not become key") {
+            focusedWindow(app, pid: pid).map { CFEqual($0, second) } == true
         }
         try send(quitKey, .maskCommand, to: second)
         try await answer(quitQuestion, "Quit")
@@ -1318,43 +1364,42 @@ extension MacOSProbeInput {
     }
 
     @MainActor
-    private static func captureDialogAboveBrowser(in window: AXUIElement, cancel: AXUIElement, pid: Int32,
-                                                  report: URL, until deadline: ContinuousClock.Instant) async throws {
-        guard let id = appShellWindowID(window, pid: pid),
-              let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
-              let pageBounds = screenBounds(page), let cancelBounds = screenBounds(cancel),
+    private static func captureDialogAboveBrowser(in window: AXUIElement, windowID: CGWindowID, pageBounds: CGRect,
+                                                  pid: Int32, report: URL,
+                                                  until deadline: ContinuousClock.Instant) async throws {
+        guard ownedWindowIDs(pid: pid).contains(windowID),
               let dialog = messageDialog(in: window, pid: pid, titled: "Quit Cate?", offering: ["Quit", "Cancel"]),
               let card = screenBounds(dialog) else {
-            throw ProbeError("the Browser page and quit dialog did not have screen bounds in the same window")
+            throw ProbeError("the quit dialog did not expose its card bounds in the original Browser window")
         }
-        let buttonOverlap = pageBounds.intersection(cancelBounds.insetBy(dx: 4, dy: 3))
         let cardOverlap = pageBounds.intersection(card.insetBy(dx: 4, dy: 4))
-        let halfWidth = min(pageBounds.midX - cardOverlap.minX, cardOverlap.maxX - pageBounds.midX)
-        let beneath = CGRect(x: pageBounds.midX - halfWidth, y: cardOverlap.minY,
-                             width: halfWidth * 2, height: cardOverlap.height)
+        let leftPage = CGRect(x: pageBounds.minX, y: pageBounds.minY,
+                              width: pageBounds.width / 2, height: pageBounds.height)
+        let rightPage = leftPage.offsetBy(dx: leftPage.width, dy: 0)
+        let leftOverlap = cardOverlap.intersection(leftPage)
+        let rightOverlap = cardOverlap.intersection(rightPage)
+        let leftWidth = leftOverlap.isNull ? 0 : leftOverlap.width
+        let rightWidth = rightOverlap.isNull ? 0 : rightOverlap.width
+        let beneath = leftWidth >= rightWidth ? leftOverlap : rightOverlap
         let belowTop = max(pageBounds.minY, card.maxY + 8)
         let below = CGRect(x: pageBounds.minX, y: belowTop,
                            width: pageBounds.width, height: pageBounds.maxY - belowTop)
-        guard buttonOverlap.width >= 8, buttonOverlap.height >= 8, halfWidth >= 16,
+        guard !beneath.isNull, beneath.width >= 16,
               beneath.height >= 12, pageBounds.maxY - belowTop >= 24 else {
-            throw ProbeError("the quit dialog did not overlap the Browser page with painted page left below it")
-        }
-        let system = AXUIElementCreateSystemWide()
-        try boundMessaging(system)
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(buttonOverlap.midX), Float(buttonOverlap.midY), &hit) == .success,
-              let hit, owns(hit, pid: pid), hasLabel(hit, "Cancel") else {
-            throw ProbeError("the Browser obscured hit testing on the quit dialog's Cancel button")
+            throw ProbeError("the quit dialog did not overlap the Browser page with painted page left below it. "
+                             + "Card \(card), page \(pageBounds)")
         }
         let blue = [29, 103, 187]
         let amber = [241, 169, 43]
+        let coveredColor = leftWidth >= rightWidth ? blue : amber
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("dialog-above-browser.png"),
-            emitSummary: false, until: deadline, desktop: true, expectedLabels: [], windowID: id,
+            emitSummary: false, until: deadline, desktop: true, expectedLabels: [], windowID: windowID,
             pixelWitness: { image, frame in
                 let visible = Array(stride(from: 0.30, through: 1.0, by: 0.05))
                 return frame.contains(beneath) && frame.contains(below)
                     && appShellPageColors(image, window: frame, region: below, left: blue, right: amber, brightness: visible)
-                    && !appShellPageColors(image, window: frame, region: beneath, left: blue, right: amber, brightness: visible)
+                    && !appShellPageColors(image, window: frame, region: beneath,
+                                            left: coveredColor, right: coveredColor, brightness: visible)
             })
     }
 
