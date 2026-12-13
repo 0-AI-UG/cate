@@ -10,11 +10,7 @@ use super::{
     node_dock::{DockOwner, NodeBodies, placeholder},
     window_dock::{DisplayBounds, DockDemand},
 };
-use crate::native_ui::{
-    app_menu::{CloseWindow, RunCommand},
-    design,
-    palette::ShellCommand,
-};
+use crate::native_ui::{app_menu::RunCommand, design, palette::ShellCommand};
 use cate_model::{
     DockId, PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames,
 };
@@ -30,11 +26,18 @@ use std::{collections::BTreeSet, sync::Arc};
 const DEFAULT_SIZE: (f32, f32) = (640.0, 480.0);
 
 /// The view of one detached document window.
-pub(super) struct DetachedWindow {
+pub(in crate::native_ui) struct DetachedWindow {
     canvas: WeakEntity<WorkspaceCanvas>,
     window: WindowId,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+impl DetachedWindow {
+    /// Whether File › Close Window closes it now, like its close button.
+    pub(in crate::native_ui) fn should_close(&self, window: &mut Window, cx: &mut App) -> bool {
+        close_detached(&self.canvas, &self.window, window, cx)
+    }
 }
 
 impl Render for DetachedWindow {
@@ -76,12 +79,6 @@ impl Render for DetachedWindow {
                 });
                 if !ran {
                     cx.propagate();
-                }
-            }))
-            // File › Close Window closes it like its close button.
-            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
-                if close_detached(&this.canvas, &this.window, window, cx) {
-                    window.remove_window();
                 }
             }));
         let Some(canvas) = self.canvas.upgrade() else {

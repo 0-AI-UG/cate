@@ -9,6 +9,7 @@ use crate::native_ui::{
     editor::MarkdownWebLink,
     shell::{OpenSettingsPage, SettingsPage},
     shortcuts,
+    window_view::shows,
     worker::{
         AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus,
         BrowserPageSource, Request,
@@ -1688,10 +1689,8 @@ impl WorkspaceCanvas {
         let current = state.viewport;
         let can_open_tab = state.tabs.len() < MAX_BROWSER_TABS;
         let bookmarks = Arc::clone(&self.browser_chrome.data.bookmarks);
-        let detached_workspace = window
-            .window_handle()
-            .downcast::<super::detached::DetachedWindow>()
-            .map(|_| self.folder.clone());
+        let detached_workspace =
+            shows::<super::detached::DetachedWindow>(window, cx).then(|| self.folder.clone());
         Button::new(format!("browser-menu-{}", panel.as_str()))
             .ghost()
             .small()

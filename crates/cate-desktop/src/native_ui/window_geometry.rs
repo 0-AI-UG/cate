@@ -4,7 +4,7 @@
 //! kept whole on a connected display. Each further main window
 //! cascades from the frontmost one (macOS convention).
 
-use super::{Request, WorkspacesView};
+use super::{Request, WorkspacesView, window_view::view_in};
 use gpui_kit::{App, Bounds, Context, Pixels, Task, Window, point, px, size};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio::sync::watch;
@@ -85,7 +85,9 @@ pub(super) fn cascaded(cx: &mut App) -> Option<Bounds<Pixels>> {
     let front = cx
         .window_stack()?
         .into_iter()
-        .filter_map(|handle| handle.downcast::<WorkspacesView>())
+        .filter(|handle| view_in::<WorkspacesView>(*handle, cx).is_some())
+        .collect::<Vec<_>>()
+        .into_iter()
         .find_map(|handle| handle.update(cx, |_, window, _| window.bounds()).ok())?;
     let displays: Vec<_> = cx
         .displays()

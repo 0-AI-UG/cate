@@ -8,20 +8,20 @@ mod legacy_renderer;
 
 use super::{
     WorkspacesView, app_updates,
-    canvas::{CanvasCommand, PanelAction},
+    canvas::{CanvasCommand, DetachedWindow, PanelAction},
     leaving::{self, Leaving, StoppingWorkspace},
     palette::{self, ShellCommand},
     panel_commands,
     quit_blockers::{QuitBlockers, quit_prompt},
     shell::SettingsPage,
+    window_view::{active_main, view_in},
     worker::Request,
 };
 use cate_desktop::DesktopWorkspace;
 use cate_model::{PanelClaim, interaction::CanvasAction};
 use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, Context, Global, InteractiveElement, KeyBinding, KeyDownEvent,
-    Menu, MenuItem, OsAction, PromptLevel, SystemMenuType, WeakEntity, Window, actions,
-    base::input,
+    Menu, MenuItem, OsAction, PromptLevel, SystemMenuType, Window, actions, base::input,
 };
 use std::time::Duration;
 
@@ -188,39 +188,72 @@ fn show_about_panel() {
     }
 }
 
-/// Window › Main Window brings the main window to the front from a
-/// detached panel window (legacy `showMainWindow`).
-pub(super) fn attach_main_window(
-    window: AnyWindowHandle,
-    view: WeakEntity<WorkspacesView>,
-    cx: &mut App,
-) {
-    cx.on_action(move |_: &ShowMainWindow, cx| {
-        let _ = window.update(cx, |_, window, _| window.activate_window());
-    });
-    let settings_view = view.clone();
-    cx.on_action(move |action: &OpenDetachedBrowserSettings, cx| {
-        let _ = window.update(cx, |_, window, cx| {
-            let opened = settings_view.update(cx, |view, cx| {
-                if matches!(&view.snapshot.screen, super::Screen::Workspace { folder, .. } if folder == &action.0)
-                {
-                    view.open_settings(SettingsPage::Browser, cx);
-                    return true;
+/// Actions of the app itself and of its windows, which also run while a
+/// question covers a window's content.
+pub(super) fn install_window_actions(cx: &mut App) {
+    // Legacy `closeWindow`: like the window's close button.
+    cx.on_action(|_: &CloseWindow, cx| {
+        cx.defer(|cx| {
+            let Some(window) = cx.active_window() else {
+                return;
+            };
+            let main = view_in::<WorkspacesView>(window, cx);
+            let detached = view_in::<DetachedWindow>(window, cx);
+            let _ = window.update(cx, |_, window, cx| {
+                let closes = match (main, detached) {
+                    (Some(main), _) => {
+                        main.update(cx, |view, cx| view.should_close_window(window, cx))
+                    }
+                    (None, Some(detached)) => {
+                        detached.update(cx, |view, cx| view.should_close(window, cx))
+                    }
+                    (None, None) => return,
+                };
+                if closes {
+                    window.remove_window();
                 }
-                false
             });
-            if opened.unwrap_or(false) {
-                window.activate_window();
+        });
+    });
+    // Window › Main Window brings the main window to the front from a
+    // detached panel window (legacy `showMainWindow`).
+    cx.on_action(|_: &ShowMainWindow, cx| {
+        cx.defer(|cx| {
+            if let Some((window, _)) = active_main(cx) {
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+            }
+        });
+    });
+    cx.on_action(|action: &OpenDetachedBrowserSettings, cx| {
+        let wanted = action.0.clone();
+        cx.defer(move |cx| {
+            let shown = cx.windows().into_iter().find_map(|window| {
+                let view = view_in::<WorkspacesView>(window, cx)?;
+                matches!(&view.read(cx).snapshot.screen,
+                    super::Screen::Workspace { folder, .. } if *folder == wanted)
+                .then_some((window, view))
+            });
+            if let Some((window, view)) = shown {
+                let _ = window.update(cx, |_, window, cx| {
+                    view.update(cx, |view, cx| view.open_settings(SettingsPage::Browser, cx));
+                    window.activate_window();
+                });
             }
         });
     });
     // Every quit path (Quit Cate, Command-Q, the Dock, an Apple Event) asks
-    // here. Without the window the app quits at once.
-    cx.on_should_quit(move |cx| {
+    // here. Without a main window the app quits at once.
+    cx.on_should_quit(|cx| {
+        if matches!(cx.try_global(), Some(QuitGate::Confirmed)) {
+            return true;
+        }
+        let Some((window, view)) = active_main(cx) else {
+            return true;
+        };
         let asked = window.update(cx, |_, window, cx| {
             view.update(cx, |view, cx| view.should_quit(window, cx))
         });
-        !matches!(asked, Ok(Ok(false)))
+        asked.unwrap_or(true)
     });
 }
 
@@ -229,8 +262,8 @@ pub(super) fn attach_main_window(
 enum QuitGate {
     #[default]
     Ask,
-    /// The question is on screen; further requests wait for its answer.
-    Asking,
+    /// This window asks; further requests wait for its answer.
+    Asking(AnyWindowHandle),
     /// The user chose Quit, or Cate quits on its own.
     Confirmed,
 }
@@ -398,12 +431,6 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
             view.escape_overlay(event, window, cx)
         }))
         .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
-        // Legacy `closeWindow`: like the window's close button.
-        .on_action(cx.listener(|view, _: &CloseWindow, window, cx| {
-            if view.should_close_window(window, cx) {
-                window.remove_window();
-            }
-        }))
         .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
         .on_action(cx.listener(|view, _: &ShowWhatsNew, _, cx| view.toggle_whats_new(cx)))
         .on_action(
@@ -524,9 +551,14 @@ impl WorkspacesView {
         match cx.try_global::<QuitGate>().copied().unwrap_or_default() {
             QuitGate::Confirmed => return true,
             // A Dock quit may come while Cate is in the background.
-            QuitGate::Asking => window.activate_window(),
+            QuitGate::Asking(asking) if asking == window.window_handle() => {
+                window.activate_window();
+            }
+            QuitGate::Asking(asking) => {
+                let _ = asking.update(cx, |_, window, _| window.activate_window());
+            }
             QuitGate::Ask => {
-                cx.set_global(QuitGate::Asking);
+                cx.set_global(QuitGate::Asking(window.window_handle()));
                 self.ask_to_quit(window, cx);
             }
         }
@@ -538,10 +570,9 @@ impl WorkspacesView {
         let mut windows = vec![self.requests.clone()];
         for other in cx.windows() {
             if other.window_id() != this_window
-                && let Some(other) = other.downcast::<Self>()
-                && let Ok(view) = other.read(cx)
+                && let Some(view) = view_in::<Self>(other, cx)
             {
-                windows.push(view.requests.clone());
+                windows.push(view.read(cx).requests.clone());
             }
         }
         let answers: Vec<_> = windows
@@ -622,7 +653,7 @@ impl WorkspacesView {
         let last = !cx
             .windows()
             .iter()
-            .any(|other| other.window_id() != this_window && other.downcast::<Self>().is_some());
+            .any(|other| other.window_id() != this_window && view_in::<Self>(*other, cx).is_some());
         if last {
             return self.should_quit(window, cx);
         }

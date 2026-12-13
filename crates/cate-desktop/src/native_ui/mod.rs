@@ -73,6 +73,7 @@ mod terminal_settings;
 mod unresponsive;
 mod whats_new;
 mod window_geometry;
+mod window_view;
 mod worker;
 mod workspace_opening;
 mod workspace_picker;
@@ -268,13 +269,6 @@ pub(super) fn run() -> io::Result<()> {
     // Paths and links opened with the app arrive before and after launch.
     let (opened_urls, mut opened) = mpsc::unbounded_channel::<Vec<String>>();
     let open_requests = requests.clone();
-    let main_view = Rc::new(RefCell::new(
-        None::<(
-            gpui_kit::AnyWindowHandle,
-            gpui_kit::WeakEntity<WorkspacesView>,
-        )>,
-    ));
-    let opened_main_view = main_view.clone();
     let application = gpui_kit::application()
         .with_assets(design::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed);
@@ -301,16 +295,19 @@ pub(super) fn run() -> io::Result<()> {
             cx.set_global(supervisor);
         }
         app_menu::install(cx);
+        app_menu::install_window_actions(cx);
         canvas::bind_browser_keys(cx);
         // A clicked system alert focuses its window and shows its terminal.
         cx.on_system_notification_response(|response, cx| {
             for window in cx.windows() {
-                let Some(window) = window.downcast::<WorkspacesView>() else {
+                let Some(view) = window_view::view_in::<WorkspacesView>(window, cx) else {
                     continue;
                 };
                 if window
-                    .update(cx, |view, window, cx| {
-                        view.open_system_alert(&response.tag, window, cx)
+                    .update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.open_system_alert(&response.tag, window, cx)
+                        })
                     })
                     .unwrap_or(false)
                 {
@@ -394,17 +391,11 @@ pub(super) fn run() -> io::Result<()> {
                     recent_screenshots,
                     cx,
                 );
-                match opened {
-                    Ok((window, view)) => {
-                        *opened_main_view.borrow_mut() = Some((window, view.downgrade()));
-                        app_menu::attach_main_window(window, view.downgrade(), cx)
-                    }
-                    Err(error) => {
-                        *window_error.borrow_mut() =
-                            Some(format!("Opening the workspace window: {error}"));
-                        cx.quit();
-                        return;
-                    }
+                if let Err(error) = opened {
+                    *window_error.borrow_mut() =
+                        Some(format!("Opening the workspace window: {error}"));
+                    cx.quit();
+                    return;
                 }
                 // An app that starts again has its other windows back too.
                 for window in reopened {
@@ -442,12 +433,18 @@ pub(super) fn run() -> io::Result<()> {
                 for url in urls {
                     match open_requests::classify(&url) {
                         Some(open_requests::OpenRequest::Folder(path)) => {
-                            let _ = open_requests.send(Request::Open(path)).await;
+                            // The first window may be closed by now.
+                            let main = cx.update(|cx| {
+                                let (_, view) = window_view::active_main(cx)?;
+                                Some(view.read(cx).requests.clone())
+                            });
+                            let requests = main.unwrap_or_else(|| open_requests.clone());
+                            let _ = requests.send(Request::Open(path)).await;
                         }
                         Some(request) => {
                             // A cold launch delivers before the window opens.
                             let (window, view) = loop {
-                                if let Some(main) = main_view.borrow().clone() {
+                                if let Some(main) = cx.update(|cx| window_view::active_main(cx)) {
                                     break main;
                                 }
                                 cx.background_executor()
