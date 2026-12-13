@@ -388,6 +388,30 @@ pub(super) fn clear(preferences: &mut ShortcutPreferences, id: &str) {
         .insert(id.to_owned(), StoredShortcut::default());
 }
 
+/// The other actions with the chord `id` has (legacy `boundTo`).
+pub(super) fn bound_to(preferences: &ShortcutPreferences, id: &str) -> Vec<&'static str> {
+    let chord = |entry: &Rebindable| resolved(entry, preferences);
+    let wanted = REBINDABLE
+        .iter()
+        .find(|entry| entry.id == id)
+        .and_then(chord);
+    REBINDABLE
+        .iter()
+        .filter(|entry| entry.id != id && wanted.is_some() && chord(entry) == wanted)
+        .map(|entry| entry.id)
+        .collect()
+}
+
+/// The notice that these actions have a recorded chord too.
+pub(super) fn also_bound(ids: &[&'static str]) -> String {
+    let titles: Vec<_> = REBINDABLE
+        .iter()
+        .filter(|entry| ids.contains(&entry.id))
+        .map(|entry| entry.title)
+        .collect();
+    format!("Also bound to {}", titles.join(", "))
+}
+
 /// The chord each rebindable action has in the app keymap now.
 type Chords = BTreeMap<&'static str, Option<String>>;
 
@@ -685,6 +709,26 @@ mod tests {
         assert_eq!(canvas_id(&applied, "cmd-+"), Some("tidyGrid"));
         assert_eq!(canvas_id(&applied, "cmd-="), Some("zoomIn"));
         assert_eq!(canvas_id(&applied, "cmd-g"), None);
+    }
+
+    #[test]
+    fn a_chord_names_the_other_actions_that_have_it() {
+        let mut preferences = ShortcutPreferences::default();
+        assert!(bound_to(&preferences, "zoomIn").is_empty());
+        record(&mut preferences, "zoomIn", "cmd-t");
+        let others = bound_to(&preferences, "zoomIn");
+        assert_eq!(others, ["panel.new.terminal"]);
+        assert_eq!(also_bound(&others), "Also bound to New Terminal");
+        assert_eq!(bound_to(&preferences, "panel.new.terminal"), ["zoomIn"]);
+        record(&mut preferences, "zoomOut", "cmd-t");
+        assert_eq!(
+            also_bound(&bound_to(&preferences, "zoomIn")),
+            "Also bound to New Terminal, Zoom Out"
+        );
+        // Two actions without a chord do not share one.
+        clear(&mut preferences, "zoomIn");
+        clear(&mut preferences, "zoomOut");
+        assert!(bound_to(&preferences, "zoomIn").is_empty());
     }
 
     #[test]

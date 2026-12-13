@@ -1,6 +1,6 @@
 //! Keys a person changed in Settings.
 
-use super::App;
+use super::{App, MouseButton};
 
 #[test]
 fn saved_shortcuts_work_from_the_start_and_free_their_old_keys() {
@@ -66,4 +66,31 @@ fn changed_selection_keys_select_and_delete_every_panel() {
     app.key("enter");
     app.wait_gone("AXTextField", "Filter files");
     app.wait_gone("AXTextField", "Web address");
+}
+
+#[test]
+fn a_recorded_shortcut_names_the_action_that_has_it_and_clears_it_there() {
+    let mut app = App::start("shortcut-conflict", &[], None);
+    app.key("cmd-,");
+    app.click("AXButton", "Device Tools settings");
+    app.click("AXButton", "Shortcuts");
+    app.click("AXTextField", "Search settings");
+    app.text("panel");
+    // New Files Panel gets the key of Rename Panel.
+    let record = app.wait_for("the New Files Panel shortcut", |app| {
+        app.find_in("New Files Panel shortcut ⌘N", "AXButton", "⌘N")
+    });
+    app.press_at(MouseButton::Left, record.center());
+    app.wait_element("AXButton", "Press keys…");
+    app.key("cmd-r");
+    app.wait_element("AXGroup", "New Files Panel shortcut ⌘R");
+    app.wait_for("the notice", |app| {
+        app.elements()
+            .into_iter()
+            .find(|element| element.label == "Also bound to Rename Panel")
+    });
+    app.click("AXButton", "Clear there");
+    app.wait_element("AXGroup", "Rename Panel shortcut None");
+    app.wait_gone("AXButton", "Clear there");
+    app.wait_element("AXGroup", "New Files Panel shortcut ⌘R");
 }

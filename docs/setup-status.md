@@ -388,7 +388,7 @@ in Git history and the sibling checkout.
   resize (220 to 400) and right-click menus.
 - Settings pages: General, Appearance, Notifications, Canvas, Editor,
   Terminal, Browser, Agents, Skills (skill sources), Availability,
-  Shortcuts (53 custom shortcuts, with the canvas zoom, navigation, selection and tool keys) and Sidebar. Skills (Option-Command-S) is its own overlay. Availability
+  Shortcuts (53 custom shortcuts, with the canvas zoom, navigation, selection and tool keys; one recorded over another action's says "Also bound to" and can clear it there) and Sidebar. Skills (Option-Command-S) is its own overlay. Availability
   (Power) has Electron's After closing choice (Stop it by default, Finish running work,
   Keep available, or Custom for any other trigger list), Include terminal
   commands for Finish, the paired devices that cannot connect once the

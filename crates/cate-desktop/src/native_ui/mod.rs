@@ -570,6 +570,8 @@ struct WorkspacesView {
     shortcuts_expanded: bool,
     /// The Shortcuts page action recording a chord, with its key intercept.
     recording_shortcut: Option<(&'static str, gpui_kit::Subscription)>,
+    /// The action recorded last and the others that had its new chord.
+    shortcut_conflict: Option<(&'static str, Vec<&'static str>)>,
     /// The sidebar's multi-selected workspace rows and the last clicked row.
     sidebar_selection: Vec<DesktopWorkspace>,
     /// The sidebar workspace list's keyboard focus (Delete closes the
@@ -849,6 +851,7 @@ impl WorkspacesView {
             editor_settings_inputs: None,
             shortcuts_expanded: false,
             recording_shortcut: None,
+            shortcut_conflict: None,
             sidebar_selection: Vec::new(),
             sidebar_focus: cx.focus_handle(),
             sidebar_anchor: None,

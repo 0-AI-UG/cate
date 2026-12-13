@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, AsKeystroke, Context, Div, Hsla, IntoElement, Keymap, Menu, MenuItem,
     ParentElement, PathPromptOptions, Role, SharedString, Styled, Window,
     component::{
-        Disableable, Selectable, Sizable,
+        ActiveTheme, Disableable, Selectable, Sizable,
         button::{Button, ButtonVariants},
         kbd::Kbd,
         menu::{DropdownMenu, PopupMenuItem},
@@ -607,10 +607,11 @@ impl WorkspacesView {
 
     /// The Shortcuts page (legacy `ShortcutsPage`), folded behind "Show
     /// all" like legacy: each rebindable action records a new chord
-    /// (Escape cancels), disables or resets it; the menu bar's other keys
-    /// (system commands) are listed read-only after them.
+    /// (Escape cancels), disables or resets it, and one recorded over
+    /// another action's says so and offers to clear it there; the menu
+    /// bar's other keys (system commands) are listed read-only after them.
     pub(super) fn shortcuts_page(&self, cx: &Context<Self>) -> AnyElement {
-        use super::shortcuts::{REBINDABLE, resolved};
+        use super::shortcuts::{REBINDABLE, bound_to, resolved};
         let theme = cx.cate().app.clone();
         let preferences = self.snapshot.shortcuts.clone().unwrap_or_default();
         let fixed: Vec<_> = shortcuts(super::app_menu::menus(), &cx.key_bindings().borrow())
@@ -628,20 +629,24 @@ impl WorkspacesView {
         let count = REBINDABLE.len() + fixed.len();
         let recording = self.recording_shortcut.as_ref().map(|(id, _)| *id);
         let row = |name: SharedString, control: AnyElement| {
-            div()
+            let line = div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .py_2()
-                .border_b_1()
-                .border_color(theme.border_subtle)
                 .child(
                     div()
                         .text_size(ui_px(design::metrics::TEXT_MD))
                         .text_color(theme.text_primary)
                         .child(name),
                 )
-                .child(control)
+                .child(control);
+            div()
+                .flex()
+                .flex_col()
+                .py_2()
+                .border_b_1()
+                .border_color(theme.border_subtle)
+                .child(line)
         };
         let editable = REBINDABLE
             .iter()
@@ -712,6 +717,18 @@ impl WorkspacesView {
                         .child(reset)
                         .into_any_element(),
                 )
+                .children(
+                    self.shortcut_conflict
+                        .as_ref()
+                        .filter(|(recorded, _)| *recorded == id)
+                        .and_then(|(_, others)| {
+                            // One that was changed since no longer counts.
+                            let mut others: Vec<_> = others.clone();
+                            let bound = bound_to(&preferences, id);
+                            others.retain(|other| bound.contains(other));
+                            (!others.is_empty()).then(|| Self::shortcut_conflict_row(others, cx))
+                        }),
+                )
             })
             .collect::<Vec<_>>();
         let fixed = fixed
@@ -760,6 +777,42 @@ impl WorkspacesView {
             .into_any_element()
     }
 
+    /// "Also bound to …" under a recorded chord (legacy), with the button
+    /// that takes it from the others.
+    fn shortcut_conflict_row(others: Vec<&'static str>, cx: &Context<Self>) -> AnyElement {
+        let notice = super::shortcuts::also_bound(&others);
+        let clear = if others.len() == 1 {
+            "Clear there"
+        } else {
+            "Clear those"
+        };
+        div()
+            .id("shortcut-conflict")
+            .role(Role::Alert)
+            .aria_label(notice.clone())
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .pt_1()
+            .text_size(ui_px(design::metrics::TEXT_XS))
+            .text_color(cx.theme().warning)
+            .child(notice)
+            .child(bind_button_action(
+                design::button("shortcut-conflict-clear", clear),
+                cx,
+                move |view, _, cx| {
+                    view.shortcut_conflict = None;
+                    view.edit_shortcuts(cx, |preferences| {
+                        for id in &others {
+                            super::shortcuts::clear(preferences, id);
+                        }
+                    });
+                },
+            ))
+            .into_any_element()
+    }
+
     /// Starts recording a chord for `id`, or stops when it is recording:
     /// the next key with Command, Control or Option becomes its shortcut,
     /// Escape cancels, and no key reaches anything else meanwhile.
@@ -797,9 +850,12 @@ impl WorkspacesView {
         }
         self.recording_shortcut = None;
         let shortcut = super::shortcuts::stored(&keystroke);
+        let mut others = Vec::new();
         self.edit_shortcuts(cx, |preferences| {
-            super::shortcuts::set(preferences, id, shortcut)
+            super::shortcuts::set(preferences, id, shortcut);
+            others = super::shortcuts::bound_to(preferences, id);
         });
+        self.shortcut_conflict = (!others.is_empty()).then_some((id, others));
     }
 
     /// Saves an edit of this device's overrides; the keymap follows once
