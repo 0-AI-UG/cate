@@ -1,11 +1,11 @@
 use super::*;
-use crate::native_ui::layout_session::edit_browser_panel;
+use crate::native_ui::layout_session::{PageZoom, edit_browser_panel, zoom_browser_page};
 use cate_client::{DocumentConnectionState, HistoryChange, TrustState};
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    BrowserPanelState, BrowserTabOperation, BrowserZoom, ClientId, DockId, Panel, PanelId,
-    PanelKind, PlacementTarget, WindowId,
+    BrowserPanelState, BrowserZoom, ClientId, DockId, Panel, PanelId, PanelKind, PlacementTarget,
+    WindowId,
 };
 use cate_protocol::{ClientDeclaration, browser_data_rpc::BrowserPage};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -97,16 +97,16 @@ async fn browser_panel_star_history_tab_and_bookmarks_follow_the_runtime() {
         };
         assert_eq!(tab.url, page);
         // The zoom keys and the Browser menu send this edit.
-        let zoom = BrowserZoom::default().step(false);
-        edit_browser_panel(
-            Some(&mut client),
-            &epoch,
-            Operation::EditBrowser {
-                id: id.clone(),
-                operation: BrowserTabOperation::SetZoom { zoom },
-            },
-        )
-        .unwrap();
+        let mut zoom_page = |change| {
+            let edit = zoom_browser_page(Some(&mut client), &epoch, id.clone(), change);
+            edit.unwrap().is_some()
+        };
+        assert!(!zoom_page(PageZoom::Reset), "a page at 100% has no reset");
+        // No press waits until the runtime confirms the one before it.
+        for change in [PageZoom::In, PageZoom::In, PageZoom::In, PageZoom::Out] {
+            assert!(zoom_page(change));
+        }
+        let zoom = BrowserZoom::default().step(true).step(true);
         let confirmed_zoom = |client: &LocalReconnectSession| {
             let projection = client.session().core().projection()?;
             let panel = projection.confirmed().document.panels.get(&id)?;

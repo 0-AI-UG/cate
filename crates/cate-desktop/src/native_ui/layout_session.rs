@@ -4,9 +4,9 @@ use cate_client::{
 };
 use cate_desktop::LocalReconnectSession;
 use cate_model::{
-    Batch, BrowserTabOperation, CanvasId, CanvasRectChange, Document, EpochId, NodeId, Operation,
-    PanelKind, PanelSize, Placement, PlacementTarget, Rect, Relation, RelationId, ResizeAnchors,
-    Side, node_minimum,
+    Batch, BrowserPanelState, BrowserTabOperation, BrowserZoom, CanvasId, CanvasRectChange,
+    Document, EpochId, NodeId, Operation, PanelId, PanelKind, PanelSize, Placement,
+    PlacementTarget, Rect, Relation, RelationId, ResizeAnchors, Side, node_minimum,
 };
 use cate_protocol::DocumentWarning;
 
@@ -75,6 +75,40 @@ pub(super) fn edit_browser_panel(
             discard: Default::default(),
         })
         .map_err(|error| format!("Browser panel could not change. {error}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PageZoom {
+    In,
+    Out,
+    Reset,
+}
+
+/// Zooms the page of Browser `id` from where the presses before this one
+/// bring it, which the view may not have drawn yet. `None`: no change.
+pub(super) fn zoom_browser_page(
+    client: Option<&mut LocalReconnectSession>,
+    epoch: &EpochId,
+    id: PanelId,
+    change: PageZoom,
+) -> Result<Option<LocalEditId>, String> {
+    let current = client
+        .as_deref()
+        .and_then(|client| client.session().core().projection())
+        .and_then(|projection| projection.visible().panels.get(&id))
+        .and_then(|panel| BrowserPanelState::from_panel(panel).ok())
+        .ok_or("That browser panel can no longer be edited.")?
+        .zoom;
+    let zoom = match change {
+        PageZoom::In => current.step(true),
+        PageZoom::Out => current.step(false),
+        PageZoom::Reset => BrowserZoom::default(),
+    };
+    if zoom == current {
+        return Ok(None);
+    }
+    let operation = BrowserTabOperation::SetZoom { zoom };
+    edit_browser_panel(client, epoch, Operation::EditBrowser { id, operation }).map(Some)
 }
 
 fn browser_panel_operation(document: &Document, operation: &Operation) -> bool {

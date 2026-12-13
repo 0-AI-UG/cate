@@ -3,11 +3,12 @@ use super::{
     browser_favicons::{BrowserFavicons, thumbnail},
     browser_traversal::Direction,
     design::{ActiveCateTheme, Glyph, icon, icon_button, metrics},
+    layout_session::PageZoom,
 };
 use crate::native_ui::design::ui_px;
 use cate_model::{
-    BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, BrowserZoom,
-    MAX_BROWSER_TABS, PanelId, interaction::CanvasAction,
+    BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, MAX_BROWSER_TABS,
+    PanelId, interaction::CanvasAction,
 };
 use cate_protocol::browser_host::PageHistoryState;
 use gpui_kit::{
@@ -84,6 +85,7 @@ pub(super) fn bind_keys(cx: &mut App) {
 pub(super) enum BrowserTabsAction {
     Select(u64),
     Edit(BrowserTabOperation),
+    Zoom(PageZoom),
     Address,
     Navigate,
     Reload(u64),
@@ -360,7 +362,6 @@ pub(super) fn render<T: 'static>(
     let reload_panel = panel.clone();
     let force_reload_panel = panel.clone();
     let zoom_panel = panel.clone();
-    let zoom = state.zoom;
     let back_panel = panel.clone();
     let forward_panel = panel.clone();
     div()
@@ -423,23 +424,16 @@ pub(super) fn render<T: 'static>(
                 }))
         })
         .when(writable && active.is_some(), |browser| {
-            let set_zoom = move |target: BrowserZoom| {
+            let zoom = move |change: PageZoom| {
                 let panel = zoom_panel.clone();
                 move |view: &mut T, window: &mut Window, cx: &mut Context<T>| {
-                    if target != zoom {
-                        action(
-                            view,
-                            panel.clone(),
-                            BrowserTabsAction::Edit(BrowserTabOperation::SetZoom { zoom: target }),
-                            window,
-                            cx,
-                        );
-                    }
+                    let change = BrowserTabsAction::Zoom(change);
+                    action(view, panel.clone(), change, window, cx);
                 }
             };
-            let zoom_in = set_zoom(zoom.step(true));
-            let zoom_out = set_zoom(zoom.step(false));
-            let reset = set_zoom(BrowserZoom::default());
+            let zoom_in = zoom(PageZoom::In);
+            let zoom_out = zoom(PageZoom::Out);
+            let reset = zoom(PageZoom::Reset);
             browser
                 .on_action(
                     cx.listener(move |view, _: &ZoomInPage, window, cx| zoom_in(view, window, cx)),

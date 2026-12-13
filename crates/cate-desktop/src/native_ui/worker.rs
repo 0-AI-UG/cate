@@ -23,7 +23,7 @@ use super::{
     github_account::{GitHubAccount, GitHubAccountIntent, GitHubAccountScreen},
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
-        LayoutWrites, arrange_canvas, change_canvas_geometry, change_shared_border,
+        LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
         create_related_panel, edit_dock,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen},
@@ -303,6 +303,12 @@ pub(super) enum Request {
         operation: Box<cate_model::Operation>,
         source: Option<BrowserPageSource>,
         focus: Option<u64>,
+    },
+    BrowserZoom {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        panel: PanelId,
+        change: PageZoom,
     },
     BrowserPageScroll {
         folder: DesktopWorkspace,
@@ -3466,6 +3472,23 @@ impl Owner {
                     notice = match result {
                         Ok(Some(edit)) => layout_edits.track(Ok(edit)),
                         Ok(_) => None,
+                        Err(error) => Some(error),
+                    };
+                }
+                Some(Request::BrowserZoom {
+                    folder: requested,
+                    epoch,
+                    panel,
+                    change,
+                }) if requested == folder => {
+                    notice = match super::layout_session::zoom_browser_page(
+                        connection.client_mut(),
+                        &epoch,
+                        panel,
+                        change,
+                    ) {
+                        Ok(Some(edit)) => layout_edits.track(Ok(edit)),
+                        Ok(None) => None,
                         Err(error) => Some(error),
                     };
                 }

@@ -4,6 +4,7 @@ use crate::native_ui::{
     bind_button_action, browser_tabs,
     design::{ActiveCateTheme, Glyph, button, icon, metrics},
     editor::MarkdownWebLink,
+    layout_session::PageZoom,
     shell::{OpenSettingsPage, SettingsPage},
     shortcuts,
     window_view::shows,
@@ -15,8 +16,8 @@ use crate::native_ui::{
 use cate_desktop::MacosPageFrameCopy;
 use cate_model::{
     BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation,
-    BrowserViewport, BrowserZoom, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE,
-    NodeId, Operation, PanelClaim, PanelId, PanelKind, PanelOpen, Placement, WindowId,
+    BrowserViewport, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE, NodeId,
+    Operation, PanelClaim, PanelId, PanelKind, PanelOpen, Placement, WindowId,
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress,
@@ -459,7 +460,7 @@ fn browser_zoom_row(
         .unwrap_or_default();
     let theme = cx.theme();
     let (border, hover) = (theme.border, theme.secondary_hover);
-    let control = |id: &'static str, label: &'static str, target: Option<BrowserZoom>| {
+    let control = |id: &'static str, label: &'static str, enabled: bool, change: PageZoom| {
         let (owner, panel, epoch) = (owner.clone(), panel.clone(), epoch.cloned());
         div()
             .id(id)
@@ -471,8 +472,8 @@ fn browser_zoom_row(
             .flex()
             .items_center()
             .justify_center()
-            .when(target.is_none(), |control| control.opacity(0.3))
-            .when_some(target, |control, target| {
+            .when(!enabled, |control| control.opacity(0.3))
+            .when(enabled, |control| {
                 control
                     .cursor_pointer()
                     .hover(move |control| control.bg(hover))
@@ -481,23 +482,15 @@ fn browser_zoom_row(
                         // Keep the menu open, as legacy, so the percentage updates in place.
                         cx.stop_propagation();
                         let _ = owner.update(cx, |view, cx| {
-                            if epoch.is_some()
-                                && view.editable_epoch() == epoch.as_ref()
-                                && view
-                                    .browser_state(&panel)
-                                    .is_some_and(|state| state.zoom != target)
-                            {
-                                view.edit_browser(
-                                    panel.clone(),
-                                    BrowserTabOperation::SetZoom { zoom: target },
-                                );
+                            if epoch.is_some() && view.editable_epoch() == epoch.as_ref() {
+                                view.zoom_page(panel.clone(), change);
                                 cx.notify();
                             }
                         });
                     })
             })
     };
-    let step = |increase| Some(zoom.step(increase)).filter(|next| *next != zoom);
+    let steps = |increase| zoom.step(increase) != zoom;
     let percent = format!("{}%", zoom.percent());
     div()
         .w_full()
@@ -512,20 +505,18 @@ fn browser_zoom_row(
                 .rounded_md()
                 .border_1()
                 .border_color(border)
-                .child(control("browser-zoom-out", "Zoom out", step(false)).child("−"))
                 .child(
-                    control(
-                        "browser-zoom-reset",
-                        "Reset zoom",
-                        Some(BrowserZoom::default()),
-                    )
-                    .aria_value(percent.clone())
-                    .min_w(px(48.0))
-                    .border_x_1()
-                    .border_color(border)
-                    .child(percent),
+                    control("browser-zoom-out", "Zoom out", steps(false), PageZoom::Out).child("−"),
                 )
-                .child(control("browser-zoom-in", "Zoom in", step(true)).child("+")),
+                .child(
+                    control("browser-zoom-reset", "Reset zoom", true, PageZoom::Reset)
+                        .aria_value(percent.clone())
+                        .min_w(px(48.0))
+                        .border_x_1()
+                        .border_color(border)
+                        .child(percent),
+                )
+                .child(control("browser-zoom-in", "Zoom in", steps(true), PageZoom::In).child("+")),
         )
         .into_any_element()
 }
@@ -2007,6 +1998,7 @@ impl WorkspaceCanvas {
             browser_tabs::BrowserTabsAction::Edit(operation) => {
                 self.edit_browser(panel, operation);
             }
+            browser_tabs::BrowserTabsAction::Zoom(change) => self.zoom_page(panel, change),
             browser_tabs::BrowserTabsAction::Address => {
                 self.focus_browser_address(&panel, window, cx)
             }
@@ -2328,18 +2320,28 @@ impl WorkspaceCanvas {
         claim: PanelClaim,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.browser_state(&panel) else {
+        let change = match claim {
+            PanelClaim::ZoomIn => PageZoom::In,
+            PanelClaim::ZoomOut => PageZoom::Out,
+            _ => PageZoom::Reset,
+        };
+        self.zoom_page(panel, change);
+        cx.notify();
+    }
+
+    /// The worker takes the step, so that presses faster than the view all
+    /// count.
+    fn zoom_page(&mut self, panel: PanelId, change: PageZoom) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };
-        let zoom = match claim {
-            PanelClaim::ZoomIn => state.zoom.step(true),
-            PanelClaim::ZoomOut => state.zoom.step(false),
-            _ => Default::default(),
+        let request = Request::BrowserZoom {
+            folder: self.folder.clone(),
+            epoch,
+            panel,
+            change,
         };
-        if zoom != state.zoom && self.editable_epoch().is_some() {
-            self.edit_browser(panel, BrowserTabOperation::SetZoom { zoom });
-            cx.notify();
-        }
+        self.layout_send_failed = self.requests.try_send(request).is_err();
     }
 
     fn edit_browser(&mut self, panel: PanelId, operation: BrowserTabOperation) {

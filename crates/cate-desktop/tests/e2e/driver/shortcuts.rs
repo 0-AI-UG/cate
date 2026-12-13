@@ -140,4 +140,9 @@ fn the_zoom_keys_zoom_the_page_of_a_focused_browser_and_not_the_canvas() {
     page_zoom(&mut app, "110%");
     app.key("cmd-0");
     page_zoom(&mut app, "100%");
+    // Faster than the view draws them.
+    for _ in 0..3 {
+        app.key("cmd-+");
+    }
+    page_zoom(&mut app, "150%");
 }
