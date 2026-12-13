@@ -138,8 +138,8 @@ pub(super) struct WorkspaceCanvas {
     pending_review_source: Option<(Option<PanelId>, cate_protocol::terminal_rpc::SessionId)>,
     /// Fails `pending_review_source` if Review never lists the session.
     pending_review_deadline: Option<gpui_kit::Task<()>>,
-    /// The terminal whose agent status line popup is open, and which.
-    agent_status_popup: Option<(PanelId, agent_status::StatusPopup)>,
+    /// The terminal whose connected context is previewed.
+    agent_context_preview: Option<PanelId>,
     /// The terminal whose agent changes Review never opened.
     agent_changes_failed: Option<PanelId>,
     agents: Arc<super::agent_spawn::AgentSpawnScreen>,
@@ -267,7 +267,7 @@ impl WorkspaceCanvas {
             placement_picker: true,
             pending_review_source: None,
             pending_review_deadline: None,
-            agent_status_popup: None,
+            agent_context_preview: None,
             agent_changes_failed: None,
             agents: Arc::default(),
             agent_activity: None,

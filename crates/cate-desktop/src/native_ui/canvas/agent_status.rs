@@ -7,15 +7,19 @@ use super::WorkspaceCanvas;
 use crate::native_ui::{
     agent_spawn::agent_logo,
     bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, ui_px},
+    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu, ui_px},
     review_session::{ReviewAction, ReviewScreens},
     worker::Request,
 };
 use cate_desktop::AgentNotificationSnapshot;
-use cate_model::{AgentProvider, AgentStatus, PanelId, PanelKind, Placement};
+use cate_model::{
+    AgentProvider, AgentStatus, PanelId, PanelKind, Placement,
+    relations::{RelationContextMode, relation_target_ids},
+};
 use cate_protocol::terminal_rpc::SessionId;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, IntoElement, Role, Window,
+    Animation, AnimationExt, AnyElement, Context, IntoElement, MouseDownEvent, Pixels, Point, Role,
+    Window,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
@@ -26,22 +30,14 @@ use gpui_kit::{
 };
 use std::{sync::Arc, time::Duration};
 
+/// The terminal a connected panel's reference goes to, and its text.
+type PanelReference = (PanelId, cate_protocol::terminal_screen::Cursor, String);
+
 /// How long Review may take to list an agent's session before opening its
 /// changes counts as failed.
 const REVIEW_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The overlay card's alert when Review never lists the agent's session.
 const CHANGES_FAILED: &str = "Could not open agent changes";
-
-/// The status line's open popup.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum StatusPopup {
-    /// What the panel's relation graph would send as context.
-    Preview,
-    /// The relation context modes.
-    Modes,
-    /// A connected panel's menu: reveal, and disconnect a direct one.
-    Panel(PanelId),
-}
 
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
@@ -114,9 +110,7 @@ impl WorkspaceCanvas {
         surface: Option<(&PanelId, &cate_protocol::terminal_screen::Cursor)>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use cate_model::relations::{
-            RelationContextMode, relation_graph, relation_graph_panels, relation_target_ids,
-        };
+        use cate_model::relations::{relation_graph, relation_graph_panels};
         use cate_protocol::agent_rpc::AgentHooksIssue;
         let entry = self.agent_activity.as_deref().and_then(|activity| {
             activity
@@ -157,18 +151,13 @@ impl WorkspaceCanvas {
         if hooks.is_none() && lines.is_none() && connected.is_empty() {
             return None;
         }
-        let direct = relation_target_ids(&self.document, panel);
         let mode = self
             .document
             .panels
             .get(panel)
             .map_or(RelationContextMode::Auto, RelationContextMode::of);
         let theme = cx.cate().app.clone();
-        let popup = self
-            .agent_status_popup
-            .as_ref()
-            .filter(|(owner, _)| owner == panel)
-            .map(|(_, popup)| popup);
+        let preview = self.agent_context_preview.as_ref() == Some(panel);
         let id = panel.as_str().to_owned();
         let mut line = div()
             .id(format!("agent-status-line-{id}"))
@@ -189,27 +178,18 @@ impl WorkspaceCanvas {
                 cx.stop_propagation()
             });
         if !connected.is_empty() {
-            let open_popup = |popup: StatusPopup| {
-                let panel = panel.clone();
-                move |view: &mut Self, cx: &mut Context<Self>| {
-                    view.agent_status_popup = Some((panel.clone(), popup.clone()));
-                    cx.notify();
-                }
-            };
             let label = if entry.is_some() {
                 format!("Connected context: {}", mode.label())
             } else {
                 "Preview context".into()
             };
-            let preview = open_popup(StatusPopup::Preview);
-            let modes = open_popup(StatusPopup::Modes);
+            let (modes, previewed) = (panel.clone(), panel.clone());
             line = line.child(
                 div()
                     .on_mouse_down(
                         gpui_kit::MouseButton::Right,
-                        cx.listener(move |view, _, _, cx| {
-                            cx.stop_propagation();
-                            modes(view, cx);
+                        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                            view.open_context_modes(&modes, mode, event.position, window, cx);
                         }),
                     )
                     .child(bind_button_action(
@@ -237,7 +217,8 @@ impl WorkspaceCanvas {
                         cx,
                         move |view, _, cx| {
                             cx.stop_propagation();
-                            preview(view, cx);
+                            view.agent_context_preview = Some(previewed.clone());
+                            cx.notify();
                         },
                     )),
             );
@@ -257,16 +238,23 @@ impl WorkspaceCanvas {
                         ),
                     )
                 });
-                let menu = open_popup(StatusPopup::Panel(target.clone()));
+                let (owner, menu) = (panel.clone(), target.clone());
+                let inserted = reference.clone();
                 line = line.child(
                     div()
                         .min_w_0()
                         .max_w(ui_px(160.0))
                         .on_mouse_down(
                             gpui_kit::MouseButton::Right,
-                            cx.listener(move |view, _, _, cx| {
-                                cx.stop_propagation();
-                                menu(view, cx);
+                            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                                view.open_connected_menu(
+                                    &owner,
+                                    &menu,
+                                    inserted.clone(),
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
                             }),
                         )
                         .child(bind_button_action(
@@ -363,7 +351,7 @@ impl WorkspaceCanvas {
                 },
             ));
         }
-        let card = popup.map(|popup| self.agent_status_card(panel, popup, mode, &direct, cx));
+        let card = preview.then(|| self.context_preview(panel, cx));
         Some(
             div()
                 .relative()
@@ -392,154 +380,144 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// The status line's open popup: the context preview, the context
-    /// modes, or a connected panel's menu.
-    fn agent_status_card(
+    /// The relation context modes, the current one checked.
+    fn open_context_modes(
         &self,
         panel: &PanelId,
-        popup: &StatusPopup,
-        mode: cate_model::relations::RelationContextMode,
-        direct: &[PanelId],
+        mode: RelationContextMode,
+        at: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use cate_model::relations::RelationContextMode;
+    ) {
+        cx.stop_propagation();
+        let modes = [
+            RelationContextMode::Auto,
+            RelationContextMode::Once,
+            RelationContextMode::Always,
+            RelationContextMode::Off,
+        ];
+        let rows = modes.map(|choice| {
+            let panel = panel.clone();
+            MenuRow::new(
+                choice.as_str(),
+                choice.label(),
+                cx.listener(move |view, _: &Picked, _, _| {
+                    view.set_relation_context_mode(&panel, choice);
+                }),
+            )
+            .checked(mode == choice)
+        });
+        show_menu(
+            Menu {
+                id: format!("agent-status-modes-{}", panel.as_str()).into(),
+                label: "Send connected context".into(),
+                groups: vec![rows.into()],
+                at: At::Pointer(at),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// A connected panel's menu: insert its reference, reveal it, and
+    /// disconnect a direct one.
+    fn open_connected_menu(
+        &self,
+        panel: &PanelId,
+        target: &PanelId,
+        reference: Option<PanelReference>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let reveal = target.clone();
+        let enabled = reference.is_some();
+        let mut groups = vec![vec![
+            MenuRow::new(
+                "insert",
+                "Insert reference",
+                cx.listener(move |view, _: &Picked, _, _| {
+                    if let Some((panel, cursor, text)) = &reference {
+                        view.insert_panel_reference(panel, cursor, text);
+                    }
+                }),
+            )
+            .enabled(enabled),
+            MenuRow::new(
+                "reveal",
+                "Reveal panel",
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.reveal_panel(&reveal, window, cx);
+                }),
+            ),
+        ]];
+        // A panel reached through another is disconnected there.
+        if relation_target_ids(&self.document, panel).contains(target)
+            && let Some((relation, _)) = self.document.relation_between(panel, target)
+        {
+            let relation = relation.clone();
+            groups.push(vec![MenuRow::new(
+                "disconnect",
+                "Disconnect",
+                cx.listener(move |view, _: &Picked, _, _| view.remove_connection(&relation)),
+            )]);
+        }
+        show_menu(
+            Menu {
+                id: format!("agent-status-panel-{}", target.as_str()).into(),
+                label: "Connected panel".into(),
+                groups,
+                at: At::Pointer(at),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// What the panel's relation graph would send as context.
+    fn context_preview(&self, panel: &PanelId, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
-        let close = |view: &mut Self, cx: &mut Context<Self>| {
-            view.agent_status_popup = None;
-            cx.notify();
-        };
-        let entry = |id: String, label: String, checked: bool| {
-            Button::new(id)
-                .ghost()
-                .small()
-                .w_full()
-                .accessibility_label(label.clone())
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(ui_px(12.0)).when(checked, |slot| {
-                            slot.child(design::icon(Glyph::Check).size(ui_px(12.0)))
-                        }))
-                        .child(label),
-                )
-        };
-        let id = panel.as_str().to_owned();
-        let mut card = div()
-            .id(format!("agent-status-card-{id}"))
+        let text = cate_model::relations::relation_context(
+            &self.document,
+            panel,
+            self.workspace_root().unwrap_or(""),
+            false,
+        )
+        .unwrap_or_else(|| "No panels are connected.".into());
+        div()
+            .id(format!("agent-status-card-{}", panel.as_str()))
             .absolute()
             .bottom(ui_px(28.0))
             .left(ui_px(4.0))
-            .flex()
-            .flex_col()
-            .gap_0p5()
+            .max_w(ui_px(480.0))
             .p(ui_px(5.0))
             .rounded(ui_px(10.0))
             .border_1()
             .border_color(design::dialog_border())
             .bg(theme.surface[2])
-            .text_size(ui_px(11.5))
             .text_color(theme.text_secondary)
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()
             })
-            .on_mouse_down_out(cx.listener(move |view, _, _, cx| close(view, cx)));
-        match popup {
-            StatusPopup::Preview => {
-                let text = cate_model::relations::relation_context(
-                    &self.document,
-                    panel,
-                    self.workspace_root().unwrap_or(""),
-                    false,
-                )
-                .unwrap_or_else(|| "No panels are connected.".into());
-                card = card
-                    .role(Role::Dialog)
-                    .aria_label("Connected context")
-                    .max_w(ui_px(480.0))
-                    .child(
-                        div()
-                            .px_1()
-                            .font_family("Menlo")
-                            .text_size(ui_px(11.0))
-                            .whitespace_normal()
-                            .children(text.lines().map(|line| div().child(line.to_owned()))),
-                    );
-            }
-            StatusPopup::Modes => {
-                card = card
-                    .role(Role::Menu)
-                    .aria_label("Send connected context")
-                    .w(ui_px(160.0));
-                for choice in [
-                    RelationContextMode::Auto,
-                    RelationContextMode::Once,
-                    RelationContextMode::Always,
-                    RelationContextMode::Off,
-                ] {
-                    let panel = panel.clone();
-                    card = card.child(bind_button_action(
-                        entry(
-                            format!("agent-status-mode-{id}-{}", choice.as_str()),
-                            choice.label().into(),
-                            mode == choice,
-                        ),
-                        cx,
-                        move |view, _, cx| {
-                            view.set_relation_context_mode(&panel, choice);
-                            close(view, cx);
-                        },
-                    ));
-                }
-            }
-            StatusPopup::Panel(target) => {
-                card = card
-                    .role(Role::Menu)
-                    .aria_label("Connected panel")
-                    .w(ui_px(180.0));
-                let reveal = target.clone();
-                card = card.child(bind_button_action(
-                    entry(
-                        format!("agent-status-reveal-{id}"),
-                        "Reveal panel".into(),
-                        false,
-                    ),
-                    cx,
-                    move |view, window, cx| {
-                        close(view, cx);
-                        view.reveal_panel(&reveal, window, cx);
-                    },
-                ));
-                // A panel reached through another is disconnected there.
-                if direct.contains(target)
-                    && let Some((relation, _)) = self.document.relation_between(panel, target)
-                {
-                    let relation = relation.clone();
-                    card = card.child(bind_button_action(
-                        entry(
-                            format!("agent-status-disconnect-{id}"),
-                            "Disconnect".into(),
-                            false,
-                        ),
-                        cx,
-                        move |view, _, cx| {
-                            close(view, cx);
-                            view.remove_connection(&relation);
-                        },
-                    ));
-                }
-            }
-        }
-        card.into_any_element()
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                view.agent_context_preview = None;
+                cx.notify();
+            }))
+            .role(Role::Dialog)
+            .aria_label("Connected context")
+            .child(
+                div()
+                    .px_1()
+                    .font_family("Menlo")
+                    .text_size(ui_px(11.0))
+                    .whitespace_normal()
+                    .children(text.lines().map(|line| div().child(line.to_owned()))),
+            )
+            .into_any_element()
     }
 
-    fn set_relation_context_mode(
-        &mut self,
-        panel: &PanelId,
-        mode: cate_model::relations::RelationContextMode,
-    ) {
+    fn set_relation_context_mode(&mut self, panel: &PanelId, mode: RelationContextMode) {
         let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };
