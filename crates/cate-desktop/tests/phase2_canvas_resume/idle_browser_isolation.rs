@@ -47,10 +47,10 @@ impl Origin {
         let address = format!("http://{}/canvas-isolation", listener.local_addr()?);
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                if let Err(error) = Self::request(stream, &root).await {
-                    if error.kind() != io::ErrorKind::ConnectionReset {
-                        eprintln!("private Browser origin: {error}");
-                    }
+                if let Err(error) = Self::request(stream, &root).await
+                    && error.kind() != io::ErrorKind::ConnectionReset
+                {
+                    eprintln!("private Browser origin: {error}");
                 }
             }
         });
