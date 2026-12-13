@@ -1,6 +1,6 @@
 //! Runs the canvas actions of the shared registry from key presses.
 
-use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, canvas_bounds, tools::CanvasTool};
+use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, ZOOM_STEP, canvas_bounds, tools::CanvasTool};
 use crate::native_ui::shortcuts::canvas_action;
 use cate_desktop::{CanvasArrangement, CanvasDirection, CanvasViewport};
 use cate_model::{
@@ -52,8 +52,8 @@ impl WorkspaceCanvas {
     ) {
         use CanvasAction::*;
         match action {
-            ZoomIn => self.zoom(1.25, window, cx),
-            ZoomOut => self.zoom(0.8, window, cx),
+            ZoomIn => self.zoom_by(ZOOM_STEP, window, cx),
+            ZoomOut => self.zoom_by(-ZOOM_STEP, window, cx),
             ZoomReset => self.set_zoom(1.0, window, cx),
             ZoomToFit => {
                 self.fit(window);

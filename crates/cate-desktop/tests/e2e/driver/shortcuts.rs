@@ -19,7 +19,7 @@ fn saved_shortcuts_work_from_the_start_and_free_their_old_keys() {
     };
     zoomed_to(&mut app, "100%");
     app.key("cmd-j");
-    zoomed_to(&mut app, "80%");
+    zoomed_to(&mut app, "90%");
     // The old keys do nothing.
     app.key("cmd--");
     app.key("cmd-b");
@@ -28,5 +28,5 @@ fn saved_shortcuts_work_from_the_start_and_free_their_old_keys() {
         app.find("AXButton", "Show Sidebar")
     });
     let zoom = app.wait_element("AXButton", "Reset Zoom").value;
-    assert_eq!(zoom, "80%", "Command-minus still zooms the canvas");
+    assert_eq!(zoom, "90%", "Command-minus still zooms the canvas");
 }

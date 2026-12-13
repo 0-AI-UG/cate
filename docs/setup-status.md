@@ -131,6 +131,8 @@ in Git history and the sibling checkout.
   chooser, edge drop strips, detached windows and per-client maximize of
   a window stack. Canvas nodes have no Maximize, and there is no Split
   Down or detached Move to Main Window button, as in Electron.
+- The canvas zooms between 30% and 300%; its buttons, menu items and keys step
+  by 10% around the middle of the view.
 - Canvas nodes draw a mini dock and carry a creation index. The placement
   picker ports legacy `placement.ts`, with the "Recommend where new panels
   go" setting on by default.

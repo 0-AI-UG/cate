@@ -107,8 +107,10 @@ use terminal_selection::Selection;
 pub(super) use worktree_tint::checkout_choices;
 
 const MARGIN: f64 = 24.0;
-const MIN_ZOOM: f64 = 0.05;
+const MIN_ZOOM: f64 = 0.3;
 const MAX_ZOOM: f64 = 3.0;
+/// What a zoom key, menu item or button adds or takes.
+const ZOOM_STEP: f64 = 0.1;
 
 struct TerminalSurface {
     panel: PanelId,
@@ -1216,8 +1218,9 @@ impl WorkspaceCanvas {
             .is_ok()
     }
 
-    fn zoom(&mut self, factor: f64, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_zoom(self.zoom_basis() * factor, window, cx);
+    /// Steps from the zoom shown now, also while one is easing (legacy).
+    fn zoom_by(&mut self, step: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(self.zoom + step, window, cx);
     }
 
     /// Eases the zoom to `zoom` around the scene centre, like legacy

@@ -8,7 +8,7 @@
 //! Worktrees menu (see `worktree_menu`).
 
 use super::{
-    WorkspaceCanvas,
+    WorkspaceCanvas, ZOOM_STEP,
     node_dock::active_panels,
     surface_picker::{creatable_surfaces, panel_opening},
     tools::{CanvasTool, SpawnKind},
@@ -763,12 +763,12 @@ impl WorkspaceCanvas {
         let zoom_out = bind_button_action(
             tool_button("canvas-zoom-out", "icons/minus.svg", "Zoom out", "Zoom Out"),
             cx,
-            |view, window, cx| view.zoom(0.8, window, cx),
+            |view, window, cx| view.zoom_by(-ZOOM_STEP, window, cx),
         );
         let zoom_in = bind_button_action(
             tool_button("canvas-zoom-in", "icons/plus.svg", "Zoom in", "Zoom In"),
             cx,
-            |view, window, cx| view.zoom(1.25, window, cx),
+            |view, window, cx| view.zoom_by(ZOOM_STEP, window, cx),
         );
         let map_toggle = bind_button_action(
             tool_button(

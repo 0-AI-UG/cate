@@ -2,6 +2,7 @@
 //! someone else uses the Mac; see docs/rust-rewrite.md for what they cannot
 //! prove.
 
+mod canvas;
 mod menus;
 mod overlays;
 mod shortcuts;

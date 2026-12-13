@@ -75,14 +75,6 @@ impl CameraMotion {
         }
     }
 
-    /// Where a zoom motion is going, so repeated presses stack from there.
-    pub fn zoom_target(&self) -> Option<f64> {
-        match self.motion {
-            Motion::Zoom { target, .. } => Some(target),
-            _ => None,
-        }
-    }
-
     /// Where a glide is going, so repeated pans stack from there.
     pub fn glide_target(&self) -> Option<Point> {
         match self.motion {
@@ -254,14 +246,6 @@ impl WorkspaceCanvas {
             },
             Instant::now(),
         ));
-    }
-
-    /// The zoom a zoom key or button changes: a running zoom's target.
-    pub(super) fn zoom_basis(&self) -> f64 {
-        self.dock_state
-            .camera
-            .and_then(|motion| motion.zoom_target())
-            .unwrap_or(self.zoom)
     }
 
     /// Glides the camera to `origin` at the current zoom.

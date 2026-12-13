@@ -340,6 +340,8 @@ Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser ar
 
 ### Changed
 
+- The canvas zoom buttons, menu items and keys in the Rust desktop add or take 10%, between 30% and 300%, as in Electron. The wheel, a pinch and Zoom to Fit keep to the same limits.
+
 - The trust question in the Rust desktop starts on Don't open and takes the arrow keys, Enter and Escape. Tab bars and the minimap follow the UI scale.
 
 - **Updates**: the app and the workspace engine update from signed feeds, and a running workspace keeps its connection until it can switch safely.
