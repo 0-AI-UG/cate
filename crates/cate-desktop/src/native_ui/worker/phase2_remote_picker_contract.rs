@@ -231,7 +231,7 @@ async fn open_workspace_menu_request_keeps_the_current_workspace_visible() {
             assert!(visible(&snapshots.borrow()));
             requests.send(Request::CloseMachineFolder).await.unwrap();
             let shown = snapshots.wait_for(|state| state.machine_folder.is_none()).await.unwrap().clone();
-            assert_eq!(shown.history.listed, [location.clone()]);
+            assert_eq!(shown.history.listed.as_slice(), std::slice::from_ref(&location));
             shutdown.send_replace(true);
             visible(&shown)
         };
@@ -253,16 +253,38 @@ async fn the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code() {
         let fixture = RemoteFixture::open();
         let root = &fixture.0;
         let mut device = lifecycle_test::fixture_device(root, root.join("d")).await;
-        let (mut owner, PickerHarness { requests, mut snapshots, shutdown, _canvas, _presence, _drafts }) = picker_worker(root, root.join("unused-ssh"));
+        let (
+            mut owner,
+            PickerHarness {
+                requests,
+                mut snapshots,
+                shutdown,
+                _canvas,
+                _presence,
+                _drafts,
+            },
+        ) = picker_worker(root, root.join("unused-ssh"));
         let target: SshTarget = "fixture".parse().unwrap();
         let actions = async {
-            requests.send(Request::OpenMachineFolder(target)).await.unwrap();
+            requests
+                .send(Request::OpenMachineFolder(target))
+                .await
+                .unwrap();
             wait_failed(&mut snapshots).await;
             requests.send(Request::CloseMachineFolder).await.unwrap();
             // The picker's Join form sends its code; a code that does not
             // parse shows its error in the form and opens nothing.
-            requests.send(Request::JoinWorkspace(zeroize::Zeroizing::new("invalid fixture code".into()))).await.unwrap();
-            let rejected = snapshots.wait_for(|state| state.join_error.is_some()).await.unwrap().clone();
+            requests
+                .send(Request::JoinWorkspace(zeroize::Zeroizing::new(
+                    "invalid fixture code".into(),
+                )))
+                .await
+                .unwrap();
+            let rejected = snapshots
+                .wait_for(|state| state.join_error.is_some())
+                .await
+                .unwrap()
+                .clone();
             assert!(rejected.machine_folder.is_none());
             assert!(matches!(rejected.screen, Screen::Welcome));
             assert!(rejected.history.listed.is_empty());
@@ -271,7 +293,9 @@ async fn the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code() {
         let (result, ()) = tokio::join!(owner.drive(device.workspaces()), actions);
         result.unwrap();
         device.finish_exit().await.unwrap();
-    }).await.expect("private Open picker Join transition did not settle");
+    })
+    .await
+    .expect("private Open picker Join transition did not settle");
 }
 
 /// Waits for the machine folder dialog to show that its machine failed.
