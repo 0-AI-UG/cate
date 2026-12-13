@@ -2119,14 +2119,6 @@
         },
         {
           "source": {
-            "line": 50,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
-          "test": "closing_a_detached_window_asks_with_its_panel_count"
-        },
-        {
-          "source": {
             "line": 89,
             "column": 1
           },
@@ -3162,7 +3154,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live"
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
@@ -3232,7 +3224,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live"
         },
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
@@ -4248,7 +4240,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live"
         }
       ],
       "targets": [
@@ -5067,10 +5059,6 @@
         {
           "path": "crates/cate-engine/tests/document_rpc.rs",
           "test": "desktop_stateless_window_close_undo_restores_canvas_children_and_relations"
-        },
-        {
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "stateless_close_history_excludes_canvas_removal_with_a_terminal_child"
         }
       ],
       "foundation_scope": "Undo and redo for stateless window and panel removal over native desktop connections. Session-bearing and rendered scenarios remain pending.",
@@ -20810,7 +20798,7 @@
         },
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live"
         }
       ]
     },
@@ -21497,7 +21485,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live"
         },
         {
           "source": {
@@ -45188,7 +45176,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/node_motion.rs",
-          "test": "a_new_node_fades_in_over_150_ms_but_a_shown_canvas_does_not"
+          "test": "a_new_node_fades_and_scales_about_its_center"
         },
         {
           "source": {
@@ -47824,14 +47812,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/window_geometry.rs",
           "test": "an_offscreen_oversized_saved_frame_is_restored_with_clamped_dimensions"
-        },
-        {
-          "source": {
-            "line": 103,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
-          "test": "cancelling_a_detached_window_close_leaves_the_close_action_unsubmitted"
         },
         {
           "source": {
@@ -59901,7 +59881,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live"
         },
         {
           "source": {
@@ -60823,7 +60803,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_other_devices_live"
+          "test": "direct_workspace_rpc_shares_document_and_revocation_leaves_other_devices_live"
         }
       ]
     },
@@ -67515,14 +67495,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/notifications.rs",
           "test": "notification_view_delivers_completion_and_clears_it_when_the_conversation_resets"
-        },
-        {
-          "source": {
-            "line": 24,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/notifications.rs",
-          "test": "notification_view_retires_pending_delivery_on_same_epoch_reattachment"
         },
         {
           "source": {
