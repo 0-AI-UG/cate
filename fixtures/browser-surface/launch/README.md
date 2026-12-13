@@ -132,6 +132,9 @@ The connector requires exactly one document request at its original authority.
 Use `--routed-frames --routed-key-presses` with protocol version 5 for the same
 form with Command-A, C, X and V (opcode 37) before the submit. The fixture checks
 the text each press returns, and the page checks the cut and the paste.
+Use `--routed-page-editing` instead to add undo and redo in a field, and typing,
+pasting and deleting in an element with `contenteditable`. It prints PASS or
+FAIL for each. The staged host fails it, because Servo does none of these yet.
 
 Use `--routed-frames --routed-history` with renderer status 7, 8, 9, 10, or 11.
 It requires a successful main-document receipt on each numbered frame.

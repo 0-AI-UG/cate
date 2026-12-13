@@ -1079,12 +1079,15 @@ static uint8_t key_status(int input, int output, uint64_t generation, uint8_t ki
     return reply;
 }
 
-/* A press with Command. Returns what the page copied, or nil. */
-static NSString *command_press(int input, int output, char key, NSString *lent) {
-    enum { PressPageKey = 37, Command = 8, Answer = 2, Used = 1 };
+enum { ShiftHeld = 1, CommandHeld = 8 };
+
+/* A press with modifiers. Returns what the page copied, or nil. */
+static NSString *page_press(int input, int output, uint8_t held, char key, NSString *lent,
+                            bool *used) {
+    enum { PressPageKey = 37, Answer = 2, Used = 1 };
     NSData *text = [lent dataUsingEncoding:NSUTF8StringEncoding];
     const uint32_t length = htonl(lent ? (uint32_t)text.length : UINT32_MAX);
-    uint8_t header[17] = {PressPageKey, 0, 0, 0, 0, 0, 0, 0, 1, Command, Answer, 1, 4};
+    uint8_t header[17] = {PressPageKey, 0, 0, 0, 0, 0, 0, 0, 1, held, Answer, 1, 4};
     memcpy(header + 13, &length, sizeof(length));
     const char name[] = {key, 'K', 'e', 'y', (char)toupper(key)};
     write_request(input, header, sizeof(header));
@@ -1094,7 +1097,8 @@ static NSString *command_press(int input, int output, char key, NSString *lent) 
     }
     uint8_t answer[2];
     read_reply(output, answer, sizeof(answer));
-    require(answer[0] == 0 && answer[1] == Used, "the page used the Command key");
+    require(answer[0] == 0, "the page answered the press");
+    *used = answer[1] == Used;
     uint32_t copied;
     read_reply(output, &copied, sizeof(copied));
     copied = ntohl(copied);
@@ -1105,6 +1109,14 @@ static NSString *command_press(int input, int output, char key, NSString *lent) 
     NSMutableData *data = [NSMutableData dataWithLength:copied];
     read_reply(output, data.mutableBytes, copied);
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+/* A press with Command that the page uses. */
+static NSString *command_press(int input, int output, char key, NSString *lent) {
+    bool used;
+    NSString *copied = page_press(input, output, CommandHeld, key, lent, &used);
+    require(used, "the page used the Command key");
+    return copied;
 }
 
 static void key_request(int input, int output, uint64_t generation, uint8_t kind,
@@ -1152,6 +1164,54 @@ static bool same_password_pixels(IOSurfaceRef first, IOSurfaceRef second) {
     IOSurfaceUnlock(second, kIOSurfaceLockReadOnly, NULL);
     IOSurfaceUnlock(first, kIOSurfaceLockReadOnly, NULL);
     return same;
+}
+
+/* True when the page reports `expected` soon after the input before it. */
+static bool page_shows(int input, int output, const char *what, const char *script,
+                       NSString *expected) {
+    NSString *seen = nil;
+    for (int attempt = 0; attempt < 10 && ![seen isEqual:expected]; attempt++) {
+        usleep(50000);
+        seen = evaluate_page(input, output, script);
+    }
+    const bool shown = [seen isEqual:expected];
+    printf("%s %s: %s\n", shown ? "PASS" : "FAIL", what, seen.UTF8String);
+    return shown;
+}
+
+/* Undo in a plain field, and typing and pasting in an editable element. */
+static bool check_page_editing(int input, int output) {
+    enum { Applied = 0 };
+    evaluate_page(input, output,
+        "(() => { const add = (name, html) => { const box = document.createElement('div');"
+        " box.innerHTML = html; window[name] = box.firstChild; document.body.append(box); };"
+        " add('plain', '<textarea></textarea>'); add('rich', '<div contenteditable>a</div>');"
+        " window.seen = []; for (const type of ['keydown', 'beforeinput', 'input', 'paste'])"
+        " rich.addEventListener(type, event => seen.push(type)); plain.focus(); return 0; })()");
+    key_request(input, output, 1, TextKey, "one", Applied);
+    bool passed = page_shows(input, output, "typing in a field", "plain.value", @"\"one\"");
+    bool used;
+    (void)page_press(input, output, CommandHeld, 'z', nil, &used);
+    passed &= page_shows(input, output, "undo in a field", "plain.value", @"\"\"");
+    (void)page_press(input, output, CommandHeld | ShiftHeld, 'Z', nil, &used);
+    passed &= page_shows(input, output, "redo in a field after undo", "plain.value", @"\"one\"");
+    evaluate_page(input, output, "(() => { rich.focus(); getSelection().collapse(rich.firstChild, 1);"
+                                 " return 0; })()");
+    passed &= page_shows(input, output, "focus in an editable element",
+                         "document.activeElement === rich", @"true");
+    key_request(input, output, 1, TextKey, "b", Applied);
+    passed &= page_shows(input, output, "typing in an editable element", "rich.textContent", @"\"ab\"");
+    (void)page_press(input, output, CommandHeld, 'v', @"c", &used);
+    passed &= page_shows(input, output, "pasting in an editable element", "rich.textContent", @"\"abc\"");
+    key_request(input, output, 1, BackspaceKey, NULL, Applied);
+    passed &= page_shows(input, output, "deleting in an editable element", "rich.textContent", @"\"ab\"");
+    printf("Events the editable element saw: %s\n",
+           evaluate_page(input, output, "seen.join(' ')").UTF8String);
+    printf("document.execCommand: %s\n",
+           evaluate_page(input, output, "typeof document.execCommand").UTF8String);
+    evaluate_page(input, output, "(() => { plain.parentNode.remove(); rich.parentNode.remove();"
+                                 " document.querySelector('input').focus(); return 0; })()");
+    return passed;
 }
 
 static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t producer) {
@@ -1256,6 +1316,9 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
             require(command_press(input, output, 'v', @"Cate \u00e9") == nil,
                     "Command-V pastes the lent text");
         }
+    }
+    if (CHECK_PAGE_EDITING) {
+        require(check_page_editing(input, output), "the page edits its fields and editable elements");
     }
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     key_request(input, output, 1, EnterKey, NULL, Applied);

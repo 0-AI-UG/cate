@@ -653,16 +653,18 @@ in Git history and the sibling checkout.
   when the first window closes, and that offscreen pages stop drawing
   inside Servo.
 - The native file picker, human-facing page dialogs and CLI `eval`.
-- Undo and Redo in page fields, editing and pasting in `contenteditable`, and
-  rich text, images or files on the clipboard. Servo has none of them.
+- Undo and Redo in page fields. Servo 0.8.0 has none, so Command-Z changes
+  nothing there.
+- Editing in `contenteditable`, which many web editors use: an element with
+  it takes no typed text, paste, cut or deletion. Its page sees the key and the
+  paste event. Servo 0.8.0 types and deletes there only with its preference
+  `dom_exec_command_enabled`, which the host does not set. Paste and cut are
+  missing in Servo. `browser_key_presses` holds the test for both points.
+- Rich text, images or files on the clipboard.
 - Remaining favicon formats and favicon display in Browser library rows.
 - Whole-document PDF Command-A and Command-C.
 - Public routing and system proxy acceptance, including authenticated
   upstream proxies and PAC. A reusable producer pool remains pending.
-- A web page gets no key with Command, Control or Option, no shifted arrow
-  and no Escape or Page Down, so its own shortcuts do not run: the private
-  host protocol has no record for them. Desktop no longer runs an app action
-  for the keys a page keeps.
 - A failed page shows "Failed to load page" without the reason: the host
   protocol carries no load error string to the desktop.
 - Legacy parity still to compare: screenshot with drag preview, related

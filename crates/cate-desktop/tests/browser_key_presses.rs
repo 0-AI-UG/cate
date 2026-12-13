@@ -7,6 +7,18 @@ use std::{path::Path, process::Command};
 /// C, X and V with the text only these presses lend and return.
 #[test]
 fn command_keys_select_copy_cut_and_paste_in_a_live_servo_page() {
+    check_live_page("--routed-key-presses");
+}
+
+/// Also Command-Z and Shift-Command-Z in a field, and typing, pasting and
+/// deleting in an element with `contenteditable`.
+#[test]
+#[ignore = "gap: browser-field-undo and browser-rich-text-editing"]
+fn fields_undo_and_editable_elements_take_text_in_a_live_servo_page() {
+    check_live_page("--routed-page-editing");
+}
+
+fn check_live_page(mode: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -23,7 +35,7 @@ fn command_keys_select_copy_cut_and_paste_in_a_live_servo_page() {
         .arg(root.join("fixtures/browser-surface/launch/run.py"))
         .arg("--host")
         .arg(host)
-        .args(["--routed-frames", "--routed-key-presses"])
+        .args(["--routed-frames", mode])
         .args(["--browser-protocol-version", &BOOTSTRAP_VERSION.to_string()])
         .current_dir(root)
         .output()
