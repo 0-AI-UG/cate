@@ -128,7 +128,7 @@ impl WorkspaceStartupRegistry {
             Mode::empty(),
         )?;
         let current = statat(&directory, REGISTRY_LOCK, AtFlags::SYMLINK_NOFOLLOW)?;
-        let held = fstat(self.guard.try_clone_file()?)?;
+        let held = fstat(self.guard.file())?;
         if (current.st_dev, current.st_ino) != (held.st_dev, held.st_ino) || current.st_nlink != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,

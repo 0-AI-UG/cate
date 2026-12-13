@@ -923,7 +923,7 @@ impl InstalledEngineUse {
         let mut command = local_runtime_command(paths, &self.executable, idle_grace)?;
         command
             .arg("--installed-build-lease")
-            .stdin(self.lock.try_clone_file()?);
+            .stdin(self.lock.hand_over()?);
         let build = self.executable.parent().expect("installed build directory");
         match std::fs::symlink_metadata(build.join(crate::ENGINE_SKILL_CATALOG)) {
             Ok(_) => {

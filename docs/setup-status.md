@@ -60,6 +60,8 @@ in Git history and the sibling checkout.
   per connection. Incompatible engines are repaired when idle or after
   confirmation, locally and on machines. Startup verifies the engine
   selected in device state.
+- Releasing a private file lock frees it at once, also while another thread
+  starts a process. The engine's build lease stays with the started runtime.
 - Lifetime and power: `always available` suppresses idle shutdown. The
   agents, commands and clients triggers each hold the runtime and the
   automatic keep-awake while set. Manual keep-awake holds a macOS

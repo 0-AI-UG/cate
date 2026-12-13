@@ -32,6 +32,43 @@ fn shared_leases_exclude_an_exclusive_probe_until_every_lease_is_dropped() {
     assert!(path.exists(), "lock inodes remain persistent across owners");
 }
 
+/// A process that starts on another thread holds copies of every descriptor
+/// until it runs its program. A released lock must not wait for that.
+#[test]
+fn a_released_lock_is_free_while_other_threads_start_processes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let fixture = TestRun::new().unwrap();
+    let path = fixture.root().join("installation.lock");
+    let done = AtomicBool::new(false);
+    let held = std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let status = std::process::Command::new("/usr/bin/true").status();
+                    assert!(status.unwrap().success());
+                }
+            });
+        }
+        let held = (0..20_000)
+            .filter(
+                |_| match PrivateFileLock::try_acquire(&path, FileLockMode::Exclusive) {
+                    Ok(lock) => {
+                        drop(lock);
+                        false
+                    }
+                    Err(error) => {
+                        assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error}");
+                        true
+                    }
+                },
+            )
+            .count();
+        done.store(true, Ordering::Relaxed);
+        held
+    });
+    assert_eq!(held, 0, "attempts refused although nobody held the lock");
+}
+
 #[test]
 fn probing_never_creates_missing_files_and_refuses_unsafe_lock_inodes() {
     let fixture = TestRun::new().unwrap();

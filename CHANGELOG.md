@@ -312,6 +312,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Saving, pairing and updating in the Rust desktop no longer fail now and then because another program was starting at that moment.
+
 - A workspace that nobody uses stops after its grace period in the Rust runtime. Before, it could wait the whole period again, several times, when the runtime read its settings at that moment.
 
 - A workspace on another computer that Cate cannot find in the Rust desktop is shown as unavailable. Before, Cate said that its folder was missing. A folder that was moved or deleted still says so.

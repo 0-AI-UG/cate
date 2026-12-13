@@ -6,6 +6,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::MetadataExt,
     path::{Component, Path},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -41,14 +42,34 @@ const SETUP: &[u8] = b"setup\n";
 
 /// Kernel-held lock on a private, persistent inode. Never unlink or atomically
 /// replace a lock file: another process must observe the same locked inode.
+///
+/// A process that starts on another thread holds a copy of the descriptor until
+/// it runs its program, so closing ours does not free the lock. Drop unlocks it.
 pub struct PrivateFileLock {
     file: File,
     setup: bool,
+    /// A process was given the lock to keep. Unlocking would take it away.
+    handed_over: AtomicBool,
+}
+
+impl Drop for PrivateFileLock {
+    fn drop(&mut self) {
+        if !self.handed_over.load(Ordering::Acquire) {
+            let _ = self.file.unlock();
+        }
+    }
 }
 
 impl PrivateFileLock {
-    pub(crate) fn try_clone_file(&self) -> io::Result<File> {
-        self.file.try_clone()
+    pub(crate) fn file(&self) -> &File {
+        &self.file
+    }
+    /// A descriptor for a started process that keeps the lock after this owner
+    /// is gone. The lock ends when the last copy closes.
+    pub(crate) fn hand_over(&self) -> io::Result<File> {
+        let file = self.file.try_clone()?;
+        self.handed_over.store(true, Ordering::Release);
+        Ok(file)
     }
     pub fn try_acquire(path: &Path, mode: FileLockMode) -> io::Result<Self> {
         Self::acquire(path, mode, Create::Empty)
@@ -139,7 +160,11 @@ impl PrivateFileLock {
         })?;
         // The holder of the lock alone changes the mark.
         let setup = matches!(create, Create::Setup) && file.metadata()?.len() != 0;
-        Ok(Self { file, setup })
+        Ok(Self {
+            file,
+            setup,
+            handed_over: AtomicBool::new(false),
+        })
     }
 }
 
