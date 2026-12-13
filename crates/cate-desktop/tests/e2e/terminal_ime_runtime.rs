@@ -121,7 +121,7 @@ impl LiveTerminal {
     pub(super) fn confirm(mut self, cursor: Cursor, input: TerminalInput) -> io::Result<()> {
         let wanted = std::slice::from_ref(&self.panel);
         self.views
-            .input(&mut self.client, wanted, &self.panel, &cursor, &input);
+            .input(&mut self.client, wanted, &self.panel, &cursor, input);
         let result = self.runtime.block_on(async {
             timeout(Duration::from_secs(8), async {
                 let mut accepted = false;
