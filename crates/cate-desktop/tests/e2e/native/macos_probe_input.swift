@@ -3415,6 +3415,7 @@ import Vision
         let original = "CATECLOSEORIGINAL\n"
         let draft = "CATECLOSEDRAFT\n"
         let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"]
+        let immediateSave = keys == "clicked-save-immediate"
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         func openEditor(expected: String = original) async throws -> AXUIElement {
@@ -3431,11 +3432,11 @@ import Vision
                                              app: app, pid: pid, until: deadline, activate: true)
                 return
             }
-            guard ["tagged", "untagged", "clicked", "clicked-save"].contains(keys),
+            guard ["tagged", "untagged", "clicked", "clicked-save", "clicked-save-immediate"].contains(keys),
                   let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
                                           expectedValue: original)
             else { throw ProbeError("the mounted Editor did not accept the focus request for the typing comparison") }
-            if keys == "clicked" || keys == "clicked-save" {
+            if keys == "clicked" || keys == "clicked-save" || immediateSave {
                 guard let frame = screenBounds(editor), !frame.isEmpty,
                       let owned = ownedWindowIDs(pid: pid).first else {
                     throw ProbeError("the mounted Editor did not expose a click target")
@@ -3493,7 +3494,34 @@ import Vision
                 let code = try layoutKeyCode(for: Character(character.lowercased()))
                 try postKey(code, character: character.utf16.first, flags: .maskShift, app: app, window: window, pid: pid)
             }
-            try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
+            if immediateSave {
+                let save = try layoutKeyCode(for: "s")
+                try DisplayState().requireInputSession()
+                try auditInputFocus("Return and immediate Command-S", pid: pid, expectedWindow: window)
+                guard let actual = focusedWindow(app, pid: pid), CFEqual(actual, window),
+                      let returnDown = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true),
+                      let returnUp = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: false),
+                      let saveDown = CGEvent(keyboardEventSource: nil, virtualKey: save, keyDown: true),
+                      let saveUp = CGEvent(keyboardEventSource: nil, virtualKey: save, keyDown: false)
+                else { throw ProbeError("could not prepare Return and Command-S for the owned Editor window") }
+                var newline: UInt16 = 0x0d
+                returnDown.keyboardSetUnicodeString(stringLength: 1, unicodeString: &newline)
+                returnDown.flags = []
+                returnUp.flags = []
+                saveDown.flags = .maskCommand
+                saveUp.flags = .maskCommand
+                returnDown.postToPid(pid)
+                // Post both events before reading AX or waiting for the draft.
+                let started = clock.now
+                returnUp.postToPid(pid)
+                saveDown.postToPid(pid)
+                let dispatchTime = started.duration(to: clock.now).components
+                saveUp.postToPid(pid)
+                let milliseconds = Double(dispatchTime.seconds) * 1_000 + Double(dispatchTime.attoseconds) / 1e15
+                trace("Immediate Editor save posted Return-up and Command-S-down in \(String(format: "%.3f", milliseconds)) ms")
+            } else {
+                try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
+            }
             _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                          until: deadline, expectedValue: draft, maximumWait: .seconds(6))
             trace("Editor accepted the exact draft through \(keys) key events")
@@ -3594,18 +3622,25 @@ import Vision
             return
         }
 
-        if keys == "clicked-save" {
+        if keys == "clicked-save" || immediateSave {
             let window = try await openEditor()
-            try await editDraft(in: window)
-            guard try Data(contentsOf: file) == Data(original.utf8) else {
-                throw ProbeError("the Editor wrote the draft before Command-S")
+            if immediateSave, try Data(contentsOf: file) != Data(original.utf8) {
+                throw ProbeError("the Editor's fixture file changed before typing")
             }
-            try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-            try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
+            try await editDraft(in: window)
+            if !immediateSave {
+                guard try Data(contentsOf: file) == Data(original.utf8) else {
+                    throw ProbeError("the Editor wrote the draft before Command-S")
+                }
+                try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+                try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
+            }
             let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not write the typed draft") {
                 try Data(contentsOf: file) == Data(draft.utf8) ? true : nil
             }
-            try MacOSWindowProbe.printJSON(["clickToType": true, "commandSSavedExactDraft": true])
+            var result = ["clickToType": true, "commandSSavedExactDraft": true]
+            if immediateSave { result["commandSPostedImmediately"] = true }
+            try MacOSWindowProbe.printJSON(result)
             return
         }
 
