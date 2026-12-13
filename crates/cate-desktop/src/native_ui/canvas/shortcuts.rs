@@ -194,6 +194,17 @@ impl WorkspaceCanvas {
         }
     }
 
+    /// Centres `rect` at the current zoom (legacy `focusAndCenter`).
+    pub(super) fn go_to_rect(&mut self, rect: Rect, window: &Window) {
+        if self.fitted {
+            self.glide_on(rect, window);
+        } else {
+            // A canvas not viewed yet has no place to glide from.
+            self.center_on(rect, window);
+            self.fitted = true;
+        }
+    }
+
     fn centered_origin(&self, rect: Rect, window: &Window) -> Option<Point> {
         let (width, height) = self.scene_dimensions(window);
         let origin = Point {

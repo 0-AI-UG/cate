@@ -578,7 +578,7 @@ impl WorkspaceCanvas {
         {
             self.select_canvas(Some(canvas));
             self.select_node(Some(node));
-            self.fit_rect(window, rect);
+            self.go_to_rect(rect, window);
         }
         self.apply_pending_review_source();
         cx.notify();

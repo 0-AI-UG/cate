@@ -1,7 +1,7 @@
 //! Menus used by keyboard.
 
 use super::{App, MouseButton, MousePhase};
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
 impl App {
     /// Waits until this element has the keyboard.
@@ -22,6 +22,16 @@ impl App {
         });
         self.wait_element("AXRadioButton", tab);
         window.id
+    }
+
+    /// Where this element is once the canvas no longer moves.
+    pub(super) fn standing_still(&mut self, role: &str, label: &str) -> (f64, f64) {
+        let mut last = None;
+        self.wait_for("the canvas to stand still", |app| {
+            std::thread::sleep(Duration::from_millis(150));
+            let at = app.find(role, label)?.center();
+            (last.replace(at) == Some(at)).then_some(at)
+        })
     }
 
     pub(super) fn wait_gone(&mut self, role: &str, label: &str) {
@@ -105,15 +115,8 @@ fn status_line_menu_of_a_connected_panel_disconnects_it() {
     app.click("AXMenuItem", "Untitled");
 
     const PANEL: &str = "Insert reference to Untitled";
-    // The elements are those of the last drawn frame, so wait for the one in
-    // which the canvas has moved.
-    let before = app.wait_element("AXButton", PANEL).center();
     app.click("AXButton", "Reveal Terminal");
-    let panel = app.wait_for("the canvas to show the terminal", |app| {
-        app.find("AXButton", PANEL)
-            .map(|panel| panel.center())
-            .filter(|at| *at != before)
-    });
+    let panel = app.standing_still("AXButton", PANEL);
     app.press_at(MouseButton::Right, panel);
     app.wait_element("AXMenuItem", "Disconnect");
     for item in ["Insert reference", "Reveal panel", "Disconnect"] {

@@ -149,13 +149,7 @@ impl WorkspaceCanvas {
                 origin: self.glide_basis(),
                 fitted: self.fitted,
             });
-            if self.fitted {
-                self.glide_on(rect, window);
-            } else {
-                // A canvas not viewed yet has no place to glide from.
-                self.center_on(rect, window);
-                self.fitted = true;
-            }
+            self.go_to_rect(rect, window);
         }
         self.dock_state.peek = Some(peek);
     }

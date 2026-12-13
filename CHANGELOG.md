@@ -310,6 +310,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Reveal in the Rust desktop centres the panel and keeps the zoom. Before, it changed the zoom to fit the panel.
+
 - Resting on New terminal in the Rust desktop's canvas toolbar shows the agents in a menu that arrow keys and Return use too, like Electron's.
 
 - Tab and Shift-Tab stay inside an open overlay in the Rust desktop: Settings, Repository, Usage, the command palette, Save As, the pickers and the tutorial. In an open menu, Tab closes the menu. When an overlay closes, the keyboard goes back to where it was.

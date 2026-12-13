@@ -35,12 +35,7 @@ fn zoom_steps_by_ten_percent_and_stops_at_its_limits() {
 
 /// Where the tab `name` is once the canvas no longer moves.
 fn standing_still(app: &mut App, name: &str) -> (f64, f64) {
-    let mut last = None;
-    app.wait_for("the canvas to stand still", |app| {
-        std::thread::sleep(Duration::from_millis(150));
-        let at = app.find("AXRadioButton", name)?.center();
-        (last.replace(at) == Some(at)).then_some(at)
-    })
+    app.standing_still("AXRadioButton", name)
 }
 
 /// Like Electron: a focused Browser on the start page has the keyboard in its
@@ -172,7 +167,8 @@ fn a_press_on_a_start_page_selected_with_an_arrow_key_focuses_its_address() {
 
 /// Splits the pane of this tab; the new one offers the panel kinds.
 fn split_right(app: &mut App, tab: &str) {
-    let at = app.wait_element("AXRadioButton", tab).center();
+    // A panel that still opens does not take the press.
+    let at = standing_still(app, tab);
     app.press_at(MouseButton::Right, at);
     app.click("AXMenuItem", "Split Right");
 }
@@ -315,4 +311,41 @@ fn dragging_a_browser_by_its_tab_moves_it_and_focuses_its_address() {
     address_focused(&mut app, true, "the drag");
     let moved = standing_still(&mut app, "Browser");
     assert!((moved.0 - x).abs() > 5.0 && (moved.1 - y).abs() > 5.0);
+}
+
+/// The canvas with one Files panel, which stands at this place.
+fn one_panel(app: &mut App) -> (f64, f64) {
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXTextField", "Filter files");
+    standing_still(app, "Untitled")
+}
+
+/// Electron centres a revealed panel at the zoom the user has.
+#[test]
+fn reveal_centres_the_panel_and_keeps_the_zoom() {
+    let mut app = App::start("reveal-zoom", &[], None);
+    let start = one_panel(&mut app);
+    for percent in ["90%", "80%", "70%", "60%", "50%"] {
+        app.click("AXButton", "Zoom Out");
+        zoomed_to(&mut app, percent);
+    }
+    for _ in 0..3 {
+        app.key("shift-right");
+    }
+    let away = standing_still(&mut app, "Untitled");
+    assert!(
+        away.0 < start.0 - 100.0,
+        "panned from {start:?} to {away:?}"
+    );
+    app.click("AXButton", "Reveal Untitled");
+    app.wait_for("the panel to move", |app| {
+        let at = app.find("AXRadioButton", "Untitled")?.center();
+        (at != away).then_some(())
+    });
+    standing_still(&mut app, "Untitled");
+    zoomed_to(&mut app, "50%");
+    let panel = app.wait_element("AXGroup", "Canvas Files");
+    let middle = panel.x + panel.width / 2.0;
+    assert!((middle - (280.0 + 820.0 / 2.0)).abs() < 2.0, "{middle}");
 }

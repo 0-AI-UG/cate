@@ -160,7 +160,7 @@ impl WorkspaceCanvas {
             self.terminal_keys.observe(None);
             self.terminal_ime.observe(None);
             self.dock_state.revealed = Some((node, panel.clone()));
-            self.fit_rect(window, rect);
+            self.go_to_rect(rect, window);
         }
         self.return_to_browser(panel, before.as_ref());
         if plan.focus_terminal {
