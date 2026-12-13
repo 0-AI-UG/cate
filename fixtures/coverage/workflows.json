@@ -72194,8 +72194,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
-          "test": "explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target",
-          "gap": "skill-service-explicit-bundled-reinstall"
+          "test": "explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target"
         },
         {
           "source": {
