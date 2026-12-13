@@ -3187,6 +3187,14 @@ Editor save behavior:
   current; later typing does not stop it. Save As opens its dialog also while
   typed text is on its way to the runtime, and gives the keyboard back to the
   editor when the copy is written.
+- After Save As the Editor changes over to the new file with the same view, so
+  the keyboard, the cursor and later typing stay. Undo starts empty there. The
+  panel's title becomes the file name. The Editor keeps the source view for a
+  Markdown file, where Electron changes to the preview, because typing that goes
+  on would lose its keyboard. It stays on the source for a PDF or Office name.
+  Save As to the Editor's own file is an ordinary save. A worktree's Editor takes
+  the destination relative to its checkout. Pending: binding the panel to the
+  worktree of a destination outside its own checkout.
 
 Pending: full directory-sync fault injection, manual recovery of divergent or
 partial artifacts, ownership/ACL/xattr preservation.

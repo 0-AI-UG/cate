@@ -198,8 +198,10 @@ in Git history and the sibling checkout.
 
 - Text buffers are collaborative. Peers converge, and edits typed while
   disconnected replay after reopen.
-- Saves are durable transactions. Save As creates a copy with optional
-  folders and reviewed overwrite. Missing files can be recreated.
+- Saves are durable transactions. Save As writes a file with optional
+  folders and reviewed overwrite, and the Editor changes over to it. The
+  source's unsaved text goes away unless another Editor shows it. Missing
+  files can be recreated.
 - Clean buffers adopt disk changes. Dirty buffers offer Reload, Keep Draft
   and Merge Changes. Recovered drafts reopen after restart.
 - Non-UTF-8 files open read-only. Undo and Redo use shared history.

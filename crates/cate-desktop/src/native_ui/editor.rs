@@ -98,7 +98,10 @@ pub(super) struct EditorSnapshot {
     pub overwrite: Option<OverwriteConfirmation>,
     pub checking_destination: bool,
     pub resolution: Option<ConflictObservation>,
+    /// Save As is done, and the Editor shows its file if Cate can edit it.
     pub saved_as: Option<ObservedSavedCopy>,
+    /// The file of a Save As is written, and the Editor changes over to it.
+    pub changing_file: bool,
     pub error: Option<String>,
 }
 
@@ -417,7 +420,11 @@ impl EditorPane {
         if Arc::ptr_eq(&self.snapshot, &snapshot) {
             return;
         }
-        if snapshot.saved_as.is_some() && snapshot.saved_as != self.snapshot.saved_as {
+        if snapshot.changing_file && !self.snapshot.changing_file
+            || !self.snapshot.changing_file
+                && snapshot.saved_as.is_some()
+                && snapshot.saved_as != self.snapshot.saved_as
+        {
             self.closed_save_as = self.save_as_path.take();
         }
         if snapshot.disk != Some(DiskObservation::Missing) {

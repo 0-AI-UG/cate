@@ -23,6 +23,10 @@ pub(super) struct Fixture {
     written: Vec<String>,
     /// What the runtime wrote to the file named in Save As.
     copies: Vec<String>,
+    /// The buffer of the file named in Save As, once something opened it.
+    copy: Option<(wire::Head, String)>,
+    /// What an ordinary save wrote to that file.
+    rewritten: Vec<String>,
     prepared: Option<wire::PrepareSave>,
     changes: u8,
     pub(super) sent: Option<EditorCommand>,
@@ -58,6 +62,8 @@ impl Fixture {
             text: "base".into(),
             written: Vec::new(),
             copies: Vec::new(),
+            copy: None,
+            rewritten: Vec::new(),
             prepared: None,
             changes: 10,
             sent: None,
@@ -124,18 +130,27 @@ impl Fixture {
         if self.sent.is_some() {
             return true;
         }
-        let editor = &mut self.editor;
-        self.sent = match editor.take_retry(editor.attachment) {
+        let attachment = self.editor.attachment;
+        let editor = match &mut self.editor.follow {
+            Some(follow) => {
+                let next = follow.next();
+                next.reconcile_attachment(attachment, true, false, None);
+                next
+            }
+            None => &mut self.editor,
+        };
+        self.sent = match editor.take_retry(attachment) {
             Some(EditorRequest::Command(command)) => Some(command),
             Some(_) => panic!("unexpected retry"),
+            None if std::mem::take(&mut editor.open) => Some(editor.open_command()),
             None => editor
                 .prepared
                 .take()
                 .map(EditorCommand::Save)
                 .or_else(|| editor.next_action(&mut idle_client(), FilesView::new(1))),
         };
-        self.editor.in_flight = self.sent.is_some();
-        self.editor.edit_in_flight = matches!(self.sent, Some(EditorCommand::Edit(_)));
+        editor.in_flight = self.sent.is_some();
+        editor.edit_in_flight = matches!(self.sent, Some(EditorCommand::Edit(_)));
         self.publish();
         self.sent.is_some()
     }
@@ -148,16 +163,66 @@ impl Fixture {
         self.text = text;
     }
 
+    /// Opens the file named in Save As in another Editor.
+    fn open_copy(&mut self, text: &str) {
+        let mut head = self.head.clone();
+        head.buffer = cate_model::TextBufferId::new([9; 16]).unwrap();
+        head.version.heads = vec![[200; 32]];
+        head.bytes = text.len() as u32;
+        head.baseline = disk(text);
+        head.dirty = false;
+        head.save_counter = 0;
+        self.copy = Some((head, text.into()));
+    }
+
     /// Carries out the sent request on the runtime.
     pub(super) fn answer(&mut self) {
         let command = self.sent.take().expect("a request is on its way");
+        if let EditorCommand::Open(request) = &command {
+            assert_eq!(request.path, FilePath::Utf8("copy.txt".into()));
+            if self.copy.is_none() {
+                let text = self.copies.last().cloned().expect("the copy is written");
+                self.open_copy(&text);
+            }
+            let head = self.copy.as_ref().unwrap().0.clone();
+            return self.reply(command, Ok(EditorValue::Head(head)));
+        }
+        let buffer = match &command {
+            EditorCommand::Edit(request) => request.buffer,
+            EditorCommand::PrepareSave(request) => request.buffer,
+            EditorCommand::Save(request) => request.buffer,
+            EditorCommand::Capture(request) => request.buffer,
+            _ => panic!("unexpected request"),
+        };
+        if self
+            .copy
+            .as_ref()
+            .is_some_and(|(head, _)| head.buffer == buffer)
+        {
+            self.swap_files();
+            let outcome = self.carry_out(&command);
+            self.swap_files();
+            return self.reply(command, outcome);
+        }
+        let outcome = self.carry_out(&command);
+        self.reply(command, outcome);
+    }
+
+    fn swap_files(&mut self) {
+        let (head, text) = self.copy.as_mut().unwrap();
+        std::mem::swap(&mut self.head, head);
+        std::mem::swap(&mut self.text, text);
+        std::mem::swap(&mut self.written, &mut self.rewritten);
+    }
+
+    fn carry_out(&mut self, command: &EditorCommand) -> Result<EditorValue, EditorFailure> {
         let stale = || {
             Err(EditorFailure::Remote(RpcError {
                 code: RpcErrorCode::Conflict,
                 message: "text buffer changed".into(),
             }))
         };
-        let outcome = match &command {
+        match command {
             EditorCommand::Edit(request) => {
                 let edit = &request.edit;
                 let start = edit.start as usize;
@@ -170,6 +235,11 @@ impl Fixture {
                     self.head.version.heads.insert(0, before);
                 }
                 Ok(EditorValue::Head(self.head.clone()))
+            }
+            EditorCommand::PrepareSave(request)
+                if request.destination.is_some() && self.copy.is_some() =>
+            {
+                stale()
             }
             EditorCommand::PrepareSave(request)
                 if request.expected == self.head.version
@@ -207,8 +277,7 @@ impl Fixture {
                 external: None,
             })),
             _ => panic!("unexpected request"),
-        };
-        self.reply(command, outcome);
+        }
     }
 
     fn info(&self, operation: u64, status: wire::SaveStatus) -> wire::SaveInfo {
@@ -235,12 +304,17 @@ impl Fixture {
     ) {
         self.sent = None;
         let attachment = self.editor.attachment;
-        self.editor.reconcile_attachment(
+        let editor = match &mut self.editor.follow {
+            Some(follow) => follow.next(),
+            None => &mut self.editor,
+        };
+        editor.reconcile_attachment(
             attachment,
             true,
             false,
             Some(EditorResult { command, outcome }),
         );
+        self.editor.settle_follow();
         self.publish();
     }
 
@@ -296,6 +370,8 @@ fn at_each_point(requests: &[&str], start: impl Fn(&mut Fixture), at: impl Fn(&m
                 EditorCommand::Edit(_) => "edit",
                 EditorCommand::PrepareSave(_) => "preparation",
                 EditorCommand::Save(_) => "write",
+                EditorCommand::Open(_) => "open",
+                EditorCommand::Capture(_) => "load",
                 _ => "another request",
             };
             assert_eq!(sent, *request);
@@ -593,49 +669,233 @@ fn save_to_restore_never_replaces_a_file_that_came_back() {
     });
 }
 
+/// Save As of SHOWN to copy.txt, which is new or replaces `taken`.
+fn save_as(fixture: &mut Fixture, taken: Option<&str>) {
+    let source = fixture.view.copy_source.clone().unwrap();
+    let destination = FilePath::Utf8("copy.txt".into());
+    let Some(preimage) = taken.map(disk) else {
+        fixture.editor.act(EditorAction::SaveAs {
+            destination,
+            source,
+            create_parents: true,
+        });
+        return;
+    };
+    let confirmation = OverwriteConfirmation {
+        read: {
+            let mut files = FileConnection::default();
+            files.attach().unwrap();
+            files.read_owned(destination.clone(), 64).unwrap()
+        },
+        destination,
+        source,
+        preimage,
+    };
+    fixture.editor.overwrite = Some(confirmation.clone());
+    fixture
+        .editor
+        .act(EditorAction::ConfirmOverwrite(confirmation));
+}
+
+fn shown_then_save_as(taken: Option<&str>) -> impl Fn(&mut Fixture) {
+    move |fixture| {
+        fixture.type_text(1, SHOWN);
+        fixture.settle();
+        save_as(fixture, taken);
+    }
+}
+
+const SAVE_AS: [&str; 4] = ["preparation", "write", "open", "load"];
+
+impl Fixture {
+    fn shows_copy(&self, text: &str, unsaved: bool, point: &str) {
+        self.shows(text, unsaved);
+        let snapshot = self.editor.snapshot();
+        assert_eq!(snapshot.title, "copy.txt", "{point}");
+        assert_eq!(snapshot.error, None, "{point}");
+        assert!(snapshot.saved_as.is_some(), "{point}");
+        assert!(!snapshot.conflict, "{point}");
+        assert_eq!(self.copy.as_ref().unwrap().1, text, "{point}");
+        assert_eq!(self.text, SHOWN, "the source, {point}");
+        assert!(self.written.is_empty(), "the source, {point}");
+    }
+
+    fn still_shows_source(&self, point: &str) {
+        assert_eq!(self.editor.snapshot().title, "file.txt", "{point}");
+        assert!(self.editor.follow.is_none(), "{point}");
+        assert!(self.editor.snapshot().error.is_some(), "{point}");
+    }
+}
+
 #[test]
-fn typing_after_save_as_stays_out_of_the_copy_and_stays_unsaved() {
-    for overwrite in [None, Some(disk("there"))] {
-        let start = |fixture: &mut Fixture| {
-            fixture.type_text(1, SHOWN);
-            fixture.settle();
-            let source = fixture.view.copy_source.clone().unwrap();
-            let destination = FilePath::Utf8("copy.txt".into());
-            let Some(preimage) = overwrite else {
-                fixture.editor.act(EditorAction::SaveAs {
-                    destination,
-                    source,
-                    create_parents: true,
-                });
-                return;
-            };
-            let confirmation = OverwriteConfirmation {
-                read: {
-                    let mut files = FileConnection::default();
-                    files.attach().unwrap();
-                    files.read_owned(destination.clone(), 64).unwrap()
-                },
-                destination,
-                source,
-                preimage,
-            };
-            fixture.editor.overwrite = Some(confirmation.clone());
-            fixture
-                .editor
-                .act(EditorAction::ConfirmOverwrite(confirmation));
-        };
-        at_each_point(&["preparation", "write"], start, |fixture, point| {
+fn save_as_takes_later_typing_to_the_copy_and_keeps_it_unsaved() {
+    for taken in [None, Some("there")] {
+        at_each_point(&SAVE_AS, shown_then_save_as(taken), |fixture, point| {
             fixture.type_text(2, LATER);
             fixture.settle();
             assert_eq!(fixture.copies, [SHOWN], "{point}");
-            assert!(fixture.written.is_empty(), "{point}");
-            assert_eq!(fixture.text, LATER, "{point}");
-            fixture.shows(LATER, true);
-            let snapshot = fixture.editor.snapshot();
-            assert!(snapshot.error.is_none(), "{point}");
-            assert!(snapshot.saved_as.is_some(), "{point}");
+            assert!(fixture.rewritten.is_empty(), "{point}");
+            fixture.shows_copy(LATER, true, point);
         });
     }
+}
+
+#[test]
+fn save_after_save_as_writes_the_copy() {
+    at_each_point(&SAVE_AS, shown_then_save_as(None), |fixture, point| {
+        fixture.type_text(2, LATER);
+        fixture.save(2, LATER);
+        fixture.type_text(3, "base one two three");
+        fixture.settle();
+        assert_eq!(fixture.rewritten, [LATER], "{point}");
+        fixture.shows_copy("base one two three", true, point);
+    });
+}
+
+/// The view learns of the new file only with its next state.
+#[test]
+fn typing_and_save_that_name_the_source_reach_the_copy() {
+    let mut fixture = Fixture::new();
+    shown_then_save_as(None)(&mut fixture);
+    let (basis, view) = (
+        fixture.editor.snapshot.draft_basis.clone().unwrap(),
+        Arc::clone(&fixture.view),
+    );
+    fixture.settle();
+    fixture.shows_copy(SHOWN, false, "before typing");
+    fixture.editor.act(EditorAction::Draft(EditorDraftInput {
+        revision: 2,
+        basis,
+        text: Some(LATER.into()),
+        save: None,
+    }));
+    fixture.publish();
+    fixture.view = view;
+    let save = fixture.press(2, LATER);
+    fixture.editor.act(save);
+    fixture.settle();
+    assert_eq!(fixture.rewritten, [LATER]);
+    fixture.shows_copy(LATER, false, "after typing");
+}
+
+#[test]
+fn save_as_replaces_a_file_that_another_editor_shows() {
+    let requests = [
+        "preparation",
+        "open",
+        "load",
+        "edit",
+        "preparation",
+        "write",
+    ];
+    let start = |fixture: &mut Fixture| {
+        fixture.open_copy("there");
+        shown_then_save_as(Some("there"))(fixture);
+    };
+    at_each_point(&requests, start, |fixture, point| {
+        fixture.type_text(2, LATER);
+        fixture.settle();
+        assert!(fixture.copies.is_empty(), "{point}");
+        assert_eq!(fixture.rewritten, [SHOWN], "{point}");
+        fixture.shows_copy(LATER, true, point);
+    });
+}
+
+#[test]
+fn save_as_never_replaces_unsaved_text_of_another_editor() {
+    let mut fixture = Fixture::new();
+    fixture.open_copy("there");
+    let (head, text) = fixture.copy.as_mut().unwrap();
+    head.dirty = true;
+    "their draft".clone_into(text);
+    shown_then_save_as(Some("there"))(&mut fixture);
+    fixture.type_text(2, LATER);
+    fixture.settle();
+    fixture.still_shows_source("dirty target");
+    let error = fixture.editor.snapshot().error.clone().unwrap();
+    assert!(
+        error.contains("unsaved changes in another Editor"),
+        "{error}"
+    );
+    assert_eq!(fixture.copy.as_ref().unwrap().1, "their draft");
+    assert!(fixture.rewritten.is_empty() && fixture.copies.is_empty());
+    fixture.shows(LATER, true);
+}
+
+#[test]
+fn a_failed_replacement_gives_the_other_editor_its_text_back() {
+    let mut fixture = Fixture::new();
+    fixture.open_copy("there");
+    shown_then_save_as(Some("there"))(&mut fixture);
+    while !matches!(fixture.sent, Some(EditorCommand::Save(_))) {
+        fixture.send();
+        if !matches!(fixture.sent, Some(EditorCommand::Save(_))) {
+            fixture.answer();
+        }
+    }
+    let command = fixture.sent.take().unwrap();
+    fixture.reply(
+        command,
+        Err(EditorFailure::Remote(RpcError {
+            code: RpcErrorCode::Internal,
+            message: "disk full".into(),
+        })),
+    );
+    fixture.settle();
+    fixture.still_shows_source("failed write");
+    assert_eq!(fixture.copy.as_ref().unwrap().1, "there");
+    assert!(fixture.rewritten.is_empty() && fixture.written.is_empty());
+    fixture.shows(SHOWN, true);
+}
+
+#[test]
+fn a_copy_that_cannot_open_leaves_the_editor_on_its_file() {
+    for lost in ["open", "load"] {
+        let mut fixture = Fixture::new();
+        shown_then_save_as(None)(&mut fixture);
+        loop {
+            assert!(fixture.send());
+            let opening = match fixture.sent.as_ref().unwrap() {
+                EditorCommand::Open(_) => "open",
+                EditorCommand::Capture(_) => "load",
+                _ => "",
+            };
+            if opening == lost {
+                break;
+            }
+            fixture.answer();
+        }
+        fixture.type_text(2, LATER);
+        let command = fixture.sent.take().unwrap();
+        fixture.reply(
+            command,
+            Err(EditorFailure::Remote(RpcError {
+                code: RpcErrorCode::Gone,
+                message: "file unavailable".into(),
+            })),
+        );
+        fixture.still_shows_source(lost);
+        fixture.settle();
+        assert_eq!(fixture.text, LATER, "{lost}");
+        fixture.shows(LATER, true);
+    }
+}
+
+#[test]
+fn save_as_to_the_same_file_saves_it() {
+    let mut fixture = Fixture::new();
+    fixture.type_text(1, SHOWN);
+    fixture.settle();
+    fixture.editor.act(EditorAction::SaveAs {
+        destination: fixture.editor.path.clone(),
+        source: fixture.view.copy_source.clone().unwrap(),
+        create_parents: true,
+    });
+    fixture.settle();
+    assert_eq!(fixture.written, [SHOWN]);
+    assert!(fixture.copies.is_empty());
+    assert!(fixture.editor.snapshot().saved_as.is_some());
+    fixture.shows(SHOWN, false);
 }
 
 #[test]

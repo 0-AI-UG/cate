@@ -93,7 +93,7 @@ impl Closing {
             match client
                 .as_deref_mut()
                 .map_or(Some(CloseOutcome::Unconfirmed), |client| {
-                    verdict(client, edit)
+                    Self::verdict(client, edit)
                 }) {
                 Some(outcome) => {
                     let _ = reply.send(outcome);
@@ -101,6 +101,29 @@ impl Closing {
                 None => self.0.push((edit, reply)),
             }
         }
+    }
+
+    /// The runtime's answer to a held edit, which is withdrawn when refused.
+    pub fn verdict(client: &mut LocalReconnectSession, edit: LocalEditId) -> Option<CloseOutcome> {
+        let core = client.session().core();
+        let Some(projection) = core.projection() else {
+            return Some(CloseOutcome::Unconfirmed);
+        };
+        if projection.exact_edit_accepted(edit) {
+            return Some(CloseOutcome::Closed);
+        }
+        let disconnected = core.state() == DocumentConnectionState::Disconnected;
+        let Some(entry) = projection.pending().find(|entry| entry.id == edit) else {
+            return Some(CloseOutcome::Unconfirmed);
+        };
+        if entry.issue.is_some() {
+            // One still in flight cannot be withdrawn yet.
+            return client
+                .withdraw(edit)
+                .is_ok()
+                .then_some(CloseOutcome::Refused);
+        }
+        disconnected.then_some(CloseOutcome::Unconfirmed)
     }
 }
 
@@ -147,26 +170,4 @@ fn covers_only_here(
         }
     }
     Some(covered)
-}
-
-fn verdict(client: &mut LocalReconnectSession, edit: LocalEditId) -> Option<CloseOutcome> {
-    let core = client.session().core();
-    let Some(projection) = core.projection() else {
-        return Some(CloseOutcome::Unconfirmed);
-    };
-    if projection.exact_edit_accepted(edit) {
-        return Some(CloseOutcome::Closed);
-    }
-    let disconnected = core.state() == DocumentConnectionState::Disconnected;
-    let Some(entry) = projection.pending().find(|entry| entry.id == edit) else {
-        return Some(CloseOutcome::Unconfirmed);
-    };
-    if entry.issue.is_some() {
-        // One still in flight cannot be withdrawn yet.
-        return client
-            .withdraw(edit)
-            .is_ok()
-            .then_some(CloseOutcome::Refused);
-    }
-    disconnected.then_some(CloseOutcome::Unconfirmed)
 }

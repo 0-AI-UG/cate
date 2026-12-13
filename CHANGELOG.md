@@ -333,9 +333,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A new Browser or browser tab in the Rust desktop puts the keyboard in its address field, as in Electron.
 - Shortcuts changed in the Rust desktop's Settings work from the start of the app again, not only after the next change.
 - With the keyboard in a web page in the Rust desktop, Command-Z no longer undoes a change to the canvas, and the keys for Open Folder, Repository, Close Other Tabs, Parallel Worktrees, Toggle Keep Awake and the canvas toolbar no longer run them, as in Electron.
-- Typing on right after Save to restore or Save As in the Rust desktop no longer stops them, and what you typed later stays unsaved. Save As also opens right after typing, and the Editor has the keyboard again once the copy is written.
+- Typing on right after Save to restore or Save As in the Rust desktop no longer stops them, and what you typed later stays unsaved. Save As also opens right after typing, and the Editor has the keyboard again once the file is written.
 
 - When the connection drops while you type in the Rust desktop's Editor, it no longer says that the shared draft changed if only you typed. A real change by someone else is still shown.
+
+- Save As in the Rust desktop takes the Editor to the new file, with its tab title and recent file, as in Electron. The original file is as on disk again unless another Editor shows it. What you type meanwhile stays, unsaved, in the new file. Save As also replaces a file that is open in another Editor, unless that has unsaved changes.
 
 - If the runtime or the Rust desktop ends at the moment it stores its very first key, the next start works. Before, a workspace or the app could refuse to start for good.
 

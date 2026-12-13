@@ -22,6 +22,8 @@ use cate_protocol::{
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+mod save_as;
+
 pub(super) struct EditorSession {
     path: FilePath,
     scoped_open: Option<ScopedOpen>,
@@ -68,6 +70,11 @@ pub(super) struct EditorSession {
     destination_check: Option<DestinationCheck>,
     retired_destination: Option<FileReadId>,
     overwrite: Option<OverwriteConfirmation>,
+    /// Save As wrote another file, and the Editor changes over to it.
+    follow: Option<Box<save_as::Follow>>,
+    /// The draft the view knew before the Editor changed over.
+    followed_from: Option<DraftBasis>,
+    in_panel: bool,
 }
 
 const SAVE_UNAVAILABLE: &str =
@@ -186,6 +193,7 @@ impl EditorSession {
                 checking_destination: false,
                 resolution: None,
                 saved_as: None,
+                changing_file: false,
             }),
             path,
             scoped_open: None,
@@ -223,6 +231,9 @@ impl EditorSession {
             destination_check: None,
             retired_destination: None,
             overwrite: None,
+            follow: None,
+            followed_from: None,
+            in_panel: false,
         }
     }
 
@@ -304,7 +315,11 @@ impl EditorSession {
     }
 
     pub fn retry_deadline(&self) -> Option<Instant> {
-        self.retry.as_ref().map(|(_, deadline)| *deadline)
+        let follow = self.follow.as_ref();
+        self.retry
+            .as_ref()
+            .map(|(_, deadline)| *deadline)
+            .or_else(|| follow.and_then(|follow| follow.retry_deadline()))
     }
 
     pub fn can_leave(&mut self) -> bool {
@@ -335,6 +350,7 @@ impl EditorSession {
     /// Read after `reconcile`, which sends whatever can be sent.
     pub fn undelivered(&self) -> Option<u64> {
         let stuck = self.desired.is_some()
+            && self.follow.is_none()
             && (self.buffer_retired
                 || self.ready && !self.in_flight && !self.open && self.retry.is_none());
         (self.oversized_draft || stuck).then_some(self.snapshot.edited_through)
@@ -342,6 +358,7 @@ impl EditorSession {
 
     pub fn sending(&self) -> bool {
         self.desired.is_some()
+            || self.follow.is_some()
             || self.prepared.is_some()
             || self.reconcile_save.is_some()
             || self.save.is_some()
@@ -361,6 +378,14 @@ impl EditorSession {
         if self.buffer_read_only || self.buffer_retired {
             return;
         }
+        if self.follow.is_some()
+            && !matches!(
+                action,
+                EditorAction::Draft(_) | EditorAction::Save(_) | EditorAction::SaveUnavailable
+            )
+        {
+            return;
+        }
         match action {
             EditorAction::Draft(draft) if draft.revision > self.snapshot.edited_through => {
                 if self.synced.is_none() {
@@ -370,7 +395,7 @@ impl EditorSession {
                     self.request_save(save);
                 }
                 let synced = self.synced.as_deref();
-                let competes = self.snapshot.draft_basis.as_ref() != Some(&draft.basis)
+                let competes = !self.knows_basis(&draft.basis)
                     && draft.text.is_some()
                     && draft.text.as_deref() != synced;
                 let snapshot = Arc::make_mut(&mut self.snapshot);
@@ -399,6 +424,9 @@ impl EditorSession {
                 create_parents,
             } if self.synced_copy_source().as_ref() == Some(&source) => {
                 self.cancel_overwrite();
+                if self.names_its_own_file(&destination) {
+                    return self.save_in_place(destination);
+                }
                 let snapshot = Arc::make_mut(&mut self.snapshot);
                 snapshot.saved_as = None;
                 snapshot.error = None;
@@ -416,6 +444,9 @@ impl EditorSession {
                 && self.save_source().as_ref() == Some(&source) =>
             {
                 self.cancel_overwrite();
+                if self.names_its_own_file(&destination) {
+                    return self.save_in_place(destination);
+                }
                 Arc::make_mut(&mut self.snapshot).error = None;
                 self.destination_check = Some(DestinationCheck::Queued {
                     destination,
@@ -472,6 +503,11 @@ impl EditorSession {
             return;
         }
         self.last_save = Some(Arc::clone(&observed));
+        if self.follow.is_some() {
+            self.save = Some(observed);
+            return;
+        }
+        let observed = self.follow_save(observed);
         if !self.oversized_draft
             && !self.competing_draft
             && self.ready
@@ -654,9 +690,18 @@ impl EditorSession {
         if self.buffer_retired {
             return false;
         }
+        if self.follow.is_some() {
+            self.reconcile_follow(client, view, ready, resumed);
+            return false;
+        }
         let attachment = client.session().files().attachment();
         if self.reconcile_attachment(attachment, ready, resumed, client.take_editor_result(view)) {
             return true;
+        }
+        // A Save As that was just written takes the Editor to its file.
+        if self.follow.is_some() {
+            self.reconcile_follow(client, view, ready, false);
+            return false;
         }
         if !self.buffer_retired
             && let Some(update) = client.take_editor_update(view)
@@ -694,7 +739,11 @@ impl EditorSession {
         let dirty = self.desired.is_some() || head.is_some_and(|head| head.dirty);
         let unsent = self.oversized_draft || self.desired.is_some() || self.edit_in_flight;
         let conflict = self.competing_draft || head.is_some_and(|head| head.external.is_some());
-        let busy = self.in_flight || self.retry.is_some() || (self.open && self.ready);
+        let busy = self.in_flight
+            || self.retry.is_some()
+            || self.follow.is_some()
+            || (self.open && self.ready);
+        let changing_file = self.changing_file();
         let save_needs_reconcile = head.is_some_and(|head| head.pending_save.is_some());
         let save_reconciliation = self.observed_reconciliation(self.attachment);
         let history = head.map_or_else(Default::default, |head| {
@@ -714,6 +763,7 @@ impl EditorSession {
             || snapshot.unsent != unsent
             || snapshot.conflict != conflict
             || snapshot.busy != busy
+            || snapshot.changing_file != changing_file
             || snapshot.save_needs_reconcile != save_needs_reconcile
             || snapshot.save_reconciliation != save_reconciliation
             || snapshot.history != history
@@ -733,6 +783,7 @@ impl EditorSession {
             snapshot.unsent = unsent;
             snapshot.conflict = conflict;
             snapshot.busy = busy;
+            snapshot.changing_file = changing_file;
             snapshot.save_needs_reconcile = save_needs_reconcile;
             snapshot.save_reconciliation = save_reconciliation;
             snapshot.history = history;
@@ -973,7 +1024,10 @@ impl EditorSession {
             source,
         }) = self.destination_check.take()
         {
-            match client.read_file_owned(destination.clone(), wire::MAX_TEXT_BYTES) {
+            let Some(path) = self.in_workspace(&destination) else {
+                return self.fail("The destination could not be read.".into());
+            };
+            match client.read_file_owned(path, wire::MAX_TEXT_BYTES) {
                 Ok(read) => {
                     self.destination_check = Some(DestinationCheck::Reading {
                         read,
@@ -1002,7 +1056,7 @@ impl EditorSession {
         if *read != result.read {
             return;
         }
-        if *destination != result.path {
+        if self.in_workspace(destination).as_ref() != Some(&result.path) {
             self.destination_check = None;
             self.fail("The destination capture did not match the requested path.".into());
             return;
@@ -1419,6 +1473,7 @@ impl EditorSession {
             .as_ref()
             == Some(&requested.source)
             && let Some(operation) = self.head.as_ref()?.save_counter.checked_add(1)
+            && let Some(destination) = self.in_workspace(&requested.destination)
         {
             let request = wire::PrepareSave {
                 buffer: requested.source.buffer,
@@ -1427,7 +1482,7 @@ impl EditorSession {
                 baseline: requested.source.baseline,
                 recreate: requested.overwrite.is_none(),
                 create_parents: requested.create_parents,
-                destination: Some(requested.destination),
+                destination: Some(destination),
                 overwrite: requested.overwrite,
             };
             if request.valid() {
@@ -1605,6 +1660,7 @@ impl EditorSession {
                     }
                 }
                 if changed_basis && !capture.head.read_only {
+                    self.followed_from = None;
                     Arc::make_mut(&mut self.snapshot).draft_basis = Some(DraftBasis {
                         buffer: capture.head.buffer,
                         version: capture.head.version.clone(),
@@ -1653,6 +1709,10 @@ impl EditorSession {
                 {
                     self.own_save = Some((saved.info.baseline, saved.info.target));
                 }
+                let copy = (saved.info.status == wire::SaveStatus::Saved)
+                    .then(|| saved.info.destination.clone())
+                    .flatten()
+                    .map(|destination| (destination, saved.info.version.clone()));
                 self.lost_save = false;
                 self.head = Some(saved.head);
                 self.capture = true;
@@ -1678,6 +1738,9 @@ impl EditorSession {
                 if retry {
                     self.retry_save();
                 }
+                if let Some((destination, version)) = copy {
+                    self.follow_copy(&destination, version);
+                }
             }
             (
                 EditorCommand::OpenWorktree(_) | EditorCommand::OpenHandoff(_),
@@ -1690,6 +1753,12 @@ impl EditorSession {
             {
                 // Save As onto a taken path (a folder, or a file another
                 // save reserves) writes nothing.
+                if let (Some(destination), Some(preimage)) =
+                    (&request.destination, request.overwrite)
+                    && self.replace_open_file(destination, request.expected.clone(), preimage)
+                {
+                    return;
+                }
                 self.capture = self.head.is_some();
                 self.fail("Could not save to that location. Choose another name.".into());
             }

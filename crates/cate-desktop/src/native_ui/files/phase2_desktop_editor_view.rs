@@ -538,7 +538,6 @@ async fn retired_markdown_file_actions_are_inert_while_only_the_files_tree_is_op
 }
 
 #[tokio::test]
-#[ignore = "gap: editor-save-as-does-not-follow-the-saved-file"]
 async fn save_as_follows_the_saved_file_without_a_second_editor_action() {
     let workspace = Workspace::start(&[("g.txt", b"old"), ("sub/keep", b"")]).await;
     let root = workspace.paths.workspace();
@@ -722,10 +721,23 @@ async fn recovered_editor_draft_can_be_copied_into_a_linked_git_checkout() {
     assert_eq!(saved.error, None);
     assert_eq!(saved.saved_as.as_ref().unwrap().destination, destination);
     assert_eq!(saved.text.as_deref(), Some(draft));
-    assert!(
-        saved.dirty,
-        "the original retained draft must remain available"
+    // The Editor shows the copy now. Without a document panel nothing has
+    // discarded the recovered draft, which another Editor still finds.
+    assert!(!saved.dirty);
+    assert_eq!(saved.path.as_ref(), Some(&destination));
+    let (mut peer, mut peer_files) = workspace.open_as("peer-recovered", false).await;
+    let mut peer_generation = 0;
+    peer_files.browse_action(
+        &mut peer,
+        FilesAction::OpenFile(path("draft.md")),
+        &mut peer_generation,
     );
+    let kept = editor_snapshot(&mut peer_files, &mut peer, peer_generation, |view| {
+        view.text.is_some() && !view.busy
+    })
+    .await;
+    assert_eq!((kept.text.as_deref(), kept.dirty), (Some(draft), true));
+    peer.stop();
     assert_eq!(
         fs::read(root.join("linked/draft.md")).unwrap(),
         draft.as_bytes()

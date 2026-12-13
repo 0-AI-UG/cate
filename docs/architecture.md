@@ -752,8 +752,8 @@ runtime also reports the view's own edits and saves back to it, and these do not
 count as intervening. A Save that cannot be carried out leaves its reason on
 screen until the text is saved or Save is used again.
 Save to restore on a deleted file and Save As follow the same rule: they write the
-text shown when they were used, and later typing stays an unsaved draft of the
-source. A file that came back meanwhile stops Save to restore.
+text shown when they were used, and later typing stays unsaved, after Save As as a
+draft of the new file. A file that came back meanwhile stops Save to restore.
 An edit can lose its answer with the connection. The view keeps the text that edit
 made. A capture with exactly that text is the view's own edit, a capture without
 it lets the view send the edit again, and only another text asks what to do with
@@ -777,6 +777,14 @@ Save As binds a separate destination and any observed overwrite to its durable
 receipt. An open buffer retains sole write authority over its file. The source
 buffer keeps its path and history, and clients explicitly open the newly saved
 file as a new buffer. A shared source cannot be redirected by another client.
+The Editor that asked for Save As then changes over to the new file. It first
+opens that file's buffer, then replaces its panel record in the document, and
+only then shows the file, so a failure at any point leaves it on the source with
+all its text. Replacing the record discards the source's unsaved text when no
+other Editor shows the source. The client asks for that only while the source
+still holds exactly the saved text; text that someone else typed there meanwhile
+keeps the Editor on the source. A file to replace that already has a buffer takes
+the text through that buffer, and is refused while it holds other unsaved text.
 A create-only Save As may explicitly authorize creating missing parent
 directories. Preparation records that intent without creating paths. Publication
 stays under the verified directory authority and preserves any competing entry.

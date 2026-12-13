@@ -69,7 +69,7 @@ fn typing_right_after_command_s_is_not_saved_and_not_lost() {
 }
 
 #[test]
-fn save_as_right_after_typing_copies_it_and_gives_the_keyboard_back() {
+fn save_as_right_after_typing_takes_the_editor_and_the_keyboard_to_the_copy() {
     let mut app = App::start("save-as-while-typing", &[("notes.txt", "end\n")], None);
     app.edit_notes();
     app.key("cmd-up");
@@ -83,8 +83,15 @@ fn save_as_right_after_typing_copies_it_and_gives_the_keyboard_back() {
     app.wait_focused("AXTextArea File contents");
     app.text("two ");
     app.wait_shown("one two end\n", true);
-    let read = |file: &str| fs::read_to_string(app.project().join(file)).unwrap();
+    let project = app.project();
+    let read = |file: &str| fs::read_to_string(project.join(file)).unwrap();
     assert_eq!(read("copy.txt"), "one end\n");
+    assert_eq!(read("notes.txt"), "end\n");
+    // The Editor shows the copy now, so Command-S saves the later typing there.
+    app.wait_element("AXRadioButton", "copy.txt");
+    app.key("cmd-s");
+    app.wait_shown("one two end\n", false);
+    assert_eq!(read("copy.txt"), "one two end\n");
     assert_eq!(read("notes.txt"), "end\n");
 }
 

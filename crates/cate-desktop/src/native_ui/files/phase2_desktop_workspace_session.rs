@@ -22,6 +22,9 @@ mod phase2_desktop_editor_view;
 #[path = "typing_after_save.rs"]
 mod typing_after_save;
 
+#[path = "save_as_follows.rs"]
+mod save_as_follows;
+
 #[path = "saving_after_a_crash.rs"]
 mod saving_after_a_crash;
 

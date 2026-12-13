@@ -4,7 +4,9 @@ use super::{
     surface_picker::panel_opening,
     terminal_links::{FileLink, LinkDestination, OpenLink, RESOLVE_TIMEOUT},
 };
-use crate::native_ui::{terminal_session::TerminalPanes, terminal_settings, worker::Request};
+use crate::native_ui::{
+    files::file_title, terminal_session::TerminalPanes, terminal_settings, worker::Request,
+};
 use cate_desktop::LinkOpenTarget;
 use cate_model::{Document, PanelId, PanelKind, PanelOpen, WorktreeId};
 use cate_protocol::{external_api::TerminalResource, terminal_rpc::TerminalLinkRequest};
@@ -294,19 +296,6 @@ fn panel_showing_file(
             && panel.editor_file_path().as_ref() == Some(path))
         .then(|| id.clone())
     })
-}
-
-/// A file panel's title: its file name, like legacy `pathDisplayName`.
-/// None (the default title) for a name that is not a valid title.
-fn file_title(path: &cate_model::FilePath) -> Option<String> {
-    let path = match path {
-        cate_model::FilePath::Utf8(path) => path.clone(),
-        cate_model::FilePath::UnixBytes(path) => String::from_utf8_lossy(path).into_owned(),
-        cate_model::FilePath::WindowsUtf16(path) => String::from_utf16_lossy(path),
-    };
-    let name = path.rsplit(['/', '\\']).next()?;
-    (!name.is_empty() && name.len() <= 1024 && !name.chars().any(char::is_control))
-        .then(|| name.to_owned())
 }
 
 #[cfg(test)]

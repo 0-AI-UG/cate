@@ -3234,7 +3234,20 @@ pub(super) fn below(path: &FilePath, folder: &FilePath) -> Option<FilePath> {
     })
 }
 
-fn unix_bytes(path: &FilePath) -> Option<&[u8]> {
+/// A file panel's title: its file name, like legacy `pathDisplayName`.
+/// None (the default title) for a name that is not a valid title.
+pub(super) fn file_title(path: &FilePath) -> Option<String> {
+    let path = match path {
+        FilePath::Utf8(path) => path.clone(),
+        FilePath::UnixBytes(path) => String::from_utf8_lossy(path).into_owned(),
+        FilePath::WindowsUtf16(path) => String::from_utf16_lossy(path),
+    };
+    let name = path.rsplit(['/', '\\']).next()?;
+    (!name.is_empty() && name.len() <= 1024 && !name.chars().any(char::is_control))
+        .then(|| name.to_owned())
+}
+
+pub(super) fn unix_bytes(path: &FilePath) -> Option<&[u8]> {
     match path {
         FilePath::Utf8(path) => Some(path.as_bytes()),
         FilePath::UnixBytes(path) => Some(path),

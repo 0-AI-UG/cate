@@ -126,6 +126,7 @@ pub(super) struct FilesSession {
     root: FilesRoot,
     browser: Option<Arc<FilesSnapshot>>,
     editor: Option<(u64, EditorSession)>,
+    in_panel: bool,
     closing_editor: Option<ReadOnlyClose>,
     image: Option<Arc<ImageSnapshot>>,
     pdf: Option<Arc<PdfFilesSnapshot>>,
@@ -346,6 +347,7 @@ impl FilesSession {
             reveal: None,
             browser: None,
             editor: None,
+            in_panel: false,
             closing_editor: None,
             image: None,
             pdf: None,
@@ -427,6 +429,51 @@ impl FilesSession {
 
     pub fn editor_path(&self) -> Option<&FilePath> {
         self.editor.as_ref()?.1.snapshot().path.as_ref()
+    }
+
+    /// This session belongs to a document panel, whose record names the file
+    /// its Editor shows.
+    pub fn set_in_panel(&mut self) {
+        self.in_panel = true;
+    }
+
+    /// The file that Save As takes the Editor to.
+    pub fn following(&self) -> Option<&FilePath> {
+        self.editor.as_ref()?.1.following()
+    }
+
+    /// The same, once the Editor only waits for the document.
+    pub fn saved_file(&self) -> Option<&FilePath> {
+        self.editor.as_ref()?.1.saved_file()
+    }
+
+    /// Asks whether the source still holds exactly the text that was saved.
+    pub fn check_saved_source(&mut self, client: &mut LocalReconnectSession) {
+        if let Some((_, editor)) = &mut self.editor {
+            editor.check_source();
+            self.reconcile(client);
+        }
+    }
+
+    pub fn saved_source_unchanged(&self) -> Option<bool> {
+        self.editor.as_ref()?.1.source_unchanged()
+    }
+
+    /// The Editor stays on its file after Save As and says why.
+    pub fn keep_source(&mut self, client: &mut LocalReconnectSession, reason: &str) {
+        if let Some((_, editor)) = &mut self.editor {
+            editor.keep_source(reason);
+            self.reconcile(client);
+        }
+    }
+
+    /// The document names the saved file now, so the Editor shows it.
+    pub fn show_saved_file(&mut self, client: &mut LocalReconnectSession) {
+        if let Some((_, editor)) = &mut self.editor {
+            editor.show_saved_file();
+            self.preview.retire(client, self.view);
+            self.reconcile(client);
+        }
     }
 
     pub fn reveal_editor(
@@ -1485,6 +1532,9 @@ impl FilesSession {
                 OpenSource::Handoff(proof) => EditorSession::open_handoff(proof),
                 OpenSource::Workspace(_) => EditorSession::new(path, None),
             };
+            if self.in_panel {
+                editor.in_panel();
+            }
             if let Some(line) = line {
                 editor.reveal_line(line, None);
             }

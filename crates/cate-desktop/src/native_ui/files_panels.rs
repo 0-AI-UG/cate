@@ -5,10 +5,11 @@
 //! one closes.
 
 use super::{
+    files::file_title,
     files_session::{FileClipboard, FilesPanelScreen, FilesRoot, FilesSession, PdfFilesSnapshot},
     layout_session::editable_epoch,
     terminal_file_link::files_root,
-    worker::{EditorDrafts, admitted_epoch},
+    worker::{CloseOutcome, Closing, EditorDrafts, admitted_epoch},
 };
 use cate_client::{
     DirectoryFailureReason, DirectoryListingId, DocumentConnectionIssue, FileAttachment,
@@ -16,7 +17,7 @@ use cate_client::{
 };
 use cate_desktop::{DesktopWorkspace, FilesView, LocalReconnectSession};
 use cate_model::{
-    Batch, Document, EpochId, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus,
+    Batch, Discard, Document, EpochId, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{
     RpcErrorCode,
@@ -42,7 +43,26 @@ struct FilesPanel {
     binding: Binding,
     /// The file the panel record named when its session opened.
     path: Option<FilePath>,
+    renaming: Renaming,
 }
+
+/// After Save As the panel record names the saved file. The runtime discards
+/// the source's unsaved text with it, which the saved file holds, unless
+/// another Editor shows the source.
+#[derive(Default)]
+enum Renaming {
+    #[default]
+    Idle,
+    /// The unsaved text the runtime would discard. The Editor checks that it
+    /// is the saved text, and nobody has changed it since.
+    Checking(String),
+    Submitted(LocalEditId),
+}
+
+const SOURCE_CHANGED: &str =
+    "The copy was saved. This Editor stays on its file, which changed meanwhile.";
+const NOT_RENAMED: &str =
+    "The copy was saved. This Editor stays on its file, because the workspace cannot change now.";
 
 pub(super) struct FilesPanels {
     panels: BTreeMap<PanelId, FilesPanel>,
@@ -310,6 +330,7 @@ impl FilesPanels {
         // Only a draft already on its way has an answer to wait for.
         self.stage_drafts_before_leave(&mut drafts);
         self.reconcile(client);
+        self.follow_saved_files(client).await;
         let _ = timeout(SETTLE_DEADLINE, async {
             while sending(self) {
                 let retry = self.retry_deadline();
@@ -329,6 +350,7 @@ impl FilesPanels {
                 }
                 self.stage_drafts_before_leave(&mut drafts);
                 self.reconcile(client);
+                self.follow_saved_files(client).await;
             }
         })
         .await;
@@ -372,6 +394,113 @@ impl FilesPanels {
         self.tree_refresh.step(client, &mut self.panels);
     }
 
+    async fn follow_saved_files(&mut self, client: &mut LocalReconnectSession) {
+        let saved: Vec<PanelId> = self
+            .panels
+            .iter()
+            .filter(|(_, files)| files.session.saved_file().is_some())
+            .map(|(panel, _)| panel.clone())
+            .collect();
+        for panel in saved {
+            self.follow_saved_file(client, &panel).await;
+        }
+    }
+
+    /// Lets the panel's record name the file that Save As wrote, then the
+    /// Editor changes over to it. Until then nothing has left the source.
+    async fn follow_saved_file(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        panel: &PanelId,
+    ) -> Option<()> {
+        admitted_epoch(client)?;
+        let files = self.panels.get_mut(panel)?;
+        let saved = files.session.saved_file()?.clone();
+        let projection = client.session().core().projection()?;
+        let named = projection
+            .confirmed()
+            .document
+            .panels
+            .get(panel)?
+            .editor_file_path();
+        if named.as_ref() == Some(&saved) {
+            files.path = named;
+            files.renaming = Renaming::Idle;
+            files.session.show_saved_file(client);
+            return Some(());
+        }
+        if named.is_some() && named.as_ref() != files.session.editor_path() {
+            // Someone took the panel to another file.
+            files.session.keep_source(client, SOURCE_CHANGED);
+            files.renaming = Renaming::Idle;
+            return Some(());
+        }
+        if editable_epoch(client).is_none() {
+            files.session.keep_source(client, NOT_RENAMED);
+            files.renaming = Renaming::Idle;
+            return Some(());
+        }
+        let discard = match std::mem::take(&mut files.renaming) {
+            Renaming::Idle => {
+                let blockers = client.prepare_close(vec![panel.clone()]).await.ok()?;
+                let files = self.panels.get_mut(panel)?;
+                if let Some(unsaved) = blockers.into_iter().find(|found| &found.panel == panel) {
+                    files.renaming = Renaming::Checking(unsaved.stamp);
+                    files.session.check_saved_source(client);
+                    return Some(());
+                }
+                None
+            }
+            Renaming::Checking(stamp) => match files.session.saved_source_unchanged() {
+                Some(true) => Some(stamp),
+                Some(false) => {
+                    files.session.keep_source(client, SOURCE_CHANGED);
+                    return Some(());
+                }
+                None => {
+                    files.renaming = Renaming::Checking(stamp);
+                    files.session.check_saved_source(client);
+                    return Some(());
+                }
+            },
+            Renaming::Submitted(edit) => {
+                match Closing::verdict(client, edit) {
+                    None | Some(CloseOutcome::Closed) => {
+                        files.renaming = Renaming::Submitted(edit);
+                    }
+                    // Someone typed in the source, or the panel changed.
+                    Some(CloseOutcome::Refused) => {
+                        files.session.keep_source(client, SOURCE_CHANGED);
+                    }
+                    Some(CloseOutcome::Unconfirmed) => {}
+                }
+                return Some(());
+            }
+        };
+        let files = self.panels.get_mut(panel)?;
+        let projection = client.session().core().projection()?;
+        let mut record = projection.visible().panels.get(panel)?.clone();
+        record.title = file_title(&saved).unwrap_or(record.title);
+        record
+            .fields
+            .insert("filePath".into(), serde_json::to_value(&saved).ok()?);
+        let batch = Batch {
+            operations: vec![Operation::ReplacePanel {
+                id: panel.clone(),
+                panel: record,
+            }],
+            discard: discard
+                .map(|stamp| (panel.clone(), Discard::Work(stamp)))
+                .into_iter()
+                .collect(),
+        };
+        match client.submit_held(batch) {
+            Ok(edit) => files.renaming = Renaming::Submitted(edit),
+            Err(_) => files.session.keep_source(client, NOT_RENAMED),
+        }
+        Some(())
+    }
+
     /// Follows the confirmed document: a removed or retargeted Files panel
     /// closes its session, and each Files panel without one (up to the
     /// connection's bound) opens its file, or its tree when it has none.
@@ -381,6 +510,7 @@ impl FilesPanels {
         handoff: &mut Option<FileHandoff>,
         editor_generation: &mut u64,
     ) {
+        self.follow_saved_files(client).await;
         let Some(mut wanted) = files_panels(client) else {
             return;
         };
@@ -407,6 +537,14 @@ impl FilesPanels {
             .filter_map(|(panel, files)| match wanted.get(panel) {
                 Some((_, binding)) if binding != &files.binding => Some(panel.clone()),
                 Some((path, _)) if path == &files.path => None,
+                Some((path, _))
+                    if files
+                        .session
+                        .following()
+                        .is_some_and(|to| Some(to) == path.as_ref()) =>
+                {
+                    None
+                }
                 Some((Some(path), _)) if files.session.editor_path() == Some(path) => {
                     files.path = Some(path.clone());
                     None
@@ -442,6 +580,7 @@ impl FilesPanels {
                     session,
                     binding,
                     path,
+                    renaming: Renaming::Idle,
                 },
             );
         }
@@ -494,6 +633,7 @@ impl FilesPanels {
                 session,
                 binding,
                 path: Some(path),
+                renaming: Renaming::Idle,
             },
         );
         true
@@ -520,6 +660,7 @@ impl FilesPanels {
 
     fn session(&mut self, client: &mut LocalReconnectSession, root: FilesRoot) -> FilesSession {
         let mut session = FilesSession::rooted(client.new_files_view(), root);
+        session.set_in_panel();
         session.set_pdf_preview_available(self.pdf_preview_available);
         session.reconcile(client);
         session
