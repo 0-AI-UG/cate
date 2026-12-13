@@ -27,8 +27,16 @@ unsafe impl RefEncode for CgEvent {
 /// A source with its own key state, so keys the person holds do not leak in.
 const PRIVATE_STATE: i32 = -1;
 const SCROLL_PIXELS: u32 = 0;
+const SCROLL_LINES: u32 = 1;
 const SCROLL_PHASE: u32 = 99;
 const BUTTON_NUMBER: u32 = 3;
+/// A trackpad gesture and its fields. CoreGraphics does not declare them;
+/// AppKit reads a magnification from them.
+const GESTURE: u32 = 29;
+const GESTURE_KIND: u32 = 110;
+const GESTURE_ZOOM: i64 = 8;
+const GESTURE_VALUE: u32 = 113;
+const GESTURE_PHASE: u32 = 132;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -42,6 +50,9 @@ unsafe extern "C" {
         horizontal: i32,
         depth: i32,
     ) -> *mut CgEvent;
+    fn CGEventCreate(source: *mut c_void) -> *mut CgEvent;
+    fn CGEventSetType(event: *mut CgEvent, kind: u32);
+    fn CGEventSetDoubleValueField(event: *mut CgEvent, field: u32, value: f64);
     fn CGEventSetFlags(event: *mut CgEvent, flags: u64);
     fn CGEventSetLocation(event: *mut CgEvent, location: CGPoint);
     fn CGEventSetIntegerValueField(event: *mut CgEvent, field: u32, value: i64);
@@ -127,36 +138,85 @@ pub(super) fn mouse(
 
 pub(super) fn scroll(
     window: &NSWindow,
-    (x, y): (f64, f64),
+    at: (f64, f64),
     (dx, dy): (i32, i32),
 ) -> Result<(), String> {
-    // A wheel event carries a screen position from the top left of the main
-    // display; AppKit turns it into a window position when there is a window.
-    // Without one `locationInWindow` is that position measured from the bottom.
-    let height = content_size(window).1;
-    // SAFETY: Event constructors and setters; the event is released once.
+    // SAFETY: Event constructors and setters.
     unsafe {
         let source = CGEventSourceCreate(PRIVATE_STATE);
         let raw = CGEventCreateScrollWheelEvent2(source, SCROLL_PIXELS, 2, dy, dx, 0);
         CFRelease(source);
-        if raw.is_null() {
-            return Err("CoreGraphics built no scroll event".into());
+        if !raw.is_null() {
+            CGEventSetIntegerValueField(raw, SCROLL_PHASE, 2);
         }
-        CGEventSetIntegerValueField(raw, SCROLL_PHASE, 2);
-        let screens: Retained<AnyObject> = msg_send![class!(NSScreen), screens];
-        let main: Option<Retained<AnyObject>> = msg_send![&*screens, firstObject];
-        let frame: objc2_core_foundation::CGRect = match &main {
-            Some(main) => msg_send![&**main, frame],
-            None => return Err("no display".into()),
-        };
-        CGEventSetLocation(raw, CGPoint::new(x, frame.size.height - (height - y)));
-        let event: Option<Retained<NSEvent>> = msg_send![class!(NSEvent), eventWithCGEvent: raw];
-        CFRelease(raw.cast());
-        let event = event.ok_or("AppKit built no scroll event")?;
         // The event names no window, so it goes to the one the test chose.
-        window.sendEvent(&event);
+        window.sendEvent(&*event_at(window, raw, at)?);
     }
     Ok(())
+}
+
+pub(super) fn wheel(window: &NSWindow, at: (f64, f64), notches: i32) -> Result<(), String> {
+    // SAFETY: Event constructors.
+    unsafe {
+        let source = CGEventSourceCreate(PRIVATE_STATE);
+        let raw = CGEventCreateScrollWheelEvent2(source, SCROLL_LINES, 1, notches, 0, 0);
+        CFRelease(source);
+        // The event names no window, so it goes to the one the test chose.
+        window.sendEvent(&*event_at(window, raw, at)?);
+    }
+    Ok(())
+}
+
+pub(super) fn pinch(window: &NSWindow, at: (f64, f64), percent: i32) -> Result<(), String> {
+    // SAFETY: Event constructors and setters.
+    unsafe {
+        let source = CGEventSourceCreate(PRIVATE_STATE);
+        let raw = CGEventCreate(source);
+        CFRelease(source);
+        if !raw.is_null() {
+            CGEventSetType(raw, GESTURE);
+            CGEventSetIntegerValueField(raw, GESTURE_KIND, GESTURE_ZOOM);
+            CGEventSetIntegerValueField(raw, GESTURE_PHASE, 2);
+            CGEventSetDoubleValueField(raw, GESTURE_VALUE, f64::from(percent) / 100.0);
+        }
+        let event = event_at(window, raw, at)?;
+        // AppKit delivers a gesture to the view where the fingers began it.
+        let view = window
+            .firstResponder()
+            .ok_or("no view receives the pinch")?;
+        let () = msg_send![&*view, magnifyWithEvent: &*event];
+    }
+    Ok(())
+}
+
+/// The event of `raw`, which this releases, at a point of the window's content.
+///
+/// # Safety
+/// `raw` is null or an event this owns.
+unsafe fn event_at(
+    window: &NSWindow,
+    raw: *mut CgEvent,
+    (x, y): (f64, f64),
+) -> Result<Retained<NSEvent>, String> {
+    if raw.is_null() {
+        return Err("CoreGraphics built no event".into());
+    }
+    // A wheel event carries a screen position from the top left of the main
+    // display; AppKit turns it into a window position when there is a window.
+    // Without one `locationInWindow` is that position measured from the bottom.
+    let height = content_size(window).1;
+    // SAFETY: Standard accessors; the event is released once.
+    unsafe {
+        let screens: Retained<AnyObject> = msg_send![class!(NSScreen), screens];
+        let main: Option<Retained<AnyObject>> = msg_send![&*screens, firstObject];
+        let event: Option<Retained<NSEvent>> = main.and_then(|main| {
+            let frame: objc2_core_foundation::CGRect = msg_send![&*main, frame];
+            CGEventSetLocation(raw, CGPoint::new(x, frame.size.height - (height - y)));
+            msg_send![class!(NSEvent), eventWithCGEvent: raw]
+        });
+        CFRelease(raw.cast());
+        event.ok_or_else(|| "AppKit built no event".into())
+    }
 }
 
 const COMMAND: u64 = 1 << 20;

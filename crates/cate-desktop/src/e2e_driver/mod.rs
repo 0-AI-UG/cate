@@ -79,6 +79,22 @@ fn answer(request: DriverRequest) -> Answer {
         } => find(window)
             .and_then(|window| input::scroll(&window, (x, y), (dx, dy)))
             .map(|()| DriverReply::Done),
+        DriverRequest::Wheel {
+            window,
+            x,
+            y,
+            notches,
+        } => find(window)
+            .and_then(|window| input::wheel(&window, (x, y), notches))
+            .map(|()| DriverReply::Done),
+        DriverRequest::Pinch {
+            window,
+            x,
+            y,
+            percent,
+        } => find(window)
+            .and_then(|window| input::pinch(&window, (x, y), percent))
+            .map(|()| DriverReply::Done),
         DriverRequest::Key(chord) => input::key(&chord).map(|()| DriverReply::Done),
         DriverRequest::Text(text) => input::text(&text).map(|()| DriverReply::Done),
         DriverRequest::Close { window } => find(window).map(|window| {

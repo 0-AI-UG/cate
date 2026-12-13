@@ -56,6 +56,20 @@ pub enum DriverRequest {
         dx: i32,
         dy: i32,
     },
+    /// Turns a mouse wheel by whole notches; positive is away from the person.
+    Wheel {
+        window: isize,
+        x: f64,
+        y: f64,
+        notches: i32,
+    },
+    /// One step of a trackpad pinch; 10 percent spreads the fingers by 0.1.
+    Pinch {
+        window: isize,
+        x: f64,
+        y: f64,
+        percent: i32,
+    },
     /// One chord such as `cmd-s`, `ctrl-c`, `shift-tab` or `left`, for the key window.
     Key(String),
     /// Typed text for the key window, one key press per character.

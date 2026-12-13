@@ -1,6 +1,6 @@
 //! The canvas's own keys and controls.
 
-use super::{App, MouseButton};
+use super::{App, DriverRequest, MouseButton, MousePhase};
 use std::time::Duration;
 
 /// Waits until the zoom card shows this percent.
@@ -229,4 +229,90 @@ fn a_press_on_a_start_page_outside_the_canvas_focuses_its_address() {
         app.find("AXTextField", "Web address")
             .filter(|field| field.value == "typed")
     });
+}
+
+/// The wheel and a pinch stop at 30% and 300%, as the buttons do.
+#[test]
+fn the_wheel_and_a_pinch_keep_to_the_zoom_limits() {
+    let mut app = App::start("zoom-gestures", &[], None);
+    app.key("c");
+    zoomed_to(&mut app, "100%");
+    let window = app.window().unwrap().id;
+    let (x, y) = (600.0, 300.0);
+    let wheel = |notches| DriverRequest::Wheel {
+        window,
+        x,
+        y,
+        notches,
+    };
+    let pinch = |percent| DriverRequest::Pinch {
+        window,
+        x,
+        y,
+        percent,
+    };
+    app.driver.send(&wheel(1)).unwrap();
+    zoomed_to(&mut app, "115%");
+    for (gesture, limit) in [
+        (wheel(1), "300%"),
+        (wheel(-1), "30%"),
+        (pinch(50), "300%"),
+        (pinch(-50), "30%"),
+    ] {
+        app.wait_for(limit, |app| {
+            app.driver.send(&gesture).unwrap();
+            app.find("AXButton", "Reset Zoom")
+                .filter(|button| button.value == limit)
+        });
+        app.driver.send(&gesture).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        zoomed_to(&mut app, limit);
+    }
+}
+
+#[test]
+fn choosing_another_start_page_tab_focuses_the_address() {
+    let mut app = App::start("browser-tab-choice", &[], None);
+    app.click("AXButton", "Browser");
+    address_focused(&mut app, true, "opening it");
+    app.click("AXButton", "Open New Tab");
+    let tab = app.wait_for("two tabs", |app| {
+        let strip = app.find("AXGroup", "Browser tabs")?;
+        let elements = app.elements();
+        let mut tabs = elements.iter().filter(|element| {
+            element.label == "New Tab" && element.role == "AXButton" && element.y >= strip.y
+        });
+        let first = tabs.next()?.center();
+        tabs.next().map(|_| first)
+    });
+    address_focused(&mut app, true, "opening a tab");
+    app.text("draft");
+    app.press_at(MouseButton::Left, tab);
+    app.wait_for("the address of the other tab", |app| {
+        app.find("AXTextField", "Web address")
+            .filter(|field| field.focused && field.value.is_empty())
+    });
+}
+
+/// Electron focuses the address as the press activates the node.
+#[test]
+fn dragging_a_browser_by_its_tab_moves_it_and_focuses_its_address() {
+    let mut app = App::start("browser-drag", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Browser Panel");
+    app.wait_active("AXTextField", "Web address");
+    let (x, y) = standing_still(&mut app, "Browser");
+    // Empty canvas beside the node takes the keyboard first.
+    app.press_at(MouseButton::Left, (300.0, y));
+    address_focused(&mut app, false, "a press on the canvas");
+    app.mouse(MousePhase::Move, MouseButton::Left, (x, y), 0);
+    app.mouse(MousePhase::Down, MouseButton::Left, (x, y), 1);
+    for step in 1..=6 {
+        let at = (x + f64::from(step) * 5.0, y + f64::from(step) * 5.0);
+        app.mouse(MousePhase::Drag, MouseButton::Left, at, 1);
+    }
+    app.mouse(MousePhase::Up, MouseButton::Left, (x + 30.0, y + 30.0), 1);
+    address_focused(&mut app, true, "the drag");
+    let moved = standing_still(&mut app, "Browser");
+    assert!((moved.0 - x).abs() > 5.0 && (moved.1 - y).abs() > 5.0);
 }
