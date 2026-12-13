@@ -5059,9 +5059,17 @@
         {
           "path": "crates/cate-engine/tests/document_rpc.rs",
           "test": "desktop_stateless_window_close_undo_restores_canvas_children_and_relations"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "a_closed_canvas_comes_back_with_its_terminal_record"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/closing/tests.rs",
+          "test": "one_removal_takes_every_panel_and_carries_every_answer"
         }
       ],
-      "foundation_scope": "Undo and redo for stateless window and panel removal over native desktop connections. Session-bearing and rendered scenarios remain pending.",
+      "foundation_scope": "Document RPC and model coverage for undo and redo of a closed window or canvas, including terminal records. Close planning preserves discard answers and recovery for a finished terminal closed alone.",
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
         {
@@ -6663,6 +6671,10 @@
         {
           "path": "crates/cate-desktop/src/app/workspace_history.rs",
           "test": "closing_the_middle_workspace_persists_the_remaining_sidebar_order"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "closing_the_shown_workspace_keeps_the_close_request_during_successor_open"
         }
       ]
     },
@@ -38229,6 +38241,12 @@
           ],
           "registration": "it"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/quit_blockers.rs",
+          "test": "the_prompt_names_stopping_workspaces_then_local_work_then_the_generic_warning"
+        }
       ]
     },
     {
@@ -50621,6 +50639,10 @@
         {
           "path": "crates/cate-engine/tests/files.rs",
           "test": "managed_worktree_text_open_attaches_to_the_exact_workspace_file"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/editor.rs",
+          "test": "save_as_resolves_only_inside_the_workspace_editor"
         }
       ]
     },
