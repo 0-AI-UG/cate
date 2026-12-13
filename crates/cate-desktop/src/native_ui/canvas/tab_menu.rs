@@ -18,6 +18,7 @@ use crate::native_ui::{
 };
 use cate_model::{
     Axis, Dock, DockId, NodeId, Operation, PanelId, PanelKind, Placement, WorktreeId,
+    interaction::CanvasAction,
 };
 use gpui_kit::{
     Action, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton,
@@ -87,13 +88,16 @@ impl WorkspaceCanvas {
     ) -> Option<Vec<Vec<MenuRow>>> {
         self.editable_epoch()?;
         let panels = self.selected_node_panels(node)?;
-        Some(vec![vec![MenuRow::new(
+        let command = CanvasCommand::Action(CanvasAction::DeleteSelection);
+        let row = MenuRow::new(
             "deleteSelection",
-            "Delete Selected Panels",
+            command.title(),
             cx.listener(move |view, _: &Picked, window, cx| {
                 view.close(&panels, window, cx);
             }),
-        )]])
+        );
+        let keys = RunCommand(ShellCommand::Canvas(command));
+        Some(vec![vec![row.keys(Some(Box::new(keys)))]])
     }
 
     /// The panel's own menu: "Connect to", then its actions. `rename` edits

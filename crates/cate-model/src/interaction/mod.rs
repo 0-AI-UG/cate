@@ -49,6 +49,8 @@ pub enum CanvasAction {
     PanLeft,
     PanRight,
     DeleteNode,
+    SelectAllNodes,
+    DeleteSelection,
     ToggleMinimap,
     ToggleTool,
     SelectTool,
@@ -68,6 +70,8 @@ pub struct CanvasActionSpec {
     pub yields_to_keyboard_owner: bool,
     /// A focused text field or web page keeps the key.
     pub yields_to_text: bool,
+    /// Only the canvas itself gives this key, no list or button on it.
+    pub yields_to_list: bool,
     /// A held key runs the action once.
     pub no_repeat: bool,
 }
@@ -82,6 +86,12 @@ impl CanvasActionSpec {
     const fn yields_to_text(self) -> Self {
         Self {
             yields_to_text: true,
+            ..self
+        }
+    }
+    const fn yields_to_list(self) -> Self {
+        Self {
+            yields_to_list: true,
             ..self
         }
     }
@@ -107,6 +117,7 @@ const fn spec(
         aliases: &[],
         yields_to_keyboard_owner: false,
         yields_to_text: false,
+        yields_to_list: false,
         no_repeat: false,
     }
 }
@@ -217,6 +228,28 @@ pub const CANVAS_ACTIONS: &[CanvasActionSpec] = {
         )
         .yields_to_owner()
         .yields_to_text()
+        .no_repeat(),
+        spec(
+            SelectAllNodes,
+            "selectAllNodes",
+            "Select All Panels",
+            command("a"),
+        )
+        .yields_to_owner()
+        .yields_to_text()
+        .yields_to_list(),
+        CanvasActionSpec {
+            aliases: &[key("delete")],
+            ..spec(
+                DeleteSelection,
+                "deleteSelection",
+                "Delete Selected Panels",
+                key("backspace"),
+            )
+        }
+        .yields_to_owner()
+        .yields_to_text()
+        .yields_to_list()
         .no_repeat(),
         spec(
             ToggleMinimap,
@@ -379,20 +412,36 @@ mod tests {
             "navigateLeft",
             "navigateRight",
         ];
-        let owner = [&["tidyGrid"][..], &arrows, &["deleteNode", "toggleTool"]].concat();
+        let selection = ["selectAllNodes", "deleteSelection"];
+        let owner = [
+            &["tidyGrid"][..],
+            &arrows,
+            &["deleteNode"],
+            &selection,
+            &["toggleTool"],
+        ]
+        .concat();
         assert_eq!(ids(|spec| spec.yields_to_keyboard_owner), owner);
         let pans = ["panUp", "panDown", "panLeft", "panRight"];
         let text = [
             &["autoLayout", "tidyGrid"][..],
             &arrows,
             &pans,
-            &["deleteNode", "toggleTool"],
+            &["deleteNode"],
+            &selection,
+            &["toggleTool"],
         ]
         .concat();
         assert_eq!(ids(|spec| spec.yields_to_text), text);
+        assert_eq!(ids(|spec| spec.yields_to_list), selection);
         assert_eq!(
             ids(|spec| spec.no_repeat),
-            ["deleteNode", "toggleTool", "toggleCanvasToolbar"]
+            [
+                "deleteNode",
+                "deleteSelection",
+                "toggleTool",
+                "toggleCanvasToolbar"
+            ]
         );
     }
 }

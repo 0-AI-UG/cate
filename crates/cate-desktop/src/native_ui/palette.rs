@@ -466,11 +466,11 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
     match command {
         ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
         ShellCommand::JoinWorkspace => false,
-        // Arrow navigation and panning stay keyboard-only (legacy
-        // `palette: false`).
+        // Arrow navigation, panning and the selection keys stay keyboard-only
+        // (legacy `palette: false`).
         ShellCommand::Canvas(CanvasCommand::Action(
             NavigateUp | NavigateDown | NavigateLeft | NavigateRight | PanUp | PanDown | PanLeft
-            | PanRight,
+            | PanRight | SelectAllNodes | DeleteSelection,
         )) => false,
         ShellCommand::Canvas(CanvasCommand::Action(_)) => canvas,
         ShellCommand::Canvas(CanvasCommand::Panel(action)) => views.panel[action as usize],

@@ -1,4 +1,3 @@
-use super::{PlainKey, plain_key};
 use crate::native_ui::terminal_keys::key_down;
 use cate_client::encode_terminal_input;
 use cate_model::interaction::{CanvasAction, canvas_action};
@@ -19,10 +18,9 @@ fn key(key: &str, modifiers: Modifiers) -> KeyDownEvent {
 #[test]
 fn forward_delete_is_a_panel_selection_action_only_outside_terminal_focus() {
     let press = key("delete", Modifiers::default());
-    assert_eq!(
-        plain_key("delete", false, false),
-        Some(PlainKey::CloseSelection)
-    );
+    let delete = canvas_action("delete", false, false, false, false).unwrap();
+    assert_eq!(delete.action, CanvasAction::DeleteSelection);
+    assert!(delete.yields_to_keyboard_owner);
     assert!(key_down(false, &press, 0).is_none());
     let terminal = key_down(true, &press, 0).unwrap();
     assert_eq!(
@@ -85,10 +83,8 @@ fn forward_delete_targets_every_tab_of_the_selected_canvas_nodes() {
     );
 
     selection.insert(added);
-    assert_eq!(
-        plain_key("delete", false, false),
-        Some(PlainKey::CloseSelection)
-    );
+    let delete = canvas_action("delete", false, false, false, false).unwrap();
+    assert_eq!(delete.action, CanvasAction::DeleteSelection);
     assert_eq!(
         panels_in_selection(Some(&canvas), &selection),
         ["shell", "editor", "browser"].map(|id| PanelId::new(id).unwrap())

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field.
+- Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field.
 
 - Workspaces on another computer stand out in the Rust desktop sidebar, with a server or globe glyph and the computer's name. The list of workspaces running in the background is read again only while Cate is in front, and at once when you come back.
 

@@ -656,6 +656,27 @@ mod tests {
     }
 
     #[test]
+    fn the_selection_keys_can_be_changed_and_their_aliases_follow() {
+        let mut applied = Chords::new();
+        assert_eq!(canvas_id(&applied, "cmd-a"), Some("selectAllNodes"));
+        for chord in ["backspace", "delete"] {
+            assert_eq!(canvas_id(&applied, chord), Some("deleteSelection"));
+        }
+        let mut preferences = ShortcutPreferences::default();
+        record(&mut preferences, "selectAllNodes", "cmd-j");
+        record(&mut preferences, "deleteSelection", "cmd-u");
+        let _ = changes(&mut applied, &preferences);
+        assert_eq!(canvas_id(&applied, "cmd-j"), Some("selectAllNodes"));
+        assert_eq!(canvas_id(&applied, "cmd-a"), None);
+        assert_eq!(canvas_id(&applied, "cmd-u"), Some("deleteSelection"));
+        assert_eq!(canvas_id(&applied, "backspace"), None);
+        assert_eq!(canvas_id(&applied, "delete"), Some("deleteSelection"));
+        clear(&mut preferences, "deleteSelection");
+        let _ = changes(&mut applied, &preferences);
+        assert_eq!(canvas_id(&applied, "delete"), None);
+    }
+
+    #[test]
     fn another_canvas_action_can_take_a_zoom_alias() {
         let mut preferences = ShortcutPreferences::default();
         record(&mut preferences, "tidyGrid", "cmd-+");

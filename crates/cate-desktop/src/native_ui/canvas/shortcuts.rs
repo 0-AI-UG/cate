@@ -31,6 +31,8 @@ impl WorkspaceCanvas {
         if self.canvas().is_none()
             || (spec.yields_to_keyboard_owner && self.terminal_focus.is_some())
             || (spec.yields_to_text && text_focused(&window.context_stack()))
+            || (spec.yields_to_list && !self.focus.is_focused(window))
+            || (spec.action == CanvasAction::DeleteSelection && self.selection.is_empty())
         {
             return false;
         }
@@ -86,6 +88,17 @@ impl WorkspaceCanvas {
             PanLeft => self.pan(-PAN_STEP, 0.0, window, cx),
             PanRight => self.pan(PAN_STEP, 0.0, window, cx),
             DeleteNode => self.close_selected_panel(window, cx),
+            SelectAllNodes => {
+                self.selection = self
+                    .canvas()
+                    .map(|canvas| canvas.nodes.keys().cloned().collect())
+                    .unwrap_or_default();
+                cx.notify();
+            }
+            DeleteSelection => {
+                let panels = panels_in_selection(self.canvas(), &self.selection);
+                self.close(&panels, window, cx);
+            }
             ToggleMinimap => self.toggle_minimap(cx),
             ToggleTool => self.set_tool(self.dock_state.tool.toggled(), cx),
             SelectTool => self.set_tool(CanvasTool::Select, cx),
@@ -100,9 +113,8 @@ impl WorkspaceCanvas {
     /// Legacy `handleCanvasKey`: the canvas's own keys while the canvas
     /// itself (no terminal, text field or rename) has the keyboard. Space
     /// toggles the tool, Escape clears the selection and returns to Select
-    /// (without consuming the key), Command-A selects every node,
-    /// Delete/Backspace closes the selected nodes' panels after one
-    /// question, and Enter activates the one selected node.
+    /// (without consuming the key), and Enter activates the one selected
+    /// node.
     pub(super) fn canvas_plain_key(
         &mut self,
         event: &KeyDownEvent,
@@ -119,11 +131,7 @@ impl WorkspaceCanvas {
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
         let any = modifiers.platform || modifiers.control || modifiers.alt || modifiers.shift;
-        match plain_key(
-            &keystroke.key,
-            modifiers.platform && !any_but_platform(modifiers),
-            any,
-        ) {
+        match plain_key(&keystroke.key, any) {
             Some(PlainKey::ToggleTool) => {
                 if !event.is_held {
                     self.set_tool(self.dock_state.tool.toggled(), cx);
@@ -134,17 +142,6 @@ impl WorkspaceCanvas {
                 self.set_tool(CanvasTool::Select, cx);
                 cx.notify();
                 return false;
-            }
-            Some(PlainKey::SelectAll) => {
-                self.selection = self
-                    .canvas()
-                    .map(|canvas| canvas.nodes.keys().cloned().collect())
-                    .unwrap_or_default();
-                cx.notify();
-            }
-            Some(PlainKey::CloseSelection) if !self.selection.is_empty() => {
-                let panels = panels_in_selection(self.canvas(), &self.selection);
-                self.close(&panels, window, cx);
             }
             Some(PlainKey::Activate) if self.selection.len() == 1 => {
                 let node = self.selection.first().cloned();
@@ -309,8 +306,6 @@ fn text_focused(contexts: &[KeyContext]) -> bool {
 enum PlainKey {
     ToggleTool,
     Escape,
-    SelectAll,
-    CloseSelection,
     Activate,
 }
 
@@ -326,18 +321,11 @@ fn panels_in_selection(canvas: Option<&Canvas>, selection: &BTreeSet<NodeId>) ->
     panels
 }
 
-fn any_but_platform(modifiers: &gpui_kit::Modifiers) -> bool {
-    modifiers.control || modifiers.alt || modifiers.shift
-}
-
-/// The legacy raw canvas key `key` names: `command_only` when Command is
-/// the only modifier, `any` when any modifier is held.
-fn plain_key(key: &str, command_only: bool, any: bool) -> Option<PlainKey> {
+/// The legacy raw canvas key `key` names; `any` when a modifier is held.
+fn plain_key(key: &str, any: bool) -> Option<PlainKey> {
     match key {
         "space" if !any => Some(PlainKey::ToggleTool),
         "escape" => Some(PlainKey::Escape),
-        "a" if command_only => Some(PlainKey::SelectAll),
-        "delete" | "backspace" if !command_only => Some(PlainKey::CloseSelection),
         "enter" if !any => Some(PlainKey::Activate),
         _ => None,
     }
@@ -349,24 +337,12 @@ mod tests {
 
     #[test]
     fn raw_canvas_keys_follow_legacy_modifiers() {
-        assert_eq!(plain_key("space", false, false), Some(PlainKey::ToggleTool));
+        assert_eq!(plain_key("space", false), Some(PlainKey::ToggleTool));
         // Control-Space is the registry's toggle; Shift-Space types.
-        assert_eq!(plain_key("space", false, true), None);
-        assert_eq!(plain_key("escape", false, true), Some(PlainKey::Escape));
-        assert_eq!(plain_key("a", true, true), Some(PlainKey::SelectAll));
-        assert_eq!(plain_key("a", false, false), None);
-        assert_eq!(
-            plain_key("backspace", false, false),
-            Some(PlainKey::CloseSelection)
-        );
-        assert_eq!(
-            plain_key("delete", false, true),
-            Some(PlainKey::CloseSelection)
-        );
-        // Command-Backspace is the registry's Delete Focused Panel.
-        assert_eq!(plain_key("backspace", true, true), None);
-        assert_eq!(plain_key("enter", false, false), Some(PlainKey::Activate));
-        assert_eq!(plain_key("enter", true, true), None);
+        assert_eq!(plain_key("space", true), None);
+        assert_eq!(plain_key("escape", true), Some(PlainKey::Escape));
+        assert_eq!(plain_key("enter", false), Some(PlainKey::Activate));
+        assert_eq!(plain_key("enter", true), None);
     }
 
     #[test]
