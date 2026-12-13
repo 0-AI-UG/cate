@@ -1221,7 +1221,11 @@ int main(void) {
                 .arg(self.root.join("live-agent-profiles.json"));
         }
         let script = match self.kind {
-            FixtureKind::Terminal | FixtureKind::RuntimeLifecycle => Some(concat!(
+            FixtureKind::RuntimeLifecycle => Some(concat!(
+                "--shell-arg=set -m; printf 'CATEPTYREADY\\n'; /bin/sleep 120; ",
+                "IFS= read -r keep",
+            )),
+            FixtureKind::Terminal => Some(concat!(
                 "--shell-arg=initial=$(/bin/stty size); printf 'CATEPTYREADY\\n'; IFS= read -r line; ",
                 "if [ \"$line\" = a ] && [ \"$initial\" = '24 80' ] && ",
                 "[ \"$(/bin/stty size)\" = \"$initial\" ]; then printf 'CATEPTYTYPED\\n'; ",

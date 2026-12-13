@@ -43055,7 +43055,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
-          "test": "workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engine"
+          "test": "an_idle_workspace_stops_without_a_question_and_starts_again_on_request"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",

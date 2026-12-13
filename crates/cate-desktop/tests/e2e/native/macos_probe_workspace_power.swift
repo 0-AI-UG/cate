@@ -75,14 +75,12 @@ extension MacOSProbeInput {
             pid: pid, to: report.appendingPathComponent("workspace-lifetime.png"), emitSummary: false,
             until: deadline, desktop: true, expectedLabels: [])
         try await pressDesktopControl("Stop Workspace…", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Stop workspace", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Stop Workspace…", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await waitForIdleWorkspaceStop(app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON([
             "closeChoicesObserved": true,
             "observedAfterReopeningControls": true,
             "includeCommandsToggled": true,
-            "stopWorkspaceConfirmationCanceled": true,
+            "idleStopSkippedConfirmation": true,
         ])
     }
 

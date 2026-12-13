@@ -109,7 +109,8 @@ import Vision
             try Self.press(control.element, until: deadline, name: label)
         }
 
-        // The terminal starts its shell by itself, as the legacy view did.
+        // The initial fixture shell starts a foreground sleep. The replacement
+        // runtime opens an ordinary idle shell.
         _ = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("runtime-busy.png"),
@@ -118,7 +119,7 @@ import Vision
         try await press("Runtime settings")
         try await press("Power")
         try await press("Stop Workspace…")
-        _ = try await desktopControl("Its terminals and agents end for everyone in the workspace.",
+        _ = try await desktopControl("Still running: sleep. It ends for everyone in the workspace.",
             role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
         try await press("Cancel")
         try await press("Stop Workspace…")
@@ -134,9 +135,22 @@ import Vision
         try await press("Runtime settings")
         try await press("Power")
         try await press("Stop Workspace…")
-        try await press("Stop workspace")
-        _ = try await desktopControl(start, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try MacOSWindowProbe.printJSON(["busyStopConfirmed": true, "cancellationExercised": true, "workspaceRestarted": true])
+        try await waitForIdleWorkspaceStop(app: app, pid: pid, until: deadline)
+        try MacOSWindowProbe.printJSON([
+            "busyStopConfirmed": true, "cancellationExercised": true, "workspaceRestarted": true,
+            "idleStopSkippedConfirmation": true,
+        ])
+    }
+
+    static func waitForIdleWorkspaceStop(app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        let _: Bool = try await waitFor(until: deadline, failure: "the idle workspace did not stop") {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            if try unique(in: window, pid: pid, role: kAXButtonRole, label: "Stop workspace") != nil {
+                throw ProbeError("Stop Workspace asked a question while no work was running")
+            }
+            return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Workspace") != nil ? true : nil
+        }
     }
 
     static func verifyRemotePicker(pid: Int32, report: URL, workspace: URL) async throws {
@@ -311,9 +325,7 @@ import Vision
         try await press("Runtime settings")
         try await press("Power")
         try await press("Stop Workspace…")
-        try await press("Stop workspace")
-        _ = try await desktopControl("Open Workspace", role: kAXButtonRole, app: app, pid: pid,
-            until: deadline, activate: true)
+        try await waitForIdleWorkspaceStop(app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON(["promptCanceled": true, "scopedAuthentication": true,
             "cancellationStayedInPicker": true, "remoteFolderCreated": true, "remoteWorkspaceOpened": true,
             "restrictedContentSearchDisabled": true, "restrictedNameSearchOpenedFile": true, "runtimeStopped": true])
