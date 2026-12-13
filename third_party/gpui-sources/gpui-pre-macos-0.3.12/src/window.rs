@@ -270,6 +270,13 @@ unsafe fn build_classes() {
                 sel!(characterIndexForPoint:),
                 character_index_for_point as extern "C" fn(_, Sel, NSPoint) -> NSUInteger,
             );
+
+            // AppKit asks the first responder for the focused element, and that is
+            // this view. The AccessKit adapter answers on the content view above it.
+            decl.add_method(
+                sel!(accessibilityFocusedUIElement),
+                accessibility_focused_ui_element as extern "C" fn(_, Sel) -> *mut AnyObject,
+            );
             decl.register()
         };
         BLURRED_VIEW_CLASS = {
@@ -3691,6 +3698,19 @@ extern "C" fn character_index_for_point(this: &AnyObject, _: Sel, position: NSPo
     })
     .flatten()
     .unwrap_or(NSNotFound as NSUInteger)
+}
+
+extern "C" fn accessibility_focused_ui_element(this: &AnyObject, _: Sel) -> *mut AnyObject {
+    unsafe {
+        let content_view: *mut AnyObject = msg_send![this, superview];
+        if !content_view.is_null() {
+            let focused: *mut AnyObject = msg_send![content_view, accessibilityFocusedUIElement];
+            if !focused.is_null() {
+                return focused;
+            }
+        }
+        msg_send![super(this, class!(NSView)), accessibilityFocusedUIElement]
+    }
 }
 
 fn screen_point_to_gpui_point(this: &AnyObject, position: NSPoint) -> Point<Pixels> {

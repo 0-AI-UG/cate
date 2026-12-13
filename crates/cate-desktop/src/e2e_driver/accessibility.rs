@@ -66,3 +66,23 @@ fn collect(window: &NSWindow, object: &AnyObject, depth: usize, elements: &mut V
         collect(window, &child, depth + 1, elements);
     }
 }
+
+/// What an assistive tool gets when it asks this window for its focused element.
+pub(super) fn focused(window: &NSWindow) -> String {
+    // SAFETY: NSAccessibility getters on the main thread, each sent only to an
+    // object that implements it.
+    unsafe {
+        let Some(element): Option<Retained<AnyObject>> =
+            msg_send![window, accessibilityFocusedUIElement]
+        else {
+            return String::new();
+        };
+        let text = |object: Option<Retained<AnyObject>>| {
+            object.map_or_else(String::new, |object| string(&object))
+        };
+        let role: Option<Retained<AnyObject>> = msg_send![&*element, accessibilityRole];
+        let label: Option<Retained<AnyObject>> = msg_send![&*element, accessibilityLabel];
+        let title: Option<Retained<AnyObject>> = msg_send![&*element, accessibilityTitle];
+        format!("{} {}", text(role), text(label.or(title)))
+    }
+}

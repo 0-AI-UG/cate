@@ -76,6 +76,8 @@ pub struct DriverWindow {
     pub title: String,
     pub width: f64,
     pub height: f64,
+    /// Role and name of the element AppKit calls focused in this window.
+    pub focused_element: String,
     /// The emulated key window.
     pub key: bool,
     /// Whether macOS itself, without the emulation, considers this app active.

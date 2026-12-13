@@ -115,6 +115,7 @@ fn describe(window: &NSWindow) -> DriverWindow {
         title: title.map_or_else(String::new, |title| string(&title)),
         width,
         height,
+        focused_element: accessibility::focused(window),
         key: window.isKeyWindow(),
         app_really_active: active,
     }

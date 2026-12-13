@@ -211,6 +211,22 @@ impl App {
         });
     }
 
+    /// Waits until macOS names this element as the focused one.
+    fn wait_focused(&mut self, element: &str) {
+        let mut last = String::new();
+        let deadline = Instant::now() + PATIENCE;
+        while last != element {
+            assert!(
+                Instant::now() < deadline,
+                "macOS names {last:?} as focused, not {element:?}"
+            );
+            last = self
+                .window()
+                .map_or_else(String::new, |w| w.focused_element);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn click(&mut self, role: &str, label: &str) {
         let at = self.wait_element(role, label).center();
         self.press_at(MouseButton::Left, at);
@@ -520,6 +536,18 @@ fn scroll_moves_the_file_list_under_the_pointer() {
         app.find("AXButton", "file-003.txt")
             .filter(|row| (before.y - row.y - 40.0).abs() < 1.0)
     });
+}
+
+#[test]
+fn macos_names_the_element_that_has_the_keyboard() {
+    let mut app = App::start("focus", &[("notes.txt", "first line\n")], None);
+    app.edit_notes();
+    app.wait_focused("AXTextArea File contents");
+    let tab = app.wait_element("AXRadioButton", "Untitled").center();
+    app.press_at(MouseButton::Right, tab);
+    app.wait_element("AXMenuItem", "Rename Panel");
+    app.key("down");
+    app.wait_focused("AXMenuItem Copy Path");
 }
 
 #[test]

@@ -72,9 +72,11 @@ accent, keeping the row's text color.
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple
 Event quit requests can be cancelled. `reports/rewrite-shell-quit-vendor-replay.log`
 records the archive replay.
-`gpui-macos-accessibility-focus.patch` tells a new accessibility adapter whether
-its window is already key. The window can become key while it opens, before the
-adapter exists, and macOS would then report no focused element.
+`gpui-macos-accessibility-focus.patch` lets macOS find the focused element. AppKit
+asks the first responder, GPUI's own view, while the accessibility adapter answers
+on the content view above it, so the view passes the question on. A new adapter
+also learns whether its window is already key: the window can become key while it
+opens, before the adapter exists.
 `gpui-macos-key-characters.patch` sets `Keystroke::key_char` for ordinary
 printable key events (no Control, Command, Function or Option) from AppKit's
 `NSEvent.characters` instead of re-translating the key code with only
