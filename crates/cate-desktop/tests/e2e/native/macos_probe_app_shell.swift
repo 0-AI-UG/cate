@@ -37,6 +37,10 @@ extension MacOSProbeInput {
             try await verifyNormalQuit(app: app, pid: pid, until: deadline)
             return
         }
+        if environment["CATE_NATIVE_APP_SHELL_CRASH_RECOVERY"] == "1" {
+            try await verifyCrashRecovery(app: app, pid: pid, workspace: workspace, until: deadline)
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_BROWSER_ADDRESS"] == "1" {
             let origin = try AppShellBrowserOrigin()
             defer { origin.stop() }
@@ -303,6 +307,89 @@ extension MacOSProbeInput {
                 emitSummary: false, until: clock.now.advanced(by: .seconds(5)), desktop: true)
             throw ProbeError("\(error); still waiting for \(waiting)")
         }
+    }
+
+    private static func verifyCrashRecovery(app: AXUIElement, pid: Int32, workspace: URL,
+                                             until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        guard let desktop = NSRunningApplication(processIdentifier: pid)?.executableURL else {
+            throw ProbeError("cannot identify the isolated crash fixture executable")
+        }
+        let executable = desktop.resolvingSymlinksInPath()
+        let first = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                             until: deadline, activate: true).window
+        guard let entry = appShellMenuItem("File", "New Window", app: app) else {
+            throw ProbeError("the File menu has no New Window item")
+        }
+        try press(entry, until: deadline, name: "Open the second crash fixture window")
+        let second = try await newWelcomeWindow(besides: first, app: app, pid: pid,
+                                                until: min(deadline, clock.now.advanced(by: .seconds(10))))
+        let name = workspace.lastPathComponent
+        let row: AXUIElement = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                                                failure: "the second window did not list the isolated workspace") {
+            try appShellButtons(in: second, pid: pid) { $0 == name || $0.hasSuffix("/" + name) }.first
+        }
+        try press(row, until: deadline, name: "Open the isolated workspace in the second window")
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                                        failure: "the second crash fixture window did not mount the workspace") {
+            try unique(in: second, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") == nil ? nil : true
+        }
+        guard let firstFrame = screenBounds(first), let secondFrame = screenBounds(second) else {
+            throw ProbeError("the two crash fixture windows had no native geometry")
+        }
+        var shifted = CGPoint(x: secondFrame.minX + 80, y: secondFrame.minY + 45)
+        if shifted.x + secondFrame.width > (NSScreen.main?.visibleFrame.maxX ?? shifted.x) {
+            shifted.x = max(0, secondFrame.minX - 80)
+        }
+        guard let point = AXValueCreate(.cgPoint, &shifted),
+              AXUIElementSetAttributeValue(second, kAXPositionAttribute as CFString, point) == .success else {
+            throw ProbeError("the second fixture window could not be moved")
+        }
+        let moved: CGRect = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                               failure: "the crash fixture did not establish distinct window positions") {
+            guard let bounds = screenBounds(second), bounds != firstFrame, bounds != secondFrame else { return nil }
+            return bounds
+        }
+        try await clock.sleep(for: .seconds(1))
+        try DisplayState().requireInputSession()
+        try auditInputFocus("crash the isolated fixture app", pid: pid, expectedWindow: second)
+        guard NSRunningApplication(processIdentifier: pid)?.executableURL?.resolvingSymlinksInPath() == executable,
+              kill(pid, SIGABRT) == 0 else {
+            throw ProbeError("SIGABRT did not reach the isolated test app")
+        }
+        trace("sent SIGABRT to isolated Cate pid \(pid) with two workspace windows")
+        let reopened: NSRunningApplication = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(25))), failure: "the isolated Cate app did not restart"
+        ) {
+            NSWorkspace.shared.runningApplications.first {
+                $0.processIdentifier != pid && !$0.isTerminated
+                    && $0.executableURL?.resolvingSymlinksInPath() == executable
+            }
+        }
+        let newPID = reopened.processIdentifier
+        let newApp = AXUIElementCreateApplication(newPID)
+        try boundMessaging(newApp)
+        func matches(_ actual: CGRect, _ expected: CGRect) -> Bool {
+            abs(actual.minX - expected.minX) <= 12 && abs(actual.minY - expected.minY) <= 12
+                && abs(actual.width - expected.width) <= 12 && abs(actual.height - expected.height) <= 12
+        }
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(45))),
+                                        failure: "the restarted app did not restore both workspaces and frames") {
+            let windows = elements(newApp, kAXWindowsAttribute).filter { owns($0, pid: newPID) }
+            guard windows.count == 2, windows.allSatisfy({ hasLabel($0, name + " · Cate") }),
+                  try windows.allSatisfy({ try unique(in: $0, pid: newPID, role: kAXButtonRole, label: "Hide Sidebar") != nil })
+            else { return nil }
+            let frames = windows.compactMap(screenBounds)
+            return frames.contains { matches($0, firstFrame) } && frames.contains { matches($0, moved) } ? true : nil
+        }
+        trace("isolated Cate pid \(newPID) restored both workspace windows and their frames")
+        guard reopened.activate() else { throw ProbeError("the restarted fixture app could not take focus for cleanup") }
+        let _: AXUIElement = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                                failure: "the restarted fixture app did not regain a key window") {
+            focusedWindow(newApp, pid: newPID)
+        }
+        try await quitUnwarnedAppShell(app: newApp, pid: newPID, until: deadline)
+        try MacOSWindowProbe.printJSON(["signedCrashRecovery": true, "sameWorkspaceWindowsAndFrames": true])
     }
 
     private static func verifyNormalQuit(app: AXUIElement, pid: Int32,
