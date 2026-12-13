@@ -5,7 +5,7 @@
 //! `.cate/tmp` first, and the copies open. Files' "Open N Files on Canvas"
 //! uses the same side-by-side placement from the centre of the view.
 
-use super::{CanvasDocument, WorkspaceCanvas};
+use super::{CanvasDocument, WorkspaceCanvas, detached::update_in_window};
 use crate::native_ui::{file_drop::MAX_DROP_FILES, worker::Request};
 use cate_model::{
     EDITOR_DEFINITION, FilePath, PanelSize, Point, Rect, WorktreeId, canvas::nudge_to_free,
@@ -82,7 +82,7 @@ impl WorkspaceCanvas {
             let Ok(files) = confirmed.await else {
                 return;
             };
-            let _ = view.update_in(cx, |view, window, cx| {
+            let _ = update_in_window(&view, cx, |view, window, cx| {
                 view.open_files_at(files, None, anchor, window, cx);
             });
         })

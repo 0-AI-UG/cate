@@ -2,7 +2,9 @@
 //! view asks first; with another canvas left, the panels can move there
 //! instead (Electron `panels/canvas/confirmClose.ts`).
 
-use super::{WorkspaceCanvas, panel_drag::fresh_ids, panel_drag::fresh_node};
+use super::{
+    WorkspaceCanvas, detached::update_in_window, panel_drag::fresh_ids, panel_drag::fresh_node,
+};
 use cate_model::{CanvasId, Document, PanelId, PanelKind, Placement, PlacementTarget, Rect};
 use gpui_kit::{AsyncWindowContext, PromptLevel, WeakEntity};
 
@@ -102,20 +104,18 @@ pub(super) async fn ask_canvas(
     closing: &[PanelId],
     cx: &mut AsyncWindowContext,
 ) -> Option<Vec<(PanelId, PlacementTarget)>> {
-    let asked = view
-        .update_in(cx, |view, window, cx| {
-            let close = canvas_close(&view.document, panel, closing)?;
-            let (detail, buttons) = close.question();
-            let answer = window.prompt(
-                PromptLevel::Warning,
-                "Close this canvas?",
-                detail.as_deref(),
-                buttons,
-                cx,
-            );
-            Some((close, buttons.len() == 3, answer))
-        })
-        .ok()?;
+    let asked = update_in_window(view, cx, |view, window, cx| {
+        let close = canvas_close(&view.document, panel, closing)?;
+        let (detail, buttons) = close.question();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Close this canvas?",
+            detail.as_deref(),
+            buttons,
+            cx,
+        );
+        Some((close, buttons.len() == 3, answer))
+    })?;
     let Some((close, can_move, answer)) = asked else {
         return Some(Vec::new());
     };

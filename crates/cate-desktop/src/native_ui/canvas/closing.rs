@@ -8,6 +8,7 @@
 use super::{
     WorkspaceCanvas,
     canvas_close::ask_canvas,
+    detached::update_in_window,
     editor_close::save_before_close,
     terminal_close::{close_question, closes_recoverably},
 };
@@ -257,18 +258,21 @@ impl WorkspaceCanvas {
             let turn = turn.lock().await;
             let stopped = run(&view, &target, cx).await;
             drop(turn);
-            let _ = view.update_in(cx, |view, window, cx| {
+            // The window that asked is usually gone once it closed.
+            let _ = view.update(cx, |view, cx| {
                 view.closes.started.retain(|started| *started != target);
-                if let Err(stop) = stopped {
+                cx.notify();
+            });
+            if let Err(stop) = stopped {
+                let _ = cx.update(|window, cx| {
                     let what = match target {
                         Target::Window(_) => "Could not close this window",
                         Target::Panels(panels) if panels.len() > 1 => "Could not close the panels",
                         Target::Panels(_) => "Could not close the panel",
                     };
                     stop.show(what, window, cx);
-                }
-                cx.notify();
-            });
+                });
+            }
         })
         .detach();
     }
@@ -298,7 +302,7 @@ impl WorkspaceCanvas {
                 Err(stop) => Err(stop),
             };
             if let Err(stop) = &asked {
-                let _ = view.update_in(cx, |_, window, cx| {
+                let _ = cx.update(|window, cx| {
                     stop.show("Could not close the worktree's panels", window, cx);
                 });
             }
@@ -332,8 +336,8 @@ async fn run(
         return Ok(());
     };
     if let Some(question) = bulk_question(target, &first) {
-        let answer = view
-            .update_in(cx, |_, window, cx| {
+        let answer = cx
+            .update(|window, cx| {
                 window.prompt(PromptLevel::Info, &question, None, &["OK", "Cancel"], cx)
             })
             .map_err(|_| Stop::Kept)?;
@@ -434,31 +438,30 @@ async fn ask(
         .collect();
     for (panels, work, stamp) in questions(blockers, answers) {
         let panel = &panels[0];
-        let answer = view
-            .update_in(cx, |view, window, cx| match &work {
-                ClosingWork::Program { name } => {
-                    let (message, detail) = close_question(name.as_deref());
-                    window.prompt(
-                        PromptLevel::Critical,
-                        &message,
-                        Some(detail),
-                        &["Close", "Cancel"],
-                        cx,
-                    )
-                }
-                ClosingWork::UnsavedFile => {
-                    let (message, detail) = view.unsaved_question(panel);
-                    window.prompt(
-                        PromptLevel::Warning,
-                        &message,
-                        Some(&detail),
-                        &["Save", "Don't Save", "Cancel"],
-                        cx,
-                    )
-                }
-            })
-            .map_err(|_| Stop::Kept)?
-            .await;
+        let answer = update_in_window(view, cx, |view, window, cx| match &work {
+            ClosingWork::Program { name } => {
+                let (message, detail) = close_question(name.as_deref());
+                window.prompt(
+                    PromptLevel::Critical,
+                    &message,
+                    Some(detail),
+                    &["Close", "Cancel"],
+                    cx,
+                )
+            }
+            ClosingWork::UnsavedFile => {
+                let (message, detail) = view.unsaved_question(panel);
+                window.prompt(
+                    PromptLevel::Warning,
+                    &message,
+                    Some(&detail),
+                    &["Save", "Don't Save", "Cancel"],
+                    cx,
+                )
+            }
+        })
+        .ok_or(Stop::Kept)?
+        .await;
         match (&work, answer) {
             (ClosingWork::UnsavedFile, Ok(0)) => {
                 if !save_before_close(view, panel, cx).await {

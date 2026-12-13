@@ -4,7 +4,10 @@
 //! error. The canvas only asks; the workspace's worktree lifecycle session
 //! calls the runtime.
 
-use super::{super::WorkspaceCanvas, MenuRow, RowKey, WorktreeMenu};
+use super::{
+    super::{WorkspaceCanvas, detached::update_in_window},
+    MenuRow, RowKey, WorktreeMenu,
+};
 use crate::native_ui::{
     bind_button_action,
     design::ActiveCateTheme,
@@ -126,15 +129,13 @@ impl WorkspaceCanvas {
             let answers = async {
                 let mut answers = CloseAnswers::new();
                 for worktree in worktrees {
-                    let (edited, asked) = view
-                        .update_in(cx, |view, window, cx| {
-                            let edited = view.document.panels.iter().any(|(panel, record)| {
-                                record.worktree.as_ref() == Some(&worktree)
-                                    && view.unsaved_editor(panel, cx).is_some()
-                            });
-                            (edited, view.ask_worktree_close(&worktree, window, cx))
-                        })
-                        .ok()?;
+                    let (edited, asked) = update_in_window(&view, cx, |view, window, cx| {
+                        let edited = view.document.panels.iter().any(|(panel, record)| {
+                            record.worktree.as_ref() == Some(&worktree)
+                                && view.unsaved_editor(panel, cx).is_some()
+                        });
+                        (edited, view.ask_worktree_close(&worktree, window, cx))
+                    })?;
                     let discard = asked.await?;
                     answers.insert(worktree, PanelAnswers { discard, edited });
                 }

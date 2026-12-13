@@ -19,10 +19,10 @@ use cate_model::{
     DockId, PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames,
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DispatchPhase, DisplayId, FocusHandle, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render,
-    Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
-    canvas, component::ActiveTheme, div, point, prelude::*, px, size,
+    AnyElement, App, AsyncWindowContext, Bounds, Context, DispatchPhase, DisplayId, FocusHandle,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
+    Render, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
+    WindowOptions, canvas, component::ActiveTheme, div, point, prelude::*, px, size,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -296,6 +296,19 @@ impl WorkspaceCanvas {
         );
         self.send_move(epoch, panel, PlacementTarget::Window { window, stack })
     }
+}
+
+/// Runs `update` in the window `cx` was spawned in; `None` once that window or
+/// the workspace is gone. `WeakEntity::update_in` would pick the window that
+/// drew the canvas last, and every window of the workspace draws from this one.
+pub(super) fn update_in_window<R>(
+    view: &WeakEntity<WorkspaceCanvas>,
+    cx: &mut AsyncWindowContext,
+    update: impl FnOnce(&mut WorkspaceCanvas, &mut Window, &mut Context<WorkspaceCanvas>) -> R,
+) -> Option<R> {
+    cx.update(|window, cx| view.update(cx, |view, cx| update(view, window, cx)).ok())
+        .ok()
+        .flatten()
 }
 
 /// Closes detached `id` as every close of panels does. The native window goes

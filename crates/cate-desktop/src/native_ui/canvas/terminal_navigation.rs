@@ -1,5 +1,6 @@
 use super::{
     WorkspaceCanvas,
+    detached::update_in_window,
     surface_picker::panel_opening,
     terminal_links::{FileLink, LinkDestination, OpenLink, RESOLVE_TIMEOUT},
 };
@@ -85,7 +86,7 @@ impl WorkspaceCanvas {
         let line = file.line;
         let task = cx.spawn_in(window, async move |view, cx| {
             let resolved = resolved.await.ok().flatten();
-            let _ = view.update_in(cx, |view, window, cx| {
+            let _ = update_in_window(&view, cx, |view, window, cx| {
                 view.retire_terminal_link_if_replaced();
                 if !view
                     .terminal_link
@@ -206,7 +207,7 @@ impl WorkspaceCanvas {
         let deadline = cx.background_executor().timer(RESOLVE_TIMEOUT);
         let task = cx.spawn_in(window, async move |view, cx| {
             let result = resolver.resolve(&url, deadline).await;
-            let _ = view.update_in(cx, |view, window, cx| {
+            let _ = update_in_window(&view, cx, |view, window, cx| {
                 view.retire_terminal_link_if_replaced();
                 if !view
                     .terminal_link
@@ -270,7 +271,7 @@ impl WorkspaceCanvas {
                         Ok(1) => LinkOpenTarget::External,
                         _ => return,
                     };
-                    let _ = view.update_in(cx, |view, window, cx| {
+                    let _ = update_in_window(&view, cx, |view, window, cx| {
                         terminal_settings::remember_link_open_target(choice, &view.requests, cx);
                         view.open_web_link(url, choice == LinkOpenTarget::External, window, cx);
                     });

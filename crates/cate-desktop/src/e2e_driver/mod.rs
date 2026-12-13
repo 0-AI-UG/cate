@@ -81,6 +81,10 @@ fn answer(request: DriverRequest) -> Answer {
             .map(|()| DriverReply::Done),
         DriverRequest::Key(chord) => input::key(&chord).map(|()| DriverReply::Done),
         DriverRequest::Text(text) => input::text(&text).map(|()| DriverReply::Done),
+        DriverRequest::Close { window } => find(window).map(|window| {
+            window.performClose(None);
+            DriverReply::Done
+        }),
         DriverRequest::Capture { window } => {
             return match find(window).and_then(|window| capture::png(&window)) {
                 Ok(png) => (DriverReply::Image, Some(png)),

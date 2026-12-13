@@ -6,6 +6,7 @@
 
 use super::{
     WorkspaceCanvas,
+    detached::update_in_window,
     toolbar::{HoverIntent, HoverPart},
 };
 use crate::native_ui::{
@@ -185,7 +186,7 @@ impl WorkspaceCanvas {
         self.dock_state.keep_awake.flyout_timer =
             Some(cx.spawn_in(window, async move |view, cx| {
                 timer.await;
-                let _ = view.update_in(cx, |view, window, cx| {
+                let _ = update_in_window(&view, cx, |view, window, cx| {
                     view.dock_state.keep_awake.flyout_timer = None;
                     if !view.dock_state.keep_awake.flyout.settle() {
                         return;

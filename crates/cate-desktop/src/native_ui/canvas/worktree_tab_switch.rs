@@ -6,8 +6,8 @@
 //! shows the same file of the other checkout or a draft with its text.
 
 use super::{
-    WorkspaceCanvas, terminal_close::close_asks, worktree_lens::LensSource,
-    worktree_menu::menu_rows, worktree_tint::worktree_choices,
+    WorkspaceCanvas, detached::update_in_window, terminal_close::close_asks,
+    worktree_lens::LensSource, worktree_menu::menu_rows, worktree_tint::worktree_choices,
 };
 use crate::native_ui::{
     design::{ActiveCateTheme, ui_px},
@@ -396,7 +396,7 @@ impl WorkspaceCanvas {
         );
         cx.spawn_in(window, async move |view, cx| {
             if answer.await == Ok(0) {
-                let _ = view.update_in(cx, |view, window, cx| {
+                let _ = update_in_window(&view, cx, |view, window, cx| {
                     let discard = true;
                     view.move_editor(MoveEditorRequest { discard, ..request }, window);
                     cx.notify();

@@ -200,6 +200,17 @@ impl App {
         self.mouse(MousePhase::Up, button, at, 1);
     }
 
+    /// Opens `notes.txt` in a Files panel with the keyboard in its Editor.
+    fn edit_notes(&mut self) {
+        self.click("AXButton", "Files");
+        self.click("AXButton", "notes.txt");
+        self.click("AXTextArea", "File contents");
+        self.wait_for("the Editor to take the keyboard focus", |app| {
+            app.find("AXTextArea", "File contents")
+                .filter(|editor| editor.focused)
+        });
+    }
+
     fn click(&mut self, role: &str, label: &str) {
         let at = self.wait_element(role, label).center();
         self.press_at(MouseButton::Left, at);
@@ -509,4 +520,48 @@ fn scroll_moves_the_file_list_under_the_pointer() {
         app.find("AXButton", "file-003.txt")
             .filter(|row| (before.y - row.y - 40.0).abs() < 1.0)
     });
+}
+
+#[test]
+fn a_detached_window_asks_about_its_unsaved_file_itself() {
+    const CLOSE: &str = "Close this window and its 1 panel?";
+    let mut app = App::start("detached-close", &[("notes.txt", "first line\n")], None);
+    let file = app.project().join("notes.txt");
+    let main = app.window().unwrap().id;
+    app.edit_notes();
+    app.text("draft");
+    app.wait_for("the draft", |app| {
+        app.find("AXTextArea", "File contents")
+            .filter(|editor| editor.value.contains("draft"))
+    });
+    let tab = app.wait_element("AXRadioButton", "Untitled").center();
+    app.press_at(MouseButton::Right, tab);
+    app.click("AXMenuItem", "Move Panel into New Window");
+    let detached = |app: &mut App| app.window().filter(|window| window.id != main);
+    let window = app.wait_for("the detached window", detached).id;
+    app.wait_element("AXTextArea", "File contents");
+
+    // The key window is the detached one throughout, so `find` reads it.
+    for answer in ["Cancel", "OK"] {
+        app.driver.send(&DriverRequest::Close { window }).unwrap();
+        app.wait_for("the question in the detached window", |app| {
+            app.find("AXStaticText", CLOSE)
+        });
+        let others = app.driver.elements(main).unwrap();
+        assert!(others.iter().all(|element| element.label != CLOSE));
+        app.click("AXButton", answer);
+        app.wait_for("the answer", |app| {
+            app.find("AXStaticText", CLOSE).is_none().then_some(())
+        });
+    }
+    app.click("AXButton", "Don't Save");
+    app.wait_for("the detached window to close", |app| {
+        let windows = app.driver.windows().unwrap();
+        (windows.len() == 1 && windows[0].id == main && windows[0].key).then_some(())
+    });
+    assert_eq!(fs::read_to_string(&file).unwrap(), "first line\n");
+
+    app.key("cmd-z");
+    app.wait_for("Undo to bring the detached window back", detached);
+    app.wait_element("AXRadioButton", "Untitled");
 }

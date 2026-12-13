@@ -60,6 +60,10 @@ pub enum DriverRequest {
     Key(String),
     /// Typed text for the key window, one key press per character.
     Text(String),
+    /// Presses the window's close button.
+    Close {
+        window: isize,
+    },
     /// A PNG of the window as the compositor holds it.
     Capture {
         window: isize,

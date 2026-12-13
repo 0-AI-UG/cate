@@ -1,7 +1,7 @@
 //! What closing an Editor with unsaved edits asks (Save, Don't Save or
 //! Cancel), and the save before it closes.
 
-use super::WorkspaceCanvas;
+use super::{WorkspaceCanvas, detached::update_in_window};
 use crate::native_ui::editor::EditorPane;
 use cate_model::{FilePath, PanelId};
 use gpui_kit::{App, AsyncWindowContext, Entity, WeakEntity, Window};
@@ -67,7 +67,7 @@ pub(super) async fn save_before_close(
             break;
         }
         if attempt == 0 {
-            let _ = view.update_in(cx, |view, window, cx| {
+            let _ = update_in_window(view, cx, |view, window, cx| {
                 view.show_panel(panel, window, cx);
                 cx.notify();
             });
