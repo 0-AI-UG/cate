@@ -304,6 +304,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- In the Rust desktop, text typed quickly or while a program prints all reaches the terminal. Closing one of several windows closes only that one, also while it asks to quit. Moving a terminal that runs a program to another worktree works after you confirm. The Worktrees, Review, Lock and connection buttons show their icons, Escape closes every overlay, and the Files, Review, Repository and worktree menus work by keyboard.
+
 - A new Browser or browser tab in the Rust desktop puts the keyboard in its address field, as in Electron.
 - Shortcuts changed in the Rust desktop's Settings work from the start of the app again, not only after the next change.
 - With the keyboard in a web page in the Rust desktop, Command-Z no longer undoes a change to the canvas, and the keys for Open Folder, Repository, Close Other Tabs, Parallel Worktrees, Toggle Keep Awake and the canvas toolbar no longer run them, as in Electron.
