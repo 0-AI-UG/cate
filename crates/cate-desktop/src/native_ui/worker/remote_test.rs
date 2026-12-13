@@ -281,7 +281,7 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
                 drafts.insert(editor, EditorDraft {
                     folder: destination_workspace.clone(),
                     editor,
-                    input: EditorDraftInput { revision: 1, basis, text: Some(saved_text.into()) },
+                    input: EditorDraftInput { revision: 1, basis, text: Some(saved_text.into()), save: None },
                 });
             });
             let save = {

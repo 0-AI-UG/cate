@@ -151,13 +151,14 @@ impl EditorSnapshot {
         }
     }
 
-    pub(super) fn observe_save(&self, revision: u64, text: Arc<str>) -> Option<ObservedSave> {
-        Some(ObservedSave {
+    pub(super) fn observe_save(&self, revision: u64, text: Arc<str>) -> Option<Arc<ObservedSave>> {
+        Some(Arc::new(ObservedSave {
             source: self.ordinary_save_source()?.clone(),
+            basis: self.draft_basis.clone(),
             revision,
             pending_edit: self.busy || revision > self.edited_through,
             text,
-        })
+        }))
     }
 
     fn admits_diagram_action(
@@ -226,6 +227,9 @@ pub(super) struct EditorDraftInput {
     pub revision: u64,
     pub basis: DraftBasis,
     pub text: Option<String>,
+    /// The view's last Save. Drafts replace each other and overtake actions,
+    /// so a later draft says which text has to be saved before it.
+    pub save: Option<Arc<ObservedSave>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -264,6 +268,7 @@ pub(super) struct ObservedSaveSource {
 
 pub(super) struct ObservedSave {
     pub source: ObservedSaveSource,
+    pub basis: Option<DraftBasis>,
     pub revision: u64,
     pub pending_edit: bool,
     pub text: Arc<str>,
@@ -310,7 +315,7 @@ pub(super) enum EditorAction {
         block: Arc<MarkdownDiagramBlock>,
     },
     Draft(EditorDraftInput),
-    Save(ObservedSave),
+    Save(Arc<ObservedSave>),
     /// Save was asked for while the file cannot take one.
     SaveUnavailable,
     Recreate(ObservedRecreation),
@@ -350,6 +355,7 @@ pub(super) struct EditorPane {
     open_web_link: Box<OpenWebLink>,
     input: Option<EditorInput>,
     revision: u64,
+    last_save: Option<Arc<ObservedSave>>,
     revealed_generation: Option<u64>,
     return_focus: bool,
     /// The Save As dialog's file name field while the dialog is open.
@@ -379,6 +385,7 @@ impl EditorPane {
             on_action: Box::new(on_action),
             open_web_link: Box::new(open_web_link),
             input: None,
+            last_save: None,
             revealed_generation: None,
             return_focus: false,
             save_as_path: None,
@@ -438,13 +445,14 @@ impl EditorPane {
             && self.snapshot.disk == Some(DiskObservation::Present)
     }
 
-    pub(super) fn save(&self) {
+    pub(super) fn save(&mut self) {
         if self.can_save()
             && let Some(input) = &self.input
             && let Some(observed) = self
                 .snapshot
                 .observe_save(self.revision, Arc::from(input.committed.to_string()))
         {
+            self.last_save = Some(Arc::clone(&observed));
             (self.on_action)(EditorAction::Save(observed));
         } else if self.wants_save() {
             (self.on_action)(EditorAction::SaveUnavailable);
@@ -487,7 +495,7 @@ impl EditorPane {
 
     /// Saves before closing; false when the file cannot be saved in place
     /// now (a conflict, a missing file or a read-only buffer).
-    pub(super) fn save_before_close(&self) -> bool {
+    pub(super) fn save_before_close(&mut self) -> bool {
         let can_save = self.can_save() && self.input.is_some();
         self.save();
         can_save
@@ -865,6 +873,7 @@ impl EditorPane {
                 revision,
                 basis,
                 text: (text.len() <= MAX_TEXT_BYTES as usize).then(|| text.to_string()),
+                save: self.last_save.clone(),
             }));
         }
         cx.notify();

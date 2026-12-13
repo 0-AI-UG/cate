@@ -19,6 +19,9 @@ mod phase2_desktop_files_git_decoration;
 #[path = "phase2_desktop_editor_view.rs"]
 mod phase2_desktop_editor_view;
 
+#[path = "typing_after_save.rs"]
+mod typing_after_save;
+
 #[path = "phase2_desktop_files_tree_state.rs"]
 mod phase2_desktop_files_tree_state;
 
@@ -423,6 +426,7 @@ async fn files_sidebar_search_keeps_the_open_editor_and_its_draft() {
             revision: 1,
             basis: editor.draft_basis.clone().unwrap(),
             text: Some("unsaved\n".into()),
+            save: None,
         },
     );
     files.browse_action(
@@ -498,6 +502,7 @@ async fn two_files_views_share_one_draft_and_observe_the_same_save() {
             revision: 1,
             basis: left_view.draft_basis.clone().unwrap(),
             text: Some("first\n".into()),
+            save: None,
         },
     );
     let (_, _, _, right_view) =
@@ -508,6 +513,7 @@ async fn two_files_views_share_one_draft_and_observe_the_same_save() {
             revision: 1,
             basis: right_view.draft_basis.clone().unwrap(),
             text: Some("first\nsecond\n".into()),
+            save: None,
         },
     );
     let (_, _, _, right_view) =

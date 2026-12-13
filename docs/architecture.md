@@ -731,7 +731,11 @@ paths. Text recovery remains an explicit capture of a restored resource ID.
 File publication has a separate explicit write capability and a durable intent.
 Desktop Save binds the displayed editor attachment and draft. It can wait for
 acknowledgment of the local edit already included in that draft. An intervening
-shared draft or a newer local edit requires a fresh Save action.
+shared draft requires a fresh Save action. Text typed in the same view after
+Save does not: the file gets the text shown when Save was used. The view shows
+the newer text at once, marks it unsaved and sends it to the runtime when that
+Save has ended, however it ended. The runtime takes no edit between preparing a
+save and finishing it. A newer Save replaces one that has not started.
 Save is accepted while an earlier operation of this view is still running: the
 runtime also reports the view's own edits and saves back to it, and these do not
 count as intervening. A Save that cannot be carried out leaves its reason on

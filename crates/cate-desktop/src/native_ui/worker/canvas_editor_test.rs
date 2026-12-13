@@ -130,7 +130,7 @@ async fn canvas_editor_opens_configured_markdown_and_saves_through_the_shared_bu
             requests.send(Request::CanvasFiles { folder: folder.clone(), panel: other, intent: FilesIntent::Close }).await.unwrap();
             draft_input.send_modify(|drafts| {
                 drafts.insert(editor, EditorDraft {
-                    folder: folder.clone(), editor, input: EditorDraftInput { revision: 1, basis, text: Some(edited.into()) },
+                    folder: folder.clone(), editor, input: EditorDraftInput { revision: 1, basis, text: Some(edited.into()), save: None },
                 });
             });
             let save = {
@@ -554,7 +554,7 @@ async fn two_files_panels_browse_search_and_edit_independently() {
                 ] {
                     drafts.insert(editor, EditorDraft {
                         folder: folder.clone(), editor,
-                        input: EditorDraftInput { revision: 1, basis: view.draft_basis.clone().unwrap(), text: Some(text.into()) },
+                        input: EditorDraftInput { revision: 1, basis: view.draft_basis.clone().unwrap(), text: Some(text.into()), save: None },
                     });
                 }
             });

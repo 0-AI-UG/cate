@@ -61,8 +61,7 @@ pub(super) async fn save_before_close(
     };
     let mut started = false;
     for attempt in 0..SHOW_STEPS {
-        started =
-            pane(cx).is_some_and(|pane| pane.read_with(cx, |pane, _| pane.save_before_close()));
+        started = pane(cx).is_some_and(|pane| pane.update(cx, |pane, _| pane.save_before_close()));
         if started {
             break;
         }

@@ -5,6 +5,7 @@
 mod canvas;
 mod menus;
 mod overlays;
+mod saving;
 mod shortcuts;
 
 use super::artifact;

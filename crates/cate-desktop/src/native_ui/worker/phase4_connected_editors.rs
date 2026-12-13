@@ -135,6 +135,7 @@ async fn connected_editor(opened: Option<&str>) {
                             revision,
                             basis: view.draft_basis.clone().unwrap(),
                             text: Some(text.into()),
+                            save: None,
                         },
                     });
                 });

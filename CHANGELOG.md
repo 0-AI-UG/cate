@@ -304,6 +304,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - A new Browser or browser tab in the Rust desktop puts the keyboard in its address field, as in Electron.
 - Shortcuts changed in the Rust desktop's Settings work from the start of the app again, not only after the next change.
+- Typing on right after Command-S in the Rust desktop no longer stops the save. The file gets the text as it was at Command-S, and what you typed later stays unsaved.
 
 - Command-S right after typing in the Rust desktop is no longer lost now and then. When a save cannot happen, the Editor says why until you save again.
 

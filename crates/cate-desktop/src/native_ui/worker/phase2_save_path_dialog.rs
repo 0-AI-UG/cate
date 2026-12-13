@@ -105,6 +105,7 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
                         revision: 1,
                         basis: source.draft_basis.clone().unwrap(),
                         text: Some(draft.into()),
+                        save: None,
                     },
                 });
             });

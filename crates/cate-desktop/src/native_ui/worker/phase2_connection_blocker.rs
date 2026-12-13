@@ -192,6 +192,7 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
                             revision: 1,
                             basis,
                             text: Some(DRAFT.into()),
+                            save: None,
                         },
                     },
                 );

@@ -148,7 +148,7 @@ impl WorkspaceCanvas {
                 if let Some((body, false)) = self.files_views.get(panel)
                     && let Ok(editor) = body.clone().downcast::<EditorPane>()
                 {
-                    editor.read(cx).save();
+                    editor.update(cx, |editor, _| editor.save());
                 }
             }
             PanelClaim::ToggleFileExplorer => {

@@ -48,6 +48,9 @@ pub(super) struct EditorSession {
     capture: bool,
     open: bool,
     save: Option<SaveRequest>,
+    /// The last Save the view asked for. It comes by itself and again with
+    /// each later draft.
+    last_save: Option<Arc<ObservedSave>>,
     prepared: Option<wire::Save>,
     reconcile_save: Option<ObservedSaveReconciliation>,
     sent_reconciliation: Option<ObservedSaveReconciliation>,
@@ -68,7 +71,7 @@ const SAVE_UNAVAILABLE: &str =
     "This file was not saved because Cate is not connected to it. Save again once it is.";
 
 enum SaveRequest {
-    Existing(ObservedSave),
+    Existing(Arc<ObservedSave>),
     Recreate(ObservedRecreation),
 }
 
@@ -206,6 +209,7 @@ impl EditorSession {
             capture: false,
             open: true,
             save: None,
+            last_save: None,
             prepared: None,
             reconcile_save: None,
             sent_reconciliation: None,
@@ -360,11 +364,16 @@ impl EditorSession {
         }
         match action {
             EditorAction::Draft(draft) if draft.revision > self.snapshot.edited_through => {
-                let Some(synced) = self.synced.as_deref() else {
+                if self.synced.is_none() {
                     return;
-                };
+                }
+                if let Some(save) = draft.save {
+                    self.request_save(save);
+                }
+                let synced = self.synced.as_deref();
                 let competes = self.snapshot.draft_basis.as_ref() != Some(&draft.basis)
-                    && draft.text.as_deref().is_some_and(|text| text != synced);
+                    && draft.text.is_some()
+                    && draft.text.as_deref() != synced;
                 let snapshot = Arc::make_mut(&mut self.snapshot);
                 snapshot.edited_through = draft.revision;
                 snapshot.unsent = true;
@@ -376,36 +385,15 @@ impl EditorSession {
                     if !self.lost_save {
                         snapshot.error = None;
                     }
-                } else {
-                    self.save = None;
+                } else if self.save.take().is_some() {
+                    self.save_changed();
                 }
                 if competes {
                     self.mark_competing_draft();
                 }
             }
-            EditorAction::Save(observed)
-                if !self.oversized_draft
-                    && !self.competing_draft
-                    && self.ready
-                    && self.attachment == Some(observed.source.attachment)
-                    && self.head.as_ref().is_some_and(|head| {
-                        head.disk_observation == wire::DiskObservation::Present
-                    }) =>
-            {
-                self.save = Some(SaveRequest::Existing(observed));
-                if std::mem::take(&mut self.lost_save) {
-                    Arc::make_mut(&mut self.snapshot).error = None;
-                }
-            }
-            EditorAction::Save(_) | EditorAction::SaveUnavailable
-                if !self.oversized_draft && !self.competing_draft =>
-            {
-                if self.ready && !self.open {
-                    self.save_changed();
-                } else {
-                    self.lose_save(SAVE_UNAVAILABLE);
-                }
-            }
+            EditorAction::Save(observed) => self.request_save(observed),
+            EditorAction::SaveUnavailable => self.refuse_save(),
             EditorAction::Recreate(request)
                 if self.snapshot.recreate.as_ref() == Some(&request)
                     && self.recreate_request().as_ref() == Some(&request) =>
@@ -482,6 +470,44 @@ impl EditorSession {
                 Arc::make_mut(&mut self.snapshot).error = None;
             }
             _ => {}
+        }
+    }
+
+    fn request_save(&mut self, observed: Arc<ObservedSave>) {
+        if self
+            .last_save
+            .as_ref()
+            .is_some_and(|last| Arc::ptr_eq(last, &observed) || observed.revision < last.revision)
+        {
+            return;
+        }
+        self.last_save = Some(Arc::clone(&observed));
+        if !self.oversized_draft
+            && !self.competing_draft
+            && self.ready
+            && self.attachment == Some(observed.source.attachment)
+            && self
+                .head
+                .as_ref()
+                .is_some_and(|head| head.disk_observation == wire::DiskObservation::Present)
+        {
+            self.save = Some(SaveRequest::Existing(observed));
+            if std::mem::take(&mut self.lost_save) {
+                Arc::make_mut(&mut self.snapshot).error = None;
+            }
+        } else {
+            self.refuse_save();
+        }
+    }
+
+    fn refuse_save(&mut self) {
+        if self.oversized_draft || self.competing_draft {
+            return;
+        }
+        if self.ready && !self.open {
+            self.save_changed();
+        } else {
+            self.lose_save(SAVE_UNAVAILABLE);
         }
     }
 
@@ -793,10 +819,20 @@ impl EditorSession {
     }
 
     fn save_source(&self) -> Option<ObservedSaveSource> {
-        if self.head.as_ref()?.external.is_some() {
+        self.desired
+            .is_none()
+            .then(|| self.synced_source())
+            .flatten()
+    }
+
+    /// The source for saving the text the runtime has confirmed. The view may
+    /// already show newer text.
+    fn synced_source(&self) -> Option<ObservedSaveSource> {
+        let head = self.editable_head()?;
+        if head.external.is_some() {
             return None;
         }
-        self.copy_source()
+        self.observed_source(head)
     }
 
     /// The source of a Save asked for while an operation is still running.
@@ -1125,7 +1161,7 @@ impl EditorSession {
         if let EditorRequest::Command(EditorCommand::PrepareSave(save)) = &request
             && !save.recreate
             && save.destination.is_none()
-            && (self.save_source().is_none_or(|source| {
+            && (self.synced_source().is_none_or(|source| {
                 Some(source.attachment) != attachment
                     || source.buffer != save.buffer
                     || source.expected != save.expected
@@ -1213,33 +1249,68 @@ impl EditorSession {
         if self.save_as.is_some() {
             return self.take_save_as();
         }
-        let head = self.head.as_ref()?;
-        if let Some(desired) = &self.desired
-            && let Some(synced) = &self.synced
-        {
-            if desired == synced.as_ref() {
-                self.desired = None;
+        if let Some(save) = self.save_before_typing() {
+            // The saved text replaces only text that its view has shown.
+            let sendable = save.basis == self.snapshot.draft_basis;
+            let text = Arc::clone(&save.text);
+            let next = if sendable && self.synced.as_ref() != Some(&text) {
+                self.edit_to(&text)
             } else {
-                let (start, delete_bytes, insert) = text_splice(synced, desired);
-                if desired.len() > wire::MAX_TEXT_BYTES as usize
-                    || insert.len() > wire::MAX_SPLICE_BYTES
-                {
-                    self.save = None;
-                    self.fail("This edit exceeds the runtime's text or single-edit limit. Reduce the edit before saving.".into());
-                    return None;
-                }
-                return Some(EditorCommand::Edit(wire::Edit {
-                    buffer: head.buffer,
-                    edit: TextEdit {
-                        expected: head.version.clone(),
-                        start: start as u32,
-                        delete_bytes: delete_bytes as u32,
-                        insert: insert.to_owned(),
-                    },
-                }));
+                self.take_save()
+            };
+            if next.is_some() {
+                return next;
+            }
+        }
+        if let Some(desired) = self.desired.take() {
+            if self.synced.as_deref() != Some(&desired) {
+                let edit = self.edit_to(&desired);
+                self.desired = Some(desired);
+                return edit;
+            }
+            // Typing that ended at the confirmed text needs no edit.
+            if let Some((revision, version)) = &mut self.acknowledged_edit
+                && self
+                    .head
+                    .as_ref()
+                    .is_some_and(|head| head.version == *version)
+            {
+                *revision = self.snapshot.edited_through;
             }
         }
         self.take_save()
+    }
+
+    /// The waiting Save when the view has been typed in since. The runtime has
+    /// to hold exactly its text to save it, so the newer text follows later.
+    fn save_before_typing(&self) -> Option<&ObservedSave> {
+        match &self.save {
+            Some(SaveRequest::Existing(observed))
+                if self.desired.is_some() && observed.revision < self.snapshot.edited_through =>
+            {
+                Some(observed)
+            }
+            _ => None,
+        }
+    }
+
+    fn edit_to(&mut self, text: &str) -> Option<EditorCommand> {
+        let (head, synced) = (self.head.as_ref()?, self.synced.as_ref()?);
+        let (start, delete_bytes, insert) = text_splice(synced, text);
+        if text.len() > wire::MAX_TEXT_BYTES as usize || insert.len() > wire::MAX_SPLICE_BYTES {
+            self.save = None;
+            self.fail("This edit exceeds the runtime's text or single-edit limit. Reduce the edit before saving.".into());
+            return None;
+        }
+        Some(EditorCommand::Edit(wire::Edit {
+            buffer: head.buffer,
+            edit: TextEdit {
+                expected: head.version.clone(),
+                start: start as u32,
+                delete_bytes: delete_bytes as u32,
+                insert: insert.to_owned(),
+            },
+        }))
     }
 
     fn take_save(&mut self) -> Option<EditorCommand> {
@@ -1248,7 +1319,7 @@ impl EditorSession {
             SaveRequest::Existing(observed)
                 if head.dirty
                     && head.disk_observation == wire::DiskObservation::Present
-                    && self.save_source().is_some_and(|source| {
+                    && self.synced_source().is_some_and(|source| {
                         source.attachment == observed.source.attachment
                             && source.buffer == observed.source.buffer
                             && (source.baseline == observed.source.baseline
@@ -1263,7 +1334,7 @@ impl EditorSession {
                                         },
                                     ))
                     })
-                    && self.snapshot.edited_through == observed.revision
+                    && self.snapshot.edited_through >= observed.revision
                     && self.synced.as_ref() == Some(&observed.text) =>
             {
                 head.save_counter.checked_add(1).map(|operation| {
@@ -1461,11 +1532,21 @@ impl EditorSession {
                     let start = edit.edit.start as usize;
                     let end = start + edit.edit.delete_bytes as usize;
                     text.replace_range(start..end, &edit.edit.insert);
+                    let mut confirmed = self
+                        .save_before_typing()
+                        .filter(|save| *save.text == *text)
+                        .map(|save| save.revision);
                     if self.desired.as_deref() == Some(text.as_str()) {
                         self.desired = None;
-                        self.acknowledged_edit =
-                            Some((self.snapshot.edited_through, head.version.clone()));
+                        confirmed = confirmed.or(Some(self.snapshot.edited_through));
                     }
+                    // Two heads: the runtime merged this edit with someone
+                    // else's, so the buffer holds text this view never showed.
+                    let merged = head.version.heads.len() != 1;
+                    self.capture |= merged;
+                    self.acknowledged_edit = confirmed
+                        .filter(|_| !merged)
+                        .map(|revision| (revision, head.version.clone()));
                     self.synced = Some(text.into());
                 }
                 self.head = Some(head);
@@ -1636,6 +1717,7 @@ impl EditorSession {
 #[cfg(test)]
 mod tests {
     mod phase2_desktop_panels_editor_save;
+    mod typing_after_save;
 
     use super::super::editor::EditorDraftInput;
     use super::*;
@@ -1700,6 +1782,7 @@ mod tests {
             revision,
             basis: editor.snapshot.draft_basis.clone().unwrap(),
             text: Some(text.into()),
+            save: None,
         }));
     }
 
@@ -1719,17 +1802,18 @@ mod tests {
 
     fn visible_save(editor: &EditorSession, revision: u64, text: &str) -> EditorAction {
         let head = editor.head.as_ref().unwrap();
-        EditorAction::Save(ObservedSave {
+        EditorAction::Save(Arc::new(ObservedSave {
             source: ObservedSaveSource {
                 attachment: editor.attachment.unwrap(),
                 buffer: head.buffer,
                 expected: head.version.clone(),
                 baseline: head.baseline,
             },
+            basis: editor.snapshot.draft_basis.clone(),
             revision,
             pending_edit: revision > editor.snapshot.edited_through,
             text: Arc::from(text),
-        })
+        }))
     }
 
     fn idle_client() -> LocalReconnectSession {
@@ -1794,6 +1878,7 @@ mod tests {
                 version: head.version,
             },
             text: Some("stale input".into()),
+            save: None,
         }));
         assert!(editor.desired.is_none());
         assert_eq!(editor.snapshot().edited_through, 0);
@@ -1893,6 +1978,7 @@ mod tests {
             revision: 1,
             basis: right.snapshot.draft_basis.clone().unwrap(),
             text: Some("base right".into()),
+            save: None,
         };
 
         draft(&mut left, 1, "base left");
@@ -2216,7 +2302,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_save_waits_for_the_visible_local_edit_and_retires_on_a_new_edit() {
+    fn ordinary_save_waits_for_the_visible_local_edit_and_not_for_a_new_one() {
         for type_again in [false, true] {
             let (mut editor, _) = conflict();
             let mut head = editor.head.clone().unwrap();
@@ -2237,36 +2323,31 @@ mod tests {
 
             if type_again {
                 draft(&mut editor, 2, "base one two");
-                let edit = editor.next_action(&mut client, FilesView::new(1)).unwrap();
-                assert!(matches!(edit, EditorCommand::Edit(_)));
-                head.version.heads = vec![[7; 32]];
-                editor.receive(EditorResult {
-                    command: edit,
-                    outcome: Ok(EditorValue::Head(head)),
-                });
-                assert_eq!(editor.synced.as_deref(), Some("base one two"));
-                assert!(editor.next_action(&mut client, FilesView::new(1)).is_none());
-            } else {
-                let Some(EditorCommand::PrepareSave(save)) =
-                    editor.next_action(&mut client, FilesView::new(1))
-                else {
-                    panic!("Save did not prepare after the clicked draft was acknowledged");
-                };
-                assert_eq!(save.expected, head.version);
-                assert_eq!(save.baseline, head.baseline);
-                assert_eq!(editor.synced.as_deref(), Some("base one"));
-
-                editor.receive(EditorResult {
-                    command: EditorCommand::PrepareSave(save),
-                    outcome: Err(EditorFailure::Remote(RpcError {
-                        code: RpcErrorCode::Conflict,
-                        message: "text owner busy".into(),
-                    })),
-                });
-                assert!(editor.retry.is_some());
-                draft(&mut editor, 2, "base one two");
-                assert!(editor.take_retry(editor.attachment).is_none());
             }
+            let Some(EditorCommand::PrepareSave(save)) =
+                editor.next_action(&mut client, FilesView::new(1))
+            else {
+                panic!("Save did not prepare after the clicked draft was acknowledged");
+            };
+            assert_eq!(save.expected, head.version);
+            assert_eq!(save.baseline, head.baseline);
+            assert_eq!(editor.synced.as_deref(), Some("base one"));
+
+            editor.receive(EditorResult {
+                command: EditorCommand::PrepareSave(save),
+                outcome: Err(EditorFailure::Remote(RpcError {
+                    code: RpcErrorCode::Conflict,
+                    message: "text owner busy".into(),
+                })),
+            });
+            assert!(editor.retry.is_some());
+            draft(&mut editor, 3, "base one two three");
+            assert!(matches!(
+                editor.take_retry(editor.attachment),
+                Some(EditorRequest::Command(EditorCommand::PrepareSave(save)))
+                    if save.expected == head.version
+            ));
+            assert_eq!(editor.desired.as_deref(), Some("base one two three"));
         }
     }
 
@@ -2282,6 +2363,7 @@ mod tests {
                 revision,
                 basis: basis.clone(),
                 text: Some(text.into()),
+                save: None,
             })
         };
         let mut client = idle_client();

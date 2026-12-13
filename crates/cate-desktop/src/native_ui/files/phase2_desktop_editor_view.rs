@@ -81,6 +81,7 @@ async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer(
             revision: 1,
             basis: original.draft_basis.clone().unwrap(),
             text: Some("offline draft\n".into()),
+            save: None,
         },
     );
     files.reconcile(&mut client);
@@ -99,6 +100,7 @@ async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer(
             revision: 1,
             basis: peer_original.draft_basis.clone().unwrap(),
             text: Some("peer draft\n".into()),
+            save: None,
         },
     );
     editor_snapshot(&mut peer_files, &mut peer, peer_generation, |view| {
@@ -203,6 +205,7 @@ async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_rec
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some("first\n".into()),
+            save: None,
         },
     );
     let drafted = editor_snapshot(&mut files, &mut client, generation, |view| {
@@ -272,6 +275,7 @@ async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_rec
             revision: 2,
             basis: drafted.draft_basis.clone().unwrap(),
             text: Some("second\n".into()),
+            save: None,
         },
     );
 
@@ -555,6 +559,7 @@ async fn save_as_follows_the_saved_file_without_a_second_editor_action() {
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some("new text".into()),
+            save: None,
         },
     );
     let dirty = editor_snapshot(&mut files, &mut client, generation, |view| {
@@ -664,6 +669,7 @@ async fn recovered_editor_draft_can_be_copied_into_a_linked_git_checkout() {
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some(draft.into()),
+            save: None,
         },
     );
     files.reconcile(&mut client);
@@ -753,6 +759,7 @@ async fn recreating_a_deleted_editor_file_saves_the_exact_dirty_buffer() {
             revision: 1,
             basis: original.draft_basis.clone().unwrap(),
             text: Some(draft.into()),
+            save: None,
         },
     );
     editor_snapshot(&mut files, &mut client, generation, |view| {
@@ -824,6 +831,7 @@ async fn backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some(text.into()),
+            save: None,
         },
     );
     assert!(
