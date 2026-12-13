@@ -3415,7 +3415,7 @@ import Vision
         let original = "CATECLOSEORIGINAL\n"
         let draft = "CATECLOSEDRAFT\n"
         let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"]
-        let immediateSave = keys == "clicked-save-immediate"
+        let immediateSave = keys == "clicked-save-immediate" || keys == "focused-save-immediate"
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         func openEditor(expected: String = original) async throws -> AXUIElement {
@@ -3432,11 +3432,11 @@ import Vision
                                              app: app, pid: pid, until: deadline, activate: true)
                 return
             }
-            guard ["tagged", "untagged", "clicked", "clicked-save", "clicked-save-immediate"].contains(keys),
+            guard ["tagged", "untagged", "clicked", "clicked-save"].contains(keys) || immediateSave,
                   let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
                                           expectedValue: original)
             else { throw ProbeError("the mounted Editor did not accept the focus request for the typing comparison") }
-            if keys == "clicked" || keys == "clicked-save" || immediateSave {
+            if keys == "clicked" || keys == "clicked-save" || keys == "clicked-save-immediate" {
                 guard let frame = screenBounds(editor), !frame.isEmpty,
                       let owned = ownedWindowIDs(pid: pid).first else {
                     throw ProbeError("the mounted Editor did not expose a click target")
@@ -3484,9 +3484,10 @@ import Vision
                           focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
                           let live = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
                                                 expectedValue: original) else { return nil }
-                    return attribute(live, kAXFocusedAttribute) as? Bool == true
-                        || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, live) } == true
-                        ? true : nil
+                    let exact = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                        .map { CFEqual($0, live) } == true
+                    let locallyFocused = attribute(live, kAXFocusedAttribute) as? Bool == true
+                    return exact || (!immediateSave && locallyFocused) ? true : nil
                 }
             }
             try postKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: window, pid: pid)
@@ -3551,8 +3552,9 @@ import Vision
         }
 
         if let focusCheck = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_AX_REACTIVATION"] {
-            guard keys == "clicked", ["compare", "verify-initial"].contains(focusCheck) else {
-                throw ProbeError("the Editor focus diagnostic needs clicked input and a valid check mode")
+            guard (keys == "clicked" && ["compare", "verify-initial"].contains(focusCheck))
+                    || (keys == "untagged" && focusCheck == "verify-initial") else {
+                throw ProbeError("the Editor focus diagnostic needs a focus method and a valid check mode")
             }
             let window = try await openEditor()
             try await editDraft(in: window)
@@ -3638,7 +3640,12 @@ import Vision
             let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not write the typed draft") {
                 try Data(contentsOf: file) == Data(draft.utf8) ? true : nil
             }
-            var result = ["clickToType": true, "commandSSavedExactDraft": true]
+            var result = ["commandSSavedExactDraft": true]
+            if keys == "focused-save-immediate" {
+                result["keyboardInputVerified"] = true
+            } else {
+                result["clickToType"] = true
+            }
             if immediateSave { result["commandSPostedImmediately"] = true }
             try MacOSWindowProbe.printJSON(result)
             return

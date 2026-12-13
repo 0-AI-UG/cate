@@ -613,12 +613,7 @@ extension MacOSProbeInput {
         }
         func type(_ text: String) async throws {
             for char in text {
-                let key: CGKeyCode
-                switch char {
-                case " ": key = 49
-                case "-": key = 27
-                default: key = try layoutKeyCode(for: char)
-                }
+                let key = try layoutKeyCode(for: char)
                 try await pressShortcut(key, flags: [], app: app, pid: pid, until: deadline)
             }
         }
@@ -646,16 +641,26 @@ extension MacOSProbeInput {
             try await openWorktrees(keyboard: keyboard)
             try await choose("Create new worktree…", role: kAXButtonRole, keyboard: keyboard)
             if !pull {
-                _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
-                                             app: app, pid: pid, until: deadline)
+                let field = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
+                                                     app: app, pid: pid, until: deadline)
                 if keyboard {
+                    guard let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
+                          CFEqual(focused, field.element) else {
+                        throw ProbeError("the Worktrees name field did not have initial keyboard focus")
+                    }
                     try await type(name)
                 } else {
                     try await replaceDesktopText("What are you working on?", role: kAXTextFieldRole,
                                                  from: "", to: name, app: app, pid: pid, until: deadline)
                 }
-                _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
-                                             app: app, pid: pid, until: deadline, expectedValue: name)
+                do {
+                    _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
+                                                 app: app, pid: pid, until: deadline, expectedValue: name)
+                } catch {
+                    let value = attribute(field.element, kAXValueAttribute) as? String ?? "unavailable"
+                    trace("Worktrees name after typing: \(String(reflecting: value))")
+                    throw error
+                }
             }
             try await choose("based on fixture-main", role: kAXButtonRole, keyboard: keyboard)
             let label = pull ? "#42 Fixture pull request" : "fixture-topic"

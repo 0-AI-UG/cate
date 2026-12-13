@@ -1329,6 +1329,20 @@ extension MacOSProbeInput {
             }
         }
 
+        if homeOnly {
+            guard let dock = appShellMenuItem("Window", "Move Panel into Dock", app: app) else {
+                throw ProbeError("the Tab Menu fixture could not dock the focused Terminal")
+            }
+            try press(dock, until: deadline, name: "Window > Move Panel into Dock")
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "the Terminal did not mount as the main window's new tab"
+            ) {
+                guard let canvas = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "Fixture Canvas"),
+                      let tabs = ownedElement(canvas, kAXParentAttribute, pid: pid) else { return nil }
+                return try unique(in: tabs, pid: pid, role: kAXRadioButtonRole, label: "sleep") != nil ? true : nil
+            }
+        }
         let tab = try await desktopControl("sleep", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
         try await click(tab.element)
         let tabMenu = try await menu("Tab Menu")
