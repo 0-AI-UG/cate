@@ -3523,7 +3523,12 @@ import Vision
     }
 
     static func verifyEditorCloseChoices(pid: Int32, workspace: URL) async throws {
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_ROW_MENU"] == "1" {
+        let filesMenu = ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_ROW_MENU"]
+        if filesMenu == "keyboard" {
+            try await verifyFilesRowMenuKeys(pid: pid)
+            return
+        }
+        if filesMenu == "1" {
             try await verifyFilesRowActions(pid: pid, workspace: workspace)
             return
         }
@@ -3837,6 +3842,91 @@ import Vision
             guard actual == expected else { throw ProbeError("the Editor tab copied the wrong path") }
             trace("the Editor tab's \(command) copied the exact path")
         }
+    }
+
+    private static func verifyFilesRowMenuKeys(pid: Int32) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
+        guard let dock = appShellMenuItem("Window", "Move Panel into Dock", app: app) else {
+            throw ProbeError("Window did not offer to dock the Files panel")
+        }
+        try press(dock, until: deadline, name: "Window > Move Panel into Dock")
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(5))),
+            failure: "the Files panel did not mount in the main window's tab bar"
+        ) {
+            guard let window = focusedWindow(app, pid: pid),
+                  let canvas = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "Fixture Canvas"),
+                  let tabs = ownedElement(canvas, kAXParentAttribute, pid: pid) else { return nil }
+            return try unique(in: tabs, pid: pid, role: kAXRadioButtonRole, label: "Untitled") != nil ? true : nil
+        }
+        let folder = try await desktopControl("fixture-folder", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline)
+        let fileName = "fixture-note.txt"
+        if try unique(in: folder.window, pid: pid, role: kAXButtonRole, label: fileName) == nil {
+            try press(folder.element, until: deadline, name: "expand fixture-folder")
+        }
+
+        for (rowName, first, second) in [
+            ("fixture-folder", "New File…", "New Folder…"),
+            (fileName, "Open", "Open on Canvas"),
+        ] {
+            let row = try await desktopControl(rowName, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            guard let bounds = screenBounds(row.element), CFEqual(row.window, folder.window) else {
+                throw ProbeError("Files row \(rowName) was outside the fixture window")
+            }
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            let points = [0.12, 0.25, 0.5].map { CGPoint(x: bounds.minX + $0 * bounds.width, y: bounds.midY) }
+            guard let point = points.first(where: { point in
+                var raw: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &raw) == .success
+                else { return false }
+                var hit = raw
+                for _ in 0..<4 {
+                    guard let node = hit, owns(node, pid: pid) else { break }
+                    if CFEqual(node, row.element) { return true }
+                    hit = ownedElement(node, kAXParentAttribute, pid: pid)
+                }
+                return false
+            }) else { throw ProbeError("no point on \(rowName) hit the native Files row") }
+            try await postContextMenuClick(on: row, at: point, app: app, pid: pid)
+            let menuName = "\(rowName) Menu"
+            let _: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "the verified Files row did not open \(menuName)"
+            ) {
+                if try unique(in: row.window, pid: pid, role: kAXMenuRole, label: "Files Menu") != nil {
+                    throw ProbeError("right-clicking the verified \(rowName) row opened the background Files Menu")
+                }
+                return try unique(in: row.window, pid: pid, role: kAXMenuRole, label: menuName)
+            }
+            _ = try await desktopControl(first, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+            for (key, label): (CGKeyCode, String) in [(125, first), (125, second), (126, first)] {
+                try await pressShortcut(key, flags: [], app: app, pid: pid, until: deadline)
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                    failure: "keyboard navigation did not focus \(label) in \(menuName)"
+                ) {
+                    guard let menu = try unique(in: row.window, pid: pid, role: kAXMenuRole, label: menuName),
+                          let item = try unique(in: menu, pid: pid, role: kAXMenuItemRole, label: label),
+                          let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid) else { return nil }
+                    return CFEqual(focused, item) ? true : nil
+                }
+            }
+            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "Escape did not dismiss \(menuName)"
+            ) {
+                try unique(in: row.window, pid: pid, role: kAXMenuRole, label: menuName) == nil ? true : nil
+            }
+            trace("\(menuName) handled Down, Down, Up and Escape")
+        }
+        try MacOSWindowProbe.printJSON(["filesFolderMenuKeyboard": true, "filesFileMenuKeyboard": true])
     }
 
     private static func verifyFilesRowActions(pid: Int32, workspace: URL) async throws {

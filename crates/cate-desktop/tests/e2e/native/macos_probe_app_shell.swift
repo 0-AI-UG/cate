@@ -61,8 +61,9 @@ extension MacOSProbeInput {
             return
         }
         let claimProbe = environment["CATE_NATIVE_APP_SHELL_PANEL_CLAIMS"]
-        if claimProbe == "browser-only" || claimProbe == "browser-zoom" {
-            let zoomOnly = claimProbe == "browser-zoom"
+        if claimProbe == "browser-only" || claimProbe == "browser-zoom" || claimProbe == "browser-zoom-out" {
+            let zoomOnly = claimProbe != "browser-only"
+            let zoomOut = claimProbe == "browser-zoom-out"
             let origin = try AppShellBrowserOrigin(panelClaims: true)
             defer { origin.stop() }
             let clock = ContinuousClock()
@@ -75,7 +76,7 @@ extension MacOSProbeInput {
             let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
             let window = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
             try await verifyBrowserClaims(origin: origin, in: window, app: app, pid: pid,
-                                          checkFindShortcut: !zoomOnly, until: deadline)
+                                          checkFindShortcut: !zoomOnly, zoomOut: zoomOut, until: deadline)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
             var result = ["browserZoomKeptCanvasZoom": true]
             if !zoomOnly { result["browserReceivedUnclaimedShortcut"] = true }
@@ -1244,7 +1245,7 @@ extension MacOSProbeInput {
     @MainActor
     private static func verifyBrowserClaims(origin: AppShellBrowserOrigin, in window: AXUIElement,
                                             app: AXUIElement, pid: Int32, checkFindShortcut: Bool = true,
-                                            until deadline: ContinuousClock.Instant) async throws {
+                                            zoomOut: Bool = false, until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         let _: AppShellBrowserOrigin.PageMetrics = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(12))), failure: "the Browser page did not report its initial viewport"
@@ -1281,15 +1282,31 @@ extension MacOSProbeInput {
         }
         try await clock.sleep(for: .milliseconds(200))
         guard let before = origin.metrics else { throw ProbeError("the Browser did not retain its initial viewport") }
-        let zoomKey = try (try? layoutKeyCode(for: "=")) ?? layoutKeyCode(for: "+")
+        let zoomKey = try zoomOut ? layoutKeyCode(for: "-") : (try? layoutKeyCode(for: "=")) ?? layoutKeyCode(for: "+")
+        let shortcut = zoomOut ? "Command-minus" : "Command-plus or equal"
+        trace("posting \(shortcut) via key code \(zoomKey), Canvas \(zoom)")
         try postAppShellKey(zoomKey, flags: .maskCommand,
                             to: window, app: app, pid: pid, until: deadline)
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "Command-= did not zoom the live web page"
-        ) {
-            if let failure = origin.failure { throw ProbeError(failure) }
-            guard let metrics = origin.metrics else { return nil }
-            return metrics.width < before.width || metrics.pixelRatio > before.pixelRatio ? true : nil
+        do {
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "\(shortcut) did not zoom the live web page"
+            ) {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                guard let metrics = origin.metrics else { return nil }
+                let changed = zoomOut
+                    ? metrics.width > before.width || metrics.pixelRatio < before.pixelRatio
+                    : metrics.width < before.width || metrics.pixelRatio > before.pixelRatio
+                return changed ? true : nil
+            }
+        } catch {
+            if let metrics = origin.metrics {
+                trace("Browser viewport width \(before.width) to \(metrics.width), pixel ratio \(before.pixelRatio) to \(metrics.pixelRatio)")
+            }
+            if let current = try? await canvasZoom(app: app, pid: pid, until: deadline) {
+                trace("Canvas zoom \(zoom) to \(current)")
+            }
+            throw error
         }
         guard try await canvasZoom(app: app, pid: pid, until: deadline) == zoom,
               let observed = screenBounds(page),
@@ -1716,7 +1733,7 @@ extension MacOSProbeInput {
         try press(close, until: deadline, name: "the new window's close button")
     }
 
-    private static func appShellMenuItem(_ menu: String, _ item: String, app: AXUIElement) -> AXUIElement? {
+    static func appShellMenuItem(_ menu: String, _ item: String, app: AXUIElement) -> AXUIElement? {
         guard let raw = attribute(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
             return nil
         }
