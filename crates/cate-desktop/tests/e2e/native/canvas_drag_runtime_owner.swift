@@ -393,20 +393,21 @@ private struct CanvasDragRuntimeProbe {
         guard (attribute(reset, kAXValueAttribute) as? String) == "100%" else {
             throw DragRuntimeError("the fixture did not start at 100% Canvas zoom")
         }
-        // Three Zoom In steps of x1.25 each.
-        var zoom = 1.0
-        for _ in 0..<3 {
+        // Preserve the enlarged geometry that the pointer path exercises.
+        let zoomPercent = 200
+        for percent in stride(from: 110, through: zoomPercent, by: 10) {
             guard let zoomIn = button("Zoom In") else {
                 throw DragRuntimeError("the Canvas zoom card did not expose Zoom In")
             }
             try press(zoomIn)
-            zoom *= 1.25
-            let shown = "\(Int((zoom * 100).rounded()))%"
+            let shown = "\(percent)%"
             let _: Bool = try await wait(.seconds(4), "the Canvas zoom settling at \(shown)") {
                 self.button("Reset Zoom").flatMap { self.attribute($0, kAXValueAttribute) as? String } == shown
                     ? true : nil
             }
+            try await ContinuousClock().sleep(for: .milliseconds(200))
         }
+        let zoom = Double(zoomPercent) / 100
         let body: CGRect = try await wait(.seconds(5), "the zoomed native Terminal geometry") {
             guard let bounds = self.button(terminal).flatMap(self.frame),
                   abs(bounds.width - zoom * original.width) <= 1 else { return nil }

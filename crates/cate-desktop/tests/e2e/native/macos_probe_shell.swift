@@ -271,11 +271,11 @@ extension MacOSProbeInput {
 
         // Canvas zoom from the View menu.
         try await pressMenu("View", "Reset Zoom", app: app, pid: pid, until: deadline)
-        try await waitZoom("100", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
-        try await waitZoom("125", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(110, app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Zoom Out", app: app, pid: pid, until: deadline)
-        try await waitZoom("100", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
         step("View > Reset Zoom, Zoom In, Zoom Out")
 
         // Find in Files shows Files with its search field focused.
@@ -522,9 +522,9 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true, maximumWait: .seconds(12))
         try await pressMenu("View", "Reset Zoom", app: app, pid: pid, until: deadline)
-        try await waitZoom("100", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
-        try await waitZoom("125", app: app, pid: pid, until: deadline)
+        try await waitForCanvasZoom(110, app: app, pid: pid, until: deadline)
         let canvas = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
                                               until: deadline)
         if try unique(in: canvas.window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil {
@@ -1233,13 +1233,5 @@ extension MacOSProbeInput {
             }
             return found == present ? true : nil
         }
-    }
-
-    /// Waits for the canvas zoom card to show `percent`; menu zoom eases to
-    /// its target (legacy `animateZoomTo`).
-    private static func waitZoom(_ percent: String, app: AXUIElement, pid: Int32,
-                                 until deadline: ContinuousClock.Instant) async throws {
-        _ = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline, expectedValue: "\(percent)%")
     }
 }

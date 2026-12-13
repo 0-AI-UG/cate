@@ -2541,8 +2541,7 @@ extension MacOSProbeInput {
             let verifyZoom = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_DRAG_FORM_ZOOM"] == "1"
             let positioned: (window: AXUIElement, id: CGWindowID, region: CGRect, localRegion: CGRect, peer: CGRect?)
             if verifyZoom {
-                try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
-                try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
+                try await stepCanvasZoom(-2, app: app, pid: pid, fromCurrentZoom: true, until: deadline)
                 positioned = try await capture("browser-canvas-dragged-zoomed.png", address: address, palette: .initial)
                 guard positioned.id == moved.id, positioned.localRegion.width < moved.localRegion.width * 0.9,
                       positioned.localRegion.height < moved.localRegion.height * 0.9 else {
@@ -2722,8 +2721,7 @@ extension MacOSProbeInput {
         if verifyWheelRouting && !verifyEditorWheelRouting {
             // The Editor fixture already fits both panels after numbered placement.
             // Zooming out again can shrink its Browser page below the pixel witness.
-            try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
+            try await stepCanvasZoom(-4, app: app, pid: pid, fromCurrentZoom: true, until: deadline)
         }
         try origin.releaseMutation()
         let changed = try await capture("browser-canvas-changed.png", address: address, palette: .changed,

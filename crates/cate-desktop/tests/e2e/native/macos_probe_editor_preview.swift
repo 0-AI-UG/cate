@@ -249,10 +249,10 @@ extension MacOSProbeInput {
         }
 
         var reportSteps: [MarkdownScrollbarDrag] = []
-        for (percent, steps) in [(100, 0), (64, -2), (195, 3)] {
+        for (percent, steps) in [(100, 0), (60, -4), (200, 10)] {
             try await zoom(steps: steps)
             let name = "markdown-\(container)-\(percent)"
-            if percent == 64 {
+            if percent == 60 {
                 let pane = try await control("Canvas Files", role: kAXGroupRole)
                 let previewButton = try await control("Source", role: kAXButtonRole)
                 guard let bounds = screenBounds(pane), let chrome = screenBounds(previewButton),

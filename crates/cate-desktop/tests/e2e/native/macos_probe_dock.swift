@@ -380,7 +380,7 @@ extension MacOSProbeInput {
                 try await canvasZoom(app: app, pid: pid, until: deadline)
             }
             let old = try await readZoom()
-            let requested = try await stepCanvasZoom(old == "64%" ? -1 : -2, app: app, pid: pid,
+            let requested = try await stepCanvasZoom(old == "60%" ? -3 : -4, app: app, pid: pid,
                                                      until: deadline)
             guard try await readZoom() == requested, let remembered = try terminalFrame(),
                   initialTerminal != remembered else { throw ProbeError("the secondary Canvas did not paint the requested camera") }
@@ -391,7 +391,7 @@ extension MacOSProbeInput {
             let primary = try await readZoom()
             outcomes["unfittedPrimaryCameraStartsAtNormalZoom"] = primary == "100%"
             trace("the previously unfitted primary Canvas reported \(primary) when the secondary camera was \(requested)")
-            let different = try await stepCanvasZoom(primary == "125%" ? -1 : 1, app: app, pid: pid,
+            let different = try await stepCanvasZoom(primary == "110%" ? -1 : 1, app: app, pid: pid,
                                                      until: deadline)
             guard try await readZoom() == different else {
                 throw ProbeError("the primary Canvas did not accept its own different camera")
@@ -1620,7 +1620,7 @@ extension MacOSProbeInput {
             _ = try await waitBars(false, count: 2)
             try await pressDesktopControl("Show Sidebar", app: app, pid: pid, until: deadline)
             _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-            try await stepCanvasZoom(-3, app: app, pid: pid, until: deadline)
+            try await stepCanvasZoom(-5, app: app, pid: pid, until: deadline)
         }
         let mounted = try await waitBars(false, count: 2)
         let ordered = nodes(initial).sorted { $0.value.rect.x < $1.value.rect.x }
@@ -2107,7 +2107,7 @@ extension MacOSProbeInput {
             return
         }
 
-        // Zoom In and Zoom Out steps from 100% (x1.25 each).
+        // Ten-point zoom steps from 100%.
         let zoomSteps: Int
         let delta: CGSize
         switch mode {
@@ -2118,14 +2118,14 @@ extension MacOSProbeInput {
             zoomSteps = 0
             delta = CGSize(width: 200, height: 150)
         case "canvas-move-half":
-            zoomSteps = -3
+            zoomSteps = -5
             delta = CGSize(width: 100, height: 60)
         case "canvas-move-double":
-            zoomSteps = 3
+            zoomSteps = 10
             delta = CGSize(width: -200, height: -100)
         default: throw ProbeError("unknown Canvas node movement case \(mode)")
         }
-        let zoom = pow(1.25, Double(zoomSteps))
+        let zoom = 1.0 + Double(zoomSteps) / 10
         let expected = CGSize(width: delta.width / zoom, height: delta.height / zoom)
         if mode == "canvas-move-double" {
             // Zoom centers on the scene midpoint, so prepare a lower and more central grip.

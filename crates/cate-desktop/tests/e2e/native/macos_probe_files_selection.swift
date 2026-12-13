@@ -312,9 +312,7 @@ extension MacOSProbeInput {
             try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline, activate: true)
             // The Files panel opens at its legacy default size and the canvas
             // frames it; zoom out so the bottom of the terminal above shows.
-            for _ in 0..<2 {
-                try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
-            }
+            try await stepCanvasZoom(-4, app: app, pid: pid, fromCurrentZoom: true, until: deadline)
             let source: String
             let expected: String
             if searchDrop {

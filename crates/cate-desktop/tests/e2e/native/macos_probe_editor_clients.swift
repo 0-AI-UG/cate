@@ -271,7 +271,7 @@ extension MacOSProbeInput {
         try await chooseFromContextMenu("Open 2 Files on Canvas", target: names[1], app: app, pid: pid,
                                         until: deadline)
         try await pressButton("Hide Sidebar")
-        for _ in 0..<3 { try await pressButton("Zoom Out") }
+        try await stepCanvasZoom(-5, app: app, pid: pid, fromCurrentZoom: true, until: deadline)
         _ = try await editor(texts[1])
         trace("the second Canvas editor opened with the expected source bytes")
         // The first opened panel shows its file once it takes the Files view.
