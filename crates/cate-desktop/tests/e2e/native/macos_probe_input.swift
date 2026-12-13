@@ -1660,11 +1660,15 @@ import Vision
         }
     }
 
-    /// Command-1, the canvas Zoom to Fit shortcut.
-    static func zoomCanvasToFit(app: AXUIElement, pid: Int32,
+    /// Fits the current Canvas. The resulting zoom depends on the panel
+    /// bounds and available space, so callers read geometry after this key.
+    static func zoomCanvasToFit(app: AXUIElement, pid: Int32, in window: AXUIElement? = nil,
                                 until deadline: ContinuousClock.Instant) async throws {
         let toolbar = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
                                                until: deadline, activate: true)
+        guard window.map({ CFEqual($0, toolbar.window) }) ?? true else {
+            throw ProbeError("Zoom to Fit did not target the expected Canvas window")
+        }
         if let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
            hasLabel(focused, "Web address") {
             try await clickCanvasBehindAddress(window: toolbar.window, app: app, pid: pid, until: deadline)
@@ -1678,9 +1682,10 @@ import Vision
         try boundMessaging(system)
         try DisplayState().requireInputSession()
         let windows = ownedWindowIDs(pid: pid)
-        guard windows.count == 1, let windowID = windows.first, let bounds = screenBounds(window),
+        guard let windowID = appShellWindowID(window, pid: pid), windows.contains(windowID),
+              let bounds = screenBounds(window),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-            throw ProbeError("the Browser address fixture did not have one foreground Canvas window")
+            throw ProbeError("the Browser address fixture lost its foreground Canvas window")
         }
         let margin = bounds.insetBy(dx: bounds.width * 0.18, dy: bounds.height * 0.16)
         let points = [0.2, 0.8, 0.5].flatMap { x in
@@ -1700,10 +1705,12 @@ import Vision
             return frame.width >= margin.width && frame.height >= margin.height
         }) else { throw ProbeError("no empty Canvas point could take focus from the Browser address") }
         let target = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
-        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: target)
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                              page: target, expectedWindowIDs: windows)
         defer { restore() }
         _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: target,
-                                         click: true, wheel: false, physicalInput: true, deadline: deadline)
+                                         click: true, wheel: false, physicalInput: true, deadline: deadline,
+                                         expectedWindowIDs: windows)
         let _: Bool = try await waitFor(
             until: min(deadline, ContinuousClock().now.advanced(by: .seconds(4))),
             failure: "the Browser address kept keyboard focus after clicking the Canvas"

@@ -792,9 +792,8 @@ extension MacOSProbeInput {
             try unique(in: second, pid: pid, role: kAXTextFieldRole, label: "Web address",
                        expectedValue: address) != nil ? true : nil
         }
-        // Command-1 fits window B's own canvas around the Browser.
-        try postAppShellKey(try layoutKeyCode(for: "1"), flags: .maskCommand, to: second, app: app, pid: pid,
-                            until: deadline)
+        // Fit window B, then read the live page frame in the pixel witness.
+        try await zoomCanvasToFit(app: app, pid: pid, in: second, until: deadline)
         try await captureAppShellPage("browser-window-b.png", window: second, address: address, changed: false,
                                       origin: origin, pid: pid, report: report,
                                       until: min(deadline, clock.now.advanced(by: .seconds(20))))
@@ -1516,7 +1515,7 @@ extension MacOSProbeInput {
             })
     }
 
-    private static func appShellWindowID(_ window: AXUIElement, pid: Int32) -> CGWindowID? {
+    static func appShellWindowID(_ window: AXUIElement, pid: Int32) -> CGWindowID? {
         guard let bounds = screenBounds(window),
               let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }

@@ -324,9 +324,7 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
-                                     until: deadline, activate: true)
-        try await pressShortcut(18, app: app, pid: pid, until: deadline) // Command-1, Zoom to Fit
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
         let windows = ownedWindowIDs(pid: pid)
         guard windows.count == 1, let windowID = windows.first, let window = focusedWindow(app, pid: pid) else {
             throw ProbeError("the flow fixture needs a single owned Canvas window")
@@ -358,9 +356,6 @@ extension MacOSProbeInput {
                     (bottom[1], CGPoint(x: 0, y: 1)), (bottom[0], CGPoint(x: 0, y: -1))]
                 .map { (CGPoint(x: $0.0.midX, y: $0.0.midY), $0.1) }
         }
-        let paths: [(center: CGPoint, forward: CGPoint)] = try await waitFor(
-            until: deadline, failure: "the flow fixture did not show four connection controls") { try midpoints() }
-
         func color(in bitmap: NSBitmapImageRep, frame: CGRect, point: CGPoint) -> SIMD3<Double>? {
             let x = Int(((point.x - frame.minX) * CGFloat(bitmap.pixelsWide) / frame.width).rounded())
             let y = Int(((point.y - frame.minY) * CGFloat(bitmap.pixelsHigh) / frame.height).rounded())
@@ -375,6 +370,7 @@ extension MacOSProbeInput {
             emitSummary: false, until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
             desktop: true, expectedLabels: [], windowID: windowID,
             pixelWitness: { image, frame in
+                guard let paths = try midpoints() else { return false }
                 let bitmap = NSBitmapImageRep(cgImage: image)
                 var measured: [SIMD3<Double>] = []
                 for path in paths {

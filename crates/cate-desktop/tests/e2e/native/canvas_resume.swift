@@ -172,8 +172,14 @@ struct CanvasResumeProbe {
             try press("Hide Sidebar")
         }
         try key(18, flags: .maskCommand) // Zoom to Fit
+        try await clock.sleep(for: .milliseconds(100))
+        var previous: CGRect?
         let _: CGRect = try await Self.wait(until: clock.now.advanced(by: .seconds(4)),
-                                            for: "mounted Canvas geometry") { self.scene()?.anchor }
+                                            for: "settled Canvas geometry after Zoom to Fit") {
+            guard let anchor = self.scene()?.anchor else { return nil }
+            defer { previous = anchor }
+            return anchor == previous ? anchor : nil
+        }
     }
 
     private func liveTerminals(_ log: URL) throws -> Set<pid_t> {
@@ -276,7 +282,7 @@ struct CanvasResumeProbe {
             guard foreground, let before = scene() else {
                 throw ProbeFailure("the terminal profile requires a visible owned Canvas")
             }
-            let point = CGPoint(x: before.window.minX + 16, y: before.window.minY + 120)
+            let point = canvasPanPoint(window: before.window, anchor: before.anchor)
             var profile = try await CanvasTerminalGestures.pan(pid: desktop.processIdentifier, window: before.window,
                                                                point: point)
             guard let after = scene(), CFEqual(after.element, before.element),
@@ -324,9 +330,7 @@ struct CanvasResumeProbe {
         guard foreground, let before = scene(), let previous = CGEvent(source: nil)?.location else {
             throw ProbeFailure("the fixture must expose its focused Canvas before the first wheel event")
         }
-        // Keep the first wheel at the same blank Canvas point even after a
-        // warm-up gesture moves the node past the fixed upper chrome.
-        let point = CGPoint(x: before.window.minX + 16, y: before.window.minY + 120)
+        let point = canvasPanPoint(window: before.window, anchor: before.anchor)
         let system = AXUIElementCreateSystemWide()
         var hit: AXUIElement?
         guard before.window.contains(point), point.x < before.anchor.minX,
@@ -466,6 +470,12 @@ struct CanvasResumeProbe {
               let toolbar = rect(control), let title = controlNamed("Left Fixture Panel", role: kAXRadioButtonRole),
               let anchor = rect(title), bounds.contains(anchor) else { return nil }
         return (window, bounds, anchor, toolbar)
+    }
+
+    private func canvasPanPoint(window: CGRect, anchor: CGRect) -> CGPoint {
+        // Zoom to Fit can narrow the blank strip beside the panels.
+        let margin = anchor.minX - window.minX
+        return CGPoint(x: window.minX + min(16, margin / 2), y: window.minY + 120)
     }
 
     private func rect(_ element: AXUIElement) -> CGRect? {

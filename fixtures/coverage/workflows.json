@@ -1172,6 +1172,12 @@
           "suites": [],
           "registration": "test"
         }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "dragging_a_browser_by_its_tab_moves_it_and_focuses_its_address"
+        }
       ]
     },
     {
@@ -3079,6 +3085,22 @@
         {
           "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
           "test": "zoom_steps_by_ten_percent_and_stops_at_its_limits"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_pan_key_moves_the_canvas_by_one_hundred_and_twenty_points"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "zoom_to_fit_enlarges_a_small_panel"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "the_wheel_and_a_pinch_keep_to_the_zoom_limits"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/zoom.rs",
+          "test": "fitting_enlarges_small_panels_up_to_the_limit"
         }
       ]
     },
@@ -42156,6 +42178,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
           "test": "device_settings_are_still_available_after_leaving_a_workspace"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "settings_search_leads_from_another_page_to_a_matching_shortcut"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/settings_pages.rs",
+          "test": "a_search_shows_the_shortcuts_it_names_or_all_of_a_matching_page"
         }
       ],
       "targets": [
@@ -49288,6 +49326,22 @@
         {
           "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
           "test": "going_back_to_a_start_page_puts_the_keyboard_in_its_address_field"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_press_on_a_start_page_selected_with_an_arrow_key_focuses_its_address"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_press_on_the_start_page_of_a_split_node_focuses_its_address"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_press_on_a_start_page_outside_the_canvas_focuses_its_address"
+        },
+        {
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "choosing_another_start_page_tab_focuses_the_address"
         }
       ]
     },
