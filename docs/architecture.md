@@ -732,6 +732,10 @@ directory identity before registering a closer parent.
 Private native recovery authenticates generated checkpoints with the file owner's
 selected workspace key before CRDT decoding. Durable publication precedes buffer
 adoption; failed or uncertain persistence cannot silently become a fresh buffer.
+The first checkpoint key carries a mark until the first registry it signed is
+stored, and nothing is reported as kept before the mark is gone. A marked key
+without a registry is a first publication that was cut off: the runtime starts
+and keeps the key. Without the mark a missing registry is refused.
 Admitted clients discover retained buffers in bounded, epoch-scoped pages.
 Discovery uses retained native path identities and never opens or writes those
 paths. Text recovery remains an explicit capture of a restored resource ID.

@@ -292,6 +292,11 @@ in Git history and the sibling checkout.
   workspace. The Servo renderer in `cate-browser` renders, repaints and
   scrolls pages in the dev app on Apple Silicon. Desktop pauses frame pulls
   for pages outside its visible views.
+- A page with the keyboard gets the keys with Command, Control or Option, the
+  named keys and Cut, Copy, Paste, Delete and Select All from the Edit menu. It
+  gets the clipboard text only with the person's own paste. Most app shortcuts
+  run only if the page did not use the key. Text only. Fixtures check it with
+  the real host; a signed run is pending.
 - Tabs are durable in the document. The toolbar has Back, Forward, Reload,
   Force Reload, page zoom (25% to 500%), viewport presets and bookmarks.
   History records visits and feeds address suggestions.
@@ -645,6 +650,8 @@ in Git history and the sibling checkout.
   when the first window closes, and that offscreen pages stop drawing
   inside Servo.
 - The native file picker, human-facing page dialogs and CLI `eval`.
+- Undo and Redo in page fields, editing and pasting in `contenteditable`, and
+  rich text, images or files on the clipboard. Servo has none of them.
 - Remaining favicon formats and favicon display in Browser library rows.
 - Whole-document PDF Command-A and Command-C.
 - Public routing and system proxy acceptance, including authenticated

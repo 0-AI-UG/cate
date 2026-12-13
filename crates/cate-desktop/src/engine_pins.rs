@@ -613,9 +613,9 @@ impl DeviceEnginePins {
         work: impl FnOnce(&mut JsonStore<Stored>, Stored) -> io::Result<T>,
     ) -> io::Result<T> {
         let lock = self.directory.join(LOCK);
-        let lease = retry_file_lock(lock_wait, || {
+        let mut lease = retry_file_lock(lock_wait, || {
             if initialize {
-                PrivateFileLock::try_acquire(&lock, FileLockMode::Exclusive)
+                PrivateFileLock::try_acquire_for_setup(&lock)
             } else {
                 PrivateFileLock::try_existing(&lock, FileLockMode::Exclusive)
             }
@@ -631,7 +631,7 @@ impl DeviceEnginePins {
             .map_err(io::Error::other)?;
         let state = match store.load_strict().map_err(io::Error::other)? {
             Some(state) if state.installation == self.scope => state,
-            None if initialize && lease.was_created() => {
+            None if lease.in_setup() => {
                 let state = Stored {
                     format: 1,
                     installation: self.scope.clone(),
@@ -648,6 +648,9 @@ impl DeviceEnginePins {
                 ));
             }
         };
+        lease
+            .finish_setup()
+            .map_err(|error| io::Error::new(error.kind(), format!("engine pin state: {error}")))?;
         work(&mut store, state)
     }
 }

@@ -167,6 +167,28 @@ async fn persisted_pins_survive_reopen_and_govern_pruning() {
 }
 
 #[tokio::test]
+async fn pins_whose_creation_was_cut_off_are_created_at_the_next_start() {
+    let fixture = TestRun::new().unwrap();
+    let device = fixture.root().join("device");
+    let root = fixture.root().join("engines");
+    prepare_private_directory(&root).unwrap();
+    prepare_private_directory(&device).unwrap();
+    // A process killed after taking its lock leaves exactly this behind.
+    drop(PrivateFileLock::try_acquire_for_setup(&device.join("engine-pins.lock")).unwrap());
+    DeviceEnginePins::initialize(device.clone(), root.clone(), TARGET.into())
+        .await
+        .unwrap();
+    let state = device.join("engine-pins.json");
+    fs::remove_file(&state).unwrap();
+    assert!(
+        DeviceEnginePins::initialize(device, root, TARGET.into())
+            .await
+            .is_err()
+    );
+    assert!(!state.exists());
+}
+
+#[tokio::test]
 async fn missing_corrupt_locked_or_rebound_pin_state_blocks_pruning() {
     let fixture = TestRun::new().unwrap();
     let device = fixture.root().join("device");

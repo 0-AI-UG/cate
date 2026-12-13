@@ -203,7 +203,7 @@ stops the desktop with an error. `cargo xtask test-native` bundles ignore it.
 ### Browser and PDF stages for native dev
 
 On Apple Silicon, native dev uses the reviewed routed Servo stage in
-`target/servo-dev-stage-v4` for private Browser protocol 4. Use the complete
+`target/servo-dev-stage-v5` for private Browser protocol 5. Use the complete
 stage produced by `fixtures/servo-svg-alignment/stage-reviewed-release.py`,
 including its audit, native frame proof, source and notices. The dev command
 validates the stage and embeds its host and the private XPC service before
@@ -393,10 +393,10 @@ iOS simulator. It uses Xcode's Simulator SDK and an installed iOS runtime.
 Use `--host-only` to run the bindings on macOS, or `--policy` to check the
 probe's dependency graph against the workspace policy.
 
-## Rebuilding the v4 browser host
+## Rebuilding the browser host
 
-`fixtures/servo-svg-alignment/rebuild-host.py` runs the host composition for
-`target/servo-dev-stage-v4`. It exports the first-party sources from the
+`fixtures/servo-svg-alignment/rebuild-host.py` runs the host composition first
+staged as `target/servo-dev-stage-v4`, which newer hosts still build on. It exports the first-party sources from the
 pinned revision and verifies 75 crate archives and the three PDF.js inputs
 before extraction. It then runs the Syn replay with the retained audited
 locks, the routed surface and main resource outcome attachments, the native
@@ -450,7 +450,11 @@ review and eight-target audit still run. Pass `--test-probes` to add the
 
 Stage the result with the commands the script prints, adding
 `--expanded-favicon-base target/servo-dev-stage-v4-png` so the repinned lock
-is admitted. xtask accepts the receipt as the current-source candidate. To
+is admitted. `--title-stage` and `--registry-archives` take
+`target/servo-dev-stage-v4` and its `registry`. The Servo notice is the file in
+the `notices` of that stage named by `selected_source_verified.notice_sha256` in
+its `source-evidence.json`. Build `cate-browser-host` from committed sources, and
+stage it as `target/servo-dev-stage-v<BOOTSTRAP_VERSION>`. xtask accepts the receipt as the current-source candidate. To
 check an installed stage, run
 `CATE_SERVO_STAGE_UNDER_TEST=<stage> cargo test -p xtask --bin xtask
 native_development_admits_a_staged_current_source_host -- --ignored`.

@@ -92,3 +92,91 @@ fn concurrent_first_creation_has_one_exclusive_owner_and_no_missing_file_errors(
         assert!(path.exists());
     }
 }
+
+/// Ends as a killed owner does between taking its new lock and storing state.
+#[test]
+#[ignore = "owned process fixture; invoked only by the interrupted setup test"]
+fn setup_owner_fixture() {
+    let path = std::env::var_os("CATE_TEST_SETUP_LOCK").expect("explicit lock path");
+    let lease = PrivateFileLock::try_acquire_for_setup(path.as_ref()).unwrap();
+    assert!(lease.in_setup());
+    let _ = rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::KILL);
+    loop {
+        std::thread::park();
+    }
+}
+
+#[test]
+fn a_killed_first_setup_is_resumed_until_it_was_finished_once() {
+    use std::os::unix::process::ExitStatusExt;
+    let fixture = TestRun::new().unwrap();
+    let path = fixture.root().join("identity.lock");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "setup_owner_fixture"])
+        .env("CATE_TEST_SETUP_LOCK", &path)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(
+        status.signal(),
+        Some(rustix::process::Signal::KILL.as_raw())
+    );
+
+    let mut lease = PrivateFileLock::try_acquire_for_setup(&path).unwrap();
+    assert!(lease.in_setup());
+    lease.finish_setup().unwrap();
+    assert!(!lease.in_setup());
+    drop(lease);
+    assert!(
+        !PrivateFileLock::try_acquire_for_setup(&path)
+            .unwrap()
+            .in_setup()
+    );
+    assert_eq!(fs::read_dir(fixture.root()).unwrap().count(), 1);
+
+    // A lock from before the mark existed stands for established state.
+    let old = fixture.root().join("old.lock");
+    drop(PrivateFileLock::try_acquire(&old, FileLockMode::Exclusive).unwrap());
+    assert!(
+        !PrivateFileLock::try_acquire_for_setup(&old)
+            .unwrap()
+            .in_setup()
+    );
+}
+
+#[test]
+fn concurrent_first_setup_has_one_owner() {
+    use std::sync::{Arc, Barrier};
+    let fixture = TestRun::new().unwrap();
+    for iteration in 0..16 {
+        let path = fixture.root().join(format!("identity-{iteration}.lock"));
+        let barrier = Arc::new(Barrier::new(8));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (path, barrier) = (path.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let result = PrivateFileLock::try_acquire_for_setup(&path);
+                    barrier.wait();
+                    match result {
+                        Ok(lease) => {
+                            assert!(lease.in_setup());
+                            true
+                        }
+                        Err(error) => {
+                            assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error}");
+                            false
+                        }
+                    }
+                })
+            })
+            .collect();
+        let owners = threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .filter(|owned| *owned)
+            .count();
+        assert_eq!(owners, 1);
+    }
+    assert_eq!(fs::read_dir(fixture.root()).unwrap().count(), 16);
+}

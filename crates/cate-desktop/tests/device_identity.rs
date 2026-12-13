@@ -63,7 +63,6 @@ fn native_identity_creation_is_private_durable_stable_and_usable_after_reload() 
             FileLockMode::Exclusive,
         )
         .unwrap();
-        assert!(!lease.was_created());
         assert!(
             matches!(DeviceIdentity::open(directory.clone()).await, Err(DeviceIdentityError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock)
         );
@@ -77,6 +76,40 @@ fn native_identity_creation_is_private_durable_stable_and_usable_after_reload() 
             !file.exists(),
             "missing established state must not rotate an identity"
         );
+    });
+}
+#[test]
+fn an_identity_whose_creation_was_cut_off_is_created_at_the_next_start() {
+    run(async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let directory = fixture.root().join("identity");
+        prepare_private_directory(&directory).unwrap();
+        // A process killed after taking its lock leaves exactly this behind.
+        drop(PrivateFileLock::try_acquire_for_setup(&directory.join("identity.lock")).unwrap());
+        let file = directory.join("identity.json");
+        assert!(!file.exists());
+        let public = *DeviceIdentity::open(directory.clone())
+            .await
+            .unwrap()
+            .public_key();
+        let stored = std::fs::read(&file).unwrap();
+
+        // Killed after the identity was stored: it stays, and is guarded again.
+        std::fs::write(directory.join("identity.lock"), b"setup\n").unwrap();
+        assert_eq!(
+            DeviceIdentity::open(directory.clone())
+                .await
+                .unwrap()
+                .public_key(),
+            &public
+        );
+        assert!(std::fs::read(&file).unwrap() == stored);
+        std::fs::remove_file(&file).unwrap();
+        assert!(matches!(
+            DeviceIdentity::open(directory).await,
+            Err(DeviceIdentityError::MissingKey)
+        ));
+        assert!(!file.exists());
     });
 }
 #[test]

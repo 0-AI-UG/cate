@@ -325,6 +325,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Command-S right after typing in the Rust desktop is no longer lost now and then. When a save cannot happen, the Editor says why until you save again.
 
+- If the runtime or the Rust desktop ends at the moment it stores its very first key, the next start works. Before, a workspace or the app could refuse to start for good.
+
 - Closing a detached window in the Rust desktop asks in that window, not in the main one.
 
 - VoiceOver and other assistive tools on the Mac can find the focused control in Rust desktop windows.

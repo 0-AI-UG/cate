@@ -26,15 +26,13 @@ fn identity_store(directory: &Path) -> io::Result<JsonStore<StoredIdentity>> {
 }
 
 pub(crate) fn load_or_create(directory: &Path) -> io::Result<DirectIdentity> {
-    let lock = PrivateFileLock::try_acquire(
-        &directory.join("direct-host-identity.lock"),
-        FileLockMode::Exclusive,
-    )
-    .map_err(io::Error::other)?;
+    let mut lock =
+        PrivateFileLock::try_acquire_for_setup(&directory.join("direct-host-identity.lock"))
+            .map_err(io::Error::other)?;
     let mut store = identity_store(directory)?;
     let stored = match store.load_strict().map_err(io::Error::other)? {
         Some(stored) => stored,
-        None if lock.was_created() => {
+        None if lock.in_setup() => {
             // The grant registry, if present, already pins an identity.
             match std::fs::symlink_metadata(directory.join("direct-devices.json")) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -52,6 +50,7 @@ pub(crate) fn load_or_create(directory: &Path) -> io::Result<DirectIdentity> {
         }
         None => return Err(io::Error::other("Direct host identity is missing")),
     };
+    lock.finish_setup()?;
     DirectIdentity::from_pkcs8(stored.pkcs8.as_bytes()).map_err(io::Error::other)
 }
 
@@ -100,5 +99,24 @@ mod tests {
             0o600
         );
         assert_eq!(fs::read(browser_state).unwrap(), b"fixture browser state");
+    }
+
+    #[test]
+    fn a_host_key_whose_creation_was_cut_off_is_created_at_the_next_start() {
+        let run = TestRun::new().unwrap();
+        let lock = run.root().join("direct-host-identity.lock");
+        let key = run.root().join("direct-host-identity.json");
+        // A runtime killed after taking its lock leaves exactly this behind.
+        drop(PrivateFileLock::try_acquire_for_setup(&lock).unwrap());
+        // Grants without their key are never an unfinished creation.
+        fs::write(run.root().join("direct-devices.json"), b"{}").unwrap();
+        assert!(load_or_create(run.root()).is_err());
+        assert!(!key.exists());
+        fs::remove_file(run.root().join("direct-devices.json")).unwrap();
+
+        load_or_create(run.root()).unwrap();
+        fs::remove_file(&key).unwrap();
+        assert!(load_or_create(run.root()).is_err());
+        assert!(!key.exists());
     }
 }

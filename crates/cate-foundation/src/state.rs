@@ -700,6 +700,11 @@ fn read(
     Ok((revision, Some(bytes)))
 }
 
+/// A name [`remove_stale_state_temporaries`] recognizes as abandoned staging.
+pub(crate) fn staging_name() -> OsString {
+    unique_name(std::ffi::OsStr::new(STAGING_BASE), STAGING_SUFFIX)
+}
+
 fn unique_name(base: &std::ffi::OsStr, suffix: &str) -> OsString {
     let mut name = base.to_owned();
     name.push(format!(
@@ -719,7 +724,7 @@ struct Staged<'a> {
 impl<'a> Staged<'a> {
     fn new(directory: &'a File) -> Result<Self, StoreError> {
         for _ in 0..16 {
-            let name = unique_name(std::ffi::OsStr::new(STAGING_BASE), STAGING_SUFFIX);
+            let name = staging_name();
             match openat(
                 directory,
                 &name,

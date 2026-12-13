@@ -1,7 +1,9 @@
-use rustix::fs::{Mode, OFlags, open, openat};
+use crate::state::staging_name;
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat_with, unlinkat};
 use std::{
+    ffi::OsStr,
     fs::{File, TryLockError},
-    io,
+    io::{self, Write},
     os::unix::fs::MetadataExt,
     path::{Component, Path},
     thread,
@@ -34,30 +36,47 @@ pub fn retry_file_lock(
     }
 }
 
+/// Content of a lock whose owner has not stored its first state yet.
+const SETUP: &[u8] = b"setup\n";
+
 /// Kernel-held lock on a private, persistent inode. Never unlink or atomically
 /// replace a lock file: another process must observe the same locked inode.
 pub struct PrivateFileLock {
     file: File,
-    created: bool,
+    setup: bool,
 }
 
 impl PrivateFileLock {
     pub(crate) fn try_clone_file(&self) -> io::Result<File> {
         self.file.try_clone()
     }
-    /// Whether this acquisition created the persistent lock inode. Security
-    /// owners can distinguish first initialization from missing established state.
-    pub fn was_created(&self) -> bool {
-        self.created
-    }
     pub fn try_acquire(path: &Path, mode: FileLockMode) -> io::Result<Self> {
-        Self::acquire(path, mode, true)
+        Self::acquire(path, mode, Create::Empty)
+    }
+    /// Acquire exclusively for an owner of state that must never be recreated
+    /// once it existed. A new lock is marked until [`Self::finish_setup`], so a
+    /// process that ended during the first setup differs from lost state.
+    pub fn try_acquire_for_setup(path: &Path) -> io::Result<Self> {
+        Self::acquire(path, FileLockMode::Exclusive, Create::Setup)
     }
     /// Check an existing registration without creating probe artifacts.
     pub fn try_existing(path: &Path, mode: FileLockMode) -> io::Result<Self> {
-        Self::acquire(path, mode, false)
+        Self::acquire(path, mode, Create::Never)
     }
-    fn acquire(path: &Path, mode: FileLockMode, create: bool) -> io::Result<Self> {
+    /// Whether the first state was never confirmed as stored.
+    pub fn in_setup(&self) -> bool {
+        self.setup
+    }
+    /// Call once the first state is durable, before anyone relies on it.
+    pub fn finish_setup(&mut self) -> io::Result<()> {
+        if self.setup {
+            self.file.set_len(0)?;
+            self.file.sync_all()?;
+            self.setup = false;
+        }
+        Ok(())
+    }
+    fn acquire(path: &Path, mode: FileLockMode, create: Create) -> io::Result<Self> {
         if !path.is_absolute()
             || path.file_name().is_none()
             || path.components().any(|part| part == Component::ParentDir)
@@ -84,25 +103,19 @@ impl PrivateFileLock {
         let name = path.file_name().expect("validated name");
         // Separate exclusive creation from opening an existing inode. Concurrent
         // O_CREAT | O_NOFOLLOW opens can fail with ENOENT on native macOS.
-        let created = if create {
-            match openat(
-                &parent,
-                name,
-                flags | OFlags::CREATE | OFlags::EXCL,
-                Mode::RUSR | Mode::WUSR,
-            ) {
+        let created = match create {
+            Create::Empty => match create_new(&parent, name, flags) {
                 Ok(file) => Some(file),
                 Err(rustix::io::Errno::EXIST) => None,
                 Err(error) => return Err(error.into()),
-            }
-        } else {
-            None
+            },
+            Create::Setup => create_marked(&parent, name, flags)?,
+            Create::Never => None,
         };
-        let was_created = created.is_some();
-        let file = File::from(match created {
+        let file = match created {
             Some(file) => file,
-            None => openat(&parent, name, flags, Mode::empty())?,
-        });
+            None => File::from(openat(&parent, name, flags, Mode::empty())?),
+        };
         let metadata = file.metadata()?;
         if !metadata.is_file()
             || metadata.uid() != rustix::process::geteuid().as_raw()
@@ -124,9 +137,52 @@ impl PrivateFileLock {
             }
             TryLockError::Error(error) => error,
         })?;
-        Ok(Self {
-            file,
-            created: was_created,
-        })
+        // The holder of the lock alone changes the mark.
+        let setup = matches!(create, Create::Setup) && file.metadata()?.len() != 0;
+        Ok(Self { file, setup })
     }
+}
+
+#[derive(Clone, Copy)]
+enum Create {
+    Never,
+    Empty,
+    Setup,
+}
+
+fn create_new(parent: &File, name: &OsStr, flags: OFlags) -> rustix::io::Result<File> {
+    openat(
+        parent,
+        name,
+        flags | OFlags::CREATE | OFlags::EXCL,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map(File::from)
+}
+
+/// The lock appears with its mark or not at all: a process that ends in
+/// between leaves only a staged file. None when the lock already exists.
+fn create_marked(parent: &File, name: &OsStr, flags: OFlags) -> io::Result<Option<File>> {
+    if openat(parent, name, flags, Mode::empty()).is_ok() {
+        return Ok(None);
+    }
+    let staged = staging_name();
+    let mut file = create_new(parent, &staged, flags)?;
+    let published = file
+        .write_all(SETUP)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            renameat_with(parent, &staged, parent, name, RenameFlags::NOREPLACE)
+                .map_err(io::Error::from)
+        });
+    if let Err(error) = published {
+        let _ = unlinkat(parent, &staged, AtFlags::empty());
+        return if error.kind() == io::ErrorKind::AlreadyExists {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    parent.sync_all()?;
+    Ok(Some(file))
 }

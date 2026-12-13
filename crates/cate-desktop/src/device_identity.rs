@@ -1,6 +1,6 @@
 use cate_foundation::{
-    FileLockMode, JsonStore, PrivateFileLock, SecretKeyDer, SigningError, SigningKey, StoreError,
-    device_id, prepare_private_directory,
+    JsonStore, PrivateFileLock, SecretKeyDer, SigningError, SigningKey, StoreError, device_id,
+    prepare_private_directory,
 };
 use cate_model::ClientId;
 use cate_protocol::ClientDeclaration;
@@ -24,9 +24,7 @@ impl fmt::Display for DeviceIdentityError {
             Self::Store(error) => write!(f, "device identity storage: {error}"),
             Self::Crypto(error) => write!(f, "device identity: {error}"),
             Self::InvalidDeclaration => f.write_str("invalid device declaration"),
-            Self::MissingKey => {
-                f.write_str("device identity is missing or initial creation is incomplete")
-            }
+            Self::MissingKey => f.write_str("device identity is missing"),
             Self::Worker => f.write_str("device identity worker failed"),
         }
     }
@@ -75,11 +73,9 @@ impl DeviceIdentity {
     pub async fn open(directory: PathBuf) -> Result<Self, DeviceIdentityError> {
         tokio::task::spawn_blocking(move || {
             prepare_private_directory(&directory).map_err(DeviceIdentityError::Io)?;
-            let lease = PrivateFileLock::try_acquire(
-                &directory.join("identity.lock"),
-                FileLockMode::Exclusive,
-            )
-            .map_err(DeviceIdentityError::Io)?;
+            let mut lease =
+                PrivateFileLock::try_acquire_for_setup(&directory.join("identity.lock"))
+                    .map_err(DeviceIdentityError::Io)?;
             let mut store =
                 JsonStore::<Stored>::new(&directory.join("identity.json"), 4096, Stored::valid)
                     .map_err(DeviceIdentityError::Store)?;
@@ -92,7 +88,7 @@ impl DeviceIdentity {
                     )
                 }
                 None => {
-                    if !lease.was_created() {
+                    if !lease.in_setup() {
                         return Err(DeviceIdentityError::MissingKey);
                     }
                     let (key, pkcs8) =
@@ -109,6 +105,7 @@ impl DeviceIdentity {
                     (key, tls)
                 }
             };
+            lease.finish_setup().map_err(DeviceIdentityError::Io)?;
             let client = ClientId::new(device_id(key.public_key()))
                 .map_err(|_| DeviceIdentityError::InvalidDeclaration)?;
             Ok(Self { key, tls, client })

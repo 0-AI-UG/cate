@@ -113,14 +113,17 @@ Retained notice digests (SHA-256):
 Key primitives live behind foundation's narrow signing interface. The Unix
 desktop owns `DeviceIdentity::open` with an injected directory, a short
 exclusive creation lease and strict bounded identity JSON. A new key is returned
-only after file and directory sync; a persistent creation inode distinguishes
-first initialization from a missing established key. Invalid or mismatched key
-material, unknown formats and incomplete creation fail without regeneration or
-quarantine. Public keys are canonical Ed25519 SubjectPublicKeyInfo DER. Private
-material uses PKCS#8 and redacted debug types, and owned serialized bytes are
-cleared on drop. Foundation exports the `cate-device-v1` SHA-256 identity
-function, so engine registration and document ClientId use the same identity.
-RFC 8032 vectors verify signing.
+only after file and directory sync. A new creation lock appears together with a
+setup mark, which is cleared once the key is stored and before anyone gets it. A
+process that ended in between therefore creates the key at the next start, while
+a missing key under an unmarked lock is refused. The runtime's direct host key
+and the desktop's engine pins use the same lock. Invalid or mismatched key
+material and unknown formats fail without regeneration or quarantine. Public
+keys are canonical Ed25519 SubjectPublicKeyInfo DER. Private material uses
+PKCS#8 and redacted debug types, and owned serialized bytes are cleared on drop.
+Foundation exports the `cate-device-v1` SHA-256 identity function, so engine
+registration and document ClientId use the same identity. RFC 8032 vectors
+verify signing.
 
 Pending: network TLS possession proofs, key rotation and recovery UX, Windows
 ACL storage and native app boot.

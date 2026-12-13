@@ -13,6 +13,10 @@ use std::{
 struct Key {
     format: u32,
     secret: SecretKeyDer,
+    /// The first registry of this key is not confirmed yet. Without a registry
+    /// nothing was ever saved; without this mark one existed and is gone.
+    #[serde(default, skip_serializing_if = "is_false")]
+    first_publication: bool,
 }
 impl Key {
     fn valid(&self) -> bool {
@@ -66,6 +70,8 @@ pub(super) struct Persistence {
     state: JsonStore<Envelope>,
     keys: JsonStore<Key>,
     key: Option<SigningKey>,
+    /// The stored key still carries its first-publication mark.
+    first_publication: bool,
     context: [u8; 32],
     limit: usize,
 }
@@ -136,22 +142,24 @@ impl Persistence {
             Key::valid,
         )
         .map_err(storage)?;
-        let key = keys
-            .load_strict()
-            .map_err(storage)?
+        let stored_key = keys.load_strict().map_err(storage)?;
+        let first_publication = stored_key.as_ref().is_some_and(|key| key.first_publication);
+        let key = stored_key
             .map(|k| SigningKey::from_pkcs8(k.secret.as_bytes()).map_err(storage))
             .transpose()?;
-        if envelope.is_none() && key.is_some() {
+        if envelope.is_none() && key.is_some() && !first_publication {
             return Err(TextBufferError::Storage);
         }
         let mut hash = Sha256::new();
         hash.update(b"cate-text-registry-context-v1\0");
         hash.update(runtime_id.as_bytes());
         let context = hash.finalize().into();
-        let persistence = Self {
+        let published = envelope.is_some();
+        let mut persistence = Self {
             state,
             keys,
             key,
+            first_publication,
             context,
             limit: options.max_recovery_bytes,
         };
@@ -264,11 +272,29 @@ impl Persistence {
                 entries.insert(id, entry);
             }
         }
+        if published {
+            persistence.confirm_first_publication()?;
+        }
         Ok((persistence, entries))
+    }
+    /// From here on a missing registry is never an unfinished first one.
+    fn confirm_first_publication(&mut self) -> Result<()> {
+        if self.first_publication {
+            let mut key = self
+                .keys
+                .read_only()
+                .map_err(storage)?
+                .ok_or(TextBufferError::Storage)?;
+            key.first_publication = false;
+            self.keys.save(&key).map_err(storage)?;
+            self.first_publication = false;
+        }
+        Ok(())
     }
     pub(super) fn publish<'a>(&mut self, entries: impl Iterator<Item = &'a Entry>) -> Result<()> {
         // Prepare a first key in memory. Quota/admission failures must not leave
-        // a key without a registry and make a later empty startup ambiguous.
+        // a key without a registry. A process that ends between the two leaves
+        // the key's first-publication mark.
         let pending = self
             .key
             .is_none()
@@ -345,16 +371,26 @@ impl Persistence {
             .to_vec();
         if let Some((key, secret)) = pending {
             self.keys
-                .save(&Key { format: 1, secret })
+                .save(&Key {
+                    format: 1,
+                    secret,
+                    first_publication: true,
+                })
                 .map_err(storage)?;
             self.key = Some(key);
+            self.first_publication = true;
         }
+        #[cfg(test)]
+        tests::publication_boundary("key-written");
         self.state
             .save(&Envelope { payload, signature })
             .map_err(|e| match e {
                 StoreError::TooLarge => TextBufferError::Capacity,
                 _ => TextBufferError::Storage,
-            })
+            })?;
+        #[cfg(test)]
+        tests::publication_boundary("registry-written");
+        self.confirm_first_publication()
     }
 }
 
@@ -362,7 +398,158 @@ impl Persistence {
 mod tests {
     use super::*;
     use cate_test_support::TestRun;
-    use std::fs;
+    use std::{env, fs, os::unix::process::ExitStatusExt, process::Command};
+
+    const CRASH_BOUNDARY: &str = "CATE_TEST_TEXT_CRASH_BOUNDARY";
+    const CRASH_ROOT: &str = "CATE_TEST_TEXT_CRASH_ROOT";
+
+    /// End this process as a real kill would, at the step a crash test names.
+    pub(super) fn publication_boundary(boundary: &str) {
+        if env::var(CRASH_BOUNDARY).as_deref() == Ok(boundary) {
+            let _ = rustix::process::kill_process(
+                rustix::process::getpid(),
+                rustix::process::Signal::KILL,
+            );
+            // Unwinding would clean up what a killed runtime leaves behind.
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+
+    fn crash_config(root: &Path) -> crate::EngineConfig {
+        crate::EngineConfig::new(&root.join("p"), &root.join("d")).unwrap()
+    }
+
+    async fn start(config: &crate::EngineConfig) -> std::io::Result<crate::LocalRuntime> {
+        config
+            .start_local(Arc::new(crate::PanelDocumentGuard::stateless().unwrap()))
+            .await
+    }
+
+    /// A runtime whose first saved draft is killed at `boundary`.
+    fn killed_first_publication(boundary: &str) -> (TestRun, PathBuf, PathBuf) {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        fs::create_dir(fixture.root().join("p")).unwrap();
+        fs::write(fixture.root().join("p/file"), "base").unwrap();
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "text_buffers::persistence::tests::first_publication_crash_child",
+            ])
+            .env(CRASH_ROOT, fixture.root())
+            .env(CRASH_BOUNDARY, boundary)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(rustix::process::Signal::KILL.as_raw()),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let directory = crash_config(fixture.root()).runtime.directory().to_owned();
+        let registry = directory.join("text-buffers.json");
+        let key = directory.join("text-checkpoint-key.json");
+        (fixture, registry, key)
+    }
+
+    #[tokio::test]
+    #[ignore = "owned process fixture; invoked only by the first-publication crash tests"]
+    async fn first_publication_crash_child() {
+        let root = PathBuf::from(env::var_os(CRASH_ROOT).expect("explicit fixture root"));
+        let runtime = start(&crash_config(&root)).await.unwrap();
+        runtime
+            .text_buffers()
+            .open_snapshot("file".into())
+            .await
+            .unwrap();
+        panic!("the first publication must not finish");
+    }
+
+    async fn serve(
+        config: &crate::EngineConfig,
+    ) -> (
+        TextBuffers,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let runtime = start(config).await.unwrap();
+        let files = runtime.text_buffers();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            runtime
+                .serve(async {
+                    let _ = stopped.await;
+                })
+                .await
+                .unwrap();
+        });
+        (files, stop, task)
+    }
+
+    #[tokio::test]
+    async fn a_first_publication_that_was_killed_starts_again_and_then_guards_its_registry() {
+        for boundary in ["key-written", "registry-written"] {
+            let (fixture, registry, key) = killed_first_publication(boundary);
+            assert!(key.exists(), "{boundary}");
+            assert_eq!(registry.exists(), boundary == "registry-written");
+            let secret = |bytes: Vec<u8>| {
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["secret"].clone()
+            };
+            let first = secret(fs::read(&key).unwrap());
+            let config = crash_config(fixture.root());
+
+            let (files, stop, task) = serve(&config).await;
+            let opened = files.open_snapshot("file".into()).await.unwrap();
+            assert_eq!(opened.text.text, "base", "{boundary}");
+            stop.send(()).unwrap();
+            task.await.unwrap();
+            assert_eq!(
+                secret(fs::read(&key).unwrap()),
+                first,
+                "the key is never replaced"
+            );
+
+            // The registry is confirmed now, so losing it is refused again.
+            let published = fs::read(&registry).unwrap();
+            let sealed = fs::read(&key).unwrap();
+            fs::remove_file(&registry).unwrap();
+            assert!(start(&config).await.is_err(), "{boundary}");
+            assert!(!registry.exists());
+            assert_eq!(fs::read(&key).unwrap(), sealed);
+
+            // A registry of another key is not taken for an unfinished one.
+            let mut foreign: serde_json::Value = serde_json::from_slice(&published).unwrap();
+            foreign["signature"][0] = (foreign["signature"][0].as_u64().unwrap() ^ 1).into();
+            write_private(&registry, &serde_json::to_vec(&foreign).unwrap());
+            assert!(start(&config).await.is_err(), "{boundary}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_replaced_registry_is_refused_during_an_unfinished_first_publication() {
+        let (fixture, registry, _) = killed_first_publication("registry-written");
+        let mut replaced: serde_json::Value =
+            serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+        replaced["signature"][0] = (replaced["signature"][0].as_u64().unwrap() ^ 1).into();
+        let replaced = serde_json::to_vec(&replaced).unwrap();
+        fs::write(&registry, &replaced).unwrap();
+        assert!(start(&crash_config(fixture.root())).await.is_err());
+        assert_eq!(fs::read(&registry).unwrap(), replaced);
+    }
+
+    fn write_private(path: &Path, bytes: &[u8]) {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn format_three_recovers_literal_bom_offsets_and_pending_save() {
