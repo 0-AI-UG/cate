@@ -264,6 +264,8 @@ enum {
     PageControls = 34,
     AnswerPageDialog = 35,
     AnswerPageFiles = 36,
+    SetPageZoom = 29,
+    EvaluatePageScript = 31,
     PageSlotBytes = 8,
     PdfRenderer = 9,
     PageSlotsRenderer = 10,
@@ -497,6 +499,41 @@ static void page_pointer(int input, int output, uint8_t x, uint8_t event) {
     probe_request(input, output, pointer, sizeof(pointer), 0);
 }
 
+/* Runs `script` in the first routed page and returns its JSON result. */
+static NSString *evaluate_page(int input, int output, const char *script) {
+    const uint32_t length = htonl((uint32_t)strlen(script));
+    uint8_t header[13] = {EvaluatePageScript, 0, 0, 0, 0, 0, 0, 0, 1};
+    memcpy(header + 9, &length, sizeof(length));
+    write_request(input, header, sizeof(header));
+    probe_request(input, output, (const uint8_t *)script, strlen(script), 0);
+    uint32_t size;
+    read_reply(output, &size, sizeof(size));
+    size = ntohl(size);
+    require(size < 4096, "bounded script result");
+    NSMutableData *json = [NSMutableData dataWithLength:size];
+    read_reply(output, json.mutableBytes, size);
+    return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+}
+
+/* The page sees its zoom in thousandths after frames that ask for changes only. */
+static void check_page_zoom(int input, int output, mach_port_t endpoint, pid_t producer,
+                            uint16_t zoom, uint8_t *sequence, NSString *expected) {
+    const uint8_t request[] = {SetPageZoom, 0, 0, 0, 0, 0, 0, 0, 1, zoom >> 8, zoom & 255};
+    probe_request(input, output, request, sizeof(request), 0);
+    NSString *seen = nil;
+    for (int attempt = 0; attempt < 40 && ![seen isEqual:expected]; attempt++) {
+        uint8_t status = routed_status(input, output, ROUTED_FIRST_URL, 1, PageChange);
+        if (status != UnchangedPage) {
+            CFRelease(read_routed_frame(output, endpoint, producer, ++(*sequence), status, NULL));
+            release_frame(input, output, *sequence, 0);
+        }
+        seen = evaluate_page(input, output, "[innerWidth, devicePixelRatio]");
+        usleep(50000);
+    }
+    printf("Page zoom %u: %s\n", (unsigned)zoom, seen.UTF8String);
+    require([seen isEqual:expected], "the page sees its new width and pixel ratio");
+}
+
 static void check_page_controls(int input, int output, mach_port_t endpoint, pid_t producer) {
     uint8_t renderer = renderer_status(input, output);
     require(renderer == PageSlotsControlsRenderer || renderer == PageSlotsPdfControlsRenderer,
@@ -535,6 +572,9 @@ static void check_page_controls(int input, int output, mach_port_t endpoint, pid
     write_request(input, size, sizeof(size));
     probe_request(input, output, (const uint8_t *)bytes, sizeof(bytes) - 1, 0);
     wait_for_control(input, output, nil, @"fixture received exact file bytes");
+    uint8_t sequence = 1;
+    check_page_zoom(input, output, endpoint, producer, 2000, &sequence, @"[32.0,2.0]");
+    check_page_zoom(input, output, endpoint, producer, 1000, &sequence, @"[64.0,1.0]");
     puts("A live Servo page observed pointer input, confirmation, console clearing and exact chooser bytes.");
 }
 
@@ -1041,10 +1081,10 @@ static uint8_t key_status(int input, int output, uint64_t generation, uint8_t ki
 
 /* A press with Command. Returns what the page copied, or nil. */
 static NSString *command_press(int input, int output, char key, NSString *lent) {
-    enum { PressPageKey = 37, Command = 8, Used = 1 };
+    enum { PressPageKey = 37, Command = 8, Answer = 2, Used = 1 };
     NSData *text = [lent dataUsingEncoding:NSUTF8StringEncoding];
     const uint32_t length = htonl(lent ? (uint32_t)text.length : UINT32_MAX);
-    uint8_t header[17] = {PressPageKey, 0, 0, 0, 0, 0, 0, 0, 1, Command, 0, 1, 4};
+    uint8_t header[17] = {PressPageKey, 0, 0, 0, 0, 0, 0, 0, 1, Command, Answer, 1, 4};
     memcpy(header + 13, &length, sizeof(length));
     const char name[] = {key, 'K', 'e', 'y', (char)toupper(key)};
     write_request(input, header, sizeof(header));
@@ -1207,13 +1247,15 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
         key_request(input, output, 1, TextKey, "Cate ", Applied);
         key_request(input, output, 1, TextKey, "\xc3\xa9!", Applied);
         key_request(input, output, 1, BackspaceKey, NULL, Applied);
-        require(command_press(input, output, 'a', nil) == nil, "Command-A copies nothing");
-        require([command_press(input, output, 'c', nil) isEqual:@"Cate \u00e9"],
-                "Command-C returns the selected text");
-        require([command_press(input, output, 'x', nil) isEqual:@"Cate \u00e9"],
-                "Command-X returns the text it removes");
-        require(command_press(input, output, 'v', @"Cate \u00e9") == nil,
-                "Command-V pastes the lent text");
+        if (CHECK_KEY_PRESSES) {
+            require(command_press(input, output, 'a', nil) == nil, "Command-A copies nothing");
+            require([command_press(input, output, 'c', nil) isEqual:@"Cate \u00e9"],
+                    "Command-C returns the selected text");
+            require([command_press(input, output, 'x', nil) isEqual:@"Cate \u00e9"],
+                    "Command-X returns the text it removes");
+            require(command_press(input, output, 'v', @"Cate \u00e9") == nil,
+                    "Command-V pastes the lent text");
+        }
     }
     sequence = check_unchanged(input, output, endpoint, producer, sequence);
     key_request(input, output, 1, EnterKey, NULL, Applied);

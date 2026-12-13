@@ -129,6 +129,10 @@ verifies the original colors before submission and the swapped colors in a
 new 64 × 64 IOSurface, while the retained first surface keeps its pixels.
 The connector requires exactly one document request at its original authority.
 
+Use `--routed-frames --routed-key-presses` with protocol version 5 for the same
+form with Command-A, C, X and V (opcode 37) before the submit. The fixture checks
+the text each press returns, and the page checks the cut and the paste.
+
 Use `--routed-frames --routed-history` with renderer status 7, 8, 9, 10, or 11.
 It requires a successful main-document receipt on each numbered frame.
 Use `--routed-frames --routed-titles` with renderer status 8, 9, 10, or 11 to verify the
@@ -154,6 +158,8 @@ Use `--routed-frames --routed-page-controls` to drive the host's pointer,
 dialog, console and file chooser commands on a private page. The page observes
 the pointer coordinates, confirms the chosen answer and reads the exact file
 bytes. The fixture verifies that clearing the console removes its prior entries.
+It also zooms the page to 200% and back, and reads the width and pixel ratio the
+page sees after pulls that ask only for changes.
 
 Use `--host <candidate> --pdf-stage <stage> --pdf-scan <scan.pdf>` to check
 PDF capture, rendering and retirement through the private XPC broker. Use

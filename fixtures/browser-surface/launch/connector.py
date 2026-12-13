@@ -141,6 +141,16 @@ KEYBOARD_ROUTES = {
         b"html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}",
     ),
 }
+KEY_PRESS_ROUTES = {
+    **KEYBOARD_ROUTES,
+    KEYBOARD_PAGE.encode(): (
+        KEYBOARD_ROUTES[KEYBOARD_PAGE.encode()][0],
+        KEYBOARD_ROUTES[KEYBOARD_PAGE.encode()][1].replace(
+            b"'Cate \\u00e9!']];",
+            b"'Cate \\u00e9!'],['deleteByCut',null,'Cate \\u00e9'],"
+            b"['insertFromPaste','Cate \\u00e9','']];"),
+    ),
+}
 STORAGE_PAGES = ("/storage/seed", "/storage/reopen", "/storage/isolation")
 STORAGE_PEER_PAGE = "/storage/peer"
 SESSION_COOKIE = b"cate-storage-session=active"
@@ -349,7 +359,8 @@ class Server(socketserver.ThreadingTCPServer):
 
 class Connector:
     def __init__(self, server, origin_port, websocket, paint_gate, scroll, click, navigation,
-                 keyboard=False, storage=False, force_reload=False, page_controls=False):
+                 keyboard=False, key_presses=False, storage=False, force_reload=False,
+                 page_controls=False):
         self.server = server
         self.origin_port = origin_port
         self.authority = HOST + b":" + str(origin_port).encode()
@@ -360,7 +371,8 @@ class Connector:
         self.scroll = scroll
         self.click = click
         self.navigation = navigation
-        self.keyboard = keyboard
+        self.keyboard = keyboard or key_presses
+        self.key_presses = key_presses
         self.storage = storage
         self.force_reload = force_reload
         self.page_controls = page_controls
@@ -373,9 +385,9 @@ class Connector:
         elif storage:
             self.first_page = STORAGE_PAGES[0]
             self.routes = STORAGE_ROUTES
-        elif keyboard:
+        elif self.keyboard:
             self.first_page = KEYBOARD_PAGE
-            self.routes = KEYBOARD_ROUTES
+            self.routes = KEY_PRESS_ROUTES if key_presses else KEYBOARD_ROUTES
         elif navigation:
             self.first_page = NAVIGATION_PAGE
             self.routes = NAVIGATION_ROUTES
@@ -541,7 +553,8 @@ class Connector:
 
 @contextmanager
 def connector(websocket=False, changed_paint=False, scroll=False, click=False, navigation=False,
-              keyboard=False, storage=False, force_reload=False, page_controls=False):
+              keyboard=False, key_presses=False, storage=False, force_reload=False,
+              page_controls=False):
     # Reserve the logical port without listening. The advertised origin cannot
     # supply a direct response even when a platform resolver maps .localhost.
     with ExitStack() as cleanup, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as logical:
@@ -553,8 +566,8 @@ def connector(websocket=False, changed_paint=False, scroll=False, click=False, n
         with Server(("127.0.0.1", 0), Handler) as server:
             fixture = Connector(
                 server, logical.getsockname()[1], websocket, paint_gate, scroll, click, navigation,
-                keyboard=keyboard, storage=storage, force_reload=force_reload,
-                page_controls=page_controls,
+                keyboard=keyboard, key_presses=key_presses, storage=storage,
+                force_reload=force_reload, page_controls=page_controls,
             )
             server.fixture = fixture
             listener = threading.Thread(target=server.serve_forever, daemon=True)

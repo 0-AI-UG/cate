@@ -100,6 +100,7 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
         + f"#define CHECK_CLICK {int(routed is not None and routed.click)}\n"
         + f"#define CHECK_NAVIGATION {int(routed is not None and routed.navigation)}\n"
         + f"#define CHECK_KEYBOARD {int(routed is not None and routed.keyboard)}\n"
+        + f"#define CHECK_KEY_PRESSES {int(routed is not None and routed.key_presses)}\n"
         + f"#define CHECK_WEBSITE_STORAGE {int(storage)}\n"
         + f"#define CHECK_FORCE_RELOAD {int(routed is not None and routed.force_reload)}\n"
         + f"#define CHECK_PAGE_CONTROLS {int(routed is not None and routed.page_controls)}\n"
@@ -184,6 +185,8 @@ def main():
                          help="verify routed same-tab anchor navigation and generation adoption")
     witness.add_argument("--routed-keyboard", action="store_true",
                          help="verify ASCII, Unicode, editing, and keyboard form submission")
+    witness.add_argument("--routed-key-presses", action="store_true",
+                         help="verify the keyboard form with select all, copy, cut and paste")
     witness.add_argument("--routed-website-storage", action="store_true",
                          help="verify cookies, localStorage and IndexedDB across child relaunches and profiles")
     witness.add_argument("--routed-force-reload", action="store_true",
@@ -218,6 +221,8 @@ def main():
         parser.error("--routed-navigation requires --routed-frames")
     if args.routed_keyboard and not args.routed_frames:
         parser.error("--routed-keyboard requires --routed-frames")
+    if args.routed_key_presses and not args.routed_frames:
+        parser.error("--routed-key-presses requires --routed-frames")
     if args.routed_website_storage and not args.routed_frames:
         parser.error("--routed-website-storage requires --routed-frames")
     if args.routed_force_reload and not args.routed_frames:
@@ -231,6 +236,7 @@ def main():
             connector(websocket=args.routed_websocket, changed_paint=args.routed_changed_paint,
                       scroll=args.routed_scroll, click=args.routed_click,
                       navigation=args.routed_navigation, keyboard=args.routed_keyboard,
+                      key_presses=args.routed_key_presses,
                       storage=args.routed_website_storage, force_reload=args.routed_force_reload,
                       page_controls=args.routed_page_controls)
             if args.routed_frames or pdf_stage else nullcontext()
