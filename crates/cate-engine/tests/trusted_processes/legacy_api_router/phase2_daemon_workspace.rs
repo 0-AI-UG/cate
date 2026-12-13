@@ -60,11 +60,13 @@ async fn launch_caller(
     session: &terminal::SessionId,
     capture: &Path,
 ) -> (u64, CallerEnvironment) {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     let cli =
         PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
-    assert_eq!(cli.file_name().unwrap(), "cate");
-    let path = std::env::join_paths([cli.parent().unwrap(), Path::new("/bin")]).unwrap();
+    let bin = capture.parent().unwrap().join("bin");
+    fs::create_dir(&bin).unwrap();
+    symlink(cli.canonicalize().unwrap(), bin.join("cate")).unwrap();
+    let path = std::env::join_paths([bin.as_path(), Path::new("/bin")]).unwrap();
     let mut launch = wire_launch(session.clone(), capture, "caller-credentials");
     launch.program = cate_protocol::file_rpc::FilePath::Utf8("/bin/sh".into());
     launch.args = vec![
