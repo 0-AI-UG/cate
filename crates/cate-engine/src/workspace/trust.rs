@@ -1545,7 +1545,12 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         });
         ready.await.unwrap();
-        assert!(admission.freeze_for_request(0, true, None).await.unwrap());
+        assert!(
+            admission
+                .freeze_for_request(0, crate::runtime_rpc::Quiet::Processes, None)
+                .await
+                .unwrap()
+        );
         holder.join().unwrap();
         owner.shutdown().await.unwrap();
     }

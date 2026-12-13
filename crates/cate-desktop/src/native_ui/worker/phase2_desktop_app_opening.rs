@@ -19,6 +19,15 @@ pub(super) async fn start_fixture_runtime(
     project: &Path,
     data: &Path,
 ) -> FixtureProcess {
+    start_fixture_runtime_with(root, project, data, &[]).await
+}
+
+pub(super) async fn start_fixture_runtime_with(
+    root: &Path,
+    project: &Path,
+    data: &Path,
+    options: &[&std::ffi::OsStr],
+) -> FixtureProcess {
     let paths = WorkspacePaths::new(project, &DataPaths::new(data).unwrap()).unwrap();
     let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
     let mut runtime = FixtureProcess::spawn(
@@ -27,6 +36,7 @@ pub(super) async fn start_fixture_runtime(
             .arg(paths.workspace())
             .arg("--data-root")
             .arg(paths.data_root())
+            .args(options)
             .env("HOME", root.join("home"))
             .current_dir(root),
     )

@@ -62,6 +62,18 @@ impl DesktopWorkspaceConnection {
         })
     }
 
+    /// Stops a runtime whose stop names no work, without a question. Answers
+    /// busy, and stops nothing, when work started meanwhile.
+    pub async fn stop_without_work(
+        &mut self,
+        mut current: DesktopRuntimeStop,
+    ) -> io::Result<UpdateOutcome> {
+        current.status.busy = false;
+        self.answer_runtime_stop(current, true)
+            .await?
+            .ok_or_else(expired)
+    }
+
     /// Committed means the runtime acknowledged the durable stop. After a lost
     /// acknowledgement, the reconnect driver can observe the durable record.
     pub async fn answer_runtime_stop(

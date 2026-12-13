@@ -572,7 +572,7 @@ async fn corrupt_workspace_history_keeps_welcome_and_fresh_local_open_available(
 }
 
 #[tokio::test]
-async fn workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engine() {
+async fn an_idle_workspace_stops_without_a_question_and_starts_again_on_request() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let folder = fixture.root().join("p");
@@ -592,17 +592,9 @@ async fn workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engin
             let Screen::Trust { request, .. } = snapshots.wait_for(|s| matches!(s.screen, Screen::Trust { .. })).await.unwrap().screen.clone() else { unreachable!() };
             requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
             let mut observed_stop = None;
-            for approved in [false, true, true] {
+            for _ in 0..2 {
                 snapshots.wait_for(|s| matches!(&s.screen, Screen::Workspace { runtime_stop: Some(stop), .. } if **stop == RuntimeStopControl::Ready)).await.unwrap();
                 requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
-                let request = {
-                    let shown = snapshots.wait_for(|s| stop_confirmation(&s.screen).is_some()).await.unwrap();
-                    stop_confirmation(&shown.screen).unwrap()
-                };
-                requests.send(Request::AnswerRuntimeStop { folder: folder.clone(), request, approved }).await.unwrap();
-                if !approved {
-                    continue;
-                }
                 let Screen::RuntimeStopped { stopped, .. } = snapshots.wait_for(|s| matches!(s.screen, Screen::RuntimeStopped { .. })).await.unwrap().screen.clone() else { unreachable!() };
                 assert_eq!(read_workspace_stop(&paths).unwrap().as_ref(), Some(&stopped));
                 if let Some(previous) = &observed_stop {
@@ -632,20 +624,6 @@ async fn workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engin
             assert!(exit.unwrap().success());
         }
     }).await.unwrap();
-}
-
-pub(super) fn stop_confirmation(screen: &Screen) -> Option<u64> {
-    let Screen::Workspace {
-        runtime_stop: Some(control),
-        ..
-    } = screen
-    else {
-        return None;
-    };
-    let RuntimeStopControl::Confirm { request, .. } = control.as_ref() else {
-        return None;
-    };
-    Some(*request)
 }
 
 pub(super) async fn fixture_device(root: &Path, data_root: PathBuf) -> DesktopDevice {

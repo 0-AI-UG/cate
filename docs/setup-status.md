@@ -389,7 +389,8 @@ in Git history and the sibling checkout.
   Keep available, or Custom for any other trigger list), Include terminal
   commands for Finish, the paired devices that cannot connect once the
   workspace stops (with Stay available), who is connected, the Cate version,
-  and Stop Workspace…, whose question names the running work. Device
+  and Stop Workspace…, whose question names the running work and which stops
+  at once when none runs. Device
   UI scale applies to text, chrome, terminal, Files, palette, toolbar, tab
   bars and minimap. The canvas world itself does not scale with it.
   Workspace settings are a generic service over the full legacy catalog.
@@ -672,7 +673,6 @@ in Git history and the sibling checkout.
   material, which GPUI does not offer.
 - Availability: the page words its choices for a machine that sleeps, because
   the runtime does not report its machine name or whether it is a server.
-  Stop Workspace also asks when nothing runs; Electron then stops at once.
 - The workspace picker does not list WSL distributions.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).

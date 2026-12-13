@@ -21,6 +21,20 @@ pub(crate) enum Freeze {
     LockHeld,
 }
 
+/// What has to be over before the runtime refuses new work and goes away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Quiet {
+    /// Nothing: whatever runs ends.
+    Any,
+    /// The work `runtime.whenLeft` names. Shells at their prompt, agents
+    /// between turns and open texts end.
+    NamedWork,
+    /// What holds a runtime that nobody uses.
+    Retaining(rpc::LifetimeActivity),
+    /// Every process.
+    Processes,
+}
+
 #[derive(Clone)]
 pub(crate) struct RuntimeUpdateService {
     pub(crate) epoch: EpochId,
@@ -45,12 +59,12 @@ impl StopAdmission {
     pub(crate) async fn freeze_for_request(
         &self,
         clients: usize,
-        require_idle: bool,
+        quiet: Quiet,
         membership: Option<u64>,
     ) -> io::Result<bool> {
         let deadline = tokio::time::Instant::now() + LOCK_WAIT;
         loop {
-            match self.freeze_texts_and(require_idle, clients, require_idle, membership, None)? {
+            match self.freeze_texts_and(quiet == Quiet::Processes, clients, quiet, membership)? {
                 Freeze::Frozen => return Ok(true),
                 Freeze::LockHeld if tokio::time::Instant::now() < deadline => {
                     tokio::time::sleep(LOCK_POLL).await;
@@ -62,26 +76,22 @@ impl StopAdmission {
 
     /// No client is left to edit, and unsaved texts are recovered when the
     /// runtime starts again, so they do not hold a runtime left on purpose.
-    pub(crate) fn freeze_after_leaving(
-        &self,
-        activity: cate_protocol::runtime_rpc::LifetimeActivity,
-    ) -> io::Result<bool> {
-        Ok(self.freeze_texts_and(false, 0, true, None, Some(activity))? == Freeze::Frozen)
+    pub(crate) fn freeze_after_leaving(&self, activity: rpc::LifetimeActivity) -> io::Result<bool> {
+        Ok(self.freeze_texts_and(false, 0, Quiet::Retaining(activity), None)? == Freeze::Frozen)
     }
 
     pub(crate) fn freeze_after_idle_grace(
         &self,
-        activity: cate_protocol::runtime_rpc::LifetimeActivity,
+        activity: rpc::LifetimeActivity,
     ) -> io::Result<bool> {
-        Ok(self.freeze_texts_and(true, 0, true, None, Some(activity))? == Freeze::Frozen)
+        Ok(self.freeze_texts_and(true, 0, Quiet::Retaining(activity), None)? == Freeze::Frozen)
     }
     fn freeze_texts_and(
         &self,
         require_closed_texts: bool,
         clients: usize,
-        require_idle: bool,
+        quiet: Quiet,
         membership: Option<u64>,
-        idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
     ) -> io::Result<Freeze> {
         let texts = self.text.freeze_updates(require_closed_texts);
         if texts != Freeze::Frozen {
@@ -89,7 +99,7 @@ impl StopAdmission {
         }
         let frozen = self
             .processes
-            .freeze_process_admission(require_idle, idle_policy)
+            .freeze_process_admission(quiet)
             .map_err(io::Error::other);
         let result = match frozen {
             Ok(Freeze::Frozen) => {
@@ -354,9 +364,14 @@ impl RuntimeUpdateService {
             })
             .into();
         }
+        let quiet = if require_idle {
+            Quiet::Processes
+        } else {
+            Quiet::Any
+        };
         match self
             .admission
-            .freeze_for_request(clients, require_idle, None)
+            .freeze_for_request(clients, quiet, None)
             .await
         {
             Ok(true) => shutdown_after_reply(&self.shutdown, response(Outcome::Committed), None),
@@ -394,12 +409,17 @@ impl RuntimeUpdateService {
         if !confirmed && current.readiness == Readiness::Shared {
             return reply(Outcome::Shared).into();
         }
-        let require_idle = !confirmed || !expected.busy;
+        // A confirmed stop that names no work ends none.
+        let quiet = match (confirmed, expected.busy) {
+            (false, _) => Quiet::Processes,
+            (true, false) => Quiet::NamedWork,
+            (true, true) => Quiet::Any,
+        };
         match self
             .admission
             .freeze_for_request(
                 current.clients as usize,
-                require_idle,
+                quiet,
                 Some(current.membership_revision),
             )
             .await

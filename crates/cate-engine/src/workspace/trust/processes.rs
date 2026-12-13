@@ -1,5 +1,5 @@
 use super::{HookPeer, Inner, State, TrustError, TrustHandle};
-use crate::runtime_rpc::Freeze;
+use crate::runtime_rpc::{Freeze, Quiet};
 use crate::terminal_screen::{
     MAX_MANAGED_TERMINALS, TerminalOptions, TerminalScreen, TerminalScreenError, TerminalSnapshot,
 };
@@ -3143,11 +3143,7 @@ impl TrustHandle {
             }
         }
     }
-    pub(crate) fn freeze_process_admission(
-        &self,
-        require_idle: bool,
-        idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
-    ) -> Result<Freeze, TrustError> {
+    pub(crate) fn freeze_process_admission(&self, quiet: Quiet) -> Result<Freeze, TrustError> {
         let state = match self.inner.state.try_lock() {
             Ok(state) => state,
             Err(std::sync::TryLockError::WouldBlock) => return Ok(Freeze::LockHeld),
@@ -3156,12 +3152,16 @@ impl TrustHandle {
         if !self.inner.accepting.load(Ordering::Acquire) {
             return Err(TrustError::Stopped);
         }
-        if require_idle
-            && idle_policy.map_or_else(
-                || state.processes.active() != 0,
-                |activity| state.processes.lifetime().retains(activity),
-            )
-        {
+        let running = match quiet {
+            Quiet::Any => false,
+            Quiet::NamedWork => {
+                let lifetime = state.processes.lifetime();
+                lifetime.agent_active || lifetime.command_active
+            }
+            Quiet::Retaining(activity) => state.processes.lifetime().retains(activity),
+            Quiet::Processes => state.processes.active() != 0,
+        };
+        if running {
             return Ok(Freeze::Refused);
         }
         self.inner.process_admission.store(false, Ordering::Release);

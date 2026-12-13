@@ -826,12 +826,12 @@ async fn a_window_stays_connected_to_a_workspace_it_stops_showing_until_it_is_cl
     .expect("private open workspaces fixture deadline");
 }
 
-/// Runs `program` in a new terminal beside the surface `save_trust_and_layout`
-/// made.
+/// Runs `program`, or without one the person's shell, in a new terminal beside
+/// the surface `save_trust_and_layout` made.
 async fn run_in_new_terminal(
     client: &mut cate_desktop::LocalReconnectSession,
     name: &str,
-    program: &str,
+    program: Option<&str>,
     args: &[&str],
 ) {
     use cate_client::{SessionActionOutcome, TerminalConnectionIssue};
@@ -871,12 +871,9 @@ async fn run_in_new_terminal(
         let _ = client.refresh_terminal_sessions();
         client.step().await.unwrap();
     };
-    let request = terminal_rpc::LaunchRequest {
+    let shell = terminal_rpc::ShellLaunchRequest {
         session,
         operation: 1,
-        program: FilePath::Utf8(program.into()),
-        args: args.iter().map(|arg| (*arg).into()).collect(),
-        environment: Default::default(),
         size: Size {
             cols: 80,
             rows: 24,
@@ -892,7 +889,20 @@ async fn run_in_new_terminal(
         },
     };
     let launch = loop {
-        match client.launch_terminal(request.clone()) {
+        let launched = match program {
+            None => client.launch_terminal_shell(shell.clone()),
+            Some(program) => client.launch_terminal(terminal_rpc::LaunchRequest {
+                session: shell.session.clone(),
+                operation: shell.operation,
+                program: FilePath::Utf8(program.into()),
+                args: args.iter().map(|arg| (*arg).into()).collect(),
+                environment: Default::default(),
+                size: shell.size,
+                history_lines: shell.history_lines,
+                palette: shell.palette.clone(),
+            }),
+        };
+        match launched {
             Ok(launch) => break launch,
             // The catalog is still on its way again.
             Err(TerminalConnectionIssue::NotReady) => client.step().await.unwrap(),
@@ -906,12 +916,17 @@ async fn run_in_new_terminal(
         client.step().await.unwrap();
     };
     assert_eq!(result.action, launch);
-    assert!(matches!(
-        result.result,
-        Ok(SessionActionOutcome::Launch(
-            terminal_rpc::LaunchOutcome::Started { .. }
-        ))
-    ));
+    let started = matches!(
+        &result.result,
+        Ok(
+            SessionActionOutcome::Launch(terminal_rpc::LaunchOutcome::Started { .. })
+                | SessionActionOutcome::Shell {
+                    outcome: terminal_rpc::LaunchOutcome::Started { .. },
+                    ..
+                }
+        )
+    );
+    assert!(started, "{result:?}");
 }
 
 /// The open Stop question's request and the work it names, once it names
@@ -944,6 +959,103 @@ async fn stop_question(window: &mut OpeningWindow, count: usize) -> (u64, Vec<St
 }
 
 #[tokio::test]
+async fn stopping_beside_an_idle_shell_and_another_device_asks_nothing() {
+    tokio::time::timeout(
+        Duration::from_secs(40),
+        Box::pin(async {
+            let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let data = run.root().join("d");
+            let engine_root = run.root().join("empty-engine-root");
+            let folder = run.root().join("p");
+            fs::create_dir(run.root().join("home")).unwrap();
+            fs::create_dir(&folder).unwrap();
+            prepare_private_directory(&engine_root).unwrap();
+            let folder = folder.canonicalize().unwrap();
+            let home = run.root().join("home").canonicalize().unwrap();
+            let options = [
+                "--shell".as_ref(),
+                "/bin/sh".as_ref(),
+                "--shell-home".as_ref(),
+                home.as_os_str(),
+            ];
+            let mut runtime =
+                start_fixture_runtime_with(run.root(), &folder, &data, &options).await;
+            let paths = WorkspacePaths::new(&folder, &DataPaths::new(&data).unwrap()).unwrap();
+            save_trust_and_layout(&paths).await;
+            let mut other = cate_desktop::LocalReconnectSession::new(
+                LocalDocumentSession::new(ClientId::new("other").unwrap()),
+                paths.socket(),
+                ClientDeclaration {
+                    public_key: vec![112],
+                    name: "other".into(),
+                    features: vec![],
+                },
+            );
+            other.enable_trust().unwrap();
+            while !other.session().workspace_ready() {
+                other.step().await.unwrap();
+            }
+            run_in_new_terminal(&mut other, "shell", None, &[]).await;
+            // A shell that starts may run commands before its prompt.
+            let mut quiet = 0;
+            while quiet < 5 {
+                let idle = other.leave_outcome().await.unwrap().work.is_empty();
+                quiet = if idle { quiet + 1 } else { 0 };
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+
+            let mut device = open_fixture_device(data, engine_root).await;
+            drive_opening_window(
+                &device,
+                run.root(),
+                folder.clone(),
+                Some(Request::Open(folder)),
+                |mut window| async move {
+                    let folder = window.workspace();
+                    window
+                        .snapshots
+                        .wait_for(|snapshot| {
+                            matches!(&snapshot.screen,
+                                Screen::Workspace { runtime_stop: Some(stop), .. }
+                                    if **stop == RuntimeStopControl::Ready)
+                        })
+                        .await
+                        .unwrap();
+                    window
+                        .requests
+                        .send(Request::AskRuntimeStop(folder))
+                        .await
+                        .unwrap();
+                    window
+                        .snapshots
+                        .wait_for(|snapshot| {
+                            assert_eq!(snapshot.notice, None);
+                            match &snapshot.screen {
+                                Screen::Workspace { runtime_stop, .. } => {
+                                    assert!(
+                                        runtime_stop
+                                            .as_deref()
+                                            .is_none_or(|stop| *stop == RuntimeStopControl::Ready)
+                                    );
+                                    false
+                                }
+                                screen => matches!(screen, Screen::RuntimeStopped { .. }),
+                            }
+                        })
+                        .await
+                        .unwrap();
+                },
+            )
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            assert!(runtime.wait().await.unwrap().success());
+        }),
+    )
+    .await
+    .expect("private idle stop fixture deadline");
+}
+
+#[tokio::test]
 async fn the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_name() {
     tokio::time::timeout(
         Duration::from_secs(40),
@@ -972,7 +1084,7 @@ async fn the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_nam
             while !other.session().workspace_ready() {
                 other.step().await.unwrap();
             }
-            run_in_new_terminal(&mut other, "first", "/bin/sleep", &["60"]).await;
+            run_in_new_terminal(&mut other, "first", Some("/bin/sleep"), &["60"]).await;
 
             let mut device = open_fixture_device(data, engine_root).await;
             let other = &mut other;
@@ -988,6 +1100,7 @@ async fn the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_nam
                         request,
                         approved: true,
                     };
+                    let ask = || Request::AskRuntimeStop(folder.clone());
                     window
                         .snapshots
                         .wait_for(|snapshot| {
@@ -997,24 +1110,46 @@ async fn the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_nam
                         })
                         .await
                         .unwrap();
+                    window.requests.send(ask()).await.unwrap();
+                    let (declined, _) = stop_question(&mut window, 1).await;
                     window
                         .requests
-                        .send(Request::AskRuntimeStop(folder.clone()))
+                        .send(Request::AnswerRuntimeStop {
+                            folder: folder.clone(),
+                            request: declined,
+                            approved: false,
+                        })
                         .await
                         .unwrap();
+                    window
+                        .snapshots
+                        .wait_for(|snapshot| {
+                            matches!(&snapshot.screen,
+                                Screen::Workspace { runtime_stop: Some(stop), .. }
+                                    if **stop == RuntimeStopControl::Ready)
+                        })
+                        .await
+                        .unwrap();
+                    window.requests.send(ask()).await.unwrap();
                     let (first, work) = stop_question(&mut window, 1).await;
                     assert_eq!(work, ["sleep"]);
+                    assert_ne!(declined, first);
 
                     // The open question names what starts now, as a new one.
-                    run_in_new_terminal(other, "second", "/usr/bin/tail", &["-f", "/dev/null"])
-                        .await;
+                    run_in_new_terminal(
+                        other,
+                        "second",
+                        Some("/usr/bin/tail"),
+                        &["-f", "/dev/null"],
+                    )
+                    .await;
                     let (second, work) = stop_question(&mut window, 2).await;
                     assert_eq!(work, ["sleep", "tail"]);
                     assert_ne!(first, second);
                     window.requests.send(answer(first)).await.unwrap();
 
                     // An answer that meets work the question did not name yet.
-                    run_in_new_terminal(other, "third", "/bin/cat", &[]).await;
+                    run_in_new_terminal(other, "third", Some("/bin/cat"), &[]).await;
                     window.requests.send(answer(second)).await.unwrap();
                     let (third, work) = stop_question(&mut window, 3).await;
                     assert_eq!(work, ["cat", "sleep", "tail"]);

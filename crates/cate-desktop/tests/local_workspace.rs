@@ -2932,7 +2932,16 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         let snapshot = client.session().core().projection().unwrap().confirmed();
         assert_ne!(snapshot.epoch, epoch);
         assert!(snapshot.document.panels.contains_key(&panel));
-        Box::pin(launch_busy_terminal(client)).await;
+        // Work that starts between the click and the stop is not ended unasked.
+        let idle = Box::pin(workspace.request_runtime_stop(&mut navigation, window))
+            .await
+            .unwrap();
+        assert!(idle.work().is_empty());
+        Box::pin(launch_busy_terminal(workspace.client_mut().unwrap())).await;
+        assert_eq!(
+            Box::pin(workspace.stop_without_work(idle)).await.unwrap(),
+            UpdateOutcome::Busy
+        );
         let stop = Box::pin(workspace.request_runtime_stop(&mut navigation, window))
             .await
             .unwrap();

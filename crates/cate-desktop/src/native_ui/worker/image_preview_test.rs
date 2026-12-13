@@ -320,19 +320,6 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
             };
 
             requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
-            let request = {
-                let shown = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
-                    runtime_stop: Some(control), ..
-                } if matches!(**control, RuntimeStopControl::Confirm { .. }))).await.unwrap();
-                let Screen::Workspace { runtime_stop: Some(control), .. } = &shown.screen else { unreachable!() };
-                let RuntimeStopControl::Confirm { request, .. } = **control else { unreachable!() };
-                request
-            };
-            requests.send(Request::AnswerRuntimeStop {
-                folder: folder.clone(),
-                request,
-                approved: true,
-            }).await.unwrap();
             snapshots.wait_for(|state| matches!(&state.screen, Screen::RuntimeStopped {
                 folder: stopped, ..
             } if stopped == &folder)).await.unwrap();

@@ -342,25 +342,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                 &snapshot.screen,
                 Screen::Workspace { runtime_stop: Some(stop), .. } if **stop == RuntimeStopControl::Ready
             )).await.unwrap();
-            requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
-            let request = {
-                let confirmation = snapshots.wait_for(|snapshot| matches!(
-                    &snapshot.screen,
-                    Screen::Workspace { runtime_stop: Some(stop), .. } if matches!(**stop, RuntimeStopControl::Confirm { .. })
-                )).await.unwrap();
-                let Screen::Workspace { runtime_stop: Some(stop), .. } = &confirmation.screen else {
-                    unreachable!()
-                };
-                let RuntimeStopControl::Confirm { request, .. } = stop.as_ref() else {
-                    unreachable!()
-                };
-                *request
-            };
-            requests.send(Request::AnswerRuntimeStop {
-                folder,
-                request,
-                approved: true,
-            }).await.unwrap();
+            requests.send(Request::AskRuntimeStop(folder)).await.unwrap();
             snapshots.wait_for(|snapshot| matches!(snapshot.screen, Screen::RuntimeStopped { .. })).await.unwrap();
             shutdown.send_replace(true);
         });

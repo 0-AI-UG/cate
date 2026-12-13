@@ -174,22 +174,7 @@ async fn run() {
             assert!(document.document.panels.contains_key(&panel));
         }
         requests
-            .send(Request::AskRuntimeStop(folder.clone()))
-            .await
-            .unwrap();
-        let request = {
-            let shown = snapshots
-                .wait_for(|snapshot| lifecycle_test::stop_confirmation(&snapshot.screen).is_some())
-                .await
-                .unwrap();
-            lifecycle_test::stop_confirmation(&shown.screen).unwrap()
-        };
-        requests
-            .send(Request::AnswerRuntimeStop {
-                folder,
-                request,
-                approved: true,
-            })
+            .send(Request::AskRuntimeStop(folder))
             .await
             .unwrap();
         let shown = snapshots

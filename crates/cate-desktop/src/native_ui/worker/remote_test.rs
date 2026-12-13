@@ -166,13 +166,6 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
             snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace { folder, document: Some(_), .. } if *folder == location)).await.unwrap();
             eprintln!("saved workspace synchronized");
             requests.send(Request::AskRuntimeStop(location.clone())).await.unwrap();
-            let stop = {
-                let state = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace { runtime_stop: Some(control), .. } if matches!(**control, RuntimeStopControl::Confirm { .. }))).await.unwrap();
-                let Screen::Workspace { runtime_stop: Some(control), .. } = &state.screen else { unreachable!() };
-                let RuntimeStopControl::Confirm { request, .. } = **control else { unreachable!() };
-                request
-            };
-            requests.send(Request::AnswerRuntimeStop { folder: location.clone(), request: stop, approved: true }).await.unwrap();
             snapshots.wait_for(|state| matches!(&state.screen, Screen::RuntimeStopped { folder, .. } if *folder == location)).await.unwrap();
             eprintln!("stop accepted");
             while paths.socket().exists() {
@@ -432,35 +425,6 @@ async fn stop_remote_workspace(
 ) {
     requests
         .send(Request::AskRuntimeStop(folder.clone()))
-        .await
-        .unwrap();
-    let request = {
-        let state = snapshots
-            .wait_for(|state| {
-                matches!(&state.screen, Screen::Workspace {
-            folder: opened, runtime_stop: Some(control), ..
-        } if opened == folder && matches!(**control, RuntimeStopControl::Confirm { .. }))
-            })
-            .await
-            .unwrap();
-        let Screen::Workspace {
-            runtime_stop: Some(control),
-            ..
-        } = &state.screen
-        else {
-            unreachable!();
-        };
-        let RuntimeStopControl::Confirm { request, .. } = **control else {
-            unreachable!();
-        };
-        request
-    };
-    requests
-        .send(Request::AnswerRuntimeStop {
-            folder: folder.clone(),
-            request,
-            approved: true,
-        })
         .await
         .unwrap();
     snapshots.wait_for(|state| matches!(&state.screen, Screen::RuntimeStopped { folder: stopped, .. } if stopped == folder)).await.unwrap();

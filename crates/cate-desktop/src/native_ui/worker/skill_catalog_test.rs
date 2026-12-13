@@ -165,21 +165,6 @@ async fn stop_catalog_runtime(
         .send(Request::AskRuntimeStop(folder.clone()))
         .await
         .unwrap();
-    let stop = {
-        let state = snapshots
-            .wait_for(|state| lifecycle_test::stop_confirmation(&state.screen).is_some())
-            .await
-            .unwrap();
-        lifecycle_test::stop_confirmation(&state.screen).unwrap()
-    };
-    requests
-        .send(Request::AnswerRuntimeStop {
-            folder: folder.clone(),
-            request: stop,
-            approved: true,
-        })
-        .await
-        .unwrap();
     let state = snapshots
         .wait_for(|state| matches!(&state.screen, Screen::RuntimeStopped { .. }))
         .await

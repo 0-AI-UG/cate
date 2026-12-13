@@ -426,13 +426,6 @@ async fn the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_
                 .await.expect("the first native workspace did not open");
 
             requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
-            let request = {
-                let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|state|
-                    stop_confirmation(&state.screen).is_some())).await.expect("runtime stop did not offer confirmation").unwrap();
-                stop_confirmation(&shown.screen).unwrap()
-            };
-            requests.send(Request::AnswerRuntimeStop { folder: folder.clone(), request, approved: true })
-                .await.unwrap();
             let stopped = {
                 let shown = tokio::time::timeout(Duration::from_secs(10), snapshots.wait_for(|state|
                     matches!(&state.screen, Screen::RuntimeStopped { folder: shown, .. } if shown == &folder)))

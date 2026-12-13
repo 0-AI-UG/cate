@@ -373,6 +373,8 @@ pub struct StopStatus {
     pub readiness: Readiness,
     pub clients: u32,
     pub membership_revision: u64,
+    /// Processes run or texts are open. In a confirmed stop, whether running
+    /// work may end: without it the runtime answers busy when work runs.
     pub busy: bool,
 }
 

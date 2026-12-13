@@ -279,9 +279,12 @@ stop, which other devices are connected and what runs. The client asks the perso
 first when leaving would stop running work.
 
 A deliberate stop confirms the affected work, flushes state, terminates process
-trees and tells every client why it stopped. A question that stays open beside
-the workspace follows what runs there. Approving it when work runs elsewhere
-than it named asks again instead of stopping. Clients do not automatically restart
+trees and tells every client why it stopped. When no work runs there is nothing
+to ask, also with other clients connected or a shell at its prompt. The runtime
+then refuses if work started since the client looked, and the client asks after
+all. A question that stays open beside the workspace follows what runs there.
+Approving it when work runs elsewhere than it named asks again instead of
+stopping. Clients do not automatically restart
 a deliberately stopped workspace. Crash, idle stop and update restart use the
 normal reconnect policy. Quitting leaves every workspace; it never sends a stop.
 

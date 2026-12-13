@@ -59,6 +59,7 @@ use cate_protocol::{
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
+    runtime_rpc::UpdateOutcome,
     terminal_rpc::LaunchPalette,
 };
 use cate_transport::machine::SshTarget;
@@ -132,6 +133,7 @@ pub(super) use windows::{WindowOpener, WindowPorts};
 pub(in crate::native_ui) use browser_page::AutofillOffer;
 
 const WINDOW: NonZeroU64 = NonZeroU64::MIN;
+const EDITOR_HOLDS_STOP: &str = "Finish the open editor action before stopping the runtime.";
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct CanvasDemand {
@@ -2821,14 +2823,39 @@ impl Owner {
                 Some(Request::AskRuntimeStop(requested))
                     if requested == folder && stop_available && stop_prompt.is_none() =>
                 {
-                    match Box::pin(connection.request_runtime_stop(navigation, WINDOW)).await {
+                    let current =
+                        match Box::pin(connection.request_runtime_stop(navigation, WINDOW)).await {
+                            // Nothing ends, so there is nothing to ask.
+                            Ok(current) if current.work().is_empty() => {
+                                if !files.can_leave_editor() {
+                                    notice = Some(EDITOR_HOLDS_STOP.into());
+                                    continue;
+                                }
+                                match Box::pin(connection.stop_without_work(current)).await {
+                                    Ok(UpdateOutcome::Committed) => {
+                                        notice = None;
+                                        continue;
+                                    }
+                                    // Work started meanwhile.
+                                    Ok(_) => {
+                                        Box::pin(
+                                            connection.request_runtime_stop(navigation, WINDOW),
+                                        )
+                                        .await
+                                    }
+                                    Err(error) => Err(error),
+                                }
+                            }
+                            current => current,
+                        };
+                    match current {
                         Ok(displayed) => {
                             stop_prompt =
                                 Some(StopQuestion::new(next_request(next_prompt)?, displayed));
                             notice = None;
                         }
                         Err(error) => {
-                            notice = Some(format!("Could not check runtime stop. {error}"))
+                            notice = Some(format!("Could not stop the workspace. {error}"))
                         }
                     }
                 }
@@ -2842,9 +2869,7 @@ impl Owner {
                         .is_some_and(|question| question.request == request) =>
                 {
                     if approved && !files.can_leave_editor() {
-                        notice = Some(
-                            "Finish the open editor action before stopping the runtime.".into(),
-                        );
+                        notice = Some(EDITOR_HOLDS_STOP.into());
                         continue;
                     }
                     let Some(question) = stop_prompt.take() else {
@@ -2869,9 +2894,7 @@ impl Owner {
                         Err(error) => Err(error),
                     };
                     notice = match answered {
-                        Ok(None | Some(cate_protocol::runtime_rpc::UpdateOutcome::Committed)) => {
-                            None
-                        }
+                        Ok(None | Some(UpdateOutcome::Committed)) => None,
                         Ok(Some(_)) => {
                             Some("The runtime changed. Check its stop status again.".into())
                         }

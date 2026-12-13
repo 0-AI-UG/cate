@@ -163,12 +163,7 @@ async fn exercise_document_export(
                 &snapshot.screen, Screen::Workspace { runtime_stop: Some(stop), .. }
                     if **stop == RuntimeStopControl::Ready
             )).await.unwrap();
-            requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
-            let request = {
-                let shown = snapshots.wait_for(|snapshot| lifecycle_test::stop_confirmation(&snapshot.screen).is_some()).await.unwrap();
-                lifecycle_test::stop_confirmation(&shown.screen).unwrap()
-            };
-            requests.send(Request::AnswerRuntimeStop { folder, request, approved: true }).await.unwrap();
+            requests.send(Request::AskRuntimeStop(folder)).await.unwrap();
             snapshots.wait_for(|snapshot| matches!(snapshot.screen, Screen::RuntimeStopped { .. })).await.unwrap();
             shutdown.send_replace(true);
             copy

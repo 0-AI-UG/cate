@@ -2318,17 +2318,10 @@ impl LocalReconnectSession {
         &mut self,
         status: &cate_protocol::runtime_rpc::StopStatus,
     ) -> io::Result<cate_protocol::runtime_rpc::UpdateOutcome> {
-        use cate_protocol::runtime_rpc as rpc;
-        if status.readiness != rpc::Readiness::Idle {
-            self.session
-                .runtime_request::<rpc::CommitConfirmedStop>(status)
-                .await
-        } else {
-            self.session
-                .runtime_request::<rpc::CommitIdleStop>(status)
-                .await
-        }
-        .map_err(io::Error::other)
+        self.session
+            .runtime_request::<cate_protocol::runtime_rpc::CommitConfirmedStop>(status)
+            .await
+            .map_err(io::Error::other)
     }
 
     /// Stops the connected runtime for everyone, with its running work. The
