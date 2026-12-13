@@ -31,6 +31,8 @@ use std::{cell::Cell, rc::Rc};
 const TAB_HEIGHT: f32 = 24.0;
 const PINNED_TAB_WIDTH: f32 = 28.0;
 const BROWSER_CONTEXT: &str = "CateBrowserPanel";
+/// A Browser's web page itself has the keyboard.
+pub(super) const WEB_PAGE: &str = "CateBrowserPanel > CateBrowserKeyboard";
 
 actions!(
     cate_browser_panel,

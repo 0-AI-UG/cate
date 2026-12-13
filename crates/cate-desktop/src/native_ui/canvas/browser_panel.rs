@@ -1,4 +1,7 @@
-use super::{WorkspaceCanvas, panel_of_kind, surface_picker::panel_opening};
+use super::{
+    WorkspaceCanvas, layout_history::history_direction, panel_of_kind,
+    surface_picker::panel_opening,
+};
 use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
@@ -1227,6 +1230,11 @@ impl WorkspaceCanvas {
                     return;
                 }
                 let Some(key) = page_key(stroke) else {
+                    // The page's own key ends here: the menu bar would take
+                    // it next. The host has no record for keys with modifiers.
+                    if history_direction(stroke).is_some() || shortcuts::page_keeps(stroke, cx) {
+                        cx.stop_propagation();
+                    }
                     return;
                 };
                 let Some(focus) = view.browser_keyboard_focus(&key_panel, window, cx) else {

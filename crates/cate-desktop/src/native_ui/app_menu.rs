@@ -85,6 +85,7 @@ pub(super) fn install(cx: &mut App) {
     });
     cx.bind_keys(key_bindings());
     cx.bind_keys(super::shortcuts::canvas_key_bindings());
+    cx.bind_keys(super::shortcuts::page_key_bindings());
     cx.set_menus(menus());
 }
 

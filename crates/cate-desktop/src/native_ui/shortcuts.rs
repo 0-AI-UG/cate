@@ -19,7 +19,7 @@ use cate_model::{
     PanelClaim,
     interaction::{CANVAS_ACTIONS, CanvasActionSpec, Shortcut},
 };
-use gpui_kit::{App, Global, KeyBinding, Keystroke, OperatingSystem, Unbind};
+use gpui_kit::{App, Global, KeyBinding, Keystroke, NoAction, OperatingSystem, Unbind};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{LazyLock, Mutex},
@@ -67,6 +67,15 @@ impl Rebindable {
         }
     }
 
+    /// Whether a web page with the keyboard keeps this action's key, like a
+    /// legacy key policy or panel claim without `fromGuests`.
+    fn page_keeps(&self) -> bool {
+        match &self.runs {
+            Runs::Shell(_) => PAGE_KEEPS.contains(&self.id),
+            Runs::Canvas(spec) => spec.yields_to_text || spec.no_repeat,
+        }
+    }
+
     /// Everything the keymap holds for this action on `chord`: what runs it,
     /// what the menu bar shows and what a focused Browser does with it.
     fn bindings(&self, chord: &'static str) -> Vec<(&'static str, KeyBinding)> {
@@ -75,6 +84,12 @@ impl Rebindable {
                 let mut bindings = vec![(chord, bind(chord))];
                 if self.id == "renamePanel" {
                     bindings.push((chord, rename_menu_label(chord)));
+                }
+                // After what runs it, because the later of two equally deep
+                // bindings wins.
+                if self.page_keeps() {
+                    let page = KeyBinding::new(chord, NoAction {}, Some(browser_tabs::WEB_PAGE));
+                    bindings.push((chord, page));
                 }
                 bindings
             }
@@ -106,6 +121,31 @@ pub(super) fn canvas_key_bindings() -> Vec<KeyBinding> {
         .map(|(_, binding)| binding)
         .collect()
 }
+
+/// The launch bindings that leave a key to the web page with the keyboard.
+/// They follow the bindings of the actions themselves.
+pub(super) fn page_key_bindings() -> Vec<KeyBinding> {
+    REBINDABLE
+        .iter()
+        .filter(|entry| matches!(entry.runs, Runs::Shell(_)))
+        .flat_map(|entry| entry.bindings(entry.default))
+        .map(|(_, binding)| binding)
+        .filter(|binding| gpui_kit::is_no_action(binding.action()))
+        .collect()
+}
+
+/// The shell actions whose key a web page keeps: those that yield to text,
+/// those only a Files panel claims and those a held key must not repeat.
+const PAGE_KEEPS: [&str; 8] = [
+    "openFolder",
+    "openRepository",
+    "saveFile",
+    "toggleFileExplorer",
+    "toggleSearch",
+    "closeOtherTabs",
+    "openWorktreeMenu",
+    "toggleKeepAwake",
+];
 
 macro_rules! rebindable {
     ($id:literal, $title:literal, $default:literal, $action:expr) => {
@@ -434,24 +474,43 @@ pub(super) fn renames_with_reload_key(cx: &App) -> bool {
         .is_none_or(|chord| chord.as_deref() == Some("cmd-r"))
 }
 
-/// The canvas action `stroke` runs now.
-pub(super) fn canvas_action(stroke: &Keystroke, cx: &App) -> Option<&'static CanvasActionSpec> {
-    static DEFAULTS: Chords = Chords::new();
-    let applied = cx
-        .try_global::<Applied>()
-        .map_or(&DEFAULTS, |applied| &applied.0);
-    canvas_action_in(applied, stroke)
+/// Whether `stroke` is the key of an action that leaves it to a web page
+/// with the keyboard.
+pub(super) fn page_keeps(stroke: &Keystroke, cx: &App) -> bool {
+    page_keeps_in(applied_chords(cx), stroke)
 }
 
-/// An action's own key first, then the fixed aliases of the bound actions.
-fn canvas_action_in(applied: &Chords, stroke: &Keystroke) -> Option<&'static CanvasActionSpec> {
-    let pressed = spelled(
+fn page_keeps_in(applied: &Chords, stroke: &Keystroke) -> bool {
+    let pressed = pressed_chord(stroke);
+    REBINDABLE
+        .iter()
+        .any(|entry| entry.page_keeps() && applied_chord(applied, entry) == Some(pressed.as_str()))
+}
+
+/// The canvas action `stroke` runs now.
+pub(super) fn canvas_action(stroke: &Keystroke, cx: &App) -> Option<&'static CanvasActionSpec> {
+    canvas_action_in(applied_chords(cx), stroke)
+}
+
+fn applied_chords(cx: &App) -> &Chords {
+    static DEFAULTS: Chords = Chords::new();
+    cx.try_global::<Applied>()
+        .map_or(&DEFAULTS, |applied| &applied.0)
+}
+
+fn pressed_chord(stroke: &Keystroke) -> String {
+    spelled(
         stroke.modifiers.control,
         stroke.modifiers.alt,
         stroke.modifiers.shift,
         stroke.modifiers.platform,
         &stroke.key,
-    );
+    )
+}
+
+/// An action's own key first, then the fixed aliases of the bound actions.
+fn canvas_action_in(applied: &Chords, stroke: &Keystroke) -> Option<&'static CanvasActionSpec> {
+    let pressed = pressed_chord(stroke);
     let bound: Vec<_> = REBINDABLE
         .iter()
         .filter_map(|entry| match entry.runs {
@@ -552,7 +611,94 @@ mod tests {
         let mut bindings: Vec<KeyBinding> = super::super::palette::shell_key_bindings().into();
         bindings.extend(super::super::app_menu::key_bindings());
         bindings.extend(canvas_key_bindings());
+        bindings.extend(page_key_bindings());
         Keymap::new(bindings)
+    }
+
+    /// Whether the app keymap runs something for `chord` with the keyboard
+    /// in these contexts.
+    fn app_runs(keymap: &Keymap, chord: &str, contexts: &[&str]) -> bool {
+        let contexts: Vec<_> = contexts
+            .iter()
+            .map(|context| KeyContext::parse(context).unwrap())
+            .collect();
+        !keymap
+            .bindings_for_input(&[keystroke(chord)], &contexts)
+            .0
+            .is_empty()
+    }
+
+    const PAGE: [&str; 3] = ["Workspace", "CateBrowserPanel", "CateBrowserKeyboard"];
+
+    /// The legacy `hasKeyPolicy` or claim without `fromGuests`.
+    #[test]
+    fn a_web_page_keeps_the_same_default_keys_as_in_electron() {
+        let kept = [
+            "openFolder",
+            "saveFile",
+            "toggleFileExplorer",
+            "closeOtherTabs",
+            "toggleSearch",
+            "openRepository",
+            "openWorktreeMenu",
+            "toggleKeepAwake",
+            "autoLayout",
+            "tidyGrid",
+            "navigateUp",
+            "navigateDown",
+            "navigateLeft",
+            "navigateRight",
+            "panUp",
+            "panDown",
+            "panLeft",
+            "panRight",
+            "deleteNode",
+            "selectAllNodes",
+            "deleteSelection",
+            "toggleTool",
+            "toggleCanvasToolbar",
+        ];
+        let keymap = defaults();
+        for entry in REBINDABLE.iter() {
+            let keeps = kept.contains(&entry.id);
+            let stroke = keystroke(entry.default);
+            assert_eq!(
+                page_keeps_in(&Chords::new(), &stroke),
+                keeps,
+                "{}",
+                entry.id
+            );
+            if matches!(entry.runs, Runs::Shell(_)) {
+                assert_eq!(
+                    app_runs(&keymap, entry.default, &PAGE),
+                    !keeps,
+                    "{}",
+                    entry.id
+                );
+                // The tabs, the toolbar and the address are not the page.
+                assert!(app_runs(&keymap, entry.default, &PAGE[..2]), "{}", entry.id);
+                assert!(
+                    app_runs(&keymap, entry.default, &[PAGE[0], PAGE[2]]),
+                    "{}",
+                    entry.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_recorded_key_is_left_to_a_web_page_and_frees_the_old_one() {
+        let mut preferences = ShortcutPreferences::default();
+        record(&mut preferences, "openFolder", "cmd-j");
+        record(&mut preferences, "newWindow", "shift-cmd-o");
+        let mut keymap = defaults();
+        let mut applied = Chords::new();
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert_eq!(label(&keymap, "openFolder").as_deref(), Some("j"));
+        assert!(page_keeps_in(&applied, &keystroke("cmd-j")));
+        assert!(!app_runs(&keymap, "cmd-j", &PAGE) && app_runs(&keymap, "cmd-j", &PAGE[..2]));
+        assert!(!page_keeps_in(&applied, &keystroke("shift-cmd-o")));
+        assert!(app_runs(&keymap, "shift-cmd-o", &PAGE));
     }
 
     #[test]

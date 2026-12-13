@@ -1344,6 +1344,8 @@ button acts on its own tab identity, including when another tab is selected.
 Desktop sends ordinary text and editing keys to its focused Browser page.
 The host dispatches them to that page's focused element, and Desktop
 retires queued keys when the page or its focus changes.
+The host protocol has no record for a key with Command, Control, Option or
+a shifted arrow, so Desktop drops those the page keeps (12.4).
 When the WebView commits a different top-level URL, the host holds its
 frames until Desktop submits the URL against the displayed tab's confirmed
 generation and the runtime accepts it. Desktop then asks the host to adopt
@@ -1821,6 +1823,12 @@ A panel type claims shared actions in its definition. While such a panel is
 focused, its view takes the action from a key, the menu bar or the palette: Files
 takes Save, Toggle File Explorer and Find in Files, a Browser takes zoom. Without
 a claiming panel, zoom acts on the canvas and the Files actions do nothing.
+
+A Browser's web page with the keyboard keeps the keys of Undo and Redo, of
+actions that yield to text, of actions a Files panel claims and of actions a held
+key must not repeat. Neither the app nor the menu bar runs them. Zoom, the
+command palette, a new or closed panel and Close Window work from a page, and so
+do actions without such a rule. A menu or palette pick always runs.
 
 A desktop app whose interface stops answering is asked about in a native alert
 shown by a separate process: keep waiting, or reload. Reloading ends the app and

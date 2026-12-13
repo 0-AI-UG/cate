@@ -52,7 +52,7 @@ impl WorkspaceCanvas {
     }
 }
 
-fn history_direction(keystroke: &Keystroke) -> Option<LayoutHistoryDirection> {
+pub(super) fn history_direction(keystroke: &Keystroke) -> Option<LayoutHistoryDirection> {
     let modifiers = keystroke.modifiers;
     (keystroke.key == "z"
         && modifiers.platform

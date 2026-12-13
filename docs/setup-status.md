@@ -649,6 +649,10 @@ in Git history and the sibling checkout.
 - Whole-document PDF Command-A and Command-C.
 - Public routing and system proxy acceptance, including authenticated
   upstream proxies and PAC. A reusable producer pool remains pending.
+- A web page gets no key with Command, Control or Option, no shifted arrow
+  and no Escape or Page Down, so its own shortcuts do not run: the private
+  host protocol has no record for them. Desktop no longer runs an app action
+  for the keys a page keeps.
 - A failed page shows "Failed to load page" without the reason: the host
   protocol carries no load error string to the desktop.
 - Legacy parity still to compare: screenshot with drag preview, related

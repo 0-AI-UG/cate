@@ -306,6 +306,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - A new Browser or browser tab in the Rust desktop puts the keyboard in its address field, as in Electron.
 - Shortcuts changed in the Rust desktop's Settings work from the start of the app again, not only after the next change.
+- With the keyboard in a web page in the Rust desktop, Command-Z no longer undoes a change to the canvas, and the keys for Open Folder, Repository, Close Other Tabs, Parallel Worktrees and Toggle Keep Awake no longer run them, as in Electron.
 - Typing on right after Command-S in the Rust desktop no longer stops the save. The file gets the text as it was at Command-S, and what you typed later stays unsaved.
 
 - Command-S right after typing in the Rust desktop is no longer lost now and then. When a save cannot happen, the Editor says why until you save again.
