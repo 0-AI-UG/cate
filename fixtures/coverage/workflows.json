@@ -12854,8 +12854,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/settings_pages/phase2_shortcut_registry.rs",
-          "test": "restoring_shortcut_defaults_persists_only_the_unknown_action_override",
-          "gap": "native-shortcut-storage-does-not-elide-default-bindings"
+          "test": "restoring_shortcut_defaults_persists_only_the_unknown_action_override"
         },
         {
           "source": {
@@ -50225,6 +50224,30 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_files"
+        },
+        {
+          "source": {
+            "line": 236,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "save_right_after_typing_is_kept_while_the_own_edit_is_captured_again"
+        },
+        {
+          "source": {
+            "line": 236,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "save_during_an_own_save_writes_the_newer_text_or_nothing_twice"
+        },
+        {
+          "source": {
+            "line": 236,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "a_save_that_cannot_happen_says_so_until_save_is_used_again"
         },
         {
           "source": {
