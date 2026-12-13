@@ -1,7 +1,8 @@
 use cate_foundation::{
     EngineReleaseChannel,
     macos_app_update::{
-        self, Activation, DesktopLaunchProfile, FeedSource, Installation, Result, VerifiedFeed,
+        self, Activation, DesktopLaunchProfile, FeedSource, Installation, Phase, Result,
+        VerifiedFeed,
     },
     open_archive_directory,
 };
@@ -18,6 +19,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 const INSTALLATION_LOCK_RETRY: Duration = Duration::from_millis(250);
 
 /// Explicit inputs for a managed installation and one durable feed record.
+#[derive(Clone)]
 pub struct DesktopAppUpdateConfig {
     pub installation: PathBuf,
     pub records: PathBuf,
@@ -81,6 +83,42 @@ impl DesktopAppUpdates {
         };
         *next = Instant::now();
         true
+    }
+
+    /// Follow another feed, with its own records, and check it now. A staged
+    /// update stays: nothing checks again after staging.
+    pub fn follow(
+        &mut self,
+        channel: EngineReleaseChannel,
+        manifest_url: &str,
+        signature_url: &str,
+        records: PathBuf,
+    ) -> bool {
+        if !matches!(self.state, State::Scheduled(_) | State::Staging(_)) {
+            return false;
+        }
+        self.config = Arc::new(DesktopAppUpdateConfig {
+            channel,
+            manifest_url: manifest_url.to_owned(),
+            signature_url: signature_url.to_owned(),
+            records,
+            ..(*self.config).clone()
+        });
+        self.state = State::Scheduled(Instant::now());
+        true
+    }
+
+    /// The product version of the staged update.
+    pub fn staged_version(&self) -> Option<&str> {
+        match &self.state {
+            State::Ready(feed) => feed.candidate_version(),
+            _ => None,
+        }
+    }
+
+    /// Accept this app if it was installed while Cate quit.
+    pub fn confirm_installed(&self) -> Result<bool> {
+        Installation::open(&self.config.installation)?.confirm_installed()
     }
 
     /// Drop the current transfer and retry on the next scheduled check.
@@ -252,6 +290,11 @@ pub struct DesktopAppRestart {
 }
 
 impl DesktopAppRestart {
+    /// Install the staged app while Cate quits, without starting it.
+    pub fn install(self) -> Result<Phase> {
+        macos_app_update::install_feed(&self.installation, self.feed)
+    }
+
     pub async fn activate(
         self,
         data: &Path,

@@ -110,6 +110,8 @@ use tokio::{
 
 const WRITE: Duration = Duration::from_secs(5);
 const DOWNLOAD: Duration = Duration::from_secs(30);
+/// How long a runtime that may be gone has to say anything.
+const ALIVE: Duration = Duration::from_secs(5);
 const MAX_EFFECTS: usize = 8;
 /// Main windows on one device that can show the same workspace at once.
 const MAX_WINDOW_SLOTS: usize = 8;
@@ -432,6 +434,10 @@ pub struct LocalDocumentSession {
     presence_observed: Option<Instant>,
     requests: ControlRequests,
     next_runtime_rpc: u64,
+    next_alive_check: u64,
+    /// The runtime was asked whether it is still there and must say anything
+    /// by then.
+    alive_by: Option<Instant>,
     runtime_reply: Option<RuntimeWaiter>,
     repository_lane: repository_requests::RepositoryLane,
     file_imports: file_import::FileImports,
@@ -596,6 +602,8 @@ impl LocalDocumentSession {
             presence_observed: None,
             requests: ControlRequests::default(),
             next_runtime_rpc: 0,
+            next_alive_check: 0,
+            alive_by: None,
             runtime_reply: None,
             repository_lane: Default::default(),
             file_imports: file_import::FileImports::default(),
@@ -1511,12 +1519,12 @@ impl LocalDocumentSession {
     ) -> Result<FileReadId, FileConnectionIssue> {
         self.files.read_handoff_owned(proof, max_bytes)
     }
-    pub(crate) fn read_repository_images_owned(
+    pub(crate) fn read_repository_sides_owned(
         &mut self,
         checkout: Option<cate_protocol::repository_rpc::WorktreeRepositorySelection>,
         diff: cate_protocol::repository_rpc::DiffRequest,
     ) -> Result<FileReadId, FileConnectionIssue> {
-        self.files.read_repository_images_owned(checkout, diff)
+        self.files.read_repository_sides_owned(checkout, diff)
     }
     pub(crate) fn read_file_owned_with_source(
         &mut self,
@@ -1985,7 +1993,7 @@ impl LocalDocumentSession {
     ) -> Result<bool, DocumentTransportError> {
         use cate_client::{RepositoryReviewRequest, ReviewRequestId};
         use cate_protocol::repository_rpc::{
-            ChangeArea, ChangedFile, ChangedFiles, Comparison, Diff, FilteredChangedFiles,
+            ChangeArea, ChangedFile, ChangedFileList, ChangedFiles, Comparison, Diff, FilteredChangedFiles,
             WorktreeChangedFiles, WorktreeCommitChanges, WorktreeCommitRequest,
             WorktreeComparisonRequest, WorktreeDiff, WorktreeDiffRequest, WorktreeStatus,
         };
@@ -2039,17 +2047,22 @@ impl LocalDocumentSession {
                                     )
                                     .await?
                                 } else {
-                                    self.runtime_request::<WorktreeStatus>(checkout)
-                                        .await?
-                                        .changes
-                                        .into_iter()
-                                        .filter(|row| row.area == area)
-                                        .map(|row| ChangedFile {
-                                            path: row.path,
-                                            previous_path: row.previous_path,
-                                            kind: row.kind,
-                                        })
-                                        .collect()
+                                    let status = self
+                                        .runtime_request::<WorktreeStatus>(checkout)
+                                        .await?;
+                                    ChangedFileList {
+                                        files: status
+                                            .changes
+                                            .into_iter()
+                                            .filter(|row| row.area == area)
+                                            .map(|row| ChangedFile {
+                                                path: row.path,
+                                                previous_path: row.previous_path,
+                                                kind: row.kind,
+                                            })
+                                            .collect(),
+                                        truncated: status.truncated,
+                                    }
                                 }
                             }
                             Comparison::Commits { old, new } => {
@@ -2106,6 +2119,26 @@ impl LocalDocumentSession {
         self.cancel_abandoned_runtime_poll()?;
         let receive = self.queue_runtime_request::<M>(params)?;
         self.receive_runtime_reply::<M>(receive).await
+    }
+
+    /// Asks a runtime whose connection may be dead without this client knowing
+    /// (after sleep or a network change) for any answer. Silence fails the
+    /// connection at its next step after [`ALIVE`].
+    pub(crate) fn check_alive(&mut self) -> Result<(), DocumentTransportError> {
+        if self.control.is_none() || self.alive_by.is_some() {
+            return Ok(());
+        }
+        let id = self
+            .next_alive_check
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("connection check IDs exhausted"))?;
+        let message =
+            cate_protocol::runtime_rpc::LifetimePolicy::request(id, &()).map_err(io::Error::other)?;
+        self.queue_control(RequestOwner::Alive, message)?;
+        self.next_alive_check = id;
+        self.alive_by = Some(Instant::now() + ALIVE);
+        self.changed();
+        Ok(())
     }
 
     async fn receive_runtime_reply<M: RpcMethod>(
@@ -2363,7 +2396,12 @@ impl LocalDocumentSession {
         Ok(())
     }
     fn next_deadline(&self) -> Option<Instant> {
-        self.deadlines.values().copied().chain(self.writing).min()
+        self.deadlines
+            .values()
+            .copied()
+            .chain(self.writing)
+            .chain(self.alive_by)
+            .min()
     }
     fn expire(
         &mut self,
@@ -2372,6 +2410,13 @@ impl LocalDocumentSession {
         let now = Instant::now();
         if self.writing.is_some_and(|at| at <= now) {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "document write deadline").into());
+        }
+        if self.alive_by.is_some_and(|at| at <= now) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "The workspace runtime stopped answering",
+            )
+            .into());
         }
         let expired: Vec<_> = self
             .deadlines
@@ -2387,6 +2432,8 @@ impl LocalDocumentSession {
                     self.core.request_expired(generation, origin.id);
                     progress = DocumentTransportProgress::Deadline;
                 }
+                // Its own, longer deadline decides.
+                RequestOwner::Alive => {}
                 RequestOwner::RuntimeUpdate => {
                     self.runtime_reply.take();
                     self.awaiting_shutdown_commit = false;
@@ -2831,6 +2878,7 @@ impl LocalDocumentSession {
         }
         self.deadlines.clear();
         self.writing = None;
+        self.alive_by = None;
         self.declaration = None;
         if let Some(generation) = self.generation.take() {
             self.core.connection_lost(generation);
@@ -3409,6 +3457,7 @@ impl LocalDocumentSession {
                     Some(Frame::Binary(_)) => return Err(io::Error::new(io::ErrorKind::InvalidData,"binary payload on document control stream").into()),
                     None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof,"document control stream closed").into()),
                 };
+                self.alive_by = None;
                 if let Message::RuntimeStopped(notice) = message {
                     if self.core.state() == cate_client::DocumentConnectionState::Live
                         && self.core.projection().is_some_and(|projection| projection.confirmed().epoch != notice.epoch)
@@ -3431,6 +3480,7 @@ impl LocalDocumentSession {
                         }
                         Ok(DocumentTransportProgress::Received)
                     }
+                    RequestOwner::Alive=>Ok(DocumentTransportProgress::Received),
                     RequestOwner::RuntimeUpdate=>{
                         self.awaiting_shutdown_commit = false;
                         if let Some(waiter) = self.runtime_reply.take() {

@@ -26,7 +26,7 @@ use super::{
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
         create_related_panel, edit_dock,
     },
-    machine_folder::{MachineFolderAction, MachineFolderScreen},
+    machine_folder::{MachineFolderAction, MachineFolderScreen, MachineInstall},
     pull_requests::PullRequestsIntent,
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
@@ -37,8 +37,8 @@ use super::{
     },
     terminal_keys::TerminalInput,
     terminal_session::{
-        TerminalCopyResult, TerminalCopyScope, TerminalPanes, TerminalScroll, TerminalSearchAction,
-        TerminalViews,
+        TerminalCopyResult, TerminalCopyScope, TerminalFit, TerminalPanes, TerminalScroll,
+        TerminalSearchAction, TerminalViews,
     },
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycle, WorktreeLifecycleScreen},
 };
@@ -244,6 +244,13 @@ pub(super) enum Request {
     ToggleCanvasSnapping,
     ToggleCanvasPlacementPicker,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
+    ToggleWorktreeTint,
+    ToggleBetaUpdates,
+    /// Where the person looks on a workspace's canvases, kept on this device.
+    RememberCanvasViews {
+        workspace: DesktopWorkspace,
+        views: cate_desktop::CanvasViews,
+    },
     ToggleWarnBeforeQuit,
     ChangeNotificationPreference(NotificationPreferenceChange),
     /// Persist this device's theme choice (the view already shows it).
@@ -555,6 +562,14 @@ pub(super) enum Request {
         scope: cate_protocol::agent_rpc::ReviewPromptRequest,
         operation: Box<cate_model::Operation>,
     },
+    /// Opens what the connected panels of `source` tell its agent in the new
+    /// Editor of `operation`.
+    PreviewContext {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        source: cate_model::PanelId,
+        operation: Box<cate_model::Operation>,
+    },
     /// Settings › GitHub opened or closed, or one of its buttons.
     GitHubAccount {
         folder: DesktopWorkspace,
@@ -593,7 +608,8 @@ pub(super) enum Request {
     },
     FitTerminal {
         panel: cate_model::PanelId,
-        cursor: cate_protocol::terminal_screen::Cursor,
+        epoch: cate_model::EpochId,
+        terminal: u64,
         size: cate_protocol::terminal_screen::Size,
     },
 }
@@ -673,12 +689,19 @@ pub(super) struct Snapshot {
     pub ssh_prompt: Option<Arc<ssh_prompt::Prompt>>,
     /// The machine folder dialog, while it shows.
     pub machine_folder: Option<Arc<MachineFolderScreen>>,
+    /// The runtime install the opening workspace's machine waits for.
+    pub machine_install: Option<MachineInstall>,
     /// Why the last Join Workspace failed, for its inline field.
     pub join_error: Option<Arc<str>>,
     pub canvas_snapping: bool,
     /// Settings › Canvas's "Recommend where new panels go".
     pub canvas_placement_picker: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
+    pub worktree_tint: bool,
+    /// Where this device last looked on each workspace's canvases.
+    pub canvas_views: Arc<Vec<(DesktopWorkspace, cate_desktop::CanvasViews)>>,
+    /// This device follows the beta feed (Settings › Updates).
+    pub beta_updates: bool,
     /// Settings › General's "Warn before quit".
     pub warn_before_quit: bool,
     pub notification_settings: Option<NotificationSettings>,
@@ -712,10 +735,14 @@ impl Snapshot {
             notice: None,
             ssh_prompt: None,
             machine_folder: None,
+            machine_install: None,
             join_error: None,
             canvas_snapping: false,
             canvas_placement_picker: true,
             canvas_grid_style: Default::default(),
+            worktree_tint: false,
+            canvas_views: Arc::default(),
+            beta_updates: false,
             warn_before_quit: false,
             notification_settings: None,
             appearance: None,
@@ -1089,6 +1116,12 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
         });
+        publish(&updates, workspaces.worktree_tint().await, |s| {
+            &mut s.worktree_tint
+        });
+        publish(&updates, workspaces.beta_updates().await, |s| {
+            &mut s.beta_updates
+        });
         publish(&updates, workspaces.warn_before_quit().await, |s| {
             &mut s.warn_before_quit
         });
@@ -1147,8 +1180,10 @@ impl Owner {
         in_front: watch::Receiver<bool>,
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
-        let mut open = KeptWorkspaces::default();
+        let mut open = KeptWorkspaces::new(workspaces.connection_hints().clone());
         let kept = kept::observe(open.subscribe(), self.updates.clone());
+        let reconnecting =
+            kept::reconnect_running(open.connections(), workspaces, self.updates.subscribe());
         let running = workspace_activity::observe_running(
             workspaces.running_here(),
             self.updates.clone(),
@@ -1158,6 +1193,7 @@ impl Owner {
             result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},
             never = kept => match never {},
+            never = Box::pin(reconnecting) => match never {},
             never = running => match never {},
         };
         result.and(open.finish(self.quit_blockers.restarting()).await)
@@ -1181,6 +1217,15 @@ impl Owner {
         if let Ok(enabled) = workspaces.canvas_placement_picker().await {
             self.updates
                 .send_modify(|snapshot| snapshot.canvas_placement_picker = enabled);
+        }
+        if let Ok(enabled) = workspaces.worktree_tint().await {
+            self.updates
+                .send_modify(|snapshot| snapshot.worktree_tint = enabled);
+        }
+        self.read_canvas_views(workspaces).await;
+        if let Ok(enabled) = workspaces.beta_updates().await {
+            self.updates
+                .send_modify(|snapshot| snapshot.beta_updates = enabled);
         }
         match workspaces.canvas_grid_style().await {
             Ok(style) => self
@@ -1366,6 +1411,23 @@ impl Owner {
                     }
                     Request::SetCanvasGridStyle(style) => {
                         let notice = self.set_canvas_grid_style(workspaces, style).await;
+                        self.updates
+                            .send_modify(|snapshot| snapshot.notice = notice);
+                        continue;
+                    }
+                    Request::RememberCanvasViews { workspace, views } => {
+                        self.remember_canvas_views(workspaces, workspace, views)
+                            .await;
+                        continue;
+                    }
+                    Request::ToggleBetaUpdates => {
+                        let notice = self.toggle_beta_updates(workspaces).await;
+                        self.updates
+                            .send_modify(|snapshot| snapshot.notice = notice);
+                        continue;
+                    }
+                    Request::ToggleWorktreeTint => {
+                        let notice = self.toggle_worktree_tint(workspaces).await;
                         self.updates
                             .send_modify(|snapshot| snapshot.notice = notice);
                         continue;
@@ -1572,8 +1634,11 @@ impl Owner {
                 && !matches!(&intent, WorkspaceOpen::Kept(_))
             {
                 self.show(Screen::Opening, None);
+                let install = remote::InstallFollower::new(workspaces, target);
+                let updates = self.updates.clone();
                 let result = match self.remote_startup(workspaces, target.clone()) {
                     Ok(startup) => {
+                        let startup = install.show(target.label(), updates, startup);
                         self.await_remote(
                             workspaces,
                             drive_state.open,
@@ -1594,7 +1659,19 @@ impl Owner {
                     }
                     Err(error) => {
                         self.close_ssh_scope().await;
-                        self.show(Screen::Welcome, Some(error.to_string()));
+                        // Like any connection that is not made: why, and
+                        // Try again.
+                        self.show(
+                            Screen::OpeningFailed {
+                                folder: opened.clone(),
+                                problem: Box::new(cate_desktop::ConnectionProblem::Unreachable {
+                                    detail: error.to_string(),
+                                    explanation: Some(error.to_string()),
+                                }),
+                            },
+                            None,
+                        );
+                        failed_open = Some(opened);
                         continue;
                     }
                 }
@@ -2056,6 +2133,15 @@ impl Owner {
         Ok(stopped.map(|stopped| (active, stopped)))
     }
 
+    /// The device woke up or changed its network: a lost connection is dialed
+    /// at once, a silent one is asked whether it still works.
+    fn check_connection(connection: &mut DesktopWorkspaceConnection) -> io::Result<()> {
+        if let Some(client) = connection.client_mut() {
+            client.wake().map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
     async fn watch_workspace(
         &mut self,
         workspaces: &DesktopWorkspaces,
@@ -2145,6 +2231,7 @@ impl Owner {
         let mut published_notice = None;
         let mut published_recovery = None;
         let mut published_connection_problem: Option<Box<cate_desktop::ConnectionProblem>> = None;
+        let mut hints = workspaces.connection_hints().subscribe();
         let mut refresh = tokio::time::interval(std::time::Duration::from_secs(1));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -2646,6 +2733,13 @@ impl Owner {
                         }
                         continue;
                     }
+                    Ok(()) = hints.changed() => {
+                        if !watch {
+                            repository.retry_interrupted_step();
+                        }
+                        Self::check_connection(connection)?;
+                        continue;
+                    }
                     _ = async {
                         if watch {
                             repository.watch(client).await;
@@ -2683,6 +2777,10 @@ impl Owner {
                             std::future::pending::<()>().await;
                         }
                     } => continue,
+                    Ok(()) = hints.changed() => {
+                        Self::check_connection(connection)?;
+                        continue;
+                    }
                     _ = self.demanded_canvas.changed() => continue,
                     event = browser_pages.wait() => {
                         let (current, current_pdf) = {
@@ -3073,6 +3171,21 @@ impl Owner {
                         };
                     }
                 }
+                Some(Request::PreviewContext {
+                    folder: requested,
+                    epoch,
+                    source,
+                    operation,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut().filter(|client| {
+                        super::layout_session::editable_epoch(client) == Some(&epoch)
+                    }) {
+                        notice = match client.context_preview(source).await {
+                            Ok(draft) => open_context_preview(client, *operation, draft).err(),
+                            Err(refused) => Some(refused),
+                        };
+                    }
+                }
                 Some(Request::WatchAgentSetup {
                     folder: requested,
                     watched,
@@ -3143,6 +3256,16 @@ impl Owner {
                 }
                 Some(Request::SetCanvasGridStyle(style)) => {
                     notice = self.set_canvas_grid_style(workspaces, style).await;
+                }
+                Some(Request::RememberCanvasViews { workspace, views }) => {
+                    self.remember_canvas_views(workspaces, workspace, views)
+                        .await;
+                }
+                Some(Request::ToggleBetaUpdates) => {
+                    notice = self.toggle_beta_updates(workspaces).await;
+                }
+                Some(Request::ToggleWorktreeTint) => {
+                    notice = self.toggle_worktree_tint(workspaces).await;
                 }
                 Some(Request::ToggleWarnBeforeQuit) => {
                     notice = self.toggle_warn_before_quit(workspaces).await;
@@ -3636,7 +3759,7 @@ impl Owner {
                             notice = Some(format!("Could not retry the workspace. {error}"));
                         }
                     } else if let Some(client) = connection.client_mut()
-                        && client.connection_problem().is_some()
+                        && (client.connection_problem().is_some() || client.outage().is_some())
                     {
                         client.retry().map_err(io::Error::other)?;
                     }
@@ -3823,11 +3946,12 @@ impl Owner {
                 }
                 Some(Request::FitTerminal {
                     panel,
-                    cursor,
+                    epoch,
+                    terminal,
                     size,
                 }) => {
                     if let Some(client) = connection.client_mut() {
-                        terminals.resize(client, wanted, &panel, &cursor, size);
+                        terminals.fit(client, panel, TerminalFit::new(epoch, terminal, size));
                     }
                 }
                 Some(Request::Repository {
@@ -4282,6 +4406,50 @@ impl Owner {
         }
     }
 
+    async fn read_canvas_views(&self, workspaces: &DesktopWorkspaces) {
+        match workspaces.canvas_views().await {
+            Ok(views) => self
+                .updates
+                .send_modify(|snapshot| snapshot.canvas_views = Arc::new(views)),
+            Err(error) => eprintln!("cate-desktop canvas views: {error}"),
+        }
+    }
+
+    /// Losing a remembered camera costs a fit, so a failure only logs.
+    async fn remember_canvas_views(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        workspace: DesktopWorkspace,
+        views: cate_desktop::CanvasViews,
+    ) {
+        match workspaces.remember_canvas_views(workspace, views).await {
+            Ok(()) => self.read_canvas_views(workspaces).await,
+            Err(error) => eprintln!("cate-desktop canvas views: {error}"),
+        }
+    }
+
+    async fn toggle_beta_updates(&self, workspaces: &DesktopWorkspaces) -> Option<String> {
+        match workspaces.toggle_beta_updates().await {
+            Ok(enabled) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.beta_updates = enabled);
+                None
+            }
+            Err(error) => Some(format!("Could not save the beta updates setting. {error}")),
+        }
+    }
+
+    async fn toggle_worktree_tint(&self, workspaces: &DesktopWorkspaces) -> Option<String> {
+        match workspaces.toggle_worktree_tint().await {
+            Ok(enabled) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.worktree_tint = enabled);
+                None
+            }
+            Err(error) => Some(format!("Could not save the worktree tint. {error}")),
+        }
+    }
+
     async fn toggle_warn_before_quit(&self, workspaces: &DesktopWorkspaces) -> Option<String> {
         match workspaces.toggle_warn_before_quit().await {
             Ok(enabled) => {
@@ -4572,4 +4740,26 @@ fn open_markdown_in_browser(
         return Ok(None);
     }
     super::layout_session::edit_browser_panel(Some(client), epoch, operation).map(Some)
+}
+
+/// Creates the Editor that shows a context preview.
+fn open_context_preview(
+    client: &mut LocalReconnectSession,
+    mut operation: cate_model::Operation,
+    draft: FilePath,
+) -> Result<(), String> {
+    let failed = |error: String| format!("Could not preview the context. {error}");
+    let cate_model::Operation::CreatePanel { panel, .. } = &mut operation else {
+        return Ok(());
+    };
+    panel.title = "Connected panel context.md".into();
+    let path = serde_json::to_value(draft).map_err(|error| failed(error.to_string()))?;
+    panel.fields.insert("filePath".into(), path);
+    client
+        .submit(cate_model::Batch {
+            operations: vec![operation],
+            discard: Default::default(),
+        })
+        .map(drop)
+        .map_err(|error| failed(error.to_string()))
 }

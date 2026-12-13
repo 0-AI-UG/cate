@@ -59,7 +59,7 @@ impl OpenCodeUsageScan {
         }
         let restarted = prior.is_none();
         let after = prior.map(|prior| prior.after.clone());
-        let page = read_page(db, session, workspace, after)?;
+        let page = read_page(db, session, &|cwd| within(workspace, cwd), after)?;
         self.position = Some(Position {
             target,
             generation,
@@ -85,7 +85,7 @@ struct Page {
 fn read_page(
     db: &Connection,
     session: &str,
-    workspace: &Path,
+    counts: &dyn Fn(&Path) -> bool,
     after: Option<(i64, String)>,
 ) -> rusqlite::Result<Page> {
     let conventional = table_exists(db, "message")?;
@@ -97,7 +97,7 @@ fn read_page(
             )?
             .exists([session])?
     {
-        return read_conventional_page(db, session, workspace, after);
+        return read_conventional_page(db, session, counts, after);
     }
     if table_exists(db, "session_message")? {
         return read_projected_page(db, session, after.map(|(sequence, _)| sequence));
@@ -115,7 +115,7 @@ fn read_page(
 fn read_conventional_page(
     db: &Connection,
     session: &str,
-    workspace: &Path,
+    counts: &dyn Fn(&Path) -> bool,
     after: Option<(i64, String)>,
 ) -> rusqlite::Result<Page> {
     let mut after = after.unwrap_or((i64::MIN, String::new()));
@@ -161,7 +161,7 @@ fn read_conventional_page(
             && data["role"] == "assistant"
             && data["path"]["cwd"]
                 .as_str()
-                .is_some_and(|cwd| within(workspace, Path::new(cwd)))
+                .is_some_and(|cwd| counts(Path::new(cwd)))
             && let Some(model) = data["modelID"]
                 .as_str()
                 .map(str::trim)

@@ -3,15 +3,14 @@ use crate::{
     BulkHandle,
     repository_rpc::{WorktreeRepositorySelection, valid_repository_checkout},
 };
-use cate_model::{
-    TextBufferId, TextEdit, TextInverse, TextReplace, TextReplaceTarget, TextVersion,
-};
+use cate_model::{TextBufferId, TextEdit, TextReplace, TextReplaceTarget, TextVersion};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_TEXT_BYTES: u32 = 2 * 1024 * 1024;
 /// Worst-case JSON escaping still fits alongside 256 causal heads in control.
 pub const MAX_SPLICE_BYTES: usize = 128 * 1024;
 pub const MAX_QUERY_BYTES: usize = 16 * 1024;
+pub const MAX_INVERTED_CHANGES: usize = 128;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,12 +108,14 @@ impl Replace {
 #[serde(deny_unknown_fields)]
 pub struct Invert {
     pub buffer: TextBufferId,
-    pub inverse: TextInverse,
+    /// Changes of this participant, in the order they were made. All of them
+    /// are taken back, or none, from the text as it is now.
+    pub changes: Vec<[u8; 32]>,
 }
 
 impl Invert {
     pub fn valid(&self) -> bool {
-        self.inverse.change != [0; 32] && self.inverse.expected.valid()
+        (1..=MAX_INVERTED_CHANGES).contains(&self.changes.len()) && !self.changes.contains(&[0; 32])
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +276,32 @@ pub struct Head {
     pub persistence_blocked: bool,
     pub save_counter: u64,
     pub pending_save: Option<SaveInfo>,
+}
+
+/// Why an undo or redo can never succeed: others changed that text since, or
+/// the runtime no longer keeps the change.
+pub const IRREVERSIBLE: &str = "change cannot be safely reversed";
+
+/// The answer to an edit, replacement or inverse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edited {
+    /// The changes that the request became, in order and also when it was sent
+    /// twice. Empty when it changed no text. Undo names them.
+    pub changes: Vec<[u8; 32]>,
+    /// The buffer now. A head other than the last change means that it also
+    /// holds text the sender has not seen.
+    pub head: Head,
+}
+
+impl Edited {
+    /// Whether the buffer holds exactly what the sender made of it.
+    pub fn exact(&self, expected: &TextVersion) -> bool {
+        match self.changes.last() {
+            Some(change) => self.head.version.heads == [*change],
+            None => self.head.version == *expected,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -24,9 +24,11 @@ fn native_askpass_answers_and_withdraws_prompts_for_owned_machine_commands() {
             &launcher,
             r#"#!/bin/sh
 [ "$SSH_ASKPASS_REQUIRE" = force ] || exit 2
-[ "$#" -eq 10 ] && [ "$1" = -o ] && [ "$2" = ControlMaster=auto ] &&
-    [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
+[ "$#" -eq 18 ] && [ "$1" = -o ] && [ "$2" = ControlMaster=auto ] &&
+    [ "$3" = -o ] && [ "$4" = ControlPersist=600 ] && [ "$5" = -S ] || exit 2
 shift 6
+[ "$1 $2 $3 $4 $5 $6 $7 $8" = "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3" ] || exit 2
+shift 8
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
 reply=$(SSH_ASKPASS_PROMPT=confirm "$SSH_ASKPASS" 'Confirm fixture host?') || exit 1
 [ "$reply" = yes ] || exit 3
@@ -180,7 +182,7 @@ fn ssh_commands_share_their_scopes_control_socket_and_close_only_that_master() {
                 r#"#!/bin/sh
 case "$2" in
     ControlMaster=auto)
-        [ "$1" = -o ] && [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
+        [ "$1" = -o ] && [ "$3" = -o ] && [ "$4" = ControlPersist=600 ] && [ "$5" = -S ] || exit 2
         printf '%s\n' "$6" >> "$0.calls"
         printf '%s' '{"status":"listed","path":"/fixture","folders":[],"incomplete":false}'
         ;;

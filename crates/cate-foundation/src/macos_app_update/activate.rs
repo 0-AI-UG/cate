@@ -173,6 +173,13 @@ pub async fn activate_feed(
     .await
 }
 
+/// Install a verified feed's staged app while Cate quits, without starting it.
+pub fn install_feed(root: &Path, feed: VerifiedFeed) -> Result<Phase> {
+    let installation = Installation::open(root)?;
+    verify_transition(&installation, &feed.0.pins, feed.0.versions.as_ref())?;
+    installation.install(feed.0.pins)
+}
+
 /// Activate a verified feed with the caller's explicit desktop startup paths.
 pub async fn activate_feed_with_profile(
     root: &Path,
@@ -204,9 +211,19 @@ async fn run(
 ) -> Result<Activation> {
     device.validate()?;
     let installation = Installation::open(root)?;
+    verify_transition(&installation, &pins, versions)?;
+    activate_transaction(&installation, &pins, &device).await
+}
+
+/// Check that the signed versions match the pair an update will exchange.
+fn verify_transition(
+    installation: &Installation,
+    pins: &Pins,
+    versions: Option<&AppVersions>,
+) -> Result {
     if let Some(versions) = versions {
         let journal = match installation.store()?.load_strict()? {
-            Some(journal) if journal.pins == pins => journal,
+            Some(journal) if &journal.pins == pins => journal,
             _ => installation.inspect_pending(pins.clone())?,
         };
         // Completed transactions retain their existing idempotent response,
@@ -218,7 +235,7 @@ async fn run(
             installation.verify(&journal, placement, true)?;
         }
     }
-    activate_transaction(&installation, &pins, &device).await
+    Ok(())
 }
 
 async fn activate_transaction(

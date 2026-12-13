@@ -7,6 +7,8 @@ pub use document::{
     DocumentSubscription, DocumentTask, WorktreeBindingReservation,
 };
 
+mod connected_editors;
+pub(crate) use connected_editors::ConnectedEditors;
 mod departures;
 pub(crate) use departures::{ClientConnection, Departures};
 mod presence;

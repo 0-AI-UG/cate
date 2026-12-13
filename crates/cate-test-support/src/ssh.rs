@@ -1,7 +1,7 @@
 use std::{
     fs,
     num::NonZeroU16,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -14,6 +14,64 @@ pub struct PrivateSsh {
     pub port: NonZeroU16,
     pub identity_file: PathBuf,
     pub launcher: PathBuf,
+}
+
+/// The host the fixture's own SSH config names.
+pub const PRIVATE_SSH_ALIAS: &str = "cate-fixture";
+
+impl PrivateSsh {
+    /// A launcher like the person's own `ssh`: it reads an SSH config (the
+    /// fixture's `h/.ssh/config`, never the user's), prompts through
+    /// `SSH_ASKPASS` and obeys the caller's options. [`Self::launcher`] is
+    /// the stricter one that asks nothing.
+    pub fn configured_launcher(&self) -> PathBuf {
+        let root = self.launcher.parent().unwrap();
+        let directory = root.join("h/.ssh");
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        let (user, host) = self.destination.split_once('@').unwrap();
+        // OpenSSH finds `~/.ssh` through the account, not HOME, so every
+        // default under it is named here.
+        fs::write(
+            directory.join("config"),
+            format!(
+                "\
+Host {PRIVATE_SSH_ALIAS}
+  HostName {host}
+  Port {port}
+  User {user}
+
+Host *
+  IdentityFile {identity}
+  IdentitiesOnly yes
+  IdentityAgent none
+  AddKeysToAgent no
+  UserKnownHostsFile {root}/known_hosts
+  GlobalKnownHostsFile /dev/null
+",
+                port = self.port,
+                identity = self.identity_file.display(),
+                root = root.display(),
+            ),
+        )
+        .unwrap();
+        let launcher = root.join("ssh-configured");
+        fs::write(
+            &launcher,
+            concat!(
+                "#!/bin/sh\n",
+                "base=\"${0%/*}\"\n",
+                "export HOME=\"$base/h\" ZDOTDIR=\"$base/h\" PATH=/usr/bin:/bin\n",
+                "unset SSH_AUTH_SOCK\n",
+                "exec /usr/bin/ssh -F \"$base/h/.ssh/config\" \"$@\"\n",
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        launcher
+    }
 }
 
 /// Starts a disposable loopback OpenSSH daemon with generated host and client keys.

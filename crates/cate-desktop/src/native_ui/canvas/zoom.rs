@@ -5,14 +5,16 @@ use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div,
 
 /// Canvas points Zoom to Fit and Zoom to Selection leave around the panels.
 const FIT_PADDING: f64 = 60.0;
+/// Canvas points around the placement picker's spots.
+const SPOTS_PADDING: f64 = 80.0;
 /// One selected panel is not enlarged beyond this.
 const ONE_PANEL_ZOOM: f64 = 1.5;
 
-/// The zoom that shows `bounds` and its padding in a `width` by `height`
-/// scene, up to `limit` (legacy `fitRects`).
-fn fit_zoom(bounds: Rect, width: f64, height: f64, limit: f64) -> f64 {
-    (width / (bounds.width + 2.0 * FIT_PADDING))
-        .min(height / (bounds.height + 2.0 * FIT_PADDING))
+/// The zoom that shows `bounds` and `padding` around it in a `width` by
+/// `height` scene, up to `limit` (legacy `fitRects`).
+fn fit_zoom(bounds: Rect, padding: f64, width: f64, height: f64, limit: f64) -> f64 {
+    (width / (bounds.width + 2.0 * padding))
+        .min(height / (bounds.height + 2.0 * padding))
         .clamp(MIN_ZOOM, limit)
 }
 
@@ -58,12 +60,21 @@ impl WorkspaceCanvas {
         if self.gesture_active() {
             return;
         }
+        self.frame(bounds, FIT_PADDING, limit, window);
+        cx.notify();
+    }
+
+    /// Frames the placement picker's spots, never above the current zoom.
+    pub(super) fn frame_spots(&mut self, bounds: Rect, window: &Window) {
+        self.frame(bounds, SPOTS_PADDING, self.zoom, window);
+    }
+
+    fn frame(&mut self, bounds: Rect, padding: f64, limit: f64, window: &Window) {
         self.stop_camera();
         let (width, height) = self.scene_dimensions(window);
-        self.zoom = fit_zoom(bounds, width, height, limit);
+        self.zoom = fit_zoom(bounds, padding, width, height, limit);
         self.center_on(bounds, window);
         self.fitted = true;
-        cx.notify();
     }
 
     /// The zoom card's percent (legacy): a click eases the zoom back to
@@ -110,7 +121,7 @@ mod tests {
             width,
             height,
         };
-        let fit = |bounds, limit| fit_zoom(bounds, 1200.0, 800.0, limit);
+        let fit = |bounds, limit| fit_zoom(bounds, FIT_PADDING, 1200.0, 800.0, limit);
         // The padding counts in canvas points, so it scales with the panels.
         assert_eq!(fit(bounds(480.0, 200.0), MAX_ZOOM), 2.0);
         assert_eq!(fit(bounds(480.0, 200.0), ONE_PANEL_ZOOM), 1.5);

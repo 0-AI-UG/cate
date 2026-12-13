@@ -1,6 +1,5 @@
 use super::*;
 use cate_client::DocumentConnectionIssue;
-use cate_model::TextInverse;
 use cate_protocol::DocumentCommandError;
 
 async fn catalog(session: &mut LocalDocumentSession) -> text::CatalogPage {
@@ -38,18 +37,16 @@ async fn closing_a_dirty_buffer_refuses_until_its_observed_edit_is_explicitly_un
     ));
     assert!(confirmed(&pair.a).document.panels.contains_key(&ids[0]));
     let change = dirty.version.heads[0];
-    let EditorValue::Head(clean) = command(
+    let Some(clean) = command(
         &mut pair.a,
         EditorCommand::Invert(text::Invert {
             buffer: dirty.buffer,
-            inverse: TextInverse {
-                expected: dirty.version,
-                change,
-            },
+            changes: vec![change],
         }),
     )
     .await
-    .unwrap() else {
+    .unwrap()
+    .into_head() else {
         panic!("discarding the observed edit should return the clean head");
     };
     assert!(!clean.dirty);

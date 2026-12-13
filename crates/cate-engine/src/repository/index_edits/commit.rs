@@ -29,7 +29,6 @@ use gix::{
         store::WriteReflog,
         transaction::{PreviousValue, RefEdit},
     },
-    state::InProgress,
     status::tree_index::TrackRenames,
 };
 use sha2::{Digest, Sha256};
@@ -140,7 +139,10 @@ pub(in crate::repository) fn apply(
             cancelled,
         });
         let (signature, signing) = match &native {
-            Some(native) => (native.author()?, None),
+            Some(native) => match observed.head.picking {
+                Some(id) => (picked_author(read, id)?, None),
+                None => (native.author()?, None),
+            },
             None => identity.signature(&read.repo)?,
         };
         let draft = match &native {
@@ -184,6 +186,8 @@ pub(in crate::repository) fn apply(
                 "commit (initial)"
             } else if merging {
                 "commit (merge)"
+            } else if observed.head.picking.is_some() {
+                "commit (cherry-pick)"
             } else {
                 "commit"
             },
@@ -276,9 +280,7 @@ pub(in crate::repository) fn apply(
                 "could not publish the Git commit",
             ));
         }
-        if merging {
-            finish_merge(read);
-        }
+        finish_operation(read);
         let head_reflog_warning = head_reflog
             .zip(head_line)
             .is_some_and(|(reflog, line)| reflog.append(read, &line).is_err());
@@ -348,6 +350,8 @@ struct ObservedHead {
     parent: Option<ObjectId>,
     /// The other parents of a merge in progress.
     merging: Vec<ObjectId>,
+    /// The commit a cherry-pick in progress copies. Its author stays.
+    picking: Option<ObjectId>,
     tree: ObjectId,
 }
 
@@ -416,7 +420,7 @@ fn observe<'a>(
     } else {
         part(&mut digest, &[]);
     }
-    for id in &head.merging {
+    for id in head.merging.iter().chain(&head.picking) {
         part(&mut digest, id.as_slice());
     }
     if let Some(file) = &index {
@@ -460,29 +464,12 @@ fn observe<'a>(
 fn verify_checkout(checkout: &Checkout<'_>, read: &RepositoryRead<'_>) -> Result<(), RpcError> {
     checkout.verify()?;
     read.verify()?;
-    let unfinished = match read.repo.state() {
-        None => None,
-        // Its stashed changes must come back, which Git does itself.
-        Some(InProgress::Merge) if read.layout.admin.join("MERGE_AUTOSTASH").exists() => {
-            Some("This merge set other changes aside. Finish or abort it in a terminal.")
-        }
-        Some(InProgress::Merge) => None,
-        Some(
-            InProgress::Rebase | InProgress::RebaseInteractive | InProgress::ApplyMailboxRebase,
-        ) => Some("A rebase is in progress. Continue or abort it in a terminal."),
-        Some(InProgress::ApplyMailbox) => {
-            Some("Patches are being applied. Continue or abort that in a terminal.")
-        }
-        Some(InProgress::CherryPick | InProgress::CherryPickSequence) => {
-            Some("A cherry-pick is in progress. Continue or abort it in a terminal.")
-        }
-        Some(InProgress::Revert | InProgress::RevertSequence) => {
-            Some("A revert is in progress. Continue or abort it in a terminal.")
-        }
-        Some(InProgress::Bisect) => Some("A bisect is in progress. End it in a terminal."),
-    };
-    if let Some(reason) = unfinished {
-        return Err(error(RpcErrorCode::Conflict, reason));
+    // Its stashed changes must come back, which Git does itself.
+    if read.layout.admin.join("MERGE_AUTOSTASH").exists() {
+        return Err(error(
+            RpcErrorCode::Conflict,
+            "This merge set other changes aside. Finish or abort it in a terminal.",
+        ));
     }
     if read
         .repo
@@ -557,13 +544,27 @@ fn read_head(read: &RepositoryRead<'_>) -> Result<ObservedHead, RpcError> {
         name: head.name,
         target: head.target,
         parent,
-        merging: merge_heads(read)?,
+        merging: named_commits(read, "MERGE_HEAD")?,
+        picking: named_commits(read, "CHERRY_PICK_HEAD")?.pop(),
         tree,
     })
 }
 
-fn merge_heads(read: &RepositoryRead<'_>) -> Result<Vec<ObjectId>, RpcError> {
-    let path = read.layout.admin.join("MERGE_HEAD");
+/// A cherry-picked commit keeps its author and their date.
+fn picked_author(
+    read: &RepositoryRead<'_>,
+    id: ObjectId,
+) -> Result<gix::actor::Signature, RpcError> {
+    read.repo
+        .find_commit(id)
+        .ok()
+        .and_then(|commit| commit.author().ok()?.to_owned().ok())
+        .ok_or_else(unverifiable)
+}
+
+/// The commits that Git's file `name` lists for an operation in progress.
+fn named_commits(read: &RepositoryRead<'_>, name: &str) -> Result<Vec<ObjectId>, RpcError> {
+    let path = read.layout.admin.join(name);
     verify_metadata_file(&path)?;
     let heads = match fs::read_to_string(path) {
         Ok(heads) => heads,
@@ -573,16 +574,35 @@ fn merge_heads(read: &RepositoryRead<'_>) -> Result<Vec<ObjectId>, RpcError> {
     heads.lines().map(|id| commit_id(&read.repo, id)).collect()
 }
 
-/// The commit exists. Git removes the same files after `git commit`.
-fn finish_merge(read: &RepositoryRead<'_>) {
+/// The commit exists. Git removes the same files after `git commit`, which
+/// ends a merge, cherry-pick or revert. A rebase goes on in a terminal.
+fn finish_operation(read: &RepositoryRead<'_>) {
+    let admin = &read.layout.admin;
+    let copied = ["CHERRY_PICK_HEAD", "REVERT_HEAD"]
+        .map(|name| fs::remove_file(admin.join(name)).is_ok())
+        .contains(&true);
     for name in [
         "MERGE_HEAD",
         "MERGE_RR",
         "MERGE_MSG",
         "MERGE_MODE",
+        "SQUASH_MSG",
         "AUTO_MERGE",
     ] {
-        let _ = fs::remove_file(read.layout.admin.join(name));
+        let _ = fs::remove_file(admin.join(name));
+    }
+    // The last commit of a sequence also ends the sequence.
+    let sequence = admin.join("sequencer");
+    if copied
+        && verify_metadata_file(&sequence.join("todo")).is_ok()
+        && fs::read(sequence.join("todo")).is_ok_and(|todo| {
+            todo.iter()
+                .position(|byte| *byte == b'\n')
+                .is_none_or(|end| end + 1 == todo.len())
+        })
+        && real_directory(&sequence).is_ok_and(|found| found.is_some())
+    {
+        let _ = fs::remove_dir_all(sequence);
     }
 }
 
@@ -623,7 +643,7 @@ fn staged_files(
     repo.tree_index_status(&tree, state, None, TrackRenames::Disabled, |_, _, _| {
         count += 1;
         Ok(
-            if count > MAX_STATUS_CHANGES || cancelled.load(Ordering::Relaxed) {
+            if count == MAX_STATUS_CHANGES || cancelled.load(Ordering::Relaxed) {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -631,9 +651,6 @@ fn staged_files(
         )
     })
     .map_err(|_| unverifiable())?;
-    if count > MAX_STATUS_CHANGES {
-        return Err(metadata_limit());
-    }
     check_cancelled(cancelled)?;
     Ok(count as u32)
 }

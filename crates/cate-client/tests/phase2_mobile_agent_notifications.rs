@@ -60,6 +60,7 @@ impl Activity {
                 turn_completions: vec![],
                 permissions: Vec::new(),
                 hooks_issues: Vec::new(),
+                contexts: Vec::new(),
             },
             observer: AgentNotificationActivity::new(epoch),
             gate: NotificationGate::default(),

@@ -275,7 +275,20 @@ async fn codex_relation_replies(
             assert_eq!(&after.document.relations[id], edge);
         }
         let mode = after.document.panels[&terminal_id].fields.get("relationContextMode").and_then(Value::as_str).map(str::to_owned);
-        (context(&first), context(&second), mode)
+        let (first, second) = (context(&first), context(&second));
+        // Clients learn that context went, and whether it goes again.
+        let sent = [&first, &second].into_iter().flatten().count() as u64;
+        assert_eq!(
+            completed.contexts.iter().map(|context| (&context.terminal, context.deliveries)).collect::<Vec<_>>(),
+            if sent == 0 { vec![] } else { vec![(&target, sent)] },
+        );
+        if let Some(context) = completed.contexts.first() {
+            assert_eq!(
+                cate_model::relations::relation_context_pending(&after.document, &terminal_id, Some(context.fingerprint)),
+                mode.as_deref() == Some("always"),
+            );
+        }
+        (first, second, mode)
     }).await.expect("disposable native relation prompt fixture did not finish")
 }
 
@@ -362,7 +375,7 @@ async fn send_relation_pty_input(
     );
 }
 
-async fn attach_browser_to_agent(
+pub(super) async fn attach_browser_to_agent(
     doc: &cate_engine::DocumentHandle,
     terminal: &PanelId,
     title: &str,
@@ -578,8 +591,7 @@ async fn connected_codex_with_hooks_off_receives_the_exact_typed_prompt() {
 }
 
 #[tokio::test]
-#[ignore = "gap: connected-editor-prompt-preflight"]
-async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
+async fn a_queued_prompt_waits_for_connected_editors_but_not_for_a_conflict() {
     use cate_model::TextEdit;
     use cate_protocol::file_rpc::{EditText, FilePath, OpenText, RefreshText, text};
 
@@ -693,14 +705,23 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
                     delete_bytes: 5,
                     insert: "unsaved editor revision".into(),
                 },
-            }).await;
+            }).await.head;
             assert!(head.dirty);
             head
         }
 
+        async fn queue(peer: &mut Peer, terminal: &api::TerminalResource, text: &str) {
+            let current = peer.call::<agent::TerminalPrompts>(terminal).await;
+            peer.call::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
+                terminal: terminal.clone(),
+                expected_revision: current.revision,
+                action: agent::PromptAction::Enqueue { text: text.into() },
+            }).await;
+        }
+
         attach_editor(&doc, &agent_id, good, 1).await;
         edit(&mut peer, good).await;
-        send_relation_pty_input(&mut peer, &target, 1, b"inspect the first editor\r").await;
+        queue(&mut peer, &target, "inspect the first editor").await;
         wait_for_file(&workspace.join("claude-relation-1.json")).await;
         let observed = |index| serde_json::from_slice::<Value>(
             &fs::read(workspace.join(format!("claude-relation-{index}.json"))).unwrap(),
@@ -709,35 +730,26 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
         assert_eq!(first["prompt"], "inspect the first editor");
         assert_eq!(first["hasHooks"], true);
 
-        attach_editor(&doc, &agent_id, conflict, 2).await;
         let conflicted = edit(&mut peer, conflict).await;
         fs::write(workspace.join(conflict), "external rewrite").unwrap();
         let refreshed = peer.call::<RefreshText>(&text::Buffer { buffer: conflicted.buffer }).await;
         assert!(refreshed.dirty);
         assert!(refreshed.external.is_some(), "text owner did not register the competing disk revision");
-        send_relation_pty_input(&mut peer, &target, 2, b"inspect using both editors\r").await;
-        let second_path = workspace.join("claude-relation-2.json");
-        let second = if timeout(Duration::from_secs(3), wait_for_file(&second_path)).await.is_ok() {
-            Some(observed(2))
-        } else {
-            None
-        };
+        attach_editor(&doc, &agent_id, conflict, 2).await;
+        queue(&mut peer, &target, "inspect using both editors").await;
+        wait_for_file(&workspace.join("claude-relation-2.json")).await;
+        let second = observed(2);
+        let kept = peer.call::<RefreshText>(&text::Buffer { buffer: refreshed.buffer }).await;
         fs::write(workspace.join("claude-relation-finished"), b"").unwrap();
         drop((peer, doc));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        let let_model_proceed = second.as_ref().is_some_and(|output| {
-            output["reply"]["decision"] != "block"
-        });
-        if let Some(output) = second.as_ref() {
-            assert_eq!(output["prompt"], "inspect using both editors");
-            assert_eq!(output["otherEditorDisk"], "external rewrite");
-        }
-        let flushed = first["editorDisk"] == "unsaved editor revision";
-        println!("first prompt read {:?}; conflicted prompt bypassed its block: {let_model_proceed}", first["editorDisk"]);
-        assert_eq!((flushed, let_model_proceed), (true, false),
-            "connected editors must flush before a native prompt and block it when a related disk revision conflicts");
+        assert_eq!(first["editorDisk"], "unsaved editor revision");
+        assert_eq!(second["prompt"], "inspect using both editors");
+        // Both versions stay: the file's for the agent, the Editor's to resolve.
+        assert_eq!(second["otherEditorDisk"], "external rewrite");
+        assert!(kept.dirty && kept.external.is_some());
     }).await.expect("connected-editor prompt preflight fixture deadline");
 }
 
@@ -884,6 +896,7 @@ async fn a_connected_terminal_can_request_the_runtime_context_preview() {
         peer.next,
         &agent::ContextPreviewRequest {
             panel: terminal.clone(),
+            draft: false,
         },
     )
     .unwrap();

@@ -7,8 +7,8 @@
 
 use super::{
     app_menu::{
-        CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand, menu_label,
-        rename_menu_label,
+        CheckForUpdates, CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand,
+        ShowWhatsNew, menu_label, rename_menu_label,
     },
     browser_tabs,
     canvas::{CanvasCommand, PanelAction},
@@ -45,7 +45,8 @@ pub(super) struct Rebindable {
     /// The legacy action id `customShortcuts` keys by.
     pub id: &'static str,
     pub title: &'static str,
-    /// The default chord in GPUI's notation.
+    /// The default chord in GPUI's notation; empty for an action without a
+    /// key until the person records one.
     pub default: &'static str,
     runs: Runs,
 }
@@ -92,6 +93,10 @@ impl Rebindable {
             (_, true) => PageRule::App,
             _ => PageRule::PageThenApp,
         }
+    }
+
+    fn default_key(&self) -> Option<&'static str> {
+        (!self.default.is_empty()).then_some(self.default)
     }
 
     fn action(&self) -> Box<dyn Action> {
@@ -150,7 +155,8 @@ pub(super) fn page_key_bindings() -> Vec<KeyBinding> {
     REBINDABLE
         .iter()
         .filter(|entry| matches!(entry.runs, Runs::Shell(_)))
-        .flat_map(|entry| entry.bindings(entry.default))
+        .filter_map(|entry| Some(entry.bindings(entry.default_key()?)))
+        .flatten()
         .map(|(_, binding)| binding)
         .filter(|binding| gpui_kit::is_no_action(binding.action()))
         .collect()
@@ -171,12 +177,14 @@ const PAGE_KEEPS: [&str; 8] = [
 
 /// The shell actions whose key never reaches a web page (legacy `fromGuests`
 /// and the Browser's own keys).
-const APP_KEEPS: [&str; 7] = [
+const APP_KEEPS: [&str; 9] = [
     "commandPalette",
     "closeWindow",
     "panel.new.editor",
     "panel.new.terminal",
     "panel.new.browser",
+    "panel.new.canvas",
+    "panel.new.review",
     "renamePanel",
     "closePanel",
 ];
@@ -205,7 +213,7 @@ pub(super) static REBINDABLE: LazyLock<Vec<Rebindable>> = LazyLock::new(|| {
         .collect()
 });
 
-const SHELL: [Rebindable; 28] = [
+const SHELL: [Rebindable; 38] = [
     rebindable!(
         "commandPalette",
         "Command Palette",
@@ -238,6 +246,32 @@ const SHELL: [Rebindable; 28] = [
         "shift-cmd-o",
         RunCommand(ShellCommand::OpenFolder)
     ),
+    rebindable!(
+        "joinWorkspace",
+        "Join Workspace…",
+        "",
+        RunCommand(ShellCommand::JoinWorkspace)
+    ),
+    rebindable!(
+        "shareWorkspace",
+        "Share Workspace…",
+        "shift-cmd-s",
+        RunCommand(ShellCommand::ShareWorkspace)
+    ),
+    rebindable!(
+        "reconnectWorkspace",
+        "Reconnect Workspace",
+        "",
+        RunCommand(ShellCommand::ReconnectWorkspace)
+    ),
+    rebindable!("checkForUpdates", "Check for Updates…", "", CheckForUpdates),
+    rebindable!(
+        "showTutorial",
+        "Show Tutorial",
+        "",
+        RunCommand(ShellCommand::ShowTutorial)
+    ),
+    rebindable!("whatsNew", "What's New", "", ShowWhatsNew),
     rebindable!("newWindow", "New Window", "shift-cmd-n", NewWindow),
     rebindable!("closeWindow", "Close Window", "shift-cmd-w", CloseWindow),
     rebindable!(
@@ -257,6 +291,18 @@ const SHELL: [Rebindable; 28] = [
         "New Browser",
         "shift-cmd-b",
         canvas(CanvasCommand::NewBrowser)
+    ),
+    rebindable!(
+        "panel.new.canvas",
+        "New Canvas",
+        "shift-cmd-c",
+        canvas(CanvasCommand::NewCanvas)
+    ),
+    rebindable!(
+        "panel.new.review",
+        "New Review",
+        "shift-cmd-d",
+        canvas(CanvasCommand::NewReview)
     ),
     rebindable!(
         "saveFile",
@@ -281,6 +327,18 @@ const SHELL: [Rebindable; 28] = [
         "Close Panel",
         "cmd-w",
         canvas(CanvasCommand::Panel(PanelAction::Close))
+    ),
+    rebindable!(
+        "moveIntoDock",
+        "Move Panel into Dock",
+        "",
+        canvas(CanvasCommand::Panel(PanelAction::MoveIntoDock))
+    ),
+    rebindable!(
+        "moveIntoNewWindow",
+        "Move Panel into New Window",
+        "",
+        canvas(CanvasCommand::Panel(PanelAction::MoveToWindow))
     ),
     rebindable!(
         "splitRight",
@@ -440,7 +498,7 @@ pub(super) fn recordable(keystroke: &Keystroke) -> bool {
 pub(super) fn resolved(entry: &Rebindable, preferences: &ShortcutPreferences) -> Option<String> {
     match preferences.custom.get(entry.id) {
         Some(shortcut) => chord(shortcut),
-        None => Some(entry.default.to_owned()),
+        None => entry.default_key().map(str::to_owned),
     }
 }
 
@@ -497,7 +555,7 @@ impl Global for Applied {}
 fn applied_chord<'a>(applied: &'a Chords, entry: &'a Rebindable) -> Option<&'a str> {
     match applied.get(entry.id) {
         Some(chord) => chord.as_deref(),
-        None => Some(entry.default),
+        None => entry.default_key(),
     }
 }
 
@@ -717,12 +775,17 @@ mod tests {
             "panel.new.editor",
             "panel.new.terminal",
             "panel.new.browser",
+            "panel.new.canvas",
+            "panel.new.review",
             "zoomIn",
             "zoomOut",
             "zoomReset",
         ];
         let keymap = defaults();
-        for entry in REBINDABLE.iter() {
+        for entry in REBINDABLE
+            .iter()
+            .filter(|entry| entry.default_key().is_some())
+        {
             let keeps = kept.contains(&entry.id);
             let stroke = keystroke(entry.default);
             assert_eq!(
@@ -772,7 +835,10 @@ mod tests {
     #[test]
     fn every_default_is_what_the_shell_binds_at_launch() {
         let keymap = defaults();
-        for entry in REBINDABLE.iter() {
+        for entry in REBINDABLE
+            .iter()
+            .filter(|entry| entry.default_key().is_some())
+        {
             let keystroke = keystroke(entry.default);
             assert!(
                 keymap
@@ -783,6 +849,25 @@ mod tests {
                 entry.default
             );
         }
+    }
+
+    #[test]
+    fn an_action_without_a_default_key_runs_only_on_a_recorded_one() {
+        let tutorial = RunCommand(ShellCommand::ShowTutorial);
+        let mut applied = BTreeMap::new();
+        let mut keymap = defaults();
+        assert!(changes(&mut applied, &ShortcutPreferences::default()).is_empty());
+        let mut preferences = ShortcutPreferences::default();
+        set(
+            &mut preferences,
+            "showTutorial",
+            stored(&keystroke("ctrl-cmd-t")),
+        );
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert!(runs(&keymap, "ctrl-cmd-t", &tutorial));
+        // Reset takes the key away again.
+        keymap.add_bindings(changes(&mut applied, &ShortcutPreferences::default()));
+        assert!(!runs(&keymap, "ctrl-cmd-t", &tutorial));
     }
 
     #[test]

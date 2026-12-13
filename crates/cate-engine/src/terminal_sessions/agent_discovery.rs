@@ -25,6 +25,10 @@ impl Discovery {
         }
     }
 
+    pub fn hook_bridge(&self) -> Option<PathBuf> {
+        self.hook_bridge.clone().filter(|bridge| executable(bridge))
+    }
+
     /// Re-resolve every provider against the shell environment. Without a
     /// shell nothing is launchable, so nothing is found.
     pub fn refresh(&mut self, environment: Option<&BTreeMap<String, String>>) {
@@ -48,9 +52,11 @@ pub(super) fn executable(path: &Path) -> bool {
 
 /// The first executable called `name` on the environment's PATH.
 pub(super) fn find(environment: &BTreeMap<String, String>, name: &str) -> Option<PathBuf> {
-    environment
-        .get("PATH")?
-        .split(':')
+    find_program(environment.get("PATH")?, name)
+}
+
+pub(crate) fn find_program(path: &str, name: &str) -> Option<PathBuf> {
+    path.split(':')
         .map(Path::new)
         .filter(|dir| crate::terminal_shell::absolute(dir))
         .take(MAX_PATH_ENTRIES)

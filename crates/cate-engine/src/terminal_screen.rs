@@ -13,9 +13,8 @@ use std::sync::{Arc, Mutex};
 
 pub const MAX_MANAGED_TERMINALS: usize = cate_protocol::terminal_rpc::MAX_TERMINALS;
 pub const MAX_TERMINAL_REPLY_BYTES: usize = 16 * 1024;
-const MAX_VISIBLE_CELLS: usize = 16 * 1024;
-const MAX_GRID_CELLS: usize = 64 * 1024;
-const MAX_CELL_EXTRA_BYTES: usize = 1024 * 1024;
+/// Combining characters and links of the visible cells, or of the history.
+const MAX_CELL_EXTRA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HISTORY_LINES: usize = cate_protocol::terminal_screen::MAX_HISTORY_OFFSET as usize;
 pub use cate_protocol::terminal_rpc::LaunchPalette as TerminalPalette;
 #[derive(Clone)]
@@ -121,6 +120,88 @@ pub(crate) struct ScreenRevision {
     pub revision: u64,
     pub exhausted: bool,
 }
+/// Where one viewer looks: the live screen, or lines of the history that stay
+/// in place while output arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScrollPosition {
+    offset: u16,
+    /// `scrolled_lines` when the offset was measured.
+    measured_at: Option<u64>,
+    /// Rows, columns and history lines of the last frame shown there.
+    shown: Option<(u16, u16, u16)>,
+}
+impl ScrollPosition {
+    pub(crate) fn new(offset: u16, measured_at: Option<u64>) -> Self {
+        Self {
+            offset,
+            measured_at,
+            shown: None,
+        }
+    }
+    /// The offset that shows the same lines now. Dropped lines leave the
+    /// oldest retained ones.
+    fn offset_now(self, scrolled_lines: u64, size: NativePtySize, history: u16) -> u16 {
+        if self.offset == 0 {
+            return 0;
+        }
+        match self.shown {
+            // Resizing remaps rows; the distance from the oldest line holds.
+            Some((rows, cols, before)) if (rows, cols) != (size.rows, size.cols) => {
+                history.saturating_sub(before.saturating_sub(self.offset))
+            }
+            _ => {
+                let moved = self
+                    .measured_at
+                    .map_or(0, |then| scrolled_lines.saturating_sub(then));
+                u16::try_from(u64::from(self.offset).saturating_add(moved)).unwrap_or(u16::MAX)
+            }
+        }
+        .clamp(1, cate_protocol::terminal_screen::MAX_HISTORY_OFFSET)
+    }
+    /// The position of a viewer that was just shown `frame`.
+    pub(crate) fn shown(self, frame: &cate_protocol::terminal_screen::Frame) -> Self {
+        use cate_protocol::terminal_screen::modes::ALT_SCREEN;
+        let metadata = &frame.metadata;
+        if self.offset == 0 {
+            self
+        } else if metadata.modes & ALT_SCREEN != 0 {
+            // The alternate screen hides the history; its own scrolling
+            // counts in `scrolled_lines` but leaves that history alone.
+            Self {
+                measured_at: Some(metadata.scrolled_lines),
+                ..self
+            }
+        } else if frame.cursor.viewport == 0 {
+            // The history was cleared: nothing is left to hold.
+            Self::new(0, None)
+        } else {
+            Self {
+                offset: frame.cursor.viewport,
+                measured_at: Some(metadata.scrolled_lines),
+                shown: Some((frame.size.rows, frame.size.cols, metadata.history_lines)),
+            }
+        }
+    }
+}
+/// What combining characters and links cost per retained history line, oldest
+/// first. Only lines that entered the history since the last look are read.
+#[derive(Default)]
+struct HistoryExtras {
+    lines: std::collections::VecDeque<u32>,
+    total: usize,
+    scrolled_lines: u64,
+    generation: u64,
+}
+impl HistoryExtras {
+    fn push(&mut self, bytes: usize) {
+        // One line is below MAX_CELL_EXTRA_BYTES.
+        self.lines.push_back(bytes as u32);
+        self.total += bytes;
+    }
+    fn drop_oldest(&mut self) {
+        self.total -= self.lines.pop_front().unwrap_or_default() as usize;
+    }
+}
 #[derive(Clone, Copy)]
 enum HistoryLimit {
     /// Screens built in tests keep the requested history; workspace
@@ -137,6 +218,7 @@ pub(crate) struct TerminalScreen {
     options: TerminalOptions,
     history_limit: HistoryLimit,
     effective_history: usize,
+    history_extras: HistoryExtras,
     size: NativePtySize,
     revision: u64,
     title: String,
@@ -403,6 +485,19 @@ impl TerminalScreen {
     {
         self.frame_at(epoch, terminal, 0)
     }
+    /// The frame a viewer at `position` sees now.
+    pub(crate) fn frame_for(
+        &self,
+        epoch: cate_model::EpochId,
+        terminal: u64,
+        position: ScrollPosition,
+    ) -> Result<cate_protocol::terminal_screen::Frame, cate_protocol::terminal_screen::ScreenError>
+    {
+        let history = self.term.grid().history_size() as u16;
+        let (scrolled_lines, _) = self.term.selection_coordinates();
+        let offset = position.offset_now(scrolled_lines, self.size, history);
+        self.frame_at(epoch, terminal, offset)
+    }
     pub(crate) fn frame_at(
         &self,
         epoch: cate_model::EpochId,
@@ -611,19 +706,13 @@ impl TerminalScreen {
         self.reply_offset = 0;
     }
     pub(crate) fn validate(size: NativePtySize, history: usize) -> Result<(), TerminalScreenError> {
-        let rows = usize::from(size.rows);
-        let cols = usize::from(size.cols);
-        if rows == 0
-            || cols == 0
-            || rows > 256
-            || cols > 512
-            || rows * cols > MAX_VISIBLE_CELLS
-            || history > MAX_HISTORY_LINES
-            || rows
-                .checked_add(history)
-                .and_then(|r| r.checked_mul(cols))
-                .is_none_or(|n| n > MAX_GRID_CELLS)
-        {
+        let size = cate_protocol::terminal_screen::Size {
+            rows: size.rows,
+            cols: size.cols,
+            pixel_width: size.pixel_width,
+            pixel_height: size.pixel_height,
+        };
+        if size.cells().is_none() || history > MAX_HISTORY_LINES {
             return Err(TerminalScreenError::InvalidSize);
         }
         Ok(())
@@ -649,7 +738,8 @@ impl TerminalScreen {
         options: TerminalOptions,
         history_limit: HistoryLimit,
     ) -> Result<Self, TerminalScreenError> {
-        let effective_history = Self::history_at_size(size, options.history_lines, history_limit)?;
+        Self::validate(size, options.history_lines)?;
+        let effective_history = Self::history_lines(options.history_lines, history_limit);
         let events = Listener(Arc::new(Mutex::new(Events::default())));
         // OSC52 stores are kept for clients to copy and other requests are
         // counted as denied. The listener never touches an OS clipboard.
@@ -673,6 +763,7 @@ impl TerminalScreen {
             options,
             history_limit,
             effective_history,
+            history_extras: HistoryExtras::default(),
             size,
             revision: 0,
             title: String::new(),
@@ -691,28 +782,14 @@ impl TerminalScreen {
         }
     }
 
-    fn history_at_size(
-        size: NativePtySize,
-        explicit: usize,
-        limit: HistoryLimit,
-    ) -> Result<usize, TerminalScreenError> {
+    /// The history a terminal keeps, at any size.
+    fn history_lines(explicit: usize, limit: HistoryLimit) -> usize {
         match limit {
             #[cfg(test)]
-            HistoryLimit::Explicit => {
-                Self::validate(size, explicit)?;
-                Ok(explicit)
-            }
-            HistoryLimit::Workspace(preference) => {
-                Self::validate(size, 0)?;
-                if explicit > MAX_HISTORY_LINES {
-                    return Err(TerminalScreenError::InvalidSize);
-                }
-                let budget = MAX_GRID_CELLS / usize::from(size.cols) - usize::from(size.rows);
-                Ok(preference
-                    .map_or(explicit, usize::from)
-                    .min(MAX_HISTORY_LINES)
-                    .min(budget))
-            }
+            HistoryLimit::Explicit => explicit,
+            HistoryLimit::Workspace(preference) => preference
+                .map_or(explicit, usize::from)
+                .min(MAX_HISTORY_LINES),
         }
     }
 
@@ -724,7 +801,7 @@ impl TerminalScreen {
             return Err(TerminalScreenError::Blocked);
         }
         let limit = HistoryLimit::Workspace(preference);
-        let history = Self::history_at_size(self.size, self.options.history_lines, limit)?;
+        let history = Self::history_lines(self.options.history_lines, limit);
         self.history_limit = limit;
         if history == self.effective_history {
             return Ok(());
@@ -741,28 +818,17 @@ impl TerminalScreen {
     }
 
     pub(crate) fn check_resize(&self, size: NativePtySize) -> Result<(), TerminalScreenError> {
-        Self::history_at_size(size, self.options.history_lines, self.history_limit).map(drop)
+        Self::validate(size, self.options.history_lines)
     }
     pub(crate) fn resize(&mut self, size: NativePtySize) -> Result<(), TerminalScreenError> {
-        let history = Self::history_at_size(size, self.options.history_lines, self.history_limit)?;
+        self.check_resize(size)?;
         if self.blocked {
             return Err(TerminalScreenError::Blocked);
-        }
-        // Cap retained rows before widening, but keep the rows that the
-        // increased height will move into the live viewport first.
-        if size.cols > self.size.cols {
-            let pulled = usize::from(size.rows.saturating_sub(self.size.rows));
-            self.apply_history(self.effective_history.min(history + pulled));
-        }
-        // When the budget grows, resizing may move old live rows into history.
-        if history > self.effective_history {
-            self.apply_history(history);
         }
         self.term.resize(Size {
             rows: usize::from(size.rows),
             cols: usize::from(size.cols),
         });
-        self.apply_history(history);
         self.size = size;
         self.finish()
     }
@@ -827,27 +893,8 @@ impl TerminalScreen {
         if self.parser.osc_overflowed() {
             return self.fail(TerminalScreenError::Limit);
         }
-        // Inspect retained cells after each bounded input chunk. This bounds
-        // zero-width/link storage in both current content and scrollback. The
-        // inactive screen was checked before it became inactive.
-        let grid = self.term.grid();
-        let start = Point::new(grid.topmost_line() - 1, grid.last_column());
-        let mut extra_bytes = 0usize;
-        for indexed in grid.iter_from(start) {
-            let extra = indexed.zerowidth().unwrap_or_default();
-            if extra.len() > 64 {
-                return self.fail(TerminalScreenError::Limit);
-            }
-            extra_bytes += extra.len() * 4;
-            if let Some(link) = indexed.hyperlink() {
-                if link.id().len() > 256 || link.uri().len() > 4096 {
-                    return self.fail(TerminalScreenError::Limit);
-                }
-                extra_bytes += link.id().len() + link.uri().len();
-            }
-            if extra_bytes > MAX_CELL_EXTRA_BYTES {
-                return self.fail(TerminalScreenError::Limit);
-            }
+        if let Err(error) = self.bound_extras() {
+            return self.fail(error);
         }
         let (pending, failed) = {
             let mut e = self.events.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -894,6 +941,73 @@ impl TerminalScreen {
             exhausted: false,
         });
         Ok(())
+    }
+    /// Bounds zero-width and link storage after each bounded input chunk. The
+    /// inactive screen was checked before it became inactive. A history that
+    /// holds too much loses its oldest lines.
+    fn bound_extras(&mut self) -> Result<(), TerminalScreenError> {
+        let mut visible = 0;
+        for row in 0..i32::from(self.size.rows) {
+            visible += self.line_extra(row)?;
+            if visible > MAX_CELL_EXTRA_BYTES {
+                return Err(TerminalScreenError::Limit);
+            }
+        }
+        let (scrolled_lines, generation) = self.term.history_coordinates();
+        let history = self.term.grid().history_size();
+        let mut extras = std::mem::take(&mut self.history_extras);
+        let entered = usize::try_from(scrolled_lines - extras.scrolled_lines)
+            .unwrap_or(usize::MAX)
+            .min(history);
+        let entered = if generation == extras.generation && extras.lines.len() + entered >= history
+        {
+            entered
+        } else {
+            extras = HistoryExtras::default();
+            history
+        };
+        for line in (1..=entered as i32).rev() {
+            extras.push(self.line_extra(-line)?);
+        }
+        while extras.lines.len() > history {
+            extras.drop_oldest();
+        }
+        (extras.scrolled_lines, extras.generation) = (scrolled_lines, generation);
+        if extras.total > MAX_CELL_EXTRA_BYTES {
+            while extras.total > MAX_CELL_EXTRA_BYTES {
+                extras.drop_oldest();
+            }
+            for kept in [extras.lines.len(), self.effective_history] {
+                self.term.set_options(Self::parser_config(kept));
+            }
+        }
+        self.history_extras = extras;
+        Ok(())
+    }
+    /// Cells next to each other share their link's storage.
+    fn line_extra(&self, line: i32) -> Result<usize, TerminalScreenError> {
+        let row = &self.term.grid()[alacritty_terminal::index::Line(line)];
+        let mut bytes = 0;
+        let mut previous = None;
+        for cell in row {
+            let marks = cell.zerowidth().map_or(0, <[char]>::len);
+            let link = cell.hyperlink();
+            if marks > 64 {
+                return Err(TerminalScreenError::Limit);
+            }
+            bytes += marks * 4;
+            if let Some(link) = link
+                .as_ref()
+                .filter(|link| previous.as_ref() != Some(*link))
+            {
+                if link.id().len() > 256 || link.uri().len() > 4096 {
+                    return Err(TerminalScreenError::Limit);
+                }
+                bytes += link.id().len() + link.uri().len();
+            }
+            previous = link;
+        }
+        Ok(bytes)
     }
     fn color(&self, index: usize) -> Rgb {
         if index < color::COUNT
@@ -1103,15 +1217,17 @@ mod tests {
     }
 
     #[test]
-    fn x10_is_used_only_without_another_mouse_tracking_mode() {
+    fn one_mouse_tracking_mode_is_active_and_switching_any_off_ends_tracking() {
         use cate_protocol::terminal_screen::modes as m;
         let mut screen = screen();
         let epoch = cate_model::EpochId::new("x10").unwrap();
         for (command, tracking) in [
             (&b"\x1b[?9h\x1b[?9$p"[..], m::MOUSE_X10),
             (&b"\x1b[?1002h"[..], m::MOUSE_DRAG),
-            (&b"\x1b[?1002l"[..], m::MOUSE_X10),
+            (&b"\x1b[?9h"[..], m::MOUSE_X10),
+            (&b"\x1b[?1003h"[..], m::MOUSE_MOTION),
             (&b"\x1b[?9l"[..], 0),
+            (&b"\x1b[?1000h\x1b[?1002h\x1b[?1000l"[..], 0),
         ] {
             screen.feed(command).unwrap();
             let frame = screen.frame(epoch.clone(), 1).unwrap();
@@ -1767,6 +1883,75 @@ mod tests {
         assert_eq!(screen.snapshot().clipboard_requests_denied, 2);
     }
 
+    /// The text of the rows a viewer at `position` sees, and its next position.
+    fn view(screen: &TerminalScreen, position: ScrollPosition) -> (Vec<String>, ScrollPosition) {
+        let epoch = cate_model::EpochId::new("scroll-position").unwrap();
+        let frame = screen.frame_for(epoch, 1, position).unwrap();
+        let rows = frame
+            .cells
+            .chunks(usize::from(frame.size.cols))
+            .map(|row| {
+                let text: String = row.iter().map(|cell| cell.text.as_str()).collect();
+                text.trim_end().to_owned()
+            })
+            .collect();
+        (rows, position.shown(&frame))
+    }
+    fn lines(range: std::ops::Range<u32>) -> Vec<u8> {
+        range
+            .flat_map(|n| format!("line-{n}\r\n").into_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn scrolled_back_lines_stay_put_while_output_arrives_until_they_are_dropped() {
+        let mut screen = screen();
+        screen.feed(&lines(0..10)).unwrap();
+        // Seven lines left the live screen; three up shows 4 to 7.
+        let (seen, position) = view(&screen, ScrollPosition::new(3, Some(7)));
+        assert_eq!(seen, ["line-4", "line-5", "line-6", "line-7"]);
+        screen.feed(&lines(10..13)).unwrap();
+        let (moved, position) = view(&screen, position);
+        assert_eq!(moved, seen);
+        // Output between the frame a person scrolled on and the first read.
+        assert_eq!(view(&screen, ScrollPosition::new(3, Some(7))).0, seen);
+
+        // The screen keeps ten lines of history: 4 to 7 fall out one by one.
+        screen.feed(&lines(13..18)).unwrap();
+        let (oldest, position) = view(&screen, position);
+        assert_eq!(oldest, ["line-5", "line-6", "line-7", "line-8"]);
+        screen.feed(&lines(18..40)).unwrap();
+        let (oldest, position) = view(&screen, position);
+        assert_eq!(oldest, ["line-27", "line-28", "line-29", "line-30"]);
+
+        // A viewer of the live screen follows it.
+        let (live, followed) = view(&screen, ScrollPosition::new(0, None));
+        assert_eq!(live, ["line-37", "line-38", "line-39", ""]);
+        screen.feed(b"last").unwrap();
+        assert_eq!(view(&screen, followed).0[3], "last");
+
+        // Clearing the history leaves nothing to hold.
+        screen.feed(b"\x1b[3J").unwrap();
+        let (_, position) = view(&screen, position);
+        assert_eq!(position, ScrollPosition::new(0, None));
+    }
+
+    #[test]
+    fn scrolled_back_lines_survive_the_alternate_screen_and_a_new_height() {
+        let mut screen = screen();
+        screen.feed(&lines(0..10)).unwrap();
+        let (seen, position) = view(&screen, ScrollPosition::new(3, None));
+        screen.feed(b"\x1b[?1049h").unwrap();
+        let (_, position) = view(&screen, position);
+        screen.feed(&lines(50..60)).unwrap();
+        let (_, position) = view(&screen, position);
+        screen.feed(b"\x1b[?1049l").unwrap();
+        let (back, position) = view(&screen, position);
+        assert_eq!(back, seen);
+        screen.resize(NativePtySize { rows: 2, ..size() }).unwrap();
+        assert_eq!(view(&screen, position).0, seen[..2]);
+    }
+
     #[test]
     fn queries_use_engine_palette_and_size_and_only_clipboard_stores_are_kept() {
         let mut screen = screen();
@@ -1830,19 +2015,20 @@ mod tests {
         let frame = screen.frame(epoch.clone(), 1).unwrap();
         let palette = frame.metadata.palette;
         screen
-            .feed(b"\x1b]4;1;#c8283c\x07\x1b]10;#0a141e\x07\x1b]11;#f0f0f0\x07")
+            .feed(b"\x1b]4;1;#c8283c\x07\x1b]10;#0a141e\x07\x1b]11;#f0f0f0\x07\x1b]12;#0000ff\x07")
             .unwrap();
         let frame = screen.frame(epoch.clone(), 1).unwrap();
         assert_eq!(frame.metadata.palette[1], [200, 40, 60]);
         assert_eq!(frame.metadata.palette[256], [10, 20, 30]);
         assert_eq!(frame.metadata.palette[257], [240, 240, 240]);
+        assert_eq!(frame.metadata.palette[258], [0, 0, 255]);
         assert_eq!(frame.metadata.palette[260], [100, 20, 30]);
         assert_eq!(frame.metadata.palette[267], [10, 20, 30]);
         assert_eq!(frame.metadata.palette[268], [5, 10, 15]);
         assert_eq!(frame.metadata.palette[100], palette[100]);
 
         screen
-            .feed(b"\x1b]104;1\x07\x1b]110\x07\x1b]111\x07")
+            .feed(b"\x1b]104;1\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07")
             .unwrap();
         assert_eq!(screen.frame(epoch, 1).unwrap().metadata.palette, palette);
     }
@@ -1956,53 +2142,107 @@ mod tests {
     }
 
     #[test]
-    fn workspace_history_clamps_to_wire_and_grid_and_recovers_its_budget_after_resize() {
+    fn workspace_history_keeps_the_set_lines_at_any_size() {
         let narrow = NativePtySize { cols: 15, ..size() };
         let wide = NativePtySize {
             cols: 512,
             ..size()
         };
-        assert!(matches!(
-            TerminalScreen::new(wide, options(256)),
-            Err(TerminalScreenError::InvalidSize)
-        ));
-        assert_eq!(
-            TerminalScreen::new(narrow, options(256))
-                .unwrap()
-                .check_resize(wide),
-            Err(TerminalScreenError::InvalidSize)
-        );
         let mut screen =
             TerminalScreen::new_with_workspace_history(narrow, options(256), Some(10_000)).unwrap();
-        assert_eq!(screen.effective_history, 4096);
-        for row in 0..180 {
-            screen.feed(format!("row-{row:03}\r\n").as_bytes()).unwrap();
+        for row in 0..10_100 {
+            screen.feed(format!("row-{row:05}\r\n").as_bytes()).unwrap();
         }
-        assert_eq!(screen.snapshot().history_lines, 177);
-        screen.check_resize(wide).unwrap();
-        screen.resize(wide).unwrap();
-        assert_eq!(screen.effective_history, 124);
         let epoch = cate_model::EpochId::new("workspace-resize").unwrap();
-        let oldest_text = |screen: &TerminalScreen| {
-            screen.frame_at(epoch.clone(), 1, 4096).unwrap().cells[..7]
+        let oldest = |screen: &TerminalScreen| {
+            let frame = screen
+                .frame_at(epoch.clone(), 1, MAX_HISTORY_LINES as u16)
+                .unwrap();
+            let text: String = frame.cells[..9]
                 .iter()
                 .map(|cell| cell.text.as_str())
-                .collect::<String>()
+                .collect();
+            (frame.metadata.history_lines, text)
         };
-        assert_eq!(screen.snapshot().history_lines, 124);
-        assert_eq!(oldest_text(&screen), "row-053");
-
-        // Growing only height pulls four retained rows into the live viewport.
+        // The cursor's empty row ends the screen of four rows.
+        assert_eq!(oldest(&screen), (10_000, "row-00097".into()));
+        screen.resize(wide).unwrap();
+        assert_eq!(oldest(&screen), (10_000, "row-00097".into()));
+        // A taller screen takes rows from the history and gives them back.
         screen.resize(NativePtySize { rows: 8, ..wide }).unwrap();
-        assert_eq!(screen.effective_history, 120);
-        assert_eq!(screen.snapshot().history_lines, 120);
-        assert_eq!(oldest_text(&screen), "row-053");
+        assert_eq!(oldest(&screen), (9_996, "row-00097".into()));
         screen.resize(narrow).unwrap();
-        assert_eq!(screen.effective_history, 4096);
-        assert_eq!(oldest_text(&screen), "row-053");
+        assert_eq!(oldest(&screen), (10_000, "row-00097".into()));
         screen.set_workspace_history(None).unwrap();
         assert_eq!(screen.effective_history, 256);
         assert_eq!(screen.continuation_options().history_lines, 256);
+    }
+
+    #[test]
+    fn links_in_a_long_history_drop_its_oldest_lines_instead_of_stopping_the_terminal() {
+        let wide = NativePtySize {
+            cols: 100,
+            ..size()
+        };
+        let mut screen =
+            TerminalScreen::new_with_workspace_history(wide, options(256), Some(10_000)).unwrap();
+        let target = "a".repeat(1000);
+        for row in 0..6_000 {
+            let line = format!("\x1b]8;;file:///{target}{row}\x1b\\row-{row:04}\x1b]8;;\x1b\\\r\n");
+            screen.feed(line.as_bytes()).unwrap();
+            // Counted line by line, the total equals a fresh count.
+            if row % 1000 == 999 {
+                let counted = (
+                    screen.history_extras.total,
+                    screen.history_extras.lines.len(),
+                );
+                assert_eq!(counted.1, screen.term.grid().history_size());
+                screen.history_extras = HistoryExtras::default();
+                screen.bound_extras().unwrap();
+                let fresh = (
+                    screen.history_extras.total,
+                    screen.history_extras.lines.len(),
+                );
+                assert_eq!(counted, fresh);
+            }
+        }
+        let kept = screen.history_extras.lines.len();
+        assert!((3_500..5_000).contains(&kept), "{kept}");
+        // New lines without links fill the history again.
+        for _ in 0..10_000 {
+            screen.feed(b"plain\r\n").unwrap();
+        }
+        assert_eq!(screen.history_extras.lines.len(), 10_000);
+        assert_eq!(screen.history_extras.total, 0);
+    }
+
+    #[test]
+    fn history_extras_follow_the_alternate_screen_a_cleared_history_and_a_resize() {
+        let mut screen = screen();
+        let linked = b"\x1b]8;;https://cate.example\x1b\\link\x1b]8;;\x1b\\\r\n";
+        let check = |screen: &TerminalScreen, lines: usize| {
+            assert_eq!(screen.history_extras.lines.len(), lines);
+            let link = screen.history_extras.lines.iter().max().copied();
+            assert_eq!(
+                screen.history_extras.total,
+                lines * link.unwrap_or_default() as usize
+            );
+        };
+        for _ in 0..8 {
+            screen.feed(linked).unwrap();
+        }
+        check(&screen, 5);
+        screen.feed(b"\x1b[?1049h\n\n\n\n\n\n\n").unwrap();
+        check(&screen, 0);
+        // There and back within one chunk, with lines scrolled on the way.
+        screen
+            .feed(b"\x1b[?1049l\x1b[?1049h\n\n\n\n\n\x1b[?1049l")
+            .unwrap();
+        check(&screen, 5);
+        screen.resize(NativePtySize { rows: 6, ..size() }).unwrap();
+        check(&screen, 3);
+        screen.feed(b"\x1b[3J").unwrap();
+        check(&screen, 0);
     }
 
     #[test]

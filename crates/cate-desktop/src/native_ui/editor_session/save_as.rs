@@ -12,7 +12,7 @@ use crate::native_ui::{
     files::{file_title, unix_bytes},
 };
 use cate_desktop::{FilesView, LocalReconnectSession};
-use cate_model::TextVersion;
+use cate_model::{TextVersion, rebase_text};
 use cate_protocol::file_rpc::FilePath;
 use std::sync::Arc;
 
@@ -73,7 +73,6 @@ impl Follow {
         let next = &self.next;
         self.at_rest()
             && !next.buffer_retired
-            && !next.competing_draft
             && next.synced.is_some()
             && next.head.as_ref().is_some_and(|head| {
                 !head.read_only && !head.persistence_blocked && head.pending_save.is_none()
@@ -456,16 +455,19 @@ impl EditorSession {
         next.in_panel = self.in_panel;
         next.oversized_draft = self.oversized_draft;
         next.desired = self.desired.take();
+        next.typed = self.typed.take();
         next.last_save = self.last_save.take();
         // The view still names the source's draft until it shows this state.
         next.followed_from = same_text
             .then(|| self.snapshot.draft_basis.clone())
             .flatten();
-        if !same_text && next.desired.is_some() {
-            next.mark_competing_draft();
-        } else {
-            next.save = self.save.take().map(|save| next.follow_save(save));
+        if !same_text
+            && let (Some(desired), Some(source), Some(shown)) =
+                (&mut next.desired, &self.synced, &next.synced)
+        {
+            *desired = rebase_text(source, desired, shown);
         }
+        next.save = self.save.take().map(|save| next.follow_save(save));
         *self = next;
     }
 

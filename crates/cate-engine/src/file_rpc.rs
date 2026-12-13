@@ -13,6 +13,7 @@ mod text;
 pub(crate) struct FileService {
     owner: Arc<FileOwner>,
     trust: crate::TrustHandle,
+    sessions: Option<crate::TerminalSessions>,
     bulk: Option<Arc<BulkSession>>,
     reads: Mutex<Reads>,
     imports: Arc<Mutex<Option<import::ImportGrant>>>,
@@ -35,7 +36,7 @@ enum CaptureRequest {
     File(rpc::FileReadRequest),
     Handoff(rpc::HandoffFileReadRequest),
     Worktree(rpc::WorktreeFileReadRequest),
-    RepositoryImages(rpc::RepositoryImageReadRequest),
+    RepositorySides(rpc::RepositorySidesReadRequest),
     Pdf(rpc::FilePdfCaptureRequest),
 }
 
@@ -45,7 +46,7 @@ impl CaptureRequest {
             Self::File(request) => request.read,
             Self::Handoff(request) => request.read,
             Self::Worktree(request) => request.read,
-            Self::RepositoryImages(request) => request.read,
+            Self::RepositorySides(request) => request.read,
             Self::Pdf(request) => request.id,
         }
     }
@@ -55,7 +56,7 @@ impl CaptureRequest {
             Self::File(request) => request.valid(),
             Self::Handoff(request) => request.valid(),
             Self::Worktree(request) => request.valid(),
-            Self::RepositoryImages(request) => request.valid(),
+            Self::RepositorySides(request) => request.valid(),
             Self::Pdf(request) => request.valid(),
         }
     }
@@ -70,10 +71,12 @@ impl FileService {
         bulk: Option<Arc<BulkSession>>,
         client: Option<&crate::LocalClient>,
         trust: crate::TrustHandle,
+        sessions: Option<crate::TerminalSessions>,
     ) -> Self {
         Self {
             owner,
             trust,
+            sessions,
             bulk,
             reads: Mutex::new(Reads::default()),
             imports: Arc::default(),
@@ -149,13 +152,19 @@ impl FileService {
                 })
                 .await
             }
-            CaptureRequest::RepositoryImages(input) => {
+            CaptureRequest::RepositorySides(input) => {
+                let sessions = self.sessions.as_ref();
+                let git = match crate::repository::user_git(&self.trust, sessions).await {
+                    Ok(git) => git,
+                    Err(failure) => return Reply::Error(failure),
+                };
                 self.publish_repository_capture(capture, move |root, storage| {
-                    crate::repository::read_images(root, storage, input.checkout, input.diff)?
+                    let (checkout, diff) = (input.checkout, input.diff);
+                    crate::repository::read_file_sides(root, storage, git, checkout, diff)?
                         .encode()
                         .ok_or_else(|| RpcError {
                             code: RpcErrorCode::ResourceExhausted,
-                            message: "repository image capture exceeds its bound".into(),
+                            message: "repository file capture exceeds its bound".into(),
                         })
                 })
                 .await
@@ -217,11 +226,11 @@ impl FileService {
                     .await
                     .map_err(Reply::Error)
             }
-            CaptureRequest::RepositoryImages(input) => {
+            CaptureRequest::RepositorySides(input) => {
                 let selection = input.checkout.clone();
                 self.trust
                     .read_repository_records(move |root, storage| {
-                        crate::repository::verify_image_scope(root, storage, selection.as_ref())
+                        crate::repository::verify_sides_scope(root, storage, selection.as_ref())
                     })
                     .await
                     .map_err(Reply::Error)
@@ -350,8 +359,8 @@ impl RpcService for FileService {
                 self.read::<rpc::ReadWorktree>(CaptureRequest::Worktree(request))
                     .await
             }
-            Ok(rpc::Call::ReadRepositoryImages(request)) => {
-                self.read::<rpc::ReadRepositoryImages>(CaptureRequest::RepositoryImages(request))
+            Ok(rpc::Call::ReadRepositorySides(request)) => {
+                self.read::<rpc::ReadRepositorySides>(CaptureRequest::RepositorySides(request))
                     .await
             }
             Ok(rpc::Call::CapturePdf(request)) => {

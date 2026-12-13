@@ -1,10 +1,13 @@
-use super::{ID_BYTES, database, read_page, table_exists, too_large};
-use crate::{AgentLaunchProfile, HistoricalUsageIncrement, agent_usage::scope::checkout_of};
+use super::{ID_BYTES, USAGE_JSON_BYTES, database, read_page, table_exists, too_large};
+use crate::{
+    AgentLaunchProfile, HistoricalUsageIncrement,
+    agent_usage::scope::{Checkouts, UsageWindow},
+};
 use cate_foundation::{ConfinedAppendPin, ConfinedDirectory};
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::MAX_LINKED_WORKTREES};
-use rusqlite::{Connection, PrepFlags};
+use rusqlite::{Connection, OptionalExtension, PrepFlags, params};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -15,12 +18,14 @@ const MAX_SESSIONS: usize = 2048;
 /// Bounded historical reads from one configured OpenCode database and its WAL.
 pub(crate) struct HistoricalOpenCodeUsage {
     image: OpenCodeHistoryImage,
-    workspaces: BTreeMap<PathBuf, ConfinedDirectory>,
+    workspaces: Checkouts,
     sessions: BTreeMap<String, Session>,
     active: Option<Position>,
 }
 
 struct Session {
+    /// The checkout it started in, or the workspace root when it started
+    /// elsewhere and has messages inside.
     workspace: PathBuf,
     directory: String,
     created: i64,
@@ -50,6 +55,7 @@ impl HistoricalOpenCodeUsage {
         profile: &AgentLaunchProfile,
         workspace: &'a Path,
         linked: impl IntoIterator<Item = &'a Path>,
+        window: UsageWindow,
     ) -> io::Result<Self> {
         let path = profile
             .environment
@@ -77,6 +83,7 @@ impl HistoricalOpenCodeUsage {
                 ));
             }
         }
+        let workspaces = Checkouts::new(workspace, workspaces);
         let directory = ConfinedDirectory::open(parent)?;
         let (_, pin) = directory.pin_append_header(&file, 0)?;
         let store = Arc::new(Store {
@@ -86,11 +93,9 @@ impl HistoricalOpenCodeUsage {
             file,
         });
         let (sessions, stamp) = store.read(None, |db, _| {
-            discover_sessions(db, &workspaces).map_err(database::query_error)
+            discover_sessions(db, &workspaces, window.since_ms).map_err(database::query_error)
         })?;
-        for directory in workspaces.values() {
-            directory.durable_identity()?;
-        }
+        workspaces.verify()?;
         Ok(Self {
             image: OpenCodeHistoryImage { store, stamp },
             workspaces,
@@ -118,8 +123,7 @@ impl HistoricalOpenCodeUsage {
             .sessions
             .get(session)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session was not admitted"))?;
-        let directory = &self.workspaces[&entry.workspace];
-        directory.durable_identity()?;
+        self.workspaces.verify_one(&entry.workspace)?;
         let prior = self
             .active
             .as_ref()
@@ -135,7 +139,13 @@ impl HistoricalOpenCodeUsage {
         }
         let after = prior.map(|prior| prior.after.clone());
         let (page, _) = self.image.store.read(Some(self.image.stamp), |db, _| {
-            let created = database::session_created(db, &entry.directory, session)
+            let created: Option<i64> = db
+                .query_row(
+                    "SELECT time_created FROM session WHERE id = ?1 AND directory = ?2",
+                    params![session, entry.directory],
+                    |row| row.get(0),
+                )
+                .optional()
                 .map_err(database::query_error)?;
             if created != Some(entry.created) {
                 return Err(RpcError {
@@ -143,9 +153,10 @@ impl HistoricalOpenCodeUsage {
                     message: "OpenCode session identity changed".into(),
                 });
             }
-            read_page(db, session, &entry.workspace, after).map_err(database::query_error)
+            read_page(db, session, &|cwd| self.workspaces.contains(cwd), after)
+                .map_err(database::query_error)
         })?;
-        directory.durable_identity()?;
+        self.workspaces.verify_one(&entry.workspace)?;
         self.active = Some(Position {
             session: session.into(),
             after: page.after,
@@ -195,10 +206,32 @@ impl Store {
 
 fn discover_sessions(
     db: &Connection,
-    checkouts: &BTreeMap<PathBuf, ConfinedDirectory>,
+    checkouts: &Checkouts,
+    since_ms: Option<i64>,
 ) -> rusqlite::Result<BTreeMap<String, Session>> {
     let mut layouts = Vec::new();
+    let mut visiting = BTreeSet::new();
     if table_exists(db, "message")? {
+        // Each message names its own directory.
+        let mut stmt = db.prepare_with_flags(
+            "SELECT DISTINCT CASE WHEN octet_length(session_id) <= ?1 THEN session_id END,
+                    json_extract(data, '$.path.cwd')
+             FROM message
+             WHERE CASE WHEN time_created >= ?2 AND octet_length(data) <= ?3 AND json_valid(data)
+                        THEN json_extract(data, '$.role') = 'assistant'
+                             AND json_type(data, '$.path.cwd') = 'text' END",
+            PrepFlags::SQLITE_PREPARE_NO_VTAB,
+        )?;
+        let mut rows = stmt.query(params![
+            ID_BYTES,
+            since_ms.unwrap_or(i64::MIN),
+            USAGE_JSON_BYTES
+        ])?;
+        while let Some(row) = rows.next()? {
+            if checkouts.contains(Path::new(&row.get::<_, String>(1)?)) {
+                visiting.insert(row.get::<_, Option<String>>(0)?.ok_or_else(too_large)?);
+            }
+        }
         layouts.push("EXISTS (SELECT 1 FROM message WHERE session_id COLLATE BINARY = s.id)");
     }
     if table_exists(db, "session_message")? {
@@ -212,7 +245,7 @@ fn discover_sessions(
     let sql = format!(
         "SELECT CASE WHEN octet_length(s.id) <= {ID_BYTES} THEN s.id END, s.directory, s.time_created
          FROM session AS s
-         WHERE s.parent_id IS NULL AND s.time_created > 0
+         WHERE s.time_created > 0
            AND ({})
          ORDER BY s.id",
         layouts.join(" OR ")
@@ -221,14 +254,20 @@ fn discover_sessions(
     let mut rows = stmt.query([])?;
     let mut sessions = BTreeMap::new();
     while let Some(row) = rows.next()? {
+        let session = row.get::<_, Option<String>>(0)?;
         let directory = row.get::<_, String>(1)?;
-        let Some(workspace) = checkout_of(checkouts, Path::new(&directory)) else {
+        let Some(workspace) = checkouts.of(Path::new(&directory)).or_else(|| {
+            session
+                .as_ref()
+                .is_some_and(|session| visiting.contains(session))
+                .then(|| checkouts.root())
+        }) else {
             continue;
         };
         if sessions.len() == MAX_SESSIONS {
             return Err(too_large());
         }
-        let session = row.get::<_, Option<String>>(0)?.ok_or_else(too_large)?;
+        let session = session.ok_or_else(too_large)?;
         let created = row.get(2)?;
         if sessions
             .insert(

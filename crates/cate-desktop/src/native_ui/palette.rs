@@ -9,6 +9,7 @@ use super::{
     canvas::{CanvasCommand, PANEL_ACTION_COUNT, PanelAction},
     design::{self, ActiveCateTheme, Glyph},
     shell::SettingsPage,
+    sidebar_menu::WorkspaceCommand,
     workspace_label,
 };
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
@@ -85,6 +86,8 @@ pub(super) enum ShellCommand {
     /// Legacy `toggleKeepAwake` (Option-Command-K): keeps the workspace's
     /// machine awake until its runtime stops, or turns a request off.
     ToggleKeepAwake,
+    /// An action of the shown workspace's sidebar menu.
+    Workspace(WorkspaceCommand),
     /// An app-level menu bar command.
     App(AppCommand),
     /// A panel definition's command (`PANEL_DEFINITIONS[definition]
@@ -158,6 +161,7 @@ impl ShellCommand {
             Self::OpenPullRequests => "Pull Requests".into(),
             Self::ReconnectWorkspace => "Reconnect Workspace".into(),
             Self::ToggleKeepAwake => "Toggle Keep Awake".into(),
+            Self::Workspace(command) => command.title().into(),
             Self::App(command) => command.title().into(),
             Self::Panel {
                 definition,
@@ -205,6 +209,7 @@ impl ShellCommand {
             Self::Canvas(CanvasCommand::NewTerminal) => Glyph::Terminal,
             Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::FileText,
             Self::Canvas(CanvasCommand::NewBrowser) => Glyph::Globe,
+            Self::Canvas(CanvasCommand::NewReview) => Glyph::GitCompare,
             Self::Canvas(CanvasCommand::Panel(PanelAction::Close)) => Glyph::Close,
             Self::Canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch)) => Glyph::Search,
             Self::Canvas(_) => Glyph::LayoutDashboard,
@@ -212,6 +217,11 @@ impl ShellCommand {
             Self::OpenPullRequests => Glyph::GitPullRequest,
             Self::ReconnectWorkspace => Glyph::RotateCw,
             Self::ToggleKeepAwake => Glyph::Power,
+            Self::Workspace(WorkspaceCommand::Settings) => Glyph::Settings,
+            Self::Workspace(WorkspaceCommand::Close | WorkspaceCommand::CloseAllPanels) => {
+                Glyph::Close
+            }
+            Self::Workspace(_) => Glyph::FolderOpen,
             Self::App(AppCommand::NewWindow) => Glyph::Plus,
             Self::App(AppCommand::CloseWindow) => Glyph::Close,
             Self::App(AppCommand::CheckForUpdates) => Glyph::RotateCw,
@@ -267,6 +277,8 @@ pub(super) enum Entry {
         panel: PanelId,
         title: String,
         kind: PanelKind,
+        /// What it works on, or that another window shows it.
+        detail: String,
     },
     /// A workspace file: its name above its workspace-relative path.
     File {
@@ -417,6 +429,29 @@ fn definition(kind: PanelKind) -> &'static PanelDefinition {
     }
 }
 
+/// What a panel works on (legacy definitions' `describe`), else its type. A
+/// terminal names its checkout: the document does not hold its folder.
+fn describe(document: &Document, panel: &cate_model::Panel) -> String {
+    match panel.kind {
+        PanelKind::Editor => panel
+            .editor_file_path()
+            .map(|path| super::repository::file_path_label(&path)),
+        PanelKind::Browser => cate_model::BrowserPanelState::from_panel(panel)
+            .ok()
+            .and_then(|state| {
+                let tab = state.tabs.iter().find(|tab| tab.id == state.active_tab)?;
+                (tab.url != cate_model::BROWSER_NEW_TAB_URL).then(|| tab.url.clone())
+            }),
+        PanelKind::Terminal => panel
+            .worktree
+            .as_ref()
+            .and_then(|id| document.worktrees.get(id))
+            .map(|worktree| worktree.path.clone()),
+        _ => None,
+    }
+    .unwrap_or_else(|| kind_label(panel.kind).to_owned())
+}
+
 /// The window a panel shows in: its dock's, or for a canvas panel the
 /// window of the Canvas panel that shows its canvas.
 fn window_of(document: &Document, panel: &PanelId) -> Option<WindowId> {
@@ -435,7 +470,7 @@ fn window_of(document: &Document, panel: &PanelId) -> Option<WindowId> {
     }
 }
 
-fn kind_glyph(kind: PanelKind) -> Glyph {
+pub(super) fn kind_glyph(kind: PanelKind) -> Glyph {
     match kind {
         PanelKind::Terminal => Glyph::Terminal,
         PanelKind::Editor => Glyph::FileText,
@@ -501,6 +536,8 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::Canvas(CanvasCommand::NewFilesPanel),
         ShellCommand::Canvas(CanvasCommand::NewTerminal),
         ShellCommand::Canvas(CanvasCommand::NewBrowser),
+        ShellCommand::Canvas(CanvasCommand::NewCanvas),
+        ShellCommand::Canvas(CanvasCommand::NewReview),
     ];
     for menu in super::app_menu::menus() {
         walk(&menu.items, &mut candidates);
@@ -557,7 +594,14 @@ pub(super) fn sections(
     workspaces: &[DesktopWorkspace],
     document: Option<&Document>,
 ) -> Vec<(&'static str, Vec<Entry>)> {
-    let commands = workspace_commands(views, document);
+    let panels_open = document.is_some_and(|document| !document.panels.is_empty());
+    let mut commands = workspace_commands(views, document);
+    commands.extend(
+        WorkspaceCommand::ALL
+            .into_iter()
+            .filter(|command| command.available(current, panels_open))
+            .map(ShellCommand::Workspace),
+    );
     let mut listed: Vec<&DesktopWorkspace> = vec![current];
     listed.extend(workspaces.iter().filter(|workspace| *workspace != current));
     let panels: Vec<Entry> = document
@@ -579,6 +623,11 @@ pub(super) fn sections(
                         panel.title.clone()
                     },
                     kind: panel.kind,
+                    detail: if window_of(document, id) == Some(WindowId::main()) {
+                        describe(document, panel)
+                    } else {
+                        "Other window".into()
+                    },
                 })
                 .collect()
         })
@@ -778,8 +827,13 @@ fn item(
             .label(label.clone())
             .icon(design::icon(kind_glyph(*kind)))
             .keywords(["worktree", "checkout"]),
-        Entry::Panel { title, kind, .. } => {
-            let title = title.clone();
+        Entry::Panel {
+            title,
+            kind,
+            detail,
+            ..
+        } => {
+            let (title, detail) = (title.clone(), detail.clone());
             let kind = *kind;
             CommandItem::new()
                 .label(title.clone())
@@ -794,9 +848,11 @@ fn item(
                         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
                         .child(
                             div()
+                                .max_w(relative(0.5))
+                                .truncate()
                                 .text_size(design::ui_px(design::metrics::TEXT_XS))
                                 .text_color(muted)
-                                .child(kind_label(kind)),
+                                .child(detail.clone()),
                         )
                 })
         }

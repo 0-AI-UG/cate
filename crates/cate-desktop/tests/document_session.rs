@@ -343,6 +343,7 @@ fn desktop_combined_review_reads_both_patches_and_applies_each_exact_plan() {
         let inventory = repo::CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         };
         let text = |value: &str| repo::DiffSide::Text { text: value.into() };
 
@@ -903,10 +904,10 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
             .await
             .unwrap();
         live(&mut right).await;
-        let EditorValue::Head(left_head) = command(&mut left, open.clone()).await else {
+        let Some(left_head) = command(&mut left, open.clone()).await.into_head() else {
             panic!("left editor did not open");
         };
-        let EditorValue::Head(right_head) = command(&mut right, open).await else {
+        let Some(right_head) = command(&mut right, open).await.into_head() else {
             panic!("right editor did not open");
         };
         assert_eq!(left_head, right_head);
@@ -924,7 +925,10 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
             )
             .unwrap();
 
-        let EditorValue::Head(edited) = command(&mut left, append(&left_head, " 界")).await else {
+        let Some(edited) = command(&mut left, append(&left_head, " 界"))
+            .await
+            .into_head()
+        else {
             panic!("left editor did not commit its edit");
         };
         assert_eq!(watch_head(&mut left).await, edited);
@@ -940,7 +944,7 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
         assert_eq!(capture.head, edited);
         assert_eq!(capture.text, "|base| 界");
 
-        let EditorValue::Head(replaced) = command(
+        let Some(replaced) = command(
             &mut right,
             EditorCommand::Replace(text::Replace {
                 buffer: edited.buffer,
@@ -956,7 +960,7 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("peer did not commit both replacements");
         };
         assert_eq!(watch_head(&mut left).await, replaced);
@@ -979,7 +983,10 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
         while left.step().await.unwrap() != Progress::Sent {}
         assert!(left.stop_editor_watch(cate_desktop::FilesView::new(1)));
         assert!(!left.stop_editor_watch(cate_desktop::FilesView::new(1)));
-        let EditorValue::Head(next) = command(&mut right, append(&replaced, " 🙂")).await else {
+        let Some(next) = command(&mut right, append(&replaced, " 🙂"))
+            .await
+            .into_head()
+        else {
             panic!("right editor did not keep its attachment");
         };
         assert_eq!(next.buffer, left_head.buffer);
@@ -995,7 +1002,10 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
         assert_eq!(watch_head(&mut left).await, next);
 
         left.disconnect();
-        let EditorValue::Head(last) = command(&mut right, append(&next, " again")).await else {
+        let Some(last) = command(&mut right, append(&next, " again"))
+            .await
+            .into_head()
+        else {
             panic!("right editor did not survive the left client's disconnect");
         };
         assert_eq!(watch_head(&mut right).await, last);

@@ -1,12 +1,12 @@
 use super::{
     EditorCommand, EditorConnection, EditorFailure, EditorIssue, EditorResult, EditorValue,
 };
-use cate_model::{TextBufferId, TextInverse};
+use cate_model::{TextBufferId, TextEdit};
 use cate_protocol::{RpcErrorCode, file_rpc::text as wire};
 use std::collections::VecDeque;
 
 const MAX_BUFFERS: usize = 128;
-const MAX_CHANGES: usize = 64;
+const MAX_STEPS: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorHistoryDirection {
@@ -20,10 +20,49 @@ pub struct EditorHistoryState {
     pub can_redo: bool,
 }
 
+/// Changes that one undo takes back, in the order they were made.
+type Step = Vec<[u8; 32]>;
+
 #[derive(Default)]
 struct History {
-    undo: VecDeque<[u8; 32]>,
-    redo: VecDeque<[u8; 32]>,
+    undo: VecDeque<Step>,
+    redo: VecDeque<Step>,
+    /// The last typed edit, whose step the next one may continue.
+    typing: Option<Typing>,
+}
+
+/// Where typing or deleting goes on when it belongs to the same step.
+enum Typing {
+    Inserted { end: u32, word_ended: bool },
+    Deleted { at: u32 },
+}
+
+impl Typing {
+    fn of(edit: &TextEdit) -> Option<Self> {
+        if edit.insert.is_empty() {
+            return (edit.delete_bytes > 0).then_some(Self::Deleted { at: edit.start });
+        }
+        (edit.delete_bytes == 0 && !edit.insert.contains('\n')).then(|| Self::Inserted {
+            end: edit.start + edit.insert.len() as u32,
+            word_ended: edit.insert.ends_with(char::is_whitespace),
+        })
+    }
+
+    /// One step is a word with the space after it, or a run of deletions.
+    fn continued_by(&self, edit: &TextEdit) -> bool {
+        match self {
+            Self::Inserted { end, word_ended } => {
+                edit.delete_bytes == 0
+                    && edit.start == *end
+                    && !edit.insert.contains('\n')
+                    && !(*word_ended && !edit.insert.starts_with(char::is_whitespace))
+            }
+            Self::Deleted { at } => {
+                edit.insert.is_empty()
+                    && (edit.start == *at || edit.start + edit.delete_bytes == *at)
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -54,13 +93,22 @@ impl Histories {
                 self.remove(buffer);
                 return;
             }
+            // Others changed this step since. The ones before it stay usable.
+            (EditorCommand::Invert(_), Err(EditorFailure::Remote(error)))
+                if error.message == wire::IRREVERSIBLE =>
+            {
+                if let Some((_, history)) = self.0.iter_mut().find(|(id, _)| *id == buffer) {
+                    match direction {
+                        Some(EditorHistoryDirection::Undo) => history.undo.pop_back(),
+                        Some(EditorHistoryDirection::Redo) => history.redo.pop_back(),
+                        None => None,
+                    };
+                }
+                return;
+            }
             (EditorCommand::Close(_), Ok(EditorValue::Closed))
             | (
-                EditorCommand::Edit(_)
-                | EditorCommand::Replace(_)
-                | EditorCommand::Invert(_)
-                | EditorCommand::Resolve(_)
-                | EditorCommand::Close(_),
+                EditorCommand::Replace(_) | EditorCommand::Resolve(_) | EditorCommand::Close(_),
                 Err(EditorFailure::Unknown),
             ) => {
                 self.remove(buffer);
@@ -74,10 +122,12 @@ impl Histories {
             }
             _ => {}
         }
-        let Some(change) = result.confirmed_change() else {
+        let changes = result.confirmed_changes();
+        if changes.is_empty() {
             return;
-        };
+        }
         let mut history = self.remove(buffer).unwrap_or_default();
+        let typing = history.typing.take();
         let target = match direction {
             Some(EditorHistoryDirection::Undo) => {
                 history.undo.pop_back();
@@ -93,10 +143,25 @@ impl Histories {
                 &mut history.undo
             }
         };
-        if target.len() == MAX_CHANGES {
-            target.pop_front();
+        let edit = match &result.command {
+            EditorCommand::Edit(request) => Some(&request.edit),
+            _ => None,
+        };
+        if let Some(step) = target
+            .back_mut()
+            .filter(|step| step.len() + changes.len() <= wire::MAX_INVERTED_CHANGES)
+            && typing
+                .zip(edit)
+                .is_some_and(|(typing, edit)| typing.continued_by(edit))
+        {
+            step.extend_from_slice(changes);
+        } else {
+            if target.len() == MAX_STEPS {
+                target.pop_front();
+            }
+            target.push_back(changes.to_vec());
         }
-        target.push_back(change);
+        history.typing = edit.and_then(Typing::of);
         if self.0.len() == MAX_BUFFERS {
             self.0.pop_front();
         }
@@ -129,18 +194,15 @@ impl EditorConnection {
             .history
             .get(observed.buffer)
             .ok_or(EditorIssue::NoHistory)?;
-        let change = match direction {
+        let changes = match direction {
             EditorHistoryDirection::Undo => history.undo.back(),
             EditorHistoryDirection::Redo => history.redo.back(),
         }
-        .copied()
+        .cloned()
         .ok_or(EditorIssue::NoHistory)?;
         self.submit(EditorCommand::Invert(wire::Invert {
             buffer: observed.buffer,
-            inverse: TextInverse {
-                expected: observed.version.clone(),
-                change,
-            },
+            changes,
         }))?;
         self.history_direction = Some(direction);
         Ok(())
@@ -187,21 +249,148 @@ mod tests {
         id
     }
 
-    fn edit(editor: &mut EditorConnection, before: &wire::Head, after: &wire::Head) {
+    fn edited(after: &wire::Head) -> Reply {
+        Reply::Ok(
+            serde_json::to_value(wire::Edited {
+                changes: after.version.heads.clone(),
+                head: after.clone(),
+            })
+            .unwrap(),
+        )
+    }
+
+    fn type_at(
+        editor: &mut EditorConnection,
+        before: &wire::Head,
+        after: &wire::Head,
+        (start, delete_bytes, insert): (u32, u32, &str),
+    ) {
         editor
             .submit(EditorCommand::Edit(wire::Edit {
                 buffer: before.buffer,
                 edit: TextEdit {
                     expected: before.version.clone(),
+                    start,
+                    delete_bytes,
+                    insert: insert.into(),
+                },
+            }))
+            .unwrap();
+        let id = sent(editor);
+        let mut reply = wire::Edited {
+            changes: after.version.heads.clone(),
+            head: after.clone(),
+        };
+        if before == after {
+            reply.changes.clear();
+        }
+        editor.receive(id, Reply::Ok(serde_json::to_value(reply).unwrap()));
+        assert!(editor.take_result().unwrap().outcome.is_ok());
+    }
+
+    /// Separate steps: each edit inserts before the previous one.
+    fn edit(editor: &mut EditorConnection, before: &wire::Head, after: &wire::Head) {
+        type_at(editor, before, after, (0, 0, "x"));
+    }
+
+    /// Presses Undo and returns the changes it names.
+    fn undo(
+        editor: &mut EditorConnection,
+        now: &wire::Head,
+        reply: impl FnOnce(&wire::Invert) -> Reply,
+    ) -> Vec<[u8; 32]> {
+        editor
+            .submit_history(now, EditorHistoryDirection::Undo)
+            .unwrap();
+        let Some((EditorCommand::Invert(request), _)) = &editor.active else {
+            panic!("undo sends an inverse")
+        };
+        let request = request.clone();
+        let id = sent(editor);
+        editor.receive(id, reply(&request));
+        editor.take_result().unwrap();
+        request.changes
+    }
+
+    fn conflict(message: &str) -> Reply {
+        Reply::Error(RpcError {
+            code: RpcErrorCode::Conflict,
+            message: message.into(),
+        })
+    }
+
+    #[test]
+    fn a_word_and_a_run_of_deletions_are_one_step_each() {
+        let mut editor = EditorConnection::default();
+        let typed = [
+            (0, 0, "o"),
+            (1, 0, "n"),
+            (2, 0, " "),
+            (3, 0, "t"),
+            (4, 0, "\n"),
+            (4, 1, ""),
+            (3, 1, ""),
+            (0, 0, "elsewhere"),
+        ];
+        for (at, edit) in typed.into_iter().enumerate() {
+            let at = at as u8 + 1;
+            type_at(&mut editor, &head(1, at), &head(1, at + 1), edit);
+        }
+        let mut now = 9;
+        for step in [vec![9], vec![7, 8], vec![6], vec![5], vec![2, 3, 4]] {
+            now += 1;
+            let named = undo(&mut editor, &head(1, now), |_| edited(&head(1, now + 1)));
+            assert_eq!(named, Vec::from_iter(step.into_iter().map(|id| [id; 32])));
+        }
+        assert!(!editor.history(head(1, 1).buffer).can_undo);
+    }
+
+    #[test]
+    fn an_edit_merged_with_someone_elses_can_be_undone() {
+        let mut editor = EditorConnection::default();
+        editor
+            .submit(EditorCommand::Edit(wire::Edit {
+                buffer: head(1, 1).buffer,
+                edit: TextEdit {
+                    expected: head(1, 1).version,
                     start: 0,
                     delete_bytes: 0,
                     insert: "x".into(),
                 },
             }))
             .unwrap();
-        let id = sent(editor);
-        editor.receive(id, Reply::Ok(serde_json::to_value(after).unwrap()));
-        assert!(editor.take_result().unwrap().outcome.is_ok());
+        let id = sent(&mut editor);
+        let mut merged = head(1, 2);
+        merged.version.heads.push([7; 32]);
+        editor.receive(
+            id,
+            Reply::Ok(
+                serde_json::to_value(wire::Edited {
+                    changes: vec![[2; 32]],
+                    head: merged.clone(),
+                })
+                .unwrap(),
+            ),
+        );
+        editor.take_result().unwrap();
+        assert_eq!(
+            undo(&mut editor, &merged, |_| edited(&head(1, 9))),
+            [[2; 32]]
+        );
+    }
+
+    #[test]
+    fn a_step_that_others_changed_is_skipped_and_the_one_before_stays() {
+        let mut editor = EditorConnection::default();
+        edit(&mut editor, &head(1, 1), &head(1, 2));
+        edit(&mut editor, &head(1, 2), &head(1, 3));
+        let refused = undo(&mut editor, &head(1, 3), |_| conflict(wire::IRREVERSIBLE));
+        assert_eq!(refused, [[3; 32]]);
+        assert!(!editor.history(head(1, 3).buffer).can_redo);
+        assert_eq!(
+            undo(&mut editor, &head(1, 3), |_| edited(&head(1, 4))),
+            [[2; 32]]
+        );
     }
 
     #[test]
@@ -209,26 +398,10 @@ mod tests {
         let mut editor = EditorConnection::default();
         edit(&mut editor, &head(1, 1), &head(1, 2));
         edit(&mut editor, &head(1, 2), &head(1, 3));
-        editor
-            .submit_history(&head(1, 3), EditorHistoryDirection::Undo)
-            .unwrap();
-        let id = sent(&mut editor);
-        editor.receive(
-            id,
-            Reply::Error(RpcError {
-                code: RpcErrorCode::Conflict,
-                message: String::new(),
-            }),
-        );
-        assert!(editor.take_result().unwrap().outcome.is_err());
+        undo(&mut editor, &head(1, 3), |_| conflict(""));
         assert!(!editor.history(head(1, 3).buffer).can_redo);
-        editor
-            .submit_history(&head(1, 3), EditorHistoryDirection::Undo)
-            .unwrap();
-        let id = sent(&mut editor);
-        editor.receive(id, Reply::Ok(serde_json::to_value(head(1, 4)).unwrap()));
-        let result = editor.take_result().unwrap();
-        assert!(matches!(result.command, EditorCommand::Invert(p) if p.inverse.change == [3; 32]));
+        let named = undo(&mut editor, &head(1, 3), |_| edited(&head(1, 4)));
+        assert_eq!(named, [[3; 32]]);
         assert!(editor.history(head(1, 4).buffer).can_redo);
 
         edit(&mut editor, &head(1, 4), &head(1, 4));
@@ -241,10 +414,9 @@ mod tests {
     }
 
     #[test]
-    fn editor_history_preserves_unsent_targets_and_drops_only_uncertain_buffer() {
+    fn a_lost_connection_keeps_the_steps() {
         let mut editor = EditorConnection::default();
         edit(&mut editor, &head(1, 1), &head(1, 2));
-        edit(&mut editor, &head(2, 1), &head(2, 2));
         editor
             .submit_history(&head(1, 2), EditorHistoryDirection::Undo)
             .unwrap();
@@ -263,11 +435,9 @@ mod tests {
             editor.take_result().unwrap().outcome,
             Err(EditorFailure::Unknown)
         ));
-        assert_eq!(
-            editor.history(head(1, 2).buffer),
-            EditorHistoryState::default()
-        );
-        assert!(editor.history(head(2, 2).buffer).can_undo);
+        // Whether it happened is open. If it did, the runtime refuses the next
+        // one as irreversible and the step goes.
+        assert!(editor.history(head(1, 2).buffer).can_undo);
         assert!(editor.take_request().is_none());
     }
 }

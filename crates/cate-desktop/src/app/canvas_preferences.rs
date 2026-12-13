@@ -19,6 +19,8 @@ struct CanvasPreferences {
     /// Legacy `placementPicker`: new panels wait for a picked spot.
     placement_picker: bool,
     grid_style: CanvasGridStyle,
+    /// Electron `worktreeTint`: panels take a wash of their checkout's color.
+    worktree_tint: bool,
 }
 
 impl Default for CanvasPreferences {
@@ -27,6 +29,7 @@ impl Default for CanvasPreferences {
             snap_to_grid: false,
             placement_picker: true,
             grid_style: CanvasGridStyle::default(),
+            worktree_tint: false,
         }
     }
 }
@@ -54,6 +57,10 @@ pub(super) fn grid_style(directory: &Path) -> io::Result<CanvasGridStyle> {
     Ok(load(directory)?.grid_style)
 }
 
+pub(super) fn worktree_tint(directory: &Path) -> io::Result<bool> {
+    Ok(load(directory)?.worktree_tint)
+}
+
 pub(super) fn set_grid_style(directory: &Path, style: CanvasGridStyle) -> io::Result<()> {
     edit(directory, |preferences| preferences.grid_style = style)
 }
@@ -64,6 +71,10 @@ pub(super) fn toggle_snapping(directory: &Path) -> io::Result<bool> {
 
 pub(super) fn toggle_placement_picker(directory: &Path) -> io::Result<bool> {
     toggle(directory, |preferences| &mut preferences.placement_picker)
+}
+
+pub(super) fn toggle_worktree_tint(directory: &Path) -> io::Result<bool> {
+    toggle(directory, |preferences| &mut preferences.worktree_tint)
 }
 
 /// Flips one preference under the settings lock, keeping the others.

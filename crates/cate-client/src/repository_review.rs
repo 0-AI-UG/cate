@@ -1,7 +1,7 @@
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        ChangedFile, Comparison, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS,
+        ChangedFile, ChangedFileList, Comparison, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS,
         MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryRevision,
     },
 };
@@ -54,6 +54,7 @@ pub struct RepositoryReview {
     next: u64,
     inventory: Inventory,
     files: Vec<ChangedFile>,
+    truncated: bool,
     diffs: VecDeque<ReviewFile>,
 }
 
@@ -76,6 +77,7 @@ impl RepositoryReview {
         self.comparison = Some(comparison);
         self.inventory = Inventory::Queued;
         self.files.clear();
+        self.truncated = false;
         self.diffs.clear();
         true
     }
@@ -104,6 +106,7 @@ impl RepositoryReview {
         }
         if !same_epoch {
             self.files.clear();
+            self.truncated = false;
         }
         self.invalidate_working_comparison(refresh_files)
     }
@@ -122,6 +125,11 @@ impl RepositoryReview {
 
     pub fn files(&self) -> &[ChangedFile] {
         &self.files
+    }
+
+    /// The comparison has more files than `files` holds.
+    pub fn truncated(&self) -> bool {
+        self.truncated
     }
 
     pub fn inventory_ready(&self) -> bool {
@@ -257,7 +265,12 @@ impl RepositoryReview {
         Some(request)
     }
 
-    pub fn complete_changed_files(&mut self, id: ReviewRequestId, files: Vec<ChangedFile>) -> bool {
+    pub fn complete_changed_files(
+        &mut self,
+        id: ReviewRequestId,
+        list: impl Into<ChangedFileList>,
+    ) -> bool {
+        let ChangedFileList { files, truncated } = list.into();
         if !matches!(self.inventory, Inventory::Pending(pending) if pending == id) {
             return false;
         }
@@ -277,6 +290,7 @@ impl RepositoryReview {
         }
         self.diffs.retain(|entry| paths.contains(&entry.path));
         self.files = files;
+        self.truncated = truncated;
         self.inventory = Inventory::Ready;
         true
     }

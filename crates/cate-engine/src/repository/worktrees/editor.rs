@@ -4,7 +4,7 @@ use crate::{
     DocumentHandle, TextBufferError, TextBuffers, panels::buffer_path, repository::error,
     workspace::native_path,
 };
-use cate_model::{Panel, PanelKind};
+use cate_model::{Panel, PanelId, PanelKind};
 use cate_protocol::{
     DocumentCommandError, RpcError, RpcErrorCode,
     file_rpc::FilePath,
@@ -78,6 +78,54 @@ pub(crate) async fn switch(
             "The panel or its worktree changed. Try again.",
         )),
     }
+}
+
+/// Gives an Editor without a file an empty draft in its checkout, keeping its
+/// title (legacy connected editors).
+pub(crate) async fn name_draft(
+    workspace: &Path,
+    document: &DocumentHandle,
+    texts: &TextBuffers,
+    panel: &PanelId,
+) -> Result<(), RpcError> {
+    let gone = || error(RpcErrorCode::Gone, "This Editor is closed");
+    let snapshot = document.snapshot().await.map_err(|_| gone())?;
+    let before = snapshot.document.panels.get(panel).ok_or_else(gone)?.clone();
+    if before.kind != PanelKind::Editor || before.editor_file_path().is_some() {
+        return Ok(());
+    }
+    let path = write_draft(
+        workspace,
+        &snapshot.document,
+        &before,
+        texts,
+        String::new(),
+    )
+    .await?;
+    let mut after = before.clone();
+    after.fields.insert("filePath".into(), path);
+    document
+        .move_editor(panel.clone(), before, after, false)
+        .await
+        .map_err(|_| error(RpcErrorCode::Conflict, "The panel changed. Try again."))
+}
+
+/// Writes `text` as a new draft in the checkout `panel` works in and returns
+/// its path there.
+pub(crate) async fn draft_beside(
+    workspace: &Path,
+    document: &DocumentHandle,
+    panel: &PanelId,
+    texts: &TextBuffers,
+    text: String,
+) -> Result<FilePath, RpcError> {
+    let gone = || error(RpcErrorCode::Gone, "This panel is closed");
+    let snapshot = document.snapshot().await.map_err(|_| gone())?;
+    let mut editor = snapshot.document.panels.get(panel).ok_or_else(gone)?.clone();
+    editor.kind = PanelKind::Editor;
+    editor.fields.clear();
+    let path = write_draft(workspace, &snapshot.document, &editor, texts, text).await?;
+    serde_json::from_value(path).map_err(|_| gone())
 }
 
 /// `.cate/tmp/<id>.md`, the name every Editor draft has.

@@ -503,10 +503,12 @@ glyphs! {
     Link2 => "link-2",
     Lock => "lock",
     LockOpen => "lock-open",
+    Minus => "minus",
     Palette => "palette",
     PanelLeft => "panel-left",
     Plus => "plus",
     Power => "power",
+    Puzzle => "puzzle",
     RefreshCw => "refresh-cw",
     RotateCw => "rotate-cw",
     Search => "search",
@@ -522,6 +524,7 @@ glyphs! {
     TriangleAlert => "triangle-alert",
     Undo2 => "undo-2",
     Users => "users",
+    Waypoints => "waypoints",
     Wrench => "wrench",
 }
 

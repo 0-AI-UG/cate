@@ -21,7 +21,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -61,6 +61,39 @@ struct FeedSettings {
     manifest_url: String,
     signature_url: String,
     feed_key: PathBuf,
+    /// The feed of Settings › Updates › Receive beta builds, signed with the
+    /// same key.
+    #[serde(default)]
+    beta: Option<FeedAddress>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FeedAddress {
+    manifest_url: String,
+    signature_url: String,
+}
+
+/// The installation's own feed and its beta feed.
+struct Feeds {
+    channel: EngineReleaseChannel,
+    own: FeedAddress,
+    beta: Option<FeedAddress>,
+    records: PathBuf,
+}
+
+impl Feeds {
+    /// Follow the beta feed, or the installation's own one again.
+    fn follow(&self, controller: &mut DesktopAppUpdates, beta: bool) {
+        let (channel, feed, records) = match self.beta.as_ref().filter(|_| beta) {
+            Some(feed) => (EngineReleaseChannel::Beta, feed, "beta-"),
+            None => (self.channel, &self.own, ""),
+        };
+        let records = self
+            .records
+            .join(format!("{records}{}", env!("CARGO_PKG_VERSION")));
+        controller.follow(channel, &feed.manifest_url, &feed.signature_url, records);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,6 +129,10 @@ pub(super) struct Controls {
     /// The outcome of each check that a Check for Updates… request started
     /// or joined. Scheduled checks do not publish here.
     pub checked: watch::Receiver<Option<CheckOutcome>>,
+    /// The staged release's version, once there is one.
+    version: Arc<OnceLock<String>>,
+    /// Whether this installation names a beta feed.
+    pub beta_feed: bool,
     /// Later in any window puts the staged update off in every window
     /// (legacy `dismissedUpdateVersion` lives in the main process).
     dismissed: Arc<AtomicBool>,
@@ -107,6 +144,11 @@ impl Controls {
     /// Queue the already staged update for restart.
     pub fn request_restart(&self) -> bool {
         *self.status.borrow() == Status::Ready && self.actions.try_send(Action::Restart).is_ok()
+    }
+
+    /// The staged release's version.
+    pub fn version(&self) -> Option<&str> {
+        self.version.get().map(String::as_str)
     }
 
     /// Whether this window shows the staged update dialog.
@@ -162,6 +204,8 @@ impl Controls {
             status: self.status.clone(),
             actions: self.actions.clone(),
             checked: self.checked.clone(),
+            version: Arc::clone(&self.version),
+            beta_feed: self.beta_feed,
             dismissed: Arc::clone(&self.dismissed),
             seen_dismissed: AtomicBool::new(false),
         }
@@ -183,10 +227,19 @@ struct LaunchPaths {
 pub(super) struct Restart {
     release: DesktopAppRestart,
     launch: LaunchPaths,
+    /// Restart now, or an install while Cate quits.
+    relaunch: bool,
 }
 
 impl Restart {
     pub fn activate(self) -> io::Result<()> {
+        if !self.relaunch {
+            return self
+                .release
+                .install()
+                .map(|_| ())
+                .map_err(|error| io::Error::other(error.to_string()));
+        }
         runtime()?
             .block_on(self.release.activate_with_profile(
                 &self.launch.data,
@@ -204,7 +257,7 @@ pub(super) fn start(
     workspace: watch::Receiver<Snapshot>,
     closing: watch::Receiver<bool>,
 ) -> io::Result<Option<UpdateWorker>> {
-    let Some((config, launch)) = load(executable)? else {
+    let Some((config, launch, feeds)) = load(executable)? else {
         return Ok(None);
     };
     let mut controller = DesktopAppUpdates::new(config)?;
@@ -212,12 +265,17 @@ pub(super) fn start(
     let (status, observed) = watch::channel(Status::Checking);
     let (actions, incoming) = mpsc::channel(1);
     let (checks, checked) = watch::channel(None);
+    let version = Arc::new(OnceLock::new());
+    let staged = Arc::clone(&version);
+    let beta_feed = feeds.beta.is_some();
     let thread = std::thread::Builder::new()
         .name("cate-desktop-update".into())
         .spawn(move || {
             runtime.block_on(drive(
                 &mut controller,
                 launch,
+                &feeds,
+                &staged,
                 workspace,
                 closing,
                 status,
@@ -230,6 +288,8 @@ pub(super) fn start(
             status: observed,
             actions,
             checked,
+            version,
+            beta_feed,
             dismissed: Arc::default(),
             seen_dismissed: AtomicBool::new(false),
         },
@@ -243,9 +303,12 @@ fn runtime() -> io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn drive(
     controller: &mut DesktopAppUpdates,
     launch: LaunchPaths,
+    feeds: &Feeds,
+    version: &OnceLock<String>,
     mut workspace: watch::Receiver<Snapshot>,
     mut closing: watch::Receiver<bool>,
     status: watch::Sender<Status>,
@@ -263,10 +326,32 @@ async fn drive(
             }
         }
     }
+    match controller.confirm_installed() {
+        Ok(true) => eprintln!("cate-desktop: the update installed at the last quit is running"),
+        Ok(false) => {}
+        Err(error) => eprintln!("cate-desktop update confirmation: {error}"),
+    }
+    let mut beta = feeds.beta.is_some() && workspace.borrow().beta_updates;
+    if beta {
+        feeds.follow(controller, beta);
+    }
+    let mut preferences = workspace.clone();
     loop {
         tokio::select! {
             biased;
-            () = async { let _ = closing.wait_for(|closing| *closing).await; } => return None,
+            () = async { let _ = closing.wait_for(|closing| *closing).await; } => {
+                return install_on_quit(controller, launch);
+            }
+            () = async {
+                if feeds.beta.is_none()
+                    || preferences.wait_for(|snapshot| snapshot.beta_updates != beta).await.is_err()
+                {
+                    std::future::pending::<()>().await;
+                }
+            } => {
+                beta = !beta;
+                feeds.follow(controller, beta);
+            }
             request = incoming.recv() => {
                 let request = request?;
                 let previous = *status.borrow();
@@ -283,8 +368,11 @@ async fn drive(
                     status.send_replace(Status::Restaging);
                     let result = tokio::select! {
                         biased;
-                        _ = closing.wait_for(|closing| *closing) => return None,
-                        result = controller.retry_ready_stage() => result,
+                        _ = closing.wait_for(|closing| *closing) => None,
+                        result = controller.retry_ready_stage() => Some(result),
+                    };
+                    let Some(result) = result else {
+                        return install_on_quit(controller, launch);
                     };
                     match result {
                         Ok(true) => { status.send_replace(Status::Ready); }
@@ -303,13 +391,13 @@ async fn drive(
                 match controller.verify_restart() {
                     Ok(true) => {
                         if *closing.borrow() {
-                            return None;
+                            return install_on_quit(controller, launch);
                         }
                         if matches!(&workspace.borrow().screen, Screen::Welcome)
                             && let Some(release) = controller.take_restart()
                         {
                             status.send_replace(Status::Restarting);
-                            return Some(Restart { release, launch });
+                            return Some(Restart { release, launch, relaunch: true });
                         }
                         status.send_replace(Status::Ready);
                     }
@@ -323,6 +411,9 @@ async fn drive(
             result = controller.step() => {
                 let outcome = match result {
                     Ok(()) => {
+                        if let Some(staged) = controller.staged_version() {
+                            let _ = version.set(staged.to_owned());
+                        }
                         status.send_replace(Status::Ready);
                         CheckOutcome::Staged
                     }
@@ -339,6 +430,16 @@ async fn drive(
     }
 }
 
+/// A staged update installs whenever Cate quits, whether or not its dialog was
+/// answered (legacy `autoInstallOnAppQuit`).
+fn install_on_quit(controller: &mut DesktopAppUpdates, launch: LaunchPaths) -> Option<Restart> {
+    Some(Restart {
+        release: controller.take_restart()?,
+        launch,
+        relaunch: false,
+    })
+}
+
 fn check_outcome(error: &(dyn std::error::Error + 'static)) -> CheckOutcome {
     if error.downcast_ref::<UpToDate>().is_some() {
         CheckOutcome::UpToDate
@@ -347,7 +448,7 @@ fn check_outcome(error: &(dyn std::error::Error + 'static)) -> CheckOutcome {
     }
 }
 
-fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchPaths)>> {
+fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchPaths, Feeds)>> {
     let executable = executable.canonicalize()?;
     let Some(installation) = executable.ancestors().nth(4) else {
         return Ok(None);
@@ -407,8 +508,8 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
         installation: installation.to_owned(),
         records: records.join(env!("CARGO_PKG_VERSION")),
         channel: feed.channel,
-        manifest_url: feed.manifest_url,
-        signature_url: feed.signature_url,
+        manifest_url: feed.manifest_url.clone(),
+        signature_url: feed.signature_url.clone(),
         feed_key: feed.feed_key.canonicalize()?,
         transfer_executable: "/usr/bin/curl".into(),
         interval: CHECK_INTERVAL,
@@ -421,6 +522,15 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
             engines,
             release_key,
             profile,
+        },
+        Feeds {
+            channel: feed.channel,
+            own: FeedAddress {
+                manifest_url: feed.manifest_url,
+                signature_url: feed.signature_url,
+            },
+            beta: feed.beta,
+            records,
         },
     )))
 }
@@ -509,6 +619,8 @@ mod restart_prompt_tests {
         let (status, observed) = watch::channel(Status::Ready);
         let (send, receive) = mpsc::channel(1);
         let controls = Controls {
+            version: Arc::default(),
+            beta_feed: false,
             status: observed,
             actions: send,
             checked: watch::channel(None).1,

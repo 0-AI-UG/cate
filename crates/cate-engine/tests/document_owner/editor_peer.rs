@@ -77,8 +77,9 @@ fn edit_native_desktop_shared_draft() {
         while peer.core().state() != DocumentConnectionState::Live {
             peer.step().await.unwrap();
         }
-        let EditorValue::Head(head) =
-            command(&mut peer, EditorCommand::Open(text::Open { path })).await
+        let Some(head) = command(&mut peer, EditorCommand::Open(text::Open { path }))
+            .await
+            .into_head()
         else {
             panic!("peer did not attach to the shared draft")
         };
@@ -103,7 +104,7 @@ fn edit_native_desktop_shared_draft() {
         assert_eq!(before.text, expected);
         assert!(before.external.is_none());
         if let Some(replacement) = replacement {
-            let EditorValue::Head(edited) = command(
+            let Some(edited) = command(
                 &mut peer,
                 EditorCommand::Edit(text::Edit {
                     buffer: before.head.buffer,
@@ -116,7 +117,7 @@ fn edit_native_desktop_shared_draft() {
                 }),
             )
             .await
-            else {
+            .into_head() else {
                 panic!("peer did not edit the shared draft")
             };
             let EditorValue::Capture(after) =
@@ -200,7 +201,7 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
         head: &text::Head,
         content: &str,
     ) -> text::Head {
-        let EditorValue::Head(updated) = command(
+        let Some(updated) = command(
             client,
             EditorCommand::Edit(text::Edit {
                 buffer: head.buffer,
@@ -213,7 +214,7 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("expected a native Editor change");
         };
         assert!(updated.dirty);
@@ -233,16 +234,17 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
             client(&config, "editor-second", 74)
         );
         let path = FilePath::Utf8("shared.md".into());
-        let EditorValue::Head(opened) = command(
+        let Some(opened) = command(
             &mut first,
             EditorCommand::Open(text::Open { path: path.clone() }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("first Editor did not open the file");
         };
-        let EditorValue::Head(joined) =
-            command(&mut second, EditorCommand::Open(text::Open { path })).await
+        let Some(joined) = command(&mut second, EditorCommand::Open(text::Open { path }))
+            .await
+            .into_head()
         else {
             panic!("second Editor did not open the file");
         };
@@ -341,7 +343,7 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
             Some("# Competing write\n"),
         )
         .await;
-        let EditorValue::Head(reloaded) = command(
+        let Some(reloaded) = command(
             &mut second,
             EditorCommand::Resolve(text::Resolve {
                 buffer: dirty.buffer,
@@ -351,7 +353,7 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("the second Editor did not resolve the conflict by reloading");
         };
         let (a_final, b_final) = tokio::join!(
@@ -435,26 +437,26 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             panel_at(&mut second, &id, &original)
         );
         assert_eq!(a_original, b_original);
-        let EditorValue::Head(old) = command(
+        let Some(old) = command(
             &mut first,
             EditorCommand::Open(text::Open {
                 path: original.clone(),
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("first file did not open");
         };
         assert!(!old.dirty);
 
-        let EditorValue::Head(new) = command(
+        let Some(new) = command(
             &mut second,
             EditorCommand::Open(text::Open {
                 path: replacement.clone(),
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("second file did not open");
         };
         assert_ne!(old.buffer, new.buffer);
@@ -473,14 +475,14 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
         );
         assert_eq!(a_replaced, a_original);
         assert_eq!(b_replaced, b_original);
-        let EditorValue::Head(followed) = command(
+        let Some(followed) = command(
             &mut first,
             EditorCommand::Open(text::Open {
                 path: replacement.clone(),
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("first client did not follow replacement file identity");
         };
         assert_eq!(followed, new);
@@ -496,7 +498,7 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
         assert!(!snapshot.head.dirty);
 
         let local = "# A retained second-file draft\n";
-        let EditorValue::Head(second_draft) = command(
+        let Some(second_draft) = command(
             &mut second,
             EditorCommand::Edit(text::Edit {
                 buffer: new.buffer,
@@ -509,7 +511,7 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("the second client's draft was not accepted");
         };
         assert!(second_draft.dirty);
@@ -543,7 +545,7 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             "# Second\n"
         );
 
-        let EditorValue::Head(first_draft) = command(
+        let Some(first_draft) = command(
             &mut first,
             EditorCommand::Edit(text::Edit {
                 buffer: old.buffer,
@@ -556,7 +558,7 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("could not create the draft of a file no panel shows");
         };
         assert!(first_draft.dirty);
@@ -581,12 +583,12 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             }
         };
         tokio::join!(removed(&mut first), removed(&mut second));
-        let EditorValue::Head(reopened) = command(
+        let Some(reopened) = command(
             &mut second,
             EditorCommand::Open(text::Open { path: original }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("closing the panel retired the retained file draft");
         };
         assert_eq!(reopened, first_draft);
@@ -605,12 +607,12 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
             fs::read_to_string(root.join("first.md")).unwrap(),
             "# First\n"
         );
-        let EditorValue::Head(discarded) = command(
+        let Some(discarded) = command(
             &mut second,
             EditorCommand::Open(text::Open { path: replacement }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("the discarded file did not reopen from disk");
         };
         assert!(!discarded.dirty);

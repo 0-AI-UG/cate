@@ -52,7 +52,7 @@ impl Default for TextBufferOptions {
                 max_history_bytes: 8 * 1024 * 1024,
                 max_checkpoint_bytes: 8 * 1024 * 1024,
             },
-            max_buffers: 16,
+            max_buffers: 32,
             max_visible_bytes: 4 * 1024 * 1024,
             max_history_bytes: 32 * 1024 * 1024,
             max_recovery_bytes: 8 * 1024 * 1024,
@@ -71,6 +71,28 @@ impl TextBufferOptions {
 }
 pub use cate_protocol::file_rpc::text::DiskVersion as TextDiskVersion;
 const UTF8_BOM: &str = "\u{feff}";
+/// A buffer with fewer changes has no history worth dropping.
+const MIN_DROPPED_CHANGES: u64 = 16;
+/// A view asks for the next change of its buffer at once. Until this much time
+/// without a question has passed, the buffer counts as shown.
+const UNWATCHED_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+struct Shown {
+    watches: usize,
+    last: std::time::Instant,
+}
+
+/// Counts as a view of its buffer while it lives.
+pub(crate) struct TextWatched {
+    buffers: TextBuffers,
+    buffer: TextBufferId,
+}
+
+impl Drop for TextWatched {
+    fn drop(&mut self) {
+        self.buffers.count_watch(self.buffer, false);
+    }
+}
 
 fn disk(text: &str) -> TextDiskVersion {
     disk_bytes(text.as_bytes())
@@ -599,6 +621,20 @@ impl Registry {
         }
         Ok((snapshot, replica))
     }
+    /// Starts this buffer's history anew with its current text. False when that
+    /// frees nothing.
+    fn drop_history(&mut self, id: TextBufferId, options: TextBufferOptions) -> Result<bool> {
+        let entry = self.entry(id)?;
+        let current = entry.replica.snapshot()?;
+        if current.history.changes < MIN_DROPPED_CHANGES {
+            return Ok(false);
+        }
+        let mut candidate = entry.copy();
+        candidate.replica = TextSeed::new(id, &current.text, options.text)?
+            .join(entry.replica.actor(), options.text)?;
+        self.adopt(id, candidate, options)?;
+        Ok(true)
+    }
     fn observe_disk(&mut self, id: TextBufferId, observation: wire::DiskObservation) {
         let Some(entry) = self.entries.get_mut(&id) else {
             return;
@@ -731,7 +767,72 @@ struct Inner {
     heads: watch::Receiver<BTreeMap<TextBufferId, wire::Head>>,
     disk_parents: watch::Receiver<BTreeSet<PathBuf>>,
     disk_events: disk_events::DiskEvents,
+    shown: Mutex<BTreeMap<TextBufferId, Shown>>,
     options: TextBufferOptions,
+}
+
+impl Inner {
+    fn opened(&self, buffer: TextBufferId) {
+        if let Ok(mut shown) = self.shown.lock() {
+            let last = std::time::Instant::now();
+            shown
+                .entry(buffer)
+                .or_insert(Shown { watches: 0, last })
+                .last = last;
+        }
+    }
+
+    /// Runs `work`, and while the registry is full, retires the clean buffer
+    /// that no view has shown for the longest time and runs it again.
+    fn with_room<T>(
+        &self,
+        state: &mut Registry,
+        mut work: impl FnMut(&mut Registry) -> Result<T>,
+    ) -> Result<T> {
+        loop {
+            match work(state) {
+                Err(TextBufferError::Capacity) if self.retire_unwatched(state)? => {}
+                result => return result,
+            }
+        }
+    }
+
+    fn retire_unwatched(&self, state: &mut Registry) -> Result<bool> {
+        if state.blocked {
+            return Ok(false);
+        }
+        let Ok(mut shown) = self.shown.lock() else {
+            return Ok(false);
+        };
+        shown.retain(|id, _| state.entries.contains_key(id));
+        let now = std::time::Instant::now();
+        let heads = state.heads.borrow().clone();
+        let oldest = state
+            .entries
+            .iter()
+            .filter(|(id, entry)| {
+                entry.save.is_none()
+                    && heads
+                        .get(id)
+                        .is_some_and(|head| !head.dirty && head.external.is_none())
+            })
+            .filter_map(|(id, _)| match shown.get(id) {
+                Some(shown) if shown.watches > 0 || now - shown.last < UNWATCHED_AFTER => None,
+                shown => Some((shown.map(|shown| shown.last), *id)),
+            })
+            .min();
+        let Some((_, id)) = oldest else {
+            return Ok(false);
+        };
+        state.publish(id, None)?;
+        state.entries.remove(&id);
+        shown.remove(&id);
+        state.publish_disk_parents();
+        state
+            .heads
+            .send_if_modified(|heads| heads.remove(&id).is_some());
+        Ok(true)
+    }
 }
 /// Native composition port, not a client or RPC admission interface.
 /// Clones do not retain a live endpoint after owner shutdown.
@@ -777,6 +878,7 @@ impl TextBufferOwner {
             heads,
             disk_parents,
             disk_events: disk_events::DiskEvents::default(),
+            shown: Mutex::default(),
             options,
         }))))
     }
@@ -807,6 +909,28 @@ impl TextBuffers {
     }
     pub(crate) fn heads(&self) -> watch::Receiver<BTreeMap<TextBufferId, wire::Head>> {
         self.0.heads.clone()
+    }
+
+    /// A view waits for changes of this buffer until the result is dropped.
+    pub(crate) fn watched(&self, buffer: TextBufferId) -> TextWatched {
+        self.count_watch(buffer, true);
+        TextWatched {
+            buffers: self.clone(),
+            buffer,
+        }
+    }
+
+    fn count_watch(&self, buffer: TextBufferId, begins: bool) {
+        if let Ok(mut shown) = self.0.shown.lock() {
+            let last = std::time::Instant::now();
+            let shown = shown.entry(buffer).or_insert(Shown { watches: 0, last });
+            shown.last = last;
+            shown.watches = if begins {
+                shown.watches + 1
+            } else {
+                shown.watches.saturating_sub(1)
+            };
+        }
     }
     pub(crate) fn activity(&self) -> watch::Receiver<usize> {
         self.0.activity.subscribe()
@@ -1051,6 +1175,16 @@ impl TextBuffers {
             inner
                 .writer
                 .publish_prepared_new_file(&plan, text.as_bytes())?;
+            // `.cate/tmp/<id>.md`: the checkout is where `.cate` is.
+            if let Some(checkout) = path.ancestors().nth(3)
+                && let Some(endpoint) = inner.endpoint.upgrade()
+            {
+                crate::repository::worktrees::start::ignore_cate_folder(
+                    endpoint.paths().workspace(),
+                    checkout,
+                    &inner.writer,
+                )?;
+            }
             Ok(())
         })
         .await
@@ -1172,7 +1306,9 @@ impl TextBuffers {
                 proof,
                 inner.options.text.max_visible_bytes as usize,
             )?;
-            Self::open_exact_snapshot(inner, state, capture)
+            inner.with_room(state, |state| {
+                Self::open_exact_snapshot(inner, state, capture.clone())
+            })
         })
         .await
     }
@@ -1195,7 +1331,9 @@ impl TextBuffers {
                 Ok(observation) => observation,
                 Err(error) => return Ok(Err(error)),
             };
-            let result = Self::open_exact_snapshot(inner, state, capture);
+            let result = inner.with_room(state, |state| {
+                Self::open_exact_snapshot(inner, state, capture.clone())
+            });
             inner.activity.send_replace(state.entries.len());
             let snapshot = result?;
             Ok(Ok(wire::OpenedWorktree {
@@ -1236,7 +1374,9 @@ impl TextBuffers {
                 }
                 Err(error) => return Err(error.into()),
             };
-            Self::open_captured(inner, state, capture, actor)
+            inner.with_room(state, |state| {
+                Self::open_captured(inner, state, capture.clone(), actor)
+            })
         })
         .await
     }
@@ -1300,6 +1440,7 @@ impl TextBuffers {
             Ok(false)
         };
         if matches!(unchanged, Ok(true)) {
+            inner.opened(id);
             // Joining can read a durable draft without writing a checkpoint.
             // Only save or reconciliation may advance a pending save intent.
             let mut snapshot = entry.snapshot()?;
@@ -1330,6 +1471,7 @@ impl TextBuffers {
         entry.refresh(capture, inner.options.text.max_visible_bytes as usize)?;
         let replica = actor.map(|actor| entry.replica.branch(actor));
         let snapshot = state.adopt(id, entry, inner.options)?;
+        inner.opened(id);
         Ok((snapshot, replica))
     }
     pub(crate) async fn catalog(&self, request: wire::List) -> Result<wire::CatalogPage> {
@@ -1432,10 +1574,13 @@ impl TextBuffers {
         id: TextBufferId,
         actor: TextActorId,
         edit: TextEdit,
-    ) -> Result<TextFileSnapshot> {
+    ) -> Result<wire::Edited> {
         // A splice from an earlier known version merges with later edits.
-        self.mutate_connected(id, actor, move |branch| branch.edit_from(&edit))
-            .await
+        self.mutate_connected(id, actor, move |branch| {
+            let (version, change) = branch.edit_from(&edit)?;
+            Ok((version, change.into_iter().collect()))
+        })
+        .await
     }
 
     pub(crate) async fn replace_connected(
@@ -1443,29 +1588,44 @@ impl TextBuffers {
         id: TextBufferId,
         actor: TextActorId,
         replace: TextReplace,
-    ) -> Result<TextFileSnapshot> {
-        self.mutate_connected(id, actor, move |branch| branch.replace(&replace))
-            .await
+    ) -> Result<wire::Edited> {
+        self.mutate_connected(id, actor, move |branch| {
+            let version = branch.replace(&replace)?;
+            let changed = version != replace.expected;
+            let change = changed.then(|| branch.last_local_change()).flatten();
+            Ok((version, change.into_iter().collect()))
+        })
+        .await
     }
 
     pub(crate) async fn invert_connected(
         &self,
         id: TextBufferId,
         actor: TextActorId,
-        inverse: TextInverse,
-    ) -> Result<TextFileSnapshot> {
-        self.mutate_connected(id, actor, move |branch| branch.invert(&inverse))
-            .await
+        changes: Vec<[u8; 32]>,
+    ) -> Result<wire::Edited> {
+        self.mutate_connected(id, actor, move |branch| {
+            let mut expected = branch.snapshot()?.version;
+            let mut inverses = Vec::with_capacity(changes.len());
+            for change in changes.into_iter().rev() {
+                expected = branch.invert(&TextInverse { expected, change })?;
+                inverses.extend(branch.last_local_change());
+            }
+            Ok((expected, inverses))
+        })
+        .await
     }
 
     async fn mutate_connected(
         &self,
         id: TextBufferId,
         actor: TextActorId,
-        apply: impl FnOnce(&mut TextReplica) -> std::result::Result<TextVersion, TextError>
+        apply: impl FnOnce(
+            &mut TextReplica,
+        ) -> std::result::Result<(TextVersion, Vec<[u8; 32]>), TextError>
         + Send
         + 'static,
-    ) -> Result<TextFileSnapshot> {
+    ) -> Result<wire::Edited> {
         self.work(move |inner, state| {
             let current = state.entry(id)?;
             current.editable()?;
@@ -1474,14 +1634,33 @@ impl TextBuffers {
             }
             let mut branch = current.replica.branch(actor);
             let before = current.replica.snapshot()?.version;
-            if apply(&mut branch)? == before {
-                let mut snapshot = current.snapshot()?;
-                snapshot.persistence_blocked = state.blocked;
-                return Ok(snapshot);
+            let edited =
+                apply(&mut branch)
+                    .map_err(TextBufferError::from)
+                    .and_then(|(version, changes)| {
+                        let current = state.entry(id)?;
+                        let mut snapshot = if version == before {
+                            current.snapshot()?
+                        } else {
+                            let mut candidate = current.copy();
+                            candidate.replica.merge(&branch)?;
+                            state.adopt(id, candidate, inner.options)?
+                        };
+                        snapshot.persistence_blocked = state.blocked;
+                        Ok(wire::Edited {
+                            changes,
+                            head: snapshot.wire_head(),
+                        })
+                    });
+            match edited {
+                Err(TextBufferError::Capacity | TextBufferError::Text(TextError::Limit))
+                    if state.drop_history(id, inner.options)? =>
+                {
+                    // The sender captures the same text under its new version.
+                    Err(TextBufferError::Conflict)
+                }
+                edited => edited,
             }
-            let mut candidate = current.copy();
-            candidate.replica.merge(&branch)?;
-            state.adopt(id, candidate, inner.options)
         })
         .await
     }

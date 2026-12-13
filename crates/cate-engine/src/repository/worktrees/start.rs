@@ -106,12 +106,17 @@ pub(crate) fn bases(
     Ok(inventory)
 }
 
-/// `.cate` stays out of version control. A person's own file is kept.
-fn ignore_cate_folder(root: &Path, files: &ConfinedFileWriter) -> io::Result<()> {
-    let file = Path::new(".cate/.gitignore");
-    match root.join(file).symlink_metadata() {
+/// The `.cate` folder of `checkout`, relative to `root`, stays out of version
+/// control. A person's own file is kept.
+pub(crate) fn ignore_cate_folder(
+    root: &Path,
+    checkout: &Path,
+    files: &ConfinedFileWriter,
+) -> io::Result<()> {
+    let file = checkout.join(".cate/.gitignore");
+    match root.join(&file).symlink_metadata() {
         Err(cause) if cause.kind() == io::ErrorKind::NotFound => {
-            files.publish_new_file(file, CATE_IGNORE.as_bytes(), false)
+            files.publish_new_file(&file, CATE_IGNORE.as_bytes(), false)
         }
         known => known.map(drop),
     }
@@ -167,7 +172,7 @@ pub(crate) fn start(
     ConfinedFileWriter::open(root)
         .and_then(|files| {
             files.ensure_directories(Path::new(MANAGED_ROOT))?;
-            ignore_cate_folder(root, &files)
+            ignore_cate_folder(root, Path::new(""), &files)
         })
         .map_err(|_| {
             error(

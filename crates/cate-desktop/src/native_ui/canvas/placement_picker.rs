@@ -8,7 +8,8 @@
 use super::WorkspaceCanvas;
 use cate_desktop::CanvasViewport;
 use cate_model::{
-    CanvasId, NodeId, Operation, PanelDefinition, PanelId, PanelSize, Point, Rect, WorktreeId,
+    CanvasId, NodeId, Operation, PanelDefinition, PanelId, PanelSize, Point, Rect, WindowId,
+    WorktreeId,
     canvas::{PlacementContext, PlacementPlan, nudge_to_free, plan_placement},
 };
 use gpui_kit::{
@@ -76,11 +77,10 @@ fn numbered(number: usize, spots: usize, existing: usize) -> Option<Choice> {
 pub(super) enum Spot {
     /// A new-panel button dropped here: centred on the point.
     Dropped(Point),
-    /// Planned, or picked in the picker: the canvas frames it so the new
-    /// panel shows at a readable zoom.
+    /// Planned, picked in the picker, or where a file was dropped.
     Placed(Rect),
-    /// A dropped file's node: the canvas centres it at the current zoom.
-    Centered(Rect),
+    /// A tab of this window, not a node.
+    Window(WindowId),
 }
 
 impl WorkspaceCanvas {
@@ -99,12 +99,9 @@ impl WorkspaceCanvas {
             .into_iter()
             .map(|(_, node)| node.rect)
             .collect();
-        let focused = match self.selection.iter().collect::<Vec<_>>()[..] {
-            [node] => canvas.nodes.get(node).map(|node| node.rect),
-            _ => None,
-        };
+        let focused = self.active_node().and_then(|node| canvas.nodes.get(node));
         let context = PlacementContext {
-            focused,
+            focused: focused.map(|node| node.rect),
             view: self.viewport(window).map(CanvasViewport::canvas_bounds),
             anchor: None,
         };
@@ -137,18 +134,14 @@ impl WorkspaceCanvas {
             return;
         };
         let camera = (self.origin, self.zoom);
-        let view = self.viewport(window).map(CanvasViewport::canvas_bounds);
         let mut framed = candidates.clone();
-        if let Some(board) = self.canvas()
-            && let Some(existing) = &existing
-        {
-            let nodes = existing.panels.iter().map(|(node, _)| node);
+        if let Some(board) = self.canvas() {
+            let offered = existing.iter().flat_map(|open| &open.panels);
+            let nodes = offered.map(|(node, _)| node).chain(self.active_node());
             framed.extend(nodes.filter_map(|node| Some(board.nodes.get(node)?.rect)));
         }
-        if let Some(bounds) = bounding(&framed)
-            && view.is_none_or(|view| !inside(view, bounds))
-        {
-            self.fit_rect(window, bounds);
+        if let Some(bounds) = bounding(&framed) {
+            self.frame_spots(bounds, window);
         }
         self.dock_state.placement = Some(PendingPlacement {
             definition,
@@ -623,13 +616,6 @@ pub(super) fn bounding(rects: &[Rect]) -> Option<Rect> {
     })
 }
 
-fn inside(outer: Rect, inner: Rect) -> bool {
-    inner.x >= outer.x
-        && inner.y >= outer.y
-        && inner.x + inner.width <= outer.x + outer.width
-        && inner.y + inner.height <= outer.y + outer.height
-}
-
 /// The plan without picker spots smaller than the panel's minimum size
 /// (mirrored small neighbours or the compact spot), which the node could not
 /// be resized back to and which leave a Files panel no room for tree rows.
@@ -685,30 +671,16 @@ mod tests {
     }
 
     #[test]
-    fn spots_outside_the_view_are_framed() {
-        let view = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 1000.0,
-            height: 800.0,
+    fn the_frame_holds_every_spot() {
+        let spot = |x| Rect {
+            x,
+            y: 100.0,
+            width: 300.0,
+            height: 200.0,
         };
-        let spots = [
-            Rect {
-                x: 100.0,
-                y: 100.0,
-                width: 300.0,
-                height: 200.0,
-            },
-            Rect {
-                x: 900.0,
-                y: 100.0,
-                width: 300.0,
-                height: 200.0,
-            },
-        ];
-        let bounds = bounding(&spots).unwrap();
+        let bounds = bounding(&[spot(100.0), spot(900.0)]).unwrap();
         assert_eq!((bounds.x, bounds.width), (100.0, 1100.0));
-        assert!(!inside(view, bounds));
-        assert!(inside(view, bounding(&spots[..1]).unwrap()));
+        assert_eq!((bounds.y, bounds.height), (100.0, 200.0));
+        assert_eq!(bounding(&[]), None);
     }
 }

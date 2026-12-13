@@ -107,7 +107,7 @@ async fn unsaved_editor_text_survives_showing_another_workspace_and_coming_back(
             // The switch follows the last keystroke, before the runtime has it.
             draft_input.send_modify(|drafts| {
                 drafts.insert(editor, EditorDraft {
-                    folder: folder.clone(), editor, input: EditorDraftInput { revision: 1, basis, text: Some(edited.into()), save: None },
+                    folder: folder.clone(), editor, input: EditorDraftInput { revision: 1, basis, text: Some(edited.into()), base: Arc::default(), save: None },
                 });
             });
             open_after_trust(&requests, &mut snapshots, other.clone(), None, true).await;

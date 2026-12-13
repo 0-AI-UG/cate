@@ -764,8 +764,9 @@ impl EntryQueue {
     }
 }
 
-/// Rows dragged from a Files tree: dropped on one of its folders they move
-/// there; dropped on a terminal they paste their paths.
+/// Rows dragged from a Files tree or its search results: dropped on one of its
+/// folders they move there; dropped on a terminal they paste their paths;
+/// dropped on a canvas or dock their files open.
 #[derive(Clone)]
 pub(super) struct FilesDrag {
     source: EntityId,
@@ -773,6 +774,10 @@ pub(super) struct FilesDrag {
     /// The rows' absolute paths, when the workspace folder is known and
     /// every path is text.
     paths: Option<Vec<String>>,
+    /// The dragged files, relative to the source panel's checkout.
+    files: Vec<FilePath>,
+    /// The line of a dragged content match.
+    line: Option<u32>,
     copy: Option<DragCopy>,
 }
 
@@ -787,6 +792,15 @@ struct DragCopy {
 impl FilesDrag {
     pub(super) fn paths(&self) -> Option<&[String]> {
         self.paths.as_deref()
+    }
+
+    /// The pane the rows come from.
+    pub(super) fn source(&self) -> EntityId {
+        self.source
+    }
+
+    pub(super) fn files(&self) -> (&[FilePath], Option<u32>) {
+        (&self.files, self.line)
     }
 }
 
@@ -2209,6 +2223,11 @@ impl FilesPane {
                 clipboard_text(RowMenuItem::CopyPath, root, tree, parent, name)
             })
             .collect();
+        let files = entries
+            .iter()
+            .filter(|target| target.kind == FileEntryKind::File)
+            .filter_map(|target| self.snapshot.local_path(&target.path()?))
+            .collect();
         let entries = outermost(entries);
         let copy = self.snapshot.page.as_ref().and_then(|page| {
             let parent = &self.snapshot.directory;
@@ -2228,7 +2247,22 @@ impl FilesPane {
             source,
             entries,
             paths,
+            files,
+            line: None,
             copy,
+        }
+    }
+
+    /// A search result dragged out of the list. It moves nothing.
+    fn result_drag(&self, path: &FilePath, line: Option<u32>, source: EntityId) -> FilesDrag {
+        FilesDrag {
+            source,
+            entries: Vec::new(),
+            paths: copy_path_text(path, self.snapshot.root_path.as_deref(), false)
+                .map(|path| vec![path]),
+            files: self.snapshot.local_path(path).into_iter().collect(),
+            line,
+            copy: None,
         }
     }
 
@@ -2729,11 +2763,12 @@ impl FilesPane {
         let path = self.result_label(&result.path);
         let external = result.kind == FileEntryKind::File
             && super::file_export::extension(&result.path).is_some();
+        let preview = path.clone();
         let label = match &result.content {
             Some(content) => format!("{path}, line {}", content.line),
             None => path,
         };
-        Button::new(format!("workspace-match-{id:?}-{index}"))
+        let mut button = Button::new(format!("workspace-match-{id:?}-{index}"))
             .disabled(external && self.snapshot.export_pending)
             .accessibility_label(if external {
                 format!("Open a copy of {label} in the default app")
@@ -2781,7 +2816,16 @@ impl FilesPane {
                 } else {
                     (view.on_action)(FilesAction::OpenSearchMatch { search: id, index });
                 }
-            }))
+            }));
+        if result.kind == FileEntryKind::File {
+            let line = result.content.as_ref().map(|content| content.line);
+            drag_rows(
+                &mut button,
+                self.result_drag(&result.path, line, cx.entity_id()),
+                preview,
+            );
+        }
+        button
     }
 
     /// Content results grouped by file (legacy `SearchResultsTree`): a
@@ -2808,7 +2852,7 @@ impl FilesPane {
                     None => (path.clone(), None),
                 };
                 let toggled = group.path.clone();
-                let header = Button::new(format!("workspace-match-group-{id:?}-{group_index}"))
+                let mut header = Button::new(format!("workspace-match-group-{id:?}-{group_index}"))
                     .ghost()
                     .flex_1()
                     .min_w_0()
@@ -2855,6 +2899,11 @@ impl FilesPane {
                         view.search_groups.toggle_collapsed(&toggled);
                         cx.notify();
                     }));
+                drag_rows(
+                    &mut header,
+                    self.result_drag(&group.path, None, cx.entity_id()),
+                    path.clone(),
+                );
                 let dismissed = group.path.clone();
                 let header =
                     div()
@@ -3015,6 +3064,14 @@ impl FilesPane {
                     .children(rows),
             )
     }
+}
+
+fn drag_rows(button: &mut Button, drag: FilesDrag, preview: String) {
+    let preview = SharedString::from(preview);
+    button.interactivity().on_drag(drag, move |_, _, _, cx| {
+        let preview = preview.clone();
+        cx.new(|_| FilesDragPreview(preview))
+    });
 }
 
 fn page_group(page: u64) -> u64 {

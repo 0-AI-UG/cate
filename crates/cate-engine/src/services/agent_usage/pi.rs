@@ -4,7 +4,10 @@ use super::{
         CodexUsageSource, HEADER_BYTES, LINE_BYTES, Position, scan_position_with, valid_model,
     },
 };
-use crate::{AgentLaunchProfile, agent_usage::scope::checkout_of};
+use crate::{
+    AgentLaunchProfile,
+    agent_usage::scope::{Checkouts, UsageWindow},
+};
 use cate_foundation::{ConfinedDirectory, DirectoryEntryKind, sha256_hex};
 use cate_model::AgentProvider;
 use jiff::Timestamp;
@@ -21,7 +24,7 @@ const MAX_TRANSCRIPTS: usize = 2_048;
 
 pub(crate) struct HistoricalPiUsage {
     store: ConfinedDirectory,
-    workspaces: BTreeMap<PathBuf, ConfinedDirectory>,
+    workspaces: Checkouts,
     sessions: BTreeMap<String, Transcript>,
     active: Option<(String, Position<Parser>)>,
 }
@@ -40,6 +43,7 @@ impl HistoricalPiUsage {
         profile: &AgentLaunchProfile,
         workspace: &'a Path,
         linked: impl IntoIterator<Item = &'a Path>,
+        window: UsageWindow,
     ) -> io::Result<Self> {
         let home = profile
             .environment
@@ -59,6 +63,7 @@ impl HistoricalPiUsage {
             }
             workspaces.insert(path.to_owned(), ConfinedDirectory::open(path)?);
         }
+        let workspaces = Checkouts::new(workspace, workspaces);
         let store = ConfinedDirectory::open(home)?;
         let sessions_root = Path::new("sessions");
         let mut guards = vec![store.list_unaliased(Path::new("."))?.observation()];
@@ -66,10 +71,6 @@ impl HistoricalPiUsage {
         match store.list_unaliased(sessions_root) {
             Ok(mut root) => {
                 guards.push(root.observation());
-                let prefixes = workspaces
-                    .keys()
-                    .map(|path| Ok(format!("--{}", bucket(path)?)))
-                    .collect::<io::Result<Vec<_>>>()?;
                 let mut entries = 0;
                 let mut transcripts = 0;
                 let mut buckets = Vec::new();
@@ -79,10 +80,6 @@ impl HistoricalPiUsage {
                         count(&mut entries, MAX_ENTRIES)?;
                         if entry.kind == DirectoryEntryKind::Directory
                             && let Some(name) = entry.name.to_str()
-                            && prefixes.iter().any(|prefix| {
-                                name.strip_prefix(prefix.as_str())
-                                    .is_some_and(|rest| rest.starts_with('-'))
-                            })
                         {
                             buckets.push(name.to_owned());
                         }
@@ -94,6 +91,7 @@ impl HistoricalPiUsage {
                 for name in buckets {
                     let relative = sessions_root.join(&name);
                     let mut listing = store.list_unaliased(&relative)?;
+                    let mut admitted = false;
                     loop {
                         let page = listing.next_page(64, 16 * 1024)?;
                         for entry in page.entries {
@@ -106,19 +104,24 @@ impl HistoricalPiUsage {
                             {
                                 continue;
                             }
-                            count(&mut transcripts, MAX_TRANSCRIPTS)?;
                             let path = relative.join(&entry.name);
+                            if window.is_over(&store.append_stamp(&path)?) {
+                                continue;
+                            }
+                            count(&mut transcripts, MAX_TRANSCRIPTS)?;
                             let (head, pin) = store.pin_append_header(&path, HEADER_BYTES)?;
                             let Some(header) = header(&head, &path) else {
                                 continue;
                             };
                             // The bucket is lossy, so the header names the folder.
-                            if name != format!("--{}--", bucket(&header.cwd)?) {
+                            // A Pi session stays in it.
+                            if !bucket(&header.cwd).is_ok_and(|cwd| name == format!("--{cwd}--")) {
                                 continue;
                             }
-                            let Some(workspace) = checkout_of(&workspaces, &header.cwd) else {
+                            let Some(workspace) = workspaces.of(&header.cwd) else {
                                 continue;
                             };
+                            admitted = true;
                             let transcript = Transcript {
                                 relative: path,
                                 workspace: workspace.to_owned(),
@@ -133,7 +136,9 @@ impl HistoricalPiUsage {
                                 .or_insert(Some(transcript));
                         }
                         if page.complete {
-                            guards.push(listing.observation());
+                            if admitted {
+                                guards.push(listing.observation());
+                            }
                             break;
                         }
                     }
@@ -147,9 +152,7 @@ impl HistoricalPiUsage {
                 return Err(changed());
             }
         }
-        for directory in workspaces.values() {
-            directory.durable_identity()?;
-        }
+        workspaces.verify()?;
         Ok(Self {
             store,
             workspaces,
@@ -176,8 +179,7 @@ impl HistoricalPiUsage {
             .sessions
             .get(session)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session was not admitted"))?;
-        let workspace = &self.workspaces[&transcript.workspace];
-        workspace.durable_identity()?;
+        self.workspaces.verify_one(&transcript.workspace)?;
         let parent = transcript.relative.parent().expect("Pi session directory");
         let guard = self.store.list_unaliased(parent)?.observation();
         let (_, pin) = self.store.pin_append_header(&transcript.relative, 0)?;
@@ -195,7 +197,7 @@ impl HistoricalPiUsage {
             relative: &transcript.relative,
             digest: &transcript.digest,
             workspace: &transcript.cwd,
-            checkout: &transcript.workspace,
+            counts: &|cwd| self.workspaces.contains(cwd),
             session,
         };
         let (batch, position) = scan_position_with(
@@ -213,7 +215,7 @@ impl HistoricalPiUsage {
             },
             |parser, bytes| Ok(parser.consume(bytes, session, transcript.fork_created)),
         )?;
-        workspace.durable_identity()?;
+        self.workspaces.verify_one(&transcript.workspace)?;
         if !guard.unchanged()? {
             return Err(changed());
         }
@@ -504,6 +506,9 @@ mod tests {
         write(&folder, "below", &folder);
         write(&neighbor, "neighbor", &neighbor);
         write(&workspace, "misfiled", &folder);
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&workspace, &alias).unwrap();
+        write(&alias, "through-alias", &alias);
 
         let profile = AgentLaunchProfile {
             executable: root.join("unused"),
@@ -514,8 +519,12 @@ mod tests {
             hook_bridge: None,
         };
         let mut history =
-            HistoricalPiUsage::discover_scoped(&profile, &workspace, std::iter::empty()).unwrap();
-        assert_eq!(history.sessions().collect::<Vec<_>>(), ["below", "root"]);
+            HistoricalPiUsage::discover_scoped(&profile, &workspace, [], UsageWindow::default())
+                .unwrap();
+        assert_eq!(
+            history.sessions().collect::<Vec<_>>(),
+            ["below", "root", "through-alias"]
+        );
         assert_eq!(
             history.session_workspace("below"),
             Some(workspace.as_path())

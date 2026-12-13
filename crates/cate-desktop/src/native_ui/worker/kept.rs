@@ -3,10 +3,9 @@
 
 use super::super::workspace_sections::placement_changes_at;
 use super::{super::leaving::StoppingWorkspace, *};
-use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+use cate_desktop::{ConnectionHints, OpenConnection, OpenWorkspace, OpenWorkspaces};
 use tokio::sync::oneshot;
 
-#[derive(Default)]
 pub(super) struct KeptWorkspaces {
     open: OpenWorkspaces,
     /// The SSH prompts a kept machine workspace reconnects with.
@@ -49,7 +48,50 @@ pub(super) async fn observe(
     }
 }
 
+/// How long the launch waits for the first screen before it reconnects the
+/// workspaces that kept running.
+const FIRST_SCREEN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Keeps the listed workspaces that ran on while the app was closed, one after
+/// the other and only in the launch's first window.
+pub(super) async fn reconnect_running(
+    open: OpenWorkspaces,
+    workspaces: &DesktopWorkspaces,
+    mut snapshots: watch::Receiver<Snapshot>,
+) -> std::convert::Infallible {
+    if workspaces.takes_running() {
+        let _ = tokio::time::timeout(
+            FIRST_SCREEN,
+            snapshots
+                .wait_for(|snapshot| !matches!(snapshot.screen, Screen::Starting | Screen::Opening)),
+        )
+        .await;
+        for root in workspaces.listed_and_running().await.unwrap_or_default() {
+            if !open.may_attach(&DesktopWorkspace::Local(root.clone())) {
+                continue;
+            }
+            // The list still offers one that does not answer.
+            if let Ok(Some(connection)) = workspaces.attach_running(&root).await {
+                let _ = open.attach(connection);
+            }
+        }
+    }
+    std::future::pending().await
+}
+
 impl KeptWorkspaces {
+    pub fn new(hints: ConnectionHints) -> Self {
+        Self {
+            open: OpenWorkspaces::new(hints),
+            scopes: Vec::new(),
+        }
+    }
+
+    /// The same workspaces, for connections made in the background.
+    pub fn connections(&self) -> OpenWorkspaces {
+        self.open.clone()
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<BTreeMap<u64, OpenWorkspace>> {
         self.open.subscribe()
     }

@@ -160,7 +160,7 @@ mod tests {
     use super::*;
     use crate::{EngineConfig, TextBufferOptions, text_buffers::TextBufferOwner};
     use cate_foundation::ConfinedDirectory;
-    use cate_model::{TextActorId, TextEdit, TextInverse};
+    use cate_model::{TextActorId, TextEdit};
     use cate_protocol::file_rpc::text::{DiskObservation, Head};
     use cate_test_support::TestRun;
     use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
@@ -294,24 +294,14 @@ mod tests {
             .unwrap();
         fs::write(&path, "external").unwrap();
         let conflict = files.refresh(id).await.unwrap();
-        assert_eq!(conflict.text.version, draft.text.version);
+        assert_eq!(conflict.text.version, draft.head.version);
         assert_eq!(conflict.external.as_deref(), Some("external"));
-        let [change] = draft.text.version.heads.as_slice() else {
-            panic!("expected a single insertion head");
-        };
         let undone = files
-            .invert_connected(
-                id,
-                actor,
-                TextInverse {
-                    expected: conflict.text.version,
-                    change: *change,
-                },
-            )
+            .invert_connected(id, actor, draft.changes)
             .await
             .unwrap();
-        assert_eq!(undone.text.text, "base");
-        assert!(!undone.dirty);
+        assert_eq!(undone.head.bytes, 4);
+        assert!(!undone.head.dirty);
 
         let mut heads = files.heads();
         let worker = files.clone();
@@ -366,7 +356,7 @@ mod tests {
             )
             .await
             .unwrap()
-            .wire_head();
+            .head;
         fs::write(root.join("dir/replacement"), "on disk").unwrap();
         fs::rename(root.join("dir/replacement"), root.join("dir/clean")).unwrap();
         fs::write(root.join("dir/dirty"), "outside edit").unwrap();
@@ -500,7 +490,7 @@ mod tests {
             )
             .await
             .unwrap()
-            .wire_head();
+            .head;
         let mut heads = files.heads();
         let worker = files.clone();
         // Use only native event reconciliation. The rotating per-buffer poll
@@ -610,7 +600,7 @@ mod tests {
             )
             .await
             .unwrap()
-            .wire_head();
+            .head;
         fs::write(root.join("dir/replacement"), "a new version").unwrap();
         fs::rename(root.join("dir/replacement"), root.join("dir/a")).unwrap();
         fs::write(root.join("b"), "external").unwrap();

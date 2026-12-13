@@ -27,7 +27,26 @@ pub(super) async fn listen_tls<S: AsyncRead + AsyncWrite + Unpin>(
     approved: &[[u8; 44]],
     protocol: &[u8],
 ) -> io::Result<(TlsStream<S>, [u8; 44])> {
-    let config = identity.server_tls(Some(approved), protocol)?;
+    listen(stream, identity, Some(approved), protocol).await
+}
+
+/// Accept any Ed25519 key that proves possession. The caller decides from the
+/// returned key what the peer may do.
+pub(super) async fn listen_tls_any<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    identity: &DirectIdentity,
+    protocol: &[u8],
+) -> io::Result<(TlsStream<S>, [u8; 44])> {
+    listen(stream, identity, None, protocol).await
+}
+
+async fn listen<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    identity: &DirectIdentity,
+    approved: Option<&[[u8; 44]]>,
+    protocol: &[u8],
+) -> io::Result<(TlsStream<S>, [u8; 44])> {
+    let config = identity.server_tls(approved, protocol)?;
     let stream = TlsAcceptor::from(Arc::new(config)).accept(stream).await?;
     let (_, tls) = stream.get_ref();
     require_alpn(tls.alpn_protocol(), protocol)?;

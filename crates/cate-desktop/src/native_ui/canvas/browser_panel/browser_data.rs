@@ -659,7 +659,11 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    fn clear_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::native_ui) fn clear_history(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let answer = window.prompt(
             PromptLevel::Warning,
             CLEAR_HISTORY,

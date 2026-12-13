@@ -33,6 +33,7 @@ fn activity(epoch: &EpochId, revision: u64) -> ActivitySnapshot {
         turn_completions: Vec::new(),
         permissions: Vec::new(),
         hooks_issues: Vec::new(),
+        contexts: Vec::new(),
     }
 }
 

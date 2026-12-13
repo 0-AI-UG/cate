@@ -1,11 +1,11 @@
-use super::{branches, comparison, history, status};
+use super::{branches, combined, comparison, history, status, status::MAX_CHANGES};
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
         Branch, BranchComparisonRequest, BranchComparisonSelection, ChangeArea, ChangeKind,
-        ChangedFile, Comparison, DiffHunk, DiffRequest, DiffSide, HistoryRequest, MAX_BRANCHES,
-        MAX_DIFF_SIDE_BYTES, MAX_HISTORY_PAGE, MAX_STATUS_CHANGES,
+        ChangedFile, Comparison, DiffHunk, DiffLineCounts, DiffRequest, DiffSide, HistoryRequest,
+        MAX_BRANCHES, MAX_DIFF_SIDE_BYTES, MAX_HISTORY_PAGE, StatusCursor,
     },
 };
 use cate_test_support::TestRun;
@@ -212,15 +212,14 @@ fn changed_files_apply_independent_limits_to_each_comparison() {
     assert_eq!(working[0].kind, ChangeKind::Modified);
     assert_eq!(working[0].path, staged[0].path);
 
-    for index in 0..MAX_STATUS_CHANGES {
+    for index in 0..MAX_CHANGES {
         fs::write(root.join(format!("extra-{index}")), "").unwrap();
     }
-    assert_eq!(
-        status::changed_files(&root, Comparison::Working, &AtomicBool::new(false))
-            .unwrap_err()
-            .code,
-        RpcErrorCode::ResourceExhausted
-    );
+    let list =
+        status::changed_files_with(&root, None, Comparison::Working, &AtomicBool::new(false))
+            .unwrap();
+    assert!(list.truncated);
+    assert_eq!(list.files.len(), MAX_CHANGES);
     assert_eq!(
         status::changed_files(&root, Comparison::Staged, &cancelled).unwrap(),
         staged
@@ -228,12 +227,11 @@ fn changed_files_apply_independent_limits_to_each_comparison() {
     git(&root, &["add", "."]);
     git(&root, &["commit", "-m", "too many paths"]);
     let new = git(&root, &["rev-parse", "HEAD"]);
-    assert_eq!(
-        status::changed_files(&root, Comparison::Commits { old, new }, &cancelled)
-            .unwrap_err()
-            .code,
-        RpcErrorCode::ResourceExhausted
-    );
+    let list =
+        status::changed_files_with(&root, None, Comparison::Commits { old, new }, &cancelled)
+            .unwrap();
+    assert!(list.truncated);
+    assert_eq!(list.files.len(), MAX_CHANGES);
 }
 
 #[test]
@@ -692,14 +690,68 @@ fn reads_preserve_bounds_types_and_confined_paths() {
             RpcErrorCode::InvalidRequest
         );
     }
-    for n in 0..=MAX_STATUS_CHANGES {
+    for n in 0..=MAX_CHANGES {
         fs::write(root.join(format!("untracked-{n}")), "").unwrap();
     }
+    let listed = status::read(&root, &AtomicBool::new(false)).unwrap();
+    assert!(listed.truncated);
+    assert_eq!(listed.changes.len(), MAX_CHANGES);
+}
+
+#[test]
+fn the_changes_list_comes_in_pages_of_one_unchanged_list() {
+    let (_fixture, root) = fixture();
+    let cancelled = AtomicBool::new(false);
+    git(&root, &["init", "-b", "main"]);
+    fs::write(root.join("large"), "line\n".repeat(20_000)).unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "initial"]);
+    fs::write(root.join("large"), "line\n".repeat(20_001)).unwrap();
+    for index in 10..29 {
+        fs::write(root.join(format!("new-{index}")), "one\ntwo\n").unwrap();
+    }
+    let page = |after: Option<&StatusCursor>| {
+        combined::read_primary_status(&root, None, false, after, &cancelled)
+    };
+
+    let first = page(None).unwrap();
+    assert!(first.valid());
+    let branch = first.position.clone().unwrap().branch;
+    assert_eq!(branch, Some(FilePath::Utf8("refs/heads/main".into())));
+    let mut rows = first.rows;
+    let mut next = first.next;
+    let cursor = next.clone();
+    while let Some(after) = next {
+        let following = page(Some(&after)).unwrap();
+        assert!(following.valid());
+        assert_eq!(following.position, None);
+        rows.extend(following.rows);
+        next = following.next;
+    }
+    let paths: Vec<_> = rows.iter().map(|row| row.index_path.clone()).collect();
+    let expected: Vec<_> = std::iter::once("large".to_owned())
+        .chain((10..29).map(|index| format!("new-{index}")))
+        .map(FilePath::Utf8)
+        .collect();
+    assert_eq!(paths, expected);
+    // Also files that are too large for an ordinary diff have their counts.
+    for (row, additions) in rows
+        .iter()
+        .zip(std::iter::once(1).chain(std::iter::repeat(2)))
+    {
+        assert_eq!(
+            row.net,
+            Some(DiffLineCounts {
+                additions,
+                deletions: 0
+            })
+        );
+    }
+
+    fs::write(root.join("another"), "").unwrap();
     assert_eq!(
-        status::read(&root, &AtomicBool::new(false))
-            .unwrap_err()
-            .code,
-        RpcErrorCode::ResourceExhausted
+        page(cursor.as_ref()).unwrap_err().code,
+        RpcErrorCode::Conflict
     );
 }
 

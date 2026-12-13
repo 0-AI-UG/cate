@@ -304,9 +304,7 @@ pub struct LaunchPalette {
 }
 
 pub fn valid_launch_viewport(size: Size, history_lines: u16) -> bool {
-    size.cells().is_some()
-        && history_lines <= 4096
-        && (usize::from(size.rows) + usize::from(history_lines)) * usize::from(size.cols) <= 65536
+    size.cells().is_some() && history_lines <= crate::terminal_screen::MAX_HISTORY_OFFSET
 }
 
 /// Validate explicit launch data before binding a session or operation.

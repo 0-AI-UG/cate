@@ -18,6 +18,7 @@ pub(super) fn draft(
         revision,
         basis: basis.clone(),
         text: Some(text.into()),
+        base: Arc::default(),
         save: save.cloned(),
     }
 }

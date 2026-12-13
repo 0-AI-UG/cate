@@ -286,7 +286,7 @@ impl WorkspaceCanvas {
     ) -> Option<PanelDrop> {
         // The window's edge strips split its whole dock; a maximized stack
         // hides the rest of it.
-        if self.dock_state.maximized.is_none()
+        if !self.dock_state.maximized.contains_key(&WindowId::main())
             && let Some(drop) = edge_drop(
                 self.main_dock(),
                 rect_of(self.dock_state.root.get()),
@@ -586,6 +586,8 @@ impl WorkspaceCanvas {
         {
             return true;
         }
+        self.take_canvas_under_drag(screen, window);
+        let drag = self.panel_drag.as_ref().expect("panel drag");
         let target = self.panel_target(
             drag,
             screen,
@@ -600,6 +602,53 @@ impl WorkspaceCanvas {
         }
         self.spring_tab(screen, window, cx);
         true
+    }
+
+    /// A canvas beside the one worked on takes a panel dragged over it.
+    fn take_canvas_under_drag(&mut self, screen: gpui_kit::Point<Pixels>, window: &Window) {
+        let Some(drag) = self.panel_drag.as_ref() else {
+            return;
+        };
+        let main = self.dock_state.main_content;
+        let detached = self
+            .dock_state
+            .detached_content
+            .values()
+            .any(|bounds| bounds.contains(drag.display, screen));
+        if !detached && main.contains(drag.display, screen) {
+            self.drag_over_second(screen - main.bounds.origin, window);
+        }
+    }
+
+    /// A lone-panel node dragged over another canvas goes on as its panel.
+    pub(super) fn node_drag_to_panel(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((node, panel, stack, start)) = self
+            .node_drag
+            .as_ref()
+            .and_then(super::node_drag::NodeDrag::lone_panel)
+        else {
+            return false;
+        };
+        if !self
+            .second_canvases(window)
+            .iter()
+            .any(|(_, bounds)| bounds.contains(&event.position))
+        {
+            return false;
+        }
+        self.node_drag = None;
+        let press = MouseDownEvent {
+            position: start,
+            modifiers: event.modifiers,
+            ..Default::default()
+        };
+        self.begin_panel_drag(Some(&node), &stack, &panel, &press, window, cx);
+        self.move_panel_drag(event, window, cx)
     }
 
     /// Shows a hovered tab after a delay while a panel drag runs.

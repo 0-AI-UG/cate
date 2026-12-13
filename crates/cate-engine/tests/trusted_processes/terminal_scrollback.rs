@@ -94,6 +94,7 @@ async fn oldest_rows(
         view,
         terminal,
         history_offset: MAX_HISTORY_OFFSET,
+        measured_at: None,
         after: initial.map(|frame| frame.cursor.clone()),
         hidden: false,
     };
@@ -280,6 +281,208 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
         }));
         let mut peer = ScreenPeer::open(&config, Some(CLIENT_KEY), false).await;
         assert_eq!(scrollback(&mut peer).await, json!(500));
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+/// Reads `request`'s view until `scrolled` rows left the live screen and the
+/// history keeps `retained` of them. Every frame on the way starts at row 107
+/// unless that row was dropped. `skipped` lines scrolled before the first row.
+async fn anchored_rows(
+    config: &EngineConfig,
+    peer: &mut ScreenPeer,
+    request: &mut screen::ScreenNext,
+    frame: &mut Option<Frame>,
+    skipped: u64,
+    (scrolled, retained): (u64, u16),
+) -> Vec<String> {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(frame) = frame
+                && frame.metadata.scrolled_lines == scrolled + skipped
+                && frame.metadata.history_lines == retained
+            {
+                return rows(frame);
+            }
+            let reply = peer.update(request).await;
+            if matches!(reply, screen::ScreenReply::Idle { .. }) {
+                continue;
+            }
+            let (cursor, bulk, _) = screen_offer(reply);
+            let bytes = screen_download(config, CLIENT_KEY, bulk).await.unwrap();
+            let next = match Packet::decode_binary(&bytes).unwrap() {
+                Packet::Snapshot(snapshot) => Frame::from_snapshot(snapshot).unwrap(),
+                Packet::Delta(delta) => frame.as_ref().unwrap().apply(&delta).unwrap(),
+            };
+            let metadata = &next.metadata;
+            let oldest = metadata.scrolled_lines - skipped - u64::from(metadata.history_lines);
+            assert_eq!(rows(&next)[0], format!("row-{:03}", oldest.max(107)));
+            request.after = Some(cursor);
+            *frame = Some(next);
+        }
+    })
+    .await
+    .expect("the scrolled-back view to reach the new output")
+}
+
+#[test]
+fn scrolled_back_views_keep_their_lines_during_output_and_after_the_lines_are_dropped() {
+    run(async {
+        let (fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(CLIENT_KEY), false).await;
+        create_caller_panels(&mut peer, &epoch, &["anchored"]).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let marker = fixture.root().join("anchored-scrollback");
+        let mut launch = wire_launch(session, &marker, "anchored-scrollback");
+        launch.args = [
+            "--ignored",
+            "--exact",
+            "terminal_scrollback::owned_scrollback_child",
+            "--nocapture",
+        ]
+        .map(str::to_owned)
+        .into();
+        launch.size.rows = ROWS;
+        let Reply::Ok(value) = launch_rpc(&mut peer, &launch).await else {
+            panic!("launch failed");
+        };
+        let terminal::LaunchOutcome::Started { terminal } =
+            terminal::Launch::decode_output(value).unwrap().outcome
+        else {
+            panic!("the PTY did not start");
+        };
+
+        // The child's first 120 rows have scrolled 117 lines away; the view
+        // starts ten above the live screen, at row 107.
+        let mut live = screen::ScreenNext {
+            view: 1,
+            terminal,
+            history_offset: 0,
+            measured_at: None,
+            after: None,
+            hidden: false,
+        };
+        let mut shown: Option<Frame> = None;
+        timeout(Duration::from_secs(8), async {
+            while !shown
+                .as_ref()
+                .is_some_and(|frame| rows(frame)[3] == "initial-ready")
+            {
+                let reply = peer.update(&live).await;
+                if matches!(reply, screen::ScreenReply::Idle { .. }) {
+                    continue;
+                }
+                let (cursor, bulk, _) = screen_offer(reply);
+                let bytes = screen_download(&config, CLIENT_KEY, bulk).await.unwrap();
+                shown = Some(match Packet::decode_binary(&bytes).unwrap() {
+                    Packet::Snapshot(snapshot) => Frame::from_snapshot(snapshot).unwrap(),
+                    Packet::Delta(delta) => shown.as_ref().unwrap().apply(&delta).unwrap(),
+                });
+                live.after = Some(cursor);
+            }
+        })
+        .await
+        .unwrap();
+        let before = shown.unwrap().metadata;
+        // The harness's own lines were cleared away before the first row.
+        let skipped = before.scrolled_lines - 117;
+        assert_eq!(before.history_lines, 117);
+        let mut request = screen::ScreenNext {
+            view: 2,
+            history_offset: 10,
+            measured_at: Some(before.scrolled_lines),
+            after: None,
+            ..live.clone()
+        };
+        let mut frame = None;
+        let expected = ["row-107", "row-108", "row-109", "row-110"];
+        assert_eq!(
+            anchored_rows(
+                &config,
+                &mut peer,
+                &mut request,
+                &mut frame,
+                skipped,
+                (117, 117)
+            )
+            .await,
+            expected
+        );
+
+        // A hundred lines arrive while the view is open.
+        fs::write(marker.with_extension("continue"), []).unwrap();
+        assert_eq!(
+            anchored_rows(
+                &config,
+                &mut peer,
+                &mut request,
+                &mut frame,
+                skipped,
+                (217, 217)
+            )
+            .await,
+            expected
+        );
+        assert_eq!(frame.as_ref().unwrap().cursor.viewport, 110);
+
+        // They arrive between the frame a person scrolled on and the feed.
+        let mut late = screen::ScreenNext {
+            view: 3,
+            after: None,
+            ..request.clone()
+        };
+        assert_eq!(
+            anchored_rows(
+                &config,
+                &mut peer,
+                &mut late,
+                &mut None,
+                skipped,
+                (217, 217)
+            )
+            .await,
+            expected
+        );
+
+        // Row 107 is dropped: the oldest retained row takes its place.
+        assert!(matches!(
+            set_scrollback(&mut peer, json!(HISTORY)).await,
+            Reply::Ok(_)
+        ));
+        assert_eq!(
+            anchored_rows(
+                &config,
+                &mut peer,
+                &mut request,
+                &mut frame,
+                skipped,
+                (217, HISTORY)
+            )
+            .await[0],
+            "row-117"
+        );
+        fs::write(marker.with_extension("grow"), []).unwrap();
+        assert_eq!(
+            anchored_rows(
+                &config,
+                &mut peer,
+                &mut request,
+                &mut frame,
+                skipped,
+                (237, HISTORY)
+            )
+            .await[0],
+            "row-137"
+        );
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();

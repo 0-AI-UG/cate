@@ -8,13 +8,13 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         Comparison, DiffHunk, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS, MAX_DIFF_SIDE_BYTES,
-        MAX_REPOSITORY_IMAGE_BYTES, RepositoryImagePair, RepositoryImageSide,
-        WorktreeRepositorySelection,
+        MAX_REPOSITORY_IMAGE_BYTES, MAX_REPOSITORY_SIDE_BYTES, RepositorySide, RepositorySides,
+        WorktreeRepositorySelection, is_repository_image,
     },
 };
 use gix::{
     bstr::BStr,
-    diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics},
+    diff::blob::{Algorithm, Diff, InternedInput, diff_with_slider_heuristics},
     index::entry::{Mode, Stage},
     objs::{Kind, tree::EntryKind},
 };
@@ -82,12 +82,25 @@ fn read_sides(
     Ok(diff_sides(old.into_diff_side(), new.into_diff_side()))
 }
 
-pub(crate) fn read_images(
+/// Both sides of one compared file as bytes: an image, or text that does not
+/// fit in a reply.
+pub(crate) fn read_file_sides(
     root: &Path,
     storage: &Path,
+    git: HostedGit,
     checkout: Option<WorktreeRepositorySelection>,
     request: DiffRequest,
-) -> Result<RepositoryImagePair, RpcError> {
+) -> Result<RepositorySides, RpcError> {
+    let image = is_repository_image(&request.path)
+        || request
+            .previous_path
+            .as_ref()
+            .is_some_and(is_repository_image);
+    let limit = if image {
+        MAX_REPOSITORY_IMAGE_BYTES
+    } else {
+        MAX_REPOSITORY_SIDE_BYTES
+    };
     let path = file_path(request.path)?;
     let previous_path = request.previous_path.map(file_path).transpose()?;
     let read = |repo: &RepositoryRead<'_>, directory: Option<&ConfinedDirectory>| {
@@ -97,24 +110,25 @@ pub(crate) fn read_images(
             request.comparison,
             &path,
             previous_path.as_deref(),
-            MAX_REPOSITORY_IMAGE_BYTES,
+            limit,
         )?;
-        Ok(RepositoryImagePair {
-            old: old.into_image_side(),
-            new: new.into_image_side(),
+        Ok(RepositorySides {
+            old: old.into_side(),
+            new: new.into_side(),
         })
     };
     if let Some(checkout) = checkout {
         return super::worktrees::read_selected(root, storage, &checkout, |repo, directory| {
+            repo.git = git;
             read(repo, Some(directory))
         });
     }
-    let repo = RepositoryRead::open(root)?
+    let repo = RepositoryRead::open_with(root, git)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
     read(&repo, None)
 }
 
-pub(crate) fn verify_image_scope(
+pub(crate) fn verify_sides_scope(
     root: &Path,
     storage: &Path,
     checkout: Option<&WorktreeRepositorySelection>,
@@ -217,7 +231,7 @@ pub(super) fn patch_sides(
             .is_some_and(|entry| entry.mode().kind() == EntryKind::BlobExecutable);
         Ok(PatchSide {
             content: capture_tree_side(&repo.repo, &commit, path, MAX_PATCH_SIDE_BYTES)?
-                .into_patch_side(),
+                .into_text_side(),
             executable,
         })
     };
@@ -235,7 +249,7 @@ pub(super) fn patch_sides(
             .is_some_and(|entry| entry.mode == Mode::FILE_EXECUTABLE);
         Ok(PatchSide {
             content: capture_index_side(&repo.repo, &index, path, MAX_PATCH_SIDE_BYTES)?
-                .into_patch_side(),
+                .into_text_side(),
             executable,
         })
     };
@@ -245,7 +259,7 @@ pub(super) fn patch_sides(
             executable: observed
                 .file_identity
                 .is_some_and(|(_, _, mode, _, _)| mode & 0o100 != 0),
-            content: observed.side.into_patch_side(),
+            content: observed.side.into_text_side(),
         })
     };
     let sides = match comparison {
@@ -358,7 +372,7 @@ pub(super) fn tree_side(
     Ok(capture_tree_side(repo, commit, path, MAX_DIFF_SIDE_BYTES)?.into_diff_side())
 }
 
-fn capture_tree_side(
+pub(super) fn capture_tree_side(
     repo: &gix::Repository,
     commit: &gix::Commit<'_>,
     path: &Path,
@@ -395,15 +409,13 @@ fn capture_index_side(
     max_bytes: usize,
 ) -> Result<CapturedSide, RpcError> {
     let path = BStr::new(path.as_os_str().as_bytes());
-    let Some(entry) = index.entry_by_path_and_stage(path, Stage::Unconflicted) else {
-        let has_conflict = [Stage::Base, Stage::Ours, Stage::Theirs]
-            .into_iter()
-            .any(|stage| index.entry_by_path_and_stage(path, stage).is_some());
-        return Ok(if has_conflict {
-            CapturedSide::Unsupported
-        } else {
-            CapturedSide::Missing
-        });
+    // A conflicted file compares with this side. Git left the other side
+    // between the conflict markers of the working file.
+    let Some(entry) = [Stage::Unconflicted, Stage::Ours]
+        .into_iter()
+        .find_map(|stage| index.entry_by_path_and_stage(path, stage))
+    else {
+        return Ok(CapturedSide::Missing);
     };
     if !matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE) {
         return Ok(CapturedSide::Unsupported);
@@ -451,6 +463,13 @@ pub(super) enum CapturedSide {
 pub(super) type WorkingSide = CapturedSide;
 
 impl CapturedSide {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Bytes(bytes) => bytes.len(),
+            _ => 0,
+        }
+    }
+
     pub(super) fn into_diff_side(self) -> DiffSide {
         match self {
             Self::Bytes(bytes) => classify(bytes),
@@ -460,18 +479,19 @@ impl CapturedSide {
         }
     }
 
-    fn into_patch_side(self) -> DiffSide {
+    /// For a side captured with a limit of its own.
+    pub(super) fn into_text_side(self) -> DiffSide {
         match self {
             Self::Bytes(bytes) => text_or_binary(bytes),
             side => side.into_diff_side(),
         }
     }
 
-    fn into_image_side(self) -> RepositoryImageSide {
+    fn into_side(self) -> RepositorySide {
         match self {
-            Self::Bytes(bytes) if !bytes.is_empty() => RepositoryImageSide::Bytes(bytes),
-            Self::Missing => RepositoryImageSide::Missing,
-            Self::Bytes(_) | Self::TooLarge | Self::Unsupported => RepositoryImageSide::Unavailable,
+            Self::Bytes(bytes) => RepositorySide::Bytes(bytes),
+            Self::Missing => RepositorySide::Missing,
+            Self::TooLarge | Self::Unsupported => RepositorySide::Unavailable,
         }
     }
 }
@@ -520,7 +540,7 @@ fn capture_stored(
     Ok(observed)
 }
 
-fn capture_working(
+pub(super) fn capture_working(
     directory: &ConfinedDirectory,
     path: &Path,
     max_bytes: usize,
@@ -563,7 +583,7 @@ pub(super) fn classify(bytes: Vec<u8>) -> DiffSide {
     text_or_binary(bytes)
 }
 
-fn text_or_binary(bytes: Vec<u8>) -> DiffSide {
+pub(super) fn text_or_binary(bytes: Vec<u8>) -> DiffSide {
     if bytes.contains(&0) {
         return DiffSide::Binary;
     }
@@ -581,9 +601,13 @@ fn diffable(side: &DiffSide) -> Option<&str> {
     }
 }
 
-pub(super) fn hunks(old: &DiffSide, new: &DiffSide) -> Option<Vec<DiffHunk>> {
+pub(super) fn line_diff(old: &DiffSide, new: &DiffSide) -> Option<Diff> {
     let input = InternedInput::new(diffable(old)?, diffable(new)?);
-    let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    Some(diff_with_slider_heuristics(Algorithm::Histogram, &input))
+}
+
+pub(super) fn hunks(old: &DiffSide, new: &DiffSide) -> Option<Vec<DiffHunk>> {
+    let diff = line_diff(old, new)?;
     let mut changes = Vec::new();
     for hunk in diff.hunks() {
         if changes.len() == MAX_DIFF_HUNKS {

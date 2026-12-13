@@ -2,9 +2,9 @@ use super::{ExpandedRepositoryFile, RepositoryIndexEdit, file_path_label};
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        ChangedFile, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
-        CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus, IndexEdit,
-        WorktreeRepositorySelection,
+        BranchPosition, ChangeKind, ChangedFile, CombinedDiffRequest, CombinedFileDiff,
+        CombinedRepositoryStatus, CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus,
+        IndexEdit, WorktreeRepositorySelection,
     },
 };
 use std::{
@@ -125,8 +125,16 @@ impl CombinedRow {
     pub fn action(&self, edit: IndexEdit) -> Option<&FileStatus> {
         match edit {
             IndexEdit::Stage => self.working.as_ref(),
-            IndexEdit::Unstage => self.staged.as_ref(),
+            IndexEdit::Unstage => self.staged.as_ref().or(self.conflict()),
         }
+    }
+
+    /// A merge conflict is one change of both areas. Stage records the file
+    /// as its resolution, Unstage goes back to the version of HEAD.
+    pub fn conflict(&self) -> Option<&FileStatus> {
+        self.working
+            .as_ref()
+            .filter(|row| row.kind == ChangeKind::Conflicted)
     }
 
     pub fn label(&self) -> String {
@@ -152,6 +160,9 @@ impl CombinedRow {
 pub(in crate::native_ui) struct CombinedRepository {
     pub rows: BTreeMap<FilePath, Arc<CombinedRow>>,
     pub inventory_net: BTreeMap<FilePath, DiffLineCounts>,
+    /// The checkout's commit and how its branch stands to its upstream.
+    pub head: Option<String>,
+    pub position: BranchPosition,
     pub staged: Option<Arc<FileDiff>>,
     pub working: Option<Arc<FileDiff>>,
     pub net: Option<DiffLineCounts>,
@@ -164,6 +175,8 @@ impl CombinedRepository {
     pub fn replace_inventory(&mut self, status: CombinedRepositoryStatus) -> Vec<ChangedFile> {
         let previous = std::mem::take(&mut self.rows);
         self.inventory_net.clear();
+        self.head = status.head;
+        self.position = status.position.unwrap_or_default();
         for CombinedStatusRow {
             index_path,
             staged,
@@ -217,10 +230,11 @@ impl CombinedRepository {
         self.unstage = None;
     }
 
+    /// What the row's `action` for this edit shows.
     pub fn diff(&self, edit: IndexEdit) -> Option<&FileDiff> {
         match edit {
             IndexEdit::Stage => self.working.as_deref(),
-            IndexEdit::Unstage => self.staged.as_deref(),
+            IndexEdit::Unstage => self.staged.as_deref().or(self.working.as_deref()),
         }
     }
 
@@ -242,7 +256,26 @@ impl CombinedRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_protocol::repository_rpc::{ChangeArea, ChangeKind};
+    use cate_protocol::repository_rpc::ChangeArea;
+
+    #[test]
+    fn a_conflicted_file_can_be_staged_and_unstaged() {
+        let working = FileStatus {
+            area: ChangeArea::Working,
+            kind: ChangeKind::Conflicted,
+            path: FilePath::Utf8("both.txt".into()),
+            previous_path: None,
+        };
+        let mut row = CombinedRow {
+            staged: None,
+            working: Some(working.clone()),
+        };
+        for edit in [IndexEdit::Stage, IndexEdit::Unstage] {
+            assert_eq!(row.action(edit), Some(&working));
+        }
+        row.working.as_mut().unwrap().kind = ChangeKind::Modified;
+        assert_eq!(row.action(IndexEdit::Unstage), None);
+    }
 
     #[test]
     fn combined_inventory_updates_counts_without_replacing_the_action_row() {
@@ -274,6 +307,7 @@ mod tests {
                 working: Some(working.clone()),
                 net,
             }],
+            ..Default::default()
         };
         let inventory = combined.replace_inventory(status(Some(zero)));
         assert_eq!(inventory.len(), 1);

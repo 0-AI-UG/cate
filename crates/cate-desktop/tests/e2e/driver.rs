@@ -5,6 +5,7 @@
 mod browser_focus;
 mod canvas;
 mod detached;
+mod layout;
 mod menus;
 mod overlays;
 mod questions;
@@ -12,6 +13,7 @@ mod saving;
 mod scale;
 mod settings;
 mod shortcuts;
+mod terminal_fit;
 mod windows;
 
 use super::artifact;

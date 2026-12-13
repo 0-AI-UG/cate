@@ -34,6 +34,7 @@ async fn replace(peer: &mut Peer, head: &text::Head, original: &str, updated: &s
         })
         .await,
     )
+    .head
 }
 
 fn prepare_save(head: &text::Head, operation: u64) -> text::PrepareSave {

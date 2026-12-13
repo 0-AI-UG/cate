@@ -69,6 +69,7 @@ impl Fixture {
             &self.profile(),
             &self.primary,
             [self.linked.as_path()],
+            UsageWindow::default(),
         )
         .unwrap()
     }
@@ -126,7 +127,7 @@ fn projected(input: u64) -> serde_json::Value {
 }
 
 #[test]
-fn opencode_history_admits_top_level_sessions_in_exact_checkouts() {
+fn opencode_history_admits_sessions_in_the_checkouts_and_their_subagents() {
     let fixture = Fixture::new();
     for (session, workspace, parent) in [
         ("ses_primary", &fixture.primary, None),
@@ -161,14 +162,20 @@ fn opencode_history_admits_top_level_sessions_in_exact_checkouts() {
     let mut history = fixture.discover();
     assert_eq!(
         history.sessions().collect::<Vec<_>>(),
-        ["ses_linked", "ses_primary", "ses_projected_only"]
+        [
+            "ses_child",
+            "ses_linked",
+            "ses_primary",
+            "ses_projected_only"
+        ]
     );
     assert_eq!(
         history.session_workspace("ses_linked"),
         Some(fixture.linked.as_path())
     );
+    assert_eq!(history.read("ses_child").unwrap().records.len(), 1);
     assert_eq!(
-        history.read("ses_child").err().unwrap().kind(),
+        history.read("ses_foreign").err().unwrap().kind(),
         io::ErrorKind::NotFound
     );
     let primary = history.read("ses_primary").unwrap();
@@ -276,8 +283,13 @@ fn opencode_history_reads_installed_projected_usage() {
         environment: BTreeMap::from([("OPENCODE_DB".into(), database.to_str().unwrap().into())]),
         hook_bridge: None,
     };
-    let mut history =
-        HistoricalOpenCodeUsage::discover_scoped(&profile, &workspace, std::iter::empty()).unwrap();
+    let mut history = HistoricalOpenCodeUsage::discover_scoped(
+        &profile,
+        &workspace,
+        std::iter::empty(),
+        UsageWindow::default(),
+    )
+    .unwrap();
     let sessions: Vec<_> = history.sessions().map(str::to_owned).collect();
     let [session] = sessions.as_slice() else {
         panic!("expected only the installed projected session");
@@ -358,8 +370,13 @@ fn opencode_history_rejects_checkpoint_and_replaced_database_images() {
         prior.read("ses_primary").err().unwrap().kind(),
         io::ErrorKind::Interrupted
     );
-    let mut closed =
-        HistoricalOpenCodeUsage::discover_scoped(&profile, &fixture.primary, []).unwrap();
+    let mut closed = HistoricalOpenCodeUsage::discover_scoped(
+        &profile,
+        &fixture.primary,
+        [],
+        UsageWindow::default(),
+    )
+    .unwrap();
     assert_eq!(
         closed.read("ses_primary").unwrap().records[0]
             .tokens
@@ -375,4 +392,40 @@ fn opencode_history_rejects_checkpoint_and_replaced_database_images() {
         closed.image().verify().unwrap_err().kind(),
         io::ErrorKind::Interrupted
     );
+}
+
+#[test]
+fn opencode_history_counts_the_messages_of_a_session_recorded_in_a_checkout() {
+    let fixture = Fixture::new();
+    fixture.session("ses_arrived", &fixture.foreign, None);
+    fixture.session("ses_left", &fixture.primary, None);
+    for session in ["ses_arrived", "ses_left"] {
+        for (index, (cwd, input)) in [
+            (&fixture.foreign, 1),
+            (&fixture.primary.join("src"), 10),
+            (&fixture.linked, 100),
+            (&fixture.foreign, 1000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fixture.message(session, &format!("{session}_{index}"), cwd, input);
+        }
+    }
+
+    let mut history = fixture.discover();
+    assert_eq!(
+        history.sessions().collect::<Vec<_>>(),
+        ["ses_arrived", "ses_left"]
+    );
+    for session in ["ses_arrived", "ses_left"] {
+        let inputs: Vec<_> = history
+            .read(session)
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| record.tokens.uncached_input)
+            .collect();
+        assert_eq!(inputs, [10, 100]);
+    }
 }

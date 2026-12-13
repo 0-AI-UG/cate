@@ -19,6 +19,7 @@ struct Fixture {
     workspace: PathBuf,
     linked: PathBuf,
     foreign: PathBuf,
+    window: UsageWindow,
 }
 
 impl Fixture {
@@ -39,6 +40,7 @@ impl Fixture {
             workspace,
             linked,
             foreign,
+            window: UsageWindow::default(),
         }
     }
 
@@ -58,6 +60,7 @@ impl Fixture {
             &self.profile(),
             &self.workspace,
             [self.linked.as_path()],
+            self.window.clone(),
         )
         .unwrap()
     }
@@ -128,7 +131,10 @@ fn historical_claude_admits_exact_workspace_and_linked_sessions_without_aliases(
     append(&linked, &format!("{}\n", response(LINKED, &fixture.linked)));
 
     let mut reader = fixture.discover();
-    assert_eq!(reader.sessions().collect::<Vec<_>>(), [PRIMARY, LINKED]);
+    assert_eq!(
+        reader.sessions().collect::<Vec<_>>(),
+        [PRIMARY, LINKED, FOREIGN]
+    );
     assert_eq!(
         reader.session_workspace(PRIMARY),
         Some(fixture.workspace.as_path())
@@ -191,14 +197,16 @@ fn historical_claude_checks_header_capacity_before_opening_a_candidate() {
     let store = ConfinedDirectory::open(&fixture.home).unwrap();
     let mut discovery = Discovery {
         store: &store,
-        workspaces: &BTreeMap::new(),
+        home: &fixture.home,
+        workspaces: &Checkouts::new(&fixture.workspace, BTreeMap::new()),
+        window: &UsageWindow::default(),
         entries: 0,
         headers: MAX_HEADERS,
         observations: Vec::new(),
         sessions: BTreeMap::new(),
     };
     let error = discovery
-        .admit(PathBuf::from("absent.jsonl"), PRIMARY)
+        .admit(PathBuf::from("absent.jsonl"), PRIMARY, false)
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 }
@@ -217,11 +225,103 @@ fn historical_claude_counts_folders_under_a_checkout_but_not_a_neighbor() {
     }
 
     let mut reader = fixture.discover();
-    assert_eq!(reader.sessions().collect::<Vec<_>>(), [PRIMARY, LINKED]);
+    assert!(reader.read(FOREIGN).unwrap().records.is_empty());
     assert_eq!(
         reader.session_workspace(PRIMARY),
         Some(fixture.workspace.as_path())
     );
     assert_eq!(reader.read(PRIMARY).unwrap().records.len(), 1);
     assert_eq!(reader.read(LINKED).unwrap().records.len(), 2);
+}
+
+#[test]
+fn historical_claude_counts_the_part_of_a_session_recorded_in_any_checkout() {
+    let fixture = Fixture::new();
+    // Started elsewhere, moved in, then on to a linked checkout and out again.
+    let arrived = fixture.transcript("foreign", FOREIGN, FOREIGN, &fixture.foreign);
+    let left = fixture.transcript("primary", PRIMARY, PRIMARY, &fixture.workspace);
+    let alias = fixture.foreign.with_file_name("alias");
+    symlink(&fixture.workspace, &alias).unwrap();
+    for (path, session) in [(&arrived, FOREIGN), (&left, PRIMARY)] {
+        for cwd in [
+            &fixture.foreign,
+            &fixture.workspace.join("src"),
+            &fixture.linked,
+            &alias,
+            &fixture.foreign,
+        ] {
+            append(path, &format!("{}\n", response(session, cwd)));
+        }
+    }
+
+    let mut reader = fixture.discover();
+    for session in [FOREIGN, PRIMARY] {
+        let records = reader.read(session).unwrap().records;
+        assert_eq!(records.len(), 3);
+        assert!(records.iter().all(|record| record.session == session));
+    }
+    assert_eq!(
+        reader.session_workspace(FOREIGN),
+        Some(fixture.workspace.as_path())
+    );
+}
+
+#[test]
+fn historical_claude_counts_subagents_for_their_session() {
+    let fixture = Fixture::new();
+    let main = fixture.transcript("primary", PRIMARY, PRIMARY, &fixture.workspace);
+    let mut inline: serde_json::Value =
+        serde_json::from_str(&response(PRIMARY, &fixture.workspace)).unwrap();
+    inline["isSidechain"] = json!(true);
+    append(&main, &format!("{inline}\n"));
+    let directory = main.with_extension("").join("subagents/batch");
+    fs::create_dir_all(&directory).unwrap();
+    let start = json!({
+        "type": "user", "sessionId": PRIMARY, "cwd": fixture.workspace,
+        "isSidechain": true, "agentId": "a1"
+    });
+    inline["requestId"] = json!("req2");
+    fs::write(
+        directory.join("agent-a1.jsonl"),
+        format!("{start}\n{inline}\n"),
+    )
+    .unwrap();
+
+    let mut reader = fixture.discover();
+    let keys: Vec<_> = reader.sessions().map(str::to_owned).collect();
+    assert_eq!(keys.len(), 2);
+    let records: Vec<_> = keys
+        .iter()
+        .flat_map(|key| reader.read(key).unwrap().records)
+        .collect();
+    assert!(records.iter().all(|record| record.session == PRIMARY));
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| record.response_id.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["m1:req1", "m1:req2"]
+    );
+}
+
+#[test]
+fn a_transcript_without_usage_here_is_read_again_only_after_it_changed() {
+    let mut fixture = Fixture::new();
+    fixture.window = UsageWindow::starting(0, Default::default());
+    let path = fixture.transcript("foreign", FOREIGN, FOREIGN, &fixture.foreign);
+    append(&path, &format!("{}\n", response(FOREIGN, &fixture.foreign)));
+    let mut reader = fixture.discover();
+    assert!(reader.read(FOREIGN).unwrap().records.is_empty());
+    assert_eq!(fixture.discover().sessions().count(), 0);
+
+    append(&path, &format!("{}\n", response(FOREIGN, &fixture.linked)));
+    for _ in 0..2 {
+        let mut reader = fixture.discover();
+        assert_eq!(reader.read(FOREIGN).unwrap().records.len(), 1);
+    }
+
+    // Last written long before the window.
+    let late = 4_000_000_000_000;
+    fixture.window = UsageWindow::starting(late, Default::default());
+    assert_eq!(fixture.discover().sessions().count(), 0);
 }

@@ -97,7 +97,7 @@ pub(super) struct EditorSnapshot {
     pub restore_source: Option<ObservedSaveSource>,
     pub overwrite: Option<OverwriteConfirmation>,
     pub checking_destination: bool,
-    pub resolution: Option<ConflictObservation>,
+    pub resolution: Option<ObservedConflict>,
     /// Save As is done, and the Editor shows its file if Cate can edit it.
     pub saved_as: Option<ObservedSavedCopy>,
     /// The file of a Save As is written, and the Editor changes over to it.
@@ -249,6 +249,8 @@ pub(super) struct DraftBasis {
 pub(super) struct EditorDraftInput {
     pub revision: u64,
     pub basis: DraftBasis,
+    /// The text at `basis`, on which the view's typing began.
+    pub base: Arc<str>,
     pub text: Option<String>,
     /// The view's last Save. Drafts replace each other and overtake actions,
     /// so a later draft says which text has to be saved before it.
@@ -261,17 +263,6 @@ pub(super) struct ObservedConflict {
     pub buffer: TextBufferId,
     pub expected: TextVersion,
     pub external: DiskVersion,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) enum ConflictObservation {
-    Disk(ObservedConflict),
-    CompetingDraft {
-        attachment: FileAttachment,
-        buffer: TextBufferId,
-        expected: TextVersion,
-        revision: u64,
-    },
 }
 
 #[derive(Clone, Copy)]
@@ -349,7 +340,7 @@ pub(super) enum EditorAction {
     ConfirmOverwrite(OverwriteConfirmation),
     CancelOverwrite,
     ResolveConflict {
-        observed: ConflictObservation,
+        observed: ObservedConflict,
         choice: ConflictChoice,
     },
     ReconcileSave(ObservedSaveReconciliation),
@@ -391,6 +382,7 @@ struct EditorInput {
     state: Entity<EditorState>,
     committed: Rope,
     basis: Option<DraftBasis>,
+    base: Arc<str>,
 }
 
 impl EditorPane {
@@ -801,7 +793,7 @@ impl EditorPane {
         }
     }
 
-    fn conflict_observation(&self) -> Option<&ConflictObservation> {
+    fn conflict_observation(&self) -> Option<&ObservedConflict> {
         if self.can_edit()
             && !self.snapshot.busy
             && self.revision <= self.snapshot.edited_through
@@ -914,6 +906,7 @@ impl EditorPane {
             (self.on_action)(EditorAction::Draft(EditorDraftInput {
                 revision,
                 basis,
+                base: Arc::clone(&input.base),
                 text: (text.len() <= MAX_TEXT_BYTES as usize).then(|| text.to_string()),
                 save: self.last_save.clone(),
             }));
@@ -952,6 +945,7 @@ impl EditorPane {
                 state,
                 committed,
                 basis: self.snapshot.draft_basis.clone(),
+                base: Arc::clone(text),
             });
         }
         let input = self.input.as_mut().expect("loaded file has editor state");
@@ -999,6 +993,7 @@ impl EditorPane {
             }
             if text.as_ref() == input.committed {
                 input.basis.clone_from(&self.snapshot.draft_basis);
+                input.base = Arc::clone(text);
             }
         }
         // This device's editor font (Settings › Editor).
@@ -1209,30 +1204,24 @@ impl Render for EditorPane {
             .bg(background)
             .text_color(foreground)
             .when(self.snapshot.conflict, |pane| {
-                let disk = matches!(self.snapshot.resolution, Some(ConflictObservation::Disk(_)));
                 pane.child(
-                    banner(if disk {
-                        "Changed on disk. Your unsaved edits are kept."
-                    } else {
-                        "The shared draft changed before your edit was confirmed."
-                    })
-                    .child(self.conflict_button(
-                        Button::new("editor-reload").ghost().small().label("Reload"),
-                        ConflictChoice::Reload,
-                        cx,
-                    ))
-                    .child(
-                        self.conflict_button(
-                            Button::new("editor-keep")
-                                .ghost()
-                                .small()
-                                .label("Keep mine"),
-                            ConflictChoice::KeepDraft,
+                    banner("Changed on disk. Your unsaved edits are kept.")
+                        .child(self.conflict_button(
+                            Button::new("editor-reload").ghost().small().label("Reload"),
+                            ConflictChoice::Reload,
                             cx,
-                        ),
-                    )
-                    .when(disk, |row| {
-                        row.child(
+                        ))
+                        .child(
+                            self.conflict_button(
+                                Button::new("editor-keep")
+                                    .ghost()
+                                    .small()
+                                    .label("Keep mine"),
+                                ConflictChoice::KeepDraft,
+                                cx,
+                            ),
+                        )
+                        .child(
                             self.conflict_button(
                                 Button::new("editor-merge")
                                     .ghost()
@@ -1241,8 +1230,7 @@ impl Render for EditorPane {
                                 ConflictChoice::Merge,
                                 cx,
                             ),
-                        )
-                    }),
+                        ),
                 )
             })
             .when(missing, |pane| {

@@ -1389,6 +1389,41 @@ fn catalog_installations_find_owned_targets_after_reopen_and_preserve_edits() {
         let outside_bundle = outside.join(".claude/skills/aliased");
         symlink(outside_bundle, workspace.join(".claude/skills/aliased")).unwrap();
         assert_eq!(installations(&mut peer, &request).await, expected);
+        // The whole inventory needs no ID, and names a skill no catalog lists.
+        let unlisted = skill::InstalledCatalogSkill {
+            id: "gone/tool".into(),
+            directory: "tool".into(),
+            ..external.clone()
+        };
+        external_fixture(workspace, &unlisted);
+        rejected(
+            visitor.call::<skill::Installed>(&()).await,
+            RpcErrorCode::Unauthorized,
+        );
+        let Reply::Ok(value) = peer.call::<skill::Installed>(&()).await else {
+            panic!("installed skills failed");
+        };
+        let all = skill::Installed::decode_output(value).unwrap();
+        assert!(all.valid());
+        let entry = |id: &str, name: &str, targets| skill::InstalledSkill {
+            name: name.into(),
+            installation: skill::CatalogInstallationsSnapshot {
+                id: id.into(),
+                targets,
+            },
+        };
+        assert_eq!(
+            all.skills,
+            [
+                entry(&request.id, "fixture-external", expected.clone()),
+                entry(
+                    "gone/tool",
+                    "tool",
+                    vec![skill::CatalogInstallationTarget::External(unlisted)]
+                ),
+            ]
+        );
+        fs::remove_dir_all(workspace.join(".claude/skills/tool")).unwrap();
         let unrelated = skill::CatalogInstallationsRequest {
             id: "unrelated/skill".into(),
         };
@@ -2938,7 +2973,8 @@ fn admitted_index_rename_edits_move_both_paths_atomically() {
             let working = output::<repo::ChangedFiles>(
                 peer.call::<repo::ChangedFiles>(&repo::Comparison::Working)
                     .await,
-            );
+            )
+            .files;
             assert!(working.contains(&expected), "{working:?}");
 
             let impostor = repo::IndexEditRequest {
@@ -2993,7 +3029,8 @@ fn admitted_index_rename_edits_move_both_paths_atomically() {
             let staged = output::<repo::ChangedFiles>(
                 peer.call::<repo::ChangedFiles>(&repo::Comparison::Staged)
                     .await,
-            );
+            )
+            .files;
             assert!(staged.contains(&expected), "{staged:?}");
             edit.edit = repo::IndexEdit::Unstage;
             let unstage =
@@ -3202,7 +3239,8 @@ fn admitted_repository_discard_restores_only_the_observed_working_file() {
                 },
             },
         )
-        .await;
+        .await
+        .head;
         assert!(edit.dirty);
         rejected(
             peer.call::<repo::ApplyDiscard>(&plan).await,
@@ -3331,7 +3369,8 @@ fn admitted_repository_discard_recreates_only_a_still_absent_tracked_file() {
                 },
             },
         )
-        .await;
+        .await
+        .head;
         fs::remove_file(&file).unwrap();
         rejected(
             peer.call::<repo::PrepareDiscard>(&request).await,
@@ -3525,6 +3564,7 @@ fn admitted_combined_diff_keeps_both_patches_when_the_net_change_cancels() {
                 peer.call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                     checkout: None,
                     ignore_whitespace: false
+                    after: None,
                 })
                 .await
             )
@@ -3575,6 +3615,7 @@ fn admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts
             .call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                 checkout: None,
                 ignore_whitespace: false,
+                after: None,
             })
             .await
         else {
@@ -3620,6 +3661,7 @@ fn admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts
             peer.call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                 checkout: None,
                 ignore_whitespace: false,
+                after: None,
             })
             .await,
             RpcErrorCode::Unauthorized,
@@ -3779,6 +3821,7 @@ fn admitted_combined_inventory_ignores_whitespace_without_changing_patch_inputs(
         let inventory = |ignore_whitespace| repo::CombinedStatusRequest {
             checkout: None,
             ignore_whitespace,
+            after: None,
         };
         rejected(
             peer.call::<repo::CombinedStatus>(&inventory(true)).await,
@@ -5253,6 +5296,7 @@ fn admitted_combined_diff_handles_a_staged_file_before_the_first_commit() {
             .call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                 checkout: None,
                 ignore_whitespace: false,
+                after: None,
             })
             .await
         else {
@@ -5502,7 +5546,7 @@ fn repository_status_rpc_enforces_workspace_admission_and_trust() {
         let Reply::Ok(value) = member.call::<repo::ChangedFiles>(&root_comparison).await else {
             panic!("root commit inventory is unavailable");
         };
-        let rows = repo::ChangedFiles::decode_output(value).unwrap();
+        let rows = repo::ChangedFiles::decode_output(value).unwrap().files;
         assert!(rows.is_empty(), "the initial commit has an empty tree");
         let Reply::Ok(value) = member.call::<repo::Branches>(&()).await else {
             panic!("trusted branch inventory is unavailable");
@@ -5535,7 +5579,7 @@ fn repository_status_rpc_enforces_workspace_admission_and_trust() {
             let Reply::Ok(value) = reply else {
                 panic!("trusted changed-file inventory failed: {reply:?}");
             };
-            let rows = repo::ChangedFiles::decode_output(value).unwrap();
+            let rows = repo::ChangedFiles::decode_output(value).unwrap().files;
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].path, path);
             assert_eq!(rows[0].kind, kind);
@@ -8479,6 +8523,7 @@ fn linked_repository_reads_require_the_exact_owned_checkout() {
         let combined_status = repo::CombinedStatusRequest {
             checkout: Some(selection.clone()),
             ignore_whitespace: false,
+            after: None,
         };
         rejected(
             visitor.call::<repo::CombinedStatus>(&combined_status).await,
@@ -8623,6 +8668,7 @@ fn linked_repository_reads_require_the_exact_owned_checkout() {
                 .call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                     checkout: None,
                     ignore_whitespace: false,
+                    after: None,
                 })
                 .await,
         );
@@ -9216,11 +9262,9 @@ fn commit_repository_image(root: &Path) -> String {
 
 #[test]
 fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
-    use RepositoryImageSide::{Bytes, Missing, Unavailable};
+    use RepositorySide::{Bytes, Missing, Unavailable};
     use cate_protocol::{
-        repository_rpc::{
-            self as repo, Comparison, DiffRequest, RepositoryImagePair, RepositoryImageSide,
-        },
+        repository_rpc::{self as repo, Comparison, DiffRequest, RepositorySide, RepositorySides},
         trust_rpc::TrustChange,
     };
 
@@ -9255,7 +9299,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
         let trust = runtime.trust();
         let (stop, task) = serve(runtime);
         let mut peer = Peer::open(&config, Some(111), false).await;
-        let mut input = rpc::RepositoryImageReadRequest {
+        let mut input = rpc::RepositorySidesReadRequest {
             read: 1,
             checkout: None,
             diff: DiffRequest {
@@ -9265,7 +9309,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
             },
         };
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
         trust
@@ -9277,7 +9321,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
             .unwrap();
         let mut visitor = Peer::open(&config, None, false).await;
         rejected(
-            visitor.call::<rpc::ReadRepositoryImages>(&input).await,
+            visitor.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
 
@@ -9317,17 +9361,17 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
         assert_eq!(diff.old, repo::DiffSide::Binary);
         assert_eq!(diff.new, repo::DiffSide::Binary);
         assert!(diff.hunks.is_none());
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        assert!(handle.descriptor.length <= u64::from(repo::MAX_REPOSITORY_IMAGE_BULK_BYTES));
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        assert!(handle.descriptor.length <= u64::from(repo::MAX_REPOSITORY_SIDES_BULK_BYTES));
         let pair_bytes = download(&config, 111, handle.clone()).await.unwrap();
-        let pair = RepositoryImagePair::decode(&pair_bytes).unwrap();
+        let pair = RepositorySides::decode(&pair_bytes).unwrap();
         assert_eq!(pair.old, Bytes(green.clone()));
         assert_eq!(pair.new, Bytes(blue));
 
         fs::write(&path, &green).unwrap();
         ok::<repo::Status>(&mut peer, &()).await;
         assert_eq!(
-            ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await,
+            ok::<rpc::ReadRepositorySides>(&mut peer, &input).await,
             handle
         );
         assert_eq!(
@@ -9337,7 +9381,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
         assert!(peer.release(&handle).await);
         assert!(!peer.release(&handle).await);
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Conflict,
         );
         rejected(
@@ -9348,10 +9392,9 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
 
         input.read += 1;
         input.diff.comparison = Comparison::Staged;
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        let pair =
-            RepositoryImagePair::decode(&download(&config, 111, handle.clone()).await.unwrap())
-                .unwrap();
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair = RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
+            .unwrap();
         assert_eq!(pair.old, Bytes(red.clone()));
         assert_eq!(pair.new, Bytes(green.clone()));
         assert!(peer.release(&handle).await);
@@ -9404,22 +9447,34 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
                 path: FilePath::Utf8(path.into()),
                 previous_path: previous.map(|path| FilePath::Utf8(path.into())),
             };
-            let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
+            let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
             let pair =
-                RepositoryImagePair::decode(&download(&config, 111, handle.clone()).await.unwrap())
+                RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
                     .unwrap();
             assert_eq!((pair.old, pair.new), (old, new));
             assert!(peer.release(&handle).await);
         }
 
         input.read += 1;
-        for invalid in ["../outside.png", "outside.txt"] {
-            input.diff.path = FilePath::Utf8(invalid.into());
-            rejected(
-                peer.call::<rpc::ReadRepositoryImages>(&input).await,
-                RpcErrorCode::InvalidRequest,
-            );
-        }
+        input.diff.path = FilePath::Utf8("../outside.png".into());
+        rejected(
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
+            RpcErrorCode::InvalidRequest,
+        );
+
+        // Text that does not fit in a reply comes the same way.
+        let text = "a line\n".repeat(repo::MAX_DIFF_SIDE_BYTES);
+        fs::write(root.join("long.txt"), &text).unwrap();
+        input.diff = DiffRequest {
+            comparison: Comparison::Working,
+            path: FilePath::Utf8("long.txt".into()),
+            previous_path: None,
+        };
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair = RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
+            .unwrap();
+        assert_eq!((pair.old, pair.new), (Missing, Bytes(text.into_bytes())));
+        assert!(peer.release(&handle).await);
         drop((visitor, peer, trust));
         stop.send(()).unwrap();
         task.await.unwrap();
@@ -9429,7 +9484,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
 #[test]
 fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() {
     use cate_protocol::{repository_rpc as repo, trust_rpc::TrustChange};
-    use repo::RepositoryImageSide::{Bytes, Missing, Unavailable};
+    use repo::RepositorySide::{Bytes, Missing, Unavailable};
 
     run(async {
         let (fixture, config) = config();
@@ -9478,7 +9533,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             registration: worktree.registration,
             observation: worktree.observation.unwrap(),
         };
-        let mut input = rpc::RepositoryImageReadRequest {
+        let mut input = rpc::RepositorySidesReadRequest {
             read: 1,
             checkout: Some(checkout.clone()),
             diff: repo::DiffRequest {
@@ -9488,7 +9543,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             },
         };
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
         ok::<repo::AdoptWorktree>(
@@ -9499,7 +9554,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             },
         )
         .await;
-        let forged = rpc::RepositoryImageReadRequest {
+        let forged = rpc::RepositorySidesReadRequest {
             checkout: Some(repo::WorktreeRepositorySelection {
                 observation: "f".repeat(64),
                 ..checkout
@@ -9507,28 +9562,26 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             ..input.clone()
         };
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&forged).await,
+            peer.call::<rpc::ReadRepositorySides>(&forged).await,
             RpcErrorCode::Conflict,
         );
 
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        let pair = repo::RepositoryImagePair::decode(
-            &download(&config, 112, handle.clone()).await.unwrap(),
-        )
-        .unwrap();
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair =
+            repo::RepositorySides::decode(&download(&config, 112, handle.clone()).await.unwrap())
+                .unwrap();
         assert_eq!((pair.old, pair.new), (Missing, Unavailable));
         assert!(peer.release(&handle).await);
 
         input.read += 1;
         input.diff.path = FilePath::Utf8("preview.png".into());
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        let pair = repo::RepositoryImagePair::decode(
-            &download(&config, 112, handle.clone()).await.unwrap(),
-        )
-        .unwrap();
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair =
+            repo::RepositorySides::decode(&download(&config, 112, handle.clone()).await.unwrap())
+                .unwrap();
         assert_eq!((pair.old, pair.new), (Bytes(green), Bytes(blue)));
         assert_eq!(
-            ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await,
+            ok::<rpc::ReadRepositorySides>(&mut peer, &input).await,
             handle
         );
         trust
@@ -9539,7 +9592,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             .await
             .unwrap();
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
         trust
@@ -9555,12 +9608,12 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
         fs::copy(parked.join(".git"), linked.join(".git")).unwrap();
         fs::write(&linked_file, red).unwrap();
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Conflict,
         );
         input.read += 1;
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Conflict,
         );
         assert!(peer.release(&handle).await);
@@ -9864,7 +9917,8 @@ fn managed_worktree_text_open_attaches_to_the_exact_workspace_file() {
                 },
             },
         )
-        .await;
+        .await
+        .head;
         let prepare = ok::<rpc::PrepareTextSave>(
             &mut member,
             &text::PrepareSave {
@@ -11425,6 +11479,7 @@ fn curated_skill_catalog_is_offline_bounded_and_prefers_bundled_entries() {
             assert_eq!(page.curated_at, seed["generatedAt"]);
             assert!(page.skills.len() <= skill::MAX_SKILL_CATALOG_PAGE);
             for item in page.skills {
+                assert!(item.description.is_some());
                 assert_eq!(item.origin, skill::SkillCatalogOrigin::Curated);
                 assert!(item.source.is_some());
                 assert!(seen.insert(item.id));
@@ -12022,7 +12077,8 @@ fn admitted_rename_preserves_destinations_and_serializes_with_shared_text() {
                     },
                 })
                 .await,
-        );
+        )
+        .head;
         assert!(edited.dirty);
         let move_folder = rename("folder", "moved");
         rejected(
@@ -12203,7 +12259,8 @@ fn admitted_move_between_directories_preserves_buffers_and_destinations() {
                     },
                 })
                 .await,
-        );
+        )
+        .head;
         assert!(edited.dirty);
         rejected(
             second.call::<rpc::MoveEntry>(&folder).await,
@@ -12281,7 +12338,8 @@ fn admitted_move_between_directories_preserves_buffers_and_destinations() {
                     },
                 })
                 .await,
-        );
+        )
+        .head;
         fs::remove_file(root.join("to/Retained")).unwrap();
         rejected(
             second
@@ -12454,7 +12512,8 @@ fn admitted_remove_deletes_listed_entries_and_protects_drafts() {
                     },
                 })
                 .await,
-        );
+        )
+        .head;
         assert!(edited.dirty);
         rejected(
             second.call::<rpc::RemoveEntry>(&folder).await,
@@ -13287,7 +13346,7 @@ fn admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc() {
             a.call::<rpc::EditText>(&split).await,
             RpcErrorCode::InvalidRequest,
         );
-        let changed = ok::<rpc::EditText>(&mut a, &request).await;
+        let changed = ok::<rpc::EditText>(&mut a, &request).await.head;
         assert!(changed.dirty);
         assert_eq!(ok::<rpc::TextHead>(&mut b, &buffer).await, changed);
         let second = text::Edit {
@@ -13299,7 +13358,7 @@ fn admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc() {
                 insert: "B".into(),
             },
         };
-        let changed = ok::<rpc::EditText>(&mut b, &second).await;
+        let changed = ok::<rpc::EditText>(&mut b, &second).await.head;
         assert_eq!(ok::<rpc::TextHead>(&mut a, &buffer).await, changed);
         let prior = ok::<rpc::CaptureText>(&mut b, &buffer).await;
         fs::write(&path, "disk text").unwrap();
@@ -13407,7 +13466,8 @@ fn reopening_a_missing_path_recovers_its_draft_without_following_a_replacement_l
                 },
             },
         )
-        .await;
+        .await
+        .head;
         fs::remove_file(&path).unwrap();
         fs::remove_file(&clean_path).unwrap();
         rejected(peer.call::<rpc::OpenText>(&clean).await, RpcErrorCode::Gone);
@@ -13494,7 +13554,8 @@ fn a_retained_draft_reopens_when_the_disk_file_is_no_longer_utf8() {
                 },
             },
         )
-        .await;
+        .await
+        .head;
         assert!(edited.dirty);
         let invalid = b"outside\xff";
         fs::write(&path, invalid).unwrap();
@@ -13596,7 +13657,8 @@ fn save_as_copies_a_dirty_draft_with_an_unavailable_conflict_source() {
                 },
             },
         )
-        .await;
+        .await
+        .head;
         fs::write(&path, "another writer").unwrap();
         let conflict = ok::<rpc::RefreshText>(&mut peer, &buffer).await;
         assert!(conflict.external.is_some());
@@ -13668,7 +13730,8 @@ fn reopening_clean_text_after_an_invalid_utf8_write_retires_its_buffer() {
                 },
             },
         )
-        .await;
+        .await
+        .head;
         let prepare = text::PrepareSave {
             recreate: false,
             create_parents: false,
@@ -13938,7 +14001,7 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
         session
             .submit_editor(cate_desktop::FilesView::new(1), open.clone())
             .unwrap();
-        let EditorValue::Head(opened) = result(&mut session, &open).await else {
+        let Some(opened) = result(&mut session, &open).await.into_head() else {
             panic!("expected head")
         };
         let buffer = text::Buffer {
@@ -13963,7 +14026,7 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
             ),
             Err(EditorIssue::Busy)
         );
-        let EditorValue::Head(edited) = result(&mut session, &edit).await else {
+        let Some(edited) = result(&mut session, &edit).await.into_head() else {
             panic!("expected edit head")
         };
         let capture = Command::Capture(buffer.clone());
@@ -14044,7 +14107,8 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
                 },
             },
         )
-        .await;
+        .await
+        .head;
         assert_eq!(merged.buffer, buffer.buffer);
         assert_ne!(merged.version, edited.version);
         assert!(merged.dirty);
@@ -14161,7 +14225,8 @@ fn desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_ho
                 },
             },
         )
-        .await;
+        .await
+        .head;
         assert!(
             matches!(observed(&mut session).await, EditorWatchUpdate::Head(head) if *head == changed)
         );
@@ -14293,7 +14358,8 @@ fn runtime_reconciles_disk_changes_and_preserves_editor_text_when_the_file_is_un
                 },
             },
         )
-        .await;
+        .await
+        .head;
         fs::remove_file(&path).unwrap();
         let missing = changed(&mut peer, dirty.clone()).await;
         assert_eq!(missing.disk_observation, DiskObservation::Missing);
@@ -14405,7 +14471,7 @@ fn admitted_desktop_catalog_discovers_and_captures_a_missing_draft_after_restart
         };
         let edited = loop {
             match peer.call::<rpc::EditText>(&edit).await {
-                Reply::Ok(value) => break rpc::EditText::decode_output(value).unwrap(),
+                Reply::Ok(value) => break rpc::EditText::decode_output(value).unwrap().head,
                 Reply::Error(error)
                     if error.code == RpcErrorCode::Conflict
                         && error.message == "text owner busy" =>
@@ -14573,7 +14639,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         EditorHistoryState, EditorResult, EditorValue,
     };
     use cate_desktop::LocalDocumentSession;
-    use cate_model::{ClientId, TextEdit, TextInverse};
+    use cate_model::{ClientId, TextEdit};
     use cate_protocol::file_rpc::text;
 
     async fn connect(session: &mut LocalDocumentSession, config: &EngineConfig, device: u8) {
@@ -14602,7 +14668,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         let (stop, task) = start(&config).await;
         let mut session = LocalDocumentSession::new(ClientId::new("text-inverse").unwrap());
         connect(&mut session, &config, 86).await;
-        let EditorValue::Head(opened) = editor(
+        let Some(opened) = editor(
             &mut session,
             EditorCommand::Open(text::Open {
                 path: FilePath::Utf8("inverse".into()),
@@ -14610,7 +14676,8 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         )
         .await
         .outcome
-        .unwrap() else {
+        .unwrap()
+        .into_head() else {
             panic!("missing open head");
         };
         let buffer = text::Buffer {
@@ -14629,8 +14696,8 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
             }),
         )
         .await;
-        let insertion = inserted.confirmed_change().unwrap();
-        let EditorValue::Head(inserted) = inserted.outcome.unwrap() else {
+        let insertion = inserted.confirmed_changes().to_vec();
+        let Some(inserted) = inserted.outcome.unwrap().into_head() else {
             panic!("missing insertion head");
         };
         let mut peer = Peer::open(&config, Some(87), false).await;
@@ -14648,19 +14715,12 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         let Reply::Ok(value) = reply else {
             panic!("peer edit refused: {reply:?}")
         };
-        let peer_head = rpc::EditText::decode_output(value).unwrap();
-        let mut request = text::Invert {
+        let peer_head = rpc::EditText::decode_output(value).unwrap().head;
+        let request = text::Invert {
             buffer: buffer.buffer,
-            inverse: TextInverse {
-                expected: inserted.version,
-                change: insertion,
-            },
+            changes: insertion,
         };
-        assert!(matches!(
-            editor(&mut session, EditorCommand::Invert(request.clone())).await.outcome,
-            Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Conflict
-        ));
-        request.inverse.expected = peer_head.version.clone();
+        // Only its author can take a change back.
         rejected(
             peer.call::<rpc::InvertText>(&request).await,
             RpcErrorCode::Conflict,
@@ -14678,8 +14738,8 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
                 .unwrap()
         })
         .await;
-        assert!(undone.confirmed_change().is_some());
-        let EditorValue::Head(undone) = undone.outcome.unwrap() else {
+        assert!(!undone.confirmed_changes().is_empty());
+        let Some(undone) = undone.outcome.unwrap().into_head() else {
             panic!("missing undo head");
         };
         let EditorValue::Capture(capture) =
@@ -14705,7 +14765,6 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
 
         let (stop, task) = start(&config).await;
         connect(&mut session, &config, 86).await;
-        request.inverse.expected = undone.version.clone();
         assert!(matches!(
             editor(&mut session, EditorCommand::Invert(request.clone())).await.outcome,
             Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Conflict
@@ -14716,7 +14775,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
                 .unwrap()
         })
         .await;
-        assert!(redone.confirmed_change().is_some());
+        assert!(!redone.confirmed_changes().is_empty());
         let EditorValue::Capture(capture) =
             editor(&mut session, EditorCommand::Capture(buffer.clone()))
                 .await
@@ -14779,14 +14838,15 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
         while session.core().state() != DocumentConnectionState::Live {
             session.step().await.unwrap();
         }
-        let EditorValue::Head(opened) = editor(
+        let Some(opened) = editor(
             &mut session,
             EditorCommand::Open(text::Open {
                 path: FilePath::Utf8("find".into()),
             }),
         )
         .await
-        .unwrap() else {
+        .unwrap()
+        .into_head() else {
             panic!("missing open head");
         };
         let buffer = text::Buffer {
@@ -14824,10 +14884,10 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
             editor(&mut session, EditorCommand::Replace(embedded)).await,
             Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::InvalidRequest
         ));
-        let EditorValue::Head(single) =
-            editor(&mut session, EditorCommand::Replace(request.clone()))
-                .await
-                .unwrap()
+        let Some(single) = editor(&mut session, EditorCommand::Replace(request.clone()))
+            .await
+            .unwrap()
+            .into_head()
         else {
             panic!("missing one-match replacement");
         };
@@ -14846,7 +14906,7 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
         let Reply::Ok(value) = reply else {
             panic!("peer edit refused: {reply:?}")
         };
-        let peer_head = rpc::EditText::decode_output(value).unwrap();
+        let peer_head = rpc::EditText::decode_output(value).unwrap().head;
 
         request.replace.expected = single.version;
         request.replace.target = TextReplaceTarget::All;
@@ -14856,18 +14916,18 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
             Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Conflict
         ));
         request.replace.expected = peer_head.version;
-        let EditorValue::Head(replaced) =
-            editor(&mut session, EditorCommand::Replace(request.clone()))
-                .await
-                .unwrap()
+        let Some(replaced) = editor(&mut session, EditorCommand::Replace(request.clone()))
+            .await
+            .unwrap()
+            .into_head()
         else {
             panic!("missing batch replacement");
         };
         request.replace.expected = replaced.version.clone();
-        let EditorValue::Head(no_matches) =
-            editor(&mut session, EditorCommand::Replace(request.clone()))
-                .await
-                .unwrap()
+        let Some(no_matches) = editor(&mut session, EditorCommand::Replace(request.clone()))
+            .await
+            .unwrap()
+            .into_head()
         else {
             panic!("missing no-match response");
         };
@@ -14881,19 +14941,19 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
             ignore_case: true,
             regex: false,
         };
-        let EditorValue::Head(case_replaced) =
-            editor(&mut session, EditorCommand::Replace(request.clone()))
-                .await
-                .unwrap()
+        let Some(case_replaced) = editor(&mut session, EditorCommand::Replace(request.clone()))
+            .await
+            .unwrap()
+            .into_head()
         else {
             panic!("missing case-insensitive replacement");
         };
         assert_ne!(case_replaced.version, request.replace.expected);
         request.replace.expected = case_replaced.version.clone();
-        let EditorValue::Head(case_unchanged) =
-            editor(&mut session, EditorCommand::Replace(request))
-                .await
-                .unwrap()
+        let Some(case_unchanged) = editor(&mut session, EditorCommand::Replace(request))
+            .await
+            .unwrap()
+            .into_head()
         else {
             panic!("missing case-insensitive no-op response");
         };
@@ -14954,14 +15014,15 @@ fn desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits() {
         fs::write(&path, "base\nmiddle\nlast\n").unwrap();
         let (stop, task) = start(&config).await;
         let mut session = connect(&config).await;
-        let EditorValue::Head(opened) = editor(
+        let Some(opened) = editor(
             &mut session,
             EditorCommand::Open(text::Open {
                 path: FilePath::Utf8("merge".into()),
             }),
         )
         .await
-        .unwrap() else {
+        .unwrap()
+        .into_head() else {
             panic!("missing open head");
         };
         let buffer = text::Buffer {
@@ -14989,10 +15050,10 @@ fn desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits() {
         fs::write(&path, disk).unwrap();
         let (stop, task) = start(&config).await;
         let mut session = connect(&config).await;
-        let EditorValue::Head(conflict) =
-            editor(&mut session, EditorCommand::Refresh(buffer.clone()))
-                .await
-                .unwrap()
+        let Some(conflict) = editor(&mut session, EditorCommand::Refresh(buffer.clone()))
+            .await
+            .unwrap()
+            .into_head()
         else {
             panic!("missing conflict head");
         };
@@ -15008,9 +15069,10 @@ fn desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits() {
             Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Conflict
         ));
         fs::write(&path, disk).unwrap();
-        let EditorValue::Head(merged) = editor(&mut session, EditorCommand::Resolve(request))
+        let Some(merged) = editor(&mut session, EditorCommand::Resolve(request))
             .await
             .unwrap()
+            .into_head()
         else {
             panic!("missing merged head");
         };
@@ -15021,10 +15083,10 @@ fn desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits() {
 
         let overlapping = "outside\nmiddle\ndisk\n";
         fs::write(&path, overlapping).unwrap();
-        let EditorValue::Head(conflict) =
-            editor(&mut session, EditorCommand::Refresh(buffer.clone()))
-                .await
-                .unwrap()
+        let Some(conflict) = editor(&mut session, EditorCommand::Refresh(buffer.clone()))
+            .await
+            .unwrap()
+            .into_head()
         else {
             panic!("missing overlap head");
         };
@@ -15132,17 +15194,17 @@ fn desktop_save_as_copy(destination: &str, create_parents: bool) {
         while session.core().state() != DocumentConnectionState::Live {
             session.step().await.unwrap();
         }
-        let EditorValue::Head(source) = editor(
+        let Some(source) = editor(
             &mut session,
             EditorCommand::Open(text::Open {
                 path: FilePath::Utf8("source".into()),
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("source head unavailable")
         };
-        let EditorValue::Head(dirty) = editor(
+        let Some(dirty) = editor(
             &mut session,
             EditorCommand::Edit(text::Edit {
                 buffer: source.buffer,
@@ -15155,7 +15217,7 @@ fn desktop_save_as_copy(destination: &str, create_parents: bool) {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("edited head unavailable")
         };
         let prepare = text::PrepareSave {
@@ -15222,14 +15284,14 @@ fn desktop_save_as_copy(destination: &str, create_parents: bool) {
             fs::read_to_string(root.join("competitor")).unwrap(),
             "protected"
         );
-        let EditorValue::Head(copy) = editor(
+        let Some(copy) = editor(
             &mut session,
             EditorCommand::Open(text::Open {
                 path: saved.info.destination.clone().unwrap(),
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("destination head unavailable")
         };
         assert_ne!(copy.buffer, source.buffer);
@@ -15365,17 +15427,17 @@ fn desktop_confirmed_save_as_overwrite_requires_fresh_preview_and_respects_hard_
         while session.core().state() != DocumentConnectionState::Live {
             session.step().await.unwrap();
         }
-        let EditorValue::Head(source) = editor(
+        let Some(source) = editor(
             &mut session,
             EditorCommand::Open(text::Open {
                 path: FilePath::Utf8("source".into()),
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("source head unavailable")
         };
-        let EditorValue::Head(dirty) = editor(
+        let Some(dirty) = editor(
             &mut session,
             EditorCommand::Edit(text::Edit {
                 buffer: source.buffer,
@@ -15388,7 +15450,7 @@ fn desktop_confirmed_save_as_overwrite_requires_fresh_preview_and_respects_hard_
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("edited head unavailable")
         };
         let (initial, seen) = preview(&mut session).await;
@@ -15403,14 +15465,14 @@ fn desktop_confirmed_save_as_overwrite_requires_fresh_preview_and_respects_hard_
             destination: Some(FilePath::Utf8("target".into())),
             overwrite: Some(seen),
         };
-        let EditorValue::Head(alias) = editor(
+        let Some(alias) = editor(
             &mut session,
             EditorCommand::Open(text::Open {
                 path: FilePath::Utf8("alias".into()),
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("alias head unavailable")
         };
         let mut peer = Peer::open(&config, Some(84), false).await;

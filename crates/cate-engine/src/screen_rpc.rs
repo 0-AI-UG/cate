@@ -1,6 +1,6 @@
 use crate::{
     BulkCapture, BulkPublication, BulkResourceError, BulkSession, ScreenPublisher, TrustError,
-    TrustHandle, TrustedProcessError, TrustedProcessId,
+    TrustHandle, TrustedProcessError, TrustedProcessId, terminal_screen::ScrollPosition,
 };
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod, screen_rpc as rpc, terminal_screen::ScreenEncoding,
@@ -115,6 +115,7 @@ impl Drop for Charge {
 }
 struct State {
     publisher: ScreenPublisher,
+    position: ScrollPosition,
     publication: Option<BulkPublication>,
     reply: Option<rpc::ScreenReply>,
     changes: Option<watch::Receiver<crate::terminal_screen::ScreenRevision>>,
@@ -128,6 +129,7 @@ fn screen_retired(open: Option<&watch::Receiver<bool>>) -> bool {
 struct Slot {
     terminal: u64,
     history_offset: u16,
+    measured_at: Option<u64>,
     open: AtomicBool,
     busy: AtomicBool,
     closed: watch::Sender<bool>,
@@ -163,6 +165,7 @@ struct Preparation {
 }
 struct PreparedInput {
     frame: cate_protocol::terminal_screen::Frame,
+    position: ScrollPosition,
     exit: Option<std::process::ExitStatus>,
     slot: Arc<Slot>,
     publisher: crate::BulkPublisher,
@@ -180,6 +183,7 @@ impl PreparedInput {
         }
         let mut candidate = state.publisher.clone();
         let cursor = self.frame.cursor.clone();
+        let position = self.position.shown(&self.frame);
         candidate.prepare(self.frame).map_err(|_| Failure::Busy)?;
         let bytes = candidate
             .pending_bytes()
@@ -204,6 +208,7 @@ impl PreparedInput {
         }
         state.charge.resize(candidate.retained_bytes())?;
         state.publisher = candidate;
+        state.position = position;
         state.publication = Some(publication);
         state.reply = Some(reply.clone());
         Ok(reply)
@@ -279,6 +284,7 @@ impl ScreenService {
         if let Some(slot) = views.entries.get(&request.view) {
             return if slot.terminal == request.terminal
                 && slot.history_offset == request.history_offset
+                && slot.measured_at == request.measured_at
             {
                 Ok(slot.clone())
             } else {
@@ -295,11 +301,13 @@ impl ScreenService {
         let slot = Arc::new(Slot {
             terminal: request.terminal,
             history_offset: request.history_offset,
+            measured_at: request.measured_at,
             open: AtomicBool::new(true),
             busy: AtomicBool::new(false),
             closed: watch::channel(false).0,
             state: Mutex::new(State {
                 publisher: ScreenPublisher::with_encoding(ScreenEncoding::Binary),
+                position: ScrollPosition::new(request.history_offset, request.measured_at),
                 publication: None,
                 reply: None,
                 changes: None,
@@ -358,7 +366,7 @@ impl ScreenService {
     ) -> Result<rpc::ScreenReply, Failure> {
         let publisher = bulk.publisher();
         let mut closed = slot.closed.subscribe();
-        let (baseline, changes, screen_open) = {
+        let (baseline, position, changes, screen_open) = {
             let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
             if screen_retired(state.screen_open.as_ref()) {
                 return Err(Failure::Gone);
@@ -389,6 +397,7 @@ impl ScreenService {
             }
             (
                 state.publisher.acknowledged_cursor().cloned(),
+                state.position,
                 state.changes.clone(),
                 state.screen_open.clone(),
             )
@@ -473,7 +482,7 @@ impl ScreenService {
         let (frame, exit, guard) = self
             .feeds
             .trust
-            .terminal_frame_guarded(id, slot.history_offset, guard)
+            .terminal_frame_guarded(id, position, guard)
             .await
             .map_err(Failure::from)?;
         let Preparation {
@@ -484,6 +493,7 @@ impl ScreenService {
         let view = request.view;
         let input = PreparedInput {
             frame,
+            position,
             exit,
             slot,
             publisher,

@@ -1,15 +1,139 @@
 //! Which recorded working directories count for a checkout, as in Electron's
-//! `workspaceScope`: the checkout itself and every folder under it.
+//! `workspaceScope`: the checkout itself and every folder under it. Each record
+//! decides for itself, so a session that moved counts with its part inside.
 
-use cate_foundation::ConfinedDirectory;
+use cate_foundation::{ConfinedAppendStamp, ConfinedDirectory};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
+    io,
     path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
 
-/// The admitted checkout a session was started in, the deepest one when they
-/// nest.
-pub(super) fn checkout_of<'a>(
+/// Distinct recorded directories remembered during one scan.
+const MAX_KNOWN: usize = 4096;
+const MAX_MISSES: usize = 16_384;
+/// Transcripts are skipped by their modification time. The slack covers a
+/// session last written just before the window's first midnight.
+const WINDOW_SLACK_MS: i64 = 36 * 60 * 60 * 1000;
+
+/// The workspace root and its linked checkouts, whose usage counts together.
+pub(super) struct Checkouts {
+    root: PathBuf,
+    directories: BTreeMap<PathBuf, ConfinedDirectory>,
+    known: Mutex<BTreeMap<PathBuf, bool>>,
+}
+
+impl Checkouts {
+    pub(super) fn new(root: &Path, directories: BTreeMap<PathBuf, ConfinedDirectory>) -> Self {
+        Self {
+            root: root.to_owned(),
+            directories,
+            known: Mutex::default(),
+        }
+    }
+
+    /// The checkout a session was started in, if any.
+    pub(super) fn of(&self, cwd: &Path) -> Option<&Path> {
+        checkout_of(&self.directories, cwd)
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Whether a record's working directory is in one of the checkouts.
+    pub(super) fn contains(&self, cwd: &Path) -> bool {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&inside) = known.get(cwd) {
+            return inside;
+        }
+        let inside = self.of(cwd).is_some();
+        if known.len() == MAX_KNOWN {
+            known.clear();
+        }
+        known.insert(cwd.to_owned(), inside);
+        inside
+    }
+
+    pub(super) fn verify(&self) -> io::Result<()> {
+        self.directories
+            .values()
+            .try_for_each(|directory| directory.durable_identity().map(drop))
+    }
+
+    pub(super) fn verify_one(&self, checkout: &Path) -> io::Result<()> {
+        self.directories[checkout].durable_identity().map(drop)
+    }
+}
+
+/// What a scan can leave out: transcripts last written before its window, and
+/// those known to hold nothing of the checkouts.
+#[derive(Clone, Default)]
+pub(crate) struct UsageWindow {
+    pub(super) since_ms: Option<i64>,
+    pub(super) misses: UsageMisses,
+}
+
+impl UsageWindow {
+    pub(crate) fn starting(start_ms: i64, misses: UsageMisses) -> Self {
+        Self {
+            since_ms: Some(start_ms - WINDOW_SLACK_MS),
+            misses,
+        }
+    }
+
+    pub(super) fn is_over(&self, stamp: &ConfinedAppendStamp) -> bool {
+        self.since_ms
+            .is_some_and(|since| stamp.modified_seconds() < since.div_euclid(1000))
+    }
+}
+
+/// Transcripts started elsewhere and read to the end without usage in the
+/// checkouts. Another scan skips them until they change.
+#[derive(Clone, Default)]
+pub(crate) struct UsageMisses(Arc<Mutex<Misses>>);
+
+#[derive(Default)]
+struct Misses {
+    checkouts: Vec<PathBuf>,
+    files: BTreeMap<PathBuf, ConfinedAppendStamp>,
+}
+
+impl UsageMisses {
+    /// `file` is the transcript's absolute path.
+    pub(super) fn holds(
+        &self,
+        checkouts: &Checkouts,
+        file: &Path,
+        stamp: ConfinedAppendStamp,
+    ) -> bool {
+        let misses = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        misses.files.get(file) == Some(&stamp)
+            && misses.checkouts.iter().eq(checkouts.directories.keys())
+    }
+
+    pub(super) fn add(&self, checkouts: &Checkouts, file: PathBuf, stamp: ConfinedAppendStamp) {
+        let mut misses = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !misses.checkouts.iter().eq(checkouts.directories.keys()) {
+            misses.checkouts = checkouts.directories.keys().cloned().collect();
+            misses.files.clear();
+        }
+        let full = misses.files.len() == MAX_MISSES;
+        match misses.files.entry(file) {
+            Entry::Occupied(mut entry) => {
+                entry.insert(stamp);
+            }
+            Entry::Vacant(entry) if !full => {
+                entry.insert(stamp);
+            }
+            Entry::Vacant(_) => {}
+        }
+    }
+}
+
+/// The admitted checkout a directory is in, the deepest one when they nest.
+fn checkout_of<'a>(
     checkouts: &'a BTreeMap<PathBuf, ConfinedDirectory>,
     cwd: &Path,
 ) -> Option<&'a Path> {
@@ -25,7 +149,7 @@ pub(super) fn checkout_of<'a>(
 }
 
 /// Whether a record's working directory is the checkout or under it.
-pub(super) fn within(checkout: &Path, cwd: &Path) -> bool {
+pub(crate) fn within(checkout: &Path, cwd: &Path) -> bool {
     (plain(cwd) && cwd.starts_with(checkout))
         || resolved(cwd).is_some_and(|cwd| cwd.starts_with(checkout))
 }

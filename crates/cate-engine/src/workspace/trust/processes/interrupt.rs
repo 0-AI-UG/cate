@@ -1,4 +1,4 @@
-use super::{Entry, ProcessKind, TrustHandle, TrustedProcessError, prompts};
+use super::{Entry, TrustHandle, TrustedProcessError, prompts};
 use crate::terminal_sessions::CallerTerminalBinding;
 use cate_protocol::{CallerToken, RpcError, RpcErrorCode as Code, external_api as api};
 use std::{
@@ -23,7 +23,7 @@ fn rejection(code: Code, message: &str) -> RpcError {
 
 impl Entry {
     fn interrupt_agent(&mut self) -> Result<(), RpcError> {
-        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, &self.agent) else {
+        let (Some(provider), Some(agent)) = (self.agent_provider(), &self.agent) else {
             return Err(rejection(Code::Gone, "agent is unavailable"));
         };
         if !agent.activity.in_turn() {
@@ -88,7 +88,7 @@ impl Entry {
     /// Applies the turn edges that PTY input itself proves. Enter can answer
     /// a pending approval, which Claude Code and Codex do not hook.
     pub(super) fn note_agent_input(&mut self, written: &[u8]) {
-        let (ProcessKind::Agent(_), Some(agent)) = (self.kind, &mut self.agent) else {
+        let Some(agent) = &mut self.agent else {
             return;
         };
         if written.contains(&b'\r') {
@@ -100,7 +100,7 @@ impl Entry {
     /// proof, and ending a turn whose provider recorded a user interrupt
     /// without a hook. Returns whether agent state changed.
     pub(super) fn drive_transcript(&mut self) -> bool {
-        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, &mut self.agent) else {
+        let (Some(provider), Some(agent)) = (self.agent_provider(), &mut self.agent) else {
             return false;
         };
         let Some(transcript) = &mut agent.transcript else {

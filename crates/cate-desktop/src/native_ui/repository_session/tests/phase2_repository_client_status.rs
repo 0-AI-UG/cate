@@ -47,6 +47,7 @@ fn a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows() {
             repository_present: true,
             head: head.clone(),
             changes: vec![change.clone()],
+            truncated: false,
         },
     }));
     session.finish_combined_inventory(Ok(CombinedRepositoryStatus {
@@ -58,6 +59,7 @@ fn a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows() {
             working: Some(change),
             net: None,
         }],
+        ..Default::default()
     }));
     assert!(snapshot(&session).inventory_ready);
     assert_eq!(snapshot(&session).files[0].path, path);
@@ -94,12 +96,14 @@ fn an_answered_non_repository_inventory_ends_the_initial_pending_state() {
             repository_present: false,
             head: None,
             changes: vec![],
+            truncated: false,
         },
     }));
     session.finish_combined_inventory(Ok(CombinedRepositoryStatus {
         repository_present: false,
         head: None,
         rows: vec![],
+        ..Default::default()
     }));
 
     let snapshot = snapshot(&session);

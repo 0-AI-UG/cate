@@ -1,11 +1,11 @@
 use crate::{
     EngineReleaseAssets, EngineReleaseSource, MachineFolderBrowser, MachineInstallOutcome,
     PreparedMachine, SshAskpassClient,
-    machine_folders::machine_failure,
     machine_install::{
-        MachineBinary, MachineReleaseSelection, read_record, read_status, release_version,
-        write_release,
+        MachineBinary, MachineReleaseSelection, command_failure, diagnostics, read_record,
+        read_status, release_version, write_release,
     },
+    machine_setup::InstallReport,
     ssh_askpass::machine_command,
 };
 use cate_foundation::{InstalledEngine, VerifiedEngineRelease};
@@ -14,11 +14,13 @@ use cate_transport::machine::MachineTarget;
 use std::{
     io,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     sync::Arc,
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, BufReader},
+    task::JoinHandle,
     time::{Instant, timeout_at},
 };
 
@@ -30,6 +32,8 @@ abi=
 if [ "$os" = Linux ] && getconf GNU_LIBC_VERSION >/dev/null 2>&1; then abi=gnu; fi
 printf '%s\000' cate-machine-probe-1 "$os" "$cpu" "$abi" "$HOME"
 "#;
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Precedes the probe fields, so a login banner or profile output printed
 /// before them is skipped.
@@ -104,6 +108,7 @@ impl MachineBootstrap {
         host: &MachineHostInfo,
         engine: InstalledEngine,
         release_key: [u8; 44],
+        report: &InstallReport<'_>,
         deadline: Instant,
     ) -> io::Result<(PreparedMachine, String)> {
         let engine_target = &engine.release().manifest().target;
@@ -133,6 +138,7 @@ impl MachineBootstrap {
                 &selected.release,
                 &release_key,
                 &selected.binary,
+                report,
                 deadline,
             )
             .await?;
@@ -147,6 +153,7 @@ impl MachineBootstrap {
         host: &MachineHostInfo,
         source: EngineReleaseSource,
         assets: &EngineReleaseAssets,
+        report: &InstallReport<'_>,
         deadline: Instant,
     ) -> io::Result<(PreparedMachine, String)> {
         let target = supported_target(host)?;
@@ -155,7 +162,7 @@ impl MachineBootstrap {
         let root = format!("{base}/runtime");
         let key = source.public_key;
         let ((bootstrap, _), selected) = self
-            .install_assets(&root, Arc::new(source), assets, target, deadline)
+            .install_assets(&root, Arc::new(source), assets, target, report, deadline)
             .await?;
         Ok((self.into_prepared(bootstrap, root, selected, key), base))
     }
@@ -176,8 +183,11 @@ impl MachineBootstrap {
         PreparedMachine::new(browser, root, selected, key)
     }
 
+    /// Reaching the machine is bounded on its own, so a machine that does not
+    /// answer never uses up the time its install may take.
     pub async fn probe(&self, deadline: Instant) -> io::Result<MachineHostInfo> {
         ensure_time(deadline)?;
+        let deadline = deadline.min(Instant::now() + PROBE_TIMEOUT);
         let mut child = machine_command(
             &self.target,
             &self.launcher,
@@ -207,16 +217,17 @@ impl MachineBootstrap {
             if bytes.len() > 8192 {
                 return Err(invalid("machine probe output is too large"));
             }
-            if !child.wait().await?.success() {
+            let status = child.wait().await?;
+            if !status.success() {
                 return Err(io::Error::other(
-                    machine_failure(&self.target, &String::from_utf8_lossy(&stderr))
+                    command_failure(&self.target, status, &stderr)
                         .unwrap_or_else(|| "machine probe failed".into()),
                 ));
             }
             parse_probe(&bytes)
         })
         .await
-        .map_err(|_| timed_out())?
+        .map_err(|_| unanswered(&self.target))?
     }
 
     /// Install or verify an exact signed build before selecting a workspace.
@@ -251,6 +262,7 @@ impl MachineBootstrap {
             release,
             release_key,
             &MachineBinary::Local(binary.to_owned()),
+            &InstallReport::unobserved(),
             deadline,
         )
         .await
@@ -299,8 +311,15 @@ impl MachineBootstrap {
         let host = self.probe(deadline).await?;
         let target = supported_target(&host)?;
         let assets = select(target)?;
-        self.install_assets(root, source, &assets, target, deadline)
-            .await
+        self.install_assets(
+            root,
+            source,
+            &assets,
+            target,
+            &InstallReport::unobserved(),
+            deadline,
+        )
+        .await
     }
 
     async fn install_assets(
@@ -309,6 +328,7 @@ impl MachineBootstrap {
         source: Arc<EngineReleaseSource>,
         assets: &EngineReleaseAssets,
         target: &str,
+        report: &InstallReport<'_>,
         deadline: Instant,
     ) -> io::Result<((String, MachineInstallOutcome), MachineReleaseSelection)> {
         let release = source.manifest(assets, target, deadline).await?;
@@ -318,7 +338,7 @@ impl MachineBootstrap {
             url: assets.binary_url.clone(),
         };
         let installed = self
-            .install_verified(root, &release, &release_key, &binary, deadline)
+            .install_verified(root, &release, &release_key, &binary, report, deadline)
             .await?;
         Ok((installed, MachineReleaseSelection { release, binary }))
     }
@@ -329,6 +349,7 @@ impl MachineBootstrap {
         release: &VerifiedEngineRelease,
         release_key: &[u8; 44],
         binary: &MachineBinary,
+        report: &InstallReport<'_>,
         deadline: Instant,
     ) -> io::Result<(String, MachineInstallOutcome)> {
         ensure_time(deadline)?;
@@ -356,17 +377,24 @@ impl MachineBootstrap {
         )?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
         let mut input = child.stdin.take().expect("piped machine bootstrap input");
         let mut output =
             BufReader::new(child.stdout.take().expect("piped machine bootstrap output"));
+        let stderr = diagnostics(
+            child
+                .stderr
+                .take()
+                .expect("piped machine bootstrap diagnostics"),
+        );
         timeout_at(deadline, async {
             let expected = release_version(release);
             let prepared = async {
                 let outcome = match read_record(&mut output, 32).await?.as_slice() {
                     b"upload\n" => {
-                        binary.upload(&mut input, release, deadline).await?;
+                        binary.upload(&mut input, release, report, deadline).await?;
                         MachineInstallOutcome::Uploaded
                     }
                     b"reused\n" => MachineInstallOutcome::Reused,
@@ -383,22 +411,39 @@ impl MachineBootstrap {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     // Let the shell observe EOF and remove its staging file.
-                    let _ = child.wait().await;
-                    return Err(error);
+                    let status = child.wait().await?;
+                    return Err(failed(&self.target, status, stderr).await.unwrap_or(error));
                 }
             };
-            if read_status(&mut output).await?
-                != (MachineInstallStatus::Ready { version: expected })
+            let published = read_status(&mut output).await;
+            if !matches!(&published, Ok(MachineInstallStatus::Ready { version }) if *version == expected)
                 || output.read(&mut [0]).await? != 0
                 || !child.wait().await?.success()
             {
-                return Err(invalid("machine did not publish the selected bootstrap"));
+                drop(output);
+                let status = child.wait().await?;
+                return Err(failed(&self.target, status, stderr)
+                    .await
+                    .unwrap_or_else(|| invalid("machine did not publish the selected bootstrap")));
             }
             Ok((format!("{root}/{}/cate-engine", manifest.build), outcome))
         })
         .await
-        .map_err(|_| timed_out())?
+        .map_err(|_| unanswered(&self.target))?
     }
+}
+
+/// What the machine said about its failed setup; None when it succeeded or
+/// said nothing.
+async fn failed(
+    target: &MachineTarget,
+    status: ExitStatus,
+    stderr: JoinHandle<Vec<u8>>,
+) -> Option<io::Error> {
+    if status.success() {
+        return None;
+    }
+    command_failure(target, status, &stderr.await.ok()?).map(io::Error::other)
 }
 
 fn supported_target(host: &MachineHostInfo) -> io::Result<&str> {
@@ -463,6 +508,13 @@ fn ensure_time(deadline: Instant) -> io::Result<()> {
         return Err(timed_out());
     }
     Ok(())
+}
+
+fn unanswered(target: &MachineTarget) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("{} did not answer in time.", target.label()),
+    )
 }
 
 fn timed_out() -> io::Error {

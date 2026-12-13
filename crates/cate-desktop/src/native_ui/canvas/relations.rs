@@ -354,7 +354,7 @@ impl WorkspaceCanvas {
                 panels.contains(panel).then_some(id)
             })
         });
-        let Some(node) = node.filter(|_| self.editable_epoch().is_some()) else {
+        let Some(node) = node.filter(|_| self.relations_enabled && self.editable_epoch().is_some()) else {
             return Vec::new();
         };
         self.connection_targets(node, panel)

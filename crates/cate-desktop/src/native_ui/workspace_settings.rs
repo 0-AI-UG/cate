@@ -1,8 +1,9 @@
 //! The shown workspace's shared settings from the runtime's generic workspace
 //! settings service. Settings → Browser shows the browser keys under the
 //! device rows, Settings → Worktrees whether discarding a worktree closes its
-//! panels, Settings → Terminal the default shell and scrollback. The service
-//! is observed while any of them is open. Edits show at once through the
+//! panels, Settings → Terminal the default shell and scrollback, Settings →
+//! Canvas whether panels connect, which the canvas follows too. The service is
+//! observed for as long as the workspace is shown. Edits show at once through the
 //! optimistic client owner and roll back when the runtime refuses them.
 
 use super::{
@@ -38,6 +39,7 @@ use serde_json::{Map, Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Notify, time::Instant};
 
+const RELATIONS: &str = "panelRelationsEnabled";
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 const READ_ERROR: &str = "Could not read workspace settings. Retrying…";
@@ -49,6 +51,7 @@ const CLOSED: &str = "The connection closed before confirming the workspace sett
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SettingsViewer {
     Browser,
+    Canvas,
     Cli,
     Worktrees,
     Terminal,
@@ -76,16 +79,18 @@ impl WorkspaceSettingsScreen {
         self.viewers.contains(&viewer)
     }
 
-    fn open(&self) -> bool {
-        !self.viewers.is_empty()
-    }
-
     pub(super) fn values(&self) -> Option<&Map<String, Value>> {
         self.values.as_ref()
     }
 
     pub(super) fn value(&self, key: &str) -> Option<&Value> {
         self.values.as_ref()?.get(key)
+    }
+
+    /// Whether panels connect and give agents context; on until the runtime
+    /// says otherwise.
+    pub(super) fn relations_enabled(&self) -> bool {
+        self.value(RELATIONS).and_then(Value::as_bool).unwrap_or(true)
     }
 
     pub(super) fn saving(&self) -> bool {
@@ -155,16 +160,11 @@ impl WorkspaceSettingsOwner {
                 }
                 self.screen.error = None;
                 self.retry = None;
-                if !self.screen.open()
-                    && let Some(client) = client
-                {
-                    client.cancel_workspace_settings_observation();
-                }
             }
             WorkspaceSettingsIntent::Set { key, value } => {
-                let Some(client) = client.filter(|_| {
-                    self.screen.open() && self.pending.is_none() && self.settings.is_ready()
-                }) else {
+                let Some(client) =
+                    client.filter(|_| self.pending.is_none() && self.settings.is_ready())
+                else {
                     return;
                 };
                 if self.settings.get(key).as_ref() == Some(&value) {
@@ -194,7 +194,7 @@ impl WorkspaceSettingsOwner {
         let Some(client) =
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
-            if self.pending.is_some() && self.screen.open() {
+            if self.pending.is_some() {
                 self.screen.error = Some(CLOSED);
             }
             self.reset();
@@ -203,8 +203,7 @@ impl WorkspaceSettingsOwner {
         if let Some((reply, observed)) = client.take_workspace_settings_reply() {
             self.receive(reply, observed, admitted_epoch(client));
         }
-        if self.screen.open()
-            && self.pending.is_none()
+        if self.pending.is_none()
             && self.retry.is_none_or(|retry| retry <= Instant::now())
         {
             self.retry = None;
@@ -311,9 +310,47 @@ pub(super) fn worktrees(
     folder: &DesktopWorkspace,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
-    const KEY: &str = "closeWorktreePanelsOnDelete";
-    const LABEL: &str = "Close panels when discarding a worktree";
-    let Some(closes) = screen.value(KEY).and_then(Value::as_bool) else {
+    switch_row(
+        screen,
+        folder,
+        "closeWorktreePanelsOnDelete",
+        "Close panels when discarding a worktree",
+        "Discarding a worktree also closes its terminals, agents, files, documents, and reviews.",
+        cx,
+    )
+}
+
+/// The workspace rows of Settings → Canvas.
+pub(super) fn render_canvas(
+    screen: &WorkspaceSettingsScreen,
+    folder: &DesktopWorkspace,
+    cx: &mut Context<WorkspacesView>,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .child(div().pt_4().font_semibold().child("This workspace"))
+        .child(switch_row(
+            screen,
+            folder,
+            "panelRelationsEnabled",
+            "Panel relations",
+            "Connect panels and include their context in agent prompts. Existing relations are kept while off.",
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// A switch for the workspace setting `key`, with the last error below it.
+fn switch_row(
+    screen: &WorkspaceSettingsScreen,
+    folder: &DesktopWorkspace,
+    key: &'static str,
+    label: &'static str,
+    detail: &'static str,
+    cx: &mut Context<WorkspacesView>,
+) -> AnyElement {
+    let Some(on) = screen.value(key).and_then(Value::as_bool) else {
         return div()
             .text_sm()
             .child(screen.error.unwrap_or("Waiting for workspace settings…"))
@@ -321,23 +358,21 @@ pub(super) fn worktrees(
     };
     let entity = cx.entity().downgrade();
     let folder = folder.clone();
-    let switch = Switch::new(KEY)
-        .checked(closes)
+    let switch = Switch::new(key)
+        .checked(on)
         .disabled(screen.saving)
-        .accessibility_label(LABEL)
+        .accessibility_label(label)
         .on_click(move |checked, _, cx| {
             let intent = WorkspaceSettingsIntent::Set {
-                key: KEY,
+                key,
                 value: json!(checked),
             };
             let _ = entity.update(cx, |view, cx| send(view, &folder, intent, cx));
         });
-    let detail =
-        "Discarding a worktree also closes its terminals, agents, files, documents, and reviews.";
     div()
         .flex()
         .flex_col()
-        .child(design::setting_row(LABEL, Some(detail.into()), switch, cx))
+        .child(design::setting_row(label, Some(detail.into()), switch, cx))
         .when_some(screen.error, |page, error| {
             page.child(div().text_sm().child(error))
         })
@@ -379,6 +414,21 @@ pub(super) fn render_browser(
         .flex_col()
         .child(div().pt_4().font_semibold().child("This workspace"))
         .child(design::setting_row("Search engine", None, search, cx))
+        .child(design::setting_row(
+            "Clear browsing history",
+            Some("The history the browser panels share.".into()),
+            bind_button_action(
+                design::button("workspace-clear-history", "Clear…")
+                    .accessibility_label("Clear browsing history"),
+                cx,
+                |view, window, cx| {
+                    if let Some((_, canvas)) = &view.canvas {
+                        canvas.update(cx, |canvas, cx| canvas.clear_history(window, cx));
+                    }
+                },
+            ),
+            cx,
+        ))
         .when_some(screen.error, |page, error| {
             page.child(div().text_sm().child(error))
         })

@@ -31,6 +31,9 @@ pub(super) struct NodeDrag {
     shared: Option<SharedBorderResize>,
     snap_to_grid: bool,
     started: bool,
+    /// Pressed on the body of an unfocused node: a release in place gives its
+    /// panel the keyboard.
+    activates: bool,
     replacement: Option<DragPreview>,
     /// The lone panel of a stack node, which can join another stack.
     merge: Option<(PanelId, DockId)>,
@@ -55,6 +58,13 @@ enum DragPreview {
 }
 
 impl NodeDrag {
+    /// The node, its only panel, that panel's stack and where the press was,
+    /// for a started move of a lone-panel node.
+    pub(super) fn lone_panel(&self) -> Option<(NodeId, PanelId, DockId, gpui_kit::Point<Pixels>)> {
+        let (panel, stack) = self.merge.as_ref().filter(|_| self.started)?;
+        Some((self.node.clone(), panel.clone(), stack.clone(), self.start))
+    }
+
     fn target(&mut self, to: gpui_kit::Point<Pixels>, snap: bool) -> Option<DragPreview> {
         let delta = to - self.resize.map_or(self.start, |resize| resize.anchor);
         let delta = Point {
@@ -187,6 +197,41 @@ impl WorkspaceCanvas {
             && (self.selection.len() > 1 || !self.dock_state.only_selected)
     }
 
+    /// A press on the body of a node that is not the active one (legacy
+    /// `data-unfocused-overlay`). The content never sees it.
+    pub(super) fn press_unfocused(
+        &mut self,
+        node: &NodeId,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        cx.stop_propagation();
+        if event.modifiers.shift {
+            if !self.selection.remove(node) {
+                self.selection.insert(node.clone());
+            }
+            self.dock_state.only_selected = true;
+            self.terminal_focus = None;
+            self.focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        self.begin_node_drag(node, None, event, window, cx);
+        match &mut self.node_drag {
+            Some(drag) => drag.activates = true,
+            // Locked, or a read-only workspace.
+            None => {
+                self.go_to_node(node);
+                self.activate_node(node, window, cx);
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn begin_node_drag(
         &mut self,
         node: &NodeId,
@@ -285,6 +330,7 @@ impl WorkspaceCanvas {
             shared,
             snap_to_grid: self.snap_to_grid,
             started: false,
+            activates: false,
             replacement: None,
             merge,
             dock_drop: None,
@@ -437,6 +483,9 @@ impl WorkspaceCanvas {
             self.move_split_drag(event, cx);
             return;
         }
+        if self.node_drag_to_panel(event, window, cx) {
+            return;
+        }
         let dock_drop = self.node_drag.as_ref().and_then(|drag| {
             let (panel, stack) = drag.merge.as_ref()?;
             self.resolve_panel_drop(window, event.position, panel, stack, Some(&drag.node), true)
@@ -478,6 +527,7 @@ impl WorkspaceCanvas {
         let Some(mut drag) = self.node_drag.take() else {
             return;
         };
+        let pressed = (drag.activates && !drag.started).then(|| drag.node.clone());
         if let Some(drop) = drag.dock_drop.take() {
             if self.canvas.as_ref() == Some(&drag.canvas)
                 && self.editable_epoch() == Some(&drag.epoch)
@@ -495,6 +545,11 @@ impl WorkspaceCanvas {
                 .requests
                 .try_send(drag.request(self.folder.clone(), replacement))
                 .is_err();
+        }
+        if let Some(node) = pressed {
+            // One of several selected nodes becomes the only one.
+            self.go_to_node(&node);
+            self.activate_node(&node, window, cx);
         }
         cx.stop_propagation();
         cx.notify();
@@ -690,6 +745,7 @@ mod tests {
             shared: None,
             snap_to_grid: false,
             started: false,
+            activates: false,
             replacement: None,
             merge: None,
             dock_drop: None,

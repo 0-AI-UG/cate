@@ -60,6 +60,7 @@ async fn use_terminal(workspace: &mut Workspace, terminal: u64, sequence: u64, n
         view: 1,
         terminal,
         history_offset: 0,
+        measured_at: None,
         after: None,
         hidden: false,
     };
@@ -96,7 +97,7 @@ async fn edit_draft(workspace: &mut Workspace) -> text::PrepareSave {
             insert: "saved ".into(),
         },
     };
-    let edited = call::<file_rpc::EditText>(&mut workspace.peer, &edit).await;
+    let edited = call::<file_rpc::EditText>(&mut workspace.peer, &edit).await.head;
     text::PrepareSave {
         buffer: opened.buffer,
         operation: 1,

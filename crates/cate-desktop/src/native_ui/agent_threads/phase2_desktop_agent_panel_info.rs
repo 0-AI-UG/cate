@@ -36,6 +36,7 @@ fn running_agent(panel: &PanelId) -> AgentNotificationSnapshot {
             turn_completions: vec![],
             permissions: Vec::new(),
             hooks_issues: Vec::new(),
+            contexts: Vec::new(),
         },
         sessions: SessionCatalog {
             epoch,

@@ -44,11 +44,11 @@ crate::rpc::methods! {
     WorktreeDiff, WORKTREE_DIFF, "repository.worktreeDiff", WorktreeDiffRequest => FileDiff, Workspace, 10000;
     ApplyCommand, APPLY_COMMAND, "repository.applyCommand", ApplyCommandRequest => String, Workspace, 10000;
     CombinedDiff, COMBINED_DIFF, "repository.combinedDiff", CombinedDiffRequest => CombinedFileDiff, Workspace, 10000;
-    CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 10000;
-    ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
-    FilteredChangedFiles, FILTERED_CHANGED_FILES, "repository.filteredChangedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
-    WorktreeChangedFiles, WORKTREE_CHANGED_FILES, "repository.worktreeChangedFiles", WorktreeComparisonRequest => Vec<ChangedFile>, Workspace, 10000;
-    WorktreeCommitChanges, WORKTREE_COMMIT_CHANGES, "repository.worktreeCommitChanges", WorktreeCommitRequest => Vec<ChangedFile>, Workspace, 10000;
+    CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 30000;
+    ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => ChangedFileList, Workspace, 10000;
+    FilteredChangedFiles, FILTERED_CHANGED_FILES, "repository.filteredChangedFiles", Comparison => ChangedFileList, Workspace, 10000;
+    WorktreeChangedFiles, WORKTREE_CHANGED_FILES, "repository.worktreeChangedFiles", WorktreeComparisonRequest => ChangedFileList, Workspace, 10000;
+    WorktreeCommitChanges, WORKTREE_COMMIT_CHANGES, "repository.worktreeCommitChanges", WorktreeCommitRequest => ChangedFileList, Workspace, 10000;
     History, HISTORY, "repository.history", HistoryRequest => HistoryPage, Workspace, 10000;
     WorktreeHistory, WORKTREE_HISTORY, "repository.worktreeHistory", WorktreeHistoryRequest => HistoryPage, Workspace, 10000;
     Branches, BRANCHES, "repository.branches", () => BranchInventory, Workspace, 10000;
@@ -722,10 +722,14 @@ pub enum LinkedCheckout {
     Unverified,
 }
 
-pub const MAX_STATUS_CHANGES: usize = 512;
+/// The most changes one comparison names.
+pub const MAX_STATUS_CHANGES: usize = 20_000;
 pub const MAX_DIFF_SIDE_BYTES: usize = 32 * 1024;
-pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 512 * 1024;
-pub const MAX_REPOSITORY_IMAGE_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_IMAGE_BYTES)) as u32;
+/// One side of a file whose comparison does not fit in a reply.
+pub const MAX_REPOSITORY_SIDE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_REPOSITORY_SIDES_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_SIDE_BYTES)) as u32;
+/// A larger image shows no preview.
+pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_DIFF_HUNKS: usize = 512;
 
 /// The significant characters of one LF-delimited line in Ignore Whitespace mode.
@@ -741,6 +745,26 @@ pub struct RepositoryStatus {
     /// Full object ID. An unborn repository has no HEAD commit yet.
     pub head: Option<String>,
     pub changes: Vec<FileStatus>,
+    /// There are more changes than `changes` holds.
+    pub truncated: bool,
+}
+
+/// The files of one comparison.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangedFileList {
+    pub files: Vec<ChangedFile>,
+    /// There are more changes than `files` holds.
+    pub truncated: bool,
+}
+
+impl From<Vec<ChangedFile>> for ChangedFileList {
+    fn from(files: Vec<ChangedFile>) -> Self {
+        Self {
+            files,
+            truncated: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -838,28 +862,67 @@ pub struct CombinedStatusRequest {
     pub checkout: Option<WorktreeRepositorySelection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_whitespace: bool,
+    /// The `next` of the page before this one; absent for the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<StatusCursor>,
 }
 
 impl CombinedStatusRequest {
     pub fn valid(&self) -> bool {
         valid_repository_checkout(self.checkout.as_ref())
+            && self.after.as_ref().is_none_or(StatusCursor::valid)
     }
 }
 
+/// Where a page of the Changes list ended. The next page is refused once the
+/// list itself is another one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StatusCursor {
+    pub path: FilePath,
+    pub list: String,
+}
+
+impl StatusCursor {
+    pub fn valid(&self) -> bool {
+        self.path.within_limit()
+            && self.path.is_relative_file()
+            && self.list.len() == 64
+            && self.list.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+}
+
+/// How the checkout's branch stands to its upstream.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchPosition {
+    /// Full reference name; absent on a detached HEAD.
+    pub branch: Option<FilePath>,
+    /// Commits only the branch has, and only its upstream. Zero without one.
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CombinedRepositoryStatus {
     pub repository_present: bool,
     pub head: Option<String>,
+    /// Only the first page carries it.
+    pub position: Option<BranchPosition>,
     pub rows: Vec<CombinedStatusRow>,
+    /// There are more changes than Cate lists.
+    pub truncated: bool,
+    pub next: Option<StatusCursor>,
 }
 
 impl CombinedRepositoryStatus {
     pub fn valid(&self) -> bool {
         if !self.repository_present {
-            return self.head.is_none() && self.rows.is_empty();
+            return *self == Self::default();
         }
         if self.rows.len() > MAX_STATUS_CHANGES
+            || self.next.as_ref().is_some_and(|next| !next.valid())
             || self
                 .head
                 .as_deref()
@@ -1062,29 +1125,29 @@ pub fn is_repository_image(path: &FilePath) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RepositoryImageSide {
+pub enum RepositorySide {
     Missing,
     Unavailable,
     Bytes(Vec<u8>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepositoryImagePair {
-    pub old: RepositoryImageSide,
-    pub new: RepositoryImageSide,
+pub struct RepositorySides {
+    pub old: RepositorySide,
+    pub new: RepositorySide,
 }
 
-impl RepositoryImagePair {
+impl RepositorySides {
     /// A bulk body contains the old side followed by the new side. Each side
-    /// starts with a tag. Image bytes follow a little-endian length.
+    /// starts with a tag. File bytes follow a little-endian length.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let mut body = Vec::new();
         for side in [&self.old, &self.new] {
             match side {
-                RepositoryImageSide::Missing => body.push(0),
-                RepositoryImageSide::Unavailable => body.push(1),
-                RepositoryImageSide::Bytes(bytes) => {
-                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&bytes.len()) {
+                RepositorySide::Missing => body.push(0),
+                RepositorySide::Unavailable => body.push(1),
+                RepositorySide::Bytes(bytes) => {
+                    if bytes.len() > MAX_REPOSITORY_SIDE_BYTES {
                         return None;
                     }
                     body.push(2);
@@ -1097,26 +1160,26 @@ impl RepositoryImagePair {
     }
 
     pub fn decode(mut body: &[u8]) -> Option<Self> {
-        fn side(body: &mut &[u8]) -> Option<RepositoryImageSide> {
+        fn side(body: &mut &[u8]) -> Option<RepositorySide> {
             let (&tag, rest) = body.split_first()?;
             *body = rest;
             match tag {
-                0 => Some(RepositoryImageSide::Missing),
-                1 => Some(RepositoryImageSide::Unavailable),
+                0 => Some(RepositorySide::Missing),
+                1 => Some(RepositorySide::Unavailable),
                 2 => {
                     let (size, rest) = body.split_at_checked(4)?;
                     let size = u32::from_le_bytes(size.try_into().ok()?) as usize;
-                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&size) {
+                    if size > MAX_REPOSITORY_SIDE_BYTES {
                         return None;
                     }
                     let (image, rest) = rest.split_at_checked(size)?;
                     *body = rest;
-                    Some(RepositoryImageSide::Bytes(image.to_vec()))
+                    Some(RepositorySide::Bytes(image.to_vec()))
                 }
                 _ => None,
             }
         }
-        if body.len() > MAX_REPOSITORY_IMAGE_BULK_BYTES as usize {
+        if body.len() > MAX_REPOSITORY_SIDES_BULK_BYTES as usize {
             return None;
         }
         let old = side(&mut body)?;

@@ -1,13 +1,13 @@
 use cate_protocol::terminal_screen::{MAX_CELLS, Size};
-use gpui_kit::{Bounds, Pixels};
+use gpui_kit::{Pixels, Size as PixelSize};
 
 // The screen protocol validates these axis limits in Size::cells.
 const MAX_ROWS: u16 = 256;
 const MAX_COLUMNS: u16 = 512;
 
-/// Fit whole cells inside the pane's padded bounds and report their device pixels.
+/// Fit whole cells inside the padded panel and report their device pixels.
 pub(super) fn fit_size(
-    bounds: Bounds<Pixels>,
+    panel: PixelSize<Pixels>,
     advance: Pixels,
     row_height: Pixels,
     padding: Pixels,
@@ -17,8 +17,8 @@ pub(super) fn fit_size(
     let scale = f64::from(scale_factor);
     let advance = f64::from(advance.as_f32());
     let row_height = f64::from(row_height.as_f32());
-    let width = f64::from(bounds.size.width.as_f32()) - 2.0 * padding;
-    let height = f64::from(bounds.size.height.as_f32()) - 2.0 * padding;
+    let width = f64::from(panel.width.as_f32()) - 2.0 * padding;
+    let height = f64::from(panel.height.as_f32()) - 2.0 * padding;
     if !padding.is_finite()
         || padding < 0.0
         || [width, height, advance, row_height, scale]
@@ -54,10 +54,10 @@ fn fit_axis(available: f64, cell: f64, scale: f64, limit: u16) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{point, px, size};
+    use gpui_kit::{px, size};
 
-    fn pane(width: f32, height: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(24.0), px(37.0)), size(px(width), px(height)))
+    fn pane(width: f32, height: f32) -> PixelSize<Pixels> {
+        size(px(width), px(height))
     }
 
     #[test]
@@ -83,11 +83,11 @@ mod tests {
     #[test]
     fn caps_fits_by_axis_cells_and_representable_pixels() {
         let fitted = fit_size(pane(10_000.0, 10_000.0), px(8.0), px(16.0), px(0.0), 1.0).unwrap();
-        assert_eq!((fitted.rows, fitted.cols), (32, 512));
-        assert_eq!(fitted.cells(), Some(MAX_CELLS));
+        assert_eq!((fitted.rows, fitted.cols), (127, 512));
+        assert!(fitted.cells().unwrap() + 512 > MAX_CELLS);
 
         let fitted = fit_size(pane(1_000.0, 30_000.0), px(8.0), px(16.0), px(0.0), 1.0).unwrap();
-        assert_eq!((fitted.rows, fitted.cols), (131, 125));
+        assert_eq!((fitted.rows, fitted.cols), (256, 125));
 
         let fitted = fit_size(pane(1_000.0, 30_000.0), px(80.0), px(16.0), px(0.0), 32.0).unwrap();
         assert_eq!((fitted.rows, fitted.cols), (127, 12));

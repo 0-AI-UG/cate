@@ -401,6 +401,11 @@ impl LocalRuntime {
         let reaper_trust = trust.handle();
         let caption_trust = trust.handle();
         let caption_document = document.handle.clone();
+        let connected_editors = caption_trust.connected_editors();
+        let connected_trust = caption_trust.subscribe();
+        let connected_document = document.handle.clone();
+        let connected_settings = settings.view();
+        let connected_workspace = document.endpoint.paths().workspace().to_owned();
         let admission = crate::runtime_rpc::StopAdmission {
             resources: resources.clone(),
             processes: idle_trust,
@@ -509,6 +514,7 @@ impl LocalRuntime {
             .map(str::to_owned);
         let machine = crate::workspace::this_machine();
         let service_sessions = terminals.as_ref().map(|owner| owner.0.clone());
+        let service_texts = text_buffers.clone();
         let pull_requests = crate::repository::github::PullRequestList::default();
         let mut owner_finished = None;
         let mut idle_failure = None;
@@ -553,6 +559,7 @@ impl LocalRuntime {
                         terminals: crate::terminal_rpc::TerminalService::with_sessions(service_trust.clone(),client.is_some(),service_sessions.clone(),scope.clone()),
                         trust: crate::trust_rpc::TrustService::new(
                             service_trust.clone(), service_document.clone(), service_sessions.clone(),
+                            service_texts.clone(),
                         ),
                         project_trust: service_trust.clone(),
                         github_credential: github_credential.clone(),
@@ -569,6 +576,7 @@ impl LocalRuntime {
                         bundled_skills: bundled_skills.clone(),
                         files: crate::file_rpc::FileService::new(
                             files.clone(), scope.clone(), client.as_ref(), service_trust.clone(),
+                            service_sessions.clone(),
                         ),
                         presence: crate::presence_rpc::PresenceService::new(
                             &service_presence,
@@ -583,6 +591,9 @@ impl LocalRuntime {
                         _ = update_requested.changed() => return update_requested.borrow_and_update().clone(),
                         () = text_buffers.drive_disk() => {},
                         () = watched_files.drive_disk_watches() => {},
+                        () = connected_editors.drive(
+                            &connected_workspace, connected_document, connected_settings, connected_trust, text_buffers.clone(),
+                        ) => {},
                         () = watched_skills.drive_catalog_worktrees(skill_trust) => {},
                         () = follow_settings(settings_view, policy_trust, policy_skills) => {},
                         result = watched_lifetime.drive_disk() => { idle_failure = result.err(); },

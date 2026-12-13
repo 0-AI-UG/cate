@@ -325,13 +325,32 @@ pub(super) struct TerminalViews {
     /// Retries of a failed launch pressed while another terminal action held
     /// the runtime; `auto_start` sends them once the slot is free.
     retry_starts: Vec<SessionId>,
-    /// Confirmed visible panels we already requested discovery for.
+    /// Confirmed terminals we already requested discovery for.
     missing_discovery: Vec<PanelId>,
     /// The app theme's terminal colors for new launches, so a shell's color
     /// queries (OSC 4/10/11/12) answer them; xterm defaults until set.
     launch_palette: Option<LaunchPalette>,
     /// Typing the connection has no room for yet, oldest first.
     typed_ahead: VecDeque<TypedAhead>,
+    /// Grids the connection has no room for yet.
+    fits: BTreeMap<PanelId, TerminalFit>,
+}
+
+/// The grid one panel holds for a terminal.
+pub(super) struct TerminalFit {
+    epoch: cate_model::EpochId,
+    terminal: u64,
+    size: Size,
+}
+
+impl TerminalFit {
+    pub fn new(epoch: cate_model::EpochId, terminal: u64, size: Size) -> Self {
+        Self {
+            epoch,
+            terminal,
+            size,
+        }
+    }
 }
 
 /// More than this typed ahead of one answer is dropped.
@@ -361,7 +380,8 @@ impl TerminalViews {
 
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
         self.send_typed(client);
-        self.discover_missing(client, wanted);
+        self.send_fits(client);
+        self.discover_missing(client);
         let session = client.session();
         // A session action leaves the last catalog in place, its session
         // marked pending, so screens stay mounted until the refresh.
@@ -497,7 +517,9 @@ impl TerminalViews {
         }
     }
 
-    fn discover_missing(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
+    /// Ask for the sessions of terminals the last catalog does not list, also
+    /// of those out of view: each has a pane from the moment it exists.
+    fn discover_missing(&mut self, client: &mut LocalReconnectSession) {
         let session = client.session();
         let Some(document) = session.core().projection().filter(|_| ready(client)) else {
             self.missing_discovery.clear();
@@ -509,31 +531,30 @@ impl TerminalViews {
             .last_catalog()
             .filter(|(catalog, _)| catalog.epoch == document.epoch)
             .map(|(catalog, _)| catalog);
-        let is_missing = |panel: &PanelId| {
-            document
-                .document
-                .panels
-                .get(panel)
-                .is_some_and(|record| record.kind == PanelKind::Terminal)
-                && !catalog.is_some_and(|catalog| {
-                    catalog.sessions.iter().any(|info| &info.id.panel == panel)
-                })
-        };
-        self.missing_discovery
-            .retain(|panel| wanted.contains(panel) && is_missing(panel));
-        if wanted
+        let missing: Vec<PanelId> = document
+            .document
+            .panels
             .iter()
-            .any(|panel| !self.missing_discovery.contains(panel) && is_missing(panel))
+            .filter(|(panel, record)| {
+                record.kind == PanelKind::Terminal
+                    && !catalog.is_some_and(|catalog| {
+                        catalog
+                            .sessions
+                            .iter()
+                            .any(|info| &info.id.panel == *panel)
+                    })
+            })
+            .map(|(panel, _)| panel.clone())
+            .collect();
+        self.missing_discovery
+            .retain(|panel| missing.contains(panel));
+        if missing
+            .iter()
+            .any(|panel| !self.missing_discovery.contains(panel))
+            && client.refresh_terminal_sessions().is_ok()
         {
-            let missing = wanted
-                .iter()
-                .filter(|panel| is_missing(panel))
-                .cloned()
-                .collect();
-            if client.refresh_terminal_sessions().is_ok() {
-                self.missing_discovery = missing;
-                let _ = client.refresh_terminals();
-            }
+            self.missing_discovery = missing;
+            let _ = client.refresh_terminals();
         }
     }
 
@@ -1145,29 +1166,32 @@ impl TerminalViews {
         }
     }
 
-    /// A frame that changed meanwhile asks again with its own size.
-    pub fn resize(
-        &self,
-        client: &mut LocalReconnectSession,
-        wanted: &[PanelId],
-        panel: &PanelId,
-        observed: &Cursor,
-        size: Size,
-    ) {
-        let frame = self
-            .panes
-            .get(panel)
-            .filter(|pane| pane.writable && ready(client) && wanted.contains(panel))
-            .and_then(|pane| pane.frame.as_ref())
-            .filter(|frame| {
-                frame.cursor.epoch == observed.epoch
-                    && frame.cursor.terminal == observed.terminal
-                    && frame.cursor.viewport == 0
-                    && observed.viewport == 0
-            });
-        if frame.is_some_and(|frame| frame.size != size) {
-            let _ = client.resize_terminal(observed.terminal, size);
+    /// Sizes the panel's terminal. The last fit of any client decides.
+    pub fn fit(&mut self, client: &mut LocalReconnectSession, panel: PanelId, fit: TerminalFit) {
+        self.fits.insert(panel, fit);
+        self.send_fits(client);
+    }
+
+    /// Sends fits as far as the connection takes them; a later fit of the
+    /// same panel replaces one that waits. Scrolling back does not delay it.
+    fn send_fits(&mut self, client: &mut LocalReconnectSession) {
+        if !ready(client) {
+            self.fits.clear();
+            return;
         }
+        let panes = &self.panes;
+        self.fits.retain(|panel, fit| {
+            let current = panes.get(panel).is_some_and(|pane| {
+                pane.live()
+                    && pane.session.terminal == Some(fit.terminal)
+                    && pane.session.id.epoch == fit.epoch
+            });
+            current
+                && matches!(
+                    client.resize_terminal(fit.terminal, fit.size),
+                    Err(TerminalConnectionIssue::Capacity | TerminalConnectionIssue::NotReady)
+                )
+        });
     }
 }
 

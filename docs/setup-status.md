@@ -196,22 +196,27 @@ in Git history and the sibling checkout.
   terminal" with Retry, and close confirmation only for running programs.
   Dropping a Files row pastes its path.
 - An agent's tab shows its logo, a pulsing title while it works and the
-  attention color while it waits. The agent overlay pill over the output
-  shows the lines it changed; its card's Review changes opens Review on
-  them. The desktop terminal has no agent chat, prompt queue, live usage,
+  attention color while it waits. The line under the output shows its
+  status, missing hooks, changed lines (opens Review), and the connected
+  panels: whether their context goes with the next message, was just sent or
+  is off, with a preview that opens as an Editor draft. Editors connected to a
+  terminal save by themselves. The desktop terminal has no agent chat, prompt queue, live usage,
   Resume agent or status notices, as in Electron.
 
 ### Editor, Files and Search
 
-- Text buffers are collaborative. Peers converge, and edits typed while
-  disconnected replay after reopen.
+- Every Editor of a file, in one window, in several windows or on several
+  devices, shows the same text. Several people can type at once: nobody's text
+  is lost and nothing is asked. Text typed while the connection or the runtime
+  is gone joins what others wrote meanwhile. Undo and Redo take back only what
+  was typed in the same Editor.
 - Saves are durable transactions. Save As writes a file with optional
   folders and reviewed overwrite, and the Editor changes over to it. The
   source's unsaved text goes away unless another Editor shows it. Missing
   files can be recreated.
 - Clean buffers adopt disk changes. Dirty buffers offer Reload, Keep Draft
   and Merge Changes. Recovered drafts reopen after restart.
-- Non-UTF-8 files open read-only. Undo and Redo use shared history.
+- Non-UTF-8 files open read-only.
 - Find and Replace support Match Case, Whole Word and regex. Control-G goes
   to a line. Every close asks about running programs and unsaved files
   first, and nothing closes until the runtime accepted the answers.
@@ -426,6 +431,8 @@ in Git history and the sibling checkout.
   Remove. Narrowing access asks first. Scanning the QR code with a phone and the
   dialog's look are not checked on screen.
 - `cate-desktop` accepts repeated `--workspace`.
+- A lost connection is retried without end. Sleep and network changes are
+  simulated in tests; neither was tried on a real Mac.
 
 ### Mobile
 
@@ -506,7 +513,10 @@ in Git history and the sibling checkout.
   discovery. Production release feed for first-time machine setup.
   Remote orchestration of bridge lease transfer. Bridge panel job
   retention and SSH/WSL host prompts.
-- Production rendezvous and relay deployment.
+- The Cate Connect service (`crates/cate-connect`: rendezvous, relay, APNs
+  delivery) is tested on loopback only. It is not deployed, has no deployment
+  files, no request has gone to Apple, and no app uses it. Pairing over the
+  relay, withdrawal and push sending are missing in the runtime.
 - Engines without the repair endpoint need manual recovery.
 - An upload error after commit leaves an ambiguous outcome. Client
   retries and cleanup are pending.
@@ -551,8 +561,6 @@ in Git history and the sibling checkout.
   operations.
 - Durable retention of terminal close undo, close undo for session-bearing
   panels and resource lifecycle undo.
-- Relation context: compiling, previewing and sending connected-panel
-  context needs an agent-context RPC.
 - Dragging a connection's midpoint control to bend its curve, as in
   Electron.
 - Legacy 85% node scale-in, worktree wash setting,
@@ -564,20 +572,15 @@ in Git history and the sibling checkout.
 ### Terminal
 
 - Complete graphical terminal interaction.
-- The agent overlay lacks Electron's Hooks off and Hooks need approval
-  rows, connected panels with context controls, dragging to another
-  corner and fading while the user types.
 - Control-C bytes are sometimes lost between the client intent queue and
   the engine reply in the signed keyboard probe; the cause is unknown. An
   earlier startup stall also has no known cause.
 - A terminal created after the last discovery has no pane until the next
   refresh.
-- Program OSC 4, 10 and 11 color overrides are not shown.
 - `linkOpenTarget` is still stored in terminal-settings.json.
 - Real input methods on a live PTY, physical clipboard and pointer
-  checks, X10-only mouse tracking, and stable anchors during output and
-  eviction.
-- fish and Windows shell adapters, account discovery and wider
+  checks, and stable anchors during output and eviction.
+- Windows shell adapters; fish ran only as a stand-in program; account discovery and wider
   environment contributors.
 - Screen limits lack allocator and RSS acceptance, and echo and scroll
   payloads still need reduction.
@@ -586,9 +589,8 @@ in Git history and the sibling checkout.
 
 ### Editor, Files and Search
 
-- Collaborative editing, including replica sync, client offline drafts,
-  selective undo and multi-window editing. Two Editor views of one file
-  are not supported.
+- Text that no runtime has received yet is lost when the app itself ends
+  before it reconnects.
 - Each Files panel owns its tree, search and open file; up to eight Files
   panels per workspace are live at once, and PDF preview shows in one panel
   per workspace.
@@ -608,9 +610,9 @@ in Git history and the sibling checkout.
 
 ### Repository, Worktrees and Review
 
-- A conflicted file shows no comparison of its sides, and a rebase is continued
-  in a terminal. Commit hooks need Git 2.36. Stage still refuses files over 16
-  MiB.
+- A merge is aborted and a rebase is continued or aborted in a terminal, as in
+  Electron. Commit hooks need Git 2.36. A host without a login shell refuses to
+  stage links and files over 16 MiB.
 - While Git runs for one change, other changes to the same repository wait up to
   8 seconds and then say that Git is still running. No terminal starts in a
   worktree that is being discarded. A merge or a new worktree that withdrawn
@@ -636,8 +638,6 @@ in Git history and the sibling checkout.
   suites. More provider versions and live-account
   suites; Codex 0.170.0 exits before the turn under the restricted
   profile.
-- Escape before any streamed Claude answer fires no hook, so the queue
-  stays held until the next turn.
 - Prompt files: no composer offers them, and a new agent's first prompt
   cannot carry them.
 - Hovering an agent thread does not show its panel when it belongs to another

@@ -33,6 +33,8 @@ pub(crate) use opencode::{
 #[cfg(unix)]
 pub(crate) use pi::HistoricalPiUsage;
 #[cfg(unix)]
+pub(crate) use scope::{UsageMisses, UsageWindow, within};
+#[cfg(unix)]
 #[path = "agent_usage/model_rates.rs"]
 mod model_rates;
 #[cfg(unix)]

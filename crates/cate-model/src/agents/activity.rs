@@ -66,6 +66,10 @@ impl AgentActivity {
         }
     }
 
+    pub fn provider(&self) -> AgentProvider {
+        self.provider
+    }
+
     pub fn status(&self) -> AgentStatus {
         self.status
     }

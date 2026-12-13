@@ -1238,23 +1238,30 @@ binary control headers fail before buffering.
 
 ### Reconnect
 
-The UI-free `ReconnectController` owns retry episodes with injected monotonic time
-and bounded jitter. Attempt IDs never repeat; retired callbacks cannot change
+The UI-free `ReconnectController` owns the retries with injected monotonic time
+and bounded jitter. It never gives up by itself. Attempt IDs never repeat; retired callbacks cannot change
 state or its clock. A handshake enters synchronization; only a validated snapshot
 is ready. Short-lived successes do not erase flapping history.
 
 | Retry limit | Bound |
 | --- | --- |
-| Consecutive failures per episode | 8 |
-| Exponential base delay | 250 ms, capped at 8 seconds |
-| Jitter | Up to 20 percent around the base, capped at 8 seconds |
+| Consecutive failures | Unlimited while the workspace is open |
+| Exponential base delay | 250 ms, capped at 30 seconds |
+| Jitter | Up to 20 percent around the base, capped at 30 seconds |
 | Verified live interval to reset failures | 30 seconds |
 | Successful wake-hint acceleration interval | At least 5 seconds |
-| Exhausted episode eligible for a new wake episode | 60 seconds since episode start |
+| Answer to a liveness check | 5 seconds |
 
-An exhausted episode never dials by itself. User retry may reset it; a wake or
-network hint may start a fresh one after the eligibility window. Stopped and
-permanently blocked states ignore hints.
+Faults of identity, trust, version or storage block, and only a user retry dials
+again. A wake or network hint dials a waiting connection at once and starts the
+backoff over. A live connection is asked for any answer instead, since a socket
+can be dead without an error; silence fails it. Stopped and blocked states
+ignore hints.
+
+`ConnectionHints` reaches every open connection of the device, shown or kept. It
+looks at the device every two seconds: the wall clock ran ahead of the app
+(sleep), or the address the system would send from changed (network). Reading
+that address sends nothing.
 
 Deliberate stop: a Stop ack exposes its epoch on the driver. A post-disconnect
 dial that finds the workspace absent can learn the stopped epoch from durable
@@ -1267,7 +1274,10 @@ Stopped.
 
 `LocalReconnectSession` (Unix) keeps one dial future across cancelled steps, drops
 it on stop or retry and keeps the document owner usable during backoff. It never
-starts an engine. OS entropy supplies jitter; without it retries block. Liveness
+starts an engine. `LocalSelectedWorkspace`, the shown local workspace, does: once
+the runtime is gone for a second, the next dial connects or starts the installed
+engine, unless the runtime was stopped on purpose or a failed update first needs
+an answer. Until an engine is found, the retries go on. OS entropy supplies jitter; without it retries block. Liveness
 expiry closes the transport and requests a snapshot on retry. Permission, version,
 protocol, resource-limit and storage failures block automatic sends. A typed
 stopped document owner is transient, not a deliberate stop. Retry never silently
@@ -2156,8 +2166,7 @@ The desktop composition root resolves the account shell once, like the legacy
 resolver: `SHELL` when it names a supported executable shell, else the platform
 fallbacks, with the desktop's `HOME`. Installed local runtimes it starts receive
 `--shell`, `--shell-home`, the desktop session's `SSH_AUTH_SOCK` as a `--shell-env`
-value and `/usr/bin/env` as the login environment program
-(none for fish), so terminals and agent discovery see the login PATH. Remote and
+value and `/usr/bin/env` as the login environment program, so terminals and agent discovery see the login PATH. Remote and
 Direct runtimes keep their own configuration. Standalone `serve` accepts an
 explicit shell, home, arguments, environment and terminal type, not persisted;
 an invalid profile fails startup.
@@ -2258,8 +2267,9 @@ reads no clipboard or physical pointer state.
   modes 9/1000/1002/1003 and encodings legacy, 1005 and 1006 are supported, with
   checked one-based coordinates. SGR keeps the released button; legacy uses the
   generic release code. Modifiers, wheel directions and buttons 8..11 use xterm
-  codes. X10 (mode 9) reports button presses without modifiers while no other
-  tracking mode is enabled. Motion without tracking emits nothing. Without tracking, vertical wheel
+  codes. Like xterm.js, one tracking mode is active at a time: a new one
+  replaces the last, and switching any off ends tracking. X10 (mode 9) reports
+  button presses without modifiers; the wheel acts as without tracking. Motion without tracking emits nothing. Without tracking, vertical wheel
   in alternate-scroll plus alternate-screen mode goes through the key encoder;
   other wheel steps stay local. History cells are never application
   coordinates.
@@ -2520,14 +2530,14 @@ adapter are absent from shipping Windows graphs.
 - Transport-level presentation of screen projection resource errors.
 - Physical key, IME, pointer and gesture adapters beyond those above, and
   rendered/native keyboard and mouse verification.
-- Mouse pixel, highlight and X10-only tracking; only 1000/1002/1003 and
-  1005/1006 are claimed.
+- Mouse pixel and highlight tracking; only 9/1000/1002/1003 and 1005/1006 are
+  claimed.
 - Stable content anchoring and persistent row anchors while output evicts rows;
   local scrollbar and gesture UI.
 - Rendered one-column glyph clipping.
 - General settings registry and rendered CLI policy and profile settings flows;
   profile mutation.
-- Login capture for fish and Windows; broader environment contributors;
+- Login capture for Windows and with a real fish; broader environment contributors;
   cross-platform shell adapters; non-UTF-8 home and shell paths.
 - Installed launchers; additional caller API areas and resource mutations;
   network sharing.
@@ -2596,6 +2606,12 @@ agent's launch environment minus `CATE_*` variables, under the limits probe's
 deadline and output bound, trusting and starting nothing. Only Cate's hooks in
 that checkout's `.codex/hooks.json` count. It asks again every 15 seconds, or
 every 3 seconds while a prompt waits, and never twice at once for one agent.
+
+The activity also carries `contexts`: for each agent that got relation context, how
+often and the fingerprint of the last one. A client compares it with
+`relation_context_fingerprint` of its own document to say whether context goes with
+the next prompt. `agent.previewContext` returns the text an agent would get, and on
+request writes it to a draft in the panel's checkout for an Editor to show.
 
 ### Terminal prompt queue
 
@@ -3956,8 +3972,20 @@ engine terminate the inner TLS connection. Separate outer TLS connections
 authenticate access to the relay service. Rendezvous and relay services run in
 Rust on Tokio and [Hyper](https://github.com/hyperium/hyper), using HTTPS
 requests and held polls for signaling. The service is `crates/cate-connect`, a
-separate deployable that no application crate depends on. Its
-[runbook](../crates/cate-connect/README.md) covers configuration and operation.
+separate deployable that no application crate depends on.
+
+Status: the service is built and tested on loopback. It is not deployed, has no
+deployment files, and no app uses it. The contract below is what the service and
+cate-transport implement. The runtime registers endpoints and device keys and
+takes relay routes of granted devices when its embedder configures a service,
+which only tests do. It does not yet offer a pairing ticket, accept a pairing route, withdraw a registration
+or send a push.
+
+The `cate-connect` binary needs `CATE_CONNECT_DATA_DIR`, an absolute path for its
+private key, and refuses to start without it. It prints its addresses and its pin
+as one JSON line. `cate-connect pin` prints the pin of an existing directory.
+Without an APNs key it tells runtimes that it sends no pushes. The other
+variables are in `crates/cate-connect/src/config.rs`.
 
 Who may do what (no accounts):
 
@@ -4136,7 +4164,7 @@ inventory afterward.
 | Clean Up Merged Branches (confirmed) | Same merge rule for the displayed candidates; reports partial progress |
 | Stash, Pop Stash | Binds HEAD and the shared stash tip; native Git handles apply and conflicts |
 | Fetch | `git fetch --prune origin` with the user's Git: SSH, credential helpers, tags and fetch mappings as configured; an injected GitHub credential serves its own HTTPS repository |
-| Pull | `git pull origin` in the displayed checkout and branch; merges, rebases or fast-forwards as configured; conflicts stay in the checkout, Stage records each resolution and Commit finishes the merge; a rebase is finished in a terminal |
+| Pull | `git pull origin` in the displayed checkout and branch; merges, rebases or fast-forwards as configured; conflicts stay in the checkout, Stage records each resolution and Commit finishes the merge; a rebase continues in a terminal, where Commit adds its resolution first |
 | Push | `git push origin` after rechecking the displayed branch and commit; follows `push.default`, runs the pre-push hook, never forces on its own |
 | Merge (Fast-Forward) | Source ref and exact commit from the inventory into that checkout's attached HEAD, using local objects and the isolated fast-forward path |
 | Merge into Primary (confirmed) | From a verified linked worktree; binds both branch observations, refuses a dirty primary; `git merge` with the user's Git, so their fast-forward setting, merge drivers, hooks and signing apply; a conflict or refused commit is aborted |

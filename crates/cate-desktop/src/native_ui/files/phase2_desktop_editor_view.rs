@@ -81,6 +81,7 @@ async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer(
             revision: 1,
             basis: original.draft_basis.clone().unwrap(),
             text: Some("offline draft\n".into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -100,6 +101,7 @@ async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer(
             revision: 1,
             basis: peer_original.draft_basis.clone().unwrap(),
             text: Some("peer draft\n".into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -205,6 +207,7 @@ async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_rec
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some("first\n".into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -275,6 +278,7 @@ async fn a_close_while_disconnected_keeps_the_panel_and_asks_again_after_the_rec
             revision: 2,
             basis: drafted.draft_basis.clone().unwrap(),
             text: Some("second\n".into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -558,6 +562,7 @@ async fn save_as_follows_the_saved_file_without_a_second_editor_action() {
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some("new text".into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -668,6 +673,7 @@ async fn recovered_editor_draft_can_be_copied_into_a_linked_git_checkout() {
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some(draft.into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -771,6 +777,7 @@ async fn recreating_a_deleted_editor_file_saves_the_exact_dirty_buffer() {
             revision: 1,
             basis: original.draft_basis.clone().unwrap(),
             text: Some(draft.into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -843,6 +850,7 @@ async fn backing_out_keeps_an_unconfirmed_edit_then_leaves_without_discarding_it
             revision: 1,
             basis: opened.draft_basis.clone().unwrap(),
             text: Some(text.into()),
+            base: Arc::default(),
             save: None,
         },
     );

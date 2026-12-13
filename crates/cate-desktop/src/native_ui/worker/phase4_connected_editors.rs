@@ -10,13 +10,11 @@ const EXTERNAL: &str = "Agent wrote this";
 const UPDATED: &str = "User updated this";
 
 #[tokio::test]
-#[ignore = "gap: connected-opened-editor-relation-autosave"]
 async fn context_relation_autosaves_an_open_editor_and_keeps_external_edits_live() {
     connected_editor(Some("existing.txt")).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: connected-untitled-editor-relation-draft"]
 async fn context_relation_materializes_an_untitled_editor_draft_and_promotes_it() {
     connected_editor(None).await;
 }
@@ -135,7 +133,8 @@ async fn connected_editor(opened: Option<&str>) {
                             revision,
                             basis: view.draft_basis.clone().unwrap(),
                             text: Some(text.into()),
-                            save: None,
+                            base: Arc::default(),
+save: None,
                         },
                     });
                 });

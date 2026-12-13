@@ -1,9 +1,11 @@
 use super::{ApprovedDevices, RelayAttachment};
-use cate_protocol::rendezvous::{EndpointList, LEASE_SECONDS, RuntimeRegistration, WorkspaceScope};
+use cate_protocol::rendezvous::{
+    EndpointList, LEASE_SECONDS, RuntimeKey, RuntimeRegistration, WorkspaceScope,
+};
 use cate_transport::{DirectIdentity, rendezvous::Rendezvous};
 use std::{future::Future, io, net::SocketAddr, time::Duration};
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{Notify, mpsc, watch},
     time::{Instant, sleep},
 };
 
@@ -18,13 +20,27 @@ pub(in crate::server::direct) use offers::RelayConfig;
 pub(super) struct Config {
     service_address: SocketAddr,
     service_pin: [u8; 44],
-    registration: RuntimeRegistration,
+    workspace: WorkspaceScope,
+    endpoints: EndpointList,
     relay: Option<RelayConfig>,
 }
 
 impl Config {
     pub(super) fn scope(&self) -> WorkspaceScope {
-        self.registration.workspace
+        self.workspace
+    }
+
+    /// The service lets exactly the devices approved now look this runtime up.
+    fn registration(&self, approved: &ApprovedDevices) -> RuntimeRegistration {
+        RuntimeRegistration {
+            workspace: self.workspace,
+            endpoints: self.endpoints.clone(),
+            devices: approved
+                .keys()
+                .filter_map(|key| key.last_chunk::<32>().copied())
+                .collect::<Vec<RuntimeKey>>(),
+            pairing: None,
+        }
     }
 
     pub(super) fn new(
@@ -55,10 +71,8 @@ impl Config {
         Ok(Self {
             service_address,
             service_pin,
-            registration: RuntimeRegistration {
-                workspace: scope,
-                endpoints,
-            },
+            workspace: scope,
+            endpoints,
             relay,
         })
     }
@@ -82,25 +96,36 @@ pub(super) async fn serve(
                 Err(_) => return,
             };
             let rendezvous = Rendezvous::new(config.service_address, config.service_pin, identity.clone());
+            let stale = Notify::new();
+            let mut changes = approved.clone();
+            let grants = approved.clone();
             let receive_offers = async {
                 if let Some(relay) = config.relay {
                     offers::receive(
-                        &rendezvous, config.registration.workspace, &identity, relay, approved, attachments,
+                        &rendezvous, config.workspace, &identity, relay, approved, attachments, &stale,
                     ).await;
                 }
             };
-            tokio::join!(
-                refresh(|deadline| rendezvous.register(&config.registration, deadline)),
-                receive_offers,
-            );
+            let register = |deadline| {
+                let registration = config.registration(&grants.borrow());
+                let rendezvous = &rendezvous;
+                async move { rendezvous.register(&registration, deadline).await.map(drop) }
+            };
+            let follow_grants = async {
+                while changes.changed().await.is_ok() {
+                    stale.notify_one();
+                }
+            };
+            tokio::join!(refresh(register, &stale), follow_grants, receive_offers);
         } => {}
     }
 }
 
-/// Registers now and refreshes the lease. A failed attempt retries, except a
+/// Registers now and refreshes the lease, at once when `stale` says the service
+/// no longer holds the current registration. A failed attempt retries, except a
 /// permanent refusal (HTTPS Forbidden), which ends advertising for this
 /// runtime as in legacy.
-async fn refresh<F>(mut register: impl FnMut(Instant) -> F)
+async fn refresh<F>(mut register: impl FnMut(Instant) -> F, stale: &Notify)
 where
     F: Future<Output = io::Result<()>>,
 {
@@ -110,7 +135,10 @@ where
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return,
             Err(_) => RETRY,
         };
-        sleep(delay).await;
+        tokio::select! {
+            () = sleep(delay) => {}
+            () = stale.notified() => {}
+        }
     }
 }
 
@@ -125,16 +153,22 @@ mod tests {
         let (attempted, mut attempts) = mpsc::unbounded_channel();
         let mut fail = true;
         let start = Instant::now();
-        let publisher = tokio::spawn(refresh(move |deadline| {
-            let now = Instant::now();
-            assert_eq!(deadline, now + REQUEST);
-            attempted.send(now).unwrap();
-            ready(if std::mem::take(&mut fail) {
-                Err(io::Error::other("offline"))
-            } else {
-                Ok(())
-            })
-        }));
+        let publisher = tokio::spawn(async move {
+            refresh(
+                move |deadline| {
+                    let now = Instant::now();
+                    assert_eq!(deadline, now + REQUEST);
+                    attempted.send(now).unwrap();
+                    ready(if std::mem::take(&mut fail) {
+                        Err(io::Error::other("offline"))
+                    } else {
+                        Ok(())
+                    })
+                },
+                &Notify::new(),
+            )
+            .await
+        });
         assert_eq!(attempts.recv().await, Some(start));
         let second = start + RETRY;
         advance(RETRY - Duration::from_secs(1)).await;
@@ -154,13 +188,44 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_forbidden_registration_is_not_retried() {
         let (attempted, mut attempts) = mpsc::unbounded_channel();
-        let publisher = tokio::spawn(refresh(move |_| {
-            attempted.send(()).unwrap();
-            ready(Err(io::Error::from(io::ErrorKind::PermissionDenied)))
-        }));
+        let publisher = tokio::spawn(async move {
+            refresh(
+                move |_| {
+                    attempted.send(()).unwrap();
+                    ready(Err(io::Error::from(io::ErrorKind::PermissionDenied)))
+                },
+                &Notify::new(),
+            )
+            .await
+        });
         assert_eq!(attempts.recv().await, Some(()));
         advance(RETRY + REFRESH).await;
         publisher.await.unwrap();
         assert!(attempts.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stale_registration_is_replaced_at_once() {
+        let (attempted, mut attempts) = mpsc::unbounded_channel();
+        let lost = std::sync::Arc::new(Notify::new());
+        let start = Instant::now();
+        let publisher = tokio::spawn({
+            let lost = lost.clone();
+            async move {
+                refresh(
+                    move |_| {
+                        attempted.send(Instant::now()).unwrap();
+                        ready(Ok(()))
+                    },
+                    &lost,
+                )
+                .await
+            }
+        });
+        assert_eq!(attempts.recv().await, Some(start));
+        advance(Duration::from_secs(1)).await;
+        lost.notify_one();
+        assert_eq!(attempts.recv().await, Some(start + Duration::from_secs(1)));
+        publisher.abort();
     }
 }

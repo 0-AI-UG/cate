@@ -282,10 +282,16 @@ impl TextReplica {
     /// Applies a splice made against an earlier version this replica still
     /// knows and merges it with the changes made since, so concurrent typing
     /// from one frontier converges. The splice is evaluated against the
-    /// text at that version; an unknown version is stale.
-    pub fn edit_from(&mut self, edit: &TextEdit) -> Result<TextVersion, E> {
+    /// text at that version; an unknown version is stale. The same splice of
+    /// one actor from one version is one change: repeating it changes nothing
+    /// and names that change again.
+    pub fn edit_from(&mut self, edit: &TextEdit) -> Result<(TextVersion, Option<[u8; 32]>), E> {
         if edit.expected == version(&self.doc) {
-            return self.edit(edit);
+            let next = self.edit(edit)?;
+            let change = (next != edit.expected)
+                .then(|| self.last_local_change())
+                .flatten();
+            return Ok((next, change));
         }
         if !edit.expected.valid() {
             return Err(E::InvalidEdit);
@@ -306,13 +312,16 @@ impl TextReplica {
             usage: self.usage.clone(),
             limits: self.limits,
         };
-        fork.edit(edit)?;
+        let change = (fork.edit(edit)? != edit.expected)
+            .then(|| fork.last_local_change())
+            .flatten();
         // The fork's change reuses this actor; a sequence number this
         // replica already spent after that version cannot be merged.
-        self.merge(&fork).map_err(|error| match error {
+        let version = self.merge(&fork).map_err(|error| match error {
             E::ActorCollision => E::Stale,
             error => error,
-        })
+        })?;
+        Ok((version, change))
     }
 
     pub fn replace(&mut self, replace: &TextReplace) -> Result<TextVersion, E> {
@@ -518,13 +527,25 @@ mod tests {
             insert: "slow".into(),
         };
         assert_eq!(slow_branch.edit(&slow), Err(E::Stale));
-        slow_branch.edit_from(&slow).unwrap();
+        let (_, change) = slow_branch.edit_from(&slow).unwrap();
         owner.merge(&slow_branch).unwrap();
         let text = owner.snapshot().unwrap().text;
         assert!(
             text == "base\nfastslow" || text == "base\nslowfast",
             "{text}"
         );
+
+        // Sent again, also after later changes, the splice is recognized.
+        let merged = owner.snapshot().unwrap().version;
+        let mut again = owner.branch(TextActorId::new([3; 16]).unwrap());
+        assert_eq!(again.edit_from(&slow).unwrap(), (merged.clone(), change));
+        assert!(merged.heads.contains(&change.unwrap()));
+        // Another splice of that actor from that version cannot follow it.
+        let other = TextEdit {
+            insert: "other".into(),
+            ..slow.clone()
+        };
+        assert_eq!(again.edit_from(&other), Err(E::Stale));
 
         // A version this replica never saw stays stale.
         let unknown = append(

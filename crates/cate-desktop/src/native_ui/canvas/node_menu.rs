@@ -122,7 +122,7 @@ impl WorkspaceCanvas {
 
     /// The grip in a node's tab bar, while the layout is editable.
     pub(super) fn relation_grip(&self, node: &NodeId, cx: &Context<Self>) -> Option<AnyElement> {
-        self.editable_epoch()?;
+        self.editable_epoch().filter(|_| self.relations_enabled)?;
         let panel = self.node_menu_panel(node)?;
         let muted = cx.cate().app.text_muted;
         let grip = RelationGrip {

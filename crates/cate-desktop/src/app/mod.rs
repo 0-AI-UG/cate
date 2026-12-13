@@ -4,6 +4,8 @@ mod ui_state;
 pub use ui_state::DesktopUiState;
 mod canvas_preferences;
 pub use canvas_preferences::CanvasGridStyle;
+mod canvas_views;
+pub use canvas_views::{CanvasView, CanvasViews};
 mod editor_preferences;
 mod general_preferences;
 pub use editor_preferences::{EDITOR_FONT_SIZES, EditorPreferences};
@@ -33,6 +35,9 @@ pub use workspace_history::{DesktopWorkspace, DeviceWorkspaceHistory, WorkspaceH
 
 mod navigation;
 pub use navigation::{DesktopNavigation, DesktopWindowRequest};
+
+mod connection_hints;
+pub use connection_hints::{ConnectionHints, DeviceLook};
 
 mod open_workspaces;
 pub use open_workspaces::{OpenConnection, OpenWorkspace, OpenWorkspaces};

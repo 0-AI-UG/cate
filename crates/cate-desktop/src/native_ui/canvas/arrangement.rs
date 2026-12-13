@@ -23,8 +23,9 @@ use crate::native_ui::{
     worker::Request,
 };
 use cate_desktop::CanvasArrangement::{self, AutoLayout};
-use cate_model::{CanvasRectChange, Point, WorktreeId, node_minimum};
+use cate_model::{CanvasRectChange, NodeId, Point, WorktreeId, node_minimum};
 use gpui_kit::{Context, Window, px};
+use std::collections::BTreeSet;
 
 impl WorkspaceCanvas {
     /// Opens the canvas context menu at a scene point (legacy canvas menu).
@@ -156,11 +157,21 @@ impl WorkspaceCanvas {
             return;
         };
         let Some(canvas) = self.canvas() else { return };
-        let entire_canvas = action == AutoLayout;
-        let selection = (!entire_canvas).then_some(&self.selection);
+        // A locked panel stays where it is (legacy `canMoveNode`).
+        let movable: BTreeSet<_> = canvas
+            .nodes
+            .keys()
+            .filter(|node| action == AutoLayout || self.selection.contains(*node))
+            .filter(|node| !self.node_locked(node))
+            .cloned()
+            .collect();
+        let entire_canvas = action == AutoLayout && movable.len() == canvas.nodes.len();
         let plan = self
             .viewport(window)
-            .and_then(|viewport| viewport.arrange_nodes(&self.document, canvas, action, selection));
+            .and_then(|viewport| {
+                viewport.arrange_nodes(&self.document, canvas, action, Some(&movable))
+            })
+            .filter(|plan| !plan.is_empty());
         let Some(plan) = plan else {
             return;
         };
@@ -177,11 +188,21 @@ impl WorkspaceCanvas {
             })
             .collect();
         // Legacy Auto Layout ends with Zoom to Fit, also when nothing moves.
-        let arranged: Vec<_> = changes.iter().map(|change| change.replacement).collect();
+        let mut arranged: Vec<_> = changes.iter().map(|change| change.replacement).collect();
+        let locked = |(id, _): &(&NodeId, _)| !movable.contains(*id);
+        arranged.extend(
+            canvas
+                .nodes
+                .iter()
+                .filter(locked)
+                .map(|(_, node)| node.rect),
+        );
         let moves = changes
             .iter()
             .any(|change| change.expected != change.replacement);
-        if entire_canvas && let Some(bounds) = bounding(&arranged) {
+        if action == AutoLayout
+            && let Some(bounds) = bounding(&arranged)
+        {
             self.zoom_to(bounds, MAX_ZOOM, window, cx);
         }
         if !moves {

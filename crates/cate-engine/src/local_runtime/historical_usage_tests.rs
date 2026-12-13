@@ -167,7 +167,11 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     rollout("unowned", &unowned, timestamp, 34);
 
     let mut reader = runtime.historical_codex_usage().await.unwrap();
-    assert_eq!(reader.sessions().collect::<Vec<_>>(), ["linked", "primary"]);
+    assert_eq!(
+        reader.sessions().collect::<Vec<_>>(),
+        ["linked", "primary", "unowned"]
+    );
+    assert!(reader.read("unowned").await.unwrap().records.is_empty());
     let primary = reader.read("primary").await.unwrap();
     assert_eq!(primary.records[0].tokens.uncached_input, 17);
     let worktree = reader.read("linked").await.unwrap();
@@ -184,14 +188,13 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     let mut without_linked = runtime.historical_codex_usage().await.unwrap();
     assert_eq!(
         without_linked.sessions().collect::<Vec<_>>(),
-        ["linked", "primary"]
+        ["linked", "primary", "unowned"]
     );
     let folder = without_linked.read("linked").await.unwrap();
     assert_eq!(folder.records[0].tokens.uncached_input, 43);
     fs::write(&gitfile, &reciprocal_link).unwrap();
 
     let mut reader = runtime.historical_codex_usage().await.unwrap();
-    assert_eq!(reader.sessions().collect::<Vec<_>>(), ["linked", "primary"]);
     trust
         .change(TrustChange {
             expected: trust.current().cursor,

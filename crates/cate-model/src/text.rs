@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::{fmt, ops::Range};
 
 mod merge;
-pub use merge::{TextMergeError, merge_text, rebase_text_selection, text_splice};
+pub use merge::{
+    TextMergeError, merge_text, rebase_text, rebase_text_selection, text_edits, text_splice,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {

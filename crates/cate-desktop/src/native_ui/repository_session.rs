@@ -1,12 +1,12 @@
 use super::pull_requests::PullRequests;
 use super::repository::{
-    ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RepositoryAction,
-    RepositoryBranchCleanup, RepositoryBranchDeletion, RepositoryDiscard, RepositoryIndexEdit,
-    RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
-    branch_cleanup_candidates,
+    ApplyCommandCopy, ExpandedRepositoryFile, FileDiscard, FileDiscardState, OpenedPullRequestView,
+    RemoteOperation, RepositoryAction, RepositoryBranchCleanup, RepositoryBranchDeletion,
+    RepositoryDiscard, RepositoryIndexEdit, RepositorySnapshot, RepositorySources,
+    WorkingFileAction, attached_branch, branch_cleanup_candidates,
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
-    images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages},
+    images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages, TextComparison},
     worktrees::{PullRequestForm, WorktreeView, can_adopt, can_review, pull_request_intent},
 };
 use cate_client::{DocumentConnectionId, DocumentConnectionIssue, RepositoryReview};
@@ -293,11 +293,24 @@ impl RepositorySession {
                            path: &FilePath,
                            previous_path: Option<&FilePath>,
                            diff: &FileDiff| {
-            if (is_repository_image(path) || previous_path.is_some_and(is_repository_image))
-                && [&diff.old, &diff.new]
+            let sides = [&diff.old, &diff.new];
+            let image = is_repository_image(path) || previous_path.is_some_and(is_repository_image);
+            let wants = if image {
+                sides
                     .into_iter()
                     .any(|side| matches!(side, DiffSide::Binary | DiffSide::TooLarge))
-            {
+            } else {
+                // Text beyond the limits of the ordinary comparison: a large
+                // side, or more changes than it carries.
+                let text = |side: &DiffSide| {
+                    matches!(
+                        side,
+                        DiffSide::Missing | DiffSide::Text { .. } | DiffSide::TooLarge
+                    )
+                };
+                diff.hunks.is_none() && sides.into_iter().all(text)
+            };
+            if wants {
                 wanted.insert(
                     (key.clone(), patch),
                     ImageRequest {
@@ -307,6 +320,9 @@ impl RepositorySession {
                             path: path.clone(),
                             previous_path: previous_path.cloned(),
                         },
+                        text: (!image).then_some(TextComparison {
+                            ignore_whitespace: snapshot.ignore_whitespace,
+                        }),
                     },
                 );
             }
@@ -369,6 +385,10 @@ impl RepositorySession {
                 Some(WorktreeRequest::List(_) | WorktreeRequest::InspectPullRequest(_))
             )
             || matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(..)))
+            || matches!(
+                self.file_discard_state(),
+                Some(FileDiscardState::Preparing(_))
+            )
             || self.preparing()
     }
 
@@ -388,6 +408,10 @@ impl RepositorySession {
             || self.branch_mutation.is_some()
             || self.stash_apply.is_some()
             || matches!(self.discard_state(), Some(RepositoryDiscard::Applying(_)))
+            || matches!(
+                self.file_discard_state(),
+                Some(FileDiscardState::Applying(_))
+            )
     }
 
     pub fn mutating_worktree(&self) -> bool {
@@ -592,6 +616,69 @@ impl RepositorySession {
                     snapshot.branch_error = None;
                     snapshot.branch_notice = None;
                 }
+            }
+            RepositoryAction::ChangesRemote {
+                checkout,
+                operation,
+            } if snapshot.checkout == checkout
+                && snapshot.remote_available(operation)
+                && self.source_request.is_none()
+                && self.worktree_request.is_none()
+                && let Some(combined) = &snapshot.combined =>
+            {
+                let branch = || {
+                    let request = PullFastForwardRequest {
+                        checkout,
+                        expected_head: combined.head.clone()?,
+                        expected_branch: combined.position.branch.clone()?,
+                    };
+                    request.valid().then_some(request)
+                };
+                let mutation = match operation {
+                    RemoteOperation::Fetch => {
+                        Some(BranchMutation::Fetch(FetchRemoteRequest { remote: None }))
+                    }
+                    RemoteOperation::Pull => branch().map(BranchMutation::Pull),
+                    RemoteOperation::Push => branch().map(BranchMutation::Push),
+                };
+                if mutation.is_some() {
+                    self.branch_mutation = mutation;
+                    let snapshot = Arc::make_mut(snapshot);
+                    snapshot.branch_mutating = true;
+                    snapshot.branch_error = None;
+                    snapshot.branch_notice = None;
+                }
+            }
+            RepositoryAction::IndexFile { key, edit } => {
+                if self.index_apply.is_none()
+                    && self.index_all.is_none()
+                    && let Some(request) = snapshot.file_edit(&key, edit)
+                {
+                    self.index_all = Some(vec![request]);
+                    Arc::make_mut(snapshot).index_all = Some(edit);
+                }
+            }
+            RepositoryAction::DiscardFile(key) => {
+                if let Some(request) = snapshot.file_discard_request(&key) {
+                    Arc::make_mut(snapshot).file_discard = Some(FileDiscard {
+                        key,
+                        state: FileDiscardState::Preparing(request),
+                    });
+                }
+            }
+            RepositoryAction::ConfirmFileDiscard(plan) => {
+                let current = snapshot.file_discard.as_ref().is_some_and(|discard| {
+                    matches!(&discard.state, FileDiscardState::Confirming(current)
+                        if Arc::ptr_eq(current, &plan))
+                        && snapshot.file_discard_request(&discard.key).as_ref()
+                            == Some(&plan.request)
+                });
+                if current && let Some(discard) = &mut Arc::make_mut(snapshot).file_discard {
+                    discard.state = FileDiscardState::Applying(plan);
+                }
+            }
+            RepositoryAction::DismissFileDiscard => {
+                Arc::make_mut(snapshot).file_discard = None;
             }
             RepositoryAction::Stash {
                 checkout,
@@ -1526,6 +1613,56 @@ impl RepositorySession {
         }
     }
 
+    fn file_discard_state(&self) -> Option<&FileDiscardState> {
+        match &self.screen {
+            RepositoryScreen::Open(snapshot) => {
+                snapshot.file_discard.as_ref().map(|discard| &discard.state)
+            }
+            _ => None,
+        }
+    }
+
+    async fn prepare_file_discard(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        request: DiscardRequest,
+    ) {
+        if !self.current_connection(client) {
+            self.reconcile(Some(client));
+            return;
+        }
+        let result = client.repository_prepare_discard(&request).await;
+        if !self.current_connection(client) {
+            self.reconcile(Some(client));
+        } else if matches!(&result, Err(error) if access_withdrawn(error)) {
+            self.retire();
+            client.refresh_trust();
+        } else {
+            self.accept_file_discard(&request, result);
+        }
+    }
+
+    fn accept_file_discard(
+        &mut self,
+        request: &DiscardRequest,
+        result: Result<DiscardPlan, DocumentTransportError>,
+    ) {
+        if let RepositoryScreen::Open(snapshot) = &mut self.screen
+            && let Some(discard) = &mut Arc::make_mut(snapshot).file_discard
+            && matches!(&discard.state, FileDiscardState::Preparing(current) if current == request)
+        {
+            discard.state = match result {
+                Ok(plan) if plan.request == *request => {
+                    FileDiscardState::Confirming(Arc::new(plan))
+                }
+                Ok(_) => FileDiscardState::Refused("This file changed. Try again.".into()),
+                Err(error) => {
+                    FileDiscardState::Refused(format!("Could not prepare this discard. {error}"))
+                }
+            };
+        }
+    }
+
     fn set_discard_state(&mut self, state: Option<RepositoryDiscard>) {
         if let RepositoryScreen::Open(snapshot) = &mut self.screen
             && snapshot.discard != state
@@ -1908,6 +2045,10 @@ impl RepositorySession {
             self.prepare_discard(client, request, diff).await;
             return;
         }
+        if let Some(FileDiscardState::Preparing(request)) = self.file_discard_state().cloned() {
+            self.prepare_file_discard(client, request).await;
+            return;
+        }
         if let Some(request) = self.apply_command.clone() {
             let result = client.repository_apply_command(&request).await;
             if !self.current_connection(client) {
@@ -2089,11 +2230,16 @@ impl RepositorySession {
                 request,
                 BranchMutation::Create(_) | BranchMutation::Switch(_)
             );
-        if pulling || (changes_checkout && result.is_ok()) {
-            self.compare(Comparison::Working);
-            self.refresh_after_git();
+        // Fetch, Pull and Push of the Changes list keep it.
+        let in_changes = matches!(&self.screen, RepositoryScreen::Open(snapshot)
+            if snapshot.combined.is_some() && snapshot.sources.is_none());
+        if !in_changes {
+            if pulling || (changes_checkout && result.is_ok()) {
+                self.compare(Comparison::Working);
+                self.refresh_after_git();
+            }
+            self.request_source(SourceRequest::Branches);
         }
-        self.request_source(SourceRequest::Branches);
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             let snapshot = Arc::make_mut(snapshot);
             snapshot.branch_mutating = false;
@@ -2137,6 +2283,7 @@ impl RepositorySession {
             let request = CombinedStatusRequest {
                 checkout: snapshot.checkout.clone(),
                 ignore_whitespace: snapshot.ignore_whitespace,
+                after: None,
             };
             let status = client.repository_combined_status(&request).await;
             if !self.current_connection(client) {
@@ -2210,7 +2357,14 @@ impl RepositorySession {
         let Some(combined) = &mut snapshot.combined else {
             return;
         };
+        snapshot.truncated = status.truncated;
         snapshot.files = combined.replace_inventory(status);
+        if let Some(discard) = &snapshot.file_discard
+            && !matches!(discard.state, FileDiscardState::Refused(_))
+            && !combined.rows.contains_key(&discard.key)
+        {
+            snapshot.file_discard = None;
+        }
         self.combined_expansions.retain_keys(&combined.rows);
         if self
             .selected_path
@@ -2357,6 +2511,7 @@ impl RepositorySession {
         }
         let selected = selected.cloned();
         let snapshot = Arc::make_mut(snapshot);
+        snapshot.truncated = self.review.truncated();
         snapshot.inventory_ready = ready;
         if snapshot.files != files {
             snapshot.files = files.to_vec();
@@ -2423,6 +2578,7 @@ fn access_withdrawn(error: &DocumentTransportError) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod changes_list;
     mod legacy_repository_contract;
     mod legacy_repository_ui;
     mod phase2_desktop_repository_pull_requests;
@@ -2482,7 +2638,7 @@ mod tests {
                         kind: ChangeKind::Modified,
                         previous_path: None,
                     })
-                    .collect(),
+                    .collect::<Vec<_>>(),
             )
         );
         session.publish();
@@ -2764,6 +2920,7 @@ mod tests {
                 row("staged", true, false),
                 row("working", false, true),
             ],
+            ..Default::default()
         });
         let queued = |session: &RepositorySession| {
             session.index_all.as_ref().map(|requests| {
@@ -2799,6 +2956,7 @@ mod tests {
                 row("staged", true, false),
                 row("working", false, true),
             ],
+            ..Default::default()
         });
         session.act(RepositoryAction::IndexAll(IndexEdit::Unstage));
         assert_eq!(
@@ -2857,6 +3015,7 @@ mod tests {
                 }),
                 net: None,
             }],
+            ..Default::default()
         };
         session.accept_combined_status(status(false));
         session.act(RepositoryAction::IndexAll(IndexEdit::Stage));
@@ -2940,6 +3099,7 @@ mod tests {
                     working: Some(row(ChangeArea::Working)),
                     net: Some(net),
                 }],
+                ..Default::default()
             };
             let zero = DiffLineCounts {
                 additions: 0,
@@ -3382,6 +3542,7 @@ mod tests {
             repository_present: true,
             head: None,
             changes: vec![],
+            truncated: false,
         };
         session.observe_worktree(WorktreeWatchResult::Changed {
             cursor: cursor.clone(),

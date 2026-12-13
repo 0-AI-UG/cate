@@ -23,6 +23,7 @@ mod native;
 mod stage;
 pub use activate::{
     Activation, DesktopLaunchProfile, activate, activate_feed, activate_feed_with_profile,
+    install_feed,
 };
 pub use feed::{
     FeedSource, VerifiedFeed, discover_and_stage, fetch, fetch_for_staging, load, prepare,
@@ -93,6 +94,8 @@ impl Pins {
 #[serde(rename_all = "camelCase")]
 pub enum Phase {
     Pending,
+    /// Exchanged while Cate quit. The candidate accepts itself when it starts.
+    Installed,
     Activating,
     Accepted,
     Restoring,
@@ -128,7 +131,7 @@ impl Journal {
         match self.phase {
             Phase::Accepted => Some(Placement::Candidate),
             Phase::Restored => Some(Placement::Previous),
-            Phase::Pending | Phase::Activating | Phase::Restoring => None,
+            Phase::Pending | Phase::Installed | Phase::Activating | Phase::Restoring => None,
         }
     }
 
@@ -357,6 +360,58 @@ impl Installation {
         self.begin(&mut store, pins).map(|_| ())
     }
 
+    /// Exchange the verified pair without starting the candidate, for a quit
+    /// that leaves Cate closed. The journal names the exchange first, so an
+    /// interrupted one can be repeated or withdrawn.
+    fn install(&self, pins: Pins) -> Result<Phase> {
+        let running = managed_app_exchange(&self.path)?;
+        let mut store = self.store()?;
+        let journal = match store.load_strict()? {
+            Some(journal) if journal.pins == pins => match journal.phase {
+                Phase::Accepted | Phase::Restored => return Ok(journal.phase),
+                Phase::Installed => journal,
+                _ => return Err("recover the pending desktop app update before installing".into()),
+            },
+            Some(journal) if journal.completed_placement().is_none() => {
+                return Err("recover the pending desktop app update before installing".into());
+            }
+            _ => {
+                let mut journal = self.inspect_pending(pins)?;
+                journal.phase = Phase::Installed;
+                self.sync()?;
+                store.save(&journal)?;
+                journal
+            }
+        };
+        if self.placement(&journal)? == Placement::Previous {
+            self.verify(&journal, Placement::Previous, true)?;
+            self.exchange(&journal, Placement::Previous, &running)?;
+        }
+        self.verify(&journal, Placement::Candidate, true)?;
+        Ok(journal.phase)
+    }
+
+    /// Accept an update installed while Cate quit, once its app has started.
+    /// One interrupted before the exchange left the previous app in place and
+    /// is withdrawn, so that it can be staged and installed again. Returns
+    /// whether the running app is a newly accepted one.
+    pub fn confirm_installed(&self) -> Result<bool> {
+        let Some(journal) = self
+            .store()?
+            .load_strict()?
+            .filter(|journal| journal.phase == Phase::Installed)
+        else {
+            return Ok(false);
+        };
+        if self.placement(&journal)? == Placement::Previous {
+            std::fs::remove_file(self.path.join(JOURNAL))?;
+            self.sync()?;
+            return Ok(false);
+        }
+        self.apply(Action::Accept, journal.pins)?;
+        Ok(true)
+    }
+
     pub fn apply(&self, action: Action, pins: Pins) -> Result<Phase> {
         self.apply_checked(action, pins, || Ok(()))
     }
@@ -400,13 +455,16 @@ impl Installation {
             (Action::Replace | Action::Accept, Phase::Accepted) => {
                 self.verify(&journal, Placement::Candidate, true)?;
             }
-            (Action::Accept, Phase::Pending | Phase::Activating) => {
+            (Action::Accept, Phase::Pending | Phase::Installed | Phase::Activating) => {
                 self.verify(&journal, Placement::Candidate, true)?;
                 accept()?;
                 journal.phase = Phase::Accepted;
                 store.save(&journal)?;
             }
-            (Action::Rollback, Phase::Pending | Phase::Activating | Phase::Restoring) => {
+            (
+                Action::Rollback,
+                Phase::Pending | Phase::Installed | Phase::Activating | Phase::Restoring,
+            ) => {
                 let placement = self.placement(&journal)?;
                 let running = (placement == Placement::Candidate)
                     .then(|| managed_app_exchange(&self.path))

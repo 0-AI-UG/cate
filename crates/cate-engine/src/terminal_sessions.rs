@@ -20,6 +20,7 @@ pub(crate) use agent_approval::{ApprovalCache, codex_approval_mode};
 pub use agent_approval::{CodexApproval, read_codex_approval};
 mod agent_discovery;
 mod agent_hook_trust;
+pub(crate) use agent_discovery::find_program;
 pub(crate) use agent_hook_trust::{AgentHookTrust, CodexHookProbe, codex_hook_trust};
 mod agent_limits;
 mod agent_setup;
@@ -193,6 +194,15 @@ struct State {
 }
 impl State {
     /// The host catalog, or the providers last discovered on the shell's PATH.
+    /// Cate's CLI, which agent hooks run.
+    fn hook_bridge(&self) -> Option<std::path::PathBuf> {
+        match (&self.agent_launches, &self.agent_discovery) {
+            (Some(profiles), _) => profiles.values().find_map(|p| p.hook_bridge.clone()),
+            (None, Some(discovery)) => discovery.hook_bridge(),
+            (None, None) => None,
+        }
+    }
+
     fn agent_profiles(&self) -> Option<&BTreeMap<AgentProvider, AgentLaunchProfile>> {
         self.agent_launches.as_ref().or(self
             .agent_discovery
@@ -1216,8 +1226,16 @@ impl TerminalSessions {
             (shell, workspace_shell)
         };
         let shell = shell.preferring(workspace_shell.as_deref());
+        let hook_bridge = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.hook_bridge()
+        };
         let launch = self
-            .launch_authorized_kind(shell.request(request), authorized_by, LaunchKind::Shell)
+            .launch_authorized_kind(
+                shell.request(request),
+                authorized_by,
+                LaunchKind::Shell { hook_bridge },
+            )
             .await?;
         Ok(crate::ShellLaunchReply {
             resolution: shell.resolution,
@@ -1673,7 +1691,9 @@ struct LaunchRecord {
 #[derive(Clone, PartialEq, Eq)]
 enum LaunchKind {
     Command,
-    Shell,
+    Shell {
+        hook_bridge: Option<std::path::PathBuf>,
+    },
     Agent {
         provider: cate_model::AgentProvider,
         prompt: Option<String>,
@@ -1685,7 +1705,7 @@ impl LaunchKind {
         use crate::workspace::TerminalProcessLaunch as Launch;
         match self {
             Self::Command => Launch::Command,
-            Self::Shell => Launch::Shell,
+            Self::Shell { hook_bridge } => Launch::Shell { hook_bridge },
             Self::Agent {
                 provider,
                 prompt,

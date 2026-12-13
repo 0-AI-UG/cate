@@ -454,7 +454,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     drafts.insert(editor_id, EditorDraft {
                         folder: folder.clone(),
                         editor: editor_id,
-                        input: EditorDraftInput { revision: 1, basis, text: Some(linked_edited.into()), save: None },
+                        input: EditorDraftInput { revision: 1, basis, text: Some(linked_edited.into()), base: Arc::default(), save: None },
                     });
                 });
                 let save = {
@@ -703,7 +703,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 draft_input.send_modify(|drafts| {
                     drafts.insert(external_editor, EditorDraft {
                         folder: destination.clone(), editor: external_editor,
-                        input: EditorDraftInput { revision: 1, basis, text: Some(saved.into()), save: None },
+                        input: EditorDraftInput { revision: 1, basis, text: Some(saved.into()), base: Arc::default(), save: None },
                     });
                 });
                 let save = {

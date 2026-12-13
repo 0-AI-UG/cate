@@ -23,9 +23,11 @@ impl ScreenEncoding {
         }
     }
 }
-pub const FORMAT: u16 = 3;
-pub const MAX_HISTORY_OFFSET: u16 = 4096;
-pub const MAX_CELLS: usize = 16 * 1024;
+pub const FORMAT: u16 = 4;
+/// The most history the `terminalScrollback` setting allows.
+pub const MAX_HISTORY_OFFSET: u16 = 10_000;
+/// One run of equal cells covers any screen.
+pub const MAX_CELLS: usize = u16::MAX as usize;
 pub const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_LINKS: usize = 256;
 pub const CELL_FLAGS: u16 = 0x7fff;
@@ -398,8 +400,8 @@ impl Delta {
             && self.from.terminal != 0
             && self.from.terminal == self.to.terminal
             && self.from.epoch == self.to.epoch
-            && self.from.viewport == self.to.viewport
             && self.from.viewport <= MAX_HISTORY_OFFSET
+            && self.to.viewport <= MAX_HISTORY_OFFSET
             && self.to.revision > self.from.revision
             && self.patches.len() <= MAX_CELLS
             && self.scroll.unsigned_abs() < 256

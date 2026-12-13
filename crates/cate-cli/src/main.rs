@@ -1970,17 +1970,23 @@ fn relay_agent_hook() -> std::io::Result<()> {
             "agent hook payload is too large",
         ));
     }
-    if let Some(provider) = std::env::var_os("CATE_HOOK_PROVIDER")
-        && std::env::var_os("CATE_AGENT_PROVIDER") != Some(provider)
+    let hook = std::env::var("CATE_HOOK_PROVIDER").ok();
+    let launched = std::env::var_os("CATE_AGENT_PROVIDER");
+    if let (Some(hook), Some(launched)) = (&hook, &launched)
+        && launched != hook.as_str()
     {
         return Ok(());
     }
-    let payload = serde_json::from_slice(&bytes).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "agent hook payload must be a JSON object",
-        )
-    })?;
+    let mut payload: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&bytes)
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "agent hook payload must be a JSON object",
+            )
+        })?;
+    if let (Some(hook), None) = (hook, launched) {
+        payload.insert(api::HOOK_PROVIDER_FIELD.into(), hook.into());
+    }
     let Output::AgentHook(reply) = query(Input::AgentHook(api::AgentHookReport { payload }))?
     else {
         unreachable!("hook requests return hook replies");

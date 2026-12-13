@@ -123,7 +123,8 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                         revision: 1,
                         basis: source.draft_basis.clone().unwrap(),
                         text: Some(corrected.clone()),
-                        save: None,
+                        base: Arc::default(),
+save: None,
                     }))))
                     .await
                     .unwrap();

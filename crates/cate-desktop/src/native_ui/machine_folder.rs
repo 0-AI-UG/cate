@@ -5,13 +5,19 @@
 
 use super::{
     Request, WorkspacesView, bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, metrics::TEXT_XS, ui_px},
+    design::{
+        self, ActiveCateTheme, Glyph,
+        list_nav::{ListKey, ListNav},
+        metrics::TEXT_XS,
+        ui_px,
+    },
 };
+use cate_desktop::MachineInstallProgress;
 use cate_protocol::machine_folders::FolderListing;
 use cate_transport::machine::SshTarget;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, IntoElement, ParentElement, Role, SharedString,
-    Styled, Subscription, Window,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Keystroke,
+    ParentElement, Role, SharedString, Styled, Subscription, Window,
     base::{Disableable, Selectable, StyledExt},
     component::{
         ActiveTheme, Sizable,
@@ -20,6 +26,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
+    relative,
 };
 use std::sync::Arc;
 
@@ -31,6 +38,8 @@ pub(super) struct MachineFolderScreen {
     pub generation: u64,
     pub target: SshTarget,
     pub step: MachineFolderStep,
+    /// How far the runtime install is, while the machine is checked.
+    pub install: Option<MachineInstall>,
     pub listing: Option<Arc<FolderListing>>,
     /// A listing, folder creation or open runs on the machine.
     pub busy: bool,
@@ -46,6 +55,93 @@ pub(super) enum MachineFolderStep {
     Browse,
 }
 
+/// The runtime install a machine is waiting for (legacy
+/// `InstallProgressView`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MachineInstall {
+    pub machine: String,
+    pub progress: MachineInstallProgress,
+}
+
+impl MachineInstall {
+    pub fn label(&self) -> String {
+        match self.progress {
+            MachineInstallProgress::Download { .. } => "Downloading the Cate runtime".into(),
+            MachineInstallProgress::Upload { .. } => {
+                format!("Sending the Cate runtime to {}", self.machine)
+            }
+            MachineInstallProgress::Install => {
+                format!("Installing the Cate runtime on {}", self.machine)
+            }
+        }
+    }
+
+    /// Bytes there and in all, while some are on their way.
+    fn bytes(&self) -> Option<(u64, u64)> {
+        match self.progress {
+            MachineInstallProgress::Download { received, total } => Some((received, total)),
+            MachineInstallProgress::Upload { sent, total } => Some((sent, total)),
+            MachineInstallProgress::Install => None,
+        }
+    }
+
+    fn share(&self) -> Option<f32> {
+        let (done, total) = self.bytes()?;
+        (total > 0).then(|| (done as f32 / total as f32).clamp(0.0, 1.0))
+    }
+
+    fn detail(&self) -> String {
+        let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1_000_000.0);
+        self.bytes().map_or_else(
+            || "Finishing setup".into(),
+            |(done, total)| format!("{} of {} MB", mb(done), mb(total)),
+        )
+    }
+
+    /// The bar with what happens and how many MB went.
+    pub fn view(&self, theme: &design::Palette) -> AnyElement {
+        let (label, detail, share) = (self.label(), self.detail(), self.share());
+        let percent = share.map(|share| format!("{}%", (share * 100.0).round()));
+        div()
+            .id("machine-install")
+            .role(Role::Status)
+            .aria_label(label.clone())
+            .aria_value(percent.clone().unwrap_or_else(|| detail.clone()))
+            .flex()
+            .flex_col()
+            .gap(ui_px(10.0))
+            .py_2()
+            .text_size(ui_px(TEXT_XS))
+            .text_color(theme.text_secondary)
+            .child(label)
+            .child(
+                div()
+                    .h(ui_px(4.0))
+                    .w_full()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(theme.surface[3])
+                    .children(share.map(|share| {
+                        div()
+                            .h_full()
+                            .w(relative(share))
+                            .rounded_full()
+                            .bg(theme.accent)
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap_3()
+                    .text_color(theme.text_muted)
+                    .child(detail)
+                    .children(percent),
+            )
+            .into_any_element()
+    }
+}
+
 pub(super) enum MachineFolderAction {
     Browse(String),
     CreateFolder(String),
@@ -56,6 +152,8 @@ pub(super) enum MachineFolderAction {
 /// The dialog's fields, kept while one dialog shows.
 pub(super) struct MachineFolderInputs {
     path: Entity<InputState>,
+    /// The folder list, which takes the keys once a folder is listed.
+    list: FocusHandle,
     new_folder: Option<(Entity<InputState>, Subscription)>,
     /// The listing whose path the path field was last set to.
     shown: Option<Arc<FolderListing>>,
@@ -91,6 +189,35 @@ fn crumbs(path: &str) -> Vec<(String, String)> {
     out
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum FolderKey {
+    Select(String),
+    Browse(String),
+}
+
+/// What a key does in the list of `folders` in `directory`.
+fn folder_key(
+    keystroke: &Keystroke,
+    directory: &str,
+    folders: &[String],
+    selected: Option<&str>,
+) -> Option<FolderKey> {
+    if keystroke.key == "backspace" && !keystroke.modifiers.modified() {
+        let up = parent_path(directory);
+        return (up != directory).then_some(FolderKey::Browse(up));
+    }
+    let mut nav = ListNav {
+        active: selected.and_then(|name| folders.iter().position(|folder| folder == name)),
+    };
+    match nav.key(keystroke, &vec![true; folders.len()])? {
+        ListKey::Moved => Some(FolderKey::Select(folders.get(nav.active?)?.clone())),
+        ListKey::Pick(index) | ListKey::Into(index) => {
+            Some(FolderKey::Browse(join_path(directory, folders.get(index)?)))
+        }
+        ListKey::Back => None,
+    }
+}
+
 impl WorkspacesView {
     fn machine_folder_action(&mut self, action: MachineFolderAction, cx: &mut Context<Self>) {
         if let Some(screen) = &self.snapshot.machine_folder {
@@ -121,6 +248,7 @@ impl WorkspacesView {
             });
             MachineFolderInputs {
                 path,
+                list: cx.focus_handle(),
                 new_folder: None,
                 shown: None,
                 selected: None,
@@ -140,6 +268,9 @@ impl WorkspacesView {
             inputs
                 .path
                 .update(cx, |state, cx| state.set_value(path, window, cx));
+            // The clicked row or crumb is gone: the keys stay with the list.
+            let list = inputs.list.clone();
+            window.on_next_frame(move |window, cx| window.focus(&list, cx));
         }
         let label = screen.target.destination.clone();
         let body = match &screen.step {
@@ -168,6 +299,49 @@ impl WorkspacesView {
         }
     }
 
+    /// The folder list's keys (legacy `MachineFolderDialog`): the arrows and
+    /// digits choose a folder, Enter and Right go into it, Backspace goes up.
+    fn machine_folder_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(screen) = self.snapshot.machine_folder.clone() else {
+            return;
+        };
+        let (Some(listing), Some(inputs)) = (&screen.listing, &mut self.machine_folder_inputs)
+        else {
+            return;
+        };
+        if screen.busy || !inputs.list.is_focused(window) {
+            return;
+        }
+        let key = folder_key(
+            &event.keystroke,
+            &listing.path,
+            &listing.folders,
+            inputs.selected.as_deref(),
+        );
+        let Some(key) = key else {
+            return;
+        };
+        cx.stop_propagation();
+        match key {
+            FolderKey::Browse(path) => {
+                self.machine_folder_action(MachineFolderAction::Browse(path), cx);
+            }
+            FolderKey::Select(name) => {
+                let path = join_path(&listing.path, &name);
+                inputs.selected = Some(name);
+                inputs
+                    .path
+                    .update(cx, |state, cx| state.set_value(path, window, cx));
+                cx.notify();
+            }
+        }
+    }
+
     /// Before the folders: reaching the machine, or why that failed.
     fn machine_setup(
         &self,
@@ -180,6 +354,7 @@ impl WorkspacesView {
             MachineFolderStep::Failed(error) => {
                 (format!("Could not set up {label}"), error.clone())
             }
+            _ if screen.install.is_some() => (format!("Setting up {label}"), String::new()),
             _ => (
                 format!("Connecting to {label}"),
                 "Checking for the Cate runtime there.".to_owned(),
@@ -201,15 +376,17 @@ impl WorkspacesView {
                     .when(failed, |title| title.text_color(cx.theme().danger))
                     .child(title),
             )
-            .child(
-                div()
+            .child(match &screen.install {
+                Some(install) => install.view(&theme),
+                None => div()
                     .id("machine-folder-detail")
                     .role(Role::Label)
                     .aria_label(detail.clone())
                     .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
-                    .child(detail),
-            )
+                    .child(detail)
+                    .into_any_element(),
+            })
             .child(
                 div()
                     .flex()
@@ -362,6 +539,8 @@ impl WorkspacesView {
             .id("machine-folder-list")
             .role(Role::List)
             .aria_label("Folders")
+            .track_focus(&inputs.list)
+            .on_key_down(cx.listener(Self::machine_folder_key))
             .h(ui_px(256.0))
             .overflow_y_scroll()
             .rounded(ui_px(8.0))
@@ -477,6 +656,53 @@ impl WorkspacesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_list_is_walked_with_the_keys() {
+        let folders = ["alpha".to_owned(), "beta".to_owned()];
+        let press = |key: &str, selected: Option<&str>| {
+            folder_key(
+                &Keystroke::parse(key).unwrap(),
+                "/home/me",
+                &folders,
+                selected,
+            )
+        };
+        let select = |name: &str| Some(FolderKey::Select(name.into()));
+        let browse = |path: &str| Some(FolderKey::Browse(path.into()));
+        assert_eq!(press("down", None), select("alpha"));
+        assert_eq!(press("down", Some("alpha")), select("beta"));
+        assert_eq!(press("right", Some("beta")), browse("/home/me/beta"));
+        assert_eq!(press("enter", Some("alpha")), browse("/home/me/alpha"));
+        assert_eq!(press("2", None), browse("/home/me/beta"));
+        assert_eq!(press("enter", None), None);
+        assert_eq!(press("backspace", Some("beta")), browse("/home"));
+        assert_eq!(
+            folder_key(&Keystroke::parse("backspace").unwrap(), "/", &folders, None),
+            None
+        );
+    }
+
+    #[test]
+    fn an_install_names_its_step_and_counts_its_megabytes() {
+        let install = |progress| MachineInstall {
+            machine: "u@box".into(),
+            progress,
+        };
+        let upload = install(MachineInstallProgress::Upload {
+            sent: 49_550_000,
+            total: 198_200_000,
+        });
+        assert_eq!(upload.label(), "Sending the Cate runtime to u@box");
+        assert_eq!(upload.detail(), "49.5 of 198.2 MB");
+        assert_eq!(upload.share(), Some(0.25));
+        let last = install(MachineInstallProgress::Install);
+        assert_eq!(last.label(), "Installing the Cate runtime on u@box");
+        assert_eq!(
+            (last.share(), last.detail().as_str()),
+            (None, "Finishing setup")
+        );
+    }
 
     #[test]
     fn folder_paths_walk_up_and_down_as_legacy_paths() {

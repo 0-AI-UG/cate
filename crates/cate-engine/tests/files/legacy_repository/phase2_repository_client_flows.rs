@@ -93,7 +93,8 @@ fn opening_the_same_filename_in_a_linked_checkout_preserves_the_dirty_primary_bu
                     },
                 })
                 .await,
-        );
+        )
+        .head;
         assert!(dirty.dirty);
 
         let other = output::<rpc::OpenWorktreeText>(
@@ -172,7 +173,8 @@ fn an_orphan_with_a_bound_dirty_editor_is_refused_until_the_binding_closes() {
                     },
                 })
                 .await,
-        );
+        )
+        .head;
         assert!(dirty.dirty);
 
         let pane = PanelId::new("dirty-orphan-editor").unwrap();
@@ -273,7 +275,8 @@ fn an_orphan_with_a_bound_dirty_editor_is_refused_until_the_binding_closes() {
                     },
                 })
                 .await,
-        );
+        )
+        .head;
         assert!(!cleaned.dirty);
         assert!(output::<rpc::CloseText>(
             fixture

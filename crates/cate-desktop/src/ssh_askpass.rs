@@ -30,7 +30,17 @@ const TOKEN_LENGTH: usize = 64;
 const MAX_PROMPT_BYTES: usize = 16 * 1024;
 const MAX_ANSWER_BYTES: usize = 1023;
 const HELPER_DEADLINE: Duration = Duration::from_secs(120);
-const CONTROL_PERSIST: &str = "ControlPersist=60";
+/// Keeps a typed password good while the person picks a folder. Closing the
+/// scope ends the connection before that.
+const CONTROL_PERSIST: &str = "ControlPersist=600";
+/// Legacy `machineCommand`: a host seen for the first time is remembered, an
+/// unreachable one gives up, and a dead connection is noticed within 45 s.
+const CONNECTION_OPTIONS: [&str; 4] = [
+    "StrictHostKeyChecking=accept-new",
+    "ConnectTimeout=15",
+    "ServerAliveInterval=15",
+    "ServerAliveCountMax=3",
+];
 
 /// Owns a private prompt endpoint for one SSH target. The shell drives `accept`
 /// alongside its machine operations and drops this owner when that scope closes.
@@ -262,19 +272,22 @@ pub(crate) fn machine_command(
 ) -> io::Result<tokio::process::Command> {
     let mut command = target.command(launcher, bootstrap, args)?;
     if let Some(askpass) = askpass {
-        if matches!(target, MachineTarget::Ssh(_))
-            && let Some(control) = &askpass.0.control
-        {
-            control.socket_exists()?;
+        if matches!(target, MachineTarget::Ssh(_)) {
             let mut shared = Command::new(command.get_program());
-            shared.args([
-                "-o",
-                "ControlMaster=auto",
-                "-o",
-                CONTROL_PERSIST,
-                "-S",
-                &control.argument,
-            ]);
+            if let Some(control) = &askpass.0.control {
+                control.socket_exists()?;
+                shared.args([
+                    "-o",
+                    "ControlMaster=auto",
+                    "-o",
+                    CONTROL_PERSIST,
+                    "-S",
+                    &control.argument,
+                ]);
+            }
+            for option in CONNECTION_OPTIONS {
+                shared.args(["-o", option]);
+            }
             shared.args(command.get_args());
             command = shared;
         }

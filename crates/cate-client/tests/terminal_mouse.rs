@@ -34,6 +34,9 @@ fn x10_reports_only_unmodified_button_presses() {
     ] {
         assert!(bytes(m::MOUSE_X10, action).is_empty());
     }
+    // The wheel moves the cursor on the alternate screen, as without tracking.
+    let pager = m::MOUSE_X10 | m::ALT_SCREEN | m::ALTERNATE_SCROLL;
+    assert_eq!(bytes(pager, Action::Wheel(Wheel::Up)), b"\x1b[A");
 }
 #[test]
 fn mouse_buttons_releases_modifiers_and_wheels_use_the_selected_encoding() {

@@ -137,6 +137,114 @@ pub fn text_splice<'a>(old: &str, new: &'a str) -> (usize, usize, &'a str) {
     )
 }
 
+/// The separate replacements that turn `old` into `new`, in order and without
+/// overlap. Changed lines are narrowed to their changed words, so that two
+/// distant edits do not become one that spans the text between them.
+pub fn text_edits<'a>(old: &str, new: &'a str) -> Vec<(Range<usize>, &'a str)> {
+    let splice = |base: Range<usize>, replacement: &'a str| {
+        let (prefix, deleted, inserted) = text_splice(&old[base.clone()], replacement);
+        let start = base.start + prefix;
+        (start..start + deleted, inserted)
+    };
+    let whole = splice(0..old.len(), new);
+    if whole.0.is_empty() || whole.1.is_empty() {
+        return Vec::from_iter((!whole.0.is_empty() || !whole.1.is_empty()).then_some(whole));
+    }
+    let mut remaining = MAX_DIFF_CELLS;
+    let bounded = |text: &str| text.split_inclusive('\n').take(MAX_LINES + 1).count() <= MAX_LINES;
+    let lines_changed = (bounded(old) && bounded(new))
+        .then(|| changes(old, &lines(old), new, &lines(new), &mut remaining).ok())
+        .flatten();
+    let Some(lines_changed) = lines_changed else {
+        return vec![whole];
+    };
+    let mut edits = Vec::new();
+    for change in lines_changed {
+        let removed = &old[change.base.clone()];
+        match changes(
+            removed,
+            &words(removed),
+            change.replacement,
+            &words(change.replacement),
+            &mut remaining,
+        ) {
+            Ok(narrowed) => edits.extend(narrowed.into_iter().map(|edit| {
+                let start = change.base.start;
+                splice(
+                    start + edit.base.start..start + edit.base.end,
+                    edit.replacement,
+                )
+            })),
+            Err(_) => edits.push(splice(change.base, change.replacement)),
+        }
+    }
+    edits.retain(|(range, inserted)| !range.is_empty() || !inserted.is_empty());
+    edits
+}
+
+/// Runs of letters and digits, runs of white space, and single other characters.
+fn words(text: &str) -> Vec<(usize, &str)> {
+    let kind = |character: char| {
+        if character.is_alphanumeric() || character == '_' {
+            1
+        } else if character.is_whitespace() {
+            2
+        } else {
+            0
+        }
+    };
+    let mut words: Vec<(usize, &str)> = Vec::new();
+    let mut last = 0;
+    for (at, character) in text.char_indices() {
+        let end = at + character.len_utf8();
+        let current = kind(character);
+        match words.last_mut() {
+            Some((start, word)) if current != 0 && current == last => *word = &text[*start..end],
+            _ => words.push((at, &text[at..end])),
+        }
+        last = current;
+    }
+    words
+}
+
+/// Carry the edits `base` to `mine` over to `theirs`, another successor of
+/// `base`. Nobody's insertion is dropped, and text that either side deleted
+/// stays deleted. At one place their insertion comes first.
+pub fn rebase_text(base: &str, mine: &str, theirs: &str) -> String {
+    if base == theirs {
+        return mine.to_owned();
+    }
+    let edits = [text_edits(base, theirs), text_edits(base, mine)];
+    let mut stops: Vec<usize> = edits
+        .iter()
+        .flatten()
+        .flat_map(|(range, _)| [range.start, range.end])
+        .chain([0, base.len()])
+        .collect();
+    stops.sort_unstable();
+    stops.dedup();
+    let mut result = String::with_capacity(mine.len().max(theirs.len()));
+    let mut next = [0, 0];
+    for (index, &at) in stops.iter().enumerate() {
+        let mut kept = true;
+        for (edits, next) in edits.iter().zip(&mut next) {
+            while let Some((range, inserted)) = edits.get(*next)
+                && range.start == at
+            {
+                result.push_str(inserted);
+                *next += 1;
+            }
+            kept &= !next
+                .checked_sub(1)
+                .is_some_and(|last| edits[last].0.contains(&at));
+        }
+        if let Some(&end) = stops.get(index + 1).filter(|_| kept) {
+            result.push_str(&base[at..end]);
+        }
+    }
+    result
+}
+
 /// Map an ordered UTF-8 selection from one observed capture to the next.
 /// Large changes fall back to their common prefix and suffix.
 pub fn rebase_text_selection(mut selection: Range<usize>, old: &str, new: &str) -> Range<usize> {
@@ -307,6 +415,67 @@ pub fn merge_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebasing_keeps_what_both_sides_typed_and_deleted() {
+        for (base, mine, theirs, expected) in [
+            ("base", "base one", "base", "base one"),
+            ("base", "base", "peer base", "peer base"),
+            ("base", "base one", "peer base", "peer base one"),
+            ("base", "base mine", "base theirs", "base theirs mine"),
+            // Two distant edits of one long line keep the change between them.
+            (
+                "one two three four five",
+                "ONE two three four FIVE",
+                "one two 3 four five",
+                "ONE two 3 four FIVE",
+            ),
+            (
+                "a\nb\nc\nd\n",
+                "A\nb\nc\nD\n",
+                "a\nc\nnew\nd\n",
+                "A\nc\nnew\nD\n",
+            ),
+            // Both deleted the same text, and one typed inside it.
+            ("keep gone", "keep", "keep", "keep"),
+            ("a long word b", "a b", "a long new word b", "a new b"),
+            ("", "mine", "theirs", "theirsmine"),
+            (
+                "\u{754c}x",
+                "\u{754c}xy",
+                "\u{1f642}\u{754c}x",
+                "\u{1f642}\u{754c}xy",
+            ),
+        ] {
+            let rebased = rebase_text(base, mine, theirs);
+            assert_eq!(rebased, expected, "{base:?} {mine:?} {theirs:?}");
+        }
+    }
+
+    #[test]
+    fn separate_edits_lead_from_one_text_to_the_other() {
+        let samples = [
+            "",
+            "a",
+            "a b c\nd e f\n",
+            "a B c\nd e\nnew\n",
+            "\u{754c} b c\nlast",
+            "x\ny\nz",
+        ];
+        for old in samples {
+            for new in samples {
+                let mut text = old.to_owned();
+                for (range, inserted) in text_edits(old, new).into_iter().rev() {
+                    text.replace_range(range, inserted);
+                }
+                assert_eq!(text, new, "{old:?} to {new:?}");
+                assert_eq!(rebase_text(old, new, old), new);
+                assert_eq!(rebase_text(old, old, new), new);
+            }
+        }
+        let edits = text_edits("one two three", "1 two 3");
+        assert_eq!(edits, [(0..3, "1"), (8..13, "3")]);
+    }
 
     #[test]
     fn selection_keeps_unchanged_text_between_disjoint_edits() {

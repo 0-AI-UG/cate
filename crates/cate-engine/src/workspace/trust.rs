@@ -125,12 +125,18 @@ struct Inner {
     /// The workspace settings: the `cli*` caller policy and the terminal
     /// scrollback.
     settings: crate::workspace::SettingsView,
+    /// A queued prompt waits until the Editors its agent reads are saved.
+    connected_editors: crate::workspace::ConnectedEditors,
     /// Set where the runtime may download public model rates.
     model_rates: std::sync::OnceLock<Arc<crate::agent_usage::ModelRates>>,
     _endpoint: Arc<RuntimeEndpoint>,
 }
 
 impl TrustHandle {
+    pub(crate) fn connected_editors(&self) -> crate::workspace::ConnectedEditors {
+        self.inner.connected_editors.clone()
+    }
+
     pub(crate) fn subscribe(&self) -> watch::Receiver<TrustSnapshot> {
         self.inner.changed.subscribe()
     }
@@ -1231,6 +1237,7 @@ impl RuntimeEndpoint {
                     entries: Vec::new(),
                     turn_completions: Vec::new(),
                     hooks_issues: Vec::new(),
+                    contexts: Vec::new(),
                     permissions: Vec::new(),
                 }))
                 .0,
@@ -1240,6 +1247,7 @@ impl RuntimeEndpoint {
                 typing_long_prompt: AtomicBool::new(false),
                 root_identity,
                 settings,
+                connected_editors: Default::default(),
                 model_rates: std::sync::OnceLock::new(),
                 _endpoint: self,
             }),

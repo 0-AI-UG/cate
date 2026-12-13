@@ -2,7 +2,10 @@ use super::{
     CodexUsageSource, ConfinedDirectory, HEADER_BYTES, Parser, Position, UsageRecord, Value,
     codex_session_header, scan_position, unattributable,
 };
-use crate::{AgentLaunchProfile, agent_usage::scope::checkout_of};
+use crate::{
+    AgentLaunchProfile,
+    agent_usage::scope::{Checkouts, UsageWindow},
+};
 use cate_foundation::{DirectoryEntryKind, DirectoryListing, DirectoryObservation};
 use std::{
     collections::BTreeMap,
@@ -19,7 +22,9 @@ type FileIdentity = ((u64, u64), SystemTime);
 /// Construct a new reader to discover additional sessions or retry a changed tree.
 pub struct HistoricalCodexUsage {
     store: ConfinedDirectory,
-    workspaces: BTreeMap<PathBuf, ConfinedDirectory>,
+    home: PathBuf,
+    workspaces: Checkouts,
+    window: UsageWindow,
     sessions: BTreeMap<String, Rollout>,
     active: Option<(String, Position<Parser>)>,
 }
@@ -34,34 +39,46 @@ pub struct HistoricalUsageIncrement {
 
 struct Rollout {
     relative: PathBuf,
-    workspace: PathBuf,
+    /// The checkout it started in, None when it started elsewhere.
+    workspace: Option<PathBuf>,
     cwd: PathBuf,
+    /// It held usage in a checkout so far.
+    counted: bool,
     identity: FileIdentity,
     digest: String,
 }
 
 struct Discovery<'a> {
     store: &'a ConfinedDirectory,
-    workspaces: &'a BTreeMap<PathBuf, ConfinedDirectory>,
+    home: &'a Path,
+    workspaces: &'a Checkouts,
+    window: &'a UsageWindow,
     entries: usize,
     headers: usize,
     observations: Vec<DirectoryObservation>,
     // Multiple admissible rollouts claiming the same session retire that ID.
-    sessions: BTreeMap<String, Option<Rollout>>,
+    // Those started elsewhere come second and never retire a local one.
+    sessions: BTreeMap<(bool, String), Option<Rollout>>,
 }
 
 impl HistoricalCodexUsage {
-    /// Discover CLI rollouts started in the canonical workspace or under it.
+    /// Discover CLI rollouts that may hold usage of the canonical workspace.
     /// Both arguments come from the runtime owner. No ambient home is read.
     /// This synchronous read belongs on a bounded blocking worker.
     pub fn discover(profile: &AgentLaunchProfile, workspace: &Path) -> io::Result<Self> {
-        Self::discover_scoped(profile, workspace, std::iter::empty())
+        Self::discover_scoped(
+            profile,
+            workspace,
+            std::iter::empty(),
+            UsageWindow::default(),
+        )
     }
 
     pub(crate) fn discover_scoped<'a>(
         profile: &AgentLaunchProfile,
         workspace: &'a Path,
         linked: impl IntoIterator<Item = &'a Path>,
+        window: UsageWindow,
     ) -> io::Result<Self> {
         let home = profile
             .environment
@@ -75,10 +92,13 @@ impl HistoricalCodexUsage {
             }
             workspaces.insert(path.to_owned(), ConfinedDirectory::open(path)?);
         }
+        let workspaces = Checkouts::new(workspace, workspaces);
         let store = ConfinedDirectory::open(home)?;
         let mut discovery = Discovery {
             store: &store,
+            home,
             workspaces: &workspaces,
+            window: &window,
             entries: 0,
             headers: 0,
             observations: vec![store.list_unaliased(Path::new("."))?.observation()],
@@ -96,17 +116,20 @@ impl HistoricalCodexUsage {
                 return Err(changed());
             }
         }
-        for directory in workspaces.values() {
-            directory.durable_identity()?;
+        workspaces.verify()?;
+        let mut sessions = BTreeMap::new();
+        for ((_, session), rollout) in discovery.sessions {
+            sessions.entry(session).or_insert(rollout);
         }
-        let sessions = discovery
-            .sessions
+        let sessions = sessions
             .into_iter()
             .filter_map(|(session, rollout)| rollout.map(|rollout| (session, rollout)))
             .collect();
         Ok(Self {
             store,
+            home: home.to_owned(),
             workspaces,
+            window,
             sessions,
             active: None,
         })
@@ -116,10 +139,15 @@ impl HistoricalCodexUsage {
         self.sessions.keys().map(String::as_str)
     }
 
+    /// The checkout to verify while reading a session.
     pub(crate) fn session_workspace(&self, session: &str) -> Option<&Path> {
-        self.sessions
-            .get(session)
-            .map(|rollout| rollout.workspace.as_path())
+        let rollout = self.sessions.get(session)?;
+        Some(
+            rollout
+                .workspace
+                .as_deref()
+                .unwrap_or(self.workspaces.root()),
+        )
     }
 
     /// Read one bounded increment from a discovered session. Selecting a
@@ -127,10 +155,13 @@ impl HistoricalCodexUsage {
     pub fn read(&mut self, session: &str) -> io::Result<HistoricalUsageIncrement> {
         let rollout = self
             .sessions
-            .get(session)
+            .get_mut(session)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session was not admitted"))?;
-        let workspace = &self.workspaces[&rollout.workspace];
-        workspace.durable_identity()?;
+        let checkout = rollout
+            .workspace
+            .as_deref()
+            .unwrap_or(self.workspaces.root());
+        self.workspaces.verify_one(checkout)?;
         let parent = rollout
             .relative
             .parent()
@@ -153,15 +184,23 @@ impl HistoricalCodexUsage {
                 relative: &rollout.relative,
                 digest: &rollout.digest,
                 workspace: &rollout.cwd,
-                checkout: &rollout.workspace,
+                counts: &|cwd| self.workspaces.contains(cwd),
                 session,
             },
         )?;
-        workspace.durable_identity()?;
+        self.workspaces.verify_one(checkout)?;
         if !guard.unchanged()? {
             return Err(changed());
         }
+        rollout.counted = !batch.records.is_empty() || (rollout.counted && !batch.restarted);
         if let Some(position) = position {
+            if rollout.workspace.is_none() && !rollout.counted && !batch.more {
+                self.window.misses.add(
+                    &self.workspaces,
+                    self.home.join(&rollout.relative),
+                    position.stamp(),
+                );
+            }
             self.active = Some((session.to_owned(), position));
         }
         Ok(batch)
@@ -199,10 +238,19 @@ impl Discovery<'_> {
     }
 
     fn admit(&mut self, relative: PathBuf, name: &str) -> io::Result<()> {
-        self.headers += 1;
-        if self.headers > MAX_HEADERS {
+        if self.headers == MAX_HEADERS {
             return Err(bound());
         }
+        let stamp = self.store.append_stamp(&relative)?;
+        if self.window.is_over(&stamp)
+            || self
+                .window
+                .misses
+                .holds(self.workspaces, &self.home.join(&relative), stamp)
+        {
+            return Ok(());
+        }
+        self.headers += 1;
         let (head, file) = self.store.pin_append_header(&relative, HEADER_BYTES)?;
         let Some(end) = head.iter().position(|byte| *byte == b'\n') else {
             return Ok(());
@@ -226,21 +274,19 @@ impl Discovery<'_> {
         let Some(cwd) = payload["cwd"].as_str().map(Path::new) else {
             return Ok(());
         };
-        let Some(workspace) = checkout_of(self.workspaces, cwd) else {
-            return Ok(());
-        };
         let Some((_, digest)) = codex_session_header(&head, session, cwd) else {
             return Ok(());
         };
         let rollout = Rollout {
             relative,
-            workspace: workspace.to_owned(),
+            workspace: self.workspaces.of(cwd).map(Path::to_owned),
             cwd: cwd.to_owned(),
+            counted: false,
             identity: file.durable_identity()?,
             digest,
         };
         self.sessions
-            .entry(session.to_owned())
+            .entry((rollout.workspace.is_none(), session.to_owned()))
             .and_modify(|slot| *slot = None)
             .or_insert(Some(rollout));
         Ok(())

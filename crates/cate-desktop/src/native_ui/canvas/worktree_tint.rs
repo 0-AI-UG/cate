@@ -15,6 +15,9 @@ use cate_model::{
 };
 use gpui_kit::{App, Hsla, Rgba};
 
+/// The share of a checkout's color over its panels' views.
+const WASH: f32 = 0.07;
+
 /// Whether a worktree at `path` is the workspace folder `root`.
 pub(super) fn is_root(path: &str, root: Option<&str>) -> bool {
     root.is_some_and(|root| root.trim_end_matches('/') == path.trim_end_matches('/'))
@@ -194,6 +197,17 @@ impl WorkspaceCanvas {
     pub(super) fn worktree_tint(&self, panel: &PanelId, cx: &App) -> Option<Hsla> {
         cx.cate()
             .worktree_color(tint_key(&self.document, panel, self.workspace_root())?)
+    }
+
+    /// The wash over `panel`'s view while the setting is on (Electron
+    /// `WorktreeTint`), also of the checkout its open switch points at.
+    pub(super) fn worktree_wash(&self, panel: &PanelId, cx: &App) -> Option<Hsla> {
+        if !self.worktree_wash {
+            return None;
+        }
+        self.previewed_tint(panel, cx)
+            .or_else(|| self.worktree_tint(panel, cx))
+            .map(|tint| tint.opacity(WASH))
     }
 
     /// The theme color of `checkout` (`None` is the primary).

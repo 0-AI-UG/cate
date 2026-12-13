@@ -5,7 +5,7 @@
 use super::*;
 use crate::repository::{
     MAX_GIT_METADATA_BYTES,
-    user_git::{HostedGit, UserGit},
+    user_git::{HostedGit, UserGit, ahead_behind},
 };
 use cate_model::{Discard, Document, Operation, PanelId, PanelKind, WorktreeId};
 use cate_protocol::repository_rpc::{CheckoutSummary, DiscardWorktreeRequest, DiscardedWorktree};
@@ -99,10 +99,8 @@ fn read_status(status: &[u8]) -> Option<CheckoutSummary> {
                 b"(detached)" => None,
                 name => Some(native(OsStr::from_bytes(&[BRANCHES, name].concat()))?),
             };
-        } else if let Some(counts) = row.strip_prefix(b"# branch.ab ") {
-            let (ahead, behind) = std::str::from_utf8(counts).ok()?.split_once(' ')?;
-            summary.ahead = ahead.strip_prefix('+')?.parse().ok()?;
-            summary.behind = behind.strip_prefix('-')?.parse().ok()?;
+        } else if row.starts_with(b"# branch.ab ") {
+            (summary.ahead, summary.behind) = ahead_behind(row)?;
         } else {
             match row {
                 [b'1', b' ', index, working, ..] => {

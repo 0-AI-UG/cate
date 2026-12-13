@@ -1300,10 +1300,10 @@ fn selected_machine_update(busy: bool) {
         let mut stages = Vec::new();
         if busy {
             fs::write(&draft, "base").unwrap();
-            let EditorValue::Head(opened) = edit(client, open()).await else {
+            let Some(opened) = edit(client, open()).await.into_head() else {
                 panic!("expected text buffer")
             };
-            let EditorValue::Head(edited) = edit(
+            let Some(edited) = edit(
                 client,
                 EditorCommand::Edit(text::Edit {
                     buffer: opened.buffer,
@@ -1316,7 +1316,7 @@ fn selected_machine_update(busy: bool) {
                 }),
             )
             .await
-            else {
+            .into_head() else {
                 panic!("expected edited buffer")
             };
             assert!(edited.dirty);
@@ -1367,7 +1367,7 @@ fn selected_machine_update(busy: bool) {
         );
         if busy {
             live(client).await;
-            let EditorValue::Head(reopened) = edit(client, open()).await else {
+            let Some(reopened) = edit(client, open()).await.into_head() else {
                 panic!("expected recovered draft")
             };
             assert!(reopened.dirty);
@@ -1383,7 +1383,7 @@ fn selected_machine_update(busy: bool) {
             };
             assert_eq!(capture.text, "base draft");
             assert_eq!(fs::read_to_string(&draft).unwrap(), "base");
-            let EditorValue::Head(clean) = edit(
+            let Some(clean) = edit(
                 client,
                 EditorCommand::Edit(text::Edit {
                     buffer: reopened.buffer,
@@ -1396,7 +1396,7 @@ fn selected_machine_update(busy: bool) {
                 }),
             )
             .await
-            else {
+            .into_head() else {
                 panic!("expected clean fixture buffer");
             };
             assert!(!clean.dirty);
@@ -1581,7 +1581,8 @@ fn selected_machine_repair(busy: bool) {
                     },
                 },
             )
-            .await;
+            .await
+            .head;
             assert!(edited.dirty);
             Some(edited)
         } else {
@@ -1728,7 +1729,8 @@ fn selected_machine_repair(busy: bool) {
                     },
                 },
             )
-            .await;
+            .await
+            .head;
             assert!(!clean.dirty);
             assert!(
                 call::<file_rpc::CloseText>(

@@ -1002,10 +1002,10 @@ async fn editor(
 }
 
 async fn open_text(client: &mut LocalReconnectSession, name: &str) -> text::Head {
-    let EditorValue::Head(head) =
-        editor(client, EditorCommand::Open(text::Open { path: path(name) }))
-            .await
-            .unwrap()
+    let Some(head) = editor(client, EditorCommand::Open(text::Open { path: path(name) }))
+        .await
+        .unwrap()
+        .into_head()
     else {
         panic!("expected text file head");
     };
@@ -1091,7 +1091,7 @@ async fn two_native_editor_views_receive_each_others_exact_buffer_revisions() {
         delete_bytes: u32,
         insert: &str,
     ) -> text::Head {
-        let EditorValue::Head(next) = editor(
+        let Some(next) = editor(
             client,
             EditorCommand::Edit(text::Edit {
                 buffer: head.buffer,
@@ -1104,7 +1104,8 @@ async fn two_native_editor_views_receive_each_others_exact_buffer_revisions() {
             }),
         )
         .await
-        .unwrap() else {
+        .unwrap()
+        .into_head() else {
             panic!("expected the edit to return a new text head");
         };
         assert_eq!(next.buffer, head.buffer);
@@ -1216,7 +1217,7 @@ async fn the_legacy_paced_typing_workload_advances_one_live_editor_revision_per_
                 response => break response.unwrap(),
             }
         };
-        let EditorValue::Head(next) = reply else {
+        let Some(next) = reply.into_head() else {
             panic!("native edit did not return an updated head at byte {offset}");
         };
         assert_eq!(next.buffer, head.buffer);
@@ -1377,7 +1378,7 @@ async fn two_clients_share_file_bytes_and_hashes_refuse_a_stale_baseline_and_obs
     assert_eq!(read.sha256, <[u8; 32]>::from(Sha256::digest(b"v1")));
     let peer = open_text(&mut workspace.b, "shared.txt").await;
     assert_eq!(peer, before);
-    let EditorValue::Head(edited) = editor(
+    let Some(edited) = editor(
         &mut workspace.b,
         EditorCommand::Edit(text::Edit {
             buffer: peer.buffer,
@@ -1390,7 +1391,8 @@ async fn two_clients_share_file_bytes_and_hashes_refuse_a_stale_baseline_and_obs
         }),
     )
     .await
-    .unwrap() else {
+    .unwrap()
+    .into_head() else {
         panic!("expected peer's edited file head");
     };
     let EditorValue::Prepared(prepared) = editor(

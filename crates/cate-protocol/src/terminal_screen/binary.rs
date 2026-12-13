@@ -1,5 +1,5 @@
 use super::*;
-const MAGIC: &[u8; 4] = b"CTS\x03";
+const MAGIC: &[u8; 4] = b"CTS\x04";
 struct Writer(Vec<u8>);
 impl Writer {
     fn bytes(&mut self, bytes: &[u8]) -> Result<(), ScreenError> {
@@ -429,6 +429,7 @@ pub(super) fn encode(packet: &Packet) -> Result<Vec<u8>, ScreenError> {
             w.byte(1)?;
             w.scope(&d.from)?;
             w.uint(d.to.revision)?;
+            w.uint(u64::from(d.to.viewport))?;
             let n = i32::from(d.scroll);
             w.uint(((n << 1) ^ (n >> 31)) as u64)?;
             w.metadata_patch(&d.metadata)?;
@@ -473,6 +474,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Packet, ScreenError> {
             let from = r.scope()?;
             let to = Cursor {
                 revision: r.uint(u64::MAX)?,
+                viewport: r.uint(u64::from(MAX_HISTORY_OFFSET))? as u16,
                 ..from.clone()
             };
             let n = r.uint(511)? as i32;

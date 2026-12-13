@@ -7,10 +7,11 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         ChangeArea, ChangeKind, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
-        CombinedStatusRow, DiffLineCounts, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES,
+        CombinedStatusRow, DiffLineCounts, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES, StatusCursor,
         WorktreeRepositorySelection, comparison_line_chars,
     },
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -19,29 +20,33 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const MAX_INVENTORY_DIFF_BYTES: usize = 8 * 1024 * 1024;
+/// Both sides of a larger file are not read for its line counts.
+const MAX_COUNT_SIDE_BYTES: usize = 2 * 1024 * 1024;
+/// A page of the list ends with the row that passes one of these.
+const PAGE_ROWS: usize = if cfg!(test) { 8 } else { 2048 };
+const PAGE_COUNT_BYTES: usize = 16 * 1024 * 1024;
+const PAGE_REPLY_BYTES: usize = 512 * 1024;
 
 pub(super) fn read_primary_status(
     root: &Path,
     git: HostedGit,
     ignore_whitespace: bool,
+    after: Option<&StatusCursor>,
     cancelled: &AtomicBool,
 ) -> Result<CombinedRepositoryStatus, RpcError> {
     let Some(read) = RepositoryRead::open_with(root, git)? else {
-        return Ok(CombinedRepositoryStatus {
-            repository_present: false,
-            head: None,
-            rows: Vec::new(),
-        });
+        return Ok(CombinedRepositoryStatus::default());
     };
     let directory = ConfinedDirectory::open(root).map_err(|_| unverifiable())?;
-    read_status(&read, &directory, ignore_whitespace, cancelled)
+    read_status(&read, &directory, ignore_whitespace, after, cancelled)
 }
 
+/// One page of HEAD versus the checkout.
 pub(super) fn read_status(
     read: &RepositoryRead<'_>,
     directory: &ConfinedDirectory,
     ignore_whitespace: bool,
+    after: Option<&StatusCursor>,
     cancelled: &AtomicBool,
 ) -> Result<CombinedRepositoryStatus, RpcError> {
     let before_index = IndexStamp::capture(&read.repo.index_path())?;
@@ -66,52 +71,54 @@ pub(super) fn read_status(
             return Err(changed());
         }
     }
-    let mut rows: Vec<_> = grouped.into_values().collect();
+    let list = list_digest(&snapshot, &changes)?;
+    if after.is_some_and(|after| after.list != list) {
+        return Err(changed());
+    }
+    let mut remaining = grouped
+        .into_values()
+        .skip_while(|row| after.is_some_and(|after| row.index_path <= after.path))
+        .peekable();
+    let mut rows = Vec::new();
     let mut captured = Vec::new();
-    let mut budget = MAX_INVENTORY_DIFF_BYTES;
-    for (position, row) in rows.iter().enumerate() {
+    let mut count_bytes = 0;
+    let mut reply_bytes = 0;
+    while rows.len() < PAGE_ROWS
+        && count_bytes < PAGE_COUNT_BYTES
+        && reply_bytes < PAGE_REPLY_BYTES
+        && let Some(row) = remaining.next()
+    {
         check_cancellation(cancelled)?;
-        if row
-            .staged
-            .iter()
-            .chain(&row.working)
-            .any(|area| area.kind == ChangeKind::Conflicted)
-        {
-            continue;
-        }
-        // Charge HEAD and both observations of the working destination.
-        // A working rename also checks that its source remains absent.
-        let read_count = if row
-            .working
-            .as_ref()
-            .is_some_and(|row| row.previous_path.is_some())
-        {
-            5
-        } else {
-            3
-        };
-        let Some(remaining) = budget.checked_sub(read_count * MAX_DIFF_SIDE_BYTES) else {
-            continue;
-        };
-        budget = remaining;
         let (_, selection) = Selection::new(CombinedDiffRequest {
             checkout: None,
             staged: row.staged.clone(),
             working: row.working.clone(),
         })?;
         if let (Ok(head), Ok(working), Ok(())) = (
-            selection.capture_head(read, &snapshot),
-            comparison::capture_working_observation(directory, &selection.working_path),
+            selection.capture_head(read, &snapshot, MAX_COUNT_SIDE_BYTES),
+            comparison::capture_working(directory, &selection.working_path, MAX_COUNT_SIDE_BYTES),
             selection.verify_working_source(directory),
         ) {
-            captured.push((position, selection, head, working));
+            count_bytes += head.len() + working.side.len();
+            captured.push((rows.len(), selection, head.into_text_side(), working));
         }
+        reply_bytes += serde_json::to_vec(&row).map_err(|_| unverifiable())?.len();
+        rows.push(row);
     }
+    let next = remaining
+        .peek()
+        .and_then(|_| rows.last())
+        .map(|last| StatusCursor {
+            path: last.index_path.clone(),
+            list,
+        });
 
     // Confirm the membership using the same HEAD and index, including edits
     // that appeared or disappeared while the count inputs were being read.
     if !captured.is_empty()
-        && snapshot.combined_changes(read, directory, ignore_whitespace, cancelled)? != changes
+        && !snapshot
+            .combined_changes(read, directory, ignore_whitespace, cancelled)?
+            .same_files(&changes)
     {
         return Err(changed());
     }
@@ -122,7 +129,7 @@ pub(super) fn read_status(
         .filter(|(.., working)| matches!(working.side, comparison::WorkingSide::Bytes(_)))
         .map(|(_, selection, ..)| selection.working_path.as_path())
         .collect();
-    let stored = match index_edits::stored(read, &files, MAX_DIFF_SIDE_BYTES, cancelled) {
+    let stored = match index_edits::stored(read, &files, MAX_COUNT_SIDE_BYTES, cancelled) {
         Ok(stored) => stored,
         Err(cause) if cause.code == RpcErrorCode::Conflict => {
             captured.clear();
@@ -139,13 +146,13 @@ pub(super) fn read_status(
         };
         check_cancellation(cancelled)?;
         if selection.verify_working_source(directory).is_ok()
-            && comparison::capture_working_observation(directory, &selection.working_path)
+            && comparison::capture_working(directory, &selection.working_path, MAX_COUNT_SIDE_BYTES)
                 .is_ok_and(|current| current == working)
         {
             let row = &mut rows[position];
             let working = match stored {
-                Some(bytes) => comparison::classify(bytes),
-                None => working.side.into_diff_side(),
+                Some(bytes) => comparison::text_or_binary(bytes),
+                None => working.side.into_text_side(),
             };
             row.net = if ignore_whitespace {
                 whitespace_counts(&head, &working)
@@ -178,6 +185,9 @@ pub(super) fn read_status(
     Ok(CombinedRepositoryStatus {
         repository_present: true,
         head: snapshot.head.as_ref().map(|head| head.id.to_string()),
+        position: after.is_none().then_some(changes.position),
+        truncated: changes.truncated,
+        next,
         rows: rows
             .into_iter()
             .enumerate()
@@ -261,7 +271,9 @@ impl Selection {
         let files = snapshot.changes(read, directory, cancelled)?;
         self.verify_areas(&files)?;
 
-        let head = self.capture_head(read, &snapshot)?;
+        let head = self
+            .capture_head(read, &snapshot, MAX_DIFF_SIDE_BYTES)?
+            .into_diff_side();
         let index = comparison::captured_index_side(&read.repo, &snapshot.index, &self.index_path)?;
 
         let stored = match &working.side {
@@ -303,10 +315,13 @@ impl Selection {
         &self,
         read: &RepositoryRead<'_>,
         snapshot: &status::RepositorySnapshot<'_>,
-    ) -> Result<DiffSide, RpcError> {
+        limit: usize,
+    ) -> Result<comparison::CapturedSide, RpcError> {
         match &snapshot.head {
-            Some(commit) => comparison::tree_side(&read.repo, commit, &self.head_path),
-            None => Ok(DiffSide::Missing),
+            Some(commit) => {
+                comparison::capture_tree_side(&read.repo, commit, &self.head_path, limit)
+            }
+            None => Ok(comparison::CapturedSide::Missing),
         }
     }
 
@@ -352,11 +367,23 @@ impl Selection {
 }
 
 fn net_counts(head: &DiffSide, working: &DiffSide) -> Option<DiffLineCounts> {
-    let hunks = comparison::hunks(head, working)?;
-    Some(DiffLineCounts {
-        additions: hunks.iter().map(|hunk| hunk.new_end - hunk.new_start).sum(),
-        deletions: hunks.iter().map(|hunk| hunk.old_end - hunk.old_start).sum(),
+    comparison::line_diff(head, working).map(|diff| DiffLineCounts {
+        additions: diff.count_additions(),
+        deletions: diff.count_removals(),
     })
+}
+
+/// Names the list a page belongs to.
+fn list_digest(
+    snapshot: &status::RepositorySnapshot<'_>,
+    changes: &status::CombinedChanges,
+) -> Result<String, RpcError> {
+    let head = snapshot.head.as_ref().map(|head| head.id.to_string());
+    let list = serde_json::to_vec(&(head, &changes.files)).map_err(|_| unverifiable())?;
+    Ok(Sha256::digest(list)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 fn whitespace_counts(head: &DiffSide, working: &DiffSide) -> Option<DiffLineCounts> {

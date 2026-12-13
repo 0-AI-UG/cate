@@ -3,7 +3,7 @@ use crate::workspace::ReservedWorktrees;
 use crate::{
     AgentLaunchProfile, DocumentHandle, HistoricalCodexUsage, HistoricalUsageIncrement,
     TerminalSessions, UsagePrices,
-    agent_usage::{HistoricalClaudeUsage, HistoricalOpenCodeUsage, HistoricalPiUsage},
+    agent_usage::{HistoricalClaudeUsage, HistoricalOpenCodeUsage, HistoricalPiUsage, UsageWindow},
 };
 use cate_foundation::ConfinedDirectory;
 use cate_model::{AgentProvider, Document, WorktreeId, WorktreeStatus};
@@ -63,7 +63,8 @@ impl TrustHandle {
         document: &DocumentHandle,
         terminals: Option<&TerminalSessions>,
     ) -> Result<TrustedHistoricalCodexUsage, RpcError> {
-        self.open_configured_historical_usage(document, terminals, AgentProvider::Codex)
+        let window = UsageWindow::default();
+        self.open_configured_historical_usage(document, terminals, AgentProvider::Codex, window)
             .await
     }
 
@@ -81,6 +82,7 @@ impl TrustHandle {
         document: &DocumentHandle,
         terminals: Option<&TerminalSessions>,
         provider: AgentProvider,
+        window: UsageWindow,
     ) -> Result<TrustedHistoricalUsage, RpcError> {
         let Some(profile) =
             terminals.and_then(|sessions| sessions.configured_usage_profile(provider))
@@ -91,7 +93,7 @@ impl TrustHandle {
                 "historical usage provider is not configured",
             ));
         };
-        self.open_historical_usage(document, profile, provider)
+        self.open_historical_usage(document, profile, provider, window)
             .await
     }
 
@@ -100,6 +102,7 @@ impl TrustHandle {
         document: &DocumentHandle,
         profile: AgentLaunchProfile,
         provider: AgentProvider,
+        window: UsageWindow,
     ) -> Result<TrustedHistoricalUsage, RpcError> {
         let permit = self
             .inner
@@ -127,19 +130,20 @@ impl TrustHandle {
             let linked = scope.linked.keys().map(PathBuf::as_path);
             let reader = match provider {
                 AgentProvider::Codex => {
-                    HistoricalCodexUsage::discover_scoped(&profile, &root, linked)
+                    HistoricalCodexUsage::discover_scoped(&profile, &root, linked, window)
                         .map(Reader::Codex)
                 }
                 AgentProvider::ClaudeCode => {
-                    HistoricalClaudeUsage::discover_scoped(&profile, &root, linked)
+                    HistoricalClaudeUsage::discover_scoped(&profile, &root, linked, window)
                         .map(Reader::Claude)
                 }
                 AgentProvider::OpenCode => {
-                    HistoricalOpenCodeUsage::discover_scoped(&profile, &root, linked)
+                    HistoricalOpenCodeUsage::discover_scoped(&profile, &root, linked, window)
                         .map(Reader::OpenCode)
                 }
                 AgentProvider::Pi => {
-                    HistoricalPiUsage::discover_scoped(&profile, &root, linked).map(Reader::Pi)
+                    HistoricalPiUsage::discover_scoped(&profile, &root, linked, window)
+                        .map(Reader::Pi)
                 }
             }
             .map_err(usage_io)?;

@@ -8,6 +8,7 @@
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, metrics},
+    sidebar_menu::RowAction,
     worker::{Screen, Snapshot},
 };
 use crate::native_ui::design::ui_px;
@@ -223,6 +224,8 @@ pub(super) enum ThreadAction {
     Peek(DesktopWorkspace, PanelId),
     EndPeek,
     AgentSettings(DesktopWorkspace),
+    /// A sidebar row's action that needs its workspace shown.
+    Row(DesktopWorkspace, RowAction),
     /// Fold or unfold "Needs attention".
     ToggleAttention,
 }
@@ -277,7 +280,8 @@ impl ThreadSwitch {
     ) -> Option<Self> {
         let (ThreadAction::Reveal(to, _)
         | ThreadAction::Peek(to, _)
-        | ThreadAction::AgentSettings(to)) = action
+        | ThreadAction::AgentSettings(to)
+        | ThreadAction::Row(to, _)) = action
         else {
             return None;
         };

@@ -332,7 +332,7 @@ fn ending_the_last_remote_text_watch_releases_its_clean_buffer() {
             .unwrap();
         let opened = loop {
             if let Some(result) = client.take_editor_result(cate_desktop::FilesView::new(1)) {
-                let EditorValue::Head(head) = result.outcome.unwrap() else {
+                let Some(head) = result.outcome.unwrap().into_head() else {
                     panic!("the admitted observer must open a text buffer");
                 };
                 break head;
@@ -747,12 +747,15 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
         let open = text::Open {
             path: FilePath::Utf8("watched/note.txt".into()),
         };
-        let EditorValue::Head(opened) =
-            command(&mut first, EditorCommand::Open(open.clone())).await
+        let Some(opened) = command(&mut first, EditorCommand::Open(open.clone()))
+            .await
+            .into_head()
         else {
             panic!("missing first open head");
         };
-        let EditorValue::Head(joined) = command(&mut second, EditorCommand::Open(open)).await
+        let Some(joined) = command(&mut second, EditorCommand::Open(open))
+            .await
+            .into_head()
         else {
             panic!("missing second open head");
         };
@@ -760,7 +763,7 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
         second
             .watch_editor(cate_desktop::FilesView::new(1), joined.buffer, Some(joined))
             .unwrap();
-        let EditorValue::Head(draft) = command(
+        let Some(draft) = command(
             &mut first,
             EditorCommand::Edit(text::Edit {
                 buffer: opened.buffer,
@@ -773,7 +776,7 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("missing edit head");
         };
         assert_eq!(changed(&mut second).await, draft);
@@ -817,7 +820,7 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
         assert_capture(&mut first, &conflict, "local\nsecond\n", Some(external)).await;
         assert_capture(&mut second, &conflict, "local\nsecond\n", Some(external)).await;
 
-        let EditorValue::Head(merged) = command(
+        let Some(merged) = command(
             &mut second,
             EditorCommand::Resolve(text::Resolve {
                 buffer: conflict.buffer,
@@ -827,7 +830,7 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
             }),
         )
         .await
-        else {
+        .into_head() else {
             panic!("missing resolved head");
         };
         assert_eq!(changed(&mut first).await, merged);

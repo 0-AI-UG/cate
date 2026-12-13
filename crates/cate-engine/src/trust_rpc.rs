@@ -18,15 +18,19 @@ pub(crate) struct TrustService {
     conversations: crate::workspace::ConversationFeeds,
     live_usage: Mutex<LiveUsage>,
     historical_usage: Mutex<HistoricalUsage>,
+    /// Holds the draft a context preview opens in.
+    texts: crate::TextBuffers,
 }
 impl TrustService {
     pub(crate) fn new(
         handle: TrustHandle,
         document: DocumentHandle,
         terminals: Option<TerminalSessions>,
+        texts: crate::TextBuffers,
     ) -> Self {
         Self {
             handle,
+            texts,
             document: document.clone(),
             poll: Mutex::new(()),
             agent_poll: Mutex::new(()),
@@ -36,6 +40,30 @@ impl TrustService {
             live_usage: Mutex::default(),
             historical_usage: Mutex::new(HistoricalUsage::new(document, terminals)),
         }
+    }
+
+    async fn preview_context(
+        &self,
+        request: cate_protocol::agent_rpc::ContextPreviewRequest,
+    ) -> Result<cate_protocol::agent_rpc::ContextPreview, cate_protocol::RpcError> {
+        let text = self
+            .handle
+            .preview_relation_context(&self.document, request.panel.clone())
+            .await?;
+        let draft = match &text {
+            Some(text) if request.draft => Some(
+                crate::repository::worktrees::editor::draft_beside(
+                    self.handle.workspace_root(),
+                    &self.document,
+                    &request.panel,
+                    &self.texts,
+                    text.clone(),
+                )
+                .await?,
+            ),
+            _ => None,
+        };
+        Ok(cate_protocol::agent_rpc::ContextPreview { text, draft })
     }
 
     pub(crate) async fn agent_policy(&self, request: RpcRequest) -> Reply {
@@ -92,12 +120,7 @@ impl TrustService {
                 )
             }
             Ok(agent::Call::PreviewContext(request)) => {
-                let preview = self
-                    .handle
-                    .preview_relation_context(&self.document, request.panel)
-                    .await
-                    .map(|text| agent::ContextPreview { text });
-                prompt_reply::<agent::PreviewContext>(preview)
+                prompt_reply::<agent::PreviewContext>(self.preview_context(request).await)
             }
             Ok(agent::Call::ReadEditDiff(request)) => {
                 prompt_reply::<agent::ReadEditDiff>(self.handle.agent_edit_diff(request).await)

@@ -62,12 +62,10 @@ impl RunningHere {
         );
         tokio::time::timeout(REACH, async {
             while !matches!(client.state(), ReconnectState::Live { .. }) {
-                if matches!(
-                    client.state(),
-                    ReconnectState::Blocked { .. }
-                        | ReconnectState::Exhausted
-                        | ReconnectState::Stopped
-                ) {
+                // The first failure answers: nothing runs there.
+                if client.failure().is_some()
+                    || matches!(client.state(), ReconnectState::Stopped)
+                {
                     return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
                 }
                 client.step().await.map_err(io::Error::other)?;

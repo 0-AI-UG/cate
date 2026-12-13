@@ -13,7 +13,10 @@ use cate_model::{
 };
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DisplayId, IntoElement, Pixels, Render,
-    Subscription, Task, Window, WindowHandle, canvas, component::ActiveTheme, div, prelude::*,
+    Subscription, Task, Window, WindowHandle, canvas,
+    component::{ActiveTheme, input::SelectAll},
+    div,
+    prelude::*,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -42,6 +45,8 @@ pub(super) struct DockState {
     pub main_content: DisplayBounds,
     /// Each detached window's content area in screen coordinates.
     pub detached_content: BTreeMap<WindowId, DisplayBounds>,
+    /// Where each detached window is, with its title bar.
+    pub detached_frames: BTreeMap<WindowId, DisplayBounds>,
     /// The active canvas tool and its running drag, client-only.
     pub tool: super::tools::CanvasTool,
     pub background: Option<super::tools::BackgroundDrag>,
@@ -83,6 +88,7 @@ pub(super) struct DockState {
     pub peek: Option<super::peek::Peek>,
     /// Where the next created panel goes for a file drop.
     pub dropped_at: Option<super::dropped_files::DroppedAt>,
+    pub terminal_drops: super::drop_hint::TerminalDrops,
     /// This client's node locks and stacking order, and the open grab-strip
     /// menu.
     pub node_order: super::node_menu::NodeOrder,
@@ -113,8 +119,11 @@ pub(super) struct DockState {
     pub demand: DockDemand,
     /// The canvas view, built before the stack that shows it.
     pub canvas_area: RefCell<Option<AnyElement>>,
+    /// The other canvases shown now, built the same way.
+    pub second_areas: RefCell<BTreeMap<CanvasId, AnyElement>>,
     pub canvas_visible: bool,
-    pub maximized: Option<DockId>,
+    /// The stack each window shows alone.
+    pub maximized: BTreeMap<WindowId, DockId>,
     pub shown_canvas: Option<CanvasId>,
     pub spring: Option<(DockId, PanelId, Task<()>)>,
     /// The tab whose title is being renamed in place.
@@ -126,6 +135,7 @@ pub(super) struct DockState {
     pub minimap_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The camera this client last used on each canvas: origin and zoom.
     pub cameras: BTreeMap<CanvasId, (cate_model::Point, f64)>,
+    pub stored_cameras: super::view_memory::StoredCameras,
     /// Native windows of detached document windows; `None` while opening.
     pub detached: BTreeMap<WindowId, Option<WindowHandle<super::detached::DetachedWindow>>>,
     /// What each detached window shows.
@@ -153,6 +163,14 @@ impl DisplayBounds {
         Self {
             display: window.display(cx).map(|display| display.id()),
             bounds: content_bounds(window),
+        }
+    }
+
+    /// All of `window` on its display.
+    pub(super) fn frame(window: &Window, cx: &App) -> Self {
+        Self {
+            display: window.display(cx).map(|display| display.id()),
+            bounds: window.bounds(),
         }
     }
 
@@ -276,7 +294,7 @@ impl WorkspaceCanvas {
             dock,
             full,
             preview,
-            self.dock_state.maximized.as_ref(),
+            self.dock_state.maximized.get(&WindowId::main()),
         ))
     }
 
@@ -330,28 +348,58 @@ impl WorkspaceCanvas {
     /// Maximizing applies to a stack among others in the main window, or the
     /// maximized one.
     pub(super) fn can_toggle_maximized(&self, stack: &DockId) -> bool {
-        self.main_dock().is_some_and(|dock| {
-            find_stack(dock, stack).is_some()
-                && (matches!(dock, Dock::Split { .. })
-                    || self.dock_state.maximized.as_ref() == Some(stack))
+        self.window_of_stack(stack)
+            .is_some_and(|(_, dock)| matches!(dock, Dock::Split { .. }) || self.is_maximized(stack))
+    }
+
+    pub(super) fn is_maximized(&self, stack: &DockId) -> bool {
+        self.dock_state
+            .maximized
+            .values()
+            .any(|shown| shown == stack)
+    }
+
+    /// The window whose dock has `stack`, and that dock.
+    fn window_of_stack(&self, stack: &DockId) -> Option<(&WindowId, &Dock)> {
+        self.document.windows.iter().find_map(|(id, window)| {
+            let dock = window.dock.as_ref()?;
+            find_stack(dock, stack).map(|_| (id, dock))
         })
     }
 
+    /// The stacks and dividers of any window's dock, at `full`, with the
+    /// ratios of the split being dragged.
+    pub(super) fn dock_frames_of<'a>(
+        &self,
+        id: &WindowId,
+        dock: &'a Dock,
+        full: Rect,
+        preview: Option<(&DockId, &'a [f64])>,
+    ) -> DockFrames<'a> {
+        window_stack_frames(dock, full, preview, self.dock_state.maximized.get(id))
+    }
+
     pub(super) fn toggle_stack_maximized(&mut self, stack: &DockId, cx: &mut Context<Self>) {
-        let maximized = &mut self.dock_state.maximized;
-        *maximized = (maximized.as_ref() != Some(stack)).then(|| stack.clone());
+        let Some(window) = self.window_of_stack(stack).map(|(id, _)| id.clone()) else {
+            return;
+        };
+        if self.is_maximized(stack) {
+            self.dock_state.maximized.remove(&window);
+        } else {
+            self.dock_state.maximized.insert(window, stack.clone());
+        }
         cx.notify();
     }
 
-    /// Forgets a maximized stack that no longer exists.
+    /// Forgets maximized stacks that no longer exist.
     fn reconcile_maximized(&mut self) {
-        if let Some(stack) = &self.dock_state.maximized
-            && self
-                .main_dock()
-                .is_none_or(|dock| find_stack(dock, stack).is_none())
-        {
-            self.dock_state.maximized = None;
-        }
+        let windows = &self.document.windows;
+        self.dock_state.maximized.retain(|id, stack| {
+            windows
+                .get(id)
+                .and_then(|window| window.dock.as_ref())
+                .is_some_and(|dock| find_stack(dock, stack).is_some())
+        });
     }
 
     /// Measures the canvas scene; place it inside the scene element.
@@ -370,13 +418,13 @@ impl WorkspaceCanvas {
         .into_any_element()
     }
 
-    fn window_stack_controls(
+    pub(super) fn window_stack_controls(
         &self,
         stack: &DockId,
         splits: bool,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let maximized = self.dock_state.maximized.as_ref() == Some(stack);
+        let maximized = self.is_maximized(stack);
         if !splits && !maximized {
             return Vec::new();
         }
@@ -438,6 +486,7 @@ impl Render for WorkspaceCanvas {
         self.render_prelude(window, cx);
         self.reconcile_detached_windows(cx);
         self.reconcile_maximized();
+        self.clear_terminal_drops(window);
         let background = cx.theme().background;
         let mut root = div()
             .id("workspace-dock")
@@ -448,8 +497,14 @@ impl Render for WorkspaceCanvas {
             .bg(background)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(|view, _: &SelectAll, _, cx| {
+                if !view.select_all_in_terminal(cx) {
+                    cx.propagate();
+                }
+            }))
             .on_key_up(cx.listener(Self::key_up))
             .on_drop(Self::file_drop_listener(cx))
+            .on_drop(Self::files_rows_listener(cx))
             .child(self.node_drag_capture(cx));
         let document = Arc::clone(&self.document);
         let Some(dock) = document
@@ -492,6 +547,17 @@ impl Render for WorkspaceCanvas {
                 PanelKind::Canvas if self.shows_canvas(panel) => canvas_shown = true,
                 _ => {}
             }
+        }
+        let seconds = self.second_canvases(window);
+        for second in &seconds {
+            self.demand_second_canvas(second, &mut demand, window);
+        }
+        for second in &seconds {
+            let area = self.render_second_canvas(second, &demand, window, cx);
+            self.dock_state
+                .second_areas
+                .borrow_mut()
+                .insert(second.0.clone(), area);
         }
         let terminals: BTreeSet<_> = demand.terminals.iter().cloned().collect();
         let browsers = demand.browsers.clone();
@@ -542,7 +608,9 @@ impl Render for WorkspaceCanvas {
             root = root.child(placeholder("No panel", cx.theme().muted_foreground));
         }
         self.dock_state.canvas_area.borrow_mut().take();
-        root.children(self.panel_drop_overlay(cx))
+        self.dock_state.second_areas.borrow_mut().clear();
+        root.child(self.dock_drop_hint(Rc::clone(&self.dock_state.scene), cx))
+            .children(self.panel_drop_overlay(cx))
             .children(self.node_drag_overlay())
             .into_any_element()
     }

@@ -3,7 +3,9 @@
 //! showing another workspace never looks like leaving. Nothing here starts a
 //! runtime.
 
-use super::{DesktopWorkspace, DesktopWorkspaceConnection};
+use super::{
+    ConnectionHints, DesktopWorkspace, DesktopWorkspaceConnection, connection_hints::checked,
+};
 use crate::{AgentNotificationSnapshot, LocalReconnectSession};
 use cate_client::{PresenceView, ReconnectState};
 use cate_model::Document;
@@ -11,7 +13,12 @@ use cate_protocol::{
     notification_rpc::NotificationSnapshot, presence_rpc::Attention, runtime_rpc::LeaveOutcome,
     terminal_rpc::TerminalCatalog,
 };
-use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
@@ -61,40 +68,60 @@ enum Command {
 }
 
 struct Kept {
+    id: u64,
     key: DesktopWorkspace,
     commands: mpsc::Sender<Command>,
     driver: JoinHandle<io::Result<Option<DesktopWorkspaceConnection>>>,
 }
 
-/// The kept connections of one window.
-pub struct OpenWorkspaces {
+#[derive(Default)]
+struct Connections {
     kept: Vec<Kept>,
-    states: watch::Sender<BTreeMap<u64, OpenWorkspace>>,
     next: u64,
+    /// What the window opened, showed or closed itself.
+    taken: Vec<DesktopWorkspace>,
+}
+
+/// The kept connections of one window. Clones reach the same ones.
+#[derive(Clone)]
+pub struct OpenWorkspaces {
+    connections: Arc<Mutex<Connections>>,
+    states: watch::Sender<BTreeMap<u64, OpenWorkspace>>,
+    hints: ConnectionHints,
 }
 
 impl Default for OpenWorkspaces {
     fn default() -> Self {
-        Self {
-            kept: Vec::new(),
-            states: watch::channel(BTreeMap::new()).0,
-            next: 0,
-        }
+        Self::new(ConnectionHints::default())
     }
 }
 
 impl OpenWorkspaces {
+    /// `hints` say when every kept connection checks itself.
+    pub fn new(hints: ConnectionHints) -> Self {
+        Self {
+            connections: Arc::default(),
+            states: watch::channel(BTreeMap::new()).0,
+            hints,
+        }
+    }
+
+    fn connections(&self) -> MutexGuard<'_, Connections> {
+        self.connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Every kept workspace, in the order it stopped being shown.
     pub fn subscribe(&self) -> watch::Receiver<BTreeMap<u64, OpenWorkspace>> {
         self.states.subscribe()
     }
 
     pub fn contains(&self, workspace: &DesktopWorkspace) -> bool {
-        self.kept.iter().any(|kept| kept.key == *workspace)
-    }
-
-    pub fn workspaces(&self) -> impl Iterator<Item = &DesktopWorkspace> {
-        self.kept.iter().map(|kept| &kept.key)
+        self.connections()
+            .kept
+            .iter()
+            .any(|kept| kept.key == *workspace)
     }
 
     /// Keeps the connection of a workspace the window stops showing. It
@@ -106,22 +133,45 @@ impl OpenWorkspaces {
             return Ok(());
         };
         client.persist().await.map_err(io::Error::other)?;
-        client.enable_presence().map_err(io::Error::other)?;
-        client
-            .publish_presence(
-                PresenceView {
-                    viewed: Default::default(),
-                    focused: None,
-                    attention: Attention::Away,
-                },
-                false,
-            )
-            .map_err(io::Error::other)?;
+        show_nothing(client)?;
         client.retry().map_err(io::Error::other)?;
-        let id = self.next;
-        self.next += 1;
+        self.insert(&mut self.connections(), connection);
+        Ok(())
+    }
+
+    /// Whether the window has not opened, shown or closed `workspace` itself.
+    pub fn may_attach(&self, workspace: &DesktopWorkspace) -> bool {
+        let connections = self.connections();
+        !connections.taken.contains(workspace)
+            && !connections.kept.iter().any(|kept| kept.key == *workspace)
+    }
+
+    /// Keeps a connection made in the background. One the window opened or
+    /// closed in the meantime ends without leaving.
+    pub fn attach(&self, mut connection: DesktopWorkspaceConnection) -> io::Result<bool> {
+        let workspace = connection.location();
+        let Some(client) = connection.client_mut() else {
+            return Ok(false);
+        };
+        show_nothing(client)?;
+        let mut connections = self.connections();
+        if connections.taken.contains(&workspace)
+            || connections.kept.iter().any(|kept| kept.key == workspace)
+        {
+            client.stop();
+            return Ok(false);
+        }
+        self.insert(&mut connections, connection);
+        Ok(true)
+    }
+
+    fn insert(&self, connections: &mut Connections, mut connection: DesktopWorkspaceConnection) {
+        let workspace = connection.location();
+        let id = connections.next;
+        connections.next += 1;
         let (commands, receiver) = mpsc::channel(4);
         let states = self.states.clone();
+        let hints = self.hints.subscribe();
         states.send_modify(|states| {
             states.insert(
                 id,
@@ -137,18 +187,18 @@ impl OpenWorkspaces {
                 },
             );
         });
-        self.kept.push(Kept {
+        connections.kept.push(Kept {
+            id,
             key: workspace,
             commands,
             driver: tokio::spawn(async move {
-                let result = drive(&mut connection, receiver, &states, id).await;
+                let result = drive(&mut connection, receiver, hints, &states, id).await;
                 states.send_modify(|states| {
                     states.remove(&id);
                 });
                 result.map(|show| show.then_some(connection))
             }),
         });
-        Ok(())
     }
 
     /// Ends a kept connection without leaving, before the window shows the
@@ -163,24 +213,23 @@ impl OpenWorkspaces {
         &mut self,
         workspace: &DesktopWorkspace,
     ) -> io::Result<Option<DesktopWorkspaceConnection>> {
-        let Some(index) = self.kept.iter().position(|kept| kept.key == *workspace) else {
+        let Some((id, commands)) = self
+            .connections()
+            .kept
+            .iter()
+            .find(|kept| kept.key == *workspace)
+            .map(|kept| (kept.id, kept.commands.clone()))
+        else {
             return Ok(None);
         };
         let (reply, ready) = oneshot::channel();
-        if self.kept[index]
-            .commands
-            .send(Command::Show(reply))
-            .await
-            .is_err()
-            || !matches!(ready.await, Ok(true))
-        {
+        if commands.send(Command::Show(reply)).await.is_err() || !matches!(ready.await, Ok(true)) {
             return Ok(None);
         }
-        self.kept
-            .remove(index)
-            .driver
-            .await
-            .map_err(io::Error::other)?
+        let Some(kept) = self.remove(|kept| kept.id == id) else {
+            return Ok(None);
+        };
+        kept.driver.await.map_err(io::Error::other)?
     }
 
     /// What leaving these kept workspaces, or all of them, would end. A
@@ -189,19 +238,24 @@ impl OpenWorkspaces {
         &self,
         workspaces: Option<&[DesktopWorkspace]>,
     ) -> Vec<(DesktopWorkspace, LeaveOutcome)> {
+        let wanted: Vec<_> = self
+            .connections()
+            .kept
+            .iter()
+            .filter(|kept| workspaces.is_none_or(|wanted| wanted.contains(&kept.key)))
+            .map(|kept| (kept.key.clone(), kept.commands.clone()))
+            .collect();
         let mut asked = Vec::new();
-        for kept in &self.kept {
-            if workspaces.is_none_or(|wanted| wanted.contains(&kept.key)) {
-                let (reply, outcome) = oneshot::channel();
-                if kept.commands.send(Command::WhenLeft(reply)).await.is_ok() {
-                    asked.push((&kept.key, outcome));
-                }
+        for (workspace, commands) in wanted {
+            let (reply, outcome) = oneshot::channel();
+            if commands.send(Command::WhenLeft(reply)).await.is_ok() {
+                asked.push((workspace, outcome));
             }
         }
         let mut outcomes = Vec::new();
         for (workspace, outcome) in asked {
             if let Ok(Some(outcome)) = outcome.await {
-                outcomes.push((workspace.clone(), outcome));
+                outcomes.push((workspace, outcome));
             }
         }
         outcomes
@@ -223,29 +277,64 @@ impl OpenWorkspaces {
     }
 
     async fn end_all(&mut self, leave: bool) -> io::Result<()> {
-        for kept in &self.kept {
+        let kept = std::mem::take(&mut self.connections().kept);
+        for kept in &kept {
             let _ = kept.commands.send(Command::End { leave }).await;
         }
         let mut result = Ok(());
-        for kept in self.kept.drain(..) {
+        for kept in kept {
             result = result.and(kept.driver.await.map_err(io::Error::other)?.map(|_| ()));
         }
         result
     }
 
     async fn end(&mut self, workspace: &DesktopWorkspace, leave: bool) -> io::Result<()> {
-        let Some(index) = self.kept.iter().position(|kept| kept.key == *workspace) else {
+        let Some(kept) = self.remove(|kept| kept.key == *workspace) else {
+            self.take(workspace);
             return Ok(());
         };
-        let kept = self.kept.remove(index);
         let _ = kept.commands.send(Command::End { leave }).await;
         kept.driver.await.map_err(io::Error::other)?.map(|_| ())
     }
+
+    /// From now on only the window itself connects to `workspace`.
+    fn take(&self, workspace: &DesktopWorkspace) {
+        let mut connections = self.connections();
+        if !connections.taken.contains(workspace) {
+            connections.taken.push(workspace.clone());
+        }
+    }
+
+    fn remove(&self, matches: impl Fn(&Kept) -> bool) -> Option<Kept> {
+        let mut connections = self.connections();
+        let index = connections.kept.iter().position(matches)?;
+        let kept = connections.kept.remove(index);
+        if !connections.taken.contains(&kept.key) {
+            connections.taken.push(kept.key.clone());
+        }
+        Some(kept)
+    }
+}
+
+/// The runtime lists this device without a view in the workspace.
+fn show_nothing(client: &mut LocalReconnectSession) -> io::Result<()> {
+    client.enable_presence().map_err(io::Error::other)?;
+    client
+        .publish_presence(
+            PresenceView {
+                viewed: Default::default(),
+                focused: None,
+                attention: Attention::Away,
+            },
+            false,
+        )
+        .map_err(io::Error::other)
 }
 
 async fn drive(
     connection: &mut DesktopWorkspaceConnection,
     mut commands: mpsc::Receiver<Command>,
+    mut hints: watch::Receiver<u64>,
     states: &watch::Sender<BTreeMap<u64, OpenWorkspace>>,
     id: u64,
 ) -> io::Result<bool> {
@@ -261,6 +350,10 @@ async fn drive(
             biased;
             // The window is gone without a close or quit.
             command = commands.recv() => command.unwrap_or(Command::End { leave: false }),
+            () = checked(&mut hints), if !failed => {
+                failed = client.wake().is_err();
+                continue;
+            }
             _ = refresh.tick() => {
                 let _ = client.refresh_terminals();
                 continue;
@@ -307,10 +400,7 @@ async fn until_live(client: &mut LocalReconnectSession) {
     let _ = tokio::time::timeout(RECONNECT, async {
         while !matches!(
             client.state(),
-            ReconnectState::Live { .. }
-                | ReconnectState::Blocked { .. }
-                | ReconnectState::Exhausted
-                | ReconnectState::Stopped
+            ReconnectState::Live { .. } | ReconnectState::Blocked { .. } | ReconnectState::Stopped
         ) && client.step().await.is_ok()
         {}
     })
@@ -329,7 +419,7 @@ fn publish(
     let connected = matches!(client.state(), ReconnectState::Live { .. });
     let ended = matches!(
         client.state(),
-        ReconnectState::Blocked { .. } | ReconnectState::Exhausted | ReconnectState::Stopped
+        ReconnectState::Blocked { .. } | ReconnectState::Stopped
     );
     let document = client
         .session()

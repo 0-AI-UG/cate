@@ -10,7 +10,13 @@ crate::rpc::methods! {
 pub struct ScreenNext {
     pub view: u64,
     pub terminal: u64,
+    /// Rows above the live screen to start at. From then on the view keeps
+    /// its lines while output arrives; 0 follows the live screen.
     pub history_offset: u16,
+    /// The `scrolled_lines` of the frame the offset was measured on, so
+    /// output since then does not move the lines. Absent: measured now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_at: Option<u64>,
     pub after: Option<Cursor>,
     /// The viewer does not show this view now (the app is in
     /// the background).
@@ -25,7 +31,12 @@ impl ScreenNext {
             && self
                 .after
                 .as_ref()
-                .is_none_or(|c| c.terminal == self.terminal && c.viewport <= self.history_offset)
+                .is_none_or(|c| c.terminal == self.terminal && self.admits(c.viewport))
+    }
+    /// Whether a screen of this view can sit `viewport` rows above live.
+    fn admits(&self, viewport: u16) -> bool {
+        viewport <= crate::terminal_screen::MAX_HISTORY_OFFSET
+            && (viewport == 0 || self.history_offset > 0)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

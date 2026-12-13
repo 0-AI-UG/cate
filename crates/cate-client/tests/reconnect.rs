@@ -14,55 +14,72 @@ fn dial(controller: &mut ReconnectController, now: Duration) -> ConnectionAttemp
     attempt
 }
 #[test]
-fn retry_budget_bounds_backoff_and_hint_storms_cannot_restart_exhausted_or_stopped_work() {
+fn an_unreachable_runtime_is_retried_without_end_at_a_bounded_rate() {
     let mut policy = ReconnectController::new();
     policy.start(ms(0)).unwrap();
     let mut now = ms(0);
-    let mut attempt = dial(&mut policy, now);
-    let first = attempt;
-    for count in 1..=8 {
-        assert!(
-            policy
-                .failed(
-                    attempt,
-                    now,
-                    Failure::Unavailable,
-                    if count % 2 == 0 { u16::MAX } else { 0 }
-                )
-                .unwrap()
-        );
-        assert_eq!(policy.failures(), count);
-        if count < 8 {
-            let State::Waiting { retry_at } = policy.state() else {
-                panic!("missing backoff");
-            };
-            assert!((ms(200)..=ms(8000)).contains(&(retry_at - now)));
-            assert_eq!(policy.tick(retry_at - ms(1)).unwrap(), Action::None);
-            now = retry_at;
-            let next = dial(&mut policy, now);
-            assert_ne!(next, attempt);
-            attempt = next;
-        }
-    }
-    assert_eq!(policy.state(), State::Exhausted);
-    assert_eq!(policy.tick(ms(59_000)).unwrap(), Action::None);
-    assert!(!policy.wake(ms(59_000)).unwrap());
-    assert!(policy.wake(ms(60_000)).unwrap());
-    let next = dial(&mut policy, ms(60_000));
-    assert_ne!(next, first);
-    assert!(
+    let mut seen = Vec::new();
+    let mut delays = Vec::new();
+    // Far more failures than a counter of a few bits could hold.
+    for round in 0..600 {
+        let attempt = dial(&mut policy, now);
+        assert!(!seen.contains(&attempt));
+        seen.push(attempt);
+        let jitter = if round % 2 == 0 { u16::MAX } else { 0 };
         policy
-            .failed(next, ms(60_000), Failure::Timeout, 0)
-            .unwrap()
+            .failed(attempt, now, Failure::Unavailable, jitter)
+            .unwrap();
+        let State::Waiting { retry_at } = policy.state() else {
+            panic!(
+                "retrying ended after {round} failures: {:?}",
+                policy.state()
+            );
+        };
+        delays.push(retry_at - now);
+        assert_eq!(policy.tick(retry_at - ms(1)).unwrap(), Action::None);
+        now = retry_at;
+    }
+    assert!(delays[0] <= ms(300));
+    assert!(
+        delays[10..]
+            .iter()
+            .all(|delay| (ms(24_000)..=ms(30_000)).contains(delay))
     );
-    assert_eq!(policy.failures(), 1);
-    assert!(!policy.wake(ms(60_100)).unwrap());
     policy.stop();
-    assert!(!policy.wake(ms(200_000)).unwrap());
-    assert_eq!(policy.tick(ms(300_000)).unwrap(), Action::None);
+    assert!(!policy.wake(now + ms(60_000)).unwrap());
+    assert_eq!(policy.tick(now + ms(90_000)).unwrap(), Action::None);
     assert_eq!(policy.state(), State::Stopped);
-    policy.start(ms(300_000)).unwrap();
-    assert_ne!(dial(&mut policy, ms(300_000)), next);
+}
+#[test]
+fn a_wake_hint_dials_at_once_and_starts_the_backoff_over() {
+    let mut policy = ReconnectController::new();
+    policy.start(ms(0)).unwrap();
+    let mut now = ms(0);
+    for _ in 0..12 {
+        let attempt = dial(&mut policy, now);
+        policy.failed(attempt, now, Failure::Timeout, 0).unwrap();
+        now = policy.next_wake().unwrap();
+    }
+    let attempt = dial(&mut policy, now);
+    policy.failed(attempt, now, Failure::Timeout, 0).unwrap();
+    now += ms(100);
+    assert!(policy.wake(now).unwrap());
+    let attempt = dial(&mut policy, now);
+    policy.failed(attempt, now, Failure::Timeout, 0).unwrap();
+    assert!(policy.next_wake().unwrap() - now <= ms(300));
+
+    // A dial under way keeps its attempt; only what follows it is quick.
+    for _ in 0..12 {
+        now = policy.next_wake().unwrap();
+        let attempt = dial(&mut policy, now);
+        policy.failed(attempt, now, Failure::Timeout, 0).unwrap();
+    }
+    now = policy.next_wake().unwrap();
+    let attempt = dial(&mut policy, now);
+    assert!(!policy.wake(now).unwrap());
+    assert_eq!(policy.current_attempt(), Some(attempt));
+    policy.failed(attempt, now, Failure::Timeout, 0).unwrap();
+    assert!(policy.next_wake().unwrap() - now <= ms(300));
 }
 #[test]
 fn handshakes_and_brief_live_periods_cannot_erase_flapping_failure_history() {
@@ -157,7 +174,5 @@ fn permanent_failures_require_explicit_user_retry_and_wake_hints_are_throttled()
         .failed(second, ms(100), Failure::Timeout, u16::MAX)
         .unwrap();
     assert!(!policy.wake(ms(200)).unwrap());
-    assert_eq!(policy.failures(), 2);
     assert!(policy.wake(ms(5100)).unwrap());
-    assert_eq!(policy.failures(), 2);
 }

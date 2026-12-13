@@ -223,14 +223,15 @@ async fn command(
 }
 
 async fn open(session: &mut LocalDocumentSession, name: &str) -> text::Head {
-    let EditorValue::Head(head) = command(
+    let Some(head) = command(
         session,
         EditorCommand::Open(text::Open {
             path: FilePath::Utf8(name.into()),
         }),
     )
     .await
-    .unwrap() else {
+    .unwrap()
+    .into_head() else {
         panic!("expected a text head");
     };
     head
@@ -263,7 +264,11 @@ fn append(head: &text::Head, input: &str) -> EditorCommand {
 }
 
 async fn edit(session: &mut LocalDocumentSession, head: &text::Head, input: &str) -> text::Head {
-    let EditorValue::Head(head) = command(session, append(head, input)).await.unwrap() else {
+    let Some(head) = command(session, append(head, input))
+        .await
+        .unwrap()
+        .into_head()
+    else {
         panic!("expected the edited text head");
     };
     assert!(head.dirty);
@@ -673,7 +678,7 @@ async fn concurrent_typing_from_one_frontier_converges_over_a_deliberately_slow_
         command(&mut pair.a, append(&initial, "fast-side")),
         command(&mut pair.b, append(&initial, "slow-side")),
     );
-    let EditorValue::Head(fast) = fast.unwrap() else {
+    let Some(fast) = fast.unwrap().into_head() else {
         panic!("the direct edit did not complete");
     };
     let slow_failure = slow.err();

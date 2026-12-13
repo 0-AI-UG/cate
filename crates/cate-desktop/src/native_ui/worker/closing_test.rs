@@ -19,7 +19,8 @@ fn type_text(
             revision,
             basis,
             text: Some(text.into()),
-            save: None,
+            base: Arc::default(),
+save: None,
         };
         drafts.insert(
             editor,

@@ -18,9 +18,9 @@ use cate_protocol::{
     terminal_screen::{Frame, Size, modes},
 };
 use gpui_kit::{
-    AccessibleAction, AnyElement, AnyView, ClickEvent, Context, Entity, FocusHandle, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
-    Subscription, Task, Window,
+    AccessibleAction, AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Role, Subscription, Task, Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -47,6 +47,7 @@ mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, page_key};
 mod detached;
 pub(super) use detached::DetachedWindow;
+mod drop_hint;
 mod dropped_files;
 mod editor_close;
 mod editor_panel;
@@ -69,12 +70,14 @@ mod reveal;
 mod review_panel;
 mod review_terminal;
 pub(super) mod screenshots;
+mod second_canvas;
 mod shortcuts;
 mod surface_picker;
 mod tab_menu;
 mod terminal_caption;
 mod terminal_clipboard;
 mod terminal_close;
+pub(super) mod view_memory;
 #[cfg(test)]
 pub(super) use terminal_close::close_asks as terminal_close_asks;
 #[cfg(test)]
@@ -87,6 +90,7 @@ mod terminal_ime;
 mod terminal_links;
 mod terminal_navigation;
 mod terminal_open_focus;
+mod terminal_panel_fit;
 mod terminal_scrollback;
 mod terminal_selection;
 mod toolbar;
@@ -135,6 +139,8 @@ pub(super) struct WorkspaceCanvas {
     dock_state: window_dock::DockState,
     snap_to_grid: bool,
     grid_style: cate_desktop::CanvasGridStyle,
+    /// Panels take a wash of their checkout's color (Electron `worktreeTint`).
+    worktree_wash: bool,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
     /// The agent session a Review panel filters to once it lists it; the
@@ -142,8 +148,11 @@ pub(super) struct WorkspaceCanvas {
     pending_review_source: Option<(Option<PanelId>, cate_protocol::terminal_rpc::SessionId)>,
     /// Fails `pending_review_source` if Review never lists the session.
     pending_review_deadline: Option<gpui_kit::Task<()>>,
-    /// The terminal whose connected context is previewed.
-    agent_context_preview: Option<PanelId>,
+    /// Whether the workspace connects panels (`panelRelationsEnabled`).
+    relations_enabled: bool,
+    /// Terminals whose agent just got connected context, until the note of it
+    /// goes.
+    context_sent: BTreeMap<PanelId, std::time::Instant>,
     /// The terminal whose agent changes Review never opened.
     agent_changes_failed: Option<PanelId>,
     agents: Arc<super::agent_spawn::AgentSpawnScreen>,
@@ -192,6 +201,8 @@ pub(super) struct WorkspaceCanvas {
     terminal_link: Option<PendingLink>,
     /// The last drawn surface of each terminal, for its tab menu's fit.
     terminal_surfaces: RefCell<BTreeMap<PanelId, Rc<TerminalSurface>>>,
+    /// The grid each shown terminal was fitted to.
+    terminal_fits: RefCell<BTreeMap<PanelId, terminal_panel_fit::PanelFit>>,
     canvas: Option<CanvasId>,
     selection: BTreeSet<NodeId>,
     focus: FocusHandle,
@@ -268,10 +279,12 @@ impl WorkspaceCanvas {
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
             grid_style: Default::default(),
+            worktree_wash: false,
             placement_picker: true,
             pending_review_source: None,
             pending_review_deadline: None,
-            agent_context_preview: None,
+            relations_enabled: true,
+            context_sent: BTreeMap::new(),
             agent_changes_failed: None,
             agents: Arc::default(),
             agent_activity: None,
@@ -312,6 +325,7 @@ impl WorkspaceCanvas {
             terminal_link_hover: None,
             terminal_link: None,
             terminal_surfaces: RefCell::default(),
+            terminal_fits: RefCell::default(),
             canvas: None,
             selection: BTreeSet::new(),
             focus: cx.focus_handle().tab_stop(true),
@@ -398,6 +412,11 @@ impl WorkspaceCanvas {
         });
         self.copy_terminal_clipboards(&terminals, cx);
         self.terminals = terminals;
+        // A terminal shown again takes its panel's grid again.
+        let shown = &self.terminals;
+        self.terminal_fits
+            .get_mut()
+            .retain(|panel, _| shown.get(panel).is_some_and(|pane| pane.frame.is_some()));
         self.reconcile_terminal_caption();
         self.retire_terminal_link_if_replaced();
         if self.terminal_selection.as_ref().is_some_and(|selection| {
@@ -448,15 +467,18 @@ impl WorkspaceCanvas {
         {
             self.selection
                 .retain(|selected| canvas.nodes.contains_key(selected));
-            self.dock_state
-                .node_order
-                .retain(|node| canvas.nodes.contains_key(node));
-            self.dock_state
-                .pressed_panes
-                .retain(|node, _| canvas.nodes.contains_key(node));
         } else {
             self.selection.clear();
         }
+        // Every canvas keeps its own, shown or not.
+        let canvases = &self.document.canvases;
+        let live = |node: &NodeId| {
+            canvases
+                .values()
+                .any(|canvas| canvas.nodes.contains_key(node))
+        };
+        self.dock_state.node_order.retain(live);
+        self.dock_state.pressed_panes.retain(|node, _| live(node));
     }
 
     fn select_canvas(&mut self, canvas: Option<CanvasId>) {
@@ -593,6 +615,20 @@ impl WorkspaceCanvas {
         }
     }
 
+    pub(super) fn update_relations(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.relations_enabled != enabled {
+            self.relations_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn update_worktree_wash(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.worktree_wash != enabled {
+            self.worktree_wash = enabled;
+            cx.notify();
+        }
+    }
+
     pub fn update_snapping(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.snap_to_grid != enabled {
             self.snap_to_grid = enabled;
@@ -696,7 +732,7 @@ impl WorkspaceCanvas {
             cx.stop_propagation();
             return;
         }
-        if self.terminal_scrollback_key(event, cx) {
+        if self.terminal_select_all_key(event, cx) || self.terminal_scrollback_key(event) {
             cx.stop_propagation();
             return;
         }
@@ -921,7 +957,9 @@ impl WorkspaceCanvas {
                                 return;
                             }
                         }
-                        if !scrolling && view.start_terminal_selection(&surface, event, writable) {
+                        if !scrolling
+                            && view.start_terminal_selection(&surface, event, writable, cx)
+                        {
                             view.focus_terminal(&surface.panel, &node, window, cx);
                             cx.stop_propagation();
                         } else if writable && let Some(grid) = surface.grid.get() {
@@ -1039,6 +1077,7 @@ impl WorkspaceCanvas {
                 });
             if writable {
                 body = body
+                    .child(self.terminal_drop_hint(cx))
                     .role(Role::Button)
                     .aria_label("Focus terminal")
                     .on_a11y_action(AccessibleAction::Click, {
@@ -1076,43 +1115,72 @@ impl WorkspaceCanvas {
             }
             body = body
                 .relative()
-                .children(terminal_scrollback::scroll_thumb(frame, cx));
+                .children(terminal_scrollback::scroll_thumb(frame, cx))
+                .children(self.terminal_drag_capture(&surface, cx));
             let status_line =
                 self.agent_status_line(id, Some((&surface.panel, &surface.frame.cursor)), cx);
+            let (area, find) = (Rc::default(), Rc::default());
+            let measure_area = terminal_panel_fit::measure(&area);
+            let find_controls = find_controls.map(|controls| {
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(controls)
+                    .child(terminal_panel_fit::measure(&find))
+            });
+            let room = self.terminal_room(id, node.as_ref(), area, find, cx);
+            let fitted = self.terminal_fit_observer(id, &frame.cursor, cx);
+            let screen = body.child(terminal::screen(
+                Arc::clone(frame),
+                highlight,
+                selection,
+                link_hover,
+                Rc::clone(&surface.grid),
+                room,
+                {
+                    let fit = Rc::clone(&surface.fit);
+                    move |size, cx: &mut App| {
+                        fit.set(Some(size));
+                        fitted(size, cx);
+                    }
+                },
+                (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone()),
+                move |caret, window, cx| {
+                    if let Some(scope) = ime_scope
+                        && focus.is_focused(window)
+                        && let Some(discard) = terminal_ime::capture_discard(window, cx)
+                    {
+                        window.handle_input(
+                            &focus,
+                            terminal_ime::Handler {
+                                canvas,
+                                scope,
+                                displayed,
+                                caret,
+                                discard,
+                            },
+                            cx,
+                        );
+                    }
+                },
+            ));
             return div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
                 .children(find_controls)
-                .child(body.child(terminal::screen(
-                    Arc::clone(frame),
-                    highlight,
-                    selection,
-                    link_hover,
-                    Rc::clone(&surface.grid),
-                    Rc::clone(&surface.fit),
-                    (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone()),
-                    move |caret, window, cx| {
-                        if let Some(scope) = ime_scope
-                            && focus.is_focused(window)
-                            && let Some(discard) = terminal_ime::capture_discard(window, cx)
-                        {
-                            window.handle_input(
-                                &focus,
-                                terminal_ime::Handler {
-                                    canvas,
-                                    scope,
-                                    displayed,
-                                    caret,
-                                    discard,
-                                },
-                                cx,
-                            );
-                        }
-                    },
-                )))
-                .children(status_line)
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(measure_area)
+                        .child(screen)
+                        .children(status_line),
+                )
                 .into_any_element();
         }
         // Without a screen the panel keeps the terminal's place and centers
@@ -1372,6 +1440,7 @@ impl WorkspaceCanvas {
             self.fit(window);
         }
         self.step_camera(window);
+        self.store_camera(cx);
     }
 
     /// Reports terminal focus and routes IME to the terminal focused in
@@ -1434,6 +1503,7 @@ impl WorkspaceCanvas {
             ))
             .child(self.scene_wheel_capture(cx))
             .on_drop(Self::file_drop_listener(cx))
+            .on_drop(Self::files_rows_listener(cx))
             .on_drop(cx.listener(Self::drop_relation_grip_on_canvas))
             // Legacy: a right or middle drag pans; a right click in place
             // opens the canvas menu on release.
@@ -1485,9 +1555,11 @@ impl WorkspaceCanvas {
                 self.active_tabs.get(stack)
             });
             let (relation_paths, relation_labels) = relations::render(
-                viewport.projected_relations(canvas, &self.document, preview, |stack| {
-                    self.active_tabs.get(stack)
-                }),
+                viewport
+                    .projected_relations(canvas, &self.document, preview, |stack| {
+                        self.active_tabs.get(stack)
+                    })
+                    .filter(|_| self.relations_enabled),
                 &lit,
                 viewport,
                 (width, height),
@@ -1669,10 +1741,18 @@ impl WorkspaceCanvas {
                                 .h(px(rect.height as f32))
                                 .children(self.render_node_dock(id, node, rect, &bodies, cx))
                                 .when(dimmed, |dock| {
-                                    dock.child(node_dock::dim_overlay(
-                                        matches!(node.dock, Dock::Split { .. }),
-                                        node_dim,
-                                    ))
+                                    let node_id = id.clone();
+                                    dock.child(
+                                        node_dock::dim_overlay(
+                                            matches!(node.dock, Dock::Split { .. }),
+                                            node_dim,
+                                        )
+                                        .capture_any_mouse_down(cx.listener(
+                                            move |view, event, window, cx| {
+                                                view.press_unfocused(&node_id, event, window, cx);
+                                            },
+                                        )),
+                                    )
                                 })
                                 .children(self.node_resize_handles(id, rect, cx)),
                         ),
@@ -1718,6 +1798,7 @@ impl WorkspaceCanvas {
         // can clear the press state before the gesture claims the event.
         scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.children(self.render_tool_layer(window, cx));
+        scene = scene.child(self.canvas_drop_hint(cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.render_relation_drop(cx));

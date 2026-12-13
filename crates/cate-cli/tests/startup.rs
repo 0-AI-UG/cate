@@ -167,7 +167,8 @@ fn terminal_launch_and_shell_validate_the_viewport_before_caller_io() {
         };
         for options in [
             &["--rows", "257"][..],
-            &["--rows", "128", "--cols", "128", "--history-lines", "385"][..],
+            &["--rows", "128", "--cols", "512"][..],
+            &["--history-lines", "10001"][..],
         ] {
             let output = run(options);
             assert!(!output.status.success());
@@ -178,7 +179,7 @@ fn terminal_launch_and_shell_validate_the_viewport_before_caller_io() {
             );
         }
 
-        let boundary = run(&["--rows", "128", "--cols", "128", "--history-lines", "384"]);
+        let boundary = run(&["--rows", "127", "--cols", "512", "--history-lines", "10000"]);
         assert!(!boundary.status.success());
         #[cfg(unix)]
         let missing_caller = "CATE_SOCKET is missing";

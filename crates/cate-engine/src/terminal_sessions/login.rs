@@ -52,23 +52,23 @@ fn invocation(
     env: &std::path::Path,
 ) -> Result<(TrustedProcessSpec, Marker), LoginCaptureFailure> {
     let mut spec = shell.capture_spec(vec![]);
-    if spec.program.file_name().and_then(|p| p.to_str()) == Some("fish") {
-        return Err(LoginCaptureFailure::UnsupportedShell);
-    }
+    let fish = spec.program.file_name().and_then(|p| p.to_str()) == Some("fish");
     let mut random = [0; 16];
     cate_foundation::fill_random(&mut random).map_err(|_| LoginCaptureFailure::Io)?;
     let nonce: String = random.iter().map(|b| format!("{b:02x}")).collect();
     let begin = format!("CATE_ENV_BEGIN:{nonce}");
     let end = format!("CATE_ENV_END:{nonce}");
-    let quoted = format!(
-        "'{}'",
-        env.to_str()
-            .ok_or(LoginCaptureFailure::InvalidCommand)?
-            .replace('\'', "'\\''")
-    );
+    let path = env.to_str().ok_or(LoginCaptureFailure::InvalidCommand)?;
     let status = format!("cate_env_status_{nonce}");
+    // Fish has its own quoting, assignment and exit status.
+    let (quoted, keep) = if fish {
+        let path = path.replace('\\', "\\\\").replace('\'', "\\'");
+        (path, format!("set {status} $status"))
+    } else {
+        (path.replace('\'', "'\\''"), format!("{status}=$?"))
+    };
     let command = format!(
-        "printf '\\000{begin}\\000'; {quoted} -0; {status}=$?; printf '\\000{end}\\000'; exit \"${status}\""
+        "printf '\\000{begin}\\000'; '{quoted}' -0; {keep}; printf '\\000{end}\\000'; exit \"${status}\""
     );
     spec.args = vec!["-ilc".into(), command.into()];
     Ok((

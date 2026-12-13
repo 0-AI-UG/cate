@@ -41,6 +41,16 @@ pub(super) struct Manifest {
 #[serde(transparent)]
 pub struct VerifiedFeed(pub(super) Manifest);
 
+impl VerifiedFeed {
+    /// The product version the update installs, when the feed binds versions.
+    pub fn candidate_version(&self) -> Option<&str> {
+        self.0
+            .versions
+            .as_ref()
+            .map(|versions| versions.candidate.as_str())
+    }
+}
+
 /// Explicit download inputs. The installed application and its tool supply
 /// their own channel, trust key and transfer executable.
 pub struct FeedSource<'a> {

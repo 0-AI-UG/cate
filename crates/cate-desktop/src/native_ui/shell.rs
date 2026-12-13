@@ -53,6 +53,7 @@ pub(super) enum SettingsPage {
     General,
     Appearance,
     Notifications,
+    Updates,
     Editor,
     Browser,
     Shortcuts,
@@ -75,7 +76,7 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 14] = [
+    pub(super) const ALL: [Self; 15] = [
         Self::Providers,
         Self::Skills,
         Self::Cli,
@@ -86,6 +87,7 @@ impl SettingsPage {
         Self::General,
         Self::Appearance,
         Self::Notifications,
+        Self::Updates,
         Self::Editor,
         Self::Browser,
         Self::Shortcuts,
@@ -104,6 +106,7 @@ impl SettingsPage {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
+            Self::Updates => "Updates",
             Self::Editor => "Editor",
             Self::Browser => "Browser",
             Self::Shortcuts => "Shortcuts",
@@ -146,8 +149,18 @@ impl SettingsPage {
             Self::Terminal => &["terminal", "scrollback", "history", "lines"],
             Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
             Self::General => &["general", "quit", "warn", "confirm"],
-            Self::Appearance => &["appearance", "theme", "dark", "light", "system", "colors"],
+            Self::Appearance => &[
+                "appearance",
+                "theme",
+                "dark",
+                "light",
+                "system",
+                "colors",
+                "ui scale",
+                "tint panels with worktree color",
+            ],
             Self::Notifications => &["notifications", "alerts", "unfocused"],
+            Self::Updates => &["updates", "receive beta builds", "pre-release"],
             Self::Editor => &["editor", "font", "size", "family", "monospace"],
             Self::Browser => &[
                 "browser",
@@ -157,7 +170,7 @@ impl SettingsPage {
                 "system browser",
             ],
             Self::Shortcuts => &["shortcuts", "keyboard", "keys", "bindings", "hotkeys"],
-            Self::Canvas => &["canvas", "snap", "grid"],
+            Self::Canvas => &["canvas", "snap", "grid", "panel relations"],
         }
     }
 
@@ -197,6 +210,7 @@ impl SettingsPage {
             Self::General => "Hide General",
             Self::Appearance => "Hide Appearance",
             Self::Notifications => "Hide Notifications",
+            Self::Updates => "Hide Updates",
             Self::Editor => "Hide Editor Settings",
             Self::Browser => "Hide Browser Settings",
             Self::Shortcuts => "Hide Shortcuts",
@@ -211,7 +225,9 @@ impl SettingsPage {
             Self::Worktrees | Self::GitHub => Glyph::GitBranch,
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
-            Self::General | Self::Appearance | Self::Notifications => Glyph::Settings2,
+            Self::General | Self::Appearance | Self::Notifications | Self::Updates => {
+                Glyph::Settings2
+            }
             Self::Canvas => Glyph::LayoutDashboard,
         }
     }
@@ -255,7 +271,7 @@ impl SettingsPage {
             Self::Worktrees | Self::GitHub => "Source control",
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
-            Self::General | Self::Appearance | Self::Notifications => "General",
+            Self::General | Self::Appearance | Self::Notifications | Self::Updates => "General",
             Self::Canvas => "Layout",
         }
     }
@@ -308,6 +324,7 @@ pub(super) struct OpenPages {
     pub terminal: bool,
     pub availability: bool,
     pub browser: bool,
+    pub canvas: bool,
 }
 
 impl OpenPages {
@@ -320,6 +337,7 @@ impl OpenPages {
             SettingsPage::Terminal => Some(self.terminal),
             SettingsPage::Availability => Some(self.availability),
             SettingsPage::Browser => Some(self.browser),
+            SettingsPage::Canvas => Some(self.canvas),
             _ => None,
         }
     }
@@ -381,6 +399,7 @@ impl WorkspacesView {
                 terminal: workspace_settings.viewing(SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(SettingsViewer::Browser),
+                canvas: workspace_settings.viewing(SettingsViewer::Canvas),
             },
             _ => OpenPages::default(),
         }
@@ -464,6 +483,10 @@ impl WorkspacesView {
                     SettingsPage::Browser => Request::WorkspaceSettings {
                         folder,
                         intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
+                    },
+                    SettingsPage::Canvas => Request::WorkspaceSettings {
+                        folder,
+                        intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Canvas),
                     },
                     _ => continue,
                 },
@@ -640,7 +663,8 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// The content of the device page `page` (for Browser, its device part);
+    /// The content of the device page `page` (for Browser and Canvas, their
+    /// device part);
     /// `None` for workspace pages.
     pub(super) fn device_settings_content(
         &mut self,
@@ -652,6 +676,7 @@ impl WorkspacesView {
             SettingsPage::General => self.general_page(cx),
             SettingsPage::Appearance => self.appearance_page(cx),
             SettingsPage::Notifications => self.notifications_page(cx),
+            SettingsPage::Updates => self.updates_page(cx),
             SettingsPage::Editor => Self::editor_page(&mut self.editor_settings_inputs, window, cx),
             SettingsPage::Browser => self.browser_page(cx),
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
@@ -1039,8 +1064,13 @@ impl WorkspacesView {
                 ShellCommand::OpenFolder => self.choose_folder(cx),
                 ShellCommand::JoinWorkspace => self.show_join_field(Default::default(), cx),
                 ShellCommand::Canvas(command) => {
-                    use super::canvas::CanvasCommand::{NewBrowser, NewFilesPanel, NewTerminal};
-                    if matches!(command, NewFilesPanel | NewTerminal | NewBrowser) {
+                    use super::canvas::CanvasCommand::{
+                        NewBrowser, NewCanvas, NewFilesPanel, NewReview, NewTerminal,
+                    };
+                    if matches!(
+                        command,
+                        NewFilesPanel | NewTerminal | NewBrowser | NewCanvas | NewReview
+                    ) {
                         self.show_canvas(&folder, cx);
                     }
                     if let Some((current, canvas)) = &self.canvas
@@ -1050,6 +1080,9 @@ impl WorkspacesView {
                             canvas.run_menu_command(command, window, cx)
                         });
                     }
+                }
+                ShellCommand::Workspace(command) => {
+                    self.run_workspace_command(&folder, command, window, cx)
                 }
                 ShellCommand::ShowTutorial => self.show_tutorial(window, cx),
                 // Their own actions: the shell root or the focused panel runs them.
@@ -1319,14 +1352,16 @@ impl WorkspacesView {
         }
     }
 
-    /// The legacy `UpdateReadyDialog`: restart now, or later.
+    /// The legacy `UpdateReadyDialog`: restart now, or leave the update staged
+    /// for the next quit.
     pub(super) fn update_ready_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.update_dialog_shown() {
             return None;
         }
         let theme = &cx.cate().app;
+        let version = self.app_update.as_ref().and_then(|update| update.version());
         let later = bind_button_action(
-            design::button("update-later", "Later"),
+            design::button("update-later", "Install when I quit"),
             cx,
             |view, _, cx| {
                 view.update_dialog_dismissed = true;
@@ -1384,13 +1419,18 @@ impl WorkspacesView {
                                     div()
                                         .text_size(ui_px(TEXT_MD))
                                         .text_color(theme.text_secondary)
-                                        .child("A new version of Cate is ready to install."),
+                                        .child(match version {
+                                            Some(version) => {
+                                                format!("Version {version} is downloaded")
+                                            }
+                                            None => "A new version is downloaded".into(),
+                                        }),
                                 )
                                 .child(
                                     div()
                                         .text_size(ui_px(TEXT_XS))
                                         .text_color(theme.text_muted)
-                                        .child("Restart now, or later from the sidebar."),
+                                        .child("Workspaces keep running through the restart."),
                                 ),
                         )
                         .child(
@@ -1422,6 +1462,7 @@ mod tests {
         cli: false,
         worktrees: false,
         terminal: false,
+        canvas: false,
         availability: false,
         browser: false,
     };
@@ -1484,6 +1525,10 @@ mod tests {
             page_toggles(NONE, Some(SettingsPage::Browser)),
             [SettingsPage::Browser]
         );
+        assert_eq!(
+            page_toggles(NONE, Some(SettingsPage::Canvas)),
+            [SettingsPage::Canvas]
+        );
         assert!(page_toggles(NONE, None).is_empty());
     }
 
@@ -1506,6 +1551,7 @@ mod tests {
                 ("General", "Hide General"),
                 ("Appearance", "Hide Appearance"),
                 ("Notifications", "Hide Notifications"),
+                ("Updates", "Hide Updates"),
                 ("Editor Settings", "Hide Editor Settings"),
                 ("Browser Settings", "Hide Browser Settings"),
                 ("Shortcuts", "Hide Shortcuts"),

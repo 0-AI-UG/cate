@@ -28,6 +28,12 @@ mod phase2_remote_picker_contract;
 #[path = "remote_sshd.rs"]
 mod remote_sshd;
 
+#[path = "machine_sshd_test.rs"]
+mod machine_sshd_test;
+
+#[path = "machine_setup_test.rs"]
+mod machine_setup_test;
+
 struct RemoteFixture(PathBuf);
 
 impl RemoteFixture {
@@ -65,8 +71,8 @@ async fn remote_picker_cancels_inflight_browse_and_opens_exact_saved_workspace()
         fs::write(
             &launcher,
             r#"#!/bin/sh
-[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
-shift 6
+[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=600 ] && [ "$5" = -S ] || exit 2
+shift 14
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
 home=${0%/*}
 case "$4" in
@@ -281,7 +287,7 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
                 drafts.insert(editor, EditorDraft {
                     folder: destination_workspace.clone(),
                     editor,
-                    input: EditorDraftInput { revision: 1, basis, text: Some(saved_text.into()), save: None },
+                    input: EditorDraftInput { revision: 1, basis, text: Some(saved_text.into()), base: Arc::default(), save: None },
                 });
             });
             let save = {
@@ -519,8 +525,8 @@ exit 1
         format!(
             r#"#!/bin/sh
 set -eu
-[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
-shift 6
+[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=600 ] && [ "$5" = -S ] || exit 2
+shift 14
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
 home=${{0%/*}}
 case "$4" in

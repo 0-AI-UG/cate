@@ -129,7 +129,8 @@ async fn visit<S: AsyncRead + AsyncWrite + Unpin>(
                 insert: "guest\n".into(),
             },
         })
-        .await;
+        .await
+        .head;
     assert_eq!(
         owner.call::<file::TextHead>(&text_buffer).await.version,
         edited.version
@@ -144,7 +145,8 @@ async fn visit<S: AsyncRead + AsyncWrite + Unpin>(
                 insert: "owner\n".into(),
             },
         })
-        .await;
+        .await
+        .head;
     assert_eq!(
         visitor.call::<file::TextHead>(&text_buffer).await.version,
         edited.version

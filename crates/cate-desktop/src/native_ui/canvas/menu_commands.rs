@@ -17,6 +17,8 @@ pub(in crate::native_ui) enum CanvasCommand {
     NewFilesPanel,
     NewTerminal,
     NewBrowser,
+    NewCanvas,
+    NewReview,
     /// An action on the focused panel.
     Panel(PanelAction),
     /// Rename Panel picked from the menu bar or the palette. Its key is
@@ -60,6 +62,8 @@ impl CanvasCommand {
             Self::NewFilesPanel => "New Files Panel",
             Self::NewTerminal => "New Terminal",
             Self::NewBrowser => "New Browser",
+            Self::NewCanvas => "New Canvas",
+            Self::NewReview => "New Review",
             Self::Panel(action) => action.title(),
             Self::PickRename => PanelAction::Rename.title(),
             Self::Claimed(claim) => claim_title(claim),
@@ -87,6 +91,8 @@ impl WorkspaceCanvas {
             CanvasCommand::NewFilesPanel => self.spawn(SpawnKind::Files, window, cx),
             CanvasCommand::NewTerminal => self.spawn(SpawnKind::Terminal, window, cx),
             CanvasCommand::NewBrowser => self.spawn(SpawnKind::Browser, window, cx),
+            CanvasCommand::NewCanvas => self.create_canvas(cx),
+            CanvasCommand::NewReview => self.spawn(SpawnKind::Review, window, cx),
             CanvasCommand::Panel(PanelAction::Close) => {
                 if let Some(panel) = self.keyboard_panel(window, cx) {
                     self.close(&[panel], window, cx);
@@ -104,16 +110,14 @@ impl WorkspaceCanvas {
                 cx.notify();
             }
             CanvasCommand::Undo | CanvasCommand::Redo => {
-                if self.terminal_focus.is_none() {
-                    self.use_layout_history(
-                        if command == CanvasCommand::Undo {
-                            LayoutHistoryDirection::Undo
-                        } else {
-                            LayoutHistoryDirection::Redo
-                        },
-                        cx,
-                    );
-                }
+                self.use_layout_history(
+                    if command == CanvasCommand::Undo {
+                        LayoutHistoryDirection::Undo
+                    } else {
+                        LayoutHistoryDirection::Redo
+                    },
+                    cx,
+                );
             }
             CanvasCommand::Action(action) => {
                 if !self.claimed(action, window, cx) && self.canvas().is_some() {

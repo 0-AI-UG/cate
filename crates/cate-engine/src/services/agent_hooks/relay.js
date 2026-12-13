@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
-const enabled = process.env.CATE_AGENT_PROVIDER === provider
+// Unset in a shell, where the person starts the agent.
+const enabled = (process.env.CATE_AGENT_PROVIDER ?? provider) === provider
   && Boolean(process.env.CATE_SOCKET && process.env.CATE_TOKEN);
 let delivery = Promise.resolve();
 

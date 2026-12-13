@@ -9,12 +9,11 @@ use gpui_kit::{
 };
 
 impl WorkspaceCanvas {
-    fn scroll_terminal(
-        &mut self,
+    pub(super) fn scroll_terminal(
+        &self,
         panel: &PanelId,
         cursor: &Cursor,
         action: TerminalScroll,
-        cx: &mut Context<Self>,
     ) {
         let Some(pane) = self.terminals.get(panel).filter(|pane| {
             !pane.failed
@@ -25,23 +24,12 @@ impl WorkspaceCanvas {
         }) else {
             return;
         };
-        if self
-            .requests
-            .try_send(Request::ScrollTerminal {
-                folder: self.folder.clone(),
-                session: pane.session.id.clone(),
-                cursor: cursor.clone(),
-                action,
-            })
-            .is_ok()
-            && self
-                .terminal_selection
-                .as_ref()
-                .is_some_and(|selection| selection.panel() == panel)
-        {
-            self.clear_terminal_selection();
-            cx.notify();
-        }
+        let _ = self.requests.try_send(Request::ScrollTerminal {
+            folder: self.folder.clone(),
+            session: pane.session.id.clone(),
+            cursor: cursor.clone(),
+            action,
+        });
     }
 
     pub(super) fn terminal_wheel(
@@ -74,7 +62,6 @@ impl WorkspaceCanvas {
                     &surface.panel,
                     &surface.frame.cursor,
                     TerminalScroll::Rows(rows),
-                    cx,
                 );
             }
             cx.stop_propagation();
@@ -84,7 +71,6 @@ impl WorkspaceCanvas {
     pub(super) fn terminal_scrollback_key(
         &mut self,
         event: &KeyDownEvent,
-        cx: &mut Context<Self>,
     ) -> bool {
         let modifiers = event.keystroke.modifiers;
         if !modifiers.shift || modifiers.platform || modifiers.control || modifiers.alt {
@@ -111,7 +97,7 @@ impl WorkspaceCanvas {
             return false;
         };
         let cursor = frame.cursor.clone();
-        self.scroll_terminal(&panel, &cursor, action, cx);
+        self.scroll_terminal(&panel, &cursor, action);
         true
     }
 }

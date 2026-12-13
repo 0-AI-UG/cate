@@ -1,17 +1,23 @@
-use crate::EngineReleaseSource;
+use crate::{
+    EngineReleaseSource,
+    machine_folders::machine_error_message,
+    machine_setup::{InstallReport, MachineInstallProgress},
+};
 use cate_foundation::{InstalledEngineUse, VerifiedEngineRelease, sha256_hex_digest};
 use cate_protocol::{BuildInfo, MachineInstallStatus, PROTOCOL_NAME, VersionInfo};
+use cate_transport::machine::MachineTarget;
 use sha2::{Digest, Sha256};
 use std::{
     io,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     sync::Arc,
 };
 use tokio::{
     fs::File,
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    process::Command,
+    process::{ChildStderr, Command},
+    task::JoinHandle,
     time::{Instant, timeout_at},
 };
 
@@ -42,14 +48,23 @@ impl MachineBinary {
         &self,
         input: &mut (impl AsyncWrite + Unpin),
         release: &VerifiedEngineRelease,
+        report: &InstallReport<'_>,
         deadline: Instant,
     ) -> io::Result<()> {
         match self {
-            Self::Local(path) => upload(input, release, path).await,
-            Self::Installed(engine) => upload(input, release, engine.executable()).await,
+            Self::Local(path) => upload(input, release, path, report).await,
+            Self::Installed(engine) => upload(input, release, engine.executable(), report).await,
             Self::Download { source, url } => {
-                let downloaded = source.binary(url, release, deadline).await?;
-                upload(input, release, &downloaded.path).await
+                let total = release.manifest().binary_size;
+                let downloaded = source
+                    .binary(
+                        url,
+                        release,
+                        |received| report.set(MachineInstallProgress::Download { received, total }),
+                        deadline,
+                    )
+                    .await?;
+                upload(input, release, &downloaded.path, report).await
             }
         }
     }
@@ -95,7 +110,9 @@ pub(crate) async fn install(
         let first = read_status(&mut output).await?;
         let (ready, result) = match first {
             MachineInstallStatus::Upload => {
-                let sent = binary.upload(&mut input, release, deadline).await;
+                let sent = binary
+                    .upload(&mut input, release, &InstallReport::unobserved(), deadline)
+                    .await;
                 drop(input);
                 if let Err(error) = sent {
                     // Give the receiver EOF so it can discard incomplete staging.
@@ -189,6 +206,7 @@ pub(crate) async fn upload(
     input: &mut (impl AsyncWrite + Unpin),
     release: &VerifiedEngineRelease,
     path: &Path,
+    report: &InstallReport<'_>,
 ) -> io::Result<()> {
     let path = path.to_owned();
     let source_release = release.clone();
@@ -200,6 +218,7 @@ pub(crate) async fn upload(
     let mut source = File::from_std(file).take(manifest.binary_size);
     let mut buffer = vec![0; 64 * 1024];
     let mut digest = Sha256::new();
+    let total = manifest.binary_size;
     loop {
         let read = source.read(&mut buffer).await?;
         if read == 0 {
@@ -207,6 +226,10 @@ pub(crate) async fn upload(
         }
         digest.update(&buffer[..read]);
         input.write_all(&buffer[..read]).await?;
+        report.set(MachineInstallProgress::Upload {
+            sent: total - source.limit(),
+            total,
+        });
     }
     if source.limit() != 0
         || source.into_inner().read(&mut [0]).await? != 0
@@ -214,8 +237,49 @@ pub(crate) async fn upload(
     {
         return Err(invalid("engine source changed during transfer"));
     }
-    input.flush().await
+    input.flush().await?;
+    report.set(MachineInstallProgress::Install);
+    Ok(())
 }
+
+/// Keeps the first diagnostics of a machine command and drains the rest, so
+/// the machine never blocks on a full pipe.
+pub(crate) fn diagnostics(mut stderr: ChildStderr) -> JoinHandle<Vec<u8>> {
+    tokio::spawn(async move {
+        let mut kept = Vec::new();
+        let mut chunk = [0; 4096];
+        while let Ok(read) = stderr.read(&mut chunk).await {
+            if read == 0 {
+                break;
+            }
+            let room = MAX_DIAGNOSTIC_BYTES.saturating_sub(kept.len());
+            kept.extend_from_slice(&chunk[..read.min(room)]);
+        }
+        kept
+    })
+}
+
+const MAX_DIAGNOSTIC_BYTES: usize = 16 * 1024;
+
+/// Why a machine command failed (legacy `exec`): the SSH client's own
+/// failures exit with 255, anything else is the machine's last line.
+pub(crate) fn command_failure(
+    target: &MachineTarget,
+    status: ExitStatus,
+    stderr: &[u8],
+) -> Option<String> {
+    let stderr = String::from_utf8_lossy(stderr);
+    if status.code() == Some(SSH_FAILURE) {
+        return machine_error_message(target, &stderr);
+    }
+    stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+const SSH_FAILURE: i32 = 255;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)

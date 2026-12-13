@@ -9,9 +9,9 @@ use cate_protocol::{
     RpcError, RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        ChangeArea, ChangeKind, ChangedFile, Comparison, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES,
-        MAX_REPOSITORY_IMAGE_BYTES, MAX_STATUS_CHANGES, RepositoryStatus, comparison_line_chars,
-        is_repository_image,
+        BranchPosition, ChangeArea, ChangeKind, ChangedFile, ChangedFileList, Comparison, DiffSide,
+        FileStatus, MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryStatus,
+        comparison_line_chars,
     },
 };
 use gix::{
@@ -45,8 +45,12 @@ use std::{
 };
 
 const MAX_WORKING_RENAME_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_CHANGES: usize = if cfg!(test) { 512 } else { MAX_STATUS_CHANGES };
+const MAX_REPLY_LIST_BYTES: usize = 768 * 1024;
+/// A watch compares the content of this many files and the metadata of the rest.
+const MAX_STAMPED_FILES: usize = 512;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Inventory {
     Raw,
     ContentStamp,
@@ -93,10 +97,13 @@ pub(super) struct Observation {
     pub content: [u8; 32],
 }
 
-#[derive(PartialEq, Eq)]
+/// A listing read to describe its files; `position` may change beside them.
 pub(super) struct CombinedChanges {
     pub files: Vec<FileStatus>,
     pub text_changes: BTreeSet<(FilePath, ChangeArea)>,
+    /// There were more than `files` holds.
+    pub truncated: bool,
+    pub position: BranchPosition,
 }
 
 pub(super) fn observe(
@@ -127,7 +134,7 @@ pub(super) fn changed_files(
     comparison: Comparison,
     cancelled: &AtomicBool,
 ) -> Result<Vec<ChangedFile>, RpcError> {
-    changed_files_with(root, None, comparison, cancelled)
+    changed_files_with(root, None, comparison, cancelled).map(|list| list.files)
 }
 
 pub(super) fn changed_files_with(
@@ -135,7 +142,7 @@ pub(super) fn changed_files_with(
     git: HostedGit,
     comparison: Comparison,
     cancelled: &AtomicBool,
-) -> Result<Vec<ChangedFile>, RpcError> {
+) -> Result<ChangedFileList, RpcError> {
     comparison_files(root, git, comparison, Inventory::Raw, cancelled)
 }
 
@@ -144,7 +151,7 @@ pub(super) fn filtered_changed_files(
     git: HostedGit,
     comparison: Comparison,
     cancelled: &AtomicBool,
-) -> Result<Vec<ChangedFile>, RpcError> {
+) -> Result<ChangedFileList, RpcError> {
     comparison_files(
         root,
         git,
@@ -161,7 +168,7 @@ pub(super) fn opened_changed_files(
     comparison: Comparison,
     ignore_whitespace: bool,
     cancelled: &AtomicBool,
-) -> Result<Vec<ChangedFile>, RpcError> {
+) -> Result<ChangedFileList, RpcError> {
     let inventory = if ignore_whitespace {
         Inventory::IgnoreWhitespace
     } else {
@@ -171,11 +178,15 @@ pub(super) fn opened_changed_files(
         Comparison::Staged => ChangeArea::Staged,
         Comparison::Working => ChangeArea::Working,
         Comparison::Commit { .. } | Comparison::Commits { .. } => {
-            return compare_commits(read, comparison, inventory, cancelled).map(as_changed_files);
+            return compare_commits(read, comparison, inventory, cancelled)
+                .map(|(files, truncated)| as_changed_files(files, truncated));
         }
     };
     let snapshot = read_opened_areas(read, cancelled, Some(area), inventory, Some(directory))?;
-    Ok(as_changed_files(snapshot.status.changes))
+    Ok(as_changed_files(
+        snapshot.status.changes,
+        snapshot.status.truncated,
+    ))
 }
 
 pub(super) fn worktree_changed_files(
@@ -183,7 +194,7 @@ pub(super) fn worktree_changed_files(
     directory: &ConfinedDirectory,
     area: ChangeArea,
     cancelled: &AtomicBool,
-) -> Result<Vec<ChangedFile>, RpcError> {
+) -> Result<ChangedFileList, RpcError> {
     let snapshot = read_opened_areas(
         read,
         cancelled,
@@ -191,7 +202,10 @@ pub(super) fn worktree_changed_files(
         Inventory::IgnoreWhitespace,
         Some(directory),
     )?;
-    Ok(as_changed_files(snapshot.status.changes))
+    Ok(as_changed_files(
+        snapshot.status.changes,
+        snapshot.status.truncated,
+    ))
 }
 
 pub(super) fn worktree_commit_changes(
@@ -200,7 +214,7 @@ pub(super) fn worktree_commit_changes(
     old: Option<String>,
     ignore_whitespace: bool,
     cancelled: &AtomicBool,
-) -> Result<Vec<ChangedFile>, RpcError> {
+) -> Result<ChangedFileList, RpcError> {
     let inventory = if ignore_whitespace {
         Inventory::IgnoreWhitespace
     } else {
@@ -210,7 +224,8 @@ pub(super) fn worktree_commit_changes(
         Some(old) => Comparison::Commits { old, new: id },
         None => Comparison::Commit { id },
     };
-    compare_commits(read, comparison, inventory, cancelled).map(as_changed_files)
+    compare_commits(read, comparison, inventory, cancelled)
+        .map(|(files, truncated)| as_changed_files(files, truncated))
 }
 
 fn comparison_files(
@@ -219,39 +234,54 @@ fn comparison_files(
     comparison: Comparison,
     inventory: Inventory,
     cancelled: &AtomicBool,
-) -> Result<Vec<ChangedFile>, RpcError> {
+) -> Result<ChangedFileList, RpcError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(cancelled_error());
     }
-    let files = match comparison {
-        Comparison::Staged => {
-            read_areas(root, git, cancelled, Some(ChangeArea::Staged), inventory)?
-                .status
-                .changes
-        }
-        Comparison::Working => {
-            read_areas(root, git, cancelled, Some(ChangeArea::Working), inventory)?
-                .status
-                .changes
-        }
+    let area = |area| {
+        read_areas(root, git, cancelled, Some(area), inventory)
+            .map(|observed| (observed.status.changes, observed.status.truncated))
+    };
+    let (files, truncated) = match comparison {
+        Comparison::Staged => area(ChangeArea::Staged)?,
+        Comparison::Working => area(ChangeArea::Working)?,
         Comparison::Commit { .. } | Comparison::Commits { .. } => {
             let read = RepositoryRead::open(root)?
                 .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
             compare_commits(&read, comparison, inventory, cancelled)?
         }
     };
-    Ok(as_changed_files(files))
+    Ok(as_changed_files(files, truncated))
 }
 
-fn as_changed_files(files: Vec<FileStatus>) -> Vec<ChangedFile> {
-    files
-        .into_iter()
-        .map(|file| ChangedFile {
-            path: file.path,
-            previous_path: file.previous_path,
-            kind: file.kind,
+fn as_changed_files(mut files: Vec<FileStatus>, truncated: bool) -> ChangedFileList {
+    let truncated = fit_reply(&mut files) || truncated;
+    ChangedFileList {
+        files: files
+            .into_iter()
+            .map(|file| ChangedFile {
+                path: file.path,
+                previous_path: file.previous_path,
+                kind: file.kind,
+            })
+            .collect(),
+        truncated,
+    }
+}
+
+/// Cuts a list to what one reply holds, and tells whether it did.
+fn fit_reply(files: &mut Vec<FileStatus>) -> bool {
+    let mut bytes = 0;
+    let fits = files
+        .iter()
+        .take_while(|file| {
+            bytes += serde_json::to_vec(file).map_or(MAX_REPLY_LIST_BYTES, |row| row.len() + 1);
+            bytes <= MAX_REPLY_LIST_BYTES
         })
-        .collect()
+        .count();
+    let cut = fits < files.len();
+    files.truncate(fits);
+    cut
 }
 
 fn compare_commits(
@@ -259,7 +289,7 @@ fn compare_commits(
     comparison: Comparison,
     inventory: Inventory,
     cancelled: &AtomicBool,
-) -> Result<Vec<FileStatus>, RpcError> {
+) -> Result<(Vec<FileStatus>, bool), RpcError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(cancelled_error());
     }
@@ -294,9 +324,10 @@ fn compare_commits(
     if inventory == Inventory::IgnoreWhitespace {
         snapshot.exclude_whitespace(repo, None)?;
     }
+    let truncated = snapshot.truncated;
     let files = snapshot.finish()?;
     read.verify()?;
-    Ok(files)
+    Ok((files, truncated))
 }
 
 fn read_areas(
@@ -312,6 +343,7 @@ fn read_areas(
                 repository_present: false,
                 head: None,
                 changes: Vec::new(),
+                truncated: false,
             },
             content: [0; 32],
         });
@@ -327,8 +359,16 @@ fn read_opened_areas(
     confined: Option<&ConfinedDirectory>,
 ) -> Result<Observation, RpcError> {
     let snapshot = RepositorySnapshot::capture(read)?;
-    read_snapshot(read, cancelled, area, inventory, confined, &snapshot)
-        .map(|(observation, _)| observation)
+    let mut observation =
+        read_snapshot(read, cancelled, area, inventory, confined, &snapshot)?.observation;
+    observation.status.truncated |= fit_reply(&mut observation.status.changes);
+    Ok(observation)
+}
+
+struct SnapshotReading {
+    observation: Observation,
+    text_changes: BTreeSet<(FilePath, ChangeArea)>,
+    position: BranchPosition,
 }
 
 pub(super) struct RepositorySnapshot<'repo> {
@@ -343,6 +383,12 @@ pub(super) fn head_commit(repo: &gix::Repository) -> Result<Option<gix::Commit<'
         Ok(None)
     } else {
         head.peel_to_commit().map(Some).map_err(|_| unverifiable())
+    }
+}
+
+impl CombinedChanges {
+    pub(super) fn same_files(&self, other: &Self) -> bool {
+        self.files == other.files && self.text_changes == other.text_changes
     }
 }
 
@@ -383,11 +429,12 @@ impl<'repo> RepositorySnapshot<'repo> {
         } else {
             Inventory::Raw
         };
-        let (observed, text_changes) =
-            read_snapshot(read, cancelled, None, inventory, Some(directory), self)?;
+        let read = read_snapshot(read, cancelled, None, inventory, Some(directory), self)?;
         Ok(CombinedChanges {
-            files: observed.status.changes,
-            text_changes,
+            files: read.observation.status.changes,
+            truncated: read.observation.status.truncated,
+            text_changes: read.text_changes,
+            position: read.position,
         })
     }
 }
@@ -399,7 +446,7 @@ fn read_snapshot(
     inventory: Inventory,
     confined: Option<&ConfinedDirectory>,
     repository: &RepositorySnapshot<'_>,
-) -> Result<(Observation, BTreeSet<(FilePath, ChangeArea)>), RpcError> {
+) -> Result<SnapshotReading, RpcError> {
     let repo = &read.repo;
     let index = &repository.index;
     if index.entries().len() > MAX_GIT_METADATA_ENTRIES {
@@ -412,6 +459,13 @@ fn read_snapshot(
     {
         return Err(unverifiable());
     }
+    let mut position = BranchPosition {
+        branch: repo
+            .head_name()
+            .map_err(|_| unverifiable())?
+            .and_then(|name| super::native(OsStr::from_bytes(name.as_bstr()))),
+        ..Default::default()
+    };
     let mut snapshot = Snapshot::new(cancelled);
     if area != Some(ChangeArea::Working) {
         snapshot.compare_tree_to_index(repo, repository.tree, index)?;
@@ -422,6 +476,7 @@ fn read_snapshot(
         && let Some(git) = &read.git
     {
         let status = git.working_status(read, cancelled)?;
+        (position.ahead, position.behind) = status.ahead_behind();
         snapshot.working_changes(&status.rows()?, index)?;
         snapshot.identify_working_destinations(read, confined);
     } else if area != Some(ChangeArea::Staged) && !snapshot.stopped() {
@@ -477,38 +532,44 @@ fn read_snapshot(
     } else {
         BTreeSet::new()
     };
+    let truncated = snapshot.truncated;
     let changes = snapshot.finish()?;
     let content = if inventory == Inventory::ContentStamp {
         let directory = match confined {
             Some(directory) => directory.clone(),
             None => ConfinedDirectory::open(read.root).map_err(|_| unverifiable())?,
         };
-        content_stamp(&directory, index, &changes, cancelled)?
+        content_stamp(&directory, index, &changes, &position, cancelled)?
     } else {
         [0; 32]
     };
     read.verify()?;
-    Ok((
-        Observation {
+    Ok(SnapshotReading {
+        observation: Observation {
             status: RepositoryStatus {
                 repository_present: true,
                 head: repository.head.as_ref().map(|head| head.id.to_string()),
                 changes,
+                truncated,
             },
             content,
         },
         text_changes,
-    ))
+        position,
+    })
 }
 
 fn content_stamp(
     directory: &ConfinedDirectory,
     index: &gix::index::State,
     changes: &[FileStatus],
+    position: &BranchPosition,
     cancelled: &AtomicBool,
 ) -> Result<[u8; 32], RpcError> {
     use comparison::WorkingSide;
     let mut hash = Sha256::new();
+    hash.update(position.ahead.to_le_bytes());
+    hash.update(position.behind.to_le_bytes());
     hash.update((index.entries().len() as u64).to_le_bytes());
     for entry in index.entries() {
         if cancelled.load(Ordering::Relaxed) {
@@ -528,30 +589,28 @@ fn content_stamp(
         .iter()
         .filter(|row| row.area == ChangeArea::Working)
         .flat_map(|row| row.previous_path.iter().chain(std::iter::once(&row.path)));
-    for path in working_paths {
+    for (position, path) in working_paths.enumerate() {
         if cancelled.load(Ordering::Relaxed) {
             return Err(cancelled_error());
         }
-        let raster = is_repository_image(path);
         let path = crate::workspace::native_path(path.clone()).map_err(|_| unverifiable())?;
         hash_bytes(&mut hash, path.as_os_str().as_bytes());
-        match comparison::capture_working_side(directory, &path)? {
+        let side = if position < MAX_STAMPED_FILES {
+            comparison::capture_working_side(directory, &path)?
+        } else {
+            WorkingSide::TooLarge
+        };
+        match side {
             WorkingSide::Bytes(bytes) => {
                 hash.update([0]);
                 hash_bytes(&mut hash, &bytes);
             }
             WorkingSide::Missing => hash.update([1]),
+            // Its metadata stands for the content.
             WorkingSide::TooLarge => {
                 hash.update([2]);
-                // Image previews have a larger read bound than text diffs. Track
-                // changes to eligible images without loading their bytes here.
-                if raster {
-                    match directory.unaliased_read_version(&path, MAX_REPOSITORY_IMAGE_BYTES as u64)
-                    {
-                        Ok(version) => hash.update(version),
-                        Err(cause) if cause.kind() == io::ErrorKind::InvalidData => {}
-                        Err(_) => return Err(unverifiable()),
-                    }
+                if let Ok(version) = directory.unaliased_read_version(&path, u64::MAX) {
+                    hash.update(version);
                 }
             }
             WorkingSide::Unsupported => hash.update([3]),
@@ -654,6 +713,7 @@ struct Candidate {
 struct Snapshot<'a> {
     changes: Vec<Candidate>,
     failure: Option<RpcError>,
+    truncated: bool,
     cancelled: &'a AtomicBool,
 }
 impl<'a> Snapshot<'a> {
@@ -661,6 +721,7 @@ impl<'a> Snapshot<'a> {
         Self {
             changes: Vec::new(),
             failure: None,
+            truncated: false,
             cancelled,
         }
     }
@@ -799,9 +860,8 @@ impl<'a> Snapshot<'a> {
         if self.stopped() {
             return;
         }
-        if self.changes.len() == MAX_STATUS_CHANGES {
-            self.failure = Some(limit_error());
-            self.cancelled.store(true, Ordering::Relaxed);
+        if self.changes.len() == MAX_CHANGES {
+            self.truncated = true;
             return;
         }
         if !valid_repository_path(path.as_ref()) {
@@ -1155,7 +1215,9 @@ mod tests {
 
         let verify = |comparison: Comparison, expected: Vec<(&str, ChangeKind)>| {
             let raw = changed_files(&root, comparison.clone(), &cancelled).unwrap();
-            let filtered = filtered_changed_files(&root, None, comparison, &cancelled).unwrap();
+            let filtered = filtered_changed_files(&root, None, comparison, &cancelled)
+                .unwrap()
+                .files;
             let seen: Vec<_> = filtered
                 .iter()
                 .map(|row| (row.path.clone(), row.kind))

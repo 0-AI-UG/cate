@@ -3,8 +3,9 @@ use super::{
     surface_picker::surface_registry,
 };
 use cate_model::{
-    Dock, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind,
-    PlacementTarget, Point, Rect, WindowId, WorktreeId, WorktreeStatus, canvas::PlacementPlan,
+    CANVAS_DEFINITION, Dock, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId,
+    PanelKind, Placement, PlacementTarget, Point, Rect, WindowId, WorktreeId, WorktreeStatus,
+    canvas::PlacementPlan,
 };
 use gpui_kit::{Context, Window};
 use std::collections::BTreeMap;
@@ -67,6 +68,37 @@ impl WorkspaceCanvas {
         self.placement_picker = picker;
     }
 
+    /// New Canvas: a tab after the focused dock panel, or after the Canvas
+    /// panel the focused one sits on.
+    pub(super) fn create_canvas(&mut self, cx: &mut Context<Self>) {
+        let docked = self.focused_panel().and_then(|panel| {
+            match self.document.placements().ok()?.remove(&panel)? {
+                Placement::Window { stack, index, .. } => Some((stack, index)),
+                Placement::Canvas { .. } => None,
+            }
+        });
+        let target = match docked.or_else(|| self.canvas_host_stack()) {
+            Some((stack, index)) => PlacementTarget::Tab {
+                stack,
+                index: index + 1,
+            },
+            None => {
+                let Some((stack, _)) = super::panel_drag::fresh_ids() else {
+                    return;
+                };
+                main_window_target(&self.document, stack)
+            }
+        };
+        let shown_in = match &target {
+            PlacementTarget::Tab { stack, .. } | PlacementTarget::Window { stack, .. } => {
+                stack.clone()
+            }
+            _ => return,
+        };
+        self.create_in_dock(&CANVAS_DEFINITION, target, shown_in, None);
+        cx.notify();
+    }
+
     /// Creates a panel of `definition`: on the shown canvas where a
     /// new-panel button was dropped, else at the spot the placement picker
     /// lets the person choose (or the planned spot when there is no choice),
@@ -90,8 +122,8 @@ impl WorkspaceCanvas {
             self.dock_state.dropped_at.take(),
             self.dock_state.place_at.take(),
         ) {
-            (Some(DroppedAt::Canvas(rect)), _) => Some(Spot::Centered(rect)),
-            (Some(DroppedAt::Dock), _) => None,
+            (Some(DroppedAt::Canvas(rect)), _) => Some(Spot::Placed(rect)),
+            (Some(DroppedAt::Dock(window)), _) => Some(Spot::Window(window)),
             (None, Some(center)) => Some(Spot::Dropped(center)),
             (None, None) => match self.plan_new_node(definition, window) {
                 None => None,
@@ -136,42 +168,46 @@ impl WorkspaceCanvas {
         let id = PanelId::new(format!("{role}-{suffix:032x}")).expect("valid panel id");
         let stack = DockId::new(format!("{role}-stack-{suffix:032x}")).expect("valid dock id");
         let mut focus = None;
+        let (spot, shown_in) = match spot {
+            Some(Spot::Window(window)) => (None, window),
+            spot => (spot, WindowId::main()),
+        };
         let dock_editor = definition.kind == PanelKind::Editor && spot.is_none();
         let target = if let Some(canvas_id) = self.canvas.clone()
             && let Some(spot) = spot
         {
             let node = NodeId::new(format!("{role}-node-{suffix:032x}")).expect("valid node id");
             let size = definition.default_size;
-            let (rect, camera) = match spot {
-                Spot::Dropped(center) => (
-                    Rect {
-                        x: center.x - size.width / 2.0,
-                        y: center.y - size.height / 2.0,
-                        width: size.width,
-                        height: size.height,
-                    },
-                    Camera::Stay,
-                ),
-                Spot::Placed(rect) => (rect, Camera::Frame),
-                Spot::Centered(rect) => (rect, Camera::Center),
+            let rect = match spot {
+                Spot::Dropped(center) => Rect {
+                    x: center.x - size.width / 2.0,
+                    y: center.y - size.height / 2.0,
+                    width: size.width,
+                    height: size.height,
+                },
+                Spot::Placed(rect) => rect,
+                Spot::Window(_) => return false,
             };
             if !rect.is_valid() {
                 return false;
             }
-            focus = Some((node.clone(), rect, camera));
+            focus = Some((node.clone(), rect));
             PlacementTarget::CanvasNode {
                 canvas: canvas_id,
                 node,
                 stack,
                 rect,
             }
-        } else if dock_editor && let Some((stack, index)) = self.canvas_host_stack() {
+        } else if dock_editor
+            && shown_in == WindowId::main()
+            && let Some((stack, index)) = self.canvas_host_stack()
+        {
             PlacementTarget::Tab {
                 stack,
                 index: index + 1,
             }
         } else {
-            main_window_target(&self.document, stack)
+            window_target(&self.document, shown_in, stack)
         };
         let editor_stack = if dock_editor
             && let PlacementTarget::Window { stack, .. } | PlacementTarget::Tab { stack, .. } =
@@ -202,34 +238,12 @@ impl WorkspaceCanvas {
             self.show_tab(&stack, &id);
             cx.notify();
         }
-        if sent && let Some((node, rect, camera)) = focus {
+        if sent && let Some((node, rect)) = focus {
             self.terminal_focus = None;
             self.select_node(Some(node));
             cx.notify();
-            let (width, height) = self.scene_dimensions(window);
-            match camera {
-                Camera::Stay => return sent,
-                // Legacy `focusAndCenter`: the zoom stays.
-                Camera::Center => {
-                    self.origin = Point {
-                        x: rect.x + (rect.width - width / self.zoom) / 2.0,
-                        y: rect.y + (rect.height - height / self.zoom) / 2.0,
-                    };
-                    self.fitted = true;
-                    return sent;
-                }
-                Camera::Frame => {}
-            }
-            let margin = 2.0 * super::MARGIN;
-            let zoom = ((width - margin).max(1.0) / rect.width)
-                .min((height - margin).max(1.0) / rect.height)
-                .clamp(super::MIN_ZOOM, 1.0);
-            self.origin = Point {
-                x: rect.x + (rect.width - width / zoom) / 2.0,
-                y: rect.y + (rect.height - height / zoom) / 2.0,
-            };
-            self.zoom = zoom;
-            self.fitted = true;
+            // Legacy `focusAndCenter`: the zoom stays.
+            self.go_to_rect(rect, window);
         }
         sent
     }
@@ -260,18 +274,11 @@ impl WorkspaceCanvas {
     }
 }
 
-/// How the camera follows a created node.
-enum Camera {
-    /// It stays where the person dropped the node.
-    Stay,
-    /// It frames the node.
-    Frame,
-    /// It centres the node at the current zoom.
-    Center,
+fn main_window_target(document: &Document, stack: DockId) -> PlacementTarget {
+    window_target(document, WindowId::main(), stack)
 }
 
-fn main_window_target(document: &Document, stack: DockId) -> PlacementTarget {
-    let window = WindowId::main();
+fn window_target(document: &Document, window: WindowId, stack: DockId) -> PlacementTarget {
     match document
         .windows
         .get(&window)
@@ -295,7 +302,7 @@ fn first_stack(dock: &Dock) -> (DockId, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{Axis, BROWSER_DEFINITION, Batch, CanvasId, Placement};
+    use cate_model::{Axis, BROWSER_DEFINITION, Batch, CanvasId};
 
     fn add_panel(
         document: &mut Document,

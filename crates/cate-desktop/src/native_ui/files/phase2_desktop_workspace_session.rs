@@ -22,6 +22,9 @@ mod phase2_desktop_editor_view;
 #[path = "typing_after_save.rs"]
 mod typing_after_save;
 
+#[path = "typing_together.rs"]
+mod typing_together;
+
 #[path = "save_as_follows.rs"]
 mod save_as_follows;
 
@@ -442,6 +445,7 @@ async fn files_sidebar_search_keeps_the_open_editor_and_its_draft() {
             revision: 1,
             basis: editor.draft_basis.clone().unwrap(),
             text: Some("unsaved\n".into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -518,6 +522,7 @@ async fn two_files_views_share_one_draft_and_observe_the_same_save() {
             revision: 1,
             basis: left_view.draft_basis.clone().unwrap(),
             text: Some("first\n".into()),
+            base: Arc::default(),
             save: None,
         },
     );
@@ -529,6 +534,7 @@ async fn two_files_views_share_one_draft_and_observe_the_same_save() {
             revision: 1,
             basis: right_view.draft_basis.clone().unwrap(),
             text: Some("first\nsecond\n".into()),
+            base: Arc::default(),
             save: None,
         },
     );

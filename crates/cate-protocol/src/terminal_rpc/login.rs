@@ -29,7 +29,6 @@ pub enum LoginCaptureFailure {
     Gone,
     Capacity,
     InvalidCommand,
-    UnsupportedShell,
     TimedOut,
     OutputLimit,
     Io,

@@ -82,6 +82,7 @@ impl Fixture {
             revision,
             basis: self.editor.snapshot.draft_basis.clone().unwrap(),
             text: Some(text.into()),
+            base: Arc::default(),
             save: self.pressed.clone(),
         }));
         self.editor
@@ -208,6 +209,12 @@ impl Fixture {
         self.reply(command, outcome);
     }
 
+    pub(super) fn open_request(&self) -> wire::Open {
+        wire::Open {
+            path: self.editor.path.clone(),
+        }
+    }
+
     fn swap_files(&mut self) {
         let (head, text) = self.copy.as_mut().unwrap();
         std::mem::swap(&mut self.head, head);
@@ -234,7 +241,10 @@ impl Fixture {
                 if merged {
                     self.head.version.heads.insert(0, before);
                 }
-                Ok(EditorValue::Head(self.head.clone()))
+                Ok(EditorValue::Edited(wire::Edited {
+                    changes: vec![[self.changes; 32]],
+                    head: self.head.clone(),
+                }))
             }
             EditorCommand::PrepareSave(request)
                 if request.destination.is_some() && self.copy.is_some() =>
@@ -329,7 +339,7 @@ impl Fixture {
             if !self.send() {
                 assert_eq!(
                     self.editor.undelivered().is_some(),
-                    self.editor.competing_draft,
+                    self.editor.held,
                     "typed text is held back although nothing is on its way"
                 );
                 return;
@@ -502,10 +512,11 @@ fn someone_elses_edit_still_blocks_a_save_with_later_typing() {
             }
             fixture.settle();
             assert!(fixture.written.is_empty(), "{point}, {reported}");
-            assert!(fixture.text.ends_with(", peer"));
-            assert!(fixture.editor.snapshot().conflict, "{point}, {reported}");
+            // Nobody is asked: both texts are there, and the Save says no.
+            assert_eq!(fixture.text, "base, peer one two", "{point}, {reported}");
+            assert!(!fixture.editor.snapshot().conflict, "{point}, {reported}");
             assert!(fixture.editor.snapshot().error.is_some());
-            fixture.shows(LATER, true);
+            fixture.shows("base, peer one two", true);
         });
     }
 }
@@ -767,6 +778,7 @@ fn typing_and_save_that_name_the_source_reach_the_copy() {
         revision: 2,
         basis,
         text: Some(LATER.into()),
+        base: Arc::default(),
         save: None,
     }));
     fixture.publish();
@@ -922,6 +934,7 @@ fn typing_too_much_after_save_says_that_the_save_did_not_happen() {
         revision: 2,
         basis: fixture.editor.snapshot.draft_basis.clone().unwrap(),
         text: None,
+        base: Arc::default(),
         save: fixture.pressed.clone(),
     }));
     assert!(fixture.editor.snapshot().error.is_some());

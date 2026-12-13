@@ -39,7 +39,7 @@ This is how to set up, build, test, run and release the Rust rewrite.
 | `cargo xtask test-native --desktop-engine-recovery <app>` | Exercise the rendered recovery action after a verified replacement exits before serving, then verify the recovered workspace and selection |
 | `cargo xtask test-native --desktop-terminal <app>` | Verify keyboard receipt, PTY resize, manual scrollback, workspace scrollback settings and Terminal Find in the same live shell |
 | `cargo xtask test-native --desktop-terminal-keyboard <app>` | Verify the actual Kitty press and release bytes from a native Control-C event pair |
-| `cargo xtask test-native --desktop-terminal-fit <app>` | Resize the window, verify the PTY grid stays intact until Fit Terminal, then rename the terminal |
+| `cargo xtask test-native --desktop-terminal-fit <app>` | Resize the window, verify the PTY grid follows its panel, then rename the terminal |
 | `cargo xtask test-native --desktop-terminal-mouse <app>` | Verify exact PTY mouse-report bytes when the system pointer is already inside the first cell of the owned Cate terminal |
 | `cargo xtask test-native --desktop-terminal-link <app>` | Verify an OSC 8 link replaced during Command-click is retired and a fresh click opens the exact loopback URL in Cate Browser |
 | `cargo xtask test-native --desktop-live-agent <app>` | Start a private Codex PTY before opening the signed app and verify its tab caption and working status |

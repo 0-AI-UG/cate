@@ -26,6 +26,10 @@ use gpui_kit::{
     px,
 };
 
+/// How to write a Cate theme (Electron `SKILL_GUIDE_URL`).
+const THEME_GUIDE_URL: &str =
+    "https://github.com/0-AI-UG/cate/blob/main/skills/cate-theme/SKILL.md";
+
 /// Two overlapping swatches standing for a theme (legacy `OrbPair`).
 fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
     let orb = |color: Hsla| {
@@ -212,16 +216,16 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// This device's interface size (legacy `uiScale`).
+    /// The zoom of this device's interface (legacy `uiScale`).
     fn ui_scale_select(current: f64, cx: &Context<Self>) -> AnyElement {
-        const CHOICES: [f64; 6] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
+        const CHOICES: [f64; 8] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5];
         let percent = |scale: f64| format!("{}%", (scale * 100.0).round());
         let entity = cx.entity().downgrade();
         Button::new("appearance-ui-scale")
             .outline()
             .small()
             .label(percent(current))
-            .accessibility_label("Interface size")
+            .accessibility_label("UI scale")
             .icon(design::icon(design::Glyph::ChevronDown))
             .dropdown_menu(move |mut menu, _, _| {
                 for scale in CHOICES {
@@ -314,6 +318,7 @@ impl WorkspacesView {
 
     /// The Appearance page: the theme catalog and the System mapping.
     pub(super) fn appearance_page(&self, cx: &Context<Self>) -> AnyElement {
+        let entity = cx.entity().downgrade();
         let theme = cx.cate().app.clone();
         let choice = design::selected(cx);
         let system = choice.active == design::SYSTEM;
@@ -354,12 +359,6 @@ impl WorkspacesView {
         div()
             .flex()
             .flex_col()
-            .child(design::setting_row(
-                "Interface size",
-                Some("Zooms Cate's text and controls on this device.".into()),
-                Self::ui_scale_select(choice.ui_scale, cx),
-                cx,
-            ))
             .child(
                 div()
                     .py_2()
@@ -410,6 +409,38 @@ impl WorkspacesView {
                     cx,
                 ))
             })
+            .child(
+                Button::new("appearance-create-theme")
+                    .outline()
+                    .w_full()
+                    .mb_3()
+                    .justify_start()
+                    .icon(design::icon(design::Glyph::Sparkles))
+                    .label("Create your own theme")
+                    .on_click(|_, _, cx| cx.open_url(THEME_GUIDE_URL)),
+            )
+            .child(design::setting_row(
+                "UI scale",
+                Some("Zooms Cate's interface; doesn't affect browser-panel pages".into()),
+                Self::ui_scale_select(choice.ui_scale, cx),
+                cx,
+            ))
+            .child(design::setting_row(
+                "Tint panels with worktree color",
+                Some(
+                    "With two or more worktrees, tint each terminal (and any panel that can switch worktrees) with its worktree's color. The worktree menu previews it too."
+                        .into(),
+                ),
+                Switch::new("appearance-worktree-tint")
+                    .checked(self.snapshot.worktree_tint)
+                    .accessibility_label("Tint panels with worktree color")
+                    .on_click(move |_, _, cx| {
+                        let _ = entity.update(cx, |view, cx| {
+                            view.request(Request::ToggleWorktreeTint, cx)
+                        });
+                    }),
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -426,6 +457,36 @@ impl WorkspacesView {
                     let _ = entity.update(cx, |view, cx| {
                         view.request(Request::ToggleWarnBeforeQuit, cx)
                     });
+                }),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The Updates page (legacy desktop `UpdatesPage`). Its "Disable GPU
+    /// rasterization" switches off Chromium's rasterizer, which Cate no
+    /// longer has.
+    pub(super) fn updates_page(&self, cx: &Context<Self>) -> AnyElement {
+        let offered = self
+            .app_update
+            .as_ref()
+            .is_some_and(|update| update.beta_feed);
+        let entity = cx.entity().downgrade();
+        let detail = if offered {
+            "Get early access to less stable pre-release builds. Turning this off keeps any beta you've installed until stable catches up."
+        } else {
+            "This installation has no beta feed. Download the latest version of Cate to update."
+        };
+        design::setting_row(
+            "Receive beta builds",
+            Some(detail.into()),
+            Switch::new("updates-receive-beta")
+                .checked(self.snapshot.beta_updates)
+                .disabled(!offered)
+                .accessibility_label("Receive beta builds")
+                .on_click(move |_, _, cx| {
+                    let _ =
+                        entity.update(cx, |view, cx| view.request(Request::ToggleBetaUpdates, cx));
                 }),
             cx,
         )
@@ -533,6 +594,8 @@ impl WorkspacesView {
                 let entity = cx.entity().downgrade();
                 Switch::new(id)
                     .checked(checked)
+                    // Nothing to narrow while notifications are off.
+                    .disabled(id == "notification-focus" && !settings.enabled)
                     .accessibility_label(label)
                     .on_click(move |checked, _, cx| {
                         let checked = *checked;

@@ -1,5 +1,7 @@
 use cate_client::{ReviewDiffRows, ReviewDiffRowsError};
-use cate_protocol::repository_rpc::{DiffSide, FileDiff, MAX_DIFF_HUNKS, comparison_line_chars};
+use cate_protocol::repository_rpc::{
+    DiffHunk, DiffSide, FileDiff, MAX_DIFF_HUNKS, comparison_line_chars,
+};
 use gix_imara_diff::{Algorithm, Diff, InternedInput};
 use gpui_kit::component::diff::DiffFile;
 use std::fmt::Write;
@@ -13,14 +15,98 @@ pub(super) fn prepare(
     let Some(patch) = patch(diff, ignore_whitespace)? else {
         return Ok(None);
     };
-    let mut files = DiffFile::parse(&patch)
+    parse(&patch).map(Some)
+}
+
+fn parse(patch: &str) -> Result<DiffFile, &'static str> {
+    let mut files = DiffFile::parse(patch)
         .map_err(|_| INVALID_DIFF)?
         .into_iter();
     let file = files.next().ok_or(INVALID_DIFF)?;
     if files.next().is_some() {
         return Err(INVALID_DIFF);
     }
-    Ok(Some(file))
+    Ok(file)
+}
+
+/// A diff beyond the limits of an ordinary reply, prepared off the UI thread.
+pub(super) struct LargeDiff {
+    pub file: Result<Option<DiffFile>, &'static str>,
+    /// Electron shows such a diff only after "Load large diff".
+    pub deferred: bool,
+}
+
+/// Electron's limits for a diff that shows by itself.
+const SHOWN_LINES: u64 = 20_000;
+const SHOWN_BYTES: usize = 2 * 1024 * 1024;
+
+pub(super) fn prepare_large(old: DiffSide, new: DiffSide, ignore_whitespace: bool) -> LargeDiff {
+    let diff = FileDiff {
+        old,
+        new,
+        hunks: Some(Vec::new()),
+    };
+    if !matches!(diff.old, DiffSide::Missing | DiffSide::Text { .. })
+        || !matches!(diff.new, DiffSide::Missing | DiffSide::Text { .. })
+    {
+        return LargeDiff {
+            file: Err(unavailable_diff_label(&diff.old, &diff.new)),
+            deferred: false,
+        };
+    }
+    let input = InternedInput::new(text(&diff.old), text(&diff.new));
+    let mut changes = Diff::compute(Algorithm::Histogram, &input);
+    changes.postprocess_lines(&input);
+    let hunks = changes
+        .hunks()
+        .map(|hunk| DiffHunk {
+            old_start: hunk.before.start,
+            old_end: hunk.before.end,
+            new_start: hunk.after.start,
+            new_end: hunk.after.end,
+        })
+        .collect();
+    let diff = FileDiff {
+        hunks: Some(hunks),
+        ..diff
+    };
+    let patch = if ignore_whitespace {
+        whitespace_patch(&diff, usize::MAX)
+    } else if changes.hunks().next().is_none() {
+        Ok(None)
+    } else {
+        whole_patch(&diff).map(Some)
+    };
+    let changed = u64::from(changes.count_additions()) + u64::from(changes.count_removals());
+    let deferred = changed > SHOWN_LINES || changed_bytes(&diff) > SHOWN_BYTES;
+    LargeDiff {
+        file: patch.and_then(|patch| patch.as_deref().map(parse).transpose()),
+        deferred,
+    }
+}
+
+fn changed_bytes(diff: &FileDiff) -> usize {
+    let bytes = |side: &DiffSide, range: fn(&DiffHunk) -> (u32, u32)| {
+        let mut lines = text(side).split_inclusive('\n');
+        let mut position = 0;
+        diff.hunks
+            .iter()
+            .flatten()
+            .map(|hunk| {
+                let (start, end) = range(hunk);
+                let skipped = (start - position) as usize;
+                position = end;
+                lines
+                    .by_ref()
+                    .skip(skipped)
+                    .take((end - start) as usize)
+                    .map(str::len)
+                    .sum::<usize>()
+            })
+            .sum::<usize>()
+    };
+    bytes(&diff.old, |hunk| (hunk.old_start, hunk.old_end))
+        + bytes(&diff.new, |hunk| (hunk.new_start, hunk.new_end))
 }
 
 fn patch(diff: &FileDiff, ignore_whitespace: bool) -> Result<Option<String>, &'static str> {
@@ -32,8 +118,12 @@ fn patch(diff: &FileDiff, ignore_whitespace: bool) -> Result<Option<String>, &'s
         return Ok(None);
     }
     if ignore_whitespace {
-        return whitespace_patch(diff);
+        return whitespace_patch(diff, MAX_DIFF_HUNKS);
     }
+    whole_patch(diff).map(Some)
+}
+
+fn whole_patch(diff: &FileDiff) -> Result<String, &'static str> {
     let mut patch = patch_header(diff);
     let mut old = text(&diff.old).split_inclusive('\n');
     let mut new = text(&diff.new).split_inclusive('\n');
@@ -59,7 +149,7 @@ fn patch(diff: &FileDiff, ignore_whitespace: bool) -> Result<Option<String>, &'s
     for line in old {
         line_to_patch(&mut patch, ' ', line);
     }
-    Ok(Some(patch))
+    Ok(patch)
 }
 
 fn patch_header(diff: &FileDiff) -> String {
@@ -93,7 +183,7 @@ fn write_hunk_header(
     );
 }
 
-fn whitespace_patch(diff: &FileDiff) -> Result<Option<String>, &'static str> {
+fn whitespace_patch(diff: &FileDiff, limit: usize) -> Result<Option<String>, &'static str> {
     let old: Vec<_> = text(&diff.old).split_inclusive('\n').collect();
     let new: Vec<_> = text(&diff.new).split_inclusive('\n').collect();
     let normalized_old = whitespace_keys(&old);
@@ -108,7 +198,7 @@ fn whitespace_patch(diff: &FileDiff) -> Result<Option<String>, &'static str> {
     let mut patch = patch_header(diff);
     let mut hunk = DisplayHunk::default();
     for (index, change) in changes.hunks().enumerate() {
-        if index == MAX_DIFF_HUNKS {
+        if index == limit {
             return Err("The whitespace comparison exceeds the changed range limit");
         }
         let start = (change.before.start as usize, change.after.start as usize);
@@ -208,7 +298,48 @@ fn unavailable_diff_label(old: &DiffSide, new: &DiffSide) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_protocol::repository_rpc::DiffHunk;
+
+    #[test]
+    fn a_large_diff_loads_by_itself_up_to_electrons_limits() {
+        let text = |lines: u32| DiffSide::Text {
+            text: (0..lines).map(|line| format!("line {line}\n")).collect(),
+        };
+        let small = prepare_large(text(19_000), text(19_010), false);
+        assert!(!small.deferred);
+        assert!(small.file.unwrap().is_some());
+        let same = prepare_large(text(19_000), text(19_000), false);
+        assert!(same.file.unwrap().is_none());
+
+        let many_lines = prepare_large(DiffSide::Missing, text(20_001), false);
+        assert!(many_lines.deferred);
+        assert!(many_lines.file.unwrap().is_some());
+        let long_line = DiffSide::Text {
+            text: "x".repeat(SHOWN_BYTES + 1),
+        };
+        assert!(prepare_large(long_line, DiffSide::Missing, false).deferred);
+
+        // More separate changes than an ordinary reply carries.
+        let every_other = DiffSide::Text {
+            text: (0..4_000)
+                .map(|line| {
+                    if line % 2 == 0 {
+                        format!("line {line}\n")
+                    } else {
+                        format!("other {line}\n")
+                    }
+                })
+                .collect(),
+        };
+        for ignore_whitespace in [false, true] {
+            let file = prepare_large(text(4_000), every_other.clone(), ignore_whitespace).file;
+            assert!(file.unwrap().is_some());
+        }
+        assert!(
+            prepare_large(DiffSide::Binary, text(1), false)
+                .file
+                .is_err()
+        );
+    }
     use gpui_kit::component::diff::DiffFileStatus;
 
     #[test]

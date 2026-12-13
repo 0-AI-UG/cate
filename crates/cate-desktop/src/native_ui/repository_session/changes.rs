@@ -8,7 +8,7 @@ use super::{
 use crate::native_ui::{
     RepositoryScreen,
     background::Background,
-    repository::{RepositoryDiscard, RepositoryIndexEdit, RepositorySources},
+    repository::{FileDiscardState, RepositoryDiscard, RepositoryIndexEdit, RepositorySources},
 };
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
 use cate_protocol::{
@@ -144,6 +144,14 @@ impl RepositorySession {
             self.set_discard_state(None);
             if !self.discard_matches(&plan.request, &plan.diff) {
                 return None;
+            }
+            return Some(Box::pin(async move {
+                Answer::Discard(requests.call::<rpc::ApplyDiscard>(&plan).await)
+            }));
+        }
+        if let Some(FileDiscardState::Applying(plan)) = self.file_discard_state().cloned() {
+            if let RepositoryScreen::Open(snapshot) = &mut self.screen {
+                Arc::make_mut(snapshot).file_discard = None;
             }
             return Some(Box::pin(async move {
                 Answer::Discard(requests.call::<rpc::ApplyDiscard>(&plan).await)

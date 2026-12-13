@@ -57,6 +57,9 @@ crate::rpc::methods! {
     BrowserEdit, BROWSER_EDIT, "api.browser.edit", BrowserEditRequest => BrowserEditReply, ExternalApi, 5000;
     BrowserDrive, BROWSER_DRIVE, "api.browser.drive", BrowserDriveRequest => BrowserDriveReply, ExternalApi, 15000;
 }
+/// The payload field in which Cate's CLI names the provider of a hook from an
+/// agent no launch named, one the person started in a shell.
+pub const HOOK_PROVIDER_FIELD: &str = "cateProvider";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHookReport {

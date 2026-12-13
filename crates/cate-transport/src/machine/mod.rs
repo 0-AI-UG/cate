@@ -32,6 +32,14 @@ impl MachineTarget {
         }
     }
 
+    /// The machine as the person knows it.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Ssh(target) => target.destination.clone(),
+            Self::Wsl { distribution } => format!("WSL: {distribution}"),
+        }
+    }
+
     pub fn validate(&self) -> io::Result<()> {
         match self {
             Self::Ssh(target) => target.validate(),

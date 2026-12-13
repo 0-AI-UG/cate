@@ -4,7 +4,7 @@ pub use process::FixtureProcess;
 #[cfg(unix)]
 mod ssh;
 #[cfg(unix)]
-pub use ssh::{PrivateSsh, private_ssh};
+pub use ssh::{PRIVATE_SSH_ALIAS, PrivateSsh, private_ssh};
 use std::{
     fs, io,
     path::{Path, PathBuf},

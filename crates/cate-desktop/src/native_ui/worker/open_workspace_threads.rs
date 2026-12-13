@@ -512,7 +512,7 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                 let draft = |revision, text| EditorDraft {
                     folder: origin.workspace.clone(),
                     editor,
-                    input: EditorDraftInput { revision, basis: basis.clone(), text, save: None },
+                    input: EditorDraftInput { revision, basis: basis.clone(), text, base: Arc::default(), save: None },
                 };
                 // An edit that exceeds the editor's admitted limit cannot be
                 // flushed. The hover must leave the origin on screen.

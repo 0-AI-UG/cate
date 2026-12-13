@@ -45,7 +45,7 @@ pub(super) fn eligible(slot: &Slot) -> bool {
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
         .map_or(slot.restored_command, |r| {
-            !matches!(r.kind, super::LaunchKind::Shell)
+            !matches!(r.kind, super::LaunchKind::Shell { .. })
                 && r.reply.as_ref().is_some_and(|reply| {
                     matches!(reply.outcome, rpc::LaunchOutcome::Started { .. })
                 })
@@ -350,8 +350,12 @@ impl TerminalSessions {
         let complete = move |result| job.complete(result);
         let result = match agent {
             None => {
+                let hook_bridge = {
+                    let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+                    state.hook_bridge()
+                };
                 trust
-                    .continue_terminal_owned(spec, request.source, scope, complete)
+                    .continue_terminal_owned(spec, request.source, scope, hook_bridge, complete)
                     .await
             }
             Some((provider, hook_bridge)) => {
@@ -485,6 +489,7 @@ mod tests {
                             shell.process_spec().unwrap(),
                             source,
                             scope,
+                            None,
                             move |result| {
                                 entered.send(()).unwrap();
                                 released.recv_timeout(Duration::from_secs(10)).unwrap();

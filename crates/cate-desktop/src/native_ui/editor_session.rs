@@ -1,6 +1,6 @@
 use super::{
     editor::{
-        ConflictChoice, ConflictObservation, DraftBasis, EditorAction, EditorSnapshot,
+        ConflictChoice, DraftBasis, EditorAction, EditorDraftInput, EditorSnapshot,
         ObservedConflict, ObservedSave, ObservedSaveReconciliation, ObservedSaveSource,
         ObservedSavedCopy, OverwriteConfirmation, PreviewScope,
     },
@@ -14,7 +14,7 @@ use cate_client::{
     FileReadResult,
 };
 use cate_desktop::{FilesView, LocalReconnectSession};
-use cate_model::{TextBufferId, TextEdit, TextVersion, text_splice};
+use cate_model::{TextBufferId, TextEdit, TextVersion, rebase_text, text_edits};
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::{FileHandoff, FilePath, text as wire},
@@ -46,9 +46,20 @@ pub(super) struct EditorSession {
     lost_save: bool,
     in_flight: bool,
     edit_in_flight: bool,
-    /// The text after our last edit that got no answer, and the attachment
-    /// it was lost on. The runtime may hold it, or may still receive it.
-    lost_edit: Option<(Arc<str>, Option<FileAttachment>)>,
+    /// An edit that got no answer. The runtime may hold it, or may still
+    /// receive it, so it goes out again unchanged before anything else.
+    lost_edit: Option<LostEdit>,
+    /// The last draft of the view and the text it was typed on. A view that
+    /// has not shown newer text yet goes on from here.
+    typed: Option<(DraftBasis, Arc<str>)>,
+    /// The runtime does not take the typed text. It waits for the next draft
+    /// or connection.
+    held: bool,
+    /// The clean buffer that went away while its file opens again.
+    reopening: Option<TextBufferId>,
+    refused_edits: u32,
+    /// Since when this view has seen a save in the buffer that is not its own.
+    others_save: Option<(u64, Instant)>,
     watch: bool,
     capture: bool,
     open: bool,
@@ -59,8 +70,7 @@ pub(super) struct EditorSession {
     prepared: Option<wire::Save>,
     reconcile_save: Option<ObservedSaveReconciliation>,
     sent_reconciliation: Option<ObservedSaveReconciliation>,
-    resolve: Option<(ConflictObservation, ConflictChoice)>,
-    competing_draft: bool,
+    resolve: Option<(ObservedConflict, ConflictChoice)>,
     oversized_draft: bool,
     retry: Option<(EditorRequest, Instant)>,
     busy_retries: u32,
@@ -77,8 +87,24 @@ pub(super) struct EditorSession {
     in_panel: bool,
 }
 
+const EDIT_UNANSWERED: &str = "Cate could not confirm the last change. The text stays here and is sent again with the next one.";
 const SAVE_UNAVAILABLE: &str =
     "This file was not saved because Cate is not connected to it. Save again once it is.";
+
+/// Attempts to send an edit that others keep getting ahead of.
+const MAX_REFUSED_EDITS: u32 = 20;
+/// Others' edits and saves keep the runtime's text owner busy for moments.
+const MAX_BUSY_RETRIES: u32 = 20;
+/// Another client's save takes a moment. After this it needs a decision.
+const OTHERS_SAVE: Duration = Duration::from_secs(3);
+
+struct LostEdit {
+    request: wire::Edit,
+    /// The text it makes.
+    text: Arc<str>,
+    /// The connection on which it got no answer.
+    attachment: Option<FileAttachment>,
+}
 
 #[derive(Clone)]
 enum ScopedOpen {
@@ -212,6 +238,11 @@ impl EditorSession {
             in_flight: false,
             edit_in_flight: false,
             lost_edit: None,
+            typed: None,
+            held: false,
+            reopening: None,
+            refused_edits: 0,
+            others_save: None,
             watch: false,
             capture: false,
             open: true,
@@ -221,7 +252,6 @@ impl EditorSession {
             reconcile_save: None,
             sent_reconciliation: None,
             resolve: None,
-            competing_draft: false,
             oversized_draft: false,
             retry: None,
             busy_retries: 0,
@@ -316,10 +346,19 @@ impl EditorSession {
 
     pub fn retry_deadline(&self) -> Option<Instant> {
         let follow = self.follow.as_ref();
-        self.retry
-            .as_ref()
-            .map(|(_, deadline)| *deadline)
-            .or_else(|| follow.and_then(|follow| follow.retry_deadline()))
+        let retry = self.retry.as_ref().map(|(_, deadline)| *deadline);
+        let others_save = self
+            .others_save
+            .map(|(_, since)| since + OTHERS_SAVE)
+            .filter(|_| !self.snapshot.save_needs_reconcile);
+        [
+            retry,
+            others_save,
+            follow.and_then(|follow| follow.retry_deadline()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub fn can_leave(&mut self) -> bool {
@@ -388,33 +427,7 @@ impl EditorSession {
         }
         match action {
             EditorAction::Draft(draft) if draft.revision > self.snapshot.edited_through => {
-                if self.synced.is_none() {
-                    return;
-                }
-                if let Some(save) = draft.save {
-                    self.request_save(save);
-                }
-                let synced = self.synced.as_deref();
-                let competes = !self.knows_basis(&draft.basis)
-                    && draft.text.is_some()
-                    && draft.text.as_deref() != synced;
-                let snapshot = Arc::make_mut(&mut self.snapshot);
-                snapshot.edited_through = draft.revision;
-                snapshot.unsent = true;
-                snapshot.preview_scope = None;
-                snapshot.diagram_feedback = None;
-                self.oversized_draft = draft.text.is_none();
-                self.desired = draft.text;
-                if !self.oversized_draft {
-                    if !self.lost_save {
-                        snapshot.error = None;
-                    }
-                } else if let Some(save) = self.save.take() {
-                    self.save_changed(save.restore);
-                }
-                if competes {
-                    self.mark_competing_draft();
-                }
+                self.take_draft(draft);
             }
             EditorAction::Save(observed) => self.request_save(observed),
             EditorAction::SaveUnavailable => self.refuse_save(false),
@@ -472,7 +485,7 @@ impl EditorSession {
             EditorAction::ResolveConflict { observed, choice }
                 if !self.snapshot.busy
                     && self.snapshot.resolution.as_ref() == Some(&observed)
-                    && self.conflict_observation().as_ref() == Some(&observed) =>
+                    && self.disk_conflict_observation().as_ref() == Some(&observed) =>
             {
                 self.resolve = Some((observed, choice));
                 Arc::make_mut(&mut self.snapshot).error = None;
@@ -494,6 +507,44 @@ impl EditorSession {
         }
     }
 
+    /// Text typed on what the view shows replaces it. A view that has not shown
+    /// the newest text yet typed on an older one, so its edits move over.
+    fn take_draft(&mut self, draft: EditorDraftInput) {
+        let Some(synced) = self.synced.clone() else {
+            return;
+        };
+        if let Some(save) = draft.save {
+            self.request_save(save);
+        }
+        self.held = false;
+        self.oversized_draft = draft.text.is_none();
+        if let Some(text) = draft.text {
+            let typed: Arc<str> = text.into();
+            let shown = self.desired.as_deref().unwrap_or(&synced);
+            let desired = if self.knows_basis(&draft.basis) {
+                typed.to_string()
+            } else {
+                let base = match &self.typed {
+                    Some((basis, text)) if *basis == draft.basis => text,
+                    _ => &draft.base,
+                };
+                rebase_text(base, &typed, shown)
+            };
+            self.desired = Some(desired);
+            self.typed = Some((draft.basis, typed));
+        } else if let Some(save) = self.save.take() {
+            self.save_changed(save.restore);
+        }
+        let snapshot = Arc::make_mut(&mut self.snapshot);
+        snapshot.edited_through = draft.revision;
+        snapshot.unsent = true;
+        snapshot.preview_scope = None;
+        snapshot.diagram_feedback = None;
+        if !self.oversized_draft && !self.lost_save {
+            snapshot.error = None;
+        }
+    }
+
     fn request_save(&mut self, observed: Arc<ObservedSave>) {
         if self
             .last_save
@@ -509,7 +560,6 @@ impl EditorSession {
         }
         let observed = self.follow_save(observed);
         if !self.oversized_draft
-            && !self.competing_draft
             && self.ready
             && self.attachment == Some(observed.source.attachment)
             && self
@@ -531,7 +581,6 @@ impl EditorSession {
     fn retry_save(&mut self) {
         let Some(head) = self.head.as_ref().filter(|head| {
             !self.oversized_draft
-                && !self.competing_draft
                 && head.dirty
                 && head.external.is_none()
                 && head.pending_save.is_none()
@@ -556,7 +605,7 @@ impl EditorSession {
     }
 
     fn refuse_save(&mut self, restore: bool) {
-        if self.oversized_draft || self.competing_draft {
+        if self.oversized_draft {
             return;
         }
         if self.ready && !self.open {
@@ -588,6 +637,9 @@ impl EditorSession {
             self.own_save = None;
             self.refused_save = false;
             self.edit_in_flight = false;
+            self.held = false;
+            self.refused_edits = 0;
+            self.others_save = None;
             self.prepared = None;
             self.save = None;
             self.reconcile_save = None;
@@ -651,8 +703,19 @@ impl EditorSession {
                 && in_flight
                 && let EditorCommand::Capture(request) = &result.command
                 && matches!(&result.outcome, Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Gone)
-                && self.retire_clean_view(request.buffer)
+                && self.reopen_clean_view(request.buffer)
             {
+                return false;
+            }
+            if current
+                && in_flight
+                && let Some(buffer) = self.reopening.take()
+                && matches!(&result.command, EditorCommand::Open(_))
+                && matches!(&result.outcome, Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Gone)
+                && self.desired.is_none()
+            {
+                self.buffer = Some(buffer);
+                self.retire_view();
                 return false;
             }
             // A completed reply may remain queued when its control connection closes.
@@ -671,6 +734,9 @@ impl EditorSession {
                 || !matches!(result.command, EditorCommand::Capture(_))
             {
                 self.receive(result);
+                if !current && let Some(lost) = &mut self.lost_edit {
+                    lost.attachment = None;
+                }
                 if !current && self.snapshot.saved_as.is_some() {
                     Arc::make_mut(&mut self.snapshot).saved_as = None;
                 }
@@ -738,13 +804,16 @@ impl EditorSession {
             || head.is_some_and(|head| head.persistence_blocked);
         let dirty = self.desired.is_some() || head.is_some_and(|head| head.dirty);
         let unsent = self.oversized_draft || self.desired.is_some() || self.edit_in_flight;
-        let conflict = self.competing_draft || head.is_some_and(|head| head.external.is_some());
+        let conflict = head.is_some_and(|head| head.external.is_some());
         let busy = self.in_flight
             || self.retry.is_some()
             || self.follow.is_some()
             || (self.open && self.ready);
         let changing_file = self.changing_file();
-        let save_needs_reconcile = head.is_some_and(|head| head.pending_save.is_some());
+        let save_needs_reconcile = head.is_some_and(|head| head.pending_save.is_some())
+            && self
+                .others_save
+                .is_none_or(|(_, since)| since.elapsed() >= OTHERS_SAVE);
         let save_reconciliation = self.observed_reconciliation(self.attachment);
         let history = head.map_or_else(Default::default, |head| {
             client.editor_history(view, head.buffer)
@@ -755,7 +824,7 @@ impl EditorSession {
         let disk = head.map(|head| head.disk_observation);
         let restore_source = self.restore_source();
         let checking_destination = self.destination_check.is_some();
-        let resolution = (!busy).then(|| self.conflict_observation()).flatten();
+        let resolution = (!busy).then(|| self.disk_conflict_observation()).flatten();
         let text = self.desired.as_deref().or(self.synced.as_deref());
         let snapshot = &self.snapshot;
         if snapshot.read_only != read_only
@@ -817,20 +886,21 @@ impl EditorSession {
                 self.watch = false;
                 if matches!(reason, EditorFailure::Remote(error) if error.code == RpcErrorCode::Gone)
                 {
-                    self.retire_clean_view(buffer);
+                    self.reopen_clean_view(buffer);
                 }
             }
             EditorWatchUpdate::Ended { .. } => {}
         }
     }
 
-    fn retire_clean_view(&mut self, buffer: TextBufferId) -> bool {
+    /// The runtime retired this view's clean buffer, to make room or because
+    /// the file was moved or deleted. Opening its path tells which.
+    fn reopen_clean_view(&mut self, buffer: TextBufferId) -> bool {
         if self.buffer != Some(buffer)
             || !self.ready
             || self.attachment.is_none()
             || self.open
             || self.has_pending_work()
-            || self.competing_draft
             || self.synced.is_none()
             || self.head.as_ref().is_none_or(|head| {
                 head.buffer != buffer
@@ -842,6 +912,12 @@ impl EditorSession {
         {
             return false;
         }
+        self.reopen();
+        self.reopening = Some(buffer);
+        true
+    }
+
+    fn retire_view(&mut self) {
         self.cancel_overwrite();
         self.buffer_retired = true;
         self.capture = false;
@@ -867,7 +943,6 @@ impl EditorSession {
         snapshot.restore_source = None;
         snapshot.error =
             Some("This file view is out of date. Close and reopen the file to continue.".into());
-        true
     }
 
     fn settled_head(&self) -> Option<&wire::Head> {
@@ -882,7 +957,8 @@ impl EditorSession {
     }
 
     fn writable_head(&self) -> Option<&wire::Head> {
-        if !self.ready || self.competing_draft || self.oversized_draft || self.synced.is_none() {
+        if !self.ready || self.oversized_draft || self.synced.is_none() || self.lost_edit.is_some()
+        {
             return None;
         }
         let head = self.head.as_ref()?;
@@ -1103,8 +1179,9 @@ impl EditorSession {
 
     fn drive(&mut self, client: &mut LocalReconnectSession, view: FilesView) {
         if self
-            .retry_deadline()
-            .is_some_and(|deadline| Instant::now() < deadline)
+            .retry
+            .as_ref()
+            .is_some_and(|(_, deadline)| Instant::now() < *deadline)
         {
             return;
         }
@@ -1310,12 +1387,21 @@ impl EditorSession {
             return Some(resolve);
         }
         let head = self.head.as_ref()?;
-        if self.competing_draft || head.persistence_blocked || head.pending_save.is_some() {
+        if head.pending_save.is_some() && self.others_save.is_some() {
+            return None;
+        }
+        if head.persistence_blocked || head.pending_save.is_some() {
             self.save = None;
             if self.save_as.take().is_some() {
                 self.fail("Resolve the current file state before creating a copy.".into());
             }
             return None;
+        }
+        if self.held {
+            return None;
+        }
+        if let Some(lost) = &self.lost_edit {
+            return Some(EditorCommand::Edit(lost.request.clone()));
         }
         if self.save_as.is_some() {
             return self.take_save_as();
@@ -1362,9 +1448,12 @@ impl EditorSession {
 
     fn edit_to(&mut self, text: &str) -> Option<EditorCommand> {
         let (head, synced) = (self.head.as_ref()?, self.synced.as_ref()?);
-        let (start, delete_bytes, insert) = text_splice(synced, text);
+        // Edits at separate places go out one by one, so that text which others
+        // change between them is not replaced.
+        let (range, insert) = text_edits(synced, text).into_iter().next()?;
         if text.len() > wire::MAX_TEXT_BYTES as usize || insert.len() > wire::MAX_SPLICE_BYTES {
             self.save = None;
+            self.held = true;
             self.fail("This edit exceeds the runtime's text or single-edit limit. Reduce the edit before saving.".into());
             return None;
         }
@@ -1372,33 +1461,11 @@ impl EditorSession {
             buffer: head.buffer,
             edit: TextEdit {
                 expected: head.version.clone(),
-                start: start as u32,
-                delete_bytes: delete_bytes as u32,
+                start: range.start as u32,
+                delete_bytes: range.len() as u32,
                 insert: insert.to_owned(),
             },
         }))
-    }
-
-    /// Keeps an edit that got no answer until a capture shows whether the
-    /// runtime has it. False when the runtime refused the edit, or leaves edits
-    /// unanswered again and again: then the draft needs a decision.
-    fn lose_edit(&mut self, edit: &TextEdit, error: &EditorFailure) -> bool {
-        match error {
-            EditorFailure::NotSent => true,
-            EditorFailure::Unknown
-                if !self
-                    .lost_edit
-                    .as_ref()
-                    .is_some_and(|(_, lost)| lost.is_some() && *lost == self.attachment) =>
-            {
-                let Some(synced) = &self.synced else {
-                    return false;
-                };
-                self.lost_edit = Some((spliced(synced, edit).into(), self.attachment));
-                true
-            }
-            _ => false,
-        }
     }
 
     fn found_edit(&mut self) {
@@ -1493,6 +1560,76 @@ impl EditorSession {
         None
     }
 
+    /// What an unconfirmed edit means for the text that it made. The text stays
+    /// in `desired` in any case.
+    fn edit_refused(&mut self, request: wire::Edit, error: EditorFailure) {
+        self.capture = self.head.is_some();
+        let lost = self.lost_edit.take();
+        let message = match error {
+            EditorFailure::NotSent => {
+                self.lost_edit = lost;
+                return;
+            }
+            EditorFailure::Unknown => {
+                let text = match &lost {
+                    Some(lost) => Arc::clone(&lost.text),
+                    None => match &self.synced {
+                        Some(synced) => spliced(synced, &request.edit).into(),
+                        None => return,
+                    },
+                };
+                // The second time on one connection.
+                self.held = lost
+                    .as_ref()
+                    .is_some_and(|lost| lost.attachment == self.attachment)
+                    && self.ready;
+                self.lost_edit = Some(LostEdit {
+                    request,
+                    text,
+                    attachment: self.attachment,
+                });
+                if !self.held {
+                    return;
+                }
+                EDIT_UNANSWERED.into()
+            }
+            // Someone else's save holds the buffer, or others got ahead and the
+            // capture shows with what. Nothing of this edit was applied.
+            EditorFailure::Remote(error)
+                if error.code == RpcErrorCode::Conflict
+                    && self.refused_edits < MAX_REFUSED_EDITS =>
+            {
+                self.refused_edits += 1;
+                return;
+            }
+            // The clean buffer was retired. The text moves to a new one.
+            EditorFailure::Remote(error) if error.code == RpcErrorCode::Gone => {
+                return self.reopen();
+            }
+            EditorFailure::Remote(error) if error.code == RpcErrorCode::ResourceExhausted => {
+                "This file is too large for Cate to take the change. The text stays here unsaved."
+                    .into()
+            }
+            EditorFailure::Remote(error) => error.message,
+            _ => EDIT_UNANSWERED.into(),
+        };
+        self.held = true;
+        let saving = self.save.take().is_some() || self.lost_save;
+        self.fail(message);
+        self.lost_save = saving;
+    }
+
+    /// The runtime no longer has this buffer, which held nothing unsaved.
+    /// The same file opens again, and text typed here moves to it.
+    fn reopen(&mut self) {
+        self.buffer = None;
+        self.head = None;
+        self.lost_edit = None;
+        self.capture = false;
+        self.watch = false;
+        self.open = true;
+    }
+
     fn disk_conflict_observation(&self) -> Option<ObservedConflict> {
         let head = self.settled_head()?;
         if !head.dirty || head.disk_observation != wire::DiskObservation::Present {
@@ -1506,46 +1643,12 @@ impl EditorSession {
         })
     }
 
-    fn conflict_observation(&self) -> Option<ConflictObservation> {
-        if self.competing_draft {
-            let head = self.head.as_ref()?;
-            if !self.ready
-                || self.capture
-                || head.persistence_blocked
-                || head.pending_save.is_some()
-                || self.oversized_draft
-                || self.synced.is_none()
-                || self.desired.is_none()
-            {
-                return None;
-            }
-            return Some(ConflictObservation::CompetingDraft {
-                attachment: self.attachment?,
-                buffer: head.buffer,
-                expected: head.version.clone(),
-                revision: self.snapshot.edited_through,
-            });
-        }
-        self.disk_conflict_observation()
-            .map(ConflictObservation::Disk)
-    }
-
     fn take_resolution(&mut self) -> Option<EditorCommand> {
         let (observed, choice) = self.resolve.take()?;
-        if self.conflict_observation().as_ref() != Some(&observed) {
+        if self.disk_conflict_observation().as_ref() != Some(&observed) {
             self.conflict_changed();
             return None;
         }
-        let ConflictObservation::Disk(observed) = observed else {
-            if matches!(choice, ConflictChoice::Reload) {
-                self.desired = None;
-                self.save = None;
-            }
-            if !matches!(choice, ConflictChoice::Merge) {
-                self.competing_draft = false;
-            }
-            return None;
-        };
         Some(EditorCommand::Resolve(wire::Resolve {
             buffer: observed.buffer,
             expected: observed.expected,
@@ -1579,9 +1682,9 @@ impl EditorSession {
         }
         // The file owner emits this specific conflict before admitting any
         // native work. Other failures may follow a committed edit or save.
-        if Self::text_owner_busy(&result) && self.ready && self.busy_retries < 4 {
+        if Self::text_owner_busy(&result) && self.ready && self.busy_retries < MAX_BUSY_RETRIES {
             self.busy_retries += 1;
-            let delay = Duration::from_millis(30 * u64::from(self.busy_retries));
+            let delay = Duration::from_millis(30 * u64::from(self.busy_retries.min(8)));
             let request = if let Some((direction, head)) = history {
                 EditorRequest::History(direction, head)
             } else if let Some(observed) = reconciliation {
@@ -1594,8 +1697,12 @@ impl EditorSession {
         }
         self.busy_retries = 0;
         match (result.command, result.outcome) {
-            (EditorCommand::Edit(edit), Ok(EditorValue::Head(head))) => {
+            (EditorCommand::Edit(edit), Ok(EditorValue::Edited(edited))) => {
                 self.found_edit();
+                self.refused_edits = 0;
+                // Otherwise the buffer holds text this view never showed.
+                let merged = !edited.exact(&edit.edit.expected);
+                let head = edited.head;
                 if let Some(synced) = &self.synced {
                     let text = spliced(synced, &edit.edit);
                     let mut confirmed = self
@@ -1606,9 +1713,6 @@ impl EditorSession {
                         self.desired = None;
                         confirmed = confirmed.or(Some(self.snapshot.edited_through));
                     }
-                    // Two heads: the runtime merged this edit with someone
-                    // else's, so the buffer holds text this view never showed.
-                    let merged = head.version.heads.len() != 1;
                     self.capture |= merged;
                     self.acknowledged_edit = confirmed
                         .filter(|_| !merged)
@@ -1636,14 +1740,19 @@ impl EditorSession {
             }
             (_, Ok(EditorValue::Capture(capture))) => {
                 self.buffer = Some(capture.head.buffer);
-                if let Some((text, _)) = &self.lost_edit
-                    && **text == *capture.text
-                {
-                    // Exactly what our unanswered edit made of the text, so
-                    // nobody else's change is in it.
-                    self.synced = Some(Arc::clone(text));
-                    self.competing_draft = false;
-                    self.found_edit();
+                if let Some(lost) = &self.lost_edit {
+                    if lost.request.buffer != capture.head.buffer {
+                        self.lost_edit = None;
+                    } else if *lost.text == *capture.text {
+                        // Exactly what our unanswered edit made of the text, so
+                        // nobody else's change is in it.
+                        self.synced = Some(Arc::clone(&lost.text));
+                        self.found_edit();
+                    } else {
+                        // Whether this holds our edit shows its repetition.
+                        self.observe_head(capture.head);
+                        return;
+                    }
                 }
                 let changed_basis = self
                     .snapshot
@@ -1651,13 +1760,14 @@ impl EditorSession {
                     .as_ref()
                     .is_none_or(|basis| basis.buffer != capture.head.buffer)
                     || self.synced.as_deref() != Some(&capture.text);
-                if let Some(desired) = &self.desired {
-                    if desired == &capture.text {
-                        self.desired = None;
-                        self.competing_draft = false;
-                    } else if changed_basis {
-                        self.mark_competing_draft();
-                    }
+                if changed_basis
+                    && let (Some(desired), Some(synced)) = (&mut self.desired, &self.synced)
+                    && *desired != capture.text
+                {
+                    *desired = rebase_text(synced, desired, &capture.text);
+                }
+                if self.desired.as_ref() == Some(&capture.text) {
+                    self.desired = None;
                 }
                 if changed_basis && !capture.head.read_only {
                     self.followed_from = None;
@@ -1674,9 +1784,13 @@ impl EditorSession {
                 self.synced = Some(capture.text.into());
                 // A disk conflict, a missing file or a failed save explains
                 // itself on screen.
-                if std::mem::take(&mut self.refused_save) && savable && !self.competing_draft {
+                if self.others_save.is_none() && std::mem::take(&mut self.refused_save) && savable {
                     self.save_changed(false);
                 }
+            }
+            (EditorCommand::Invert(_), Ok(EditorValue::Edited(edited))) => {
+                self.observe_head(edited.head);
+                self.capture = true;
             }
             (command, Ok(EditorValue::Head(head))) => {
                 if matches!(
@@ -1772,24 +1886,26 @@ impl EditorSession {
                 self.refused_save = true;
                 self.capture = self.head.is_some();
             }
+            (EditorCommand::Edit(edit), Err(error)) => self.edit_refused(edit, error),
+            (EditorCommand::Invert(_), Err(EditorFailure::Remote(error)))
+                if error.message == wire::IRREVERSIBLE =>
+            {
+                self.fail("That text has been changed since, so this step was skipped.".into());
+            }
+            (EditorCommand::Capture(_), Err(EditorFailure::Remote(error)))
+                if error.code == RpcErrorCode::Gone && self.desired.is_some() =>
+            {
+                self.reopen();
+            }
             (command, Err(error)) => {
-                let saving = self.save.take().is_some();
+                self.save = None;
                 self.capture = self.head.is_some() && !matches!(command, EditorCommand::Capture(_));
-                let mut save_lost = false;
-                if let EditorCommand::Edit(edit) = &command {
-                    if self.lose_edit(&edit.edit, &error) {
-                        save_lost = saving || self.lost_save;
-                    } else {
-                        self.competing_draft = true;
-                    }
-                }
                 self.fail(match error {
                     EditorFailure::Remote(error) => error.message,
                     other => {
                         format!("The runtime could not confirm this editor operation ({other:?}).")
                     }
                 });
-                self.lost_save = save_lost;
             }
             _ => self.fail("The runtime returned an unexpected editor response.".into()),
         }
@@ -1800,14 +1916,21 @@ impl EditorSession {
         if head.read_only && self.snapshot.draft_basis.is_some() {
             Arc::make_mut(&mut self.snapshot).draft_basis = None;
         }
+        self.others_save = match (&head.pending_save, self.others_save) {
+            (None, _) => None,
+            // It was there when this view connected, or its own save left it.
+            (Some(_), None)
+                if self
+                    .head
+                    .as_ref()
+                    .is_none_or(|known| known.pending_save.is_some()) =>
+            {
+                None
+            }
+            (Some(save), Some(seen)) if seen.0 == save.operation => Some(seen),
+            (Some(save), _) => Some((save.operation, Instant::now())),
+        };
         self.head = Some(head);
-    }
-
-    fn mark_competing_draft(&mut self) {
-        self.competing_draft = true;
-        self.lost_edit = None;
-        self.save = None;
-        self.fail("The shared buffer changed while a local edit was pending.".into());
     }
 
     fn fail(&mut self, message: String) {
@@ -1898,11 +2021,20 @@ mod tests {
         }
     }
 
+    /// The runtime's answer to an edit that nobody else's change came between.
+    fn edited(head: &wire::Head) -> Result<EditorValue, EditorFailure> {
+        Ok(EditorValue::Edited(wire::Edited {
+            changes: head.version.heads.clone(),
+            head: head.clone(),
+        }))
+    }
+
     fn draft(editor: &mut EditorSession, revision: u64, text: &str) {
         editor.act(EditorAction::Draft(EditorDraftInput {
             revision,
             basis: editor.snapshot.draft_basis.clone().unwrap(),
             text: Some(text.into()),
+            base: Arc::default(),
             save: None,
         }));
     }
@@ -2000,6 +2132,7 @@ mod tests {
                 version: head.version,
             },
             text: Some("stale input".into()),
+            base: Arc::default(),
             save: None,
         }));
         assert!(editor.desired.is_none());
@@ -2100,9 +2233,11 @@ mod tests {
             revision: 1,
             basis: right.snapshot.draft_basis.clone().unwrap(),
             text: Some("base right".into()),
+            base: "base".into(),
             save: None,
         };
 
+        let first_basis = delayed.basis.clone();
         draft(&mut left, 1, "base left");
         let mut client = idle_client();
         let edit = left.next_action(&mut client, FilesView::new(1)).unwrap();
@@ -2111,34 +2246,33 @@ mod tests {
         head.bytes = 9;
         left.receive(EditorResult {
             command: edit,
-            outcome: Ok(EditorValue::Head(head.clone())),
+            outcome: edited(&head),
         });
         capture(&mut right, head.clone(), "base left");
         right.act(EditorAction::Draft(delayed));
 
-        assert!(right.competing_draft);
-        assert_eq!(right.desired.as_deref(), Some("base right"));
-        assert!(right.next_action(&mut client, FilesView::new(1)).is_none());
+        assert_eq!(right.desired.as_deref(), Some("base left right"));
         assert_eq!(right.synced.as_deref(), Some("base left"));
         assert_eq!(left.synced.as_deref(), Some("base left"));
         assert!(left.desired.is_none());
         assert_eq!(right.snapshot.line, Some(12));
         assert!(right.snapshot.preview_visible);
         assert!(!left.snapshot.preview_visible);
+        // Only the own text goes out, from the version that it now follows.
+        right.watch = true;
+        assert!(matches!(right.next_action(&mut client, FilesView::new(1)),
+            Some(EditorCommand::Edit(edit)) if edit.edit.expected == head.version
+                && edit.edit.insert == " right" && edit.edit.delete_bytes == 0));
 
-        let observed = right.conflict_observation().unwrap();
-        let snapshot = Arc::make_mut(&mut right.snapshot);
-        snapshot.busy = false;
-        snapshot.resolution = Some(observed.clone());
-        right.act(EditorAction::ResolveConflict {
-            observed,
-            choice: ConflictChoice::Reload,
-        });
-        assert!(right.resolve.is_some());
-        assert!(right.next_action(&mut client, FilesView::new(1)).is_none());
-        assert!(!right.competing_draft);
-        assert!(right.desired.is_none());
-        assert_eq!(right.head.as_ref(), left.head.as_ref());
+        // The view has not shown the other text yet and types on.
+        right.act(EditorAction::Draft(EditorDraftInput {
+            revision: 2,
+            basis: first_basis,
+            base: "base".into(),
+            text: Some("base right on".into()),
+            save: None,
+        }));
+        assert_eq!(right.desired.as_deref(), Some("base left right on"));
     }
 
     #[test]
@@ -2217,7 +2351,7 @@ mod tests {
             false,
             Some(EditorResult {
                 command: edit,
-                outcome: Ok(EditorValue::Head(head.clone())),
+                outcome: edited(&head),
             }),
         );
         assert!(matches!(
@@ -2260,7 +2394,7 @@ mod tests {
             false,
             Some(EditorResult {
                 command: edit,
-                outcome: Ok(EditorValue::Head(head.clone())),
+                outcome: edited(&head),
             }),
         );
         assert!(matches!(
@@ -2372,7 +2506,7 @@ mod tests {
             head.dirty = true;
             editor.receive(EditorResult {
                 command: edit,
-                outcome: Ok(EditorValue::Head(head.clone())),
+                outcome: edited(&head),
             });
             assert!(matches!(
                 editor.next_action(&mut client, FilesView::new(1)),
@@ -2440,7 +2574,7 @@ mod tests {
             head.version.heads = vec![[6; 32]];
             editor.receive(EditorResult {
                 command: edit,
-                outcome: Ok(EditorValue::Head(head.clone())),
+                outcome: edited(&head),
             });
 
             if type_again {
@@ -2485,6 +2619,7 @@ mod tests {
                 revision,
                 basis: basis.clone(),
                 text: Some(text.into()),
+                base: Arc::default(),
                 save: None,
             })
         };
@@ -2496,7 +2631,7 @@ mod tests {
         head.bytes = 8;
         editor.receive(EditorResult {
             command: first,
-            outcome: Ok(EditorValue::Head(head.clone())),
+            outcome: edited(&head),
         });
         assert!(matches!(editor.next_action(&mut client, FilesView::new(1)),
             Some(EditorCommand::Edit(edit))
@@ -2507,21 +2642,13 @@ mod tests {
         capture(&mut editor, head.clone(), "base one");
         assert!(editor.snapshot.draft_basis.as_ref() == Some(&basis));
         editor.act(edit(3, "base one again"));
-        assert!(!editor.competing_draft);
         assert!(matches!(editor.next_action(&mut client, FilesView::new(1)),
             Some(EditorCommand::Edit(edit)) if edit.edit.expected == head.version));
 
         head.buffer = TextBufferId::new([7; 16]).unwrap();
         capture(&mut editor, head, "base one");
-        assert!(editor.competing_draft);
-        assert!(editor.next_action(&mut client, FilesView::new(1)).is_none());
-    }
-
-    #[test]
-    fn splices_on_scalar_boundaries_even_when_utf8_prefix_bytes_match() {
-        assert_eq!(text_splice("a界🙂z", "a畀🙂z"), (1, 3, "畀"));
-        assert_eq!(text_splice("界界", "界"), (3, 3, ""));
-        assert_eq!(text_splice("ab", "ab🙂"), (2, 0, "🙂"));
+        assert!(editor.snapshot.draft_basis.as_ref() != Some(&basis));
+        assert_eq!(editor.desired.as_deref(), Some("base one again"));
     }
 
     #[test]
@@ -2536,7 +2663,7 @@ mod tests {
         };
         let mut editor = EditorSession::new(path.clone(), None);
         editor.ready = true;
-        for _ in 0..4 {
+        for _ in 0..MAX_BUSY_RETRIES {
             editor.receive(reply("text owner busy"));
             assert!(editor.retry.take().is_some());
             assert!(editor.snapshot.error.is_none());
@@ -2588,8 +2715,6 @@ mod tests {
 
     #[test]
     fn a_busy_inverse_retries_only_while_its_original_head_is_settled() {
-        use cate_model::TextInverse;
-
         let (mut editor, _) = conflict();
         let mut observed = editor.head.clone().unwrap();
         observed.external = None;
@@ -2601,10 +2726,7 @@ mod tests {
             editor.receive(EditorResult {
                 command: EditorCommand::Invert(wire::Invert {
                     buffer: observed.buffer,
-                    inverse: TextInverse {
-                        expected: observed.version.clone(),
-                        change: [3; 32],
-                    },
+                    changes: vec![[3; 32]],
                 }),
                 outcome: Err(EditorFailure::Remote(RpcError {
                     code: RpcErrorCode::Conflict,
@@ -2662,7 +2784,7 @@ mod tests {
             version: observed.expected.clone(),
         });
         snapshot.busy = false;
-        snapshot.resolution = Some(ConflictObservation::Disk(observed.clone()));
+        snapshot.resolution = Some(observed.clone());
         (editor, observed)
     }
 
@@ -2990,11 +3112,25 @@ mod tests {
     }
 
     #[test]
-    fn gone_watch_retires_only_the_current_settled_clean_view() {
+    fn gone_watch_reopens_only_the_current_settled_clean_view() {
         let (fixture, _) = conflict();
         let mut clean = fixture.head.unwrap();
         clean.dirty = false;
         clean.external = None;
+        // The file is gone as well.
+        let open_again = |editor: &mut EditorSession| {
+            assert!(std::mem::take(&mut editor.open));
+            editor.in_flight = true;
+            let reply = EditorResult {
+                command: editor.open_command(),
+                outcome: Err(EditorFailure::Remote(RpcError {
+                    code: RpcErrorCode::Gone,
+                    message: "file unavailable".into(),
+                })),
+            };
+            assert!(matches!(reply.command, EditorCommand::Open(_)));
+            assert!(!editor.reconcile_attachment(editor.attachment, true, false, Some(reply)));
+        };
         let gone = |buffer| EditorWatchUpdate::Ended {
             buffer,
             reason: EditorFailure::Remote(RpcError {
@@ -3021,7 +3157,10 @@ mod tests {
         editor.observe_watch(gone(TextBufferId::new([9; 16]).unwrap()));
         assert!(editor.watch && !editor.buffer_retired);
         editor.observe_watch(gone(clean.buffer));
-        assert!(!editor.watch && editor.buffer_retired);
+        assert!(!editor.watch && !editor.buffer_retired);
+        assert_eq!(editor.snapshot.text.as_deref(), Some("file text"));
+        open_again(&mut editor);
+        assert!(editor.buffer_retired);
         assert!(editor.snapshot.read_only);
         assert_eq!(editor.snapshot.text.as_deref(), Some("file text"));
         assert!(editor.snapshot.draft_basis.is_none());
@@ -3052,6 +3191,7 @@ mod tests {
         assert!(editor.read_only_close(editor.attachment).is_some());
         editor.capture = true;
         editor.observe_watch(gone(clean.buffer));
+        open_again(&mut editor);
         assert!(editor.buffer_retired);
         assert!(!editor.capture);
         assert!(editor.read_only_close(editor.attachment).is_none());
@@ -3059,7 +3199,7 @@ mod tests {
     }
 
     #[test]
-    fn gone_capture_retires_only_the_current_clean_buffer() {
+    fn gone_capture_reopens_the_file_of_the_current_clean_buffer() {
         let (fixture, _) = conflict();
         let mut clean = fixture.head.unwrap();
         clean.dirty = false;
@@ -3092,16 +3232,15 @@ mod tests {
                 })),
             };
             assert!(!editor.reconcile_attachment(Some(reply_attachment), true, false, Some(reply)));
-            assert_eq!(editor.buffer_retired, retired);
+            assert!(!editor.buffer_retired);
+            // Unconfirmed text needs a new buffer too.
+            let reopens = retired || has_draft;
+            assert_eq!(editor.open, reopens);
+            assert_eq!(editor.buffer.is_none(), reopens);
             assert_eq!(
                 editor.desired.as_deref(),
                 has_draft.then_some("unconfirmed text")
             );
-            if retired {
-                assert!(editor.snapshot.read_only);
-                assert_eq!(editor.snapshot.text.as_deref(), Some("file text"));
-                assert!(editor.snapshot.draft_basis.is_none());
-            }
         }
     }
 
@@ -3114,7 +3253,7 @@ mod tests {
         ] {
             let (mut editor, observed) = conflict();
             let action = || EditorAction::ResolveConflict {
-                observed: ConflictObservation::Disk(observed.clone()),
+                observed: observed.clone(),
                 choice,
             };
             editor.act(action());
@@ -3152,84 +3291,37 @@ mod tests {
 
     #[test]
     fn reattaching_requires_a_fresh_conflict_action_even_when_the_draft_is_unchanged() {
-        for competing_draft in [false, true] {
-            let (mut editor, _) = conflict();
-            let mut files = cate_client::FileConnection::default();
-            editor.attachment = Some(files.attach().unwrap());
-            if competing_draft {
-                draft(&mut editor, 1, "local edit");
-                editor.competing_draft = true;
-            }
-            let retained = editor.head.clone().unwrap();
-            let old = editor.conflict_observation().unwrap();
-            Arc::make_mut(&mut editor.snapshot).resolution = Some(old.clone());
-            let reload = |observed| EditorAction::ResolveConflict {
-                observed,
-                choice: ConflictChoice::Reload,
-            };
-
-            let replacement = files.attach().unwrap();
-            editor.reconcile_attachment(Some(replacement), true, false, None);
-            capture(&mut editor, retained, "local draft");
-            let current = editor.conflict_observation().unwrap();
-            Arc::make_mut(&mut editor.snapshot).resolution = Some(current.clone());
-
-            editor.act(reload(old));
-            assert!(editor.resolve.is_none());
-            if competing_draft {
-                assert_eq!(editor.desired.as_deref(), Some("local edit"));
-            }
-
-            editor.act(reload(current));
-            assert!(editor.resolve.is_some());
-            let resolution = editor.take_resolution();
-            if competing_draft {
-                assert!(resolution.is_none());
-                assert!(editor.desired.is_none());
-                assert!(!editor.competing_draft);
-            } else {
-                assert!(matches!(resolution, Some(EditorCommand::Resolve(request))
-                    if matches!(request.resolution, wire::Resolution::Reload)));
-            }
-        }
-    }
-
-    #[test]
-    fn shared_draft_choice_only_discards_the_observed_local_revision() {
         let (mut editor, _) = conflict();
-        draft(&mut editor, 1, "local edit");
-        editor.competing_draft = true;
-        let observed = editor.conflict_observation().unwrap();
-        Arc::make_mut(&mut editor.snapshot).resolution = Some(observed.clone());
-        editor.act(EditorAction::ResolveConflict {
+        let mut files = cate_client::FileConnection::default();
+        editor.attachment = Some(files.attach().unwrap());
+        let retained = editor.head.clone().unwrap();
+        let old = editor.disk_conflict_observation().unwrap();
+        Arc::make_mut(&mut editor.snapshot).resolution = Some(old.clone());
+        let reload = |observed| EditorAction::ResolveConflict {
             observed,
             choice: ConflictChoice::Reload,
-        });
-        assert!(editor.resolve.is_some());
-        draft(&mut editor, 2, "newer local edit");
-        assert!(editor.take_resolution().is_none());
-        assert!(editor.competing_draft);
-        assert_eq!(editor.desired.as_deref(), Some("newer local edit"));
+        };
 
-        let observed = editor.conflict_observation().unwrap();
-        Arc::make_mut(&mut editor.snapshot).resolution = Some(observed.clone());
-        editor.act(EditorAction::ResolveConflict {
-            observed,
-            choice: ConflictChoice::Reload,
-        });
-        assert!(editor.resolve.is_some());
-        assert!(editor.take_resolution().is_none());
-        assert!(!editor.competing_draft);
-        assert!(editor.desired.is_none());
-        assert_eq!(editor.synced.as_deref(), Some("local draft"));
-        assert!(editor.head.as_ref().unwrap().external.is_some());
+        let replacement = files.attach().unwrap();
+        editor.reconcile_attachment(Some(replacement), true, false, None);
+        capture(&mut editor, retained, "local draft");
+        let current = editor.disk_conflict_observation().unwrap();
+        Arc::make_mut(&mut editor.snapshot).resolution = Some(current.clone());
+
+        editor.act(reload(old));
+        assert!(editor.resolve.is_none());
+        editor.act(reload(current));
+        assert!(
+            matches!(editor.take_resolution(), Some(EditorCommand::Resolve(request))
+            if matches!(request.resolution, wire::Resolution::Reload))
+        );
     }
 
     #[test]
     fn late_merge_acknowledgement_waits_for_capture_and_keeps_new_local_text() {
         let (mut editor, observed) = conflict();
         editor.act(EditorAction::ResolveConflict {
-            observed: ConflictObservation::Disk(observed),
+            observed: observed,
             choice: ConflictChoice::Merge,
         });
         let command = editor.take_resolution().unwrap();
@@ -3263,8 +3355,11 @@ mod tests {
                 external: Some("newer disk".into()),
             })),
         });
-        assert_eq!(editor.desired.as_deref(), Some("new staged draft"));
-        assert!(editor.competing_draft);
+        let kept = editor.desired.as_deref().unwrap();
+        assert!(
+            kept.contains("newer runtime") && kept.contains("new staged"),
+            "{kept}"
+        );
         assert!(editor.disk_conflict_observation().is_none());
     }
 

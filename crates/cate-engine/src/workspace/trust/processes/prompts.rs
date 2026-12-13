@@ -1,5 +1,5 @@
 use super::{
-    AgentEntry, Entry, Inner, ProcessKind, State, TrustHandle, TrustedProcessError,
+    AgentEntry, Entry, Inner, State, TrustHandle, TrustedProcessError,
     authorize_caller, caller,
 };
 use crate::terminal_sessions::CallerTerminalBinding;
@@ -81,6 +81,9 @@ pub(super) struct Queue {
     /// The relation context automatic delivery last sent in this
     /// conversation (legacy `delivered`).
     pub(super) relation_delivered: Option<String>,
+    /// What clients learn about it: its fingerprint and how many went.
+    pub(super) relation_sent: Option<(u64, u64)>,
+    pub(super) relation_deliveries: u64,
 }
 
 enum Delivery {
@@ -444,6 +447,11 @@ impl Queue {
         self.file_route == FileRoute::Plugin && self.attachment_checkout.is_some()
     }
 
+    /// Whether a prompt is queued of which nothing was typed yet.
+    pub(super) fn waits(&self) -> bool {
+        self.delivery.is_none() && !self.items.is_empty()
+    }
+
     fn state(&mut self, state: PromptState) {
         self.items[0].state = state;
         self.publish_revision(self.revision + 1);
@@ -717,8 +725,8 @@ impl TrustHandle {
                 .entries
                 .iter()
                 .filter_map(|(id, entry)| {
-                    let (ProcessKind::Agent(provider), Some(agent), Some(credential)) =
-                        (entry.kind, &entry.agent, &entry.credential)
+                    let (Some(provider), Some(agent), Some(credential)) =
+                        (entry.agent_provider(), &entry.agent, &entry.credential)
                     else {
                         return None;
                     };

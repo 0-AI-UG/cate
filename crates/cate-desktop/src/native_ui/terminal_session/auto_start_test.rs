@@ -820,6 +820,51 @@ async fn desktop_failed_launch_out_of_view_is_not_started_again() {
     .unwrap();
 }
 
+/// A terminal created after the last discovery, here out of view, has a pane
+/// as soon as the document lists it, without the worker's periodic refresh.
+#[tokio::test]
+async fn a_terminal_created_after_the_last_discovery_has_a_pane_without_a_refresh() {
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh(true).await;
+        let mut views = TerminalViews::default();
+        let shown = [fresh.panel.clone()];
+        while !views.panes().contains_key(&fresh.panel) {
+            fresh.client.step().await.unwrap();
+            views.reconcile(&mut fresh.client, &shown);
+        }
+        let later = PanelId::new("later-terminal").unwrap();
+        fresh
+            .client
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: later.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Terminal".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("main").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        while !views.panes().contains_key(&later) {
+            fresh.client.step().await.unwrap();
+            views.reconcile(&mut fresh.client, &shown);
+        }
+        assert!(views.panes()[&later].awaits_start());
+        assert!(views.panes().contains_key(&fresh.panel));
+        fresh.stop().await;
+    })
+    .await
+    .expect("the later terminal has no pane");
+}
+
 /// Launching a second terminal keeps the first one mounted: its screen view
 /// and pane stay while the launch is pending, so it does not blank, and a
 /// close of its running program still asks first. A launch used to clear the

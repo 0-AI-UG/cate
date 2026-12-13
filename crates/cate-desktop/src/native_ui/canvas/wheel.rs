@@ -47,7 +47,7 @@ fn wheel_intent(
 /// The zoom after one wheel event: a notch scales proportionally, a
 /// continuous gesture moves by its pixel delta. `delta_y` is positive when
 /// the wheel turns away from the person (content moves down).
-fn wheel_zoom(zoom: f64, mouse_wheel: bool, delta_y: f64) -> f64 {
+pub(super) fn wheel_zoom(zoom: f64, mouse_wheel: bool, delta_y: f64) -> f64 {
     let next = if mouse_wheel {
         zoom * (1.0 + delta_y.signum() * MOUSE_WHEEL_ZOOM_FACTOR)
     } else {
@@ -64,7 +64,7 @@ fn wheel_zoom(zoom: f64, mouse_wheel: bool, delta_y: f64) -> f64 {
 /// scale change, 0.1 for 10% larger). Chromium hands legacy the pinch as a
 /// Control-wheel of `-100 * ln(scale)`, which its gesture path adds to the
 /// zoom one hundredth at a time.
-fn pinch_zoom(zoom: f64, magnification: f64) -> f64 {
+pub(super) fn pinch_zoom(zoom: f64, magnification: f64) -> f64 {
     let scale = 1.0 + magnification;
     if scale <= 0.0 || magnification == 0.0 {
         return zoom;

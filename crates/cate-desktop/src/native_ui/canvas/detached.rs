@@ -7,17 +7,16 @@
 
 use super::{
     CanvasCommand, WorkspaceCanvas,
+    dropped_files::DropPlace,
     node_dock::{DockOwner, NodeBodies, placeholder},
     window_dock::{DisplayBounds, DockDemand},
 };
-use crate::native_ui::{app_menu::RunCommand, design, palette::ShellCommand};
-use cate_model::{
-    DockId, PanelId, PanelKind, PlacementTarget, Rect, WindowId, canvas::dock_frames,
-};
+use crate::native_ui::{app_menu::RunCommand, design, files::FilesDrag, palette::ShellCommand};
+use cate_model::{Dock, DockId, PanelId, PanelKind, PlacementTarget, Rect, WindowId};
 use gpui_kit::{
-    AnyElement, App, AsyncWindowContext, Bounds, Context, DispatchPhase, DisplayId, FocusHandle,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Render, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
+    AnyElement, App, AsyncWindowContext, Bounds, Context, DispatchPhase, DisplayId, ExternalPaths,
+    FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Pixels, Render, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
     WindowOptions, canvas, component::ActiveTheme, div, point, prelude::*, px, size,
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -80,6 +79,20 @@ impl Render for DetachedWindow {
                 if !ran {
                     cx.propagate();
                 }
+            }))
+            .on_drop(cx.listener(|this, drop: &ExternalPaths, window, cx| {
+                let place = DropPlace::Dock(this.window.clone());
+                if let Some(canvas) = this.canvas.upgrade() {
+                    canvas.update(cx, |canvas, cx| {
+                        canvas.drop_files(drop.paths(), place, window, cx)
+                    });
+                }
+            }))
+            .on_drop(cx.listener(|this, drag: &FilesDrag, window, cx| {
+                let place = DropPlace::Dock(this.window.clone());
+                if let Some(canvas) = this.canvas.upgrade() {
+                    canvas.update(cx, |canvas, cx| canvas.drop_rows(drag, place, window, cx));
+                }
             }));
         let Some(canvas) = self.canvas.upgrade() else {
             return root;
@@ -111,6 +124,7 @@ impl WorkspaceCanvas {
         for id in gone {
             self.dock_state.detached_demand.remove(&id);
             self.dock_state.detached_content.remove(&id);
+            self.dock_state.detached_frames.remove(&id);
             if let Some(Some(handle)) = self.dock_state.detached.remove(&id) {
                 self.retire_browser_window(handle.into());
                 cx.defer(move |cx| {
@@ -156,9 +170,13 @@ impl WorkspaceCanvas {
         self.dock_state
             .detached_content
             .insert(id.clone(), DisplayBounds::content(window, cx));
+        self.dock_state
+            .detached_frames
+            .insert(id.clone(), DisplayBounds::frame(window, cx));
         if window.is_window_active() {
             self.sync_keyboard(window);
         }
+        self.clear_terminal_drops(window);
         let muted = cx.theme().muted_foreground;
         let document = Arc::clone(&self.document);
         let Some(dock) = document
@@ -170,7 +188,12 @@ impl WorkspaceCanvas {
             return placeholder("No panel", muted);
         };
         let viewport = window.viewport_size();
-        let frames = dock_frames(
+        let live = self
+            .split_drag
+            .as_ref()
+            .map(|drag| (drag.split.clone(), drag.live.clone()));
+        let frames = self.dock_frames_of(
+            id,
             dock,
             Rect {
                 x: 0.0,
@@ -178,6 +201,8 @@ impl WorkspaceCanvas {
                 width: f64::from(viewport.width.as_f32()),
                 height: f64::from(viewport.height.as_f32()),
             },
+            live.as_ref()
+                .map(|(split, ratios)| (split, ratios.as_slice())),
         );
         let mut shown = Vec::new();
         self.active_panels(dock, &mut shown);
@@ -222,14 +247,17 @@ impl WorkspaceCanvas {
             .absolute()
             .inset_0()
             .child(self.detached_drag_capture(cx));
+        let editable = self.editable_epoch().is_some();
+        let splits = matches!(dock, Dock::Split { .. });
         for frame in &frames.stacks {
-            root =
-                root.child(self.render_stack(DockOwner::Detached, frame, &bodies, Vec::new(), cx));
+            let controls = self.window_stack_controls(frame.stack, splits, cx);
+            root = root.child(self.render_stack(DockOwner::Detached, frame, &bodies, controls, cx));
         }
         for handle in &frames.handles {
-            root = root.child(self.render_divider(None, handle, false, cx));
+            root = root.child(self.render_divider(None, handle, editable, cx));
         }
-        root.children(self.detached_drop_overlay(id, cx))
+        root.child(self.dock_drop_hint(Default::default(), cx))
+            .children(self.detached_drop_overlay(id, cx))
             .into_any_element()
     }
 
@@ -238,7 +266,10 @@ impl WorkspaceCanvas {
     fn detached_drag_capture(&self, cx: &Context<Self>) -> AnyElement {
         let move_pointer = cx.listener(Self::move_node_drag);
         let release_pointer = cx.listener(|view, event: &MouseUpEvent, window, cx| {
-            if view.finish_panel_drag(event, window, cx) {
+            if view.split_drag.is_some() {
+                view.finish_split_drag(cx);
+                cx.stop_propagation();
+            } else if view.finish_panel_drag(event, window, cx) {
                 cx.stop_propagation();
             }
         });

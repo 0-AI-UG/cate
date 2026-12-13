@@ -21,27 +21,23 @@ pub struct ArrangedNode {
 
 impl CanvasViewport {
     /// Plans a layout in canvas coordinates. The plan includes unchanged
-    /// members so the caller can guard the full set when it commits.
+    /// members so the caller can guard the full set when it commits. Only
+    /// the nodes in `movable` take part, or all of them without one.
     pub fn arrange_nodes(
         self,
         document: &Document,
         canvas: &Canvas,
         arrangement: CanvasArrangement,
-        selection: Option<&BTreeSet<NodeId>>,
+        movable: Option<&BTreeSet<NodeId>>,
     ) -> Option<Vec<ArrangedNode>> {
-        let selection = if arrangement == CanvasArrangement::AutoLayout {
-            None
-        } else {
-            selection
-        };
-        if selection.is_some_and(|ids| ids.iter().any(|id| !canvas.nodes.contains_key(id))) {
+        if movable.is_some_and(|ids| ids.iter().any(|id| !canvas.nodes.contains_key(id))) {
             return None;
         }
         // Creation order, so Auto Layout and coordinate ties read oldest first.
         let mut nodes: Vec<_> = canvas
             .nodes_by_creation()
             .into_iter()
-            .filter(|(id, _)| selection.is_none_or(|ids| ids.contains(*id)))
+            .filter(|(id, _)| movable.is_none_or(|ids| ids.contains(*id)))
             .collect();
         if nodes.is_empty() || (arrangement != CanvasArrangement::AutoLayout && nodes.len() < 2) {
             return Some(Vec::new());
@@ -92,6 +88,8 @@ impl CanvasViewport {
 
 type Node<'a> = (&'a NodeId, &'a CanvasNode);
 
+/// A grid at the canvas origin, sized to the visible `area` (legacy
+/// `autoLayout`).
 fn auto_layout(document: &Document, nodes: Vec<Node<'_>>, area: Rect) -> Option<Vec<ArrangedNode>> {
     let count = nodes.len();
     let aspect = area.width / area.height.max(1.0);
@@ -109,8 +107,8 @@ fn auto_layout(document: &Document, nodes: Vec<Node<'_>>, area: Rect) -> Option<
         .min(width * 0.72)
         .max(min_height);
     let start = Point {
-        x: area.x + GRID_GAP,
-        y: area.y + GRID_GAP,
+        x: GRID_GAP,
+        y: GRID_GAP,
     };
     grid(nodes, start, columns, width, height, GRID_GAP, true)
 }
@@ -224,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_layout_starts_at_viewport_and_uses_all_nodes_in_id_order() {
+    fn auto_layout_starts_at_the_canvas_origin_and_leaves_out_what_may_not_move() {
         let viewport =
             CanvasViewport::new(Point { x: -200.0, y: 50.0 }, 2.0, 1600.0, 1000.0).unwrap();
         let canvas = canvas(&[
@@ -232,23 +230,29 @@ mod tests {
             ("a", rect(80.0, 100.0, 100.0, 100.0)),
             ("b", rect(0.0, -40.0, 100.0, 100.0)),
         ]);
-        let selection = BTreeSet::from([NodeId::new("b").unwrap()]);
-        let plan = viewport
-            .arrange_nodes(
+        let plan = |movable: Option<&BTreeSet<NodeId>>| {
+            let plan = viewport.arrange_nodes(
                 &Document::default(),
                 &canvas,
                 CanvasArrangement::AutoLayout,
-                Some(&selection),
-            )
-            .unwrap();
+                movable,
+            );
+            positions(plan.unwrap())
+        };
         assert_eq!(
-            positions(plan),
+            plan(None),
             [
-                (NodeId::new("a").unwrap(), rect(-194.0, 56.0, 391.0, 241.0)),
-                (NodeId::new("b").unwrap(), rect(203.0, 56.0, 391.0, 241.0)),
-                (NodeId::new("c").unwrap(), rect(-194.0, 303.0, 391.0, 241.0)),
+                (NodeId::new("a").unwrap(), rect(6.0, 6.0, 391.0, 241.0)),
+                (NodeId::new("b").unwrap(), rect(403.0, 6.0, 391.0, 241.0)),
+                (NodeId::new("c").unwrap(), rect(6.0, 253.0, 391.0, 241.0)),
             ]
         );
+        let unlocked = BTreeSet::from([NodeId::new("b").unwrap(), NodeId::new("c").unwrap()]);
+        let moved: Vec<_> = plan(Some(&unlocked))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(moved, Vec::from_iter(unlocked));
     }
 
     #[test]

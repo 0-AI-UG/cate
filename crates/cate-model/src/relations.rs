@@ -347,6 +347,38 @@ pub fn armed_relation_context(
     (mode != RelationContextMode::Auto || delivered != Some(text.as_str())).then_some(text)
 }
 
+/// What a relation context says, apart from where the workspace lies: what
+/// the runtime tells a client about the context it last sent.
+pub fn relation_context_fingerprint(
+    document: &Document,
+    source: &PanelId,
+    delivered: bool,
+) -> Option<u64> {
+    // FNV-1a, the same in every build.
+    relation_context(document, source, "", delivered).map(|text| {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    })
+}
+
+/// Whether `source`'s next prompt takes context, for a client that knows the
+/// fingerprint of the last one sent (legacy `contextPending`).
+pub fn relation_context_pending(
+    document: &Document,
+    source: &PanelId,
+    delivered: Option<u64>,
+) -> bool {
+    let Some(panel) = document.panels.get(source) else {
+        return false;
+    };
+    let mode = RelationContextMode::of(panel);
+    let next = relation_context_fingerprint(document, source, delivered.is_some());
+    mode != RelationContextMode::Off
+        && next.is_some()
+        && (mode != RelationContextMode::Auto || next != delivered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,5 +674,31 @@ mod tests {
             .insert(RELATION_CONTEXT_MODE_FIELD.into(), "off".into());
         assert_eq!(armed_relation_context(&doc, &source, "", None), None);
         assert_eq!(relation_context(&doc, &source, "", false), Some(first));
+    }
+
+    #[test]
+    fn a_client_sees_from_the_fingerprint_whether_context_goes_with_the_next_prompt() {
+        let mut doc = document(&["tsource", "b1", "b2"], &[("tsource", "b1")]);
+        let source = PanelId::new("tsource").unwrap();
+        let set_mode = |doc: &mut Document, mode: &str| {
+            let panel = doc.panels.get_mut(&source).unwrap();
+            panel
+                .fields
+                .insert(RELATION_CONTEXT_MODE_FIELD.into(), mode.into());
+        };
+        assert!(relation_context_pending(&doc, &source, None));
+        let sent = relation_context_fingerprint(&doc, &source, false);
+        assert!(!relation_context_pending(&doc, &source, sent));
+        set_mode(&mut doc, "always");
+        assert!(relation_context_pending(&doc, &source, sent));
+        set_mode(&mut doc, "off");
+        assert!(!relation_context_pending(&doc, &source, None));
+        set_mode(&mut doc, "auto");
+        // An edited graph goes again, and so does one that became empty.
+        let edited = document(&["tsource", "b1", "b2"], &[("tsource", "b2")]);
+        assert!(relation_context_pending(&edited, &source, sent));
+        doc.relations.clear();
+        assert!(relation_context_pending(&doc, &source, sent));
+        assert!(!relation_context_pending(&doc, &source, None));
     }
 }

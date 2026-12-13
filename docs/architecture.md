@@ -296,8 +296,10 @@ admission and exposes a secured framed connection. Domain code never branches
 on transport kind.
 
 Direct network connections use QUIC. Cate Connect supplies a TLS-protected TCP
-relay path when direct connection fails. The client core owns bounded retries,
-backoff, liveness, wake/network-change recovery and user-facing failure state.
+relay path when direct connection fails. The client core owns retries, bounded
+backoff, liveness, wake/network-change recovery and user-facing failure state. An
+open workspace retries until it is back or closed; only a fault of identity,
+trust, version or storage stops that.
 Local discovery and saved endpoints are tried before rendezvous. Updated
 endpoints replace stale addresses after a successful authenticated connection.
 Bonjour advertises a managed Direct listener only on its bound interface.
@@ -781,11 +783,33 @@ screen until the text is saved or Save is used again.
 Save to restore on a deleted file and Save As follow the same rule: they write the
 text shown when they were used, and later typing stays unsaved, after Save As as a
 draft of the new file. A file that came back meanwhile stops Save to restore.
-An edit can lose its answer with the connection. The view keeps the text that edit
-made. A capture with exactly that text is the view's own edit, a capture without
-it lets the view send the edit again, and only another text asks what to do with
-the draft. The runtime never applies both, since it takes one edit of a device
-from one version. Edits that stay unanswered on a live connection ask as well.
+Every Editor of a file, in one window, in several windows or on several devices,
+shows the runtime's one buffer. Like Electron's shared Y.Text, it asks no question
+when several people type at once:
+- The runtime holds the replica. It merges each edit from the version that the edit
+  names, and answers with the change that the edit became and the merged head.
+  Clients hold text and versions, never replica state. A view that learns of a
+  newer head captures it and shows that text.
+- Text that the runtime has not confirmed stays in the view. When other text arrives
+  meanwhile, the view carries its own insertions and deletions over to the new text.
+  Nobody's insertion is dropped, and what either side deleted stays deleted. Edits
+  at separate places travel as separate changes.
+- Unconfirmed text survives a lost connection and a restarted runtime and is sent
+  after reconnecting, merged with what others did. An edit without an answer is sent
+  again unchanged before anything else: the runtime recognizes it and never applies
+  it twice. If edits stay unanswered on a live connection or the buffer is full, the
+  view keeps the text, says so, and tries again with the next edit or connection.
+- While another client's save holds the buffer, typing waits. A save that does not
+  end within a few seconds offers Retry.
+- Undo and Redo take back only what was typed in the same Editor, one step of typing
+  at a time, and leave text that others wrote in between. A step that others changed
+  since is skipped with a message.
+- The runtime drops the history of a buffer that outgrew its limits and keeps the
+  text. Edits from before are then carried over as text, and their undo steps end.
+- The registry keeps a bounded number of buffers. When it is full, opening a file
+  retires the clean buffer that went unwatched longest. Unsaved text, conflicts,
+  pending saves and watched buffers are never retired. A view whose clean buffer was
+  retired opens the file again.
 An atomic exchange retains the actual replaced file until publication and recovery
 state are verified. Ambiguous outcomes retain the intent and available versions;
 recovery observes them rather than automatically replaying a save.
@@ -938,14 +962,23 @@ operation, because Git would hand them the credential to store.
 A Pull that stops with conflicts leaves them in the checkout, as Git does.
 Staging a conflicted file records its working content, or its absence, as the
 resolution, as `git add` does, after the same check that it is still what was
-shown. Conflict markers left in the file are not looked for. Unstage and Discard
-refuse a conflicted file, because Git would pick one side.
+shown. Conflict markers left in the file are not looked for. The comparison of a
+conflicted file shows this side against the working file, where Git wrote both
+sides between its markers. Unstage takes the version of HEAD into the index and
+leaves the working file, as `git reset` does. Discard refuses a conflicted file,
+as `git checkout` does, because it would lose one side.
 
-Commit finishes a merge once its conflicts are resolved and staged, also when
-the result equals this side: it records the merged commits as further parents
-and removes Git's merge files. It refuses other unfinished operations, such as a
-rebase, and a merge holding automatically stashed changes. The refusal names the
-operation and leaves it to a terminal.
+Commit finishes a merge, cherry-pick or revert once its conflicts are resolved
+and staged, as `git commit` does. A merge also ends when the result equals this
+side. It records the merged commits as further parents. A cherry-picked commit
+keeps its author and their date. Commit then removes Git's files of the
+operation. During a rebase it adds one commit and leaves the rebase itself to a
+terminal. It refuses a merge holding automatically stashed changes.
+
+Stage leaves a link and a file over 16 MiB to the user's Git, which stores it in
+the repository without Cate reading it. The file's identity, size and times
+stand for its content between the displayed plan and the new index. An operation
+that stops halfway leaves at most an unused Git object.
 
 A host without a login shell has no Git setup of a user. There the runtime
 verifies the remote address and fetch mappings itself and accepts anonymous
@@ -1300,9 +1333,11 @@ Relations are untyped connections: do not add relation kinds, labels, a label
 library or a meaning picker.
 
 Connected text editors expose ordinary working files to agents. Untitled buffers
-receive persistent checkout-local drafts. Connected edits autosave, and prompt
-submission flushes the connected buffers first. A conflict or save failure blocks
-submission until resolved. Disconnecting stops autosave; context mode is separate
+receive persistent checkout-local drafts. The runtime saves connected edits shortly
+after they were typed, and a queued prompt waits for that. A conflict or save
+failure holds no prompt back: the agent reads the file as it is, and both versions
+stay until the person resolves them. A prompt typed into the agent's terminal goes
+to the agent at once. Disconnecting stops autosave; context mode is separate
 from synchronization. Saving a draft elsewhere changes future context, preserves
 the old recovery file and does not redirect an agent's existing file handle.
 Images and PDF are not connected text buffers. Relations do not run agents or
@@ -1322,8 +1357,15 @@ The CLI checks terminal grid, history and explicit command limits before
 opening a caller connection. The runtime applies the same limits when
 admitting a launch.
 
-Fit/resize is explicit; attaching or hiding cannot resize a shared terminal.
-Viewers draw the authoritative grid at their own scale. Preserve Unicode,
+A terminal has one grid, the one the last fit asked for, from any client. A
+desktop panel fits the terminal when it starts to show it and whenever the grid
+the panel holds changes: its size, the font, the UI scale or a Find bar. It
+waits until the size is stable for 32 ms and no panel drag is active. Canvas
+zoom, scrolling and hiding never change the grid. `Fit Terminal to Panel` asks
+again after another client fitted the terminal. Clients never answer each
+other's fits: a viewer draws the current grid scaled down to its panel until
+its own panel changes. iOS draws the grid and does not fit it.
+Preserve Unicode,
 alternate screens, mouse modes, paste, selection/search and link semantics.
 Desktop selection follows absolute terminal rows through output and scrollback.
 Copy resolves those rows against the retained grid in the same selection
@@ -1571,6 +1613,16 @@ to the exact owned agent process. For that path, the runtime binds the admitted
 peer to its process start identity and revalidates every ancestry link when it
 handles the hook. Unverifiable detached calls are refused.
 
+An agent that a person starts by typing its command in a document shell is found
+through its first lifecycle hook, never through process names. Opening a shell
+therefore writes the hooks of every agent the workspace uses into the checkout,
+under the same hook settings as a launch; a file that cannot be written never keeps
+the shell from opening. The hook names its provider, and its caller must descend
+from the job in the foreground of that shell. While that job lives, no other
+provider and no process outside it speaks for the terminal. The agent then has the
+status, conversation and prompts of a launched one, and ends when its job ends. An
+agent whose hooks never report stays an ordinary program.
+
 All prompt sources share one runtime queue per panel, including client UI, API
 and review. Accept a valid prompt immediately into queued state, even while busy.
 Track sending, confirmed consumption and failure explicitly; never infer delivery
@@ -1617,12 +1669,16 @@ primary workspace plus Ready worktrees with verified native Git identities.
 An open reader rechecks that authority and checkout identity around each
 bounded increment.
 For Codex, Claude Code, OpenCode and Pi a checkout covers every folder under it,
-also when a provider recorded the folder through a symlink. The deepest admitted
-checkout owns a session; a folder in the trusted workspace needs no worktree
-identity of its own. Live usage applies the same rule to a session that changes
-its directory. The session's first record must still match the transcript.
+also when a provider recorded the folder through a symlink. A folder in the trusted
+workspace needs no worktree identity of its own. Every usage record is counted by
+the folder it was recorded in, so a session that moves counts for the part spent
+here, wherever it started; a session started elsewhere never replaces one started
+here. Subagents and child sessions count as part of their session. Files unchanged
+since before the requested days are skipped, and the connection remembers unchanged
+transcripts without usage here. Live usage applies the folder rule to the records of
+the current session. The session's first record must still match the transcript.
 OpenCode history uses an explicitly configured SQLite store in a directory
-separate from the admitted checkouts. It admits top-level sessions in those
+separate from the admitted checkouts. It admits sessions with a message in those
 checkouts. A single scan keeps the same database and WAL image through
 the final scope verification. A changed image retires the scan and requires
 refresh. Live and historical usage share token normalization.
@@ -1941,6 +1997,11 @@ a minute after its connection dropped, and as not open otherwise. Below them it
 lists the workspaces running on this machine that it does not show, which can be
 opened or, after a question when work would end, stopped. Reading that list never
 starts a runtime.
+
+After a launch the first window connects to the listed local workspaces that kept
+running, one after the other and at most 16, so that their agents and alerts are
+visible. It starts no runtime for this, and a workspace that asks for trust or an
+update waits until it is opened.
 
 Opening proceeds through connection, compatibility, initial document and trust.
 Disconnected workspaces remain visible but inert with actionable state, while

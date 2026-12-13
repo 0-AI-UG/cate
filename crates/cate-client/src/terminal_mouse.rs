@@ -56,7 +56,13 @@ pub(super) fn encode(modes: u32, event: TerminalMouseEvent) -> Result<Vec<u8>, E
         return Err(Error::InvalidEvent);
     }
     let x10 = tracking == m::MOUSE_X10;
-    if x10 && !matches!(event.action, Press(_)) {
+    // X10 reports presses only; the wheel acts as without tracking.
+    let tracking = if x10 && matches!(event.action, Wheel(_)) {
+        0
+    } else {
+        tracking
+    };
+    if x10 && matches!(event.action, Release(_) | Motion { .. }) {
         return Ok(Vec::new());
     }
     let modifiers = if x10 { 0 } else { event.modifiers };

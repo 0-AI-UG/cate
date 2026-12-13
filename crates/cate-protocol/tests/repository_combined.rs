@@ -4,7 +4,7 @@ use cate_protocol::{
     repository_rpc::{
         ChangeArea, ChangeKind, CombinedDiff, CombinedDiffRequest, CombinedFileDiff,
         CombinedRepositoryStatus, CombinedStatus, CombinedStatusRequest, CombinedStatusRow,
-        DiffLineCounts, DiffSide, FileDiff, FileStatus, WorktreeRepositorySelection,
+        DiffLineCounts, DiffSide, FileDiff, FileStatus, StatusCursor, WorktreeRepositorySelection,
     },
 };
 
@@ -96,8 +96,17 @@ fn combined_inventory_retains_area_paths_and_distinguishes_zero_from_unavailable
         repository_present: true,
         head: Some("a".repeat(40)),
         rows: vec![row.clone()],
+        ..Default::default()
     };
     assert!(summary.valid());
+    summary.next = Some(StatusCursor {
+        path: path("working.txt"),
+        list: "b".repeat(64),
+    });
+    assert!(summary.valid());
+    summary.next.as_mut().unwrap().list.pop();
+    assert!(!summary.valid());
+    summary.next = None;
     summary.rows[0].net = None;
     assert!(summary.valid());
     assert_ne!(summary.rows[0], row);
@@ -110,6 +119,7 @@ fn combined_inventory_retains_area_paths_and_distinguishes_zero_from_unavailable
     let raw = CombinedStatusRequest {
         checkout: None,
         ignore_whitespace: false,
+        after: None,
     };
     assert!(raw.valid());
     assert_eq!(serde_json::to_value(&raw).unwrap(), serde_json::json!({}));
@@ -131,6 +141,7 @@ fn combined_inventory_retains_area_paths_and_distinguishes_zero_from_unavailable
                 observation: "a".repeat(64),
             }),
             ignore_whitespace: false,
+            after: None,
         }
         .valid()
     );

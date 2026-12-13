@@ -245,7 +245,7 @@ enum Command {
     ),
     ConsumeRelationContext(
         Box<RelationContextRequest>,
-        oneshot::Sender<Result<Option<String>, CommandError>>,
+        oneshot::Sender<Result<Option<(String, u64)>, CommandError>>,
     ),
     BrowserTitle(
         Box<LeasedPageTitle>,
@@ -718,7 +718,7 @@ impl DocumentHandle {
     pub(crate) async fn consume_relation_context(
         &self,
         request: RelationContextRequest,
-    ) -> Result<Option<String>, CommandError> {
+    ) -> Result<Option<(String, u64)>, CommandError> {
         let (reply, receive) = oneshot::channel();
         self.enqueue_mutation(Command::ConsumeRelationContext(Box::new(request), reply))?;
         receive.await.map_err(|_| CommandError::Stopped)?
@@ -1389,8 +1389,10 @@ impl Owner {
     fn consume_relation_context(
         &mut self,
         request: &RelationContextRequest,
-    ) -> Result<Option<String>, CommandError> {
-        use cate_model::relations::{RelationContextMode, armed_relation_context};
+    ) -> Result<Option<(String, u64)>, CommandError> {
+        use cate_model::relations::{
+            RelationContextMode, armed_relation_context, relation_context_fingerprint,
+        };
         let document = &self.state.document;
         let Some(text) = armed_relation_context(
             document,
@@ -1400,6 +1402,9 @@ impl Owner {
         ) else {
             return Ok(None);
         };
+        let fingerprint =
+            relation_context_fingerprint(document, &request.panel, request.delivered.is_some())
+                .unwrap_or_default();
         if document
             .panels
             .get(&request.panel)
@@ -1432,7 +1437,7 @@ impl Owner {
                 None,
             )?;
         }
-        Ok(Some(text))
+        Ok(Some((text, fingerprint)))
     }
 
     fn create_agent_panel(&mut self, plan: AgentPanelPlan) -> Result<PanelId, CommandError> {

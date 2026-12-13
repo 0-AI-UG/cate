@@ -38,7 +38,8 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.focus.is_focused(window) || self.terminal_focus.is_some() {
+        // A shell does not know these keys: they are the canvas's, as in Electron.
+        if !self.focus.is_focused(window) {
             return false;
         }
         let Some(direction) = history_direction(&event.keystroke) else {

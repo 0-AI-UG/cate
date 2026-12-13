@@ -49,5 +49,6 @@ mod text;
 pub use text::{
     TextActorId, TextBufferId, TextEdit, TextError, TextHistoryUsage, TextInverse, TextLimits,
     TextMergeError, TextReplace, TextReplaceTarget, TextSearch, TextSearchOptions, TextSnapshot,
-    TextVersion, find_text, merge_text, rebase_text_selection, text_splice,
+    TextVersion, find_text, merge_text, rebase_text, rebase_text_selection, text_edits,
+    text_splice,
 };

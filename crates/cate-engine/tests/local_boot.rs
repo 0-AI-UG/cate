@@ -2130,6 +2130,7 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
                 &mut wire,
                 &screen::ScreenNext {
                     history_offset: 0,
+                    measured_at: None,
                     view: 1,
                     terminal: id,
                     after: after.clone(),

@@ -502,7 +502,8 @@ async fn move_an_unsaved_editor(mut worker: Worker, source: &Path, project: &Pat
         revision: 1,
         basis: editor.draft_basis.clone().unwrap(),
         text: Some("typed".into()),
-        save: None,
+        base: Arc::default(),
+save: None,
     });
     let typed = Request::CanvasFiles {
         folder: folder.clone(),

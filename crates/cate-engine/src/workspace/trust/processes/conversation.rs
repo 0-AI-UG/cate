@@ -1437,7 +1437,7 @@ impl TrustHandle {
                     relative: &scan_plan.source.relative,
                     digest: &scan_proof.digest,
                     workspace: &scan_plan.workspace,
-                    checkout: &scan_plan.workspace,
+                    counts: &|cwd| crate::agent_usage::within(&scan_plan.workspace, cwd),
                     session: &scan_plan.source.session,
                 },
             )

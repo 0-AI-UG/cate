@@ -69,41 +69,80 @@ fn our_own_edit_is_recognized_after_its_reply_was_lost() {
 }
 
 #[test]
-fn someone_elses_change_is_still_shown_after_a_lost_reply() {
-    for (arrived, text) in [
-        (true, "peer base one"),
-        (false, "peer base"),
-        (true, "base one!"),
+fn someone_elses_change_joins_ours_after_a_lost_reply() {
+    for (arrived, text, joined) in [
+        (true, "peer base one", "peer base one two"),
+        (false, "peer base", "peer base one two"),
+        (true, "base one!", "base one! two"),
     ] {
         let mut fixture =
             reconnect_after_losing_the_reply(arrived, |fixture| fixture.change(text.into()));
         fixture.settle();
-        assert!(fixture.editor.snapshot().conflict, "{text}");
-        assert_eq!(fixture.text, text);
-        fixture.shows(LATER, true);
+        assert_eq!(fixture.text, joined);
+        fixture.shows(joined, true);
+        let snapshot = fixture.editor.snapshot();
+        assert!(!snapshot.conflict && !snapshot.unsent && snapshot.error.is_none());
     }
 }
 
+/// Nothing else is sent before the runtime said what became of the edit.
 #[test]
-fn an_edit_that_arrives_after_all_is_recognized_when_the_next_one_is_refused() {
+fn an_unanswered_edit_goes_out_again_unchanged() {
     let mut fixture = reconnect_after_losing_the_reply(false, |_| {});
     assert!(fixture.send());
-    let command = fixture.sent.take().unwrap();
-    assert!(matches!(command, EditorCommand::Edit(_)));
-    fixture.change(TYPED.into());
-    // The runtime takes one edit of a device from one version.
-    fixture.reply(
-        command,
-        Err(EditorFailure::Remote(RpcError {
-            code: RpcErrorCode::Conflict,
-            message: "text observation changed".into(),
-        })),
-    );
+    assert!(matches!(&fixture.sent, Some(EditorCommand::Edit(request))
+        if request.edit.insert == " one"));
     fixture.settle();
     assert_eq!(fixture.text, LATER);
-    fixture.shows(LATER, true);
-    let snapshot = fixture.editor.snapshot();
-    assert!(!snapshot.conflict && !snapshot.unsent && snapshot.error.is_none());
+}
+
+#[test]
+fn others_who_get_ahead_delay_typed_text_and_never_lose_it() {
+    let mut fixture = Fixture::new();
+    fixture.type_text(1, TYPED);
+    for round in 0..3 {
+        while !matches!(fixture.sent, Some(EditorCommand::Edit(_))) {
+            assert!(fixture.send());
+            if !matches!(fixture.sent, Some(EditorCommand::Edit(_))) {
+                fixture.answer();
+            }
+        }
+        let command = fixture.sent.take().unwrap();
+        fixture.change(format!("{round}{}", fixture.text));
+        let refused = EditorFailure::Remote(RpcError {
+            code: RpcErrorCode::Conflict,
+            message: "text observation changed".into(),
+        });
+        fixture.reply(command, Err(refused));
+        assert!(fixture.editor.snapshot().error.is_none());
+    }
+    fixture.settle();
+    assert_eq!(fixture.text, "210base one");
+    fixture.shows("210base one", true);
+}
+
+#[test]
+fn typed_text_moves_to_a_new_buffer_when_the_old_one_is_gone() {
+    let mut fixture = Fixture::new();
+    fixture.type_text(1, TYPED);
+    assert!(fixture.send());
+    let command = fixture.sent.take().unwrap();
+    let gone = EditorFailure::Remote(RpcError {
+        code: RpcErrorCode::Gone,
+        message: "text buffer unavailable".into(),
+    });
+    fixture.reply(command, Err(gone));
+    assert!(fixture.editor.open && fixture.editor.buffer.is_none());
+    fixture.editor.open = false;
+    fixture.head.buffer = cate_model::TextBufferId::new([8; 16]).unwrap();
+    fixture.change("new base".into());
+    let opened = EditorCommand::Open(fixture.open_request());
+    fixture.editor.in_flight = true;
+    let head = fixture.head.clone();
+    fixture.reply(opened, Ok(cate_client::EditorValue::Head(head)));
+    fixture.settle();
+    assert_eq!(fixture.text, "new base one");
+    fixture.shows("new base one", true);
 }
 
 #[test]
@@ -126,7 +165,13 @@ fn a_runtime_that_never_answers_edits_is_not_asked_forever() {
         }
     }
     let snapshot = fixture.editor.snapshot();
-    assert!(snapshot.conflict && snapshot.error.is_some());
+    assert!(!snapshot.conflict && snapshot.unsent && snapshot.error.is_some());
     assert_eq!(fixture.text, "base");
     fixture.shows(TYPED, true);
+
+    // The next keystroke tries again.
+    fixture.type_text(2, LATER);
+    fixture.settle();
+    assert_eq!(fixture.text, LATER);
+    fixture.shows(LATER, true);
 }

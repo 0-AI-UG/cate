@@ -1,5 +1,6 @@
 use crate::{
-    DocumentHandle, TerminalSessions, TrustHandle, agent_usage::Bucket,
+    DocumentHandle, TerminalSessions, TrustHandle,
+    agent_usage::{Bucket, UsageMisses, UsageWindow},
     workspace::TrustedHistoricalUsage,
 };
 use cate_foundation::fill_random;
@@ -14,7 +15,8 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 
 const MAX_BATCHES_PER_REQUEST: usize = 16;
-const MAX_BATCHES_PER_SCAN: usize = 4096;
+/// Transcripts started elsewhere are read too, for their part in the workspace.
+const MAX_BATCHES_PER_SCAN: usize = 16_384;
 const MAX_RESPONSES_PER_SCAN: usize = 65_536;
 
 /// Totals per day, hour of an hourly window, and model.
@@ -23,6 +25,7 @@ type Buckets = BTreeMap<(i64, Option<u8>, String), Bucket>;
 pub(super) struct HistoricalUsage {
     document: DocumentHandle,
     terminals: Option<TerminalSessions>,
+    misses: UsageMisses,
     active: Option<Scan>,
 }
 
@@ -36,10 +39,10 @@ struct Scan {
     completed: Buckets,
     current_responses: BTreeSet<[u8; 32]>,
     completed_responses: BTreeSet<[u8; 32]>,
-    /// The session being read has usage in the window.
-    current_counted: bool,
-    /// Sessions read to the end with usage in the window.
-    sessions: u64,
+    /// The sessions with usage in the window in the transcript being read.
+    current_sessions: BTreeSet<String>,
+    /// And in those read to the end. A subagent's transcript names its parent.
+    completed_sessions: BTreeSet<String>,
 }
 
 impl HistoricalUsage {
@@ -47,6 +50,7 @@ impl HistoricalUsage {
         Self {
             document,
             terminals,
+            misses: UsageMisses::default(),
             active: None,
         }
     }
@@ -92,6 +96,7 @@ impl HistoricalUsage {
                         &self.document,
                         self.terminals.as_ref(),
                         request.provider,
+                        UsageWindow::starting(request.start_ms(), self.misses.clone()),
                     )
                     .await?;
                 Scan::new(request, reader)?
@@ -99,7 +104,7 @@ impl HistoricalUsage {
         };
         if scan.advance().await? {
             scan.reader.verify_scope().await?;
-            let sessions = scan.sessions;
+            let sessions = scan.completed_sessions.len() as u64;
             Ok(HistoricalUsageReply::Complete {
                 buckets: scan.into_buckets()?,
                 sessions,
@@ -130,8 +135,8 @@ impl Scan {
             completed: BTreeMap::new(),
             current_responses: BTreeSet::new(),
             completed_responses: BTreeSet::new(),
-            current_counted: false,
-            sessions: 0,
+            current_sessions: BTreeSet::new(),
+            completed_sessions: BTreeSet::new(),
         })
     }
 
@@ -150,7 +155,7 @@ impl Scan {
             if batch.restarted {
                 self.current.clear();
                 self.current_responses.clear();
-                self.current_counted = false;
+                self.current_sessions.clear();
             }
             for record in batch.records {
                 let Some(day) = self
@@ -169,7 +174,9 @@ impl Scan {
                 bucket_for(&mut self.current, (day, hour, record.model.clone()))?
                     .add(self.reader.prices(), &record)
                     .map_err(|_| overflow())?;
-                self.current_counted = true;
+                if !self.current_sessions.contains(&record.session) {
+                    self.current_sessions.insert(record.session);
+                }
             }
             if !batch.more {
                 for (key, totals) in std::mem::take(&mut self.current) {
@@ -179,9 +186,7 @@ impl Scan {
                 }
                 self.completed_responses
                     .extend(std::mem::take(&mut self.current_responses));
-                if std::mem::take(&mut self.current_counted) {
-                    self.sessions += 1;
-                }
+                self.completed_sessions.append(&mut self.current_sessions);
                 self.sessions_left.pop_front();
             }
         }

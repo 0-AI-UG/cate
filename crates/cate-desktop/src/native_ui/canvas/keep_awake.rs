@@ -19,6 +19,10 @@ use cate_protocol::runtime_rpc::KeepAwake;
 use gpui_kit::{
     AnyElement, Context, IntoElement, Task, Window,
     base::{Disableable, Selectable},
+    component::{
+        Sizable,
+        button::{Button, ButtonVariants},
+    },
     div,
     prelude::*,
 };
@@ -113,14 +117,18 @@ impl WorkspaceCanvas {
         let now = now_ms();
         let on = status.state.filter(|(mode, _)| *mode != KeepAwake::Off);
         let theme = &cx.cate().app;
+        let label = workspace_power::keep_awake_label(status, now);
+        // The menu opens where the tooltip would be.
+        let shows_menu = design::menu_shows(Flyout::KeepAwake.id(), window, cx);
         let button = bind_button_action(
-            design::icon_button(
-                "canvas-keep-awake",
-                Glyph::Coffee,
-                workspace_power::keep_awake_label(status, now),
-            )
-            .selected(on.is_some() || design::menu_shows(Flyout::KeepAwake.id(), window, cx))
-            .disabled(status.pending()),
+            Button::new("canvas-keep-awake")
+                .ghost()
+                .small()
+                .icon(design::icon(Glyph::Coffee))
+                .when(!shows_menu, |button| button.tooltip(label.clone()))
+                .accessibility_label(label)
+                .selected(on.is_some() || shows_menu)
+                .disabled(status.pending()),
             cx,
             |view, window, cx| {
                 view.close_flyout(Flyout::KeepAwake, window, cx);

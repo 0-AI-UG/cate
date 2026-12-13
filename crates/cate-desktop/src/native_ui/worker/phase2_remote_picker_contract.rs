@@ -1,15 +1,15 @@
 use super::*;
 
-struct PickerHarness {
-    requests: mpsc::Sender<Request>,
-    snapshots: watch::Receiver<Snapshot>,
-    shutdown: watch::Sender<bool>,
+pub(super) struct PickerHarness {
+    pub requests: mpsc::Sender<Request>,
+    pub snapshots: watch::Receiver<Snapshot>,
+    pub shutdown: watch::Sender<bool>,
     _canvas: watch::Sender<CanvasDemand>,
     _presence: watch::Sender<Option<PresenceInput>>,
     _drafts: watch::Sender<EditorDrafts>,
 }
 
-fn picker_worker(root: &Path, launcher: PathBuf) -> (Owner, PickerHarness) {
+pub(super) fn picker_worker(root: &Path, launcher: PathBuf) -> (Owner, PickerHarness) {
     let (requests, incoming) = mpsc::channel(8);
     let (updates, snapshots) = watch::channel(Snapshot::starting());
     let (shutdown, closing) = watch::channel(false);
@@ -50,8 +50,8 @@ fn install_private_ssh_launcher(root: &Path) -> PathBuf {
     fs::write(
         &launcher,
         r#"#!/bin/sh
-[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
-shift 6
+[ "$1" = -o ] && [ "$2" = ControlMaster=auto ] && [ "$3" = -o ] && [ "$4" = ControlPersist=600 ] && [ "$5" = -S ] || exit 2
+shift 14
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
 exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="${0%/*}" /bin/sh -c "$4"
 "#,

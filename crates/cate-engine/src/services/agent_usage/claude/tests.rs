@@ -21,6 +21,7 @@ struct Fixture {
     file: ConfinedAppendPin,
     header: String,
     digest: String,
+    counts: Box<dyn Fn(&Path) -> bool>,
 }
 
 impl Fixture {
@@ -29,6 +30,7 @@ impl Fixture {
         let root = run.root().canonicalize().unwrap();
         let workspace = root.join("workspace");
         fs::create_dir(&workspace).unwrap();
+        let checkout = workspace.clone();
         let store = root.join("projects");
         fs::create_dir(&store).unwrap();
         let path = store.join(RELATIVE);
@@ -50,6 +52,7 @@ impl Fixture {
             file,
             header,
             digest,
+            counts: Box::new(move |cwd| crate::agent_usage::within(&checkout, cwd)),
         }
     }
 
@@ -69,7 +72,7 @@ impl Fixture {
             relative: Path::new(RELATIVE),
             digest: &self.digest,
             workspace: &self.workspace,
-            checkout: &self.workspace,
+            counts: &self.counts,
             session: SESSION,
         }
     }
@@ -213,14 +216,14 @@ fn claude_usage_reports_response_capacity_without_losing_deduplication() {
     let duplicate = format!("{}\n", fixture.assistant("m1", "req1"));
     assert!(
         parser
-            .consume(duplicate.as_bytes(), &fixture.source(), true)
+            .consume(duplicate.as_bytes(), &fixture.source(), Reading::Live)
             .unwrap()
             .is_empty()
     );
     let new = format!("{}\n", fixture.assistant("m2", "req2"));
     assert_eq!(
         parser
-            .consume(new.as_bytes(), &fixture.source(), true)
+            .consume(new.as_bytes(), &fixture.source(), Reading::Live)
             .unwrap_err()
             .kind(),
         io::ErrorKind::FileTooLarge

@@ -39,7 +39,7 @@ mod status;
 mod user_git;
 mod user_remote;
 pub(crate) mod worktrees;
-pub(crate) use comparison::{diff_sides, read_images, verify_image_scope};
+pub(crate) use comparison::{diff_sides, read_file_sides, verify_sides_scope};
 pub(crate) use git_identity::GitIdentity;
 pub(crate) use index_edits::commit::cleanup_signing_stages;
 pub(crate) use monitor::RepositoryMonitor;
@@ -718,14 +718,26 @@ pub(crate) async fn call(
                     trust
                         .read_worktree_repository(checkout, move |repo, directory| {
                             repo.git = git;
-                            combined::read_status(repo, directory, ignore_whitespace, &cancelled)
+                            combined::read_status(
+                                repo,
+                                directory,
+                                ignore_whitespace,
+                                request.after.as_ref(),
+                                &cancelled,
+                            )
                         })
                         .await
                 }
                 None => {
                     trust
                         .read_repository(move |root| {
-                            combined::read_primary_status(root, git, ignore_whitespace, &cancelled)
+                            combined::read_primary_status(
+                                root,
+                                git,
+                                ignore_whitespace,
+                                request.after.as_ref(),
+                                &cancelled,
+                            )
                         })
                         .await
                 }
@@ -1084,7 +1096,7 @@ async fn publish_branch(
     Ok((checkout, branch))
 }
 
-async fn user_git(
+pub(crate) async fn user_git(
     trust: &crate::TrustHandle,
     sessions: Option<&crate::TerminalSessions>,
 ) -> Result<user_git::HostedGit, RpcError> {

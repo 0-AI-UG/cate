@@ -114,6 +114,12 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-cmd-left", PreviousWorkspace, None),
         KeyBinding::new("cmd-o", RunCommand(ShellCommand::OpenWorkspace), None),
         KeyBinding::new("shift-cmd-o", RunCommand(ShellCommand::OpenFolder), None),
+        // An Editor has Save As on this key.
+        KeyBinding::new(
+            "shift-cmd-s",
+            RunCommand(ShellCommand::ShareWorkspace),
+            None,
+        ),
         KeyBinding::new(
             "shift-cmd-g",
             RunCommand(ShellCommand::OpenRepository),
@@ -131,6 +137,8 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-n", canvas(CanvasCommand::NewFilesPanel), None),
         KeyBinding::new("cmd-t", canvas(CanvasCommand::NewTerminal), None),
         KeyBinding::new("shift-cmd-b", canvas(CanvasCommand::NewBrowser), None),
+        KeyBinding::new("shift-cmd-c", canvas(CanvasCommand::NewCanvas), None),
+        KeyBinding::new("shift-cmd-d", canvas(CanvasCommand::NewReview), None),
         KeyBinding::new(
             "cmd-w",
             canvas(CanvasCommand::Panel(PanelAction::Close)),
@@ -337,6 +345,8 @@ pub(super) fn menus() -> Vec<Menu> {
             canvas_item(CanvasCommand::NewFilesPanel),
             canvas_item(CanvasCommand::NewTerminal),
             canvas_item(CanvasCommand::NewBrowser),
+            canvas_item(CanvasCommand::NewCanvas),
+            canvas_item(CanvasCommand::NewReview),
             MenuItem::separator(),
             command("Open Workspace…", ShellCommand::OpenWorkspace),
             command("Open Folder…", ShellCommand::OpenFolder),

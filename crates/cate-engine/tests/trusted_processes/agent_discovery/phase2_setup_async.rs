@@ -158,6 +158,7 @@ exit 0
             view: 1,
             terminal,
             history_offset: 0,
+            measured_at: None,
             after: None,
             hidden: false,
         };

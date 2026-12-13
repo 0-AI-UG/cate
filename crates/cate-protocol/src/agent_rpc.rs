@@ -38,6 +38,9 @@ crate::rpc::methods! {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextPreviewRequest {
     pub panel: cate_model::PanelId,
+    /// Also write the text to a draft an Editor can show.
+    #[serde(default)]
+    pub draft: bool,
 }
 
 /// The relation context the panel's graph makes, exactly as it is sent,
@@ -47,6 +50,9 @@ pub struct ContextPreviewRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextPreview {
     pub text: Option<String>,
+    /// The requested draft, in the checkout the panel works in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<crate::file_rpc::FilePath>,
 }
 
 pub const MAX_QUEUED_PROMPTS: usize = 16;
@@ -249,6 +255,9 @@ pub struct ActivitySnapshot {
     /// The agents that take no prompt until a person acts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hooks_issues: Vec<AgentHooksNotice>,
+    /// The relation context each agent got in its conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contexts: Vec<ContextDelivery>,
 }
 
 impl ActivitySnapshot {
@@ -263,8 +272,16 @@ impl ActivitySnapshot {
             .map(|notice| notice.issue)
     }
 
+    /// The relation context the agent of `entry` last got, if any.
+    pub fn context(&self, entry: &ActivityEntry) -> Option<&ContextDelivery> {
+        self.contexts.iter().find(|context| {
+            context.terminal.session == entry.session && context.terminal.terminal == entry.terminal
+        })
+    }
+
     pub fn valid(&self) -> bool {
         let mut terminals = BTreeSet::new();
+        let mut informed = BTreeSet::new();
         let mut completed = BTreeSet::new();
         let mut asked = BTreeSet::new();
         let mut silent = BTreeSet::new();
@@ -283,6 +300,14 @@ impl ActivitySnapshot {
                         entry.terminal == completion.terminal.terminal
                             && entry.session == completion.terminal.session
                             && entry.status == AgentStatus::Idle
+                    })
+            })
+            && self.contexts.iter().all(|context| {
+                context.deliveries != 0
+                    && informed.insert(context.terminal.terminal)
+                    && self.entries.iter().any(|entry| {
+                        entry.terminal == context.terminal.terminal
+                            && entry.session == context.terminal.session
                     })
             })
             && self.hooks_issues.iter().all(|notice| {
@@ -350,6 +375,18 @@ impl AgentHooksIssue {
 pub struct AgentHooksNotice {
     pub terminal: TerminalResource,
     pub issue: AgentHooksIssue,
+}
+
+/// Relation context that went with a prompt of an agent's conversation
+/// (legacy `contextSentAt`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextDelivery {
+    pub terminal: TerminalResource,
+    /// `cate_model::relations::relation_context_fingerprint` of the last one.
+    pub fingerprint: u64,
+    /// How often context went with a prompt since the agent started.
+    pub deliveries: u64,
 }
 
 /// What an agent awaiting approval asks to do, in its CLI's words (legacy

@@ -711,7 +711,15 @@ impl WorkspacesView {
             }
             _ => None,
         };
-        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
+        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Skills, Repository, then Usage.
+        let skills = {
+            let folder = folder.clone();
+            bind_button_action(
+                design::icon_button("workspace-skills", Glyph::Puzzle, "Skills"),
+                cx,
+                move |view, _, cx| view.toggle_skill_catalog(&folder, cx),
+            )
+        };
         let repository = matches!(
             &self.snapshot.screen,
             Screen::Workspace { repository, .. } if !matches!(repository, RepositoryScreen::Unavailable)
@@ -961,6 +969,7 @@ impl WorkspacesView {
                     .px_2()
                     .pt_1()
                     .pb_2()
+                    .child(skills)
                     .children(repository)
                     .child(usage)
                     .child(settings)
@@ -1041,7 +1050,9 @@ impl WorkspacesView {
                 ));
             }
             ThreadAction::EndPeek => {}
-            ThreadAction::Reveal(workspace, _) | ThreadAction::AgentSettings(workspace) => {
+            ThreadAction::Reveal(workspace, _)
+            | ThreadAction::AgentSettings(workspace)
+            | ThreadAction::Row(workspace, _) => {
                 // An explicit choice takes over the temporary presentation.
                 self.thread_navigation = None;
                 self.thread_peek_end = None;
@@ -1060,6 +1071,12 @@ impl WorkspacesView {
             ThreadSwitch::needed(&action, &self.snapshot.screen, self.thread_switch.as_ref())
         {
             let target = switch.workspace().clone();
+            if matches!(action, ThreadAction::Row(..)) {
+                // The row's workspace may not be open yet.
+                self.switch_workspace(target, cx);
+                self.thread_switch = Some(switch);
+                return;
+            }
             self.thread_switch = Some(switch);
             self.show_thread_workspace(target, cx);
             return;
@@ -1087,6 +1104,10 @@ impl WorkspacesView {
             ThreadAction::AgentSettings(workspace) => {
                 self.thread_switch = None;
                 self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
+            }
+            ThreadAction::Row(workspace, action) => {
+                self.thread_switch = None;
+                self.run_row_action(&workspace, action, window, cx);
             }
             ThreadAction::ToggleAttention => {
                 self.toggle_tree_collapsed(ATTENTION_KEY, cx);
@@ -1562,6 +1583,15 @@ impl WorkspacesView {
             (Glyph::CircleAlert, "Update failed. Click to retry.")
         } else {
             (Glyph::RefreshCw, "Check for updates")
+        };
+        let version = self
+            .app_update
+            .as_ref()
+            .and_then(|update| update.version())
+            .filter(|_| ready && !updated);
+        let label = match version {
+            Some(version) => format!("{label} to v{version}"),
+            None => label.to_owned(),
         };
         let color = if ready || updated {
             Some(cx.cate().app.accent)

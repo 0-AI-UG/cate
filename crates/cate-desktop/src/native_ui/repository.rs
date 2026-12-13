@@ -8,12 +8,12 @@ use crate::native_ui::design::ui_px;
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        Branch, BranchCleanupReceipt, BranchInventory, ChangeKind, ChangedFile,
+        Branch, BranchCleanupReceipt, BranchInventory, BranchPosition, ChangeKind, ChangedFile,
         CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
         Comparison, DeleteBranchRequest, DiffSide, DiscardPlan, DiscardRequest, FileDiff,
-        HistoryPage, IndexEdit, IndexEditPlan, InspectPullRequestRequest, LinkedWorktree,
-        MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeRepositorySelection, WorktreeWatchCursor,
-        valid_branch_name, valid_commit_message,
+        HistoryPage, IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest,
+        LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeRepositorySelection,
+        WorktreeWatchCursor, valid_branch_name, valid_commit_message,
     },
 };
 use gpui_kit::{
@@ -30,7 +30,14 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    sync::Arc,
+};
+
+/// Rows of a long changes list that show at once.
+const ROWS_PER_PAGE: usize = 500;
 
 #[path = "repository_combined.rs"]
 pub(super) mod combined;
@@ -48,7 +55,9 @@ mod remote;
 
 #[path = "repository_images.rs"]
 pub(super) mod images;
-use images::{ImagePatch, ImagePreview, ImagePreviews, ImageSide};
+use images::{ImageKey, ImagePatch, ImagePreview, ImagePreviews, ImageSide, LargeText};
+
+const NO_PATCH: (ImagePatch, Option<&FileDiff>) = (ImagePatch::Comparison, None);
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct RepositorySnapshot {
@@ -59,6 +68,8 @@ pub(super) struct RepositorySnapshot {
     pub ignore_whitespace: bool,
     pub files: Vec<ChangedFile>,
     pub inventory_ready: bool,
+    /// The comparison has more files than `files` holds.
+    pub truncated: bool,
     pub expanded: BTreeMap<FilePath, ExpandedRepositoryFile>,
     pub images: ImagePreviews,
     pub selected: Option<FilePath>,
@@ -67,6 +78,8 @@ pub(super) struct RepositorySnapshot {
     /// A running Stage All or Unstage All.
     pub index_all: Option<IndexEdit>,
     pub discard: Option<RepositoryDiscard>,
+    /// A discard from a row of the Changes list.
+    pub file_discard: Option<FileDiscard>,
     pub commit: Option<RepositoryCommit>,
     pub branch_mutating: bool,
     pub branch_deletion: Option<Arc<RepositoryBranchDeletion>>,
@@ -127,6 +140,16 @@ pub(super) fn branch_cleanup_candidates(
         .filter(|branch| !branch.remote && inventory.current.as_ref() != Some(&branch.name))
 }
 
+fn discardable(kind: ChangeKind) -> bool {
+    matches!(
+        kind,
+        ChangeKind::Modified
+            | ChangeKind::TypeChanged
+            | ChangeKind::Deleted
+            | ChangeKind::Untracked
+    )
+}
+
 pub(super) fn attached_branch(inventory: &BranchInventory) -> Option<&Branch> {
     let current = inventory.current.as_ref()?;
     let head = inventory.head.as_deref()?;
@@ -169,6 +192,31 @@ pub(super) enum RepositoryDiscard {
     Refused(String),
 }
 
+/// Discards the working changes of one Changes row. Its confirmation stays
+/// while other files change; the runtime refuses a plan whose file did.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct FileDiscard {
+    /// The row in the Changes list.
+    pub key: FilePath,
+    pub state: FileDiscardState,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum FileDiscardState {
+    Preparing(DiscardRequest),
+    Confirming(Arc<DiscardPlan>),
+    Applying(Arc<DiscardPlan>),
+    Refused(String),
+}
+
+/// What the Changes toolbar does with the shown checkout's remote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RemoteOperation {
+    Fetch,
+    Pull,
+    Push,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum RepositorySources {
     History(Arc<HistoryPage>),
@@ -195,6 +243,7 @@ impl Default for RepositorySnapshot {
             ignore_whitespace: false,
             files: Vec::new(),
             inventory_ready: false,
+            truncated: false,
             expanded: BTreeMap::new(),
             images: ImagePreviews::new(),
             selected: None,
@@ -202,6 +251,7 @@ impl Default for RepositorySnapshot {
             index_edit: None,
             index_all: None,
             discard: None,
+            file_discard: None,
             commit: None,
             branch_mutating: false,
             branch_deletion: None,
@@ -255,6 +305,47 @@ impl RepositorySnapshot {
             && self.combined.as_ref().is_some_and(|combined| {
                 combined.rows.values().any(|row| row.action(edit).is_some())
             })
+    }
+
+    /// Whether the Changes toolbar can run `operation` now. Pull and Push need
+    /// a branch with a commit.
+    pub(super) fn remote_available(&self, operation: RemoteOperation) -> bool {
+        !self.branch_mutating
+            && self.sources.is_none()
+            && self.refresh_error.is_none()
+            && self.combined.as_ref().is_some_and(|combined| {
+                operation == RemoteOperation::Fetch
+                    || (combined.head.is_some() && combined.position.branch.is_some())
+            })
+    }
+
+    /// The Changes rows take an edit: the list is loaded or loading again.
+    pub(super) fn file_edit(&self, key: &FilePath, edit: IndexEdit) -> Option<IndexEditRequest> {
+        if self.index_all.is_some()
+            || self.sources.is_some()
+            || self.refresh_error.is_some()
+            || self.ignore_whitespace
+        {
+            return None;
+        }
+        let row = self.combined.as_ref()?.rows.get(key)?.action(edit)?;
+        Some(IndexEditRequest {
+            path: row.path.clone(),
+            previous_path: row.previous_path.clone(),
+            checkout: self.checkout.clone(),
+            edit,
+        })
+    }
+
+    pub(super) fn file_discard_request(&self, key: &FilePath) -> Option<DiscardRequest> {
+        if self.sources.is_some() || self.refresh_error.is_some() || self.ignore_whitespace {
+            return None;
+        }
+        let row = self.combined.as_ref()?.rows.get(key)?.working.as_ref()?;
+        discardable(row.kind).then(|| DiscardRequest {
+            checkout: self.checkout.clone(),
+            path: row.path.clone(),
+        })
     }
 
     /// Legacy offers the copy for a settled comparison with files.
@@ -365,13 +456,7 @@ impl RepositorySnapshot {
         };
         // Git lists the file as changed, so its sides can look alike: they
         // leave out the mode and the content of links and large files.
-        if !matches!(
-            kind,
-            ChangeKind::Modified
-                | ChangeKind::TypeChanged
-                | ChangeKind::Deleted
-                | ChangeKind::Untracked
-        ) {
+        if !discardable(kind) {
             return None;
         }
         Some((
@@ -406,6 +491,19 @@ pub(super) enum RepositoryAction {
         checkout: Option<WorktreeRepositorySelection>,
         inventory: Arc<BranchInventory>,
     },
+    /// Fetch, Pull or Push from the Changes list.
+    ChangesRemote {
+        checkout: Option<WorktreeRepositorySelection>,
+        operation: RemoteOperation,
+    },
+    /// Stage or unstage one row of the Changes list.
+    IndexFile {
+        key: FilePath,
+        edit: IndexEdit,
+    },
+    DiscardFile(FilePath),
+    ConfirmFileDiscard(Arc<DiscardPlan>),
+    DismissFileDiscard,
     /// The commit card's stash and pop of the shown checkout.
     Stash {
         checkout: Option<WorktreeRepositorySelection>,
@@ -493,7 +591,11 @@ pub(super) struct RepositoryPane {
     on_action: Box<dyn Fn(RepositoryAction)>,
     tab: RepositoryTab,
     diff_views: BTreeMap<FilePath, [Option<RepositoryDiffView>; 2]>,
+    /// The large diffs a person asked for.
+    loaded_diffs: BTreeSet<ImageKey>,
     diff_scroll: ScrollHandle,
+    /// How many files of a long list show.
+    shown_files: usize,
     diff_mode: DiffMode,
     word_diff: bool,
     wrap_diff: bool,
@@ -521,6 +623,10 @@ struct RepositoryCommitInput {
 
 struct RepositoryDiffView {
     source: FileDiff,
+    /// The text the source leaves out, once it is here.
+    large: Option<Arc<LargeText>>,
+    /// The diff waits for "Load large diff".
+    deferred: bool,
     state: Result<Option<Entity<DiffState>>, &'static str>,
 }
 
@@ -559,7 +665,9 @@ impl RepositoryPane {
             on_action: Box::new(on_action),
             tab,
             diff_views: BTreeMap::new(),
+            loaded_diffs: BTreeSet::new(),
             diff_scroll: ScrollHandle::new(),
+            shown_files: ROWS_PER_PAGE,
             diff_mode: DiffMode::Split,
             word_diff: true,
             wrap_diff: false,
@@ -645,9 +753,11 @@ impl RepositoryPane {
             || self.snapshot.ignore_whitespace != snapshot.ignore_whitespace;
         if scope_changed {
             self.diff_views.clear();
+            self.loaded_diffs.clear();
         }
         if scope_changed {
             self.diff_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.shown_files = ROWS_PER_PAGE;
         }
         if let Some(command) = copied_command(&self.snapshot.apply_command, &snapshot.apply_command)
         {
@@ -1443,7 +1553,9 @@ impl RepositoryPane {
     fn changes(&self, cx: &mut Context<Self>) -> Div {
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
-        let rows = self.snapshot.files.iter().map(|file| {
+        let shown = self.shown_files;
+        let hidden = self.snapshot.files.len().saturating_sub(shown);
+        let rows = self.snapshot.files.iter().take(shown).map(|file| {
             let combined = self.snapshot.combined.as_ref();
             let row = combined
                 .and_then(|combined| combined.rows.get(&file.path))
@@ -1608,8 +1720,10 @@ impl RepositoryPane {
                         .gap_1()
                         .px_1()
                         .child(div().flex_1().min_w_0().child(select))
-                        .children(open),
+                        .children(open)
+                        .children(self.file_actions(&file.path, cx)),
                 )
+                .children(self.file_discard_prompt(&file.path, cx))
                 .children(inline)
         });
         let rows: Vec<_> = rows.collect();
@@ -1623,6 +1737,42 @@ impl RepositoryPane {
             .flex()
             .flex_col()
             .children(rows);
+        if hidden > 0 {
+            files_view = files_view.child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .p_2()
+                    .child(bind_button_action(
+                        Button::new("repository-more-files")
+                            .ghost()
+                            .small()
+                            .label(format!("Show more files ({hidden} hidden)")),
+                        cx,
+                        move |view, _, cx| {
+                            view.shown_files = shown + ROWS_PER_PAGE;
+                            cx.stop_propagation();
+                            cx.notify();
+                        },
+                    )),
+            );
+        }
+        if self.snapshot.truncated {
+            let notice = format!(
+                "Only the first {} changed files are listed.",
+                self.snapshot.files.len()
+            );
+            files_view = files_view.child(
+                div()
+                    .id("repository-truncated")
+                    .role(Role::Label)
+                    .aria_label(notice.clone())
+                    .p_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(notice),
+            );
+        }
         if let Some(status) = self.snapshot.inventory_notice() {
             files_view = files_view.child(
                 div()
@@ -1641,8 +1791,237 @@ impl RepositoryPane {
             .min_h_0()
             .flex()
             .flex_col()
+            .children(self.changes_bar(cx))
             .child(self.render_diff_controls(cx))
             .child(files_view)
+    }
+
+    /// Legacy's line above the changes: the branch, how it stands to its
+    /// upstream, the number of files, and Fetch, Pull and Push.
+    fn changes_bar(&self, cx: &Context<Self>) -> Option<Div> {
+        let combined = self.snapshot.combined.as_ref()?;
+        if self.snapshot.sources.is_some() {
+            return None;
+        }
+        let BranchPosition {
+            branch,
+            ahead,
+            behind,
+        } = &combined.position;
+        let name = match (branch, &combined.head) {
+            (Some(branch), _) => {
+                let name = file_path_label(branch);
+                name.strip_prefix("refs/heads/").unwrap_or(&name).to_owned()
+            }
+            (None, Some(_)) => "HEAD".into(),
+            (None, None) => "…".into(),
+        };
+        let count = |arrow: &str, count: u32| (count > 0).then(|| format!("{arrow}{count}"));
+        let position = [count("↑", *ahead), count("↓", *behind)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let files = match self.snapshot.files.len() {
+            _ if !self.snapshot.inventory_ready && self.snapshot.files.is_empty() => None,
+            1 => Some("1 file changed".to_owned()),
+            files if self.snapshot.truncated => Some(format!("{files}+ files changed")),
+            files => Some(format!("{files} files changed")),
+        };
+        let muted = cx.theme().muted_foreground;
+        let label = |id: &'static str, text: String| {
+            div()
+                .id(id)
+                .role(Role::Label)
+                .aria_label(text.clone())
+                .flex_none()
+                .text_color(muted)
+                .child(text)
+        };
+        let operations = [
+            (RemoteOperation::Fetch, "Fetch".to_owned()),
+            (RemoteOperation::Pull, "Pull".to_owned()),
+            (
+                RemoteOperation::Push,
+                match ahead {
+                    0 => "Push".to_owned(),
+                    ahead => format!("Push ({ahead})"),
+                },
+            ),
+        ];
+        let buttons = operations.map(|(operation, label)| {
+            let checkout = self.snapshot.checkout.clone();
+            bind_button_action(
+                Button::new(format!("repository-changes-{operation:?}"))
+                    .ghost()
+                    .small()
+                    .label(label)
+                    .disabled(!self.snapshot.remote_available(operation)),
+                cx,
+                move |view, _, cx| {
+                    (view.on_action)(RepositoryAction::ChangesRemote {
+                        checkout: checkout.clone(),
+                        operation,
+                    });
+                    cx.stop_propagation();
+                },
+            )
+        });
+        let status = self
+            .snapshot
+            .branch_error
+            .as_ref()
+            .or(self.snapshot.branch_notice.as_ref());
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .px_4()
+                .py_1()
+                .text_sm()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(design::icon(Glyph::GitBranch).small().text_color(muted))
+                        .child(
+                            div()
+                                .id("repository-changes-branch")
+                                .role(Role::Label)
+                                .aria_label(format!("Branch {name}"))
+                                .min_w_0()
+                                .truncate()
+                                .child(name),
+                        )
+                        .when(!position.is_empty(), |row| {
+                            row.child(label("repository-changes-position", position))
+                        })
+                        .children(files.map(|files| label("repository-changes-count", files)))
+                        .child(div().flex_1())
+                        .children(buttons),
+                )
+                .children(
+                    status
+                        .cloned()
+                        .map(|status| label("repository-changes-remote", status)),
+                ),
+        )
+    }
+
+    /// Legacy's icons on a file row.
+    fn file_actions(&self, key: &FilePath, cx: &Context<Self>) -> Vec<Button> {
+        let Some(row) = self
+            .snapshot
+            .combined
+            .as_ref()
+            .and_then(|combined| combined.rows.get(key))
+            .filter(|_| self.snapshot.sources.is_none() && !self.snapshot.ignore_whitespace)
+        else {
+            return Vec::new();
+        };
+        let name = row.label();
+        let mut buttons = Vec::new();
+        let index = |edit, glyph, tooltip: &str| {
+            let key = key.clone();
+            bind_button_action(
+                design::icon_button(
+                    format!("repository-row-{}-{key:?}", index_edit_label(edit)),
+                    glyph,
+                    format!("{} {name}", index_edit_label(edit)),
+                )
+                .tooltip(tooltip.to_owned())
+                .disabled(self.snapshot.file_edit(&key, edit).is_none()),
+                cx,
+                move |view, _, cx| {
+                    (view.on_action)(RepositoryAction::IndexFile {
+                        key: key.clone(),
+                        edit,
+                    });
+                    cx.stop_propagation();
+                },
+            )
+        };
+        if row.action(IndexEdit::Stage).is_some() {
+            buttons.push(index(IndexEdit::Stage, Glyph::Plus, "Stage file"));
+        }
+        if self.snapshot.file_discard_request(key).is_some() {
+            let busy = self.snapshot.file_discard.as_ref().is_some_and(|discard| {
+                matches!(
+                    discard.state,
+                    FileDiscardState::Preparing(_) | FileDiscardState::Applying(_)
+                )
+            });
+            let key = key.clone();
+            buttons.push(bind_button_action(
+                design::icon_button(
+                    format!("repository-row-Discard-{key:?}"),
+                    Glyph::Undo2,
+                    format!("Discard changes to {name}"),
+                )
+                .tooltip("Discard working changes")
+                .disabled(busy),
+                cx,
+                move |view, _, cx| {
+                    (view.on_action)(RepositoryAction::DiscardFile(key.clone()));
+                    cx.stop_propagation();
+                },
+            ));
+        }
+        if row.action(IndexEdit::Unstage).is_some() {
+            buttons.push(index(IndexEdit::Unstage, Glyph::Minus, "Unstage file"));
+        }
+        buttons
+    }
+
+    fn file_discard_prompt(&self, key: &FilePath, cx: &Context<Self>) -> Option<Div> {
+        let discard = self.snapshot.file_discard.as_ref()?;
+        if &discard.key != key {
+            return None;
+        }
+        let prompt = div().flex().items_center().gap_2().px_4().py_1().text_sm();
+        let dismiss = |label: &'static str| {
+            bind_button_action(
+                Button::new("repository-row-discard-cancel")
+                    .small()
+                    .label(label),
+                cx,
+                |view, _, cx| {
+                    (view.on_action)(RepositoryAction::DismissFileDiscard);
+                    cx.stop_propagation();
+                },
+            )
+        };
+        Some(match &discard.state {
+            FileDiscardState::Preparing(_) => return None,
+            FileDiscardState::Applying(_) => prompt.child("Discarding…"),
+            FileDiscardState::Refused(message) => prompt
+                .child(div().flex_1().child(message.clone()))
+                .child(dismiss("Dismiss")),
+            FileDiscardState::Confirming(plan) => {
+                let path = file_path_label(&plan.request.path);
+                let confirm = Arc::clone(plan);
+                prompt
+                    .child(div().flex_1().child(discard_question(&path, &plan.diff)))
+                    .child(dismiss("Cancel"))
+                    .child(bind_button_action(
+                        Button::new("repository-row-discard-confirm")
+                            .small()
+                            .danger()
+                            .label("Discard")
+                            .accessibility_label(format!("Confirm discarding {path}")),
+                        cx,
+                        move |view, _, cx| {
+                            (view.on_action)(RepositoryAction::ConfirmFileDiscard(Arc::clone(
+                                &confirm,
+                            )));
+                            cx.stop_propagation();
+                        },
+                    ))
+            }
+        })
     }
 
     fn index_edit_button(&self, path: &FilePath, cx: &Context<Self>) -> Option<Button> {
@@ -2008,44 +2387,39 @@ impl RepositoryPane {
                 patches
                     .into_iter()
                     .enumerate()
-                    .filter(|(_, (edit, _))| row.action(*edit).is_some())
+                    .filter(|(_, (edit, _))| {
+                        row.action(*edit).is_some()
+                            && (*edit == IndexEdit::Stage || row.conflict().is_none())
+                    })
                     .map(|(index, (edit, heading))| {
                         let changed = row.action(edit).expect("visible change area");
-                        let action = match edit {
-                            IndexEdit::Stage => "Stage",
-                            IndexEdit::Unstage => "Unstage",
-                        };
-                        let label = format!(
-                            "{action} {}",
-                            changed.previous_path.as_ref().map_or_else(
-                                || file_path_label(&changed.path),
-                                |previous| format!(
+                        let name = changed.previous_path.as_ref().map_or_else(
+                            || file_path_label(&changed.path),
+                            |previous| {
+                                format!(
                                     "{} → {}",
                                     file_path_label(previous),
                                     file_path_label(&changed.path)
-                                ),
-                            )
-                        );
-                        let plan = show_actions.then(|| combined.plan(edit)).flatten();
-                        let button = show_actions.then(|| match plan {
-                            Some(RepositoryIndexEdit::Ready(plan)) => {
-                                let plan = Arc::clone(plan);
-                                bind_button_action(
-                                    Button::new(format!("repository-combined-index-{heading}"))
-                                        .label(action)
-                                        .accessibility_label(label),
-                                    cx,
-                                    move |view, _, cx| {
-                                        view.apply_index_edit(&plan);
-                                        cx.stop_propagation();
-                                    },
                                 )
-                            }
-                            _ => Button::new(format!("repository-combined-index-{heading}"))
-                                .label(action)
-                                .accessibility_label(label)
-                                .disabled(true),
-                        });
+                            },
+                        );
+                        let edits = match row.conflict() {
+                            Some(_) => vec![IndexEdit::Unstage, IndexEdit::Stage],
+                            None => vec![edit],
+                        };
+                        let edits = edits.into_iter().filter(|_| show_actions);
+                        let buttons: Vec<_> = edits
+                            .clone()
+                            .map(|edit| combined_index_button(combined, edit, &name, cx))
+                            .collect();
+                        let refused: Vec<_> = edits
+                            .filter_map(|edit| match combined.plan(edit) {
+                                Some(RepositoryIndexEdit::Refused(message)) => {
+                                    Some((edit, message.clone()))
+                                }
+                                _ => None,
+                            })
+                            .collect();
                         let (patch, comparison) = match edit {
                             IndexEdit::Stage => (ImagePatch::Working, Comparison::Working),
                             IndexEdit::Unstage => (ImagePatch::Staged, Comparison::Staged),
@@ -2092,49 +2466,32 @@ impl RepositoryPane {
                                             .font_semibold()
                                             .child(heading),
                                     )
-                                    .children(button),
+                                    .children(buttons),
                             )
                             .when(show_actions && edit == IndexEdit::Stage, |section| {
                                 section.children(self.discard_controls(cx))
                             })
-                            .when_some(
-                                match plan {
-                                    Some(RepositoryIndexEdit::Refused(message)) => {
-                                        Some(message.clone())
-                                    }
-                                    _ => None,
-                                },
-                                |section, message| {
-                                    section.child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .px_4()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .text_sm()
-                                                    .text_color(muted)
-                                                    .child(message),
-                                            )
-                                            .child(bind_button_action(
-                                                Button::new(format!(
-                                                    "repository-combined-retry-{heading}"
-                                                ))
-                                                .label("Retry"),
-                                                cx,
-                                                move |view, _, _| {
-                                                    (view.on_action)(
-                                                        RepositoryAction::RetryCombinedIndexEdit(
-                                                            edit,
-                                                        ),
-                                                    )
-                                                },
-                                            )),
+                            .children(refused.into_iter().map(|(edit, message)| {
+                                let action = index_edit_label(edit);
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_4()
+                                    .child(
+                                        div().flex_1().text_sm().text_color(muted).child(message),
                                     )
-                                },
-                            )
+                                    .child(bind_button_action(
+                                        Button::new(format!("repository-combined-retry-{action}"))
+                                            .label("Retry"),
+                                        cx,
+                                        move |view, _, _| {
+                                            (view.on_action)(
+                                                RepositoryAction::RetryCombinedIndexEdit(edit),
+                                            )
+                                        },
+                                    ))
+                            }))
                             .child(body)
                     }),
             )
@@ -2147,15 +2504,25 @@ impl RepositoryPane {
         let ignore_whitespace = self.snapshot.ignore_whitespace;
         let sync = |view: &mut Option<RepositoryDiffView>,
                     source: Option<&FileDiff>,
+                    large: Option<&Arc<LargeText>>,
+                    loaded: bool,
                     cx: &mut Context<Self>| {
             let Some(source) = source else {
                 *view = None;
                 return;
             };
-            if view.as_ref().is_some_and(|view| &view.source == source) {
+            let deferred = large.is_some_and(|large| large.diff.deferred && !loaded);
+            if view.as_ref().is_some_and(|view| {
+                &view.source == source && view.large.as_ref() == large && view.deferred == deferred
+            }) {
                 return;
             }
-            let state = repository_diff::prepare(source, ignore_whitespace).map(|file| {
+            let file = match large {
+                Some(_) if deferred => Ok(None),
+                Some(large) => large.diff.file.clone(),
+                None => repository_diff::prepare(source, ignore_whitespace),
+            };
+            let state = file.map(|file| {
                 file.map(|file| {
                     cx.new(|cx| {
                         DiffState::new([file], cx)
@@ -2168,23 +2535,38 @@ impl RepositoryPane {
             });
             *view = Some(RepositoryDiffView {
                 source: source.clone(),
+                large: large.cloned(),
+                deferred,
                 state,
             });
         };
         let expanded = &self.snapshot.expanded;
         self.diff_views
             .retain(|path, _| expanded.contains_key(path));
+        self.loaded_diffs
+            .retain(|(path, _)| expanded.contains_key(path));
         for (path, file) in expanded {
             let sources = match file {
-                ExpandedRepositoryFile::Diff(diff) => [Some(diff.as_ref()), None],
-                ExpandedRepositoryFile::Combined(diff) => {
-                    [diff.staged.as_ref(), diff.working.as_ref()]
+                ExpandedRepositoryFile::Diff(diff) => {
+                    [(ImagePatch::Comparison, Some(diff.as_ref())), NO_PATCH]
                 }
-                ExpandedRepositoryFile::Loading | ExpandedRepositoryFile::Failed => [None, None],
+                ExpandedRepositoryFile::Combined(diff) => [
+                    (ImagePatch::Staged, diff.staged.as_ref()),
+                    (ImagePatch::Working, diff.working.as_ref()),
+                ],
+                ExpandedRepositoryFile::Loading | ExpandedRepositoryFile::Failed => {
+                    [NO_PATCH, NO_PATCH]
+                }
             };
             let views = self.diff_views.entry(path.clone()).or_default();
-            for (view, source) in views.iter_mut().zip(sources) {
-                sync(view, source, cx);
+            for (view, (patch, source)) in views.iter_mut().zip(sources) {
+                let key = (path.clone(), patch);
+                let large = match self.snapshot.images.get(&key) {
+                    Some(ImagePreview::Text(large)) => Some(large),
+                    _ => None,
+                };
+                let loaded = self.loaded_diffs.contains(&key);
+                sync(view, source, large, loaded, cx);
             }
         }
     }
@@ -2215,13 +2597,39 @@ impl RepositoryPane {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let preview = self.snapshot.images.get(&(path.clone(), patch))?;
+        let muted = cx.theme().muted_foreground;
+        match preview {
+            ImagePreview::LoadingText => return Some(diff_message("Loading diff…", muted)),
+            ImagePreview::TextUnavailable => return Some(diff_message("Diff unavailable", muted)),
+            ImagePreview::Text(large)
+                if large.diff.deferred && !self.loaded_diffs.contains(&(path.clone(), patch)) =>
+            {
+                let key = (path.clone(), patch);
+                return Some(
+                    div()
+                        .p_4()
+                        .child(bind_button_action(
+                            Button::new(format!("repository-load-large-diff-{key:?}"))
+                                .label("Load large diff"),
+                            cx,
+                            move |view, _, cx| {
+                                view.loaded_diffs.insert(key.clone());
+                                cx.stop_propagation();
+                                cx.notify();
+                            },
+                        ))
+                        .into_any_element(),
+                );
+            }
+            ImagePreview::Text(_) => return None,
+            ImagePreview::Loading | ImagePreview::Ready(_) | ImagePreview::Unavailable => {}
+        }
         let labels = match comparison {
             Comparison::Staged => ["HEAD image", "Index image"],
             Comparison::Working => ["Index image", "Working Tree image"],
             Comparison::Commit { .. } => ["Parent image", "Commit image"],
             Comparison::Commits { .. } => ["Before image", "After image"],
         };
-        let muted = cx.theme().muted_foreground;
         Some(
             div()
                 .flex_1()
@@ -2243,7 +2651,7 @@ impl RepositoryPane {
                                     .into_any_element()
                             }
                         },
-                        ImagePreview::Unavailable => diff_message("Image unavailable", muted),
+                        _ => diff_message("Image unavailable", muted),
                     };
                     div()
                         .flex_1()
@@ -2595,6 +3003,34 @@ fn commit_draft_problem(message: &str) -> Option<&'static str> {
     None
 }
 
+fn index_edit_label(edit: IndexEdit) -> &'static str {
+    match edit {
+        IndexEdit::Stage => "Stage",
+        IndexEdit::Unstage => "Unstage",
+    }
+}
+
+/// Stages or unstages the focused file `name` once its plan is ready.
+fn combined_index_button(
+    combined: &CombinedRepository,
+    edit: IndexEdit,
+    name: &str,
+    cx: &Context<RepositoryPane>,
+) -> Button {
+    let action = index_edit_label(edit);
+    let button = Button::new(format!("repository-combined-index-{action}"))
+        .label(action)
+        .accessibility_label(format!("{action} {name}"));
+    let Some(RepositoryIndexEdit::Ready(plan)) = combined.plan(edit) else {
+        return button.disabled(true);
+    };
+    let plan = Arc::clone(plan);
+    bind_button_action(button, cx, move |view, _, cx| {
+        view.apply_index_edit(&plan);
+        cx.stop_propagation();
+    })
+}
+
 /// Electron's questions. The index has no side of an untracked file.
 fn discard_question(path: &str, diff: &FileDiff) -> String {
     if matches!(diff.old, DiffSide::Missing) {
@@ -2828,6 +3264,7 @@ mod tests {
                 }),
                 net: None,
             }],
+            ..Default::default()
         };
         let mut combined = CombinedRepository::default();
         let mut snapshot = RepositorySnapshot {

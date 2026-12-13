@@ -95,12 +95,7 @@ impl RuntimeShell {
             .into_iter()
             .chain(fallbacks.iter().map(PathBuf::from))
             .find(|candidate| usable_shell(candidate))?;
-        // The runtime has no fish capture adapter; such a shell keeps the
-        // runtime's own environment.
-        let login_environment = (program.file_name().and_then(|name| name.to_str())
-            != Some("fish")
-            && executable(dumper))
-        .then(|| dumper.to_path_buf());
+        let login_environment = executable(dumper).then(|| dumper.to_path_buf());
         Some(Self {
             program,
             home,
@@ -292,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_home_or_dumper_and_fish_are_explicit() {
+    fn a_missing_home_or_dumper_is_explicit_and_fish_reads_its_login_environment() {
         let fixture = Fixture::new("limits");
         let env = fixture.program("env", 0o755);
         let sh = fixture.program("sh", 0o755);
@@ -307,7 +302,7 @@ mod tests {
             RuntimeShell::resolve(Some(sh.into()), fixture.home(), &[], &missing_dumper).unwrap();
         assert!(shell.login_environment.is_none());
         let shell = RuntimeShell::resolve(Some(fish.into()), fixture.home(), &[], &env).unwrap();
-        assert!(shell.login_environment.is_none());
-        assert!(!args(&shell).contains(&"--login-environment-program".to_owned()));
+        assert_eq!(shell.login_environment.as_deref(), Some(env.as_path()));
+        assert!(args(&shell).contains(&"--login-environment-program".to_owned()));
     }
 }

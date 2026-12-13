@@ -129,28 +129,41 @@ impl WorkspaceCanvas {
             }
             Some(PlainKey::Activate) if self.selection.len() == 1 => {
                 let node = self.selection.first().cloned();
-                let Some(panel) = node.as_ref().and_then(|node| self.preferred_panel_of(node))
-                else {
+                if !node.is_some_and(|node| self.activate_node(&node, window, cx)) {
                     return false;
-                };
-                match self.document.panels.get(&panel).map(|record| record.kind) {
-                    Some(PanelKind::Terminal) if self.terminals.contains_key(&panel) => {
-                        self.focus_terminal(&panel, &node, window, cx);
-                    }
-                    Some(PanelKind::Surface) => {
-                        self.dock_state.surface_focus = Some(panel);
-                        cx.notify();
-                    }
-                    Some(PanelKind::Browser) => {
-                        self.return_to_browser(&panel, None);
-                        cx.notify();
-                    }
-                    _ => return false,
                 }
             }
             _ => return false,
         }
         cx.stop_propagation();
+        true
+    }
+
+    /// Gives the keyboard to the panel `node` shows. `false` when it cannot
+    /// take it.
+    pub(super) fn activate_node(
+        &mut self,
+        node: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(panel) = self.preferred_panel_of(node) else {
+            return false;
+        };
+        match self.document.panels.get(&panel).map(|record| record.kind) {
+            Some(PanelKind::Terminal) if self.terminals.contains_key(&panel) => {
+                self.focus_terminal(&panel, &Some(node.clone()), window, cx);
+            }
+            Some(PanelKind::Surface) => {
+                self.dock_state.surface_focus = Some(panel);
+                cx.notify();
+            }
+            Some(PanelKind::Browser) => {
+                self.return_to_browser(&panel, None);
+                cx.notify();
+            }
+            _ => return false,
+        }
         true
     }
 
@@ -273,14 +286,20 @@ impl WorkspaceCanvas {
     /// (an arrow key, Shift-click, a marquee or Select All) keeps its panels.
     fn close_selected_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self
-            .selection
-            .first()
-            .filter(|_| self.selection.len() == 1 && !self.dock_state.only_selected)
+            .active_node()
             .and_then(|node| self.preferred_panel_of(node))
         else {
             return;
         };
         self.close(&[panel], window, cx);
+    }
+
+    /// The node the user works in, not one that is only selected (legacy
+    /// `focusedNodeId`).
+    pub(super) fn active_node(&self) -> Option<&NodeId> {
+        self.selection
+            .first()
+            .filter(|_| self.selection.len() == 1 && !self.dock_state.only_selected)
     }
 
     /// The pane of `node` the user works in: the one last pressed while it

@@ -9,11 +9,12 @@ use crate::native_ui::{
 };
 use cate_model::{
     Axis, CanvasNode, Dock, DockId, EpochId, NodeId, Operation, PanelId, PanelKind, Point, Rect,
+    WindowId,
     canvas::{DockFrames, SplitHandle, StackFrame, dock_frames_with, resize_split},
     node_minimum,
 };
 use gpui_kit::{
-    AnyElement, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, Hsla, InteractiveElement,
+    AnyElement, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, Div, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role, Subscription, Window, canvas,
     component::{ActiveTheme, Icon},
     div, hsla, point,
@@ -50,7 +51,7 @@ pub(super) fn active_panels<'a>(
 }
 
 /// Compact tab bar of a node's stack.
-const NODE_TAB_BAR: f64 = 26.0;
+pub(super) const NODE_TAB_BAR: f64 = 26.0;
 /// The strip a split node is grabbed by; a stack node is grabbed by its tab bar.
 const GRAB_STRIP: f64 = 22.0;
 /// Legacy node corner radius.
@@ -158,8 +159,9 @@ impl NodeEmphasis {
 
 /// Legacy `--node-dim-overlay`: an inactive node's content (below its tab
 /// bar, or all of a split node's body) is dimmed with the theme's
-/// `node-dim-overlay`. It takes no presses; the node's own click activates it.
-pub(super) fn dim_overlay(split_root: bool, color: Hsla) -> AnyElement {
+/// `node-dim-overlay`. A left press on it never reaches the content: it drags
+/// the node, or activates it on release.
+pub(super) fn dim_overlay(split_root: bool, color: Hsla) -> Div {
     div()
         .absolute()
         .top(ui_px(
@@ -169,7 +171,6 @@ pub(super) fn dim_overlay(split_root: bool, color: Hsla) -> AnyElement {
         .right_0()
         .bottom_0()
         .bg(color)
-        .into_any_element()
 }
 
 /// Which dock a stack belongs to.
@@ -409,10 +410,13 @@ impl WorkspaceCanvas {
                     .borrow_mut()
                     .take()
                     .unwrap_or_else(|| placeholder("Canvas", muted)),
-                _ => self.render_panel_body(owner.node(), panel, bodies, cx),
+                _ => self
+                    .take_second_area(panel)
+                    .unwrap_or_else(|| self.render_panel_body(owner.node(), panel, bodies, cx)),
             },
             None => placeholder("No panel", muted),
         };
+        let wash = shown.and_then(|panel| self.worktree_wash(panel, cx));
         let grab = owner.node().filter(|_| owner.grabs_node()).cloned();
         let bar = div()
             .id(format!("dock-tab-bar-{}", frame.stack.as_str()))
@@ -499,7 +503,8 @@ impl WorkspaceCanvas {
                             }
                         }))
                     })
-                    .child(body),
+                    .child(body)
+                    .children(wash.map(|wash| div().absolute().inset_0().bg(wash))),
             )
             .into_any_element()
     }
@@ -959,10 +964,33 @@ impl WorkspaceCanvas {
                     zoom,
                 )
             }
-            None => match self.window_frames(window) {
-                Some(frames) => (frames, 1.0),
-                None => return,
-            },
+            None => {
+                // The divider was pressed in the window that shows it.
+                let detached = self.document.windows.iter().find(|(id, state)| {
+                    **id != WindowId::main()
+                        && state
+                            .dock
+                            .as_ref()
+                            .is_some_and(|dock| split_ratios(dock, split).is_some())
+                });
+                let frames = match detached {
+                    Some((id, state)) => state.dock.as_ref().map(|dock| {
+                        let size = window.viewport_size();
+                        let full = Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: f64::from(size.width.as_f32()),
+                            height: f64::from(size.height.as_f32()),
+                        };
+                        self.dock_frames_of(id, dock, full, None)
+                    }),
+                    None => self.window_frames(window),
+                };
+                match frames {
+                    Some(frames) => (frames, 1.0),
+                    None => return,
+                }
+            }
         };
         let Some(handle) = frames
             .handles

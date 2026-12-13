@@ -243,6 +243,7 @@ impl MutationParent {
 }
 
 /// A consistent bounded file capture. Contents deliberately have no Debug.
+#[derive(Clone)]
 pub struct ConfinedFile {
     pub path: PathBuf,
     pub identity: (u64, u64),
@@ -291,6 +292,11 @@ impl ConfinedAppendStamp {
             modified: (metadata.mtime(), metadata.mtime_nsec()),
             changed: (metadata.ctime(), metadata.ctime_nsec()),
         }
+    }
+
+    /// When the file was last written, in Unix seconds.
+    pub fn modified_seconds(&self) -> i64 {
+        self.modified.0
     }
 }
 

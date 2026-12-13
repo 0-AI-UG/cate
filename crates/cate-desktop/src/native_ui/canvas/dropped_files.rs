@@ -2,24 +2,33 @@
 //! Files panels, like legacy `useDockFileDrop`: on the canvas as new nodes at
 //! the drop point (each nudged free of the others), in the dock as tabs. The
 //! workspace's own files open as they are; others are copied into
-//! `.cate/tmp` first, and the copies open. Files' "Open N Files on Canvas"
+//! `.cate/tmp` first, and the copies open. Rows dragged from a Files tree or
+//! its search results open the same way, a content match at its line. Files' "Open N Files on Canvas"
 //! uses the same side-by-side placement from the centre of the view.
 
 use super::{CanvasDocument, WorkspaceCanvas, detached::update_in_window};
-use crate::native_ui::{file_drop::MAX_DROP_FILES, worker::Request};
+use crate::native_ui::{file_drop::MAX_DROP_FILES, files::FilesDrag, worker::Request};
 use cate_model::{
-    EDITOR_DEFINITION, FilePath, PanelSize, Point, Rect, WorktreeId, canvas::nudge_to_free,
+    EDITOR_DEFINITION, FilePath, PanelId, PanelSize, Point, Rect, WindowId, WorktreeId,
+    canvas::nudge_to_free,
 };
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, EntityId, Window};
 use std::{path::PathBuf, sync::Arc};
 
+/// Where files were dropped.
+pub(super) enum DropPlace {
+    /// At this canvas point.
+    Canvas(Point),
+    Dock(WindowId),
+}
+
 /// Where the next created panel goes, for a file drop.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum DroppedAt {
     /// A new canvas node with this rectangle.
     Canvas(Rect),
-    /// A tab of the main window.
-    Dock,
+    /// A tab of this window.
+    Dock(WindowId),
 }
 
 impl WorkspaceCanvas {
@@ -38,33 +47,94 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> impl Fn(&gpui_kit::ExternalPaths, &mut Window, &mut gpui_kit::App) + 'static {
         cx.listener(|view, drop: &gpui_kit::ExternalPaths, window, cx| {
-            if let Some(document) = view.dock_state.drop_document.clone() {
-                view.drop_files(drop.paths(), document, window, cx);
+            let place = view.drop_place(window);
+            if view.drop_files(drop.paths(), place, window, cx) {
                 cx.stop_propagation();
             }
         })
     }
 
-    /// Imports `paths` dropped at the pointer and opens them there once the
-    /// runtime confirms their workspace paths.
-    pub(in crate::native_ui) fn drop_files(
+    /// The listener the canvas scene and the window dock take Files rows with.
+    pub(super) fn files_rows_listener(
+        cx: &Context<Self>,
+    ) -> impl Fn(&FilesDrag, &mut Window, &mut gpui_kit::App) + 'static {
+        cx.listener(|view, drag: &FilesDrag, window, cx| {
+            let place = view.drop_place(window);
+            if view.drop_rows(drag, place, window, cx) {
+                cx.stop_propagation();
+            }
+        })
+    }
+
+    /// Opens the files of dragged Files rows at `place`.
+    pub(super) fn drop_rows(
         &mut self,
-        paths: &[PathBuf],
-        canvas: Arc<CanvasDocument>,
+        drag: &FilesDrag,
+        place: DropPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if paths.is_empty() {
-            return;
-        }
+    ) -> bool {
+        let (files, line) = drag.files();
+        // Rows of another workspace's window name no file here.
+        let Some(panel) = self
+            .files_panel(drag.source())
+            .filter(|_| !files.is_empty())
+        else {
+            return false;
+        };
+        let worktree = self
+            .document
+            .panels
+            .get(&panel)
+            .and_then(|panel| panel.worktree.clone());
+        let files = files.iter().take(MAX_DROP_FILES).cloned().collect();
+        self.open_files_at(files, worktree, line, place, window, cx);
+        true
+    }
+
+    /// The panel whose file tree is `source`.
+    fn files_panel(&self, source: EntityId) -> Option<PanelId> {
+        self.files_views
+            .iter()
+            .map(|(panel, (view, _))| (panel, view.entity_id()))
+            .chain(
+                self.files_sidebars
+                    .iter()
+                    .map(|(panel, pane)| (panel, pane.entity_id())),
+            )
+            .find(|(_, entity)| *entity == source)
+            .map(|(panel, _)| panel.clone())
+    }
+
+    /// The canvas point under the main window's pointer, else its dock.
+    fn drop_place(&self, window: &Window) -> DropPlace {
         let position = window.mouse_position();
-        let anchor = self
-            .in_scene(position)
+        self.in_scene(position)
             .then(|| {
                 let at = self.scene_point(position);
                 self.viewport(window)?.screen_to_canvas(at)
             })
-            .flatten();
+            .flatten()
+            .map_or(DropPlace::Dock(WindowId::main()), DropPlace::Canvas)
+    }
+
+    /// Imports dropped `paths` and opens them at `place` once the runtime
+    /// confirms their workspace paths.
+    pub(super) fn drop_files(
+        &mut self,
+        paths: &[PathBuf],
+        place: DropPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(canvas) = self
+            .dock_state
+            .drop_document
+            .clone()
+            .filter(|_| !paths.is_empty())
+        else {
+            return false;
+        };
         let (opened, confirmed) = tokio::sync::oneshot::channel();
         if self
             .requests
@@ -76,17 +146,18 @@ impl WorkspaceCanvas {
             })
             .is_err()
         {
-            return;
+            return true;
         }
         cx.spawn_in(window, async move |view, cx| {
             let Ok(files) = confirmed.await else {
                 return;
             };
             let _ = update_in_window(&view, cx, |view, window, cx| {
-                view.open_files_at(files, None, anchor, window, cx);
+                view.open_files_at(files, None, None, place, window, cx);
             });
         })
         .detach();
+        true
     }
 
     /// Legacy "Open N Files on Canvas": opens `files` in Files panels in
@@ -101,11 +172,13 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         let size = EDITOR_DEFINITION.default_size;
-        let anchor = self
+        let place = self
             .canvas()
             .and(self.viewport(window))
-            .map(|viewport| centered_corner(viewport.canvas_bounds(), size));
-        self.open_files_at(files, worktree, anchor, window, cx);
+            .map_or(DropPlace::Dock(WindowId::main()), |viewport| {
+                DropPlace::Canvas(centered_corner(viewport.canvas_bounds(), size))
+            });
+        self.open_files_at(files, worktree, None, place, window, cx);
     }
 
     pub(in crate::native_ui) fn open_files_in_dock(
@@ -117,7 +190,7 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         for path in files {
-            self.dock_state.dropped_at = Some(DroppedAt::Dock);
+            self.dock_state.dropped_at = Some(DroppedAt::Dock(WindowId::main()));
             self.open_file_panel(path, worktree.clone(), line, window, cx);
             // An existing editor is revealed without consuming a placement.
             self.dock_state.dropped_at = None;
@@ -128,7 +201,8 @@ impl WorkspaceCanvas {
         &mut self,
         files: Vec<FilePath>,
         worktree: Option<WorktreeId>,
-        anchor: Option<Point>,
+        line: Option<u32>,
+        place: DropPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -144,13 +218,13 @@ impl WorkspaceCanvas {
             .unwrap_or_default();
         let spots = drop_spots(
             &mut taken,
-            anchor,
+            &place,
             EDITOR_DEFINITION.default_size,
             files.len(),
         );
         for (path, spot) in files.into_iter().zip(spots) {
             self.dock_state.dropped_at = Some(spot);
-            self.open_file_panel(path, worktree.clone(), None, window, cx);
+            self.open_file_panel(path, worktree.clone(), line, window, cx);
             // A file some panel already shows is revealed instead.
             self.dock_state.dropped_at = None;
         }
@@ -166,18 +240,19 @@ fn centered_corner(view: Rect, size: PanelSize) -> Point {
 }
 
 /// One spot per dropped file: at `anchor` (the nodes' top-left corner),
-/// each nudged free of `taken` and of the files before it; in the dock
-/// without an anchor.
+/// each nudged free of `taken` and of the files before it, or a tab of the
+/// window.
 fn drop_spots(
     taken: &mut Vec<Rect>,
-    anchor: Option<Point>,
+    anchor: &DropPlace,
     size: PanelSize,
     count: usize,
 ) -> Vec<DroppedAt> {
     (0..count)
         .map(|_| {
-            let Some(anchor) = anchor else {
-                return DroppedAt::Dock;
+            let anchor = match anchor {
+                DropPlace::Canvas(anchor) => *anchor,
+                DropPlace::Dock(window) => return DroppedAt::Dock(window.clone()),
             };
             let corner = nudge_to_free(taken, size, anchor);
             let rect = Rect {
@@ -205,12 +280,12 @@ mod tests {
         let size = EDITOR_DEFINITION.default_size;
         let at = Point { x: 40.0, y: 60.0 };
         let mut taken = Vec::new();
-        let spots = drop_spots(&mut taken, Some(at), size, 3);
+        let spots = drop_spots(&mut taken, &DropPlace::Canvas(at), size, 3);
         let rects: Vec<Rect> = spots
             .iter()
             .map(|spot| match spot {
                 DroppedAt::Canvas(rect) => *rect,
-                DroppedAt::Dock => panic!("a canvas drop opens on the canvas"),
+                DroppedAt::Dock(_) => panic!("a canvas drop opens on the canvas"),
             })
             .collect();
         // The first lands exactly at the drop point on an empty canvas.
@@ -233,9 +308,12 @@ mod tests {
             height: 400.0,
         };
         let mut taken = vec![node];
-        let [DroppedAt::Canvas(rect)] =
-            drop_spots(&mut taken, Some(Point { x: 100.0, y: 100.0 }), size, 1)[..]
-        else {
+        let [DroppedAt::Canvas(rect)] = drop_spots(
+            &mut taken,
+            &DropPlace::Canvas(Point { x: 100.0, y: 100.0 }),
+            size,
+            1,
+        )[..] else {
             panic!("a canvas drop opens on the canvas");
         };
         assert!(!overlaps(&rect, &node));
@@ -258,7 +336,7 @@ mod tests {
         // The first file opens there (on the snapping grid), the next
         // beside it.
         let corner = nudge_to_free(&[], size, start);
-        let spots = drop_spots(&mut Vec::new(), Some(start), size, 2);
+        let spots = drop_spots(&mut Vec::new(), &DropPlace::Canvas(start), size, 2);
         assert_eq!(
             spots[0],
             DroppedAt::Canvas(Rect {
@@ -273,7 +351,12 @@ mod tests {
 
     #[test]
     fn a_drop_outside_the_canvas_opens_tabs() {
-        let spots = drop_spots(&mut Vec::new(), None, EDITOR_DEFINITION.default_size, 2);
-        assert_eq!(spots, [DroppedAt::Dock, DroppedAt::Dock]);
+        let window = WindowId::new("detached").unwrap();
+        let place = DropPlace::Dock(window.clone());
+        let spots = drop_spots(&mut Vec::new(), &place, EDITOR_DEFINITION.default_size, 2);
+        assert_eq!(
+            spots,
+            [DroppedAt::Dock(window.clone()), DroppedAt::Dock(window)]
+        );
     }
 }

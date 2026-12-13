@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Several people, windows or Editors can type in one file at once in the Rust desktop. Everybody sees the same text at once, text typed without a connection joins it later, and Undo takes back only your own typing in that Editor.
+
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 
 - Settings › Availability in the Rust desktop names the computer the workspace runs on. On a server that does not sleep, it recommends keeping the workspace available and says nothing about staying awake.
@@ -41,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Discarding a worktree in the Rust desktop, or cleaning up missing ones, asks about each running program and unsaved file first. A panel that starts new work meanwhile stays open.
 
 - Merge into Primary and Update from Primary in the Rust desktop use your own Git setup, with your merge settings, hooks, merge drivers and signing. A merge into the primary checkout that stops on conflicts is aborted.
+
+- The Repository view in the Rust desktop shows what a conflicted file holds, stages it as resolved, and unstages it back to the branch's version. Commit also finishes a cherry-pick or revert, and works during a rebase. Files over 16 MiB can be staged.
 
 - While the Rust desktop discards or restores a worktree or checks out a pull request, terminals in your other worktrees start at once.
 
@@ -311,6 +315,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Rust rewrite**: native compatibility 9 adds bounded document upload reservation and apply RPCs, including operation-key replay and worker lifetime accounting. The pure client and local session compose uploads with checkpointed operation keys, cancellation-safe transfer progress and ordered resource cleanup.
 
 ### Fixed
+
+- A workspace in the Rust desktop that lost its connection keeps reconnecting until it is back, at once after sleep or a network change. A connection that died during sleep is noticed within five seconds, and a local workspace whose runtime crashed starts it again by itself.
 
 - Saving, pairing and updating in the Rust desktop no longer fail now and then because another program was starting at that moment.
 

@@ -69,6 +69,35 @@ impl WorkspacesView {
         let (logo, card) = match &self.snapshot.screen {
             // Legacy: plain waiting is the logo; a connection still not
             // made after the grace says so.
+            // An install on the machine takes long enough to show at once.
+            Screen::Opening if self.snapshot.machine_install.is_some() => (
+                None,
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(self.status_card(
+                            Status {
+                                title: "Preparing workspace".into(),
+                                message: Some(
+                                    "Setting up what this workspace needs to open.".into(),
+                                ),
+                                lines: Vec::new(),
+                                details: None,
+                                icon: Glyph::RefreshCw,
+                                actions: Vec::new(),
+                            },
+                            cx,
+                        ))
+                        .children(
+                            self.snapshot
+                                .machine_install
+                                .as_ref()
+                                .map(|install| install.view(&theme)),
+                        )
+                        .into_any_element(),
+                ),
+            ),
             Screen::Opening if opening_card_due(self.opening_started, Instant::now()) => (
                 None,
                 Some(self.status_card(
@@ -152,7 +181,12 @@ impl WorkspacesView {
             }
             Screen::Welcome | Screen::Workspace { .. } | Screen::Unavailable => return None,
         };
-        let notice = self.snapshot.notice.as_ref();
+        // The install's own lines say what its notice does.
+        let notice = self
+            .snapshot
+            .notice
+            .as_ref()
+            .filter(|_| self.snapshot.machine_install.is_none());
         Some(
             div()
                 .id("workspace-opening")

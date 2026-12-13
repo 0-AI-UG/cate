@@ -363,6 +363,7 @@ mod tests {
                 turn_completions: Vec::new(),
                 permissions: Vec::new(),
                 hooks_issues: Vec::new(),
+                contexts: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch,

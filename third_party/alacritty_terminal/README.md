@@ -115,7 +115,9 @@ Alacritty is released under the [Apache License, Version 2.0].
 
 ## Cate patch
 
-The patched terminal records X10 mouse press mode alongside the existing
-tracking modes. It also exposes a monotonic count of rows scrolled above
-the viewport and a selection generation that changes when the grid can
-no longer resolve those row coordinates.
+The patched terminal records X10 mouse press mode. One tracking mode is
+active at a time and switching any of them off ends tracking, as in
+xterm.js. It also exposes a monotonic count of rows scrolled above
+the viewport, a selection generation that changes when the grid can
+no longer resolve those row coordinates, and a history generation that
+changes when the retained history changed other than by scrolling.

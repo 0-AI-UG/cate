@@ -80,6 +80,14 @@ impl HistoricalUsageRequest {
         u8::try_from(index).ok().filter(|hour| *hour < 24)
     }
 
+    /// When the window begins, for a valid request.
+    pub fn start_ms(&self) -> i64 {
+        self.boundaries_ms
+            .as_ref()
+            .and_then(|boundaries| boundaries.first().copied())
+            .unwrap_or((self.end_day - i64::from(self.days)) * MILLIS_PER_DAY)
+    }
+
     /// Return the civil date label for a timestamp in an admitted range.
     pub fn day_at(&self, timestamp_ms: i64) -> Option<i64> {
         if self.hourly() {

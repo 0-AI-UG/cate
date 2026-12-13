@@ -1,4 +1,4 @@
-use super::{UsageRecord, UsageTokens, scope::within};
+use super::{UsageRecord, UsageTokens};
 use cate_foundation::{ConfinedAppendPin, ConfinedAppendStamp, ConfinedDirectory, sha256_hex};
 use cate_model::AgentProvider;
 use cate_protocol::external_api::TerminalResource;
@@ -39,8 +39,8 @@ pub(crate) struct CodexUsageSource<'a> {
     pub digest: &'a str,
     /// The directory named by the transcript's own header.
     pub workspace: &'a Path,
-    /// The checkout whose folders count.
-    pub checkout: &'a Path,
+    /// Whether usage recorded in a directory counts.
+    pub counts: &'a (dyn Fn(&Path) -> bool + 'a),
     pub session: &'a str,
 }
 
@@ -51,6 +51,13 @@ pub(super) struct Position<P> {
     offset: u64,
     guard: String,
     parser: P,
+}
+
+impl<P> Position<P> {
+    /// The transcript as it was when this position was read.
+    pub(super) fn stamp(&self) -> ConfinedAppendStamp {
+        self.stamp
+    }
 }
 
 #[derive(Clone, Default)]
@@ -326,7 +333,7 @@ impl Parser {
                     && payload["cwd"]
                         .as_str()
                         .is_some_and(|cwd| Path::new(cwd) == source.workspace);
-                self.in_workspace = self.session_active;
+                self.in_workspace = self.session_active && (source.counts)(source.workspace);
                 self.model = None;
                 self.last = None;
                 None
@@ -339,7 +346,7 @@ impl Parser {
                 if let Some(cwd) = payload.get("cwd") {
                     self.in_workspace = cwd
                         .as_str()
-                        .is_some_and(|cwd| within(source.checkout, Path::new(cwd)));
+                        .is_some_and(|cwd| (source.counts)(Path::new(cwd)));
                 }
                 if let Some(model) = payload.get("model") {
                     let Some(model) = model.as_str() else {
@@ -354,13 +361,17 @@ impl Parser {
                 }
                 None
             }
-            "event_msg" if self.in_workspace && payload["type"] == "token_count" => {
+            "event_msg" if self.session_active && payload["type"] == "token_count" => {
                 let model = self.model.as_ref()?;
                 let timestamp_ms = recorded_ms(&record)?;
                 let info = &payload["info"];
                 let tokens = token_usage(&info["last_token_usage"])?;
                 let reading = (tokens, token_usage(&info["total_token_usage"]));
-                if self.last.replace(reading) == Some(reading) || tokens == UsageTokens::default() {
+                // Usage recorded elsewhere still shows which event is a repeat.
+                if self.last.replace(reading) == Some(reading)
+                    || tokens == UsageTokens::default()
+                    || !self.in_workspace
+                {
                     return None;
                 }
                 Some(UsageRecord {

@@ -36,9 +36,7 @@ fn text_error(failure: E) -> Reply {
         ),
         E::MergeOverlap => (RpcErrorCode::Conflict, "draft and disk edits overlap"),
         E::MergeBaseUnavailable => (RpcErrorCode::Conflict, "merge base unavailable"),
-        E::Text(TextError::UndoConflict) => {
-            (RpcErrorCode::Conflict, "change cannot be safely reversed")
-        }
+        E::Text(TextError::UndoConflict) => (RpcErrorCode::Conflict, wire::IRREVERSIBLE),
         E::PendingSave => (RpcErrorCode::Conflict, "text buffer has a pending save"),
         E::Capacity | E::Text(TextError::Limit) => {
             (RpcErrorCode::ResourceExhausted, "text budget exhausted")
@@ -229,20 +227,17 @@ impl FileService {
             rpc::Call::EditText(request) if request.valid() => reply::<rpc::EditText>(
                 files
                     .edit_connected(request.buffer, actor, request.edit)
-                    .await
-                    .map(|s| s.wire_head()),
+                    .await,
             ),
             rpc::Call::ReplaceText(request) if request.valid() => reply::<rpc::ReplaceText>(
                 files
                     .replace_connected(request.buffer, actor, request.replace)
-                    .await
-                    .map(|s| s.wire_head()),
+                    .await,
             ),
             rpc::Call::InvertText(request) if request.valid() => reply::<rpc::InvertText>(
                 files
-                    .invert_connected(request.buffer, actor, request.inverse)
-                    .await
-                    .map(|s| s.wire_head()),
+                    .invert_connected(request.buffer, actor, request.changes)
+                    .await,
             ),
             rpc::Call::RefreshText(request) => reply::<rpc::RefreshText>(
                 files.refresh(request.buffer).await.map(|s| s.wire_head()),
@@ -314,6 +309,7 @@ impl FileService {
         let Ok(_slot) = self.text_watch.try_acquire() else {
             return error(RpcErrorCode::Conflict, "too many pending text watches");
         };
+        let _shown = self.owner.text_buffers().watched(request.buffer);
         let mut heads = self.owner.text_buffers().heads();
         let change = async {
             loop {

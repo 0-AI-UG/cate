@@ -20,6 +20,7 @@ struct Fixture {
     pin: ConfinedAppendPin,
     header: String,
     digest: String,
+    counts: Box<dyn Fn(&Path) -> bool>,
 }
 
 impl Fixture {
@@ -29,6 +30,7 @@ impl Fixture {
         let workspace = root.join("workspace");
         let store = root.join("sessions");
         fs::create_dir(&workspace).unwrap();
+        let checkout = workspace.clone();
         fs::create_dir(&store).unwrap();
         let path = store.join("rollout-fixture-fixture-session.jsonl");
         let mut header = json!({"type":"session_meta","payload":{"id": SESSION,"cwd":workspace}});
@@ -51,6 +53,7 @@ impl Fixture {
             pin,
             header,
             digest,
+            counts: Box::new(move |cwd| crate::agent_usage::within(&checkout, cwd)),
         }
     }
 
@@ -70,7 +73,7 @@ impl Fixture {
             relative: Path::new(self.path.file_name().unwrap()),
             digest: &self.digest,
             workspace: &self.workspace,
-            checkout: &self.workspace,
+            counts: &self.counts,
             session: SESSION,
         }
     }

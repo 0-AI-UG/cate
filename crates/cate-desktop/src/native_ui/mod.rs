@@ -175,6 +175,8 @@ use worker::{
 };
 
 const WORKSPACE_HEADER: f32 = 60.0;
+/// Workspaces whose view a window keeps after leaving them.
+const MAX_LEFT_VIEWS: usize = 32;
 
 /// The unresponsive-window alert or the crash supervisor, when this process
 /// is that helper.
@@ -555,6 +557,8 @@ struct WorkspacesView {
     thread_peek_end: Option<Task<()>>,
     thread_navigation: Option<Task<()>>,
     thread_peek_return: Option<(DesktopWorkspace, canvas::peek::PeekReturn)>,
+    /// What this window showed of the workspaces it left, the latest last.
+    left_views: Vec<(DesktopWorkspace, canvas::view_memory::ViewMemory)>,
     sidebar_search: Option<Entity<InputState>>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
@@ -837,6 +841,7 @@ impl WorkspacesView {
             thread_peek_end: None,
             thread_navigation: None,
             thread_peek_return: None,
+            left_views: Vec::new(),
             sidebar_search: None,
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
@@ -1195,10 +1200,33 @@ impl WorkspacesView {
         }
     }
 
+    /// Closes the shown canvas view, keeping what it showed. `false` without
+    /// one.
+    fn leave_canvas(
+        canvas: &mut Option<(DesktopWorkspace, Entity<WorkspaceCanvas>)>,
+        left_views: &mut Vec<(DesktopWorkspace, canvas::view_memory::ViewMemory)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((folder, previous)) = canvas.take() else {
+            return false;
+        };
+        let view = previous.update(cx, |view, _| {
+            view.retire_terminal_ime();
+            view.leave_view()
+        });
+        left_views.retain(|(workspace, _)| *workspace != folder);
+        left_views.push((folder, view));
+        if left_views.len() > MAX_LEFT_VIEWS {
+            left_views.remove(0);
+        }
+        true
+    }
+
     fn sync_canvas(&mut self, cx: &mut Context<Self>) {
         let snapping = self.snapshot.canvas_snapping;
         let placement_picker = self.snapshot.canvas_placement_picker;
         let grid_style = self.snapshot.canvas_grid_style;
+        let worktree_wash = self.snapshot.worktree_tint;
         let agents = Arc::clone(&self.snapshot.agents);
         let agent_activity = self.snapshot.agent_activity.clone();
         if let Screen::Workspace {
@@ -1211,9 +1239,11 @@ impl WorkspacesView {
             browser,
             saved_passwords,
             worktree_lifecycle,
+            workspace_settings,
             ..
         } = &self.snapshot.screen
         {
+            let relations = workspace_settings.relations_enabled();
             if let Some((previous, canvas)) = &self.canvas
                 && previous == folder
             {
@@ -1229,6 +1259,8 @@ impl WorkspacesView {
                     );
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_relations(relations, cx);
+                    canvas.update_worktree_wash(worktree_wash, cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
@@ -1244,9 +1276,18 @@ impl WorkspacesView {
                     );
                 });
             } else {
-                if let Some((_, previous)) = self.canvas.take() {
-                    previous.update(cx, |view, _| view.retire_terminal_ime());
-                }
+                Self::leave_canvas(&mut self.canvas, &mut self.left_views, cx);
+                let remembered = self
+                    .left_views
+                    .iter()
+                    .position(|(workspace, _)| workspace == folder)
+                    .map(|index| self.left_views.remove(index).1);
+                let cameras = self
+                    .snapshot
+                    .canvas_views
+                    .iter()
+                    .find(|(workspace, _)| workspace == folder)
+                    .map(|(_, views)| views.clone());
                 let return_view = self
                     .thread_peek_return
                     .as_ref()
@@ -1273,6 +1314,8 @@ impl WorkspacesView {
                     }
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_relations(relations, cx);
+                    canvas.update_worktree_wash(worktree_wash, cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
@@ -1289,6 +1332,11 @@ impl WorkspacesView {
                     canvas.update_keep_awake(power.keep_awake(), cx);
                     canvas.update_worktree_lifecycle(worktree_lifecycle, cx);
                     canvas.update_browser_data(browser, saved_passwords, cx);
+                    match (remembered, cameras) {
+                        (Some(view), _) => canvas.restore_view(view),
+                        (None, Some(cameras)) => canvas.restore_cameras(cameras, None),
+                        (None, None) => {}
+                    }
                     if let Some((_, saved)) = return_view {
                         canvas.restore_peek_return(saved);
                     }
@@ -1298,9 +1346,8 @@ impl WorkspacesView {
             }
         } else if !matches!(&self.snapshot.screen, Screen::Workspace { folder, .. }
             if self.canvas.as_ref().is_some_and(|(previous, _)| previous == folder))
-            && let Some((_, previous)) = self.canvas.take()
+            && Self::leave_canvas(&mut self.canvas, &mut self.left_views, cx)
         {
-            previous.update(cx, |view, _| view.retire_terminal_ime());
             self.canvas_demand.send_replace(CanvasDemand::default());
         }
     }
@@ -1503,6 +1550,7 @@ impl Render for WorkspacesView {
                 terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(workspace_settings::SettingsViewer::Browser),
+                canvas: workspace_settings.viewing(workspace_settings::SettingsViewer::Canvas),
             };
             let settings_page = shell::shown_page(self.settings_page, open_pages);
             let settings_content = match settings_page {
@@ -1566,10 +1614,22 @@ impl Render for WorkspacesView {
                             ))
                             .into_any_element(),
                     ),
-                    shell::SettingsPage::Canvas
-                    | shell::SettingsPage::General
+                    shell::SettingsPage::Canvas => Some(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(device_settings)
+                            .child(workspace_settings::render_canvas(
+                                workspace_settings,
+                                folder,
+                                cx,
+                            ))
+                            .into_any_element(),
+                    ),
+                    shell::SettingsPage::General
                     | shell::SettingsPage::Appearance
                     | shell::SettingsPage::Notifications
+                    | shell::SettingsPage::Updates
                     | shell::SettingsPage::Editor
                     | shell::SettingsPage::Shortcuts => device_settings,
                 },

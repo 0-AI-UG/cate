@@ -132,7 +132,7 @@ fn choose_packet(
 ) -> Result<Packet, ScreenError> {
     let mut best = Packet::Snapshot(next.snapshot());
     let mut length = encoding.encode(&best)?.len();
-    if previous.size != next.size || previous.cursor.viewport != next.cursor.viewport {
+    if previous.size != next.size {
         return Ok(best);
     }
     let direct = delta(previous, next, 0)?;

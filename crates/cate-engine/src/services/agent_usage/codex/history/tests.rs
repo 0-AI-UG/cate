@@ -128,16 +128,13 @@ fn historical_codex_usage_admits_only_exact_unique_rollouts() {
     let mut usage = fixture.discover();
     assert_eq!(
         usage.sessions().collect::<Vec<_>>(),
-        ["archived", "child", "editor", "local"]
+        ["archived", "child", "editor", "foreign", "local"]
     );
     assert_eq!(
         usage.read("duplicate").err().unwrap().kind(),
         io::ErrorKind::NotFound
     );
-    assert_eq!(
-        usage.read("foreign").err().unwrap().kind(),
-        io::ErrorKind::NotFound
-    );
+    assert!(usage.read("foreign").unwrap().records.is_empty());
 }
 
 #[test]
@@ -214,13 +211,12 @@ fn rediscovering_codex_usage_preserves_valid_records_and_discards_corrupt_entrie
 fn historical_codex_discovery_checks_candidate_limit_before_opening() {
     let fixture = Fixture::new();
     let store = ConfinedDirectory::open(&fixture.home).unwrap();
-    let workspaces = BTreeMap::from([(
-        fixture.workspace.clone(),
-        ConfinedDirectory::open(&fixture.workspace).unwrap(),
-    )]);
+    let workspaces = Checkouts::new(&fixture.workspace, BTreeMap::new());
     let mut discovery = Discovery {
         store: &store,
+        home: &fixture.home,
         workspaces: &workspaces,
+        window: &UsageWindow::default(),
         entries: 0,
         headers: MAX_HEADERS,
         observations: Vec::new(),
@@ -243,7 +239,7 @@ fn historical_codex_counts_folders_under_the_workspace_but_not_a_neighbor() {
     }
 
     let mut usage = fixture.discover();
-    assert_eq!(usage.sessions().collect::<Vec<_>>(), ["below"]);
+    assert!(usage.read("neighbor").unwrap().records.is_empty());
     assert_eq!(
         usage.session_workspace("below"),
         Some(fixture.workspace.as_path())
@@ -256,4 +252,65 @@ fn historical_codex_counts_folders_under_the_workspace_but_not_a_neighbor() {
             .collect::<Vec<_>>(),
         [6, 16]
     );
+}
+
+#[test]
+fn historical_codex_counts_the_part_of_a_session_recorded_in_the_workspace() {
+    let fixture = Fixture::new();
+    let outside = fixture.workspace.with_file_name("outside");
+    let path = fixture.rollout(DATED, "moved", fixture.header("moved", &outside));
+    let turn = |cwd: &Path, input| {
+        let turn = json!({"type":"turn_context","payload":{"cwd":cwd,"model":"gpt-test"}});
+        append(&path, format!("{turn}\n{}\n", count(input)).as_bytes());
+    };
+    turn(&outside, 10);
+    let window = UsageWindow::default();
+    let discover = || {
+        HistoricalCodexUsage::discover_scoped(
+            &fixture.profile,
+            &fixture.workspace,
+            std::iter::empty(),
+            window.clone(),
+        )
+        .unwrap()
+    };
+    assert!(discover().read("moved").unwrap().records.is_empty());
+    assert_eq!(discover().sessions().count(), 0);
+
+    turn(&fixture.workspace, 20);
+    // Codex repeats the last event when the folder changes.
+    turn(&outside, 20);
+    turn(&fixture.workspace, 20);
+    turn(&fixture.workspace.join("src"), 30);
+    turn(&outside, 40);
+    let mut usage = discover();
+    assert_eq!(
+        usage.session_workspace("moved"),
+        Some(fixture.workspace.as_path())
+    );
+    assert_eq!(
+        usage
+            .read("moved")
+            .unwrap()
+            .records
+            .iter()
+            .map(|record| record.tokens.uncached_input)
+            .collect::<Vec<_>>(),
+        [16, 26]
+    );
+}
+
+#[test]
+fn a_rollout_started_elsewhere_never_retires_the_local_one() {
+    let fixture = Fixture::new();
+    let outside = fixture.workspace.with_file_name("outside");
+    fixture.rollout(DATED, "same", fixture.header("same", &fixture.workspace));
+    fixture.rollout(
+        "archived_sessions",
+        "same",
+        fixture.header("same", &outside),
+    );
+    let usage = fixture.discover();
+    assert_eq!(usage.sessions().collect::<Vec<_>>(), ["same"]);
+    assert_eq!(usage.sessions["same"].cwd, fixture.workspace);
 }

@@ -1,9 +1,9 @@
 use std::{error::Error, fmt, time::Duration};
 
-const MAX_FAILURES: u8 = 8;
+const FIRST_DELAY_MS: u64 = 250;
+const MAX_DELAY_MS: u64 = 30_000;
 const STABLE: Duration = Duration::from_secs(30);
 const HINT_INTERVAL: Duration = Duration::from_secs(5);
-const NEW_EPISODE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionAttempt(u64);
@@ -29,7 +29,6 @@ pub enum ReconnectState {
     Connecting { attempt: ConnectionAttempt },
     Synchronizing { attempt: ConnectionAttempt },
     Live { attempt: ConnectionAttempt },
-    Exhausted,
     Blocked { reason: ConnectionFailure },
     Stopped,
 }
@@ -52,14 +51,15 @@ impl fmt::Display for ReconnectError {
 impl Error for ReconnectError {}
 
 /// Pure retry state; all time and jitter are supplied by the shell. It never
-/// dials or launches a runtime. A verified document snapshot, not a handshake,
+/// dials or launches a runtime. An unreachable runtime is tried again for as
+/// long as the workspace stays open; only a failure another try cannot change
+/// stops it. A verified document snapshot, not a handshake,
 /// establishes readiness. Persistent stop reasons remain a shell storage port.
 pub struct ReconnectController {
     state: ReconnectState,
     next: u64,
     failures: u8,
     last_time: Duration,
-    episode: Duration,
     stable_at: Option<Duration>,
     last_hint: Option<Duration>,
 }
@@ -75,7 +75,6 @@ impl ReconnectController {
             next: 0,
             failures: 0,
             last_time: Duration::ZERO,
-            episode: Duration::ZERO,
             stable_at: None,
             last_hint: None,
         }
@@ -106,7 +105,6 @@ impl ReconnectController {
     pub fn start(&mut self, now: Duration) -> Result<(), ReconnectError> {
         self.observe(now)?;
         self.failures = 0;
-        self.episode = now;
         self.stable_at = None;
         self.last_hint = None;
         self.state = ReconnectState::Waiting { retry_at: now };
@@ -149,7 +147,6 @@ impl ReconnectController {
             && self.stable_at.is_some_and(|at| now >= at)
         {
             self.failures = 0;
-            self.episode = now;
             self.stable_at = None;
             return true;
         }
@@ -193,23 +190,21 @@ impl ReconnectController {
         if !reason.retryable() {
             self.state = ReconnectState::Blocked { reason };
         } else {
-            self.failures += 1;
-            if self.failures >= MAX_FAILURES {
-                self.state = ReconnectState::Exhausted;
-            } else {
-                let base = (250u64 << (self.failures - 1).min(5)).min(8000);
-                let spread = base / 5;
-                let delay = (base - spread + 2 * spread * u64::from(jitter) / u64::from(u16::MAX))
-                    .min(8000);
-                self.state = ReconnectState::Waiting {
-                    retry_at: now.saturating_add(Duration::from_millis(delay)),
-                };
-            }
+            let base = (FIRST_DELAY_MS << self.failures.min(7)).min(MAX_DELAY_MS);
+            self.failures = self.failures.saturating_add(1);
+            let spread = base / 5;
+            let delay = (base - spread + 2 * spread * u64::from(jitter) / u64::from(u16::MAX))
+                .min(MAX_DELAY_MS);
+            self.state = ReconnectState::Waiting {
+                retry_at: now.saturating_add(Duration::from_millis(delay)),
+            };
         }
         Ok(true)
     }
-    /// Wake/network hints may accelerate backoff, but cannot reopen a deliberate
-    /// stop or permanent failure. Hint storms cannot reset an exhausted episode.
+    /// The device woke or its network changed: a waiting retry is due now and
+    /// the backoff starts over, also for a dial under way, which may still aim
+    /// at the old network. A deliberate stop and a permanent failure stay. The
+    /// shell checks a live connection itself.
     pub fn wake(&mut self, now: Duration) -> Result<bool, ReconnectError> {
         self.observe(now)?;
         if self
@@ -219,15 +214,17 @@ impl ReconnectController {
             return Ok(false);
         }
         match self.state {
-            ReconnectState::Waiting { .. } => {}
-            ReconnectState::Exhausted if now.saturating_sub(self.episode) >= NEW_EPISODE => {
+            ReconnectState::Waiting { .. } => {
+                self.state = ReconnectState::Waiting { retry_at: now };
+            }
+            ReconnectState::Connecting { .. } | ReconnectState::Synchronizing { .. } => {
                 self.failures = 0;
-                self.episode = now;
+                return Ok(false);
             }
             _ => return Ok(false),
         }
+        self.failures = 0;
         self.last_hint = Some(now);
-        self.state = ReconnectState::Waiting { retry_at: now };
         Ok(true)
     }
 }

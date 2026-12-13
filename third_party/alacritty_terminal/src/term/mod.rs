@@ -307,6 +307,9 @@ pub struct Term<T> {
     /// Retires absolute selection coordinates on changes that remap rows.
     selection_generation: u64,
 
+    /// Changes when the history changed other than by lines scrolled into it.
+    history_generation: u64,
+
     /// Modified terminal colors.
     colors: Colors,
 
@@ -450,6 +453,7 @@ impl<T> Term<T> {
             mode: Default::default(),
             scrolled_lines: 0,
             selection_generation: 0,
+            history_generation: 0,
         }
     }
 
@@ -686,6 +690,17 @@ impl<T> Term<T> {
         (self.scrolled_lines, self.selection_generation)
     }
 
+    /// The count of scrolled lines and the generation of the retained history.
+    /// Within one generation every line counted entered the active history.
+    pub fn history_coordinates(&self) -> (u64, u64) {
+        (self.scrolled_lines, self.history_generation)
+    }
+
+    fn retire_history_coordinates(&mut self) {
+        self.history_generation = self.history_generation.saturating_add(1);
+        self.retire_selection_coordinates();
+    }
+
     fn retire_selection_coordinates(&mut self) {
         self.selection_generation = self.selection_generation.saturating_add(1);
     }
@@ -719,7 +734,7 @@ impl<T> Term<T> {
             .scrolled_lines
             .max(self.grid.history_size() as u64)
             .max(self.inactive_grid.history_size() as u64);
-        self.retire_selection_coordinates();
+        self.retire_history_coordinates();
 
         // Invalidate selection and tabs only when necessary.
         if old_cols != num_cols {
@@ -756,7 +771,7 @@ impl<T> Term<T> {
 
     /// Swap primary and alternate screen buffer.
     pub fn swap_alt(&mut self) {
-        self.retire_selection_coordinates();
+        self.retire_history_coordinates();
         if !self.mode.contains(TermMode::ALT_SCREEN) {
             // Set alt screen cursor to the current primary screen cursor.
             self.inactive_grid.cursor = self.grid.cursor.clone();
@@ -1864,7 +1879,7 @@ impl<T: EventListener> Handler for Term<T> {
                 self.selection = None;
             },
             ansi::ClearMode::Saved => {
-                self.retire_selection_coordinates();
+                self.retire_history_coordinates();
                 self.grid.clear_history();
 
                 self.vi_mode_cursor.point.line =
@@ -1893,7 +1908,7 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
-        self.retire_selection_coordinates();
+        self.retire_history_coordinates();
         if self.mode.contains(TermMode::ALT_SCREEN) {
             mem::swap(&mut self.grid, &mut self.inactive_grid);
         }
@@ -2012,22 +2027,23 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::ShowCursor => self.mode.insert(TermMode::SHOW_CURSOR),
             NamedPrivateMode::CursorKeys => self.mode.insert(TermMode::APP_CURSOR),
             NamedPrivateMode::ReportX10MousePress => {
+                self.mode.remove(TermMode::MOUSE_MODE);
                 self.mode.insert(TermMode::MOUSE_X10);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
             // Mouse protocols are mutually exclusive.
             NamedPrivateMode::ReportMouseClicks => {
-                self.mode.remove(TermMode::MOUSE_MODE);
+                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
                 self.mode.insert(TermMode::MOUSE_REPORT_CLICK);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
             NamedPrivateMode::ReportCellMouseMotion => {
-                self.mode.remove(TermMode::MOUSE_MODE);
+                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
                 self.mode.insert(TermMode::MOUSE_DRAG);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
             NamedPrivateMode::ReportAllMouseMotion => {
-                self.mode.remove(TermMode::MOUSE_MODE);
+                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
                 self.mode.insert(TermMode::MOUSE_MOTION);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
@@ -2079,19 +2095,19 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::ShowCursor => self.mode.remove(TermMode::SHOW_CURSOR),
             NamedPrivateMode::CursorKeys => self.mode.remove(TermMode::APP_CURSOR),
             NamedPrivateMode::ReportX10MousePress => {
-                self.mode.remove(TermMode::MOUSE_X10);
+                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
             NamedPrivateMode::ReportMouseClicks => {
-                self.mode.remove(TermMode::MOUSE_REPORT_CLICK);
+                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
             NamedPrivateMode::ReportCellMouseMotion => {
-                self.mode.remove(TermMode::MOUSE_DRAG);
+                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
             NamedPrivateMode::ReportAllMouseMotion => {
-                self.mode.remove(TermMode::MOUSE_MOTION);
+                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
                 self.event_proxy.send_event(Event::MouseCursorDirty);
             },
             NamedPrivateMode::ReportFocusInOut => self.mode.remove(TermMode::FOCUS_IN_OUT),

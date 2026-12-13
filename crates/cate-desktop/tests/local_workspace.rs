@@ -9,6 +9,8 @@ mod phase2_web_security;
 
 #[path = "local_workspace/open_workspaces.rs"]
 mod open_workspaces;
+#[path = "local_workspace/outages.rs"]
+mod outages;
 
 use cate_client::ReconnectState;
 use cate_desktop::{
@@ -256,9 +258,7 @@ async fn live(driver: &mut LocalReconnectSession) {
         assert!(
             !matches!(
                 driver.state(),
-                ReconnectState::Blocked { .. }
-                    | ReconnectState::Exhausted
-                    | ReconnectState::Stopped
+                ReconnectState::Blocked { .. } | ReconnectState::Stopped
             ),
             "{:?}",
             driver.failure()
@@ -2967,6 +2967,15 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
 }
 
 async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model::EpochId {
+    launch_program(client, "/bin/sleep", &["60"]).await.0
+}
+
+/// Starts a program in the workspace's first terminal.
+async fn launch_program(
+    client: &mut LocalReconnectSession,
+    program: &str,
+    args: &[&str],
+) -> (cate_model::EpochId, u64) {
     use cate_client::SessionActionOutcome;
     use cate_protocol::{file_rpc::FilePath, terminal_rpc as terminal};
 
@@ -2987,8 +2996,8 @@ async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model:
         .launch_terminal(terminal::LaunchRequest {
             session,
             operation: 1,
-            program: FilePath::Utf8("/bin/sleep".into()),
-            args: vec!["60".into()],
+            program: FilePath::Utf8(program.into()),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
             environment: Default::default(),
             size: cate_protocol::terminal_screen::Size {
                 cols: 80,
@@ -3012,14 +3021,12 @@ async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model:
         client.step().await.unwrap();
     };
     assert_eq!(result.action, launch);
-    assert!(matches!(
-        result.result,
-        Ok(SessionActionOutcome::Launch(
-            terminal::LaunchOutcome::Started { .. }
-        ))
-    ));
-
-    epoch
+    let Ok(SessionActionOutcome::Launch(terminal::LaunchOutcome::Started { terminal, .. })) =
+        result.result
+    else {
+        panic!("the terminal did not start");
+    };
+    (epoch, terminal)
 }
 
 fn local_driver(connection: &mut DesktopWorkspaceConnection) -> &mut LocalSelectedWorkspace {
@@ -3171,7 +3178,7 @@ fn run_incompatible_repair(busy: bool) {
             else {
                 panic!("older runtime refused the text edit");
             };
-            let edited = file_rpc::EditText::decode_output(value).unwrap();
+            let edited = file_rpc::EditText::decode_output(value).unwrap().head;
             assert!(edited.dirty);
             Some(edited)
         } else {

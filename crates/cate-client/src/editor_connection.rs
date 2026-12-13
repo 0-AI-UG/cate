@@ -59,11 +59,24 @@ impl EditorCapture {
 pub enum EditorValue {
     Catalog(wire::CatalogPage),
     Head(wire::Head),
+    /// The answer to an edit, replacement or inverse.
+    Edited(wire::Edited),
     OpenedWorktree(wire::OpenedWorktree),
     Capture(EditorCapture),
     Prepared(wire::SaveInfo),
     Saved(wire::Saved),
     Closed,
+}
+
+impl EditorValue {
+    /// The buffer that an answer describes, unless it comes with text.
+    pub fn into_head(self) -> Option<wire::Head> {
+        match self {
+            Self::Head(head) => Some(head),
+            Self::Edited(edited) => Some(edited.head),
+            _ => None,
+        }
+    }
 }
 
 pub struct EditorResult {
@@ -72,20 +85,11 @@ pub struct EditorResult {
 }
 
 impl EditorResult {
-    /// Change identity for a confirmed edit or inverse that changed the draft.
-    pub fn confirmed_change(&self) -> Option<[u8; 32]> {
-        let expected = match &self.command {
-            EditorCommand::Edit(request) => &request.edit.expected,
-            EditorCommand::Replace(request) => &request.replace.expected,
-            EditorCommand::Invert(request) => &request.inverse.expected,
-            _ => return None,
-        };
-        let Ok(EditorValue::Head(head)) = &self.outcome else {
-            return None;
-        };
-        match head.version.heads.as_slice() {
-            [change] if head.version != *expected => Some(*change),
-            _ => None,
+    /// The changes that a confirmed edit or inverse made to the draft.
+    pub fn confirmed_changes(&self) -> &[[u8; 32]] {
+        match &self.outcome {
+            Ok(EditorValue::Edited(edited)) => &edited.changes,
+            _ => &[],
         }
     }
 }
@@ -193,9 +197,17 @@ impl EditorCommand {
                     .then_some(EditorValue::OpenedWorktree(opened));
             }
             Self::Head(_) => rpc::TextHead::decode_output(value).ok()?,
-            Self::Edit(_) => rpc::EditText::decode_output(value).ok()?,
-            Self::Replace(_) => rpc::ReplaceText::decode_output(value).ok()?,
-            Self::Invert(_) => rpc::InvertText::decode_output(value).ok()?,
+            Self::Edit(_) | Self::Replace(_) | Self::Invert(_) => {
+                let edited = match self {
+                    Self::Edit(_) => rpc::EditText::decode_output(value),
+                    Self::Replace(_) => rpc::ReplaceText::decode_output(value),
+                    _ => rpc::InvertText::decode_output(value),
+                }
+                .ok()?;
+                return self
+                    .valid_head(&edited.head)
+                    .then_some(EditorValue::Edited(edited));
+            }
             Self::Refresh(_) => rpc::RefreshText::decode_output(value).ok()?,
             Self::Resolve(_) => rpc::ResolveText::decode_output(value).ok()?,
             Self::PrepareSave(p) => {
@@ -446,10 +458,10 @@ impl EditorConnection {
         self.history.record(&result, self.history_direction.take());
         if let Some(mut reopened) = self.reopened.take() {
             // A replayed edit stays internal; its head is the newest one.
-            if let (Ok(EditorValue::Head(head)), Ok(EditorValue::Head(newest))) =
+            if let (Ok(EditorValue::Head(head)), Ok(EditorValue::Edited(newest))) =
                 (&mut reopened.outcome, result.outcome)
             {
-                *head = newest;
+                *head = newest.head;
             }
             self.replay_or_report(reopened);
             return;
@@ -590,7 +602,11 @@ mod tests {
         let Some(Message::Request { id, .. }) = editor.take_request() else {
             panic!("missing replayed edit");
         };
-        editor.receive(id, Reply::Ok(serde_json::to_value(head(3)).unwrap()));
+        let edited = wire::Edited {
+            changes: vec![[3; 32]],
+            head: head(3),
+        };
+        editor.receive(id, Reply::Ok(serde_json::to_value(edited).unwrap()));
         let reopened = editor.take_result().unwrap();
         assert!(matches!(reopened.command, EditorCommand::Open(_)));
         assert!(

@@ -9,7 +9,7 @@ use cate_protocol::runtime_rpc::{LifetimeActivity, LifetimeActivityChange, WorkK
 const GRACE: Duration = Duration::from_secs(1);
 
 /// The only kept workspace, once `ready`.
-async fn kept(
+pub(super) async fn kept(
     states: &mut tokio::sync::watch::Receiver<std::collections::BTreeMap<u64, OpenWorkspace>>,
     ready: impl Fn(&OpenWorkspace) -> bool,
 ) -> OpenWorkspace {
@@ -20,7 +20,7 @@ async fn kept(
     states.values().next().unwrap().clone()
 }
 
-async fn open(
+pub(super) async fn open(
     workspaces: &cate_desktop::DesktopWorkspaces,
     path: &Path,
 ) -> DesktopWorkspaceConnection {
@@ -29,6 +29,39 @@ async fn open(
     // Reopening the latest workspace leaves the history as it was.
     let _ = finish_open_history(local_driver(&mut connection), workspaces.host()).await;
     connection
+}
+
+pub(super) async fn add_terminal(client: &mut LocalReconnectSession, panel: &PanelId) {
+    client
+        .submit(cate_model::Batch {
+            operations: vec![Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: "work".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("main").unwrap(),
+                },
+            }],
+            discard: Default::default(),
+        })
+        .unwrap();
+    while client
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .sequence
+        == 0
+    {
+        client.step().await.unwrap();
+    }
 }
 
 #[test]
@@ -64,36 +97,7 @@ fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
         client.decide_trust(true).unwrap();
         live(client).await;
         let panel = PanelId::new("work").unwrap();
-        client
-            .submit(cate_model::Batch {
-                operations: vec![Operation::CreatePanel {
-                    id: panel.clone(),
-                    panel: Panel {
-                        kind: PanelKind::Terminal,
-                        title: "work".into(),
-                        canvas: None,
-                        worktree: None,
-                        fields: Default::default(),
-                    },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main").unwrap(),
-                    },
-                }],
-                discard: Default::default(),
-            })
-            .unwrap();
-        while client
-            .session()
-            .core()
-            .projection()
-            .unwrap()
-            .confirmed()
-            .sequence
-            == 0
-        {
-            client.step().await.unwrap();
-        }
+        add_terminal(client, &panel).await;
         let epoch = Box::pin(launch_busy_terminal(client)).await;
         let policy = client.runtime_lifetime_policy().await.unwrap();
         client

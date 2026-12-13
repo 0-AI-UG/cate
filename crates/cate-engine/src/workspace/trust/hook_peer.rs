@@ -1,4 +1,4 @@
-use rustix::process::{Pid, getsid};
+use rustix::process::{Pid, getpgid, getsid};
 
 /// A peer identity obtained from the local socket before protocol admission.
 #[derive(Clone, Copy)]
@@ -29,50 +29,93 @@ impl HookPeer {
             ) && self.descends_from(owner))
     }
 
+    /// Whether this peer is, or was started by, a process of `job`, a process
+    /// group in the session of `shell`. A hook often has its own group.
+    pub(super) fn runs_in(self, shell: Pid, job: Pid) -> bool {
+        self.lineage(shell).is_some_and(|lineage| {
+            lineage.iter().any(|pid| {
+                getpgid(Some(*pid)).ok() == Some(job) && getsid(Some(*pid)).ok() == Some(shell)
+            })
+        })
+    }
+
     #[cfg(target_os = "macos")]
     fn descends_from(self, owner: Pid) -> bool {
+        self.lineage(owner).is_some()
+    }
+
+    /// The verified processes from this peer up to `owner`, both included.
+    #[cfg(target_os = "macos")]
+    fn lineage(self, owner: Pid) -> Option<Vec<Pid>> {
         use cate_foundation::NativeProcessIdentity;
 
         // These providers can start command hooks in a new Unix session.
         // The socket peer must still have live ancestry to the owned agent child.
         // The process owner holds the unreaped Child throughout this check.
         const MAX_LINKS: usize = 16;
-        let Some(native) = self.native else {
-            return false;
-        };
-        let Some(observed) = native.identity() else {
-            return false;
-        };
+        let native = self.native?;
+        let observed = native.identity()?;
         let owner = owner.as_raw_pid() as u32;
         let mut chain = Vec::with_capacity(MAX_LINKS);
         chain.push(observed);
         while chain.len() < MAX_LINKS {
             let child = chain[chain.len() - 1];
             if child.parent <= 1 || chain.iter().any(|seen| seen.pid == child.parent) {
-                return false;
+                return None;
             }
-            let Some(parent) = NativeProcessIdentity::observe(child.parent) else {
-                return false;
-            };
+            let parent = NativeProcessIdentity::observe(child.parent)?;
             if parent.uid != observed.uid || parent.birth > child.birth {
-                return false;
+                return None;
             }
             chain.push(parent);
             if parent.pid == owner {
                 // Recheck the entire chain, from owner back to the exact
                 // connecting process. An exit, reuse, or reparenting fails closed.
-                return chain.iter().skip(1).rev().all(|snapshot| {
+                let current = chain.iter().skip(1).rev().all(|snapshot| {
                     NativeProcessIdentity::observe(snapshot.pid) == Some(*snapshot)
                 }) && native.identity() == Some(observed);
+                return current.then(|| {
+                    chain
+                        .iter()
+                        .filter_map(|process| Pid::from_raw(process.pid as i32))
+                        .collect()
+                });
             }
         }
-        false
+        None
     }
 
     #[cfg(not(target_os = "macos"))]
     fn descends_from(self, _: Pid) -> bool {
         false
     }
+
+    /// The processes from this peer up to `shell`, all in its session.
+    #[cfg(not(target_os = "macos"))]
+    fn lineage(self, shell: Pid) -> Option<Vec<Pid>> {
+        const MAX_LINKS: usize = 16;
+        let mut pid = i32::try_from(self.pid).ok().and_then(Pid::from_raw)?;
+        let mut chain = Vec::with_capacity(MAX_LINKS);
+        while chain.len() < MAX_LINKS {
+            if getsid(Some(pid)).ok() != Some(shell) {
+                return None;
+            }
+            chain.push(pid);
+            if pid == shell {
+                return Some(chain);
+            }
+            let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_pid())).ok()?;
+            // The name before the last parenthesis can hold anything.
+            let parent = stat.rsplit_once(')')?.1.split_whitespace().nth(1)?;
+            pid = Pid::from_raw(parent.parse().ok()?)?;
+        }
+        None
+    }
+}
+
+/// Whether `job` still leads a process group in the session of `shell`.
+pub(super) fn leads_job(shell: Pid, job: Pid) -> bool {
+    getpgid(Some(job)).ok() == Some(job) && getsid(Some(job)).ok() == Some(shell)
 }
 
 #[cfg(all(test, target_os = "macos"))]
