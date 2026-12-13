@@ -1497,20 +1497,22 @@ fn publish_fixture_feed(directory: &Path, signer: &SigningKey, entry: &EngineFee
 
 #[test]
 fn selected_workspace_automatically_updates_only_an_older_sole_connection() {
+    // Packing the unoptimized fixture engine takes longer than the workspace
+    // needs. The deadline covers the workspace only.
+    let (fixture, paths) = fixture();
+    let root = fixture.root().join("engines");
+    let (signer, _) = SigningKey::generate().unwrap();
+    let previous = install_update_source_with_signer(&root, &signer);
+    let key = *signer.public_key();
+    let expected = cate_protocol::VersionInfo::default();
+    let target = expected.build.as_ref().unwrap().target.clone();
+    let (cache, mut candidate, archive) =
+        cached_native_archive(&fixture, &signer, &expected, false);
+    let build = candidate.build.clone();
+    let (source, feed, release) = fixture_release_feed(&fixture, key);
+    let assets = release.join("assets");
+    fs::rename(&archive.archive, &assets).unwrap();
     run(Box::pin(async {
-        let (fixture, paths) = fixture();
-        let root = fixture.root().join("engines");
-        let (signer, _) = SigningKey::generate().unwrap();
-        let previous = install_update_source_with_signer(&root, &signer);
-        let key = *signer.public_key();
-        let expected = cate_protocol::VersionInfo::default();
-        let target = expected.build.as_ref().unwrap().target.clone();
-        let (cache, mut candidate, archive) =
-            cached_native_archive(&fixture, &signer, &expected, false);
-        let build = candidate.build.clone();
-        let (source, feed, release) = fixture_release_feed(&fixture, key);
-        let assets = release.join("assets");
-        fs::rename(&archive.archive, &assets).unwrap();
         let publish_feed =
             |entry: &EngineFeedManifest| publish_fixture_feed(&release, &signer, entry);
         let device = fixture.root().join("device");
@@ -1764,15 +1766,17 @@ fn selected_workspace_automatically_updates_only_an_older_sole_connection() {
 
 #[test]
 fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup() {
+    // Packing the unoptimized fixture engine takes longer than the workspace
+    // needs. The deadline covers the workspace only.
+    let (fixture, paths) = fixture();
+    let root = fixture.root().join("engines");
+    let previous = install_update_source(&root);
+    let (signer, _) = SigningKey::generate().unwrap();
+    let key = *signer.public_key();
+    let expected = cate_protocol::VersionInfo::default();
+    let (cache, entry, _) = cached_native_archive(&fixture, &signer, &expected, false);
+    let (source, feed, release) = fixture_release_feed(&fixture, key);
     run(Box::pin(async {
-        let (fixture, paths) = fixture();
-        let root = fixture.root().join("engines");
-        let previous = install_update_source(&root);
-        let (signer, _) = SigningKey::generate().unwrap();
-        let key = *signer.public_key();
-        let expected = cate_protocol::VersionInfo::default();
-        let (cache, entry, _) = cached_native_archive(&fixture, &signer, &expected, false);
-        let (source, feed, release) = fixture_release_feed(&fixture, key);
         let idle = Duration::from_secs(1);
         let config = |feed| DesktopDeviceConfig {
             data_root: paths.data_root().to_owned(),
