@@ -4,7 +4,8 @@ use cate_client::{DocumentConnectionState, HistoryChange, TrustState};
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
-    BrowserPanelState, ClientId, DockId, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    BrowserPanelState, BrowserTabOperation, BrowserZoom, ClientId, DockId, Panel, PanelId,
+    PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{ClientDeclaration, browser_data_rpc::BrowserPage};
 use cate_test_support::{FixtureProcess, TestRun};
@@ -95,6 +96,25 @@ async fn browser_panel_star_history_tab_and_bookmarks_follow_the_runtime() {
             client.step().await.unwrap();
         };
         assert_eq!(tab.url, page);
+        // The zoom keys and the Browser menu send this edit.
+        let zoom = BrowserZoom::default().step(false);
+        edit_browser_panel(
+            Some(&mut client),
+            &epoch,
+            Operation::EditBrowser {
+                id: id.clone(),
+                operation: BrowserTabOperation::SetZoom { zoom },
+            },
+        )
+        .unwrap();
+        let confirmed_zoom = |client: &LocalReconnectSession| {
+            let projection = client.session().core().projection()?;
+            let panel = projection.confirmed().document.panels.get(&id)?;
+            Some(BrowserPanelState::from_panel(panel).ok()?.zoom)
+        };
+        while confirmed_zoom(&client) != Some(zoom) {
+            client.step().await.unwrap();
+        }
         let target = BrowserBookmarkTarget {
             epoch: epoch.clone(),
             panel: id.clone(),

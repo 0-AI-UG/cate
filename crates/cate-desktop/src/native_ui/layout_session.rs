@@ -88,6 +88,7 @@ fn browser_panel_operation(document: &Document, operation: &Operation) -> bool {
                     | BrowserTabOperation::SetPinned { .. }
                     | BrowserTabOperation::Navigate { .. }
                     | BrowserTabOperation::SetViewport { .. }
+                    | BrowserTabOperation::SetZoom { .. }
             ) && document
                 .panels
                 .get(id)
