@@ -141,7 +141,7 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             );
         }
     };
-    if !matches!(
+    let supports_pinned_engine = matches!(
         kind,
         FixtureKind::Canvas
             | FixtureKind::EmptyDock
@@ -151,7 +151,13 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::BrowserDrag
             | FixtureKind::TerminalLink
             | FixtureKind::TerminalKeyboard
-    ) {
+    );
+    let has_installable_runtime_fixture = matches!(
+        kind,
+        FixtureKind::RuntimeLifecycle | FixtureKind::Repository
+    ) && std::env::var_os("CATE_NATIVE_FIXTURE_RUNTIME_SEED")
+        .is_some();
+    if !supports_pinned_engine && !has_installable_runtime_fixture {
         return Err("this native fixture requires its own engine build".into());
     }
     let executable = |path| -> Result<PathBuf> {
