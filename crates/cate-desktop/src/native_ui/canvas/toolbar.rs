@@ -15,7 +15,7 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, CateTheme, ui_px, ui_scale},
+    design::{ActiveCateTheme, CateTheme, Glyph, ui_px, ui_scale},
     shell::{OpenSettingsPage, SettingsPage},
     worker::Request,
 };
@@ -346,7 +346,7 @@ impl WorkspaceCanvas {
                 self.review.layout_editable,
                 tool_button(
                     "canvas-add-review",
-                    "icons/git-compare-arrows.svg",
+                    Glyph::GitCompare.path(),
                     "New review",
                     "Add Review Panel",
                 ),
@@ -602,7 +602,7 @@ impl WorkspaceCanvas {
         let button = bind_button_action(
             tool_button(
                 "canvas-worktrees",
-                "icons/git-branch.svg",
+                Glyph::Split.path(),
                 "Worktrees",
                 "New Terminal in Worktree",
             )
