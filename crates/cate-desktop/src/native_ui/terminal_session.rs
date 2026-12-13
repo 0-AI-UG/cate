@@ -1,7 +1,8 @@
 use super::terminal_keys::TerminalInput;
 use cate_client::{
-    DocumentConnectionState, ScreenViewId, ScreenViewState, TerminalSearchFailure,
-    TerminalSearchId, TerminalSearchResult, TerminalTextFailure, TerminalTextReadId, TrustState,
+    DocumentConnectionState, ScreenViewId, ScreenViewState, TerminalConnectionIssue,
+    TerminalSearchFailure, TerminalSearchId, TerminalSearchResult, TerminalTextFailure,
+    TerminalTextReadId, TrustState,
 };
 use cate_desktop::LocalReconnectSession;
 use cate_model::{AgentProvider, PanelId, PanelKind};
@@ -16,7 +17,11 @@ use cate_protocol::{
     },
     terminal_screen::{Cursor, Frame, MAX_HISTORY_OFFSET, Size, modes},
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{sync::oneshot, time::Instant};
 
 #[cfg(test)]
@@ -325,6 +330,17 @@ pub(super) struct TerminalViews {
     /// The app theme's terminal colors for new launches, so a shell's color
     /// queries (OSC 4/10/11/12) answer them; xterm defaults until set.
     launch_palette: Option<LaunchPalette>,
+    /// Typing the connection has no room for yet, oldest first.
+    typed_ahead: VecDeque<TypedAhead>,
+}
+
+/// More than this typed ahead of one answer is dropped.
+const MAX_TYPED_AHEAD: usize = 1024;
+
+struct TypedAhead {
+    panel: PanelId,
+    terminal: u64,
+    input: TerminalInput,
 }
 
 impl TerminalViews {
@@ -344,6 +360,7 @@ impl TerminalViews {
     }
 
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
+        self.send_typed(client);
         self.discover_missing(client, wanted);
         let session = client.session();
         // A session action leaves the last catalog in place, its session
@@ -1032,23 +1049,74 @@ impl TerminalViews {
     }
 
     pub fn input(
-        &self,
+        &mut self,
         client: &mut LocalReconnectSession,
         wanted: &[PanelId],
         panel: &PanelId,
         observed: &Cursor,
-        input: &TerminalInput,
+        input: TerminalInput,
     ) {
-        if ready(client)
-            && wanted.contains(panel)
-            && let Some(view) = self.views.get(panel)
-            && client
-                .terminal_event(view.id, observed, input.as_event())
-                .is_ok()
-            && input.returns_to_live()
-            && observed.viewport > 0
-        {
-            let _ = client.set_screen_history_offset(view.id, 0);
+        if !ready(client) || !wanted.contains(panel) {
+            return;
+        }
+        let Some(view) = self
+            .views
+            .get(panel)
+            .filter(|view| view.terminal == observed.terminal)
+        else {
+            return;
+        };
+        // A click names cells of the screen it was made on.
+        if input.names_cells() {
+            let _ = client.terminal_event(view.id, observed, input.as_event());
+            return;
+        }
+        if self.typed_ahead.len() < MAX_TYPED_AHEAD {
+            self.typed_ahead.push_back(TypedAhead {
+                panel: panel.clone(),
+                terminal: observed.terminal,
+                input,
+            });
+        }
+        self.send_typed(client);
+    }
+
+    /// Sends what was typed, in order, as far as the connection takes it. A
+    /// key means the same on whatever its terminal shows by now, so one typed
+    /// just before new output still arrives. A lost connection or a restarted
+    /// terminal never gets what was typed before.
+    fn send_typed(&mut self, client: &mut LocalReconnectSession) {
+        if !ready(client) {
+            self.typed_ahead.clear();
+            return;
+        }
+        while let Some(typed) = self.typed_ahead.front() {
+            if let Some(view) = self
+                .views
+                .get(&typed.panel)
+                .filter(|view| view.terminal == typed.terminal)
+            {
+                let screens = client.session().screens();
+                // It opens its screen again after a scroll.
+                if matches!(
+                    screens.state(view.id),
+                    Some(ScreenViewState::Loading | ScreenViewState::Scrolling)
+                ) {
+                    return;
+                }
+                let Some(cursor) = screens.frame(view.id).map(|frame| frame.cursor.clone()) else {
+                    self.typed_ahead.pop_front();
+                    continue;
+                };
+                match client.terminal_event(view.id, &cursor, typed.input.as_event()) {
+                    Err(TerminalConnectionIssue::Capacity) => return,
+                    Ok(_) if typed.input.returns_to_live() && cursor.viewport > 0 => {
+                        let _ = client.set_screen_history_offset(view.id, 0);
+                    }
+                    _ => {}
+                }
+            }
+            self.typed_ahead.pop_front();
         }
     }
 

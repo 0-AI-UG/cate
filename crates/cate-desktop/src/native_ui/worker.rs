@@ -3713,7 +3713,7 @@ impl Owner {
                             })
                         }) {
                             Ok(Ok(input)) => {
-                                terminals.input(client, wanted, &panel, &cursor, &input)
+                                terminals.input(client, wanted, &panel, &cursor, input)
                             }
                             Ok(Err(error)) | Err(error) => notice = Some(error),
                         }
@@ -3725,7 +3725,7 @@ impl Owner {
                     input,
                 }) => {
                     if let Some(client) = connection.client_mut() {
-                        terminals.input(client, wanted, &panel, &cursor, &input);
+                        terminals.input(client, wanted, &panel, &cursor, input);
                     }
                 }
                 Some(Request::TerminalCursorMove {

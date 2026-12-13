@@ -966,7 +966,7 @@ async fn the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_
         let pane = &views.panes()[&fresh.panel];
         let cursor = pane.frame.as_ref().unwrap().cursor.clone();
         let input = TerminalInput::paste_text(local_text.clone()).unwrap();
-        views.input(&mut fresh.client, &wanted, &fresh.panel, &cursor, &input);
+        views.input(&mut fresh.client, &wanted, &fresh.panel, &cursor, input);
         let mut captured;
         loop {
             captured = fs::read(&capture).unwrap();
@@ -991,7 +991,7 @@ async fn the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_
         let pane = &views.panes()[&fresh.panel];
         let cursor = pane.frame.as_ref().unwrap().cursor.clone();
         let input = TerminalInput::paste_text(imported_text.clone()).unwrap();
-        views.input(&mut fresh.client, &wanted, &fresh.panel, &cursor, &input);
+        views.input(&mut fresh.client, &wanted, &fresh.panel, &cursor, input);
         let expected = format!("{local_text}{imported_text}");
         loop {
             captured = fs::read(&capture).unwrap();
@@ -1008,6 +1008,57 @@ async fn the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_
     })
     .await
     .expect("native terminal drop paste deadline");
+}
+
+/// More keys than the connection takes at once, all typed on a screen that
+/// has changed since.
+#[tokio::test]
+async fn keys_typed_faster_than_the_runtime_answers_all_arrive() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut fresh = fresh_with(Some(
+            "/bin/stty raw && printf 'ready' && exec /bin/cat > captured",
+        ))
+        .await;
+        let capture = fresh
+            .fixture
+            .root()
+            .canonicalize()
+            .unwrap()
+            .join("p/captured");
+        let wanted = [fresh.panel.clone()];
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(25));
+        while !capture.is_file()
+            || !views
+                .panes()
+                .get(&fresh.panel)
+                .is_some_and(|pane| pane.writable)
+        {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            views.reconcile(&mut fresh.client, &wanted);
+            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+            fresh.step(&mut refresh).await;
+        }
+        let frame = views.panes()[&fresh.panel].frame.clone().unwrap();
+        let mut seen = frame.cursor.clone();
+        seen.revision = u64::MAX;
+        let typed: String = ('a'..='z').cycle().take(100).collect();
+        for key in typed.chars() {
+            let input = TerminalInput::committed_text(&key.to_string()).unwrap();
+            views.input(&mut fresh.client, &wanted, &fresh.panel, &seen, input);
+        }
+        while fs::read(&capture).unwrap().len() < typed.len() {
+            while fresh.client.take_terminal_result().is_some() {}
+            views.reconcile(&mut fresh.client, &wanted);
+            fresh.step(&mut refresh).await;
+        }
+        assert_eq!(fs::read_to_string(&capture).unwrap(), typed);
+        fresh.stop().await;
+    })
+    .await
+    .expect("typing deadline");
 }
 
 #[tokio::test]

@@ -141,6 +141,11 @@ impl TerminalInput {
 
     /// Typed or pasted input returns a scrolled-back view to the live screen,
     /// as xterm's `scrollOnUserInput` did in the legacy view.
+    /// Whether it means a place on the screen the person saw.
+    pub(super) fn names_cells(&self) -> bool {
+        matches!(self.0, Input::Mouse(_))
+    }
+
     pub(super) fn returns_to_live(&self) -> bool {
         matches!(self.0, Input::Key { .. } | Input::Text(_) | Input::Paste(_))
     }

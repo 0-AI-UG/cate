@@ -2258,7 +2258,10 @@ reads no clipboard or physical pointer state.
   other wheel steps stay local. History cells are never application
   coordinates.
 - View input names the exact screen cursor. Missing, changed or blocked views
-  are refused before queuing. Bytes are encoded once at admission and stay fixed
+  are refused before queuing. The desktop names the screen a click was made on,
+  but the current screen for keys, text, paste and focus, since output may arrive
+  while a person types. It holds typing in order while the connection is full and
+  drops what is held when the connection is lost or the terminal restarts. Bytes are encoded once at admission and stay fixed
   across later mode changes and prefix retries. One event becomes at most one
   bounded terminal intent on the existing shared connection.
 

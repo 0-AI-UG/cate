@@ -45,8 +45,13 @@ pub(super) struct DriverPorts {
     frames: mpsc::Sender<BrowserUpdate>,
 }
 
+/// Requests a window may have waiting while its driver waits for a runtime.
+/// Typing arrives as one request a key and is dropped when there is no room,
+/// so this holds what a person types ahead of a slow connection.
+const QUEUED_REQUESTS: usize = 1024;
+
 pub(super) fn window_channels() -> (WindowPorts, DriverPorts) {
-    let (requests, incoming) = mpsc::channel(8);
+    let (requests, incoming) = mpsc::channel(QUEUED_REQUESTS);
     let (canvas_demand, demanded_canvas) = watch::channel(CanvasDemand::default());
     let (frames, browser_updates) = mpsc::channel(1);
     let (presence, presence_input) = watch::channel(None);
