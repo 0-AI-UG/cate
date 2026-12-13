@@ -196,11 +196,17 @@ it('keeps rename keystrokes away from sidebar shortcuts', async () => {
   expect(sidebarKeyDown).not.toHaveBeenCalled()
 })
 
-it('keeps showing the next wait of an agent that went to work while its menu was open', async () => {
+it('closes the menu when the agent goes back to work and shows the next wait', async () => {
   agent('ready', 'waitingForInput', true); render()
   await openMenu(rows()[0])
+  expect(menuRows()).toHaveLength(3)
   agent('ready', 'running'); render()
-  await pick('Dismiss')
+  expect(rows()).toHaveLength(0)
+  expect(menuRows()).toHaveLength(0)
   agent('ready', 'waitingForInput', true); render()
   expect(rows()).toHaveLength(1)
+  expect(menuRows()).toHaveLength(0)
+  await openMenu(rows()[0])
+  await pick('Dismiss')
+  expect(rows()).toHaveLength(0)
 })

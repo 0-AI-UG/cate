@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { machineName, machineOf, type WorkspaceEntry } from '@client/workspaces'
 import { matchesSearch, type ContextMenuItem } from '@kernel/interaction/contract'
@@ -105,6 +105,14 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
   const listed = threads.filter((thread) => !dismissed.includes(thread.key) && matchesSearch(search, thread.title, thread.workspaceName))
   const attentionCollapsed = useSectionCollapsed('attention')
 
+  const activeMenu = useRef<{ source: HTMLDivElement; controller: AbortController } | null>(null)
+  // The menu lives in the window host and would otherwise outlast its card.
+  useLayoutEffect(() => {
+    const menu = activeMenu.current
+    if (menu && !menu.source.isConnected) menu.controller.abort()
+  })
+  useLayoutEffect(() => () => activeMenu.current?.controller.abort(), [])
+
   // Hovering a thread peeks its panel (client/host): its tabs, window and
   // workspace show and the canvas glides to it; leaving puts them back, a
   // click keeps them. Leaving waits a moment, so moving to the next row goes
@@ -115,13 +123,18 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
   const leave = () => { cancelLeave(); leaveTimer.current = setTimeout(() => { leaveTimer.current = undefined; endPeek() }, PEEK_LEAVE_MS) }
   useEffect(() => () => { clearTimeout(leaveTimer.current); endPeek() }, [])
   const reveal = (thread: SidebarThread) => { cancelLeave(); useUIStore.getState().closeOverlay(); return revealPanel(thread.workspaceId, thread.panel.id) }
-  const openMenu = async (event: MouseEvent, thread: SidebarThread) => {
+  const openMenu = async (event: MouseEvent<HTMLDivElement>, thread: SidebarThread) => {
     event.preventDefault()
     event.stopPropagation()
     // The row may go away under the pointer, which then never leaves it.
     cancelLeave()
     endPeek()
-    const id = await showContextMenu(threadMenuItems(thread))
+    const menu = { source: event.currentTarget, controller: new AbortController() }
+    activeMenu.current = menu
+    const id = await showContextMenu(threadMenuItems(thread), { signal: menu.controller.signal })
+    if (activeMenu.current !== menu) return
+    activeMenu.current = null
+    if (!menu.source.isConnected) return
     if (id === 'dismiss') {
       // Not one that went to work while the menu was open: its next wait shows.
       const now = latestThreads.current.find(({ key }) => key === thread.key)
@@ -129,7 +142,9 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
     } else if (id === 'review') {
       // Where the review goes is picked around the agent's panel.
       if (await reveal(thread)) await showAgentChanges({ workspaceId: thread.workspaceId, panelId: thread.panel.id })
-    } else if (id) await runPanelMenuItem(thread.workspaceId, thread.panel.id, id, { rename: () => setRenamingKey(thread.key) })
+    } else if (id) await runPanelMenuItem(thread.workspaceId, thread.panel.id, id, {
+      rename: () => { if (menu.source.isConnected) setRenamingKey(thread.key) },
+    })
   }
   const row = (thread: SidebarThread) => (
     <div key={thread.key} onContextMenu={(event) => void openMenu(event, thread)} onMouseEnter={() => enter(thread)} onMouseLeave={leave} className={`mx-2 my-1.5 rounded-lg transition-colors motion-safe:animate-sidebar-view-in ${thread.focused && thread.workspaceId === selectedWorkspaceId ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3 focus-within:bg-surface-3'}`} data-thread={thread.key}>

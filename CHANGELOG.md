@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.6] - 2026-12-13
+
+This beta improves the terminal footer and adds a menu to the sidebar's Needs attention cards.
+
+### Added
+
+- **Needs attention cards**: right-click a card to review the agent's changes, dismiss a completed turn, rename the agent, or close its terminal. (#880)
+
+### Changed
+
+- **Connected panels in the terminal footer**: panel buttons keep their width and scroll sideways with a mouse wheel or trackpad. Faded edges show when more buttons are available. (#880)
+
+### Fixed
+
+- **Agent card menus** close as soon as the card disappears. The next time the agent waits, its card is ready for a new interaction.
+- **Renaming a panel in the sidebar** keeps Backspace and Delete in the rename field, so those keys cannot close selected workspaces while typing. (#880)
+
 ## [2.2.0-beta.5] - 2026-12-12
 
 This beta fixes closing terminals in workspaces that still run an earlier version of Cate. Connection compatibility version remains 2. Cate Mobile 0.1.4 (build 26) already includes the fix.

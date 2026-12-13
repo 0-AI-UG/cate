@@ -41,10 +41,12 @@ export interface MenuOptions extends ContextMenuOptions {
   label?: string
   width?: number
   align?: 'start' | 'end'
+  /** Dismiss this menu when the caller's interaction ends. */
+  signal?: AbortSignal
 }
 
 /** Opens the contract's items as the window's menu (`showMenu`). */
-export function showContextMenu(items: ContextMenuItem[], options: ContextMenuOptions = {}): Promise<string | null> {
+export function showContextMenu(items: ContextMenuItem[], options: MenuOptions = {}): Promise<string | null> {
   return showMenu(menuEntries(items), options)
 }
 
@@ -52,11 +54,14 @@ export function showContextMenu(items: ContextMenuItem[], options: ContextMenuOp
  *  dismisses this one; opening one at the open menu's anchor only closes it
  *  (its button toggles). Focus goes back where it was when the menu closes. */
 export function showMenu(entries: readonly MenuEntry[], options: MenuOptions = {}): Promise<string | null> {
+  const { signal } = options
+  if (signal?.aborted) return Promise.resolve(null)
   const toggled = !!current && sameAnchor(current.anchor, options.anchor)
   current?.resolve(null)
   if (toggled) return Promise.resolve(null)
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   return new Promise((resolve) => {
+    const dismiss = () => entry.resolve(null)
     const entry: Open = {
       seq: ++seq,
       entries,
@@ -71,6 +76,7 @@ export function showMenu(entries: readonly MenuEntry[], options: MenuOptions = {
       resolve: (id) => {
         if (current !== entry) return
         current = null
+        signal?.removeEventListener('abort', dismiss)
         options.onHighlight?.(null)
         if (returnFocus?.isConnected && (inMenu(document.activeElement) || document.activeElement === document.body)) returnFocus.focus({ preventScroll: true })
         notify()
@@ -78,6 +84,7 @@ export function showMenu(entries: readonly MenuEntry[], options: MenuOptions = {
       },
     }
     current = entry
+    signal?.addEventListener('abort', dismiss)
     notify()
   })
 }
