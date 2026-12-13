@@ -16,6 +16,8 @@ struct Policy {
     pure_text_search_packages: Vec<String>,
     ordered_json_packages: Vec<String>,
     forbidden_links: HashMap<String, Vec<String>>,
+    application_roots: Vec<String>,
+    service_only_packages: Vec<String>,
 }
 #[derive(Deserialize)]
 struct Metadata {
@@ -167,6 +169,28 @@ fn validate(metadata: &Metadata, policy: &Policy) -> Result {
     Ok(())
 }
 
+/// `cargo metadata` unites the features of all members, so it cannot show what
+/// one application links. `tree` lists the packages of that application alone.
+fn validate_application(application: &str, tree: &str, policy: &Policy) -> Result {
+    let packages: Vec<_> = tree
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    if !packages.contains(&application) {
+        return Err(format!("no resolved packages for {application}").into());
+    }
+    match policy
+        .service_only_packages
+        .iter()
+        .find(|banned| packages.contains(&banned.as_str()))
+    {
+        Some(banned) => {
+            Err(format!("{application} alone links the service package {banned}").into())
+        }
+        None => Ok(()),
+    }
+}
+
 pub fn check(target: Option<&str>) -> Result {
     let policy: Policy = serde_json::from_value(json_file("config/architecture.json")?)?;
     let target = target.map(str::to_owned).map(Ok).unwrap_or_else(host)?;
@@ -185,6 +209,25 @@ pub fn check(target: Option<&str>) -> Result {
     let text = output(&mut command)?;
     let metadata = serde_json::from_str(&text)?;
     validate(&metadata, &policy)?;
+    for application in &policy.application_roots {
+        let mut command = cargo();
+        command.args([
+            "tree",
+            "--locked",
+            "--package",
+            application,
+            "--edges",
+            "normal,build",
+            "--prefix",
+            "none",
+            "--target",
+            &target,
+        ]);
+        if application == "cate-desktop" && crate::building::native_desktop_target(&target) {
+            command.args(["--features", crate::building::NATIVE_UI]);
+        }
+        validate_application(application, &output(&mut command)?, &policy)?;
+    }
     let desktop = std::fs::read_to_string(root().join("crates/cate-desktop/Cargo.toml"))?;
     // Both native test targets must remain opt-in; graph validation checks production resolution.
     if desktop.matches("required-features = [\"e2e\"]").count() != 2 {
@@ -278,6 +321,19 @@ mod tests {
             metadata.packages[1].name = "cate-protocol".into();
             assert!(validate(&metadata, &policy).is_ok());
         }
+    }
+
+    #[test]
+    fn applications_resolved_alone_stay_free_of_service_packages() {
+        let policy = policy();
+        let tree = "cate-engine v2.1.0 (/x)\nhyper v1.12.0\n";
+        assert!(validate_application("cate-engine", tree, &policy).is_ok());
+        for package in ["h2 v0.4.20", "cate-connect v2.1.0 (/x)"] {
+            let error = validate_application("cate-engine", &format!("{tree}{package}\n"), &policy)
+                .unwrap_err();
+            assert!(error.to_string().contains("service package"), "{error}");
+        }
+        assert!(validate_application("cate-engine", "", &policy).is_err());
     }
 
     #[test]

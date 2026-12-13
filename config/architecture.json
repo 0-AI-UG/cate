@@ -50,6 +50,11 @@
       "cate-transport",
       "cate-client"
     ],
+    "cate-connect": [
+      "cate-protocol",
+      "cate-foundation",
+      "cate-transport"
+    ],
     "cate-test-support": [
       "cate-model",
       "cate-protocol",
@@ -160,14 +165,26 @@
     "cate-engine",
     "cate-cli",
     "cate-client",
-    "cate-mobile"
+    "cate-mobile",
+    "cate-connect"
   ],
   "shipping_roots": [
     "cate-engine",
     "cate-cli",
     "cate-desktop",
     "cate-browser",
+    "cate-mobile",
+    "cate-connect"
+  ],
+  "application_roots": [
+    "cate-engine",
+    "cate-cli",
+    "cate-desktop",
     "cate-mobile"
+  ],
+  "service_only_packages": [
+    "cate-connect",
+    "h2"
   ],
   "pure_roots": [
     "cate-model",
@@ -202,6 +219,13 @@
     "indexmap"
   ],
   "forbidden_links": {
+    "cate-connect": [
+      "cate-engine",
+      "cate-client",
+      "cate-browser",
+      "cate-desktop",
+      "cate-mobile"
+    ],
     "cate-client": [
       "cate-engine",
       "cate-browser",

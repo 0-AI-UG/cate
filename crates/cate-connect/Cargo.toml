@@ -1,0 +1,36 @@
+[package]
+name = "cate-connect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Cate Connect service: rendezvous, relay and push delivery. Deployed on its own."
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+cate-foundation.workspace = true
+cate-protocol.workspace = true
+cate-transport.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+# APNs speaks HTTP/2 only. No other crate enables this feature.
+reqwest = { workspace = true, features = ["http2"] }
+rustix = { workspace = true, features = ["net"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+cate-test-support.workspace = true
+hyper = { workspace = true, features = ["http2"] }
+
+[[bin]]
+name = "cate-connect"
+path = "src/main.rs"

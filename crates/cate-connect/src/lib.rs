@@ -1,0 +1,1 @@
+//! Cate Connect service.
