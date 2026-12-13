@@ -14,21 +14,23 @@ use super::{
 use crate::native_ui::on_press;
 use gpui_kit::{
     Action, Anchor, AnyElement, App, AsKeystroke, Bounds, Context, Entity, EntityId, FocusHandle,
-    Global, KeyBinding, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, NoAction, Pixels,
-    Point, Role, SharedString, Subscription, Toggled, Window, WindowId, anchored,
+    Global, Image, KeyBinding, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, NoAction,
+    Pixels, Point, Role, SharedString, Subscription, Toggled, Window, WindowId, anchored,
     base::{Button, Selectable},
     canvas,
-    component::{Sizable, button::Button as StyledButton, kbd::Kbd},
-    deferred, div, point,
+    component::{Sizable, button::Button as StyledButton, kbd::Kbd, tooltip::Tooltip},
+    deferred, div, img, point,
     prelude::*,
     px, relative,
 };
-use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 const MIN_WIDTH: f32 = 200.0;
 const MAX_WIDTH: f32 = 320.0;
 /// Kept free around a menu.
 const MARGIN: f32 = 8.0;
+/// An icon before a row's label.
+const ICON: f32 = 16.0;
 /// Between a flyout and its button.
 const FLYOUT_GAP: f32 = 10.0;
 
@@ -60,8 +62,27 @@ pub(in crate::native_ui) struct MenuRow {
     enabled: bool,
     /// Of a row that turns something on or off.
     checked: Option<bool>,
+    icon: Option<RowIcon>,
     keys: Option<Keys>,
     does: Does,
+}
+
+#[derive(Clone)]
+pub(in crate::native_ui) enum RowIcon {
+    Glyph(Glyph),
+    Image(Arc<Image>),
+}
+
+impl RowIcon {
+    fn draw(&self) -> AnyElement {
+        match self {
+            Self::Glyph(glyph) => icon(*glyph).size(ui_px(ICON)).into_any_element(),
+            Self::Image(image) => img(Arc::clone(image))
+                .size(ui_px(ICON))
+                .flex_none()
+                .into_any_element(),
+        }
+    }
 }
 
 impl Keys {
@@ -101,6 +122,7 @@ impl MenuRow {
             name: None,
             enabled: true,
             checked: None,
+            icon: None,
             keys: None,
             does,
         }
@@ -117,6 +139,11 @@ impl MenuRow {
 
     pub fn name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    pub fn icon(mut self, icon: RowIcon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -161,6 +188,9 @@ pub(in crate::native_ui) enum At {
     ButtonStart(Bounds<Pixels>),
     /// A flyout above this button, over its middle.
     Above(Bounds<Pixels>),
+    /// The same, with its rows side by side: only their icons, which Left and
+    /// Right move through. The first one is active.
+    AboveInRow(Bounds<Pixels>),
     /// A flyout to the left of this button, lined up with its bottom.
     Left(Bounds<Pixels>),
 }
@@ -172,6 +202,7 @@ impl At {
             Self::Button(button)
             | Self::ButtonStart(button)
             | Self::Above(button)
+            | Self::AboveInRow(button)
             | Self::Left(button) => Some(button),
         }
     }
@@ -294,6 +325,10 @@ fn open_menu(menu: Menu, hover: Option<Hover>, window: &mut Window, cx: &mut App
     let list = cx.new(|cx| {
         let mut list = MenuList::new(menu.id, menu.label, menu.groups, window, cx);
         list.hover = hover;
+        list.in_row = matches!(at, At::AboveInRow(_));
+        if list.in_row {
+            list.nav.active = list.rows.iter().position(|row| row.enabled);
+        }
         list
     });
     list.read(cx).focus.clone().focus(window, cx);
@@ -386,7 +421,7 @@ pub(in crate::native_ui) fn menu_layer(window: &Window, cx: &App) -> Option<AnyE
             point(button.left(), button.bottom() + px(4.0)),
             Anchor::TopLeft,
         ),
-        At::Above(button) => (
+        At::Above(button) | At::AboveInRow(button) => (
             point(button.center().x, button.top() - px(FLYOUT_GAP)),
             Anchor::BottomCenter,
         ),
@@ -422,6 +457,8 @@ struct MenuList {
     /// Where it was drawn.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     hover: Option<Hover>,
+    /// Its rows are icons side by side.
+    in_row: bool,
     _leaves: Subscription,
 }
 
@@ -467,6 +504,7 @@ impl MenuList {
             parent: None,
             bounds: Rc::default(),
             hover: None,
+            in_row: false,
             _leaves: leaves,
         }
     }
@@ -478,11 +516,21 @@ impl MenuList {
                 .collect::<Vec<_>>()
         };
         let before = seen(self);
+        let place = self.nav.active;
         let active = self.nav.active.map(|index| self.rows[index].id.clone());
         self.close_sub(cx);
         (self.rows, self.starts) = joined(groups);
         self.nav.active =
             active.and_then(|id| self.rows.iter().position(|row| row.enabled && row.id == id));
+        // A row of icons keeps its place instead, so that agents which appear
+        // before the active one become active.
+        if self.in_row {
+            self.nav.active = place.and_then(|place| {
+                let mut rows = self.rows.iter().enumerate();
+                rows.find(|(index, row)| *index >= place && row.enabled)
+                    .map(|(index, _)| index)
+            });
+        }
         // This also runs while the window draws, which must not ask for
         // another frame each time.
         if seen(self) != before {
@@ -596,7 +644,16 @@ impl MenuList {
             return;
         }
         let enabled: Vec<_> = self.rows.iter().map(|row| row.enabled).collect();
-        match self.nav.key(&event.keystroke, &enabled) {
+        let mut keystroke = event.keystroke.clone();
+        if self.in_row {
+            keystroke.key = match keystroke.key.as_str() {
+                "left" => "up".into(),
+                "right" => "down".into(),
+                "home" | "end" | "enter" => keystroke.key,
+                _ => return,
+            };
+        }
+        match self.nav.key(&keystroke, &enabled) {
             Some(ListKey::Moved) => {
                 self.close_sub(cx);
                 cx.notify();
@@ -627,7 +684,7 @@ impl Render for MenuList {
             self.bounds.get().right() + px(MAX_WIDTH + MARGIN) > window.viewport_size().width;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, row) in self.rows.iter().enumerate() {
-            if self.starts.contains(&index) {
+            if self.starts.contains(&index) && !self.in_row {
                 rows.push(
                     div()
                         .flex_none()
@@ -694,7 +751,16 @@ impl Render for MenuList {
                     .when(self.nav.active == Some(index), |row| {
                         row.bg(theme.hover).aria_active_descendant()
                     })
-                    .child(div().flex_1().truncate().child(row.label.clone()))
+                    .children(row.icon.as_ref().map(RowIcon::draw))
+                    .map(|cell| {
+                        if !self.in_row || row.icon.is_none() {
+                            return cell.child(div().flex_1().truncate().child(row.label.clone()));
+                        }
+                        let name = row.name.clone().unwrap_or_else(|| row.label.clone());
+                        cell.w(ui_px(ROW_HEIGHT))
+                            .justify_center()
+                            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                    })
                     .when(row.checked == Some(true), |row| {
                         row.child(icon(Glyph::Check).xsmall())
                     })
@@ -747,13 +813,13 @@ impl Render for MenuList {
             .track_focus(&self.focus)
             .key_context(KEYBOARD_CONTEXT)
             .on_key_down(cx.listener(Self::key))
-            .min_w(ui_px(MIN_WIDTH))
+            .when(!self.in_row, |list| list.min_w(ui_px(MIN_WIDTH)))
             .max_w(ui_px(MAX_WIDTH))
             .max_h(window.viewport_size().height - px(2.0 * MARGIN))
             .overflow_y_scroll()
             .occlude()
             .flex()
-            .flex_col()
+            .when(!self.in_row, |list| list.flex_col())
             .p_1()
             .rounded(ui_px(8.0))
             .border_1()

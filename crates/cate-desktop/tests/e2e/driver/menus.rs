@@ -1,6 +1,7 @@
 //! Menus used by keyboard.
 
-use super::{App, MouseButton};
+use super::{App, MouseButton, MousePhase};
+use std::{fs, os::unix::fs::PermissionsExt};
 
 impl App {
     /// Waits until this element has the keyboard.
@@ -141,4 +142,61 @@ fn review_options_open_in_the_detached_window_that_asked() {
         app.key("3");
         app.wait_gone("AXMenu", "More review options");
     }
+}
+
+/// Like Electron: resting on New terminal shows the agents in a row over it,
+/// which takes the keyboard and gives it back.
+#[test]
+fn agents_menu_of_the_toolbar_is_used_by_pointer_and_keyboard() {
+    let mut app = App::start("agents-menu", &[], None);
+    // An agent CLI installed meanwhile appears.
+    let claude = app.fixture.root().join("bin/claude");
+    fs::write(&claude, "#!/bin/sh\nexec /bin/cat\n").unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    app.key("c");
+    let button = app.wait_element("AXButton", "Add Terminal").center();
+    let rest = |app: &mut App, at| app.mouse(MousePhase::Move, MouseButton::Left, at, 0);
+    rest(&mut app, button);
+    app.wait_active("AXMenuItem", "New Claude Code");
+    let agent = app.wait_element("AXMenuItem", "New Claude Code");
+    let setup = app.wait_element("AXMenuItem", "Set up agents");
+    assert_eq!(agent.y, setup.y, "the agents stand side by side");
+    assert!(setup.y < button.1, "over the button");
+    for (key, item) in [
+        ("right", "Set up agents"),
+        ("left", "New Claude Code"),
+        ("right", "Set up agents"),
+        ("right", "New Claude Code"),
+        // Only a column counts its rows.
+        ("2", "New Claude Code"),
+    ] {
+        app.key(key);
+        app.wait_active("AXMenuItem", item);
+    }
+    app.key("escape");
+    app.wait_gone("AXMenu", "Start an agent");
+
+    // It stays while the pointer is on it and goes when the pointer leaves.
+    rest(&mut app, (button.0, button.1 - 300.0));
+    rest(&mut app, button);
+    app.wait_element("AXMenuItem", "Set up agents");
+    rest(&mut app, setup.center());
+    app.wait_active("AXMenuItem", "Set up agents");
+    rest(&mut app, (button.0, button.1 - 300.0));
+    app.wait_gone("AXMenu", "Start an agent");
+
+    rest(&mut app, button);
+    app.wait_active("AXMenuItem", "New Claude Code");
+    app.key("right");
+    app.key("enter");
+    app.wait_element("AXWindow", "Settings");
+    app.key("escape");
+    app.wait_gone("AXWindow", "Settings");
+
+    rest(&mut app, (button.0, button.1 - 300.0));
+    rest(&mut app, button);
+    app.wait_active("AXMenuItem", "New Claude Code");
+    app.key("enter");
+    app.wait_gone("AXMenu", "Start an agent");
+    app.wait_element("AXButton", "Focus terminal");
 }

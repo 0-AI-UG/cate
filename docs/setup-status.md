@@ -142,7 +142,8 @@ in Git history and the sibling checkout.
   by default. Auto Layout Canvas (Shift-Command-L) and Tidy Grid
   (Command-G) are single guarded edits.
 - Select and Hand tools, marquee selection, minimap, bottom toolbar with
-  Keep Awake and a zoom percent that resets zoom, Electron's right-click
+  Keep Awake and a zoom percent that resets zoom, the agents in a menu over
+  New terminal (by pointer and keyboard), Electron's right-click
   menu, node lock, stacking order and the legacy keyboard set. Wheel, pinch and camera easing follow legacy. Nodes fade in
   and out, and off-screen nodes unmount after the camera rests.
 - Relations draw as neutral curves with one midpoint control. The node

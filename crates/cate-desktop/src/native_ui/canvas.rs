@@ -54,6 +54,7 @@ pub(super) mod grid;
 mod keep_awake;
 mod layout_history;
 mod menu_commands;
+mod menu_flyout;
 mod node_dock;
 mod node_drag;
 mod node_menu;
@@ -1349,7 +1350,7 @@ impl WorkspaceCanvas {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
-        self.refresh_keep_awake_menu(window, cx);
+        self.refresh_flyouts(window, cx);
         self.apply_pending_review_source();
         self.apply_terminal_open_focus(window, cx);
         self.apply_file_open(window, cx);

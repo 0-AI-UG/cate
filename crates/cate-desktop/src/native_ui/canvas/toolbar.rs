@@ -9,14 +9,14 @@
 
 use super::{
     WorkspaceCanvas, ZOOM_STEP,
+    menu_flyout::Flyout,
     node_dock::active_panels,
     surface_picker::{creatable_surfaces, panel_opening},
     tools::{CanvasTool, SpawnKind},
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, CateTheme, Glyph, menu_covers, ui_px, ui_scale},
-    shell::{OpenSettingsPage, SettingsPage},
+    design::{ActiveCateTheme, CateTheme, Glyph, menu_covers, menu_shows, ui_px, ui_scale},
     worker::Request,
 };
 use cate_model::{
@@ -156,13 +156,15 @@ fn glyph(path: &'static str) -> Icon {
     Icon::default().path(path)
 }
 
-/// A square toolbar button: the label is its tooltip and accessible name.
+/// A square toolbar button. An empty tooltip shows none.
 fn tool_button(id: &'static str, icon: &'static str, tooltip: &str, label: &str) -> Button {
     Button::new(id)
         .ghost()
         .small()
         .icon(glyph(icon))
-        .tooltip(tooltip.to_owned())
+        .when(!tooltip.is_empty(), |button| {
+            button.tooltip(tooltip.to_owned())
+        })
         .accessibility_label(label.to_owned())
 }
 
@@ -329,7 +331,7 @@ impl WorkspaceCanvas {
                 ),
                 cx,
             ),
-            SpawnKind::Terminal => self.terminal_spawn(editable, horizontal, cx),
+            SpawnKind::Terminal => self.terminal_spawn(editable, horizontal, window, cx),
             SpawnKind::Browser => self.spawn_button(
                 kind,
                 editable,
@@ -470,129 +472,44 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    /// New terminal, with the agents pop-over that opens on rest: above the
-    /// button on the horizontal toolbar, to its left on the compact column.
-    fn terminal_spawn(&self, editable: bool, horizontal: bool, cx: &Context<Self>) -> AnyElement {
+    /// New terminal, with the agents menu that opens while the pointer rests.
+    fn terminal_spawn(
+        &self,
+        editable: bool,
+        horizontal: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        // The agents menu opens where the tooltip would be.
+        let shows_agents = menu_shows(Flyout::Agents.id(), window, cx);
         let button = self.spawn_button(
             SpawnKind::Terminal,
             editable,
             tool_button(
                 "canvas-add-terminal",
                 "icons/square-terminal.svg",
-                "New terminal",
+                if shows_agents { "" } else { "New terminal" },
                 "Add Terminal",
             ),
             cx,
         );
-        let shown = self.dock_state.agent_flyout.open
-            && (editable || self.agents.agents.is_some())
-            && self.dock_state.background.is_none();
-        let flyout = shown.then(|| {
-            // Legacy footer: Settings › Agents (the Providers page here).
-            let setup = bind_button_action(
-                Button::new("canvas-agent-setup")
-                    .ghost()
-                    .small()
-                    .icon(glyph("icons/settings-2.svg"))
-                    .label("Set up agents")
-                    .tooltip("Install or sign in to agent CLIs")
-                    .accessibility_label("Set up AI agents"),
-                cx,
-                |view, window, cx| {
-                    view.dock_state.agent_flyout.close();
-                    view.dock_state.agent_flyout_timer = None;
-                    window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::Providers)), cx);
-                },
-            );
-            let card = self
-                .card(cx)
-                .occlude()
-                .p_1()
-                .flex()
-                .flex_col()
-                .items_stretch()
-                .gap_1()
-                .child(self.agent_spawn_row(cx))
-                .child(setup);
-            let holder = div()
-                .id("canvas-agent-flyout")
-                .absolute()
-                .flex()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                // Runs before the pick's own click, which still lands.
-                .capture_any_mouse_up(cx.listener(|view, _, _, cx| {
-                    view.dock_state.agent_flyout.close();
-                    view.dock_state.agent_flyout_timer = None;
-                    cx.notify();
-                }))
-                .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
-                    view.hover_agent_flyout(HoverPart::Menu, *hovered, window, cx);
-                }));
-            if horizontal {
-                holder
-                    .left_0()
-                    .right_0()
-                    .bottom(gpui_kit::relative(1.0))
-                    .pb(ui_px(10.0))
-                    .justify_center()
-                    .child(card)
-            } else {
-                holder
-                    .top_0()
-                    .bottom_0()
-                    .right(gpui_kit::relative(1.0))
-                    .pr(ui_px(10.0))
-                    .items_center()
-                    .child(card)
-            }
-        });
         div()
             .id("canvas-terminal-spawn")
             .relative()
             .flex_none()
-            .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
-                view.hover_agent_flyout(HoverPart::Trigger, *hovered, window, cx);
+            .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
+                let trigger = HoverPart::Trigger;
+                view.hover_flyout(Flyout::Agents, trigger, *hovered, horizontal, window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, _, _, _| {
-                    view.dock_state.agent_flyout.close();
-                    view.dock_state.agent_flyout_timer = None;
+                cx.listener(|view, _, window, cx| {
+                    view.close_flyout(Flyout::Agents, window, cx);
                 }),
             )
             .child(button)
-            .children(flyout)
+            .child(Self::track_flyout_button(&self.dock_state.agent_flyout))
             .into_any_element()
-    }
-
-    fn hover_agent_flyout(
-        &mut self,
-        part: HoverPart,
-        hovered: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(delay) = self.dock_state.agent_flyout.hover(part, hovered) else {
-            self.dock_state.agent_flyout_timer = None;
-            return;
-        };
-        let timer = cx.background_executor().timer(delay);
-        self.dock_state.agent_flyout_timer = Some(cx.spawn_in(window, async move |view, cx| {
-            timer.await;
-            let _ = view.update(cx, |view, cx| {
-                view.dock_state.agent_flyout_timer = None;
-                if view.dock_state.agent_flyout.settle() {
-                    if view.dock_state.agent_flyout.open {
-                        // Re-ask on approach so a CLI installed meanwhile appears.
-                        let _ = view.requests.try_send(Request::RefreshAgents {
-                            folder: view.folder.clone(),
-                        });
-                    }
-                    cx.notify();
-                }
-            });
-        }));
     }
 
     /// The toolbar's worktree button and its list: above the button on the

@@ -17,8 +17,8 @@ pub(super) use dialog::{dialog, dialog_gave_back};
 pub(super) use icons::{Assets, Glyph};
 pub(super) use list_nav::digit_of;
 pub(super) use menu::{
-    At, Menu, MenuButton, MenuRow, Picked, active_row, close_menu, install_menus, menu_covers,
-    menu_layer, menu_open, menu_shows, show_flyout, show_menu, update_menu,
+    At, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, install_menus,
+    menu_covers, menu_layer, menu_open, menu_shows, show_flyout, show_menu, update_menu,
 };
 #[cfg(test)]
 pub(super) use theme::catalog;

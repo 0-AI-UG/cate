@@ -1,71 +1,48 @@
-//! The agents a new terminal can start as: a row of agent logos in the canvas
-//! toolbar. A pick creates a terminal that runs that agent instead of a shell.
+//! The agents a new terminal can start as, in the menu over the canvas
+//! toolbar's New terminal button. A pick creates a terminal that runs that
+//! agent instead of a shell.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::{agent_spawn::agent_logo, bind_button_action, worker::Request};
+use crate::native_ui::{
+    agent_spawn::agent_logo,
+    design::{self, Glyph, MenuRow, Picked},
+    shell::{OpenSettingsPage, SettingsPage},
+    worker::Request,
+};
 use cate_model::{AgentProvider, TERMINAL_DEFINITION};
 use cate_protocol::terminal_rpc::AgentSetupAction;
-use gpui_kit::{
-    AnyElement, Context, IntoElement, Role, Window,
-    base::Disableable,
-    component::{
-        Sizable,
-        button::{Button, ButtonVariants},
-    },
-    div, img,
-    prelude::*,
-    px,
-};
+use gpui_kit::{Context, Window};
 
 impl WorkspaceCanvas {
-    pub(super) fn agent_spawn_row(&self, cx: &Context<Self>) -> AnyElement {
-        let editable = self.editable_epoch().is_some();
-        let starting = self.agents.starting;
-        let row = div()
-            .id("canvas-agent-spawn")
-            .role(Role::Menu)
-            .aria_label("Start an agent")
-            .flex()
-            .items_center()
-            .gap(px(1.0))
-            .on_hover(cx.listener(|view, hovered: &bool, _, _| {
-                // Re-ask on approach so a CLI installed meanwhile appears.
-                if *hovered {
-                    let _ = view.requests.try_send(Request::RefreshAgents {
-                        folder: view.folder.clone(),
+    /// The agents that are ready, then where to set them up (legacy
+    /// `AgentSpawnFlyout`).
+    pub(super) fn agent_rows(&self, cx: &Context<Self>) -> Vec<Vec<MenuRow>> {
+        let enabled = self.editable_epoch().is_some() && self.agents.starting.is_none();
+        let agents = match &self.agents.agents {
+            None => vec![MenuRow::note("Checking agents")],
+            Some(agents) => agents
+                .iter()
+                .map(|&provider| {
+                    let name = provider.definition().display_name;
+                    let pick = cx.listener(move |view, _: &Picked, window, cx| {
+                        view.open_agent_terminal(provider, None, window, cx);
                     });
-                }
-            }));
-        let Some(agents) = self.agents.agents.as_ref() else {
-            return row.into_any_element();
+                    MenuRow::new(
+                        format!("canvas-new-agent-{}", provider.as_str()),
+                        name,
+                        pick,
+                    )
+                    .name(format!("New {name}"))
+                    .icon(design::RowIcon::Image(agent_logo(provider)))
+                    .enabled(enabled)
+                })
+                .collect(),
         };
-        row.children(agents.iter().map(|&provider| {
-            let name = format!("New {}", provider.definition().display_name);
-            bind_button_action(
-                Button::new(format!("canvas-new-agent-{}", provider.as_str()))
-                    .ghost()
-                    .small()
-                    .compact()
-                    .tooltip(name.clone())
-                    .accessibility_label(name)
-                    .loading(starting == Some(provider))
-                    .disabled(!editable || starting.is_some())
-                    .child(img(agent_logo(provider)).size(px(16.0)).flex_none()),
-                cx,
-                move |view, window, cx| view.spawn_agent(provider, window, cx),
-            )
-        }))
-        .into_any_element()
-    }
-
-    fn spawn_agent(
-        &mut self,
-        provider: AgentProvider,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_agent_terminal(provider, None, window, cx);
-        cx.stop_propagation();
+        let setup = MenuRow::new("canvas-agent-setup", "Set up agents", |_, window, cx| {
+            window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::Providers)), cx);
+        })
+        .icon(design::RowIcon::Glyph(Glyph::Settings2));
+        vec![agents, vec![setup]]
     }
 
     /// A new terminal that runs an agent CLI's installer or sign-in command

@@ -132,9 +132,8 @@ pub(super) struct DockState {
     pub detached_demand: BTreeMap<WindowId, DockDemand>,
     /// Where a just-detached window opens, in screen coordinates.
     pub detach_bounds: BTreeMap<WindowId, DisplayBounds>,
-    /// The agents pop-over of the toolbar's New terminal button.
-    pub agent_flyout: super::toolbar::HoverIntent,
-    pub agent_flyout_timer: Option<Task<()>>,
+    /// The agents menu of the toolbar's New terminal button.
+    pub agent_flyout: super::menu_flyout::FlyoutState,
     /// The toolbar's Keep Awake button: the runtime's request and its pop-over.
     pub keep_awake: super::keep_awake::KeepAwakeState,
 }

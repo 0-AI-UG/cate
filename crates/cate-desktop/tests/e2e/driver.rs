@@ -70,7 +70,7 @@ impl App {
         let base = Path::new("/tmp").canonicalize().unwrap();
         let fixture = TestRun::new_in(&base).unwrap();
         let root = fixture.root();
-        for folder in ["project", "home", "engines", "device"] {
+        for folder in ["project", "home", "engines", "device", "bin"] {
             fs::DirBuilder::new()
                 .mode(0o700)
                 .create(root.join(folder))
@@ -106,7 +106,10 @@ impl App {
             .arg(root)
             .args(["--shell", "/bin/sh", "--shell-home"])
             .arg(root.join("home"))
-            .arg("--shell-env=PATH=/usr/bin:/bin");
+            .arg(format!(
+                "--shell-env=PATH=/usr/bin:/bin:{}/bin",
+                root.display()
+            ));
         if let Some(script) = script {
             serve.args(["--shell-arg=-c", &format!("--shell-arg={script}")]);
         }
