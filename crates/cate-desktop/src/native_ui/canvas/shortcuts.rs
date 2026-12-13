@@ -76,6 +76,7 @@ impl WorkspaceCanvas {
                     .canvas()
                     .map(|canvas| canvas.nodes.keys().cloned().collect())
                     .unwrap_or_default();
+                self.dock_state.only_selected = true;
                 cx.notify();
             }
             DeleteSelection => {
@@ -128,7 +129,8 @@ impl WorkspaceCanvas {
             }
             Some(PlainKey::Activate) if self.selection.len() == 1 => {
                 let node = self.selection.first().cloned();
-                let Some(panel) = node.as_ref().and_then(|node| self.shown_panel_of(node)) else {
+                let Some(panel) = node.as_ref().and_then(|node| self.preferred_panel_of(node))
+                else {
                     return false;
                 };
                 match self.document.panels.get(&panel).map(|record| record.kind) {
@@ -220,6 +222,7 @@ impl WorkspaceCanvas {
         let rect = canvas.nodes[&next].rect;
         self.glide_on(rect, window);
         self.select_node(Some(next));
+        self.dock_state.only_selected = true;
         cx.notify();
     }
 
@@ -254,7 +257,7 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    /// Closes the shown tab of the single selected node's first stack.
+    /// Closes the panel the user works in of the single selected node.
     /// Delete closes the selected node's shown panel as its tab's × does:
     /// an unsaved Editor or a running terminal asks first.
     fn close_selected_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -262,11 +265,24 @@ impl WorkspaceCanvas {
             .selection
             .first()
             .filter(|_| self.selection.len() == 1)
-            .and_then(|node| self.shown_panel_of(node))
+            .and_then(|node| self.preferred_panel_of(node))
         else {
             return;
         };
         self.close(&[panel], window, cx);
+    }
+
+    /// The pane of `node` the user works in: the one last pressed while it
+    /// shows, else the first stack's tab (legacy `preferredLeaf`).
+    pub(super) fn preferred_panel_of(&self, node: &NodeId) -> Option<PanelId> {
+        let mut shown = Vec::new();
+        self.active_panels(&self.canvas()?.nodes.get(node)?.dock, &mut shown);
+        self.dock_state
+            .pressed_panes
+            .get(node)
+            .filter(|panel| shown.contains(panel))
+            .cloned()
+            .or_else(|| self.shown_panel_of(node))
     }
 
     /// The shown tab of `node`'s first stack.

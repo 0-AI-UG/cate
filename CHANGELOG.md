@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 
-- Going back to a Browser on its start page in the Rust desktop puts the keyboard in the address field, by a click on it or its tab, Reveal, Next or Previous Panel, or Enter on the selected panel.
+- Going back to a Browser on its start page in the Rust desktop puts the keyboard in the address field, by a click on it or its tab, also in a split or after selecting it with an arrow key, Reveal, Next or Previous Panel, or Enter on the selected panel.
 
 - Workspaces on another computer stand out in the Rust desktop sidebar, with a server or globe glyph and the computer's name. The list of workspaces running in the background is read again only while Cate is in front, and at once when you come back.
 

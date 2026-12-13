@@ -263,6 +263,7 @@ impl WorkspaceCanvas {
             .cloned();
         let beside_file = body.is_some();
         let wheel_node = node.clone();
+        let pressed = panel.clone();
         div()
             .id(format!("canvas-files-{}", panel.as_str()))
             .role(Role::Group)
@@ -279,7 +280,7 @@ impl WorkspaceCanvas {
                     if view.browser_surface.is_focused(window) {
                         view.focus.focus(window, cx);
                     }
-                    view.select_node(node.clone());
+                    view.select_pane(node.clone(), &pressed);
                     view.terminal_focus = None;
                     view.terminal_keys.observe(None);
                     view.terminal_ime.observe(None);

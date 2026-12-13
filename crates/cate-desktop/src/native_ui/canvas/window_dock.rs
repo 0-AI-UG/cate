@@ -73,6 +73,12 @@ pub(super) struct DockState {
     /// The panel the sidebar or palette revealed, with its node; Close
     /// Panel acts on it while that node stays the one selected.
     pub revealed: Option<(NodeId, PanelId)>,
+    /// The panel last pressed in each node: the first pane of a split node is
+    /// not always the one the user works in.
+    pub pressed_panes: BTreeMap<NodeId, PanelId>,
+    /// The selection came from an arrow key, a marquee, Shift or Select All,
+    /// so the user does not work in the selected node yet.
+    pub only_selected: bool,
     /// The panel a sidebar thread shows for the moment.
     pub peek: Option<super::peek::Peek>,
     /// Where the next created panel goes for a file drop.

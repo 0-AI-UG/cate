@@ -180,6 +180,13 @@ fn moved_group(group: &[CanvasRectChange], from: Rect, to: Rect) -> Vec<CanvasRe
 }
 
 impl WorkspaceCanvas {
+    /// Whether a press on `node` leaves the selection: the user works in it
+    /// already, or it moves with the other selected nodes.
+    fn works_in(&self, node: &NodeId) -> bool {
+        self.selection.contains(node)
+            && (self.selection.len() > 1 || !self.dock_state.only_selected)
+    }
+
     pub(super) fn begin_node_drag(
         &mut self,
         node: &NodeId,
@@ -194,7 +201,7 @@ impl WorkspaceCanvas {
         // A node locked on this client only takes the selection.
         if self.node_locked(node) {
             if edge.is_none() {
-                if !self.selection.contains(node) {
+                if !self.works_in(node) {
                     self.go_to_node(node);
                 }
                 self.terminal_focus = None;
@@ -284,7 +291,7 @@ impl WorkspaceCanvas {
             group,
             _activation: activation,
         });
-        if !self.selection.contains(node) {
+        if !self.works_in(node) {
             self.go_to_node(node);
         }
         self.terminal_focus = None;

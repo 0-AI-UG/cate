@@ -450,6 +450,9 @@ impl WorkspaceCanvas {
             self.dock_state
                 .node_order
                 .retain(|node| canvas.nodes.contains_key(node));
+            self.dock_state
+                .pressed_panes
+                .retain(|node, _| canvas.nodes.contains_key(node));
         } else {
             self.selection.clear();
         }
@@ -498,6 +501,7 @@ impl WorkspaceCanvas {
     /// Selects `node` alone and brings it to the front, like legacy focus.
     fn select_node(&mut self, node: Option<NodeId>) {
         self.dock_state.revealed = None;
+        self.dock_state.only_selected = false;
         self.selection.clear();
         if let Some(node) = &node {
             self.dock_state.node_order.raise(node);
@@ -505,20 +509,57 @@ impl WorkspaceCanvas {
         self.selection.extend(node);
     }
 
-    /// Selects `node` as the one the user works in now. A split node does not
-    /// say which of its panels that is.
-    fn go_to_node(&mut self, node: &NodeId) {
-        let before = self.focused_panel();
-        self.select_node(Some(node.clone()));
-        let lone = self.canvas().is_some_and(|canvas| {
-            matches!(
-                canvas.nodes.get(node).map(|node| &node.dock),
-                Some(Dock::Stack { .. })
-            )
-        });
-        if let Some(panel) = self.shown_panel_of(node).filter(|_| lone) {
-            self.return_to_browser(&panel, before.as_ref());
+    /// Selects the node of a panel the user pressed. A split node keeps that
+    /// panel as the one they work in (legacy `recordPressedLeaf`).
+    fn select_pane(&mut self, node: Option<NodeId>, panel: &PanelId) {
+        if let Some(node) = &node {
+            self.dock_state
+                .pressed_panes
+                .insert(node.clone(), panel.clone());
         }
+        self.select_node(node);
+    }
+
+    /// Selects `node` as the one the user works in now.
+    fn go_to_node(&mut self, node: &NodeId) {
+        if let Some(panel) = self.preferred_panel_of(node) {
+            self.go_to_pane(node, &panel);
+        } else {
+            self.select_node(Some(node.clone()));
+        }
+    }
+
+    fn go_to_pane(&mut self, node: &NodeId, panel: &PanelId) {
+        let before = self.active_panel();
+        self.select_pane(Some(node.clone()), panel);
+        self.return_to_browser(panel, before.as_ref());
+    }
+
+    /// A click on a node, in the content of `panel` when it names one.
+    fn click_node(
+        &mut self,
+        node: &NodeId,
+        panel: Option<&PanelId>,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.modifiers().shift {
+            if !self.selection.remove(node) {
+                self.selection.insert(node.clone());
+            }
+            self.dock_state.only_selected = true;
+        } else if let Some(panel) = panel {
+            self.go_to_pane(node, panel);
+        } else {
+            self.go_to_node(node);
+        }
+        self.terminal_focus = None;
+        self.terminal_keys.observe(None);
+        self.terminal_ime.observe(None);
+        self.focus.focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn canvas(&self) -> Option<&Canvas> {
@@ -1154,7 +1195,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_node(node.clone());
+        self.select_pane(node.clone(), id);
         if self.terminal_focus.as_ref() != Some(id) {
             self.terminal_keys.observe(None);
             self.terminal_ime.observe(None);
@@ -1614,19 +1655,7 @@ impl WorkspaceCanvas {
                             })
                         })
                         .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                            if event.modifiers().shift {
-                                if !view.selection.remove(&node_id) {
-                                    view.selection.insert(node_id.clone());
-                                }
-                            } else {
-                                view.go_to_node(&node_id);
-                            }
-                            view.terminal_focus = None;
-                            view.terminal_keys.observe(None);
-                            view.terminal_ime.observe(None);
-                            view.focus.focus(window, cx);
-                            cx.stop_propagation();
-                            cx.notify();
+                            view.click_node(&node_id, None, event, window, cx);
                         }))
                         // Keep terminal grids and browser viewport dimensions stable
                         // while the outer frame grows around the mounted dock.

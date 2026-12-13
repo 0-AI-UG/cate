@@ -1157,7 +1157,7 @@ impl WorkspaceCanvas {
                     && click_visual
                         .borrow_mut()
                         .take_primary_press(page.generation);
-                view.select_node(node.clone());
+                view.select_pane(node.clone(), &click_panel);
                 view.terminal_focus = None;
                 view.terminal_keys.observe(None);
                 view.retire_terminal_ime();

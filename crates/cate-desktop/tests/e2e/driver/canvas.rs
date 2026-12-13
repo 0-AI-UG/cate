@@ -1,6 +1,6 @@
 //! The canvas's own keys and controls.
 
-use super::App;
+use super::{App, MouseButton};
 use std::time::Duration;
 
 /// Waits until the zoom card shows this percent.
@@ -131,4 +131,102 @@ fn zoom_to_fit_enlarges_a_small_panel() {
             zoomed_to(&mut app, "110%");
         }
     }
+}
+
+/// Presses the empty part of the Browser's start page.
+fn press_start_page(app: &mut App) {
+    let page = app.wait_element("AXGroup", "Browser start page");
+    let at = (page.x + page.width / 2.0, page.y + page.height - 12.0);
+    app.press_at(MouseButton::Left, at);
+}
+
+/// Waits until the address field has the keyboard, or no longer has it.
+fn address_focused(app: &mut App, focused: bool, after: &str) {
+    app.wait_for(&format!("address focus {focused} after {after}"), |app| {
+        app.find("AXTextField", "Web address")
+            .filter(|field| field.focused == focused)
+    });
+}
+
+/// Electron: an arrow key only selects the node, and a press then activates it.
+#[test]
+fn a_press_on_a_start_page_selected_with_an_arrow_key_focuses_its_address() {
+    let mut app = App::start("browser-arrow-press", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Browser Panel");
+    app.wait_active("AXTextField", "Web address");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Create new files at position 1");
+    app.key("enter");
+    app.wait_element("AXTextField", "Filter files");
+    app.key("cmd-1");
+    standing_still(&mut app, "Untitled");
+    app.click("AXRadioButton", "Untitled");
+    address_focused(&mut app, false, "a press on Files");
+    app.key("cmd-down");
+    standing_still(&mut app, "Browser");
+    address_focused(&mut app, false, "the arrow key");
+    press_start_page(&mut app);
+    address_focused(&mut app, true, "a press on the selected start page");
+}
+
+/// Splits the pane of this tab; the new one offers the panel kinds.
+fn split_right(app: &mut App, tab: &str) {
+    let at = app.wait_element("AXRadioButton", tab).center();
+    app.press_at(MouseButton::Right, at);
+    app.click("AXMenuItem", "Split Right");
+}
+
+/// Electron focuses the pane that was pressed, not the first one.
+#[test]
+fn a_press_on_the_start_page_of_a_split_node_focuses_its_address() {
+    let mut app = App::start("browser-split-press", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXTextField", "Filter files");
+    split_right(&mut app, "Untitled");
+    app.wait_element("AXGroup", "Open a surface");
+    app.key("b");
+    address_focused(&mut app, true, "opening it");
+    app.click("AXTextField", "Filter files");
+    address_focused(&mut app, false, "a press on the other pane");
+    press_start_page(&mut app);
+    address_focused(&mut app, true, "a press on its start page");
+    // Empty canvas at the left of the node, then the node again.
+    let node = app.wait_element("AXGroup", "Canvas node title bar");
+    app.press_at(MouseButton::Left, (node.x - 40.0, node.y + 200.0));
+    address_focused(&mut app, false, "a press on the canvas");
+    press_start_page(&mut app);
+    address_focused(&mut app, true, "a press that activates the node");
+    // The pane last pressed is the one the user goes back to.
+    app.press_at(MouseButton::Left, (node.x - 40.0, node.y + 200.0));
+    address_focused(&mut app, false, "another press on the canvas");
+    app.key("ctrl-tab");
+    address_focused(&mut app, true, "Next Panel");
+}
+
+/// A dock and a detached window have no selected node.
+#[test]
+fn a_press_on_a_start_page_outside_the_canvas_focuses_its_address() {
+    let mut app = App::start("browser-dock-press", &[], None);
+    app.click("AXButton", "Files");
+    app.wait_element("AXTextField", "Filter files");
+    split_right(&mut app, "Untitled");
+    app.wait_element("AXGroup", "Open a surface");
+    app.key("b");
+    address_focused(&mut app, true, "opening it");
+    app.click("AXTextField", "Filter files");
+    address_focused(&mut app, false, "a press on the other pane");
+    press_start_page(&mut app);
+    address_focused(&mut app, true, "a press in the dock");
+    app.detach("Browser");
+    app.click("AXRadioButton", "Browser");
+    address_focused(&mut app, true, "a press on its tab in its own window");
+    press_start_page(&mut app);
+    address_focused(&mut app, true, "a press in its own window");
+    app.text("typed");
+    app.wait_for("the typed address", |app| {
+        app.find("AXTextField", "Web address")
+            .filter(|field| field.value == "typed")
+    });
 }

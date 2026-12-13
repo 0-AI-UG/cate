@@ -441,6 +441,7 @@ impl WorkspaceCanvas {
             });
             self.selection = base;
             self.selection.extend(hits.into_iter().flatten());
+            self.dock_state.only_selected = true;
             self.terminal_focus = None;
         }
         cx.notify();

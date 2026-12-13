@@ -264,7 +264,8 @@ impl WorkspaceCanvas {
 
     /// The panel the keyboard is in: the focused terminal or surface, else
     /// the panel the sidebar or palette revealed while its node stays the
-    /// one selected, else the shown tab of the one selected node.
+    /// one selected, else the panel last pressed in the one selected node, else
+    /// its shown tab.
     pub(in crate::native_ui) fn focused_panel(&self) -> Option<PanelId> {
         let selected = self.selection.first().filter(|_| self.selection.len() == 1);
         focused_panel(
@@ -272,8 +273,15 @@ impl WorkspaceCanvas {
             self.dock_state.surface_focus.as_ref(),
             self.dock_state.revealed.as_ref(),
             selected,
-            || selected.and_then(|node| self.shown_panel_of(node)),
+            || selected.and_then(|node| self.preferred_panel_of(node)),
         )
+    }
+
+    /// The focused panel, unless the user only selected its node.
+    pub(super) fn active_panel(&self) -> Option<PanelId> {
+        let working = self.terminal_focus.is_some() || self.dock_state.surface_focus.is_some();
+        self.focused_panel()
+            .filter(|_| working || !self.dock_state.only_selected)
     }
 }
 

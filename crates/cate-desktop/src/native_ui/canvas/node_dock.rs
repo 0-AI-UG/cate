@@ -13,8 +13,8 @@ use cate_model::{
     node_minimum,
 };
 use gpui_kit::{
-    AnyElement, Bounds, BoxShadow, Context, CursorStyle, Hsla, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Role, Subscription, Window, canvas,
+    AnyElement, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, Hsla, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role, Subscription, Window, canvas,
     component::{ActiveTheme, Icon},
     div, hsla, point,
     prelude::*,
@@ -478,11 +478,27 @@ impl WorkspaceCanvas {
             .child(bar)
             .child(
                 div()
+                    .id("dock-pane")
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
+                    .when_some(shown.cloned(), |pane, panel| {
+                        let node = owner.node().cloned();
+                        pane.on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                            match &node {
+                                Some(node) => {
+                                    view.click_node(node, Some(&panel), event, window, cx);
+                                }
+                                // A dock has no selection that names the panel.
+                                None => {
+                                    view.return_to_browser(&panel, None);
+                                    cx.notify();
+                                }
+                            }
+                        }))
+                    })
                     .child(body),
             )
             .into_any_element()
@@ -880,8 +896,13 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = self.focused_panel();
+        let before = self.active_panel();
         self.show_tab(stack, panel);
+        if let Some(node) = node {
+            self.dock_state
+                .pressed_panes
+                .insert(node.clone(), panel.clone());
+        }
         // A lone tab moves its node; another tab leaves its stack.
         match node {
             Some(node) if moves_node => self.begin_node_drag(node, None, event, window, cx),

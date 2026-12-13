@@ -145,7 +145,7 @@ impl WorkspaceCanvas {
     ) {
         // What a peek showed stays.
         self.dock_state.peek = None;
-        let before = self.focused_panel();
+        let before = self.active_panel();
         // Outermost first: the canvas tab selects its canvas.
         for (stack, panel) in plan.tabs.iter().rev() {
             self.show_tab(stack, panel);
