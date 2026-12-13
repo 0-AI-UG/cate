@@ -1,0 +1,1395 @@
+diff --git a/crates/cate-client/src/document.rs b/crates/cate-client/src/document.rs
+index 38ec9f033..a0d48ecd7 100644
+--- a/crates/cate-client/src/document.rs
++++ b/crates/cate-client/src/document.rs
+@@ -396,27 +396,11 @@ impl DocumentProjection {
+         if entry.accepted_once && matches!(entry.status.state, EditState::Accepted { .. }) {
+             return Ok(());
+         }
+-        if error == DocumentCommandError::TerminalCloseExpired
+-            && !entry.accepted_once
+-            && matches!(
+-                entry.batch.operations.as_slice(),
+-                [cate_model::Operation::CompareTerminalClosure { .. }]
+-            )
+-        {
+-            // A replacement runtime can reject the same exact inverse after
+-            // snapshot recovery has cleared the old layout stacks.
+-            self.layout
+-                .expire(entry.layout_direction, &entry.batch, entry.status.id);
+-            self.bytes -= self.journal.remove(index).expect("located edit").bytes;
+-            self.rebuild();
+-            return Ok(());
+-        }
+         entry.status.state = EditState::Queued;
+         match error {
+             DocumentCommandError::InvalidBatch(_)
+             | DocumentCommandError::Gone(_)
+-            | DocumentCommandError::DuplicateConflict
+-            | DocumentCommandError::TerminalCloseExpired => {
++            | DocumentCommandError::DuplicateConflict => {
+                 entry.definitively_rejected = true;
+                 entry.status.issue = Some(EditIssue::Rejected(error));
+             }
+@@ -695,7 +679,7 @@ impl DocumentProjection {
+                     entry.layout_direction = None;
+                 }
+             }
+-        } else if !same_epoch || counter != previous_counter {
++        } else if counter != previous_counter {
+             self.layout.clear();
+             for entry in &mut self.journal {
+                 entry.layout_direction = None;
+diff --git a/crates/cate-client/src/document/checkpoint.rs b/crates/cate-client/src/document/checkpoint.rs
+index 63b97a012..0edb0ed2c 100644
+--- a/crates/cate-client/src/document/checkpoint.rs
++++ b/crates/cate-client/src/document/checkpoint.rs
+@@ -149,7 +149,6 @@ impl DocumentProjection {
+                         DocumentCommandError::InvalidBatch(_)
+                             | DocumentCommandError::Gone(_)
+                             | DocumentCommandError::DuplicateConflict
+-                            | DocumentCommandError::TerminalCloseExpired
+                     ))
+                 )
+                 || (entry.definitively_rejected && status.key.is_none())
+diff --git a/crates/cate-client/src/document/layout_history.rs b/crates/cate-client/src/document/layout_history.rs
+index 6c6971543..bb0fb06ad 100644
+--- a/crates/cate-client/src/document/layout_history.rs
++++ b/crates/cate-client/src/document/layout_history.rs
+@@ -6,7 +6,8 @@ use cate_model::{
+ use std::collections::{BTreeMap, BTreeSet, VecDeque};
+ 
+ const MAX_HISTORY: usize = 64;
+-const MAX_INVERSE_BYTES: usize = 64 * 1024;
++/// Half the largest batch: an inverse has to be sent as one.
++const MAX_INVERSE_BYTES: usize = 512 * 1024;
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum LayoutHistoryDirection {
+@@ -24,32 +25,12 @@ pub struct LayoutHistoryState {
+ pub(super) struct LayoutHistory {
+     undo: VecDeque<Batch>,
+     redo: VecDeque<Batch>,
+-    expired: Option<LocalEditId>,
+ }
+ 
+ impl LayoutHistory {
+     pub(super) fn clear(&mut self) {
+         self.undo.clear();
+         self.redo.clear();
+-        self.expired = None;
+-    }
+-
+-    pub(super) fn expire(
+-        &mut self,
+-        direction: Option<LayoutHistoryDirection>,
+-        batch: &Batch,
+-        edit: LocalEditId,
+-    ) {
+-        if let Some(direction) = direction {
+-            let source = match direction {
+-                LayoutHistoryDirection::Undo => &mut self.undo,
+-                LayoutHistoryDirection::Redo => &mut self.redo,
+-            };
+-            if source.back() == Some(batch) {
+-                source.pop_back();
+-            }
+-        }
+-        self.expired = Some(edit);
+     }
+ 
+     pub(super) fn record(
+@@ -589,10 +570,6 @@ impl DocumentProjection {
+         }
+     }
+ 
+-    pub(crate) fn take_expired_layout_edit(&mut self) -> Option<LocalEditId> {
+-        self.layout.expired.take()
+-    }
+-
+     fn layout_history_pending(&self) -> bool {
+         self.journal.iter().any(|entry| {
+             !matches!(entry.status.state, EditState::Accepted { sequence, .. } if sequence <= self.confirmed.sequence)
+diff --git a/crates/cate-client/src/document_connection.rs b/crates/cate-client/src/document_connection.rs
+index 8dac5f42c..b5bd423ea 100644
+--- a/crates/cate-client/src/document_connection.rs
++++ b/crates/cate-client/src/document_connection.rs
+@@ -212,9 +212,6 @@ impl DocumentConnection {
+             .submit_layout_history(direction)
+             .map_err(DocumentConnectionIssue::Projection)
+     }
+-    pub fn take_expired_layout_edit(&mut self) -> Option<LocalEditId> {
+-        self.projection.as_mut()?.take_expired_layout_edit()
+-    }
+     pub fn withdraw(&mut self, id: LocalEditId) -> Result<(), DocumentConnectionIssue> {
+         self.projection
+             .as_mut()
+diff --git a/crates/cate-client/tests/document.rs b/crates/cate-client/tests/document.rs
+index 1ce6e2c58..8a44847d7 100644
+--- a/crates/cate-client/tests/document.rs
++++ b/crates/cate-client/tests/document.rs
+@@ -319,7 +319,8 @@ fn layout_history_survives_snapshot_gaps_with_only_peer_edits() {
+     for (epoch, author, preserves_history) in [
+         ("first", "remote", true),
+         ("first", "me", false),
+-        ("second", "remote", false),
++        ("second", "remote", true),
++        ("second", "me", false),
+     ] {
+         let mut client = seeded();
+         client.submit(title("mine")).unwrap();
+@@ -382,7 +383,7 @@ fn remote_changes_rebase_pending_edits_without_overwriting_confirmed_state() {
+ }
+ 
+ #[test]
+-fn replacement_runtime_retires_an_expired_terminal_inverse_after_history_reset() {
++fn an_undo_under_way_at_a_runtime_restart_is_sent_again_and_can_be_redone() {
+     let mut client = projection();
+     let mut terminal = create("terminal");
+     if let Operation::CreatePanel { panel, .. } = &mut terminal.operations[0] {
+@@ -400,7 +401,7 @@ fn replacement_runtime_retires_an_expired_terminal_inverse_after_history_reset()
+             .apply_event(applied(&request, request.key.counter))
+             .unwrap();
+     }
+-    let expired = client
++    client
+         .submit_layout_history(cate_client::LayoutHistoryDirection::Undo)
+         .unwrap();
+     let sent = client.next_request().unwrap().unwrap();
+@@ -408,19 +409,23 @@ fn replacement_runtime_retires_an_expired_terminal_inverse_after_history_reset()
+     replacement.epoch = EpochId::new("replacement").unwrap();
+     replacement.durable_through = replacement.sequence;
+     client.install_snapshot(replacement).unwrap();
+-    assert!(!client.layout_history().can_undo);
++    assert!(client.layout_history().can_undo);
+ 
+     let replay = client.next_request().unwrap().unwrap();
+     assert_ne!(replay.epoch, sent.epoch);
+     assert_eq!(replay.key, sent.key);
+     assert_eq!(replay.batch, sent.batch);
+     client
+-        .reject(&replay.key, DocumentCommandError::TerminalCloseExpired)
++        .apply_event(applied(&replay, replay.key.counter))
+         .unwrap();
+-    assert!(client.pending().all(|entry| entry.id != expired));
+-    assert_eq!(client.visible(), &client.confirmed().document);
+-    client.submit(create("new")).unwrap();
+-    assert_eq!(client.next_request().unwrap().unwrap().key, sent.key);
++    assert!(
++        client
++            .visible()
++            .panels
++            .contains_key(&PanelId::new("terminal").unwrap())
++    );
++    assert!(!client.layout_history().can_undo);
++    assert!(client.layout_history().can_redo);
+ }
+ 
+ #[test]
+diff --git a/crates/cate-client/tests/legacy_workspace_document_inverses.rs b/crates/cate-client/tests/legacy_workspace_document_inverses.rs
+index ecf41f27f..36e4cbb33 100644
+--- a/crates/cate-client/tests/legacy_workspace_document_inverses.rs
++++ b/crates/cate-client/tests/legacy_workspace_document_inverses.rs
+@@ -292,6 +292,29 @@ fn undoing_a_close_restores_every_kind_of_panel_in_one_step() {
+     assert!(after.panels.is_empty() && after.canvases.is_empty());
+ }
+ 
++#[test]
++fn a_crowded_canvas_comes_back_whole() {
++    let mut client = fixture();
++    let crowd = (0..250)
++        .map(|index| {
++            let id = format!("crowd-{index}");
++            Operation::CreatePanel {
++                id: panel_id(&id),
++                panel: panel(&id, PanelKind::Terminal),
++                target: PlacementTarget::CanvasNode {
++                    canvas: CanvasId::new("canvas").unwrap(),
++                    node: NodeId::new(id.as_str()).unwrap(),
++                    stack: dock_id(&format!("{id}-tabs")),
++                    rect: rect(1000.0 + f64::from(index) * 600.0, 0.0),
++                },
++            }
++        })
++        .collect();
++    apply_peer(&mut client, crowd);
++    let canvas = panel_id("show-canvas");
++    assert_undo_round_trip(&mut client, vec![Operation::RemovePanel { id: canvas }]);
++}
++
+ #[test]
+ fn a_canvas_closed_before_its_worktree_was_discarded_undoes_and_redoes() {
+     let mut client = fixture();
+diff --git a/crates/cate-desktop/src/document_session.rs b/crates/cate-desktop/src/document_session.rs
+index e5b6497aa..778a97c1d 100644
+--- a/crates/cate-desktop/src/document_session.rs
++++ b/crates/cate-desktop/src/document_session.rs
+@@ -2239,10 +2239,6 @@ impl LocalDocumentSession {
+         self.changed();
+         Ok(id)
+     }
+-    /// Returns the exact local inverse retired because its saved terminal expired.
+-    pub fn take_expired_layout_edit(&mut self) -> Option<LocalEditId> {
+-        self.core.take_expired_layout_edit()
+-    }
+     pub fn withdraw(&mut self, id: LocalEditId) -> Result<(), DocumentConnectionIssue> {
+         self.core.withdraw(id)?;
+         self.changed();
+diff --git a/crates/cate-desktop/src/native_ui/layout_session.rs b/crates/cate-desktop/src/native_ui/layout_session.rs
+index ea2acbd08..701741898 100644
+--- a/crates/cate-desktop/src/native_ui/layout_session.rs
++++ b/crates/cate-desktop/src/native_ui/layout_session.rs
+@@ -548,7 +548,6 @@ impl LayoutWrites {
+ 
+     fn reconcile_sent(&mut self, client: &mut LocalReconnectSession) -> Option<&'static str> {
+         let (epoch, edit) = self.sent.as_ref()?;
+-        let expired = client.take_expired_layout_edit() == Some(*edit);
+         let projection = client.session().core().projection()?;
+         let snapshot = projection.confirmed();
+         let entry = projection.pending().find(|entry| entry.id == *edit);
+@@ -556,9 +555,7 @@ impl LayoutWrites {
+         let waiting = entry.is_some_and(|entry| {
+             !matches!(entry.state, EditState::Accepted { sequence, .. } if sequence <= snapshot.sequence)
+         });
+-        let notice = if expired {
+-            Some("That terminal layout change has expired.")
+-        } else if rejected {
++        let notice = if rejected {
+             if client.withdraw(*edit).is_err() {
+                 return Some("The workspace could not reconcile a pending layout change.");
+             }
+diff --git a/crates/cate-desktop/src/native_ui/review_session.rs b/crates/cate-desktop/src/native_ui/review_session.rs
+index 0c0971b11..bb8278898 100644
+--- a/crates/cate-desktop/src/native_ui/review_session.rs
++++ b/crates/cate-desktop/src/native_ui/review_session.rs
+@@ -1,5 +1,7 @@
++use super::layout_session::LayoutEdits;
+ use cate_client::{
+-    AgentReviewQuery, AgentReviewReply, DocumentConnectionState, MAX_REVIEW_PANELS, TrustState,
++    AgentReviewQuery, AgentReviewReply, DocumentConnectionState, LocalEditId, MAX_REVIEW_PANELS,
++    TrustState,
+ };
+ use cate_desktop::LocalReconnectSession;
+ use cate_model::{Batch, Document, EpochId, Operation, PanelId, PanelKind, WorktreeId};
+@@ -209,6 +211,8 @@ impl ReviewScreens {
+ pub(super) struct ReviewSessions {
+     sessions: BTreeMap<PanelId, ReviewSession>,
+     screens: ReviewScreens,
++    /// Edits of the Reviews' records, also of panels no longer shown.
++    edits: LayoutEdits,
+ }
+ 
+ impl ReviewSessions {
+@@ -223,6 +227,7 @@ impl ReviewSessions {
+         layout_editable: bool,
+     ) {
+         let mut client = client;
++        self.edits.reconcile(client.as_deref_mut());
+         let wanted = &wanted[..wanted.len().min(MAX_REVIEW_PANELS)];
+         self.sessions.retain(|panel, _| wanted.contains(panel));
+         if let Some(client) = client.as_deref_mut() {
+@@ -257,12 +262,17 @@ impl ReviewSessions {
+     ) {
+         if let Some(session) = self.sessions.get_mut(panel) {
+             session.act(client, panel, action);
++            for edit in session.edits.drain(..) {
++                self.edits.track(Ok(edit));
++            }
+             self.sync();
+         }
+     }
+ 
+     fn sync(&mut self) {
+-        let Self { sessions, screens } = self;
++        let Self {
++            sessions, screens, ..
++        } = self;
+         screens
+             .panels
+             .retain(|panel, _| sessions.contains_key(panel));
+@@ -282,8 +292,8 @@ struct ReviewSession {
+     epoch: Option<EpochId>,
+     /// The checkout the panel works in; it shows only the edits made there.
+     checkout: Option<WorktreeId>,
+-    /// The source picked in each checkout (Electron's `worktreeStates`).
+-    picked: BTreeMap<Option<WorktreeId>, SessionId>,
++    /// Edits of the panel's record this session submitted.
++    edits: Vec<LocalEditId>,
+     cursors: Vec<u64>,
+     closed: Vec<SessionId>,
+     /// The recorded panel title of each `closed` source that has one.
+@@ -322,17 +332,16 @@ impl ReviewSession {
+         let same_review = self.epoch == epoch && self.screen.panel == ready_panel;
+         if !same_review || self.checkout != checkout {
+             let available = epoch.is_some();
+-            if !same_review {
+-                self.picked.clear();
+-            }
+             self.epoch = epoch;
+             self.screen = ReviewScreen {
+                 available,
+                 panel: ready_panel,
+-                source: self.picked.get(&checkout).cloned(),
+                 ..Default::default()
+             };
+             self.checkout = checkout;
++            self.screen.source = client
++                .as_deref()
++                .and_then(|client| self.picked(client, panel));
+             self.cursors.clear();
+             self.closed.clear();
+             self.closed_titles.clear();
+@@ -353,6 +362,7 @@ impl ReviewSession {
+         let Some(client) = client else {
+             return;
+         };
++        self.follow_source(client, panel);
+         if let Some(reply) = client.agent_review().take_reply(panel) {
+             self.screen.loading = false;
+             let loaded = self.in_flight.take();
+@@ -431,13 +441,15 @@ impl ReviewSession {
+                         self.screen.sources.iter().any(|row| row.id == *selected)
+                     }) =>
+             {
+-                match &source {
+-                    Some(source) => self.picked.insert(self.checkout.clone(), source.clone()),
+-                    None => self.picked.remove(&self.checkout),
++                let pick = Operation::SetReviewSource {
++                    id: panel.clone(),
++                    terminal: source.map(Into::into),
+                 };
+-                self.screen.source = source;
+-                self.cursors.clear();
+-                self.history(client, panel);
++                if self.submit(client, vec![pick]) {
++                    self.follow_source(client, panel);
++                } else {
++                    self.screen.error = Some("Review could not change its source.");
++                }
+             }
+             ReviewAction::Source(Some(source)) if self.screen.layout_editable => {
+                 self.follow(client, panel, source);
+@@ -513,17 +525,45 @@ impl ReviewSession {
+         let Some(checkout) = checkout.filter(|checkout| *checkout != self.checkout) else {
+             return;
+         };
+-        let moved = client.submit(Batch {
+-            operations: vec![Operation::SetPanelWorktree {
++        let moved = vec![
++            Operation::SetPanelWorktree {
+                 id: panel.clone(),
+-                worktree: checkout.clone(),
+-            }],
++                worktree: checkout,
++            },
++            Operation::SetReviewSource {
++                id: panel.clone(),
++                terminal: Some(source.into()),
++            },
++        ];
++        if !self.submit(client, moved) {
++            self.screen.error = Some("Review could not move to the agent's worktree.");
++        }
++    }
++
++    fn submit(&mut self, client: &mut LocalReconnectSession, operations: Vec<Operation>) -> bool {
++        let submitted = client.submit(Batch {
++            operations,
+             discard: Default::default(),
+         });
+-        if moved.is_ok() {
+-            self.picked.insert(checkout, source);
+-        } else {
+-            self.screen.error = Some("Review could not move to the agent's worktree.");
++        self.edits.extend(submitted.as_ref().ok());
++        submitted.is_ok()
++    }
++
++    /// The source in the panel's record for the checkout shown, this client's
++    /// own unconfirmed pick included.
++    fn picked(&self, client: &LocalReconnectSession, panel: &PanelId) -> Option<SessionId> {
++        let document = client.session().core().projection()?.visible();
++        let record = document.panels.get(panel)?;
++        record.review_source(self.checkout.as_ref()).map(Into::into)
++    }
++
++    /// Shows the source this client or another one picked.
++    fn follow_source(&mut self, client: &mut LocalReconnectSession, panel: &PanelId) {
++        let source = self.picked(client, panel);
++        if self.screen.source != source {
++            self.screen.source = source;
++            self.cursors.clear();
++            self.history(client, panel);
+         }
+     }
+ 
+diff --git a/crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs b/crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs
+index edf05ba91..fdbab5f2f 100644
+--- a/crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs
++++ b/crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs
+@@ -142,13 +142,11 @@ async fn settle_review(
+ }
+ 
+ #[tokio::test]
+-#[ignore = "gap: shared-review-filter-restored-after-undo"]
+ async fn undoing_a_shared_review_close_restores_its_selected_source_to_both_clients() {
+     review_source_survives_close(ReviewRestore::LayoutUndo).await;
+ }
+ 
+ #[tokio::test]
+-#[ignore = "gap: shared-review-filter-lost-on-document-reopen"]
+ async fn recreating_a_shared_review_from_its_record_restores_the_selected_source() {
+     review_source_survives_close(ReviewRestore::DocumentInverse).await;
+ }
+@@ -217,11 +215,14 @@ async fn review_source_survives_close(restore: ReviewRestore) {
+         .clone();
+     assert_eq!(source.panel, terminal);
+     review_a.act(&mut a, &panel, ReviewAction::Source(Some(source.clone())));
+-    settle_review(&mut review_a, &mut a, &panel, has_source).await;
+-    assert_eq!(
+-        review_a.screen().panel(&panel).unwrap().source.as_ref(),
+-        Some(&source)
+-    );
++    observe_sequence(&mut a, 2).await;
++    observe_sequence(&mut b, 2).await;
++    for (review, client) in [(&mut review_a, &mut a), (&mut review_b, &mut b)] {
++        settle_review(review, client, &panel, |screen| {
++            has_source(screen) && screen.source.as_ref() == Some(&source)
++        })
++        .await;
++    }
+     let before = a.session().core().projection().unwrap().confirmed().clone();
+ 
+     a.submit(Batch {
+diff --git a/crates/cate-desktop/src/reconnect.rs b/crates/cate-desktop/src/reconnect.rs
+index 461a832fb..216b4f63d 100644
+--- a/crates/cate-desktop/src/reconnect.rs
++++ b/crates/cate-desktop/src/reconnect.rs
+@@ -1394,9 +1394,6 @@ impl LocalReconnectSession {
+     ) -> Result<LocalEditId, DocumentConnectionIssue> {
+         self.session.submit_layout_history(direction)
+     }
+-    pub fn take_expired_layout_edit(&mut self) -> Option<LocalEditId> {
+-        self.session.take_expired_layout_edit()
+-    }
+     pub fn withdraw(&mut self, id: LocalEditId) -> Result<(), DocumentConnectionIssue> {
+         self.session.withdraw(id)
+     }
+diff --git a/crates/cate-engine/src/terminal_sessions/retention.rs b/crates/cate-engine/src/terminal_sessions/retention.rs
+index 163f97c58..af0d88748 100644
+--- a/crates/cate-engine/src/terminal_sessions/retention.rs
++++ b/crates/cate-engine/src/terminal_sessions/retention.rs
+@@ -55,7 +55,11 @@ pub(super) fn prepare(
+             }) {
+                 return Ok(None);
+             }
+-            let trust = ready(state).map_err(|_| unavailable())?.current();
++            // Without every final screen the panels come back as after any
++            // other close: the terminals are idle and open a new shell.
++            let Ok(trust) = ready(state).map(TrustHandle::current) else {
++                return Ok(None);
++            };
+             let retained: BTreeMap<_, _> = state
+                 .removed
+                 .iter()
+@@ -65,16 +69,16 @@ pub(super) fn prepare(
+                 || receipt.epoch != mutation.epoch
+                 || retained.len() != terminals.len()
+             {
+-                return Err(DocumentError::TerminalCloseExpired);
++                return Ok(None);
+             }
+             let mut panels = BTreeMap::new();
+             for (id, record) in terminals {
+-                let saved = retained
++                let Some(saved) = retained
+                     .get(id)
+-                    .ok_or(DocumentError::TerminalCloseExpired)?;
+-                if saved.trust != trust.cursor || saved.archive.record != *record {
+-                    return Err(DocumentError::TerminalCloseExpired);
+-                }
++                    .filter(|saved| saved.trust == trust.cursor && saved.archive.record == *record)
++                else {
++                    return Ok(None);
++                };
+                 panels.insert(id.clone(), saved.archive.can_continue);
+             }
+             return Ok(Some(Retention::Restore {
+@@ -114,7 +118,8 @@ pub(super) fn prepare(
+     for id in terminals {
+         let slot = state.sessions.get(id).ok_or_else(unavailable)?;
+         if expected.is_some_and(|receipt| slot.restored_from.as_ref() != Some(receipt)) {
+-            return Err(DocumentError::TerminalCloseExpired);
++            // It came back without its screen: an ordinary close.
++            return Ok(None);
+         }
+         let status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
+         let Status::Resource(process) = &*status else {
+diff --git a/crates/cate-engine/src/workspace/document.rs b/crates/cate-engine/src/workspace/document.rs
+index 138ede1b2..0ee08e435 100644
+--- a/crates/cate-engine/src/workspace/document.rs
++++ b/crates/cate-engine/src/workspace/document.rs
+@@ -1766,10 +1766,7 @@ impl Owner {
+                         },
+                         &mutation,
+                     )
+-                    .map_err(|error| match error {
+-                        DocumentError::TerminalCloseExpired => CommandError::TerminalCloseExpired,
+-                        other => CommandError::InvalidBatch(other.to_string()),
+-                    })
++                    .map_err(|error| CommandError::InvalidBatch(error.to_string()))
+             })
+             .transpose()?;
+         if caption_scope.is_some_and(|scope| !scope.current()) {
+diff --git a/crates/cate-engine/tests/trusted_processes.rs b/crates/cate-engine/tests/trusted_processes.rs
+index ef26885bb..0fff7e370 100644
+--- a/crates/cate-engine/tests/trusted_processes.rs
++++ b/crates/cate-engine/tests/trusted_processes.rs
+@@ -42,6 +42,8 @@ mod phase2_agent_api;
+ mod terminal_panel_contract;
+ #[path = "trusted_processes/terminal_scrollback.rs"]
+ mod terminal_scrollback;
++#[path = "trusted_processes/undo_after_restart.rs"]
++mod undo_after_restart;
+ #[path = "trusted_processes/user_git_setup.rs"]
+ mod user_git_setup;
+ #[path = "trusted_processes/workspace_default_shell.rs"]
+@@ -3583,7 +3585,7 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
+     use cate_client::{DocumentConnectionState, LayoutHistoryDirection as Direction};
+     use cate_desktop::LocalDocumentSession;
+     use cate_engine::{TerminalSessionError, TerminalSessionState};
+-    use cate_model::{Batch, ClientId, Operation, PanelId, TerminalCloseReceipt};
++    use cate_model::{Batch, ClientId, Operation, PanelId};
+     use cate_protocol::{Reply, RpcErrorCode, screen_rpc as screen};
+ 
+     async fn observe(session: &mut LocalDocumentSession, sequence: u64) {
+@@ -3607,7 +3609,6 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
+         let runtime = config.start_local_terminals().await.unwrap();
+         let sessions = runtime.terminal_sessions().unwrap();
+         let trust = runtime.trust();
+-        let epoch = runtime.endpoint().epoch().clone();
+         grant(&trust).await;
+         let (stop, stopped) = tokio::sync::oneshot::channel();
+         let serving = tokio::spawn(runtime.serve(async {
+@@ -3622,13 +3623,6 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
+         let panel = PanelId::new("retained-terminal").unwrap();
+         client.submit(terminal_panel_batch(&panel)).unwrap();
+         observe(&mut client, 1).await;
+-        let open_document = client
+-            .core()
+-            .projection()
+-            .unwrap()
+-            .confirmed()
+-            .document
+-            .clone();
+         let original = session_infos(&sessions).await.remove(0).id;
+         let terminal = loop {
+             match sessions
+@@ -3668,32 +3662,6 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
+         assert!(matches!(viewer.call::<screen::Next>(&old).await,
+             Reply::Error(error) if error.code == RpcErrorCode::Gone));
+         assert_eq!(trust.tracked_processes().unwrap(), 1);
+-        let closed = &client.core().projection().unwrap().confirmed().document;
+-        let mut stale = ScreenPeer::open(&config, Some(96), false).await;
+-        assert!(matches!(
+-            panel_change(
+-                &mut stale,
+-                &epoch,
+-                1,
+-                2,
+-                Batch {
+-                    operations: vec![Operation::CompareTerminalClosure {
+-                        closure: Box::new(open_document.terminal_closure(closed).unwrap()),
+-                        receipt: TerminalCloseReceipt {
+-                            epoch: epoch.clone(),
+-                            sequence: 1
+-                        },
+-                        reopen: true,
+-                    }],
+-                    discard: Default::default(),
+-                }
+-            )
+-            .await,
+-            cate_protocol::DocumentRpcResult::Rejected(
+-                cate_protocol::DocumentCommandError::TerminalCloseExpired
+-            )
+-        ));
+-
+         client.submit_layout_history(Direction::Undo).unwrap();
+         observe(&mut client, 3).await;
+         let restored = session_infos(&sessions).await.remove(0);
+@@ -3722,7 +3690,7 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
+         assert_eq!(twice.terminal, Some(terminal));
+         assert_eq!(trust.tracked_processes().unwrap(), 1);
+         client.disconnect();
+-        drop((viewer, stale));
++        drop(viewer);
+         stop.send(()).unwrap();
+         serving.await.unwrap().unwrap();
+     });
+@@ -3945,11 +3913,11 @@ fn recoverable_window_close_restores_finished_terminals_and_stateless_panels_ato
+ 
+ #[test]
+ fn evicted_terminal_window_undo_leaves_earlier_history_reachable() {
+-    use cate_client::{DocumentConnectionIssue, LayoutHistoryDirection as Direction};
++    use cate_client::LayoutHistoryDirection as Direction;
+     use cate_desktop::LocalDocumentSession;
+     use cate_engine::{TerminalSessionError, TerminalSessionState};
+     use cate_model::*;
+-    use cate_protocol::{DocumentCommandError, DocumentRpcResult};
++    use cate_protocol::DocumentRpcResult;
+ 
+     async fn observe(client: &mut LocalDocumentSession, sequence: u64) {
+         while client
+@@ -4076,37 +4044,32 @@ fn evicted_terminal_window_undo_leaves_earlier_history_reachable() {
+             sleep(Duration::from_millis(2)).await;
+         }
+ 
+-        let expired = client.submit_layout_history(Direction::Undo).unwrap();
+-        assert!(
+-            !client
+-                .core()
+-                .projection()
+-                .unwrap()
+-                .available_layout_history()
+-                .can_undo
+-        );
+-        assert_eq!(client.take_expired_layout_edit(), None);
+-        while client.core().issue().is_none() {
+-            client.step().await.unwrap();
+-        }
+-        assert_eq!(
+-            client.core().issue(),
+-            Some(&DocumentConnectionIssue::Domain(
+-                DocumentCommandError::TerminalCloseExpired
+-            ))
+-        );
+-        assert_eq!(client.take_expired_layout_edit(), Some(expired));
+-        assert_eq!(client.take_expired_layout_edit(), None);
+-        let projection = client.core().projection().unwrap();
+-        assert_eq!(projection.confirmed().sequence, 6);
+-        assert_eq!(projection.visible(), &projection.confirmed().document);
+-        assert!(!projection.visible().windows.contains_key(&window));
+-        assert!(projection.pending().all(|edit| edit.id != expired));
+-        assert!(!projection.layout_history().can_redo);
+-        assert!(projection.available_layout_history().can_undo);
+-        assert!(session_infos(&sessions).await.is_empty());
++        // Its screens are gone: the window comes back with idle terminals.
+         client.submit_layout_history(Direction::Undo).unwrap();
+         observe(&mut client, 7).await;
++        assert!(client.core().issue().is_none());
++        let projection = client.core().projection().unwrap();
++        assert!(projection.confirmed().document.windows.contains_key(&window));
++        let restored = session_infos(&sessions).await;
++        assert_eq!(restored.len(), 2);
++        assert!(restored.iter().all(|item| {
++            item.state == TerminalSessionState::Idle && item.terminal.is_none()
++        }));
++
++        // Closing again takes the idle terminals, and undo returns them.
++        for (direction, sequence, open) in [
++            (Direction::Redo, 8, 0),
++            (Direction::Undo, 9, 2),
++            (Direction::Redo, 10, 0),
++        ] {
++            client.submit_layout_history(direction).unwrap();
++            observe(&mut client, sequence).await;
++            assert_eq!(session_infos(&sessions).await.len(), open);
++        }
++        client.submit_layout_history(Direction::Undo).unwrap();
++        observe(&mut client, 11).await;
++        client.submit_layout_history(Direction::Undo).unwrap();
++        observe(&mut client, 12).await;
+         let projection = client.core().projection().unwrap();
+         assert_eq!(
+             projection.confirmed().document.panels[&surface].title,
+@@ -4114,7 +4077,7 @@ fn evicted_terminal_window_undo_leaves_earlier_history_reachable() {
+         );
+         assert_eq!(
+             projection.confirmed().client_counters[&ClientId::new("expiry-history").unwrap()],
+-            4
++            9
+         );
+         assert!(projection.layout_history().can_redo);
+         client.disconnect();
+diff --git a/crates/cate-engine/tests/trusted_processes/undo_after_restart.rs b/crates/cate-engine/tests/trusted_processes/undo_after_restart.rs
+new file mode 100644
+index 000000000..1de8d2f70
+--- /dev/null
++++ b/crates/cate-engine/tests/trusted_processes/undo_after_restart.rs
+@@ -0,0 +1,289 @@
++//! Undo of closed panels from a runtime that restarted since: the client keeps
++//! its history, and the runtime what the panels need (Electron
++//! `sessions/removed/`).
++
++use super::*;
++use cate_client::LayoutHistoryDirection as Direction;
++use cate_desktop::LocalDocumentSession;
++use cate_engine::{
++    ShellCandidate, ShellLaunchRequest, TerminalSessionState, TerminalSessions,
++    TerminalShellProfile,
++};
++use cate_model::*;
++use cate_protocol::{Reply, terminal_rpc as terminal};
++
++struct Serving {
++    sessions: TerminalSessions,
++    epoch: EpochId,
++    stop: tokio::sync::oneshot::Sender<()>,
++    task: tokio::task::JoinHandle<()>,
++}
++
++impl Serving {
++    async fn start(config: &EngineConfig, home: &Path, grants: bool) -> Self {
++        let runtime = config
++            .start_local_terminals_with_shell(TerminalShellProfile {
++                preferred: Some(ShellCandidate {
++                    program: "/bin/sh".into(),
++                    args: vec!["-i".into()],
++                }),
++                fallbacks: vec![],
++                home: home.to_owned(),
++                terminal_type: "xterm-256color".into(),
++                environment: BTreeMap::new(),
++            })
++            .await
++            .unwrap();
++        let sessions = runtime.terminal_sessions().unwrap();
++        let epoch = runtime.endpoint().epoch().clone();
++        if grants {
++            grant(&runtime.trust()).await;
++        }
++        let (stop, stopped) = tokio::sync::oneshot::channel();
++        let task = tokio::spawn(async move {
++            runtime
++                .serve(async {
++                    let _ = stopped.await;
++                })
++                .await
++                .unwrap();
++        });
++        Self {
++            sessions,
++            epoch,
++            stop,
++            task,
++        }
++    }
++
++    async fn stop(self) {
++        self.stop.send(()).unwrap();
++        self.task.await.unwrap();
++    }
++
++    /// Runs `line` in a new shell of `panel`.
++    async fn shell(&self, peer: &mut ScreenPeer, panel: &PanelId, line: &str) {
++        let session = session_infos(&self.sessions)
++            .await
++            .into_iter()
++            .find(|info| info.id.panel == *panel)
++            .unwrap()
++            .id;
++        let shell = self
++            .sessions
++            .launch_shell(ShellLaunchRequest {
++                session,
++                operation: 1,
++                size: cate_protocol::terminal_screen::Size {
++                    rows: 24,
++                    cols: 80,
++                    pixel_width: 0,
++                    pixel_height: 0,
++                },
++                history_lines: 0,
++                palette: terminal_options().palette,
++            })
++            .await
++            .unwrap();
++        let terminal::LaunchOutcome::Started { terminal } = shell.launch.outcome else {
++            panic!("shell fixture did not start");
++        };
++        let command = terminal::TerminalCommand {
++            epoch: self.epoch.clone(),
++            sequence: 1,
++            terminal,
++            action: terminal::TerminalAction::Input {
++                bytes: format!("{line}\n").into_bytes(),
++            },
++        };
++        assert!(matches!(
++            terminal_command(peer, &command).await,
++            Reply::Ok(_)
++        ));
++    }
++}
++
++async fn observe(client: &mut LocalDocumentSession, sequence: u64) -> Document {
++    timeout(Duration::from_secs(20), async {
++        while client
++            .core()
++            .projection()
++            .is_none_or(|p| p.confirmed().sequence < sequence)
++        {
++            client.step().await.unwrap();
++            assert!(
++                client.core().issue().is_none(),
++                "{:?}",
++                client.core().issue()
++            );
++        }
++    })
++    .await
++    .expect("the desktop observes the change");
++    client
++        .core()
++        .projection()
++        .unwrap()
++        .confirmed()
++        .document
++        .clone()
++}
++
++fn submit(client: &mut LocalDocumentSession, operations: Vec<Operation>) {
++    let batch = Batch {
++        operations,
++        discard: Default::default(),
++    };
++    client.submit(batch).unwrap();
++}
++
++fn create(id: &PanelId, kind: PanelKind, index: usize, fields: &[(&str, &str)]) -> Operation {
++    let stack = DockId::new("main").unwrap();
++    Operation::CreatePanel {
++        id: id.clone(),
++        panel: Panel {
++            kind,
++            title: id.as_str().into(),
++            canvas: None,
++            worktree: None,
++            fields: fields
++                .iter()
++                .map(|(name, value)| ((*name).into(), (*value).into()))
++                .collect(),
++        },
++        target: if index == 0 {
++            PlacementTarget::Window {
++                window: WindowId::main(),
++                stack,
++            }
++        } else {
++            PlacementTarget::Tab { stack, index }
++        },
++    }
++}
++
++#[test]
++fn undo_after_a_runtime_restart_restores_every_panel_and_opens_the_shell_in_its_last_folder() {
++    run(async {
++        let (fixture, config) = config();
++        let home = fixture.root().join("shell-home");
++        fs::create_dir(&home).unwrap();
++        let workspace = config.runtime.workspace().canonicalize().unwrap();
++        let deep = workspace.join("src/deep");
++        fs::create_dir_all(&deep).unwrap();
++        fs::write(workspace.join("notes.txt"), "notes\n").unwrap();
++
++        let serving = Serving::start(&config, &home, true).await;
++        let mut client = LocalDocumentSession::new(ClientId::new("restart-undo").unwrap());
++        client
++            .connect(&config.runtime.socket(), screen_declaration(171))
++            .await
++            .unwrap();
++        observe(&mut client, 0).await;
++        let [editor, browser, review, shell, done] =
++            ["editor", "browser", "review", "shell", "done"]
++                .map(|name| PanelId::new(name).unwrap());
++        submit(
++            &mut client,
++            vec![
++                create(&editor, PanelKind::Editor, 0, &[("filePath", "notes.txt")]),
++                create(&browser, PanelKind::Browser, 1, &[]),
++                create(&review, PanelKind::Review, 2, &[]),
++                create(&shell, PanelKind::Terminal, 3, &[]),
++                create(&done, PanelKind::Terminal, 4, &[]),
++            ],
++        );
++        observe(&mut client, 1).await;
++        let source = session_infos(&serving.sessions)
++            .await
++            .into_iter()
++            .find(|info| info.id.panel == shell)
++            .unwrap()
++            .id;
++        submit(
++            &mut client,
++            vec![
++                Operation::EditBrowser {
++                    id: browser.clone(),
++                    operation: BrowserTabOperation::Open {
++                        url: Some("https://example.com/second".into()),
++                    },
++                },
++                Operation::SetReviewSource {
++                    id: review.clone(),
++                    terminal: Some(source.into()),
++                },
++            ],
++        );
++        let open = observe(&mut client, 2).await;
++
++        let mut peer = ScreenPeer::open(&config, Some(172), false).await;
++        serving.shell(&mut peer, &shell, "cd src/deep").await;
++        serving.shell(&mut peer, &done, "exit").await;
++        let saved = config.runtime.directory().join("terminal-directories.json");
++        timeout(Duration::from_secs(30), async {
++            while !fs::read_to_string(&saved).is_ok_and(|text| text.contains("src/deep"))
++                || !session_infos(&serving.sessions)
++                    .await
++                    .iter()
++                    .any(|info| info.state == TerminalSessionState::Exited)
++            {
++                terminal_catalog(&mut peer).await;
++                sleep(Duration::from_millis(200)).await;
++            }
++        })
++        .await
++        .expect("the shell's folder is saved and the other one ends");
++        submit(
++            &mut client,
++            vec![Operation::CloseRecoverableTerminal { id: done.clone() }],
++        );
++        observe(&mut client, 3).await;
++        for (index, id) in [&shell, &review, &browser, &editor].into_iter().enumerate() {
++            submit(&mut client, vec![Operation::RemovePanel { id: id.clone() }]);
++            observe(&mut client, 4 + index as u64).await;
++        }
++        drop(peer);
++        client.disconnect();
++        serving.stop().await;
++
++        let serving = Serving::start(&config, &home, false).await;
++        client
++            .connect(&config.runtime.socket(), screen_declaration(171))
++            .await
++            .unwrap();
++        while client.core().projection().unwrap().confirmed().epoch != serving.epoch {
++            client.step().await.unwrap();
++        }
++        assert!(observe(&mut client, 7).await.panels.is_empty());
++        for sequence in 8..=12 {
++            client.submit_layout_history(Direction::Undo).unwrap();
++            observe(&mut client, sequence).await;
++        }
++        assert_eq!(observe(&mut client, 12).await, open);
++        assert!(
++            session_infos(&serving.sessions)
++                .await
++                .iter()
++                .all(|info| info.state == TerminalSessionState::Idle)
++        );
++
++        let mut peer = ScreenPeer::open(&config, Some(172), false).await;
++        let marker = deep.join("started-here");
++        serving.shell(&mut peer, &shell, "pwd > started-here").await;
++        timeout(Duration::from_secs(20), async {
++            while !fs::read_to_string(&marker).is_ok_and(|text| text.ends_with('\n')) {
++                sleep(Duration::from_millis(50)).await;
++            }
++        })
++        .await
++        .expect("the shell starts in its last folder");
++        assert_eq!(
++            fs::read_to_string(&marker).unwrap().trim_end(),
++            deep.to_str().unwrap()
++        );
++        drop(peer);
++        client.disconnect();
++        serving.stop().await;
++    });
++}
+diff --git a/crates/cate-model/src/document/mod.rs b/crates/cate-model/src/document/mod.rs
+index 0b1725810..f173ff3c4 100644
+--- a/crates/cate-model/src/document/mod.rs
++++ b/crates/cate-model/src/document/mod.rs
+@@ -21,7 +21,6 @@ pub enum DocumentError {
+     /// worktree that no longer exists (legacy `gone`).
+     Gone(&'static str),
+     GuardRejected,
+-    TerminalCloseExpired,
+ }
+ impl fmt::Display for DocumentError {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+@@ -31,7 +30,6 @@ impl fmt::Display for DocumentError {
+                 f.write_str(reason)
+             }
+             Self::GuardRejected => f.write_str("document change rejected by a resource guard"),
+-            Self::TerminalCloseExpired => f.write_str("retained terminal close expired"),
+         }
+     }
+ }
+diff --git a/crates/cate-model/src/document/operations.rs b/crates/cate-model/src/document/operations.rs
+index 003dccfc8..0327e7489 100644
+--- a/crates/cate-model/src/document/operations.rs
++++ b/crates/cate-model/src/document/operations.rs
+@@ -126,6 +126,12 @@ pub enum Operation {
+         id: PanelId,
+         mode: crate::relations::RelationContextMode,
+     },
++    /// Pick whose recorded edits a Review shows in its checkout, or those of
++    /// every terminal there.
++    SetReviewSource {
++        id: PanelId,
++        terminal: Option<crate::ReviewedTerminal>,
++    },
+     SetNodeRect {
+         canvas: CanvasId,
+         node: NodeId,
+@@ -590,6 +596,11 @@ impl Document {
+                     }
+                 }
+             }
++            Operation::SetReviewSource { id, terminal } => self
++                .panels
++                .get_mut(id)
++                .ok_or(gone("panel does not exist"))?
++                .set_review_source(terminal.as_ref())?,
+             Operation::SetNodeRect { canvas, node, rect } => {
+                 self.canvases
+                     .get_mut(canvas)
+diff --git a/crates/cate-model/src/lib.rs b/crates/cate-model/src/lib.rs
+index 3e14e428a..d50e6519c 100644
+--- a/crates/cate-model/src/lib.rs
++++ b/crates/cate-model/src/lib.rs
+@@ -39,6 +39,9 @@ pub use panels::{
+     TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, node_minimum, valid_agent_title,
+ };
+ 
++mod review;
++pub use review::{MAX_REVIEW_SOURCES, ReviewedTerminal};
++
+ /// The directional relation graph and the prompt context it makes.
+ pub mod relations;
+ 
+diff --git a/crates/cate-model/src/panels.rs b/crates/cate-model/src/panels.rs
+index 32a223da2..708ce6431 100644
+--- a/crates/cate-model/src/panels.rs
++++ b/crates/cate-model/src/panels.rs
+@@ -439,7 +439,7 @@ pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
+     can_live_on_canvas: true,
+     placeholder: false,
+     creation_order: Some(4),
+-    validate_fields: no_fields,
++    validate_fields: crate::review::validate_fields,
+     icon: "git-compare",
+     switches_worktree: true,
+     navigable: true,
+diff --git a/crates/cate-model/src/review.rs b/crates/cate-model/src/review.rs
+new file mode 100644
+index 000000000..00a20c14d
+--- /dev/null
++++ b/crates/cate-model/src/review.rs
+@@ -0,0 +1,170 @@
++//! The recorded edits a Review shows: one terminal's, or all of them, for
++//! each checkout the panel has been in (Electron `ReviewState`).
++
++use crate::{DocumentError, EpochId, Panel, PanelId, PanelKind, WorktreeId};
++use serde::{Deserialize, Serialize};
++use serde_json::Value;
++use std::collections::{BTreeMap, BTreeSet};
++
++const SOURCES: &str = "sources";
++/// The checkouts one Review remembers; the one picked longest ago goes first.
++pub const MAX_REVIEW_SOURCES: usize = 64;
++
++/// The terminal session whose recorded edits a Review shows. It can have
++/// ended, with its panel or with its runtime: the edits stay recorded.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct ReviewedTerminal {
++    pub epoch: EpochId,
++    pub panel: PanelId,
++    pub generation: u64,
++}
++
++#[derive(Clone, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Picked {
++    /// Absent for the primary checkout.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    worktree: Option<WorktreeId>,
++    terminal: ReviewedTerminal,
++}
++
++fn picked(fields: &BTreeMap<String, Value>) -> Result<Vec<Picked>, DocumentError> {
++    let invalid = || DocumentError::InvalidOperation("review only accepts its picked sources");
++    let Some(value) = fields.get(SOURCES) else {
++        return if fields.is_empty() {
++            Ok(Vec::new())
++        } else {
++            Err(invalid())
++        };
++    };
++    let picked = Vec::<Picked>::deserialize(value).map_err(|_| invalid())?;
++    let checkouts: BTreeSet<_> = picked.iter().map(|entry| &entry.worktree).collect();
++    if fields.len() != 1
++        || picked.is_empty()
++        || picked.len() > MAX_REVIEW_SOURCES
++        || checkouts.len() != picked.len()
++        || picked.iter().any(|entry| entry.terminal.generation == 0)
++    {
++        return Err(invalid());
++    }
++    Ok(picked)
++}
++
++pub(crate) fn validate_fields(fields: &BTreeMap<String, Value>) -> Result<(), DocumentError> {
++    picked(fields).map(|_| ())
++}
++
++impl Panel {
++    /// The terminal this Review shows the edits of in `checkout`; `None`
++    /// shows those of every terminal there.
++    pub fn review_source(&self, checkout: Option<&WorktreeId>) -> Option<ReviewedTerminal> {
++        if self.kind != PanelKind::Review {
++            return None;
++        }
++        picked(&self.fields)
++            .ok()?
++            .into_iter()
++            .find(|entry| entry.worktree.as_ref() == checkout)
++            .map(|entry| entry.terminal)
++    }
++
++    /// Picks the source for the checkout the Review is in.
++    pub(crate) fn set_review_source(
++        &mut self,
++        terminal: Option<&ReviewedTerminal>,
++    ) -> Result<(), DocumentError> {
++        if self.kind != PanelKind::Review {
++            return Err(DocumentError::InvalidOperation(
++                "only a review has a source",
++            ));
++        }
++        let mut entries = picked(&self.fields)?;
++        entries.retain(|entry| entry.worktree != self.worktree);
++        if let Some(terminal) = terminal {
++            if entries.len() == MAX_REVIEW_SOURCES {
++                entries.remove(0);
++            }
++            entries.push(Picked {
++                worktree: self.worktree.clone(),
++                terminal: terminal.clone(),
++            });
++        }
++        self.fields.clear();
++        if !entries.is_empty() {
++            let value = serde_json::to_value(entries).expect("review sources are plain JSON");
++            self.fields.insert(SOURCES.into(), value);
++        }
++        validate_fields(&self.fields)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn terminal(panel: &str) -> ReviewedTerminal {
++        ReviewedTerminal {
++            epoch: EpochId::new("epoch").unwrap(),
++            panel: PanelId::new(panel).unwrap(),
++            generation: 1,
++        }
++    }
++
++    #[test]
++    fn each_checkout_keeps_its_own_source_up_to_a_bound() {
++        let mut review = Panel {
++            kind: PanelKind::Review,
++            title: "Review".into(),
++            canvas: None,
++            worktree: None,
++            fields: BTreeMap::new(),
++        };
++        review.set_review_source(Some(&terminal("first"))).unwrap();
++        let checkout = WorktreeId::new("checkout").unwrap();
++        review.worktree = Some(checkout.clone());
++        review.set_review_source(Some(&terminal("second"))).unwrap();
++        assert_eq!(review.review_source(None), Some(terminal("first")));
++        assert_eq!(
++            review.review_source(Some(&checkout)),
++            Some(terminal("second"))
++        );
++
++        review.set_review_source(None).unwrap();
++        assert_eq!(review.review_source(Some(&checkout)), None);
++        for index in 0..MAX_REVIEW_SOURCES {
++            review.worktree = Some(WorktreeId::new(format!("checkout-{index}")).unwrap());
++            review.set_review_source(Some(&terminal("many"))).unwrap();
++        }
++        assert_eq!(review.review_source(None), None, "the oldest went");
++        review.worktree = None;
++        for index in 0..MAX_REVIEW_SOURCES {
++            review.worktree = Some(WorktreeId::new(format!("checkout-{index}")).unwrap());
++            review.set_review_source(None).unwrap();
++        }
++        assert!(review.fields.is_empty());
++
++        review.kind = PanelKind::Browser;
++        assert!(review.set_review_source(Some(&terminal("none"))).is_err());
++    }
++
++    #[test]
++    fn only_picked_sources_are_valid_fields() {
++        let picked = |generation: u64| {
++            serde_json::json!({
++                "terminal": { "epoch": "epoch", "panel": "agent", "generation": generation }
++            })
++        };
++        let fields = |name: &str, value: Value| BTreeMap::from([(name.to_owned(), value)]);
++        assert!(validate_fields(&fields(SOURCES, Value::Array(vec![picked(1)]))).is_ok());
++        for refused in [
++            fields(SOURCES, Value::Array(Vec::new())),
++            fields(SOURCES, Value::Array(vec![picked(0)])),
++            fields(SOURCES, Value::Array(vec![picked(1), picked(2)])),
++            fields(SOURCES, Value::Null),
++            fields("other", Value::Null),
++        ] {
++            assert!(validate_fields(&refused).is_err(), "{refused:?}");
++        }
++    }
++}
+diff --git a/crates/cate-protocol/src/document.rs b/crates/cate-protocol/src/document.rs
+index 772ae7b17..3c38280df 100644
+--- a/crates/cate-protocol/src/document.rs
++++ b/crates/cate-protocol/src/document.rs
+@@ -137,7 +137,6 @@ pub enum DocumentCommandError {
+     InvalidBatch(String),
+     /// The batch names a document target that no longer exists.
+     Gone(String),
+-    TerminalCloseExpired,
+     LimitExceeded,
+     PersistenceBlocked,
+     PersistenceFailure,
+diff --git a/crates/cate-protocol/src/terminal_rpc.rs b/crates/cate-protocol/src/terminal_rpc.rs
+index f6fca30b0..ce121232e 100644
+--- a/crates/cate-protocol/src/terminal_rpc.rs
++++ b/crates/cate-protocol/src/terminal_rpc.rs
+@@ -235,6 +235,24 @@ impl SessionId {
+         self.generation != 0
+     }
+ }
++impl From<SessionId> for cate_model::ReviewedTerminal {
++    fn from(id: SessionId) -> Self {
++        Self {
++            epoch: id.epoch,
++            panel: id.panel,
++            generation: id.generation,
++        }
++    }
++}
++impl From<cate_model::ReviewedTerminal> for SessionId {
++    fn from(terminal: cate_model::ReviewedTerminal) -> Self {
++        Self {
++            epoch: terminal.epoch,
++            panel: terminal.panel,
++            generation: terminal.generation,
++        }
++    }
++}
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+ pub enum SessionState {
+diff --git a/docs/architecture.md b/docs/architecture.md
+index e0228f802..e782d8d47 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -1824,8 +1824,9 @@ all files. Failures show inline with Retry; diff and history pages use the
+ Pagination control. Sources show terminal titles, closed ones their recorded
+ title, never panel, epoch or generation IDs. A Review shows only the edits recorded
+ by terminals of its own checkout. The runtime records each edit's checkout and
+-applies that filter, so history pages and prompts contain no others. Clients
+-remember the picked source per checkout. Choosing a terminal of another checkout
++applies that filter, so history pages and prompts contain no others. The panel's
++record keeps the picked source per checkout: every client shows it, and it
++survives a restart and an undone close. Choosing a terminal of another checkout
+ moves the Review there. Reviewers start through the
+ ordinary agent launcher and report in their terminal conversation. There is no
+ separate Review API, review-comment store or completion protocol. General Git comparisons remain in
+@@ -1995,9 +1996,9 @@ in bounded undo/redo stacks. Undo submits a new operation and skips fields
+ subsequently changed by others. It never undoes resource execution. Text undo is
+ participant-local within the collaborative buffer and cannot revert another
+ participant's concurrent edits.
+-After reconnect, a same-epoch snapshot may preserve layout history when the
+-client counter is unchanged. Missing local edits or a changed runtime epoch
+-invalidate the affected history when the client cannot recover the operations.
++After reconnect, a snapshot preserves layout history when the client counter is
++unchanged, also from a runtime that restarted. Missing or unseen local edits
++invalidate the history, because the client cannot recover their operations.
+ Canvas geometry inverses compare each changed coordinate and dimension against
+ its confirmed value at application time. Missing nodes and mismatched fields are
+ left alone. Redo captures the fields the inverse actually changed.
+@@ -2024,13 +2025,16 @@ terminal starts a new shell in the last known folder. An agent that still ran
+ at the close continues its session in the restored terminal; when that session
+ cannot be continued, the terminal starts a shell. Only a finished terminal
+ closed on its own, or in a window of such panels, also gets its final screen
+-back. Redo is a removal
++back. The runtime keeps the last four such screens in memory. When one is gone,
++after newer closes or a restart, the terminal comes back with a new shell in
++its last folder instead. A restart also ends the kept agent sessions, so that
++an agent's terminal opens a shell then, as in Electron. Redo is a removal
+ without answers, so the runtime refuses it while a program runs or text is
+ unsaved. Undoing the creation of a panel that owns a resource is not offered.
+ Newer panel or dock changes can block undo and redo.
+-If the runtime rejects a terminal inverse because its close receipt is no
+-longer valid, the client reports the rejection and drops that history entry.
+-The document and other history entries are preserved.
++What a panel showed returns with its record: an Editor's file, a Browser's tabs,
++pages, pins and viewport, and a Review's sources. A page's own back and forward
++history belongs to the live page and ends with it, as in Electron.
+ Connected text undo submits an inverse for a confirmed change by the same
+ participant. The inverse has its own causal identity and can itself be reversed
+ for redo. An ambiguous overlap leaves the shared draft intact.
+diff --git a/docs/rust-rewrite.md b/docs/rust-rewrite.md
+index 8e3d70802..3304b987a 100644
+--- a/docs/rust-rewrite.md
++++ b/docs/rust-rewrite.md
+@@ -441,8 +441,7 @@ The canvas and dock toolbars expose workspace layout undo and redo.
+ Command-Z and Shift-Command-Z reach layout history while the canvas has
+ focus. Terminal, text and relation input keep their keyboard ownership.
+ Availability comes from the confirmed client history and the live trusted
+-workspace epoch. The worker waits for the current inverse and reports an
+-expired terminal restore by its exact local edit ID.
++workspace epoch. The worker waits for the current inverse.
+ 
+ ### Move, resize and arrange
+ 
+@@ -1175,7 +1174,7 @@ the same record leaves an inverse without effect.
+ | Change | Inverse |
+ | --- | --- |
+ | Canvas geometry | Restores recorded geometry; a peer's different value is kept, even on retry. |
+-| Panel moves (single or batch, collapsed splits, detached windows, canvas nodes) | Compares and restores all affected roots atomically; keeps geometry when a node survives; skipped after a newer dock edit on either root; omitted if it cannot preserve unselected panels' layout. Up to 64 KiB each. |
++| Panel moves (single or batch, collapsed splits, detached windows, canvas nodes) | Compares and restores all affected roots atomically; keeps geometry when a node survives; skipped after a newer dock edit on either root; omitted if it cannot preserve unselected panels' layout. Up to 512 KiB each, as every inverse. |
+ | Split resize | Only while child order and weights match. Combined with placement/geometry inverses in one entry; the ratio inverse runs first on a shared, compatible split. |
+ | Title, relation add/remove | Compares the confirmed title or full relation; missing endpoints skip; redo records only what applied. |
+ | Create stateless Surface/Canvas | Conditional close; redo reopens. Resource-owning panels get no inverse, since undo never stops resource execution. |
+@@ -1192,14 +1191,14 @@ screen identifier keeps naming the retained screen and old views stay retired.
+ Ordinary closes release leases. Restart, trust changes and eviction can invalidate
+ retained output. Restored command sessions keep one explicit shell continuation
+ and start with fresh receipt counters. Screen transfer retires the source view so
+-cached frames cannot replay. An expired close receipt is a typed rejection: its
+-history entry is removed, document and counter are untouched, older history stays
+-usable.
++cached frames cannot replay. Without its retained output a closure reopens as
++any other does: the terminals come back idle and open a new shell in their last
++folder. Closing them again is then an ordinary close.
+ 
+ History clears when a newer snapshot bypasses the ordered evidence. The Unix
+ reconnect owner exposes the same history submission. On snapshot fallback, layout
+-inverses survive if epoch and local counter are unchanged; a new epoch or unseen
+-local operations clear history.
++inverses survive if the local counter is unchanged, also from a new runtime
++epoch; missing or unseen local operations clear history.
+ 
+ ### Document connection controller
+ 

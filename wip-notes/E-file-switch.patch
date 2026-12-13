@@ -1,0 +1,264 @@
+diff --git a/crates/cate-desktop/src/native_ui/canvas/closing.rs b/crates/cate-desktop/src/native_ui/canvas/closing.rs
+index f785134a5..ac2db70e2 100644
+--- a/crates/cate-desktop/src/native_ui/canvas/closing.rs
++++ b/crates/cate-desktop/src/native_ui/canvas/closing.rs
+@@ -13,9 +13,12 @@ use super::{
+     terminal_close::{close_question, closes_recoverably},
+     worktree_tab_switch::{switch_operation, switch_question},
+ };
+-use crate::native_ui::worker::{CloseOutcome, Request};
++use crate::native_ui::{
++    files::file_title,
++    worker::{CloseOutcome, Request},
++};
+ use cate_model::{
+-    Batch, Discard, Document, EpochId, Operation, Panel, PanelId, PanelKind, Placement,
++    Batch, Discard, Document, EpochId, FilePath, Operation, Panel, PanelId, PanelKind, Placement,
+     PlacementTarget, WindowId, WorktreeId,
+ };
+ use cate_protocol::{CloseBlocker, ClosingWork};
+@@ -326,6 +329,42 @@ impl WorkspaceCanvas {
+         .detach();
+     }
+ 
++    /// Shows `path` in Files `panel` instead of the file it shows now, after
++    /// asking about unsaved text there (Electron `EditorView` `openFiles`).
++    pub(in crate::native_ui) fn open_file_in_panel(
++        &mut self,
++        panel: &PanelId,
++        path: FilePath,
++        line: Option<u32>,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        let panel = panel.clone();
++        let turn = Arc::clone(&self.closes.turn);
++        cx.spawn_in(window, async move |view, cx| {
++            let _turn = turn.lock().await;
++            match change_file(&view, &panel, &path, cx).await {
++                Ok(()) if line.is_some() => {
++                    let _ = view.update(cx, |view, _| {
++                        view.requests.try_send(Request::RevealCanvasFile {
++                            folder: view.folder.clone(),
++                            panel,
++                            path,
++                            line,
++                        })
++                    });
++                }
++                Ok(()) => {}
++                Err(stop) => {
++                    let _ = cx.update(|window, cx| {
++                        stop.show("Could not switch files", window, cx);
++                    });
++                }
++            }
++        })
++        .detach();
++    }
++
+     /// Asks about the programs and unsaved files of the panels bound to
+     /// `worktree` before it is discarded. `None` means Cancel: the worktree
+     /// stays, and a failure was already shown. Pass the map on to the removal
+@@ -515,6 +554,59 @@ async fn switch(
+     ))
+ }
+ 
++async fn change_file(
++    view: &WeakEntity<WorkspaceCanvas>,
++    panel: &PanelId,
++    path: &FilePath,
++    cx: &mut AsyncWindowContext,
++) -> Result<(), Stop> {
++    let mut answers = BTreeMap::new();
++    for _ in 0..ROUNDS {
++        let epoch = epoch(view, cx)?;
++        let record = |cx: &AsyncWindowContext| {
++            view.read_with(cx, |view, _| view.document.panels.get(panel).cloned())
++                .ok()
++                .flatten()
++                .filter(|record| record.kind == PanelKind::Editor)
++                .ok_or(Stop::Kept)
++        };
++        let before = record(cx)?;
++        if before.editor_file_path().as_ref() == Some(path) {
++            return Ok(());
++        }
++        let panels = std::slice::from_ref(panel);
++        let discard = ask(view, &epoch, panels, Ending::Close, &mut answers, cx).await?;
++        // The answer was about the file shown then.
++        let mut changed = record(cx)?;
++        if changed.editor_file_path() != before.editor_file_path() {
++            return Err(Stop::Kept);
++        }
++        changed.title = file_title(path).unwrap_or(changed.title);
++        let value = serde_json::to_value(path).map_err(|_| Stop::Kept)?;
++        changed.fields.insert("filePath".into(), value);
++        let batch = Batch {
++            operations: vec![Operation::ReplacePanel {
++                id: panel.clone(),
++                panel: changed,
++            }],
++            discard,
++        };
++        match send(view, &epoch, batch, cx).await {
++            CloseOutcome::Closed => return Ok(()),
++            CloseOutcome::Refused => {}
++            CloseOutcome::Unconfirmed => {
++                return Err(Stop::Failed(
++                    "The workspace could not be reached, so the switch was not confirmed.",
++                ));
++            }
++        }
++        cx.background_executor().timer(REFUSED_PAUSE).await;
++    }
++    Err(Stop::Failed(
++        "The file changed while it was closing. The panel still shows it. Try again.",
++    ))
++}
++
+ /// Asks about each program and unsaved file that removing `panels` would end
+ /// and `answers` does not cover yet. Returns what may be lost.
+ async fn ask(
+diff --git a/crates/cate-desktop/src/native_ui/files.rs b/crates/cate-desktop/src/native_ui/files.rs
+index 3bfe7a5ed..876f08c18 100644
+--- a/crates/cate-desktop/src/native_ui/files.rs
++++ b/crates/cate-desktop/src/native_ui/files.rs
+@@ -550,6 +550,8 @@ type OpenFiles = Box<dyn Fn(Vec<FilePath>, FilesPlacement, &mut Window, &mut App
+ 
+ #[derive(Clone, Copy, PartialEq, Eq)]
+ pub(super) enum FilesPlacement {
++    /// In the panel of the tree, instead of the file it shows.
++    Here(Option<u32>),
+     Dock(Option<u32>),
+     Canvas,
+ }
+@@ -1971,7 +1973,7 @@ impl FilesPane {
+         cx: &mut App,
+     ) {
+         if self.beside_file && kind == FileEntryKind::File {
+-            self.open_alongside(&path, None, window, cx);
++            self.open_here(&path, None, window, cx);
+         } else {
+             self.activate(parent, page, path, kind);
+         }
+@@ -1987,16 +1989,22 @@ impl FilesPane {
+         }
+     }
+ 
+-    fn open_alongside(
++    /// Like Electron, a clicked file takes the place of the one this panel
++    /// shows. Cate cannot show every document, and those get their own tab.
++    fn open_here(
+         &self,
+         path: &FilePath,
+         line: Option<u32>,
+         window: &mut Window,
+         cx: &mut App,
+     ) {
+-        // A separate dock tab preserves the current file reference and its draft.
+         if let (Some(open), Some(path)) = (&self.open_files, self.snapshot.local_path(path)) {
+-            open(vec![path], FilesPlacement::Dock(line), window, cx);
++            let placement = if super::file_export::extension(&path).is_some() {
++                FilesPlacement::Dock(line)
++            } else {
++                FilesPlacement::Here(line)
++            };
++            open(vec![path], placement, window, cx);
+         }
+     }
+ 
+@@ -2772,7 +2780,7 @@ impl FilesPane {
+                 if view.beside_file
+                     && let Some(result) = result.filter(|result| result.kind == FileEntryKind::File)
+                 {
+-                    view.open_alongside(
++                    view.open_here(
+                         &result.path,
+                         result.content.as_ref().map(|content| content.line),
+                         window,
+diff --git a/crates/cate-desktop/src/native_ui/files_panels.rs b/crates/cate-desktop/src/native_ui/files_panels.rs
+index c6d5afabe..ff405d667 100644
+--- a/crates/cate-desktop/src/native_ui/files_panels.rs
++++ b/crates/cate-desktop/src/native_ui/files_panels.rs
+@@ -553,6 +553,19 @@ impl FilesPanels {
+             })
+             .collect();
+         for panel in stale {
++            if let Some((Some(path), binding)) = wanted.get(&panel)
++                && let Some(files) = self.panels.get_mut(&panel)
++                && &files.binding == binding
++            {
++                if files
++                    .session
++                    .change_file(client, path.clone(), editor_generation)
++                {
++                    files.path = Some(path.clone());
++                    files.renaming = Renaming::Idle;
++                }
++                continue;
++            }
+             self.close(client, &panel);
+         }
+         for (panel, (path, binding)) in wanted {
+diff --git a/crates/cate-desktop/src/native_ui/files_session.rs b/crates/cate-desktop/src/native_ui/files_session.rs
+index 96d762b08..fc6385954 100644
+--- a/crates/cate-desktop/src/native_ui/files_session.rs
++++ b/crates/cate-desktop/src/native_ui/files_session.rs
+@@ -593,6 +593,21 @@ impl FilesSession {
+         }
+     }
+ 
++    /// Shows another file. The tree and its search stay as they are. False
++    /// while the Editor cannot leave the file it has.
++    pub fn change_file(
++        &mut self,
++        client: &mut LocalReconnectSession,
++        path: FilePath,
++        editor_generation: &mut u64,
++    ) -> bool {
++        if !self.finish_file(client) {
++            return false;
++        }
++        self.open_canvas(client, Some(path), editor_generation);
++        true
++    }
++
+     pub fn open_handoff(
+         &mut self,
+         client: &mut LocalReconnectSession,
+diff --git a/crates/cate-desktop/src/native_ui/mod.rs b/crates/cate-desktop/src/native_ui/mod.rs
+index d0527eba0..2e01d295c 100644
+--- a/crates/cate-desktop/src/native_ui/mod.rs
++++ b/crates/cate-desktop/src/native_ui/mod.rs
+@@ -1183,7 +1183,11 @@ impl WorkspacesView {
+             && current == folder
+         {
+             canvas.update(cx, |canvas, cx| {
+-                if let files::FilesPlacement::Dock(line) = placement {
++                if let files::FilesPlacement::Here(line) = placement {
++                    if let Some(path) = files.pop() {
++                        canvas.open_file_in_panel(from_panel, path, line, window, cx);
++                    }
++                } else if let files::FilesPlacement::Dock(line) = placement {
+                     canvas.open_files_in_dock(files, worktree, line, window, cx);
+                 } else if files.len() == 1 {
+                     let path = files.remove(0);
+diff --git a/crates/cate-desktop/src/native_ui/worker/closing.rs b/crates/cate-desktop/src/native_ui/worker/closing.rs
+index 2d4e073d4..2a91f5404 100644
+--- a/crates/cate-desktop/src/native_ui/worker/closing.rs
++++ b/crates/cate-desktop/src/native_ui/worker/closing.rs
+@@ -145,8 +145,11 @@ fn covers_only_here(
+     let mut after = visible.clone();
+     after.apply_batch(batch, |_| Ok(())).ok()?;
+     let mut covered = true;
+-    for panel in visible.panels.keys() {
+-        if after.panels.contains_key(panel) {
++    for (panel, record) in &visible.panels {
++        // An Editor that goes to another file leaves its text as well.
++        if after.panels.get(panel).is_some_and(|left| {
++            left.worktree == record.worktree && left.editor_file_path() == record.editor_file_path()
++        }) {
+             continue;
+         }
+         let here = files.undelivered(panel);

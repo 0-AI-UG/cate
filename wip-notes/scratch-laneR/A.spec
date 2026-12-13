@@ -1,0 +1,10 @@
+crates/cate-engine/src/repository/comparison.rs 11
+crates/cate-engine/src/repository/index_edits.rs all
+crates/cate-engine/src/repository/index_edits/working.rs all
+crates/cate-engine/src/repository/index_edits/shadow.rs all
+crates/cate-engine/src/repository/index_edits/commit.rs 0,1,2,3,4,5,6,7,8,9,10
+crates/cate-engine/tests/trusted_processes/user_git_setup.rs 0
+crates/cate-engine/tests/trusted_processes/user_git_setup/large_files.rs new
+crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs 3,4,5,6,7
+crates/cate-desktop/src/native_ui/repository.rs 22,23,24,25,33
+crates/cate-desktop/src/native_ui/repository_combined.rs 1,2,5,6,7

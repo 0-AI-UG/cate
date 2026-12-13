@@ -1,0 +1,270 @@
+diff --git a/crates/cate-engine/src/file_rpc.rs b/crates/cate-engine/src/file_rpc.rs
+index 24d41f763..d0a3fb975 100644
+--- a/crates/cate-engine/src/file_rpc.rs
++++ b/crates/cate-engine/src/file_rpc.rs
+@@ -6,6 +6,7 @@ use tokio::sync::{Mutex, Semaphore};
+ mod directory_watch;
+ mod import;
+ mod listings;
++mod order;
+ mod path_watch;
+ mod search;
+ mod text;
+diff --git a/crates/cate-engine/src/file_rpc/listings.rs b/crates/cate-engine/src/file_rpc/listings.rs
+index 346afad70..bee748f07 100644
+--- a/crates/cate-engine/src/file_rpc/listings.rs
++++ b/crates/cate-engine/src/file_rpc/listings.rs
+@@ -1,4 +1,4 @@
+-use super::{error, output, read_error};
++use super::{error, order, output, read_error};
+ use crate::text_buffers::RelocationSource;
+ use crate::workspace::{DirectoryEvents, FileOwner};
+ use cate_foundation::{DirectoryEntryKind, DirectoryListing, DirectoryObservation, sha256_reader};
+@@ -364,7 +364,7 @@ impl Listings {
+                 );
+             }
+             candidate = Some(match owner.list(request.path.clone()) {
+-                Ok(cursor) => cursor,
++                Ok(cursor) => cursor.in_order(order::TREE),
+                 Err(failure) => return (read_error(failure), true),
+             });
+             page_number = 1;
+diff --git a/crates/cate-engine/src/file_rpc/order.rs b/crates/cate-engine/src/file_rpc/order.rs
+new file mode 100644
+index 000000000..a2d66011a
+--- /dev/null
++++ b/crates/cate-engine/src/file_rpc/order.rs
+@@ -0,0 +1,99 @@
++//! What file views show, and in which order.
++use cate_foundation::{DirectoryEntryKind as Kind, DirectoryOrder};
++use std::{cmp::Ordering, ffi::OsStr, os::unix::ffi::OsStrExt};
++
++/// Names that are in no listing and no search. Not a setting: with `.git` or
++/// `node_modules` in view, ordinary work in a workspace is too noisy.
++pub(super) const EXCLUDED_NAMES: [&[u8]; 11] = [
++    b".git",
++    b".DS_Store",
++    b".Trash",
++    b"node_modules",
++    b"__pycache__",
++    b".npm",
++    b".cache",
++    b".build",
++    b".swiftpm",
++    b"DerivedData",
++    b"Pods",
++];
++
++/// Folders, then files, each by name.
++pub(super) const TREE: DirectoryOrder = DirectoryOrder {
++    shows: |name, kind| kind != Kind::Symlink && !EXCLUDED_NAMES.contains(&OsStr::as_bytes(name)),
++    precedes: |(a, a_kind), (b, b_kind)| {
++        (a_kind != Kind::Directory)
++            .cmp(&(b_kind != Kind::Directory))
++            .then_with(|| compare_names(a, b))
++    },
++};
++
++/// As a person sorts names: without regard to case and accents, with signs
++/// before digits and digits before letters. Equal names keep a fixed order.
++fn compare_names(a: &OsStr, b: &OsStr) -> Ordering {
++    let (a_text, b_text) = (a.to_string_lossy(), b.to_string_lossy());
++    keys(&a_text).cmp(keys(&b_text)).then_with(|| a.cmp(b))
++}
++
++fn keys(name: &str) -> impl Iterator<Item = (usize, char)> {
++    const SIGNS: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
++    name.chars()
++        // Accents that follow their letter, as macOS stores them.
++        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
++        .flat_map(char::to_lowercase)
++        .map(|c| {
++            if let Some(sign) = SIGNS.find(c) {
++                (sign, c)
++            } else if c.is_alphanumeric() {
++                (SIGNS.len() + 1, without_accent(c))
++            } else {
++                (SIGNS.len(), c)
++            }
++        })
++}
++
++fn without_accent(c: char) -> char {
++    match c {
++        'à'..='å' => 'a',
++        'ç' => 'c',
++        'è'..='ë' => 'e',
++        'ì'..='ï' => 'i',
++        'ñ' => 'n',
++        'ò'..='ö' => 'o',
++        'ù'..='ü' => 'u',
++        'ý' | 'ÿ' => 'y',
++        c => c,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn folders_come_first_and_names_sort_as_a_person_expects() {
++        let expected = [
++            ("docs", Kind::Directory),
++            ("Src", Kind::Directory),
++            ("_a", Kind::File),
++            (".env", Kind::File),
++            ("10.txt", Kind::File),
++            ("2.txt", Kind::File),
++            ("Apfel", Kind::File),
++            ("Äpfel", Kind::File),
++            ("A\u{308}pfelb", Kind::File),
++            ("banana", Kind::File),
++            ("README.md", Kind::File),
++            ("zebra", Kind::Other),
++        ];
++        let mut sorted = expected;
++        sorted.reverse();
++        sorted.sort_by(|a, b| (TREE.precedes)((OsStr::new(a.0), a.1), (OsStr::new(b.0), b.1)));
++        assert_eq!(sorted, expected);
++        for hidden in EXCLUDED_NAMES {
++            assert!(!(TREE.shows)(OsStr::from_bytes(hidden), Kind::Directory));
++        }
++        assert!(!(TREE.shows)(OsStr::new("link"), Kind::Symlink));
++        assert!((TREE.shows)(OsStr::new(".gitignore"), Kind::File));
++    }
++}
+diff --git a/crates/cate-foundation/src/confined_directory.rs b/crates/cate-foundation/src/confined_directory.rs
+index 50be545d3..ba7b59099 100644
+--- a/crates/cate-foundation/src/confined_directory.rs
++++ b/crates/cate-foundation/src/confined_directory.rs
+@@ -4,6 +4,7 @@ use rustix::fs::{
+ };
+ use sha2::{Digest, Sha256};
+ use std::{
++    cmp::Ordering,
+     collections::VecDeque,
+     ffi::{OsStr, OsString},
+     fs::{self, File, Metadata},
+@@ -643,6 +644,8 @@ impl ConfinedDirectory {
+             entries: directory.entries()?,
+             directory,
+             pending: None,
++            order: None,
++            ordered: Vec::new(),
+         };
+         listing.validate()?;
+         Ok(listing)
+@@ -1016,6 +1019,30 @@ pub struct DirectoryListing {
+     directory: Dir,
+     entries: ReadDir,
+     pending: Option<DirectoryEntry>,
++    order: Option<DirectoryOrder>,
++    /// Entries already read and put in order, the next one last.
++    ordered: Vec<cap_std::fs::DirEntry>,
++}
++
++/// Which entries a person's listing shows, and as what they compare.
++#[derive(Clone, Copy)]
++pub struct DirectoryOrder {
++    pub shows: fn(&OsStr, DirectoryEntryKind) -> bool,
++    pub precedes: fn((&OsStr, DirectoryEntryKind), (&OsStr, DirectoryEntryKind)) -> Ordering,
++}
++/// Larger directories are ordered in parts of this many entries.
++const ORDERED_ENTRIES: usize = 100_000;
++
++fn entry_kind(kind: cap_std::fs::FileType) -> DirectoryEntryKind {
++    if kind.is_symlink() {
++        DirectoryEntryKind::Symlink
++    } else if kind.is_dir() {
++        DirectoryEntryKind::Directory
++    } else if kind.is_file() {
++        DirectoryEntryKind::File
++    } else {
++        DirectoryEntryKind::Other
++    }
+ }
+ 
+ /// A confined directory identity and metadata baseline without an open iterator.
+@@ -1120,8 +1147,37 @@ impl DirectoryListing {
+         }
+         Ok(())
+     }
++    /// Pages come in `order` and leave out what it does not show.
++    pub fn in_order(mut self, order: DirectoryOrder) -> Self {
++        self.order = Some(order);
++        self
++    }
++
++    fn next_entry(&mut self) -> io::Result<Option<cap_std::fs::DirEntry>> {
++        let Some(order) = self.order else {
++            return self.entries.next().transpose();
++        };
++        if self.ordered.is_empty() {
++            let mut entries = Vec::new();
++            for entry in self.entries.by_ref() {
++                let entry = entry?;
++                let (name, kind) = (entry.file_name(), entry_kind(entry.file_type()?));
++                if (order.shows)(&name, kind) {
++                    entries.push((name, kind, entry));
++                }
++                if entries.len() == ORDERED_ENTRIES {
++                    break;
++                }
++            }
++            entries.sort_by(|a, b| (order.precedes)((&b.0, b.1), (&a.0, a.1)));
++            self.ordered = entries.into_iter().map(|(.., entry)| entry).collect();
++        }
++        Ok(self.ordered.pop())
++    }
++
+     /// At most max_entries plus one lookahead entry is examined. Name bytes and
+-    /// result count are bounded independently. Order is native enumeration order.
++    /// result count are bounded independently. Order is native enumeration order
++    /// unless the listing has its own.
+     /// Metadata checks detect changes; they do not provide an atomic snapshot.
+     pub fn next_page(
+         &mut self,
+@@ -1142,9 +1198,8 @@ impl DirectoryListing {
+         let mut bytes = 0;
+         loop {
+             if self.pending.is_none()
+-                && let Some(entry) = self.entries.next()
++                && let Some(entry) = self.next_entry()?
+             {
+-                let entry = entry?;
+                 let kind = entry.file_type()?;
+                 let identity = if kind.is_file() || kind.is_dir() || kind.is_symlink() {
+                     // The entry's own metadata: a symlink is not followed.
+@@ -1172,15 +1227,7 @@ impl DirectoryListing {
+                 self.pending = Some(DirectoryEntry {
+                     name: entry.file_name(),
+                     identity,
+-                    kind: if kind.is_symlink() {
+-                        DirectoryEntryKind::Symlink
+-                    } else if kind.is_dir() {
+-                        DirectoryEntryKind::Directory
+-                    } else if kind.is_file() {
+-                        DirectoryEntryKind::File
+-                    } else {
+-                        DirectoryEntryKind::Other
+-                    },
++                    kind: entry_kind(kind),
+                 });
+             }
+             let Some(entry) = &self.pending else {
+diff --git a/crates/cate-foundation/src/lib.rs b/crates/cate-foundation/src/lib.rs
+index d949f4bcf..fc6cb141c 100644
+--- a/crates/cate-foundation/src/lib.rs
++++ b/crates/cate-foundation/src/lib.rs
+@@ -7,8 +7,8 @@ pub use confined_directory::{
+     ConfinedAppendPin, ConfinedAppendStamp, ConfinedAppendWindow, ConfinedDirectory,
+     ConfinedDirectoryPublisher, ConfinedFile, ConfinedFileWriter, ConfinedRemoval, ConfinedRename,
+     ConfinedRenameFailure, DirectoryCopyLimits, DirectoryEntry, DirectoryEntryKind,
+-    DirectoryListing, DirectoryObservation, DirectoryPage, FileContentVersion, FileReplacement,
+-    FileReplacementState,
++    DirectoryListing, DirectoryObservation, DirectoryOrder, DirectoryPage, FileContentVersion,
++    FileReplacement, FileReplacementState,
+ };
+ mod random;
+ pub use random::fill_random;

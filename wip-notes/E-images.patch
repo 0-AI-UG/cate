@@ -1,0 +1,848 @@
+diff --git a/crates/cate-desktop/Cargo.toml b/crates/cate-desktop/Cargo.toml
+index b15ed6463..2d72b18d2 100644
+--- a/crates/cate-desktop/Cargo.toml
++++ b/crates/cate-desktop/Cargo.toml
+@@ -70,7 +70,7 @@ block2 = { workspace = true, optional = true }
+ gix-imara-diff = { workspace = true, optional = true }
+ gpui-apple = { workspace = true, optional = true }
+ gpui-kit = { version = "=0.10.0", default-features = false, features = ["syntect"], optional = true }
+-image = { workspace = true, optional = true, features = ["webp"] }
++image = { workspace = true, optional = true, features = ["bmp", "gif", "ico", "tiff", "webp"] }
+ jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"], optional = true }
+ objc2 = { workspace = true, optional = true }
+ objc2-app-kit = { workspace = true, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSResponder", "NSTextInputContext", "NSView", "NSWindow"], optional = true }
+diff --git a/crates/cate-desktop/src/native_ui/editor_preview_resources.rs b/crates/cate-desktop/src/native_ui/editor_preview_resources.rs
+index e691cf7a7..9eae26703 100644
+--- a/crates/cate-desktop/src/native_ui/editor_preview_resources.rs
++++ b/crates/cate-desktop/src/native_ui/editor_preview_resources.rs
+@@ -1,24 +1,35 @@
++use super::editor_markdown::link_target;
+ use cate_client::{
+     FileAttachment, FileBytes, FileConnectionIssue, FileReadFailure, FileReadId, FileReadResult,
+ };
+ use cate_desktop::{FilesView, LocalReconnectSession};
+ use cate_protocol::{
+     RpcErrorCode,
+-    file_rpc::{FileHandoff, FilePath, MAX_FILE_PATH_UNITS, watch},
++    file_rpc::{FileHandoff, FilePath, MAX_FILE_READ_BYTES, watch},
+     repository_rpc::WorktreeRepositorySelection,
+ };
+ use gpui_kit::{
+     RenderImage,
+     base::text::editor_host::{BlockNode, Paragraph, parse_markdown},
+ };
+-use image::{DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits};
++use image::{
++    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits,
++    codecs::gif::GifDecoder, imageops::FilterType,
++};
+ use std::{collections::BTreeMap, io::Cursor, sync::Arc, time::Duration};
+ use tokio::{sync::oneshot, time::Instant};
+ 
+ const MAX_IMAGES: usize = watch::MAX_PATHS;
+-const MAX_IMAGE_BYTES: u32 = 512 * 1024;
+-const MAX_IMAGE_SIDE: u32 = 1536;
+-const MAX_IMAGE_PIXELS: u32 = 1024 * 1024;
++const MAX_IMAGE_BYTES: u32 = MAX_FILE_READ_BYTES;
++/// The largest picture that is decoded, and what its decoder may allocate.
++const MAX_IMAGE_SIDE: u32 = 16_384;
++const MAX_IMAGE_PIXELS: u64 = 100_000_000;
++const MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;
++/// Larger pictures are kept scaled down, with the longer side at this length.
++const SHOWN_SIDE: u32 = 4096;
++const MARKDOWN_SIDE: u32 = 2048;
++/// An animation whose frames take more than this shows only its first one.
++const MAX_ANIMATION_BYTES: u64 = 128 * 1024 * 1024;
+ const MAX_MARKDOWN_BYTES: usize = 2 * 1024 * 1024;
+ const MIN_REFRESH: Duration = Duration::from_secs(1);
+ const MAX_REFRESH: Duration = Duration::from_secs(4);
+@@ -286,14 +297,21 @@ impl PreviewResources {
+                     let digest = bytes.sha256;
+                     let version = read.version;
+                     let format = image_format(&resource.path);
++                    let side = if uri == OPEN_IMAGE_KEY {
++                        SHOWN_SIDE
++                    } else {
++                        MARKDOWN_SIDE
++                    };
+                     resource.decoding = Some(digest);
+                     self.job = Some(run_job(read.scope, move || {
+                         // The captured bytes choose the decoder (legacy
+                         // magic-byte sniffing); the name is the fallback.
+                         let image = match sniffed_format(&bytes.bytes) {
+-                            Some(format) => decode_image(format, bytes.bytes),
+-                            None if is_svg(&bytes.bytes) => decode_svg(&bytes.bytes),
+-                            None => format.and_then(|format| decode_image(format, bytes.bytes)),
++                            Some(format) => decode_image(format, bytes.bytes, side),
++                            None if is_svg(&bytes.bytes) => decode_svg(&bytes.bytes, side),
++                            None => {
++                                format.and_then(|format| decode_image(format, bytes.bytes, side))
++                            }
+                         };
+                         Prepared::Image {
+                             uri,
+@@ -594,7 +612,7 @@ fn collect_images(document: &FilePath, paragraph: &Paragraph, images: &mut Vec<R
+     for node in paragraph.children() {
+         if let Some(image) = node.as_image() {
+             let uri: &str = image.url.as_ref();
+-            if let Some(path) = image_path(document, uri)
++            if let Some(path) = link_target(document, uri).filter(opens_as_image)
+                 && images.iter().all(|resource| resource.uri != uri)
+             {
+                 images.push(Resource::new(uri.into(), path));
+@@ -615,36 +633,6 @@ pub(super) fn is_markdown(path: &FilePath) -> bool {
+     .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".md"))
+ }
+ 
+-fn image_path(document: &FilePath, uri: &str) -> Option<FilePath> {
+-    if uri.len() > MAX_FILE_PATH_UNITS
+-        || preview_format(uri.as_bytes()).is_none()
+-        || uri.contains(['\\', ':', '%', '?', '#'])
+-        || uri.chars().any(char::is_control)
+-    {
+-        return None;
+-    }
+-    let mut path = match document {
+-        FilePath::Utf8(document) => FilePath::Utf8(
+-            document
+-                .rsplit_once('/')
+-                .map_or(".", |(parent, _)| parent)
+-                .to_owned(),
+-        ),
+-        FilePath::UnixBytes(document) => {
+-            let parent = document
+-                .iter()
+-                .rposition(|byte| *byte == b'/')
+-                .map_or(b".".as_slice(), |split| &document[..split]);
+-            FilePath::UnixBytes(parent.to_vec())
+-        }
+-        FilePath::WindowsUtf16(_) => return None,
+-    };
+-    for name in uri.strip_prefix("./").unwrap_or(uri).split('/') {
+-        path = path.join_name(&FilePath::Utf8(name.into()))?;
+-    }
+-    Some(path)
+-}
+-
+ /// Whether `path` opens as an image preview: a raster format or SVG
+ /// (legacy `PREVIEW_EXTENSIONS`).
+ pub(super) fn opens_as_image(path: &FilePath) -> bool {
+@@ -677,6 +665,14 @@ fn preview_format(path: &[u8]) -> Option<ImageFormat> {
+         Some(ImageFormat::Jpeg)
+     } else if extension.eq_ignore_ascii_case(b"webp") {
+         Some(ImageFormat::WebP)
++    } else if extension.eq_ignore_ascii_case(b"gif") {
++        Some(ImageFormat::Gif)
++    } else if extension.eq_ignore_ascii_case(b"bmp") {
++        Some(ImageFormat::Bmp)
++    } else if extension.eq_ignore_ascii_case(b"ico") {
++        Some(ImageFormat::Ico)
++    } else if extension.eq_ignore_ascii_case(b"tiff") || extension.eq_ignore_ascii_case(b"tif") {
++        Some(ImageFormat::Tiff)
+     } else {
+         None
+     }
+@@ -687,7 +683,13 @@ fn sniffed_format(bytes: &[u8]) -> Option<ImageFormat> {
+     image::guess_format(bytes).ok().filter(|format| {
+         matches!(
+             format,
+-            ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
++            ImageFormat::Png
++                | ImageFormat::Jpeg
++                | ImageFormat::WebP
++                | ImageFormat::Gif
++                | ImageFormat::Bmp
++                | ImageFormat::Ico
++                | ImageFormat::Tiff
+         )
+     })
+ }
+@@ -700,9 +702,9 @@ fn is_svg(bytes: &[u8]) -> bool {
+         .any(|window| window == b"<svg")
+ }
+ 
+-/// Renders an SVG at its own size. Like an `<img>`, it loads no external
++/// Renders an SVG at its own size, or at `side` when it is larger. Like an `<img>`, it loads no external
+ /// resources: only inline `data:` images.
+-fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
++fn decode_svg(bytes: &[u8], side: u32) -> Option<Arc<RenderImage>> {
+     use resvg::{tiny_skia, usvg};
+     if bytes.len() > MAX_IMAGE_BYTES as usize {
+         return None;
+@@ -715,11 +717,13 @@ fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+         ..usvg::Options::default()
+     };
+     let tree = usvg::Tree::from_data(bytes, &options).ok()?;
+-    let size = tree.size().to_int_size();
+-    let (width, height) = (size.width(), size.height());
+-    image_dimensions(width, height)?;
++    let size = tree.size();
++    let scale = (side as f32 / size.width().max(size.height())).min(1.0);
++    let shown = size.scale_by(scale)?.to_int_size();
++    let (width, height) = (shown.width(), shown.height());
+     let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+-    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
++    let transform = tiny_skia::Transform::from_scale(scale, scale);
++    resvg::render(&tree, transform, &mut pixmap.as_mut());
+     let mut pixels = image::RgbaImage::new(width, height);
+     for (pixel, rendered) in pixels.pixels_mut().zip(pixmap.pixels()) {
+         let color = rendered.demultiply();
+@@ -729,140 +733,69 @@ fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+     Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
+ }
+ 
+-fn decode_image(format: ImageFormat, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
+-    decode_raster(format, bytes, None)
+-}
+-
+ pub(super) fn decode_repository_image(bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
+-    let format = sniffed_format(&bytes)?;
+-    // One comparison can display many pairs at once. Keep the retained pixels
+-    // bounded separately from the format and decode limits.
+-    decode_raster(format, bytes, Some(384))
++    // One comparison can display many pairs at once, each as a small picture.
++    decode_image(sniffed_format(&bytes)?, bytes, 384)
+ }
+ 
+-fn decode_raster(
+-    format: ImageFormat,
+-    bytes: Vec<u8>,
+-    thumbnail_side: Option<u32>,
+-) -> Option<Arc<RenderImage>> {
+-    if bytes.len() > MAX_IMAGE_BYTES as usize {
+-        return None;
+-    }
+-    match format {
+-        ImageFormat::Png => static_png(&bytes)?,
+-        ImageFormat::WebP => static_webp(&bytes)?,
+-        _ => {}
+-    }
++/// Decodes a picture and keeps it no longer than `side`.
++fn decode_image(format: ImageFormat, bytes: Vec<u8>, side: u32) -> Option<Arc<RenderImage>> {
+     let mut limits = Limits::default();
+     limits.max_image_width = Some(MAX_IMAGE_SIDE);
+     limits.max_image_height = Some(MAX_IMAGE_SIDE);
+-    limits.max_alloc = Some(16 * 1024 * 1024);
++    limits.max_alloc = Some(MAX_DECODE_BYTES);
++    if format == ImageFormat::Gif
++        && let Some(frames) = animation(&bytes, limits.clone(), side)
++    {
++        return Some(Arc::new(RenderImage::new(frames)));
++    }
+     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+     reader.limits(limits);
+     let mut decoder = reader.into_decoder().ok()?;
+     let (width, height) = decoder.dimensions();
+-    image_dimensions(width, height)?;
++    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
++        return None;
++    }
+     let orientation = decoder.orientation().ok()?;
+     let mut image = DynamicImage::from_decoder(decoder).ok()?;
+     image.apply_orientation(orientation);
+-    if let Some(side) = thumbnail_side
+-        && (image.width() > side || image.height() > side)
+-    {
+-        image = image.thumbnail(side, side);
+-    }
+-    let mut pixels = image.into_rgba8();
+-    for pixel in pixels.as_chunks_mut::<4>().0 {
+-        pixel.swap(0, 2);
+-    }
++    let mut pixels = shorten(image, side).into_rgba8();
++    to_bgra(&mut pixels);
+     Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
+ }
+ 
+-fn image_dimensions(width: u32, height: u32) -> Option<()> {
+-    ((1..=MAX_IMAGE_SIDE).contains(&width)
+-        && (1..=MAX_IMAGE_SIDE).contains(&height)
+-        && width.checked_mul(height)? <= MAX_IMAGE_PIXELS)
+-        .then_some(())
+-}
+-
+-fn static_png(bytes: &[u8]) -> Option<()> {
+-    if bytes.len() > MAX_IMAGE_BYTES as usize || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+-        return None;
+-    }
+-    let mut chunks = &bytes[8..];
+-    if chunks.get(..8)? != b"\0\0\0\x0dIHDR" {
+-        return None;
+-    }
+-    let width = u32::from_be_bytes(chunks.get(8..12)?.try_into().ok()?);
+-    let height = u32::from_be_bytes(chunks.get(12..16)?.try_into().ok()?);
+-    image_dimensions(width, height)?;
+-    chunks = chunks.get(25..)?;
+-    let mut image_data = false;
+-    while !chunks.is_empty() {
+-        let length = u32::from_be_bytes(chunks.get(..4)?.try_into().ok()?) as usize;
+-        let kind = chunks.get(4..8)?;
+-        chunks = chunks.get(length.checked_add(12)?..)?;
+-        match kind {
+-            b"IDAT" => image_data = true,
+-            b"IEND" => return (image_data && length == 0 && chunks.is_empty()).then_some(()),
+-            // Static raster chunks, fixed-size color/physical metadata and
+-            // uncompressed EXIF (macOS writes it; the decoder applies its
+-            // orientation). Compressed metadata such as iCCP stays rejected.
+-            b"PLTE" | b"tRNS" | b"gAMA" | b"cHRM" | b"sRGB" | b"pHYs" | b"eXIf" => {}
+-            _ => return None,
++/// The frames of a GIF with more than one, unless they take too much memory.
++fn animation(bytes: &[u8], limits: Limits, side: u32) -> Option<Vec<Frame>> {
++    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
++    decoder.set_limits(limits).ok()?;
++    let mut frames = Vec::new();
++    let mut kept = 0;
++    for frame in decoder.into_frames() {
++        let frame = frame.ok()?;
++        let (left, top, delay) = (frame.left(), frame.top(), frame.delay());
++        let mut pixels = shorten(frame.into_buffer().into(), side).into_rgba8();
++        kept += pixels.len() as u64;
++        if kept > MAX_ANIMATION_BYTES {
++            return None;
+         }
++        to_bgra(&mut pixels);
++        frames.push(Frame::from_parts(pixels, left, top, delay));
+     }
+-    None
++    (frames.len() > 1).then_some(frames)
+ }
+ 
+-fn static_webp(bytes: &[u8]) -> Option<()> {
+-    let riff_size = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
+-    if bytes.get(..4)? != b"RIFF"
+-        || bytes.get(8..12)? != b"WEBP"
+-        || riff_size.checked_add(8)? != bytes.len()
+-    {
+-        return None;
+-    }
+-    let payload = bytes.get(12..)?;
+-    let mut chunks = payload;
+-    let mut canvas = None;
+-    let mut image = None;
+-    while !chunks.is_empty() {
+-        let tag = chunks.get(..4)?;
+-        let length = u32::from_le_bytes(chunks.get(4..8)?.try_into().ok()?) as usize;
+-        let (body, remainder) = chunks.get(8..)?.split_at_checked(length)?;
+-        let padding = length % 2;
+-        if padding != 0 && remainder.first() != Some(&0) {
+-            return None;
+-        }
+-        match tag {
+-            b"VP8X" if chunks.len() == payload.len() && length == 10 && body[0] & 0x02 == 0 => {
+-                let width = u32::from_le_bytes([body[4], body[5], body[6], 0]) + 1;
+-                let height = u32::from_le_bytes([body[7], body[8], body[9], 0]) + 1;
+-                image_dimensions(width, height)?;
+-                canvas = Some((width, height));
+-            }
+-            b"VP8 " if image.is_none() && body.get(3..6)? == [0x9d, 0x01, 0x2a] => {
+-                let width = u16::from_le_bytes(body.get(6..8)?.try_into().ok()?) & 0x3fff;
+-                let height = u16::from_le_bytes(body.get(8..10)?.try_into().ok()?) & 0x3fff;
+-                image = Some((u32::from(width), u32::from(height)));
+-            }
+-            b"VP8L" if image.is_none() && body.first() == Some(&0x2f) => {
+-                let header = u32::from_le_bytes(body.get(1..5)?.try_into().ok()?);
+-                let width = (header & 0x3fff) + 1;
+-                let height = ((header >> 14) & 0x3fff) + 1;
+-                image = Some((width, height));
+-            }
+-            b"VP8X" | b"VP8 " | b"VP8L" | b"ANIM" | b"ANMF" => return None,
+-            _ => {}
+-        }
+-        chunks = remainder.get(padding..)?;
++fn shorten(image: DynamicImage, side: u32) -> DynamicImage {
++    if image.width() > side || image.height() > side {
++        image.resize(side, side, FilterType::Triangle)
++    } else {
++        image
+     }
+-    let (width, height) = image?;
+-    // An extended canvas can conceal larger dimensions used by the codec.
+-    if canvas.is_some_and(|dimensions| dimensions != (width, height)) {
+-        return None;
++}
++
++fn to_bgra(pixels: &mut image::RgbaImage) {
++    for pixel in pixels.as_chunks_mut::<4>().0 {
++        pixel.swap(0, 2);
+     }
+-    image_dimensions(width, height)
+ }
+ 
+ #[cfg(test)]
+@@ -875,34 +808,27 @@ mod tests {
+     use cate_client::FileConnection;
+ 
+     #[test]
+-    fn preview_resource_paths_only_accept_document_relative_supported_images() {
++    fn markdown_images_resolve_like_links_and_never_leave_the_workspace() {
+         let document = FilePath::UnixBytes(b"workspace/\xff/notes.md".to_vec());
+-        assert_eq!(
+-            image_path(&document, "./img/chart.PNG"),
+-            Some(FilePath::UnixBytes(
+-                b"workspace/\xff/img/chart.PNG".to_vec()
+-            ))
+-        );
+-        let root_document = FilePath::Utf8("readme.md".into());
+-        assert_eq!(
+-            image_path(&root_document, "chart.png"),
+-            Some(FilePath::Utf8("chart.png".into()))
+-        );
+-        assert_eq!(
+-            image_path(&root_document, "photos/chart.JpEg"),
+-            Some(FilePath::Utf8("photos/chart.JpEg".into()))
+-        );
+-        assert_eq!(
+-            image_path(&root_document, "photos/chart.WEbP"),
+-            Some(FilePath::Utf8("photos/chart.WEbP".into()))
+-        );
+-        assert_eq!(
+-            image_format(&FilePath::UnixBytes(b"workspace/\xff/image.webp".to_vec())),
+-            Some(ImageFormat::WebP)
+-        );
++        let image_path = |uri: &str| link_target(&document, uri).filter(opens_as_image);
++        for (uri, path) in [
++            (
++                "./img/chart.PNG",
++                b"workspace/\xff/img/chart.PNG".as_slice(),
++            ),
++            ("photos/chart.JpEg", b"workspace/\xff/photos/chart.JpEg"),
++            ("a%20b.webp?raw=1#x", b"workspace/\xff/a b.webp"),
++            ("../logo.svg", b"workspace/logo.svg"),
++            ("../../moving.gif", b"moving.gif"),
++        ] {
++            assert_eq!(
++                image_path(uri),
++                Some(FilePath::UnixBytes(path.to_vec())),
++                "{uri}"
++            );
++        }
+         for rejected in [
+-            "../secret.png",
+-            "assets/../secret.png",
++            "../../../secret.png",
+             "assets//pic.png",
+             "/absolute.png",
+             "//remote/image.png",
+@@ -910,15 +836,10 @@ mod tests {
+             "file:///path/image.png",
+             "data:image/png,x.png",
+             "C:\\path\\image.png",
+-            "%2e%2e/escape.png",
+-            "image.png?query=1.png",
+-            "image.png#fragment.png",
+-            "not-a-png.svg",
+-            "../photo.jpg",
+-            "https://example.invalid/photo.jpeg",
+-            "https://example.invalid/photo.webp",
++            "%2fescape.png",
++            "notes.txt",
+         ] {
+-            assert_eq!(image_path(&document, rejected), None, "{rejected}");
++            assert_eq!(image_path(rejected), None, "{rejected}");
+         }
+     }
+ 
+@@ -940,7 +861,6 @@ mod tests {
+     }
+ 
+     #[test]
+-    #[ignore = "gap: markdown-preview-image-url-components"]
+     fn markdown_image_scan_resolves_escaped_spaces_before_query_and_fragment() {
+         let document = FilePath::Utf8("docs/guide/readme.md".into());
+         let resources = scan_images(&document, "![local](./img/a%20b.png?raw=1#x)");
+@@ -954,7 +874,6 @@ mod tests {
+     }
+ 
+     #[test]
+-    #[ignore = "gap: markdown-preview-image-parent-within-workspace"]
+     fn markdown_image_scan_resolves_ancestors_only_inside_the_workspace() {
+         let document = FilePath::Utf8("docs/guide/readme.md".into());
+         let markdown = "![local](../../assets/logo.png)\n\n![outside](../../../assets/logo.png)";
+@@ -975,57 +894,89 @@ mod tests {
+             "> ![duplicate](plot.webp)\n\n",
+             "![outside](https://example.invalid/rem.png)\n\n",
+             "```\n![literal](ignored.png)\n```\n\n",
+-            "- ![second](two.png)\n",
+-            "- ![third](three.png)\n",
+-            "- ![fourth](four.png)\n",
+-            "- ![ignored beyond budget](five.png)\n\n",
+-            "[graph]: plot.webp\n",
++            "- ![second](two.png)\n\n",
++            "[graph]: plot.webp\n\n",
++        )
++        .to_owned();
++        let many: String = (0..MAX_IMAGES)
++            .map(|index| format!("![more]({index}.png)\n\n"))
++            .collect();
++        let resources = scan_images(
++            &FilePath::Utf8("notes/readme.md".into()),
++            &(markdown + &many),
+         );
+-        let resources = scan_images(&FilePath::Utf8("notes/readme.md".into()), markdown);
+-        let names: Vec<_> = resources
++        assert_eq!(resources.len(), MAX_IMAGES);
++        let names: Vec<_> = resources[..3]
+             .iter()
+             .map(|resource| resource.uri.as_str())
+             .collect();
+-        assert_eq!(names, ["plot.webp", "two.png", "three.png", "four.png"]);
++        assert_eq!(names, ["plot.webp", "two.png", "0.png"]);
++    }
++
++    fn png(image: &DynamicImage) -> Vec<u8> {
++        let mut bytes = Cursor::new(Vec::new());
++        image.write_to(&mut bytes, ImageFormat::Png).unwrap();
++        bytes.into_inner()
+     }
+ 
+     #[test]
+-    fn preview_png_preflight_bounds_pixels_bytes_and_rejects_animation_and_metadata() {
+-        fn chunk(tag: &[u8; 4], body: &[u8], png: &mut Vec<u8>) {
+-            png.extend((body.len() as u32).to_be_bytes());
+-            png.extend(tag);
+-            png.extend(body);
+-            // The decoder verifies actual PNG CRC and compressed bytes.
+-            png.extend([0; 4]);
++    fn a_large_screenshot_is_kept_scaled_down_and_too_many_pixels_are_refused() {
++        let large = png(&DynamicImage::new_rgb8(5120, 2880));
++        let shown = decode_image(ImageFormat::Png, large.clone(), SHOWN_SIDE).unwrap();
++        let size = shown.size(0);
++        assert_eq!((size.width.0, size.height.0), (4096, 2304));
++        let size = decode_image(ImageFormat::Png, large, MARKDOWN_SIDE)
++            .unwrap()
++            .size(0);
++        assert_eq!((size.width.0, size.height.0), (2048, 1152));
++
++        // The header alone says what a decoder would allocate.
++        let mut header = png(&DynamicImage::new_rgb8(1, 1));
++        for (width, height) in [(16_385u32, 1u32), (16_000, 16_000), (0, 48)] {
++            header[16..20].copy_from_slice(&width.to_be_bytes());
++            header[20..24].copy_from_slice(&height.to_be_bytes());
++            assert!(decode_image(ImageFormat::Png, header.clone(), SHOWN_SIDE).is_none());
+         }
++    }
+ 
+-        fn candidate(width: u32, height: u32, extra: Option<&[u8; 4]>) -> Vec<u8> {
+-            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+-            let mut header = width.to_be_bytes().to_vec();
+-            header.extend(height.to_be_bytes());
+-            header.extend([8, 2, 0, 0, 0]);
+-            chunk(b"IHDR", &header, &mut png);
+-            if let Some(extra) = extra {
+-                chunk(extra, &[], &mut png);
+-            }
+-            chunk(b"IDAT", &[0], &mut png);
+-            chunk(b"IEND", &[], &mut png);
+-            png
++    #[test]
++    fn gif_bmp_ico_and_tiff_pictures_open() {
++        let picture = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
++            8,
++            6,
++            image::Rgba([200, 49, 17, 255]),
++        ));
++        for format in [
++            ImageFormat::Gif,
++            ImageFormat::Bmp,
++            ImageFormat::Ico,
++            ImageFormat::Tiff,
++        ] {
++            let mut bytes = Cursor::new(Vec::new());
++            picture.write_to(&mut bytes, format).unwrap();
++            let bytes = bytes.into_inner();
++            assert_eq!(sniffed_format(&bytes), Some(format));
++            let shown = decode_image(format, bytes, SHOWN_SIDE).unwrap();
++            assert_eq!(shown.as_bytes(0).unwrap()[..4], [17, 49, 200, 255]);
+         }
++    }
+ 
+-        let safe = candidate(32, 48, None);
+-        assert!(static_png(&safe).is_some());
+-        assert!(decode_image(ImageFormat::Png, safe.clone()).is_none());
+-        assert!(static_png(&safe[..safe.len() - 1]).is_none());
+-        let mut oversized = safe;
+-        oversized.resize(MAX_IMAGE_BYTES as usize + 1, 0);
+-        assert!(static_png(&oversized).is_none());
+-        assert!(static_png(&candidate(1300, 1300, None)).is_none());
+-        assert!(static_png(&candidate(MAX_IMAGE_SIDE + 1, 1, None)).is_none());
+-        assert!(static_png(&candidate(0, 48, None)).is_none());
+-        assert!(static_png(&candidate(32, 48, Some(b"acTL"))).is_none());
+-        assert!(static_png(&candidate(32, 48, Some(b"iCCP"))).is_none());
+-        assert!(static_png(&candidate(32, 48, Some(b"eXIf"))).is_some());
++    #[test]
++    fn an_animated_gif_keeps_its_frames_and_delays() {
++        let mut bytes = Vec::new();
++        let delay = image::Delay::from_numer_denom_ms(120, 1);
++        let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);
++        for shade in [0, 255] {
++            let pixels = image::RgbaImage::from_pixel(4, 4, image::Rgba([shade, 0, 0, 255]));
++            encoder
++                .encode_frame(Frame::from_parts(pixels, 0, 0, delay))
++                .unwrap();
++        }
++        drop(encoder);
++        let shown = decode_image(ImageFormat::Gif, bytes, SHOWN_SIDE).unwrap();
++        assert_eq!(shown.frame_count(), 2);
++        assert_eq!(shown.delay(1).numer_denom_ms(), (120, 1));
++        assert_eq!(shown.as_bytes(1).unwrap()[..4], [0, 0, 255, 255]);
+     }
+ 
+     #[test]
+@@ -1068,7 +1019,7 @@ mod tests {
+                 image::ExtendedColorType::Rgb8,
+             )
+             .unwrap();
+-        let decoded = decode_image(ImageFormat::Jpeg, jpeg.clone()).unwrap();
++        let decoded = decode_image(ImageFormat::Jpeg, jpeg.clone(), SHOWN_SIDE).unwrap();
+         let pixels = decoded.as_bytes(0).unwrap();
+         assert_eq!(pixels.len(), 8 * 8 * 4);
+         assert!(pixels.as_chunks::<4>().0.iter().all(|pixel| {
+@@ -1078,21 +1029,19 @@ mod tests {
+                 && pixel[3] == 255
+         }));
+         assert_eq!(decoded.frame_count(), 1);
+-        assert!(decode_image(ImageFormat::Png, jpeg.clone()).is_none());
++        assert!(decode_image(ImageFormat::Png, jpeg.clone(), SHOWN_SIDE).is_none());
+ 
+         let start = jpeg
+             .windows(2)
+             .position(|bytes| bytes == [0xff, 0xc0])
+             .unwrap();
+-        assert!(decode_image(ImageFormat::Jpeg, jpeg[..start + 5].to_vec()).is_none());
+-        for (width, height) in [(1537u16, 8u16), (1200, 900), (0, 8)] {
++        assert!(decode_image(ImageFormat::Jpeg, jpeg[..start + 5].to_vec(), SHOWN_SIDE).is_none());
++        for (width, height) in [(16_385u16, 8u16), (0, 8)] {
+             let mut oversized = jpeg.clone();
+             oversized[start + 5..start + 7].copy_from_slice(&height.to_be_bytes());
+             oversized[start + 7..start + 9].copy_from_slice(&width.to_be_bytes());
+-            assert!(decode_image(ImageFormat::Jpeg, oversized).is_none());
++            assert!(decode_image(ImageFormat::Jpeg, oversized, SHOWN_SIDE).is_none());
+         }
+-        jpeg.resize(MAX_IMAGE_BYTES as usize + 1, 0);
+-        assert!(decode_image(ImageFormat::Jpeg, jpeg).is_none());
+     }
+ 
+     // A solid 8x6 RGB image of [35, 121, 215] encoded with cwebp -q 85.
+@@ -1115,11 +1064,11 @@ mod tests {
+                 image::ExtendedColorType::Rgba8,
+             )
+             .unwrap();
+-        let decoded = decode_image(ImageFormat::WebP, lossless).unwrap();
++        let decoded = decode_image(ImageFormat::WebP, lossless, SHOWN_SIDE).unwrap();
+         assert_eq!(decoded.frame_count(), 1);
+         assert_eq!(decoded.as_bytes(0).unwrap(), [17, 49, 200, 128].repeat(48));
+ 
+-        let decoded = decode_image(ImageFormat::WebP, LOSSY_WEBP.to_vec()).unwrap();
++        let decoded = decode_image(ImageFormat::WebP, LOSSY_WEBP.to_vec(), SHOWN_SIDE).unwrap();
+         assert_eq!(decoded.frame_count(), 1);
+         let pixels = decoded.as_bytes(0).unwrap();
+         assert_eq!(pixels.len(), 48 * 4);
+@@ -1132,7 +1081,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn preview_webp_refuses_animation_even_with_the_animation_flag_cleared() {
++    fn an_animated_webp_shows_its_first_frame() {
+         // Two lossless 8x6 frames encoded with img2webp.
+         let animation = [
+             0x52, 0x49, 0x46, 0x46, 0x90, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50,
+@@ -1149,44 +1098,17 @@ mod tests {
+         ];
+         let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(animation)).unwrap();
+         assert!(decoder.has_animation());
+-        assert!(decode_image(ImageFormat::WebP, animation.to_vec()).is_none());
+-
+-        let mut mislabeled = animation[..30].to_vec();
+-        mislabeled[20] = 0;
+-        mislabeled.extend_from_slice(&LOSSY_WEBP[12..]);
+-        mislabeled.extend_from_slice(&animation[30..]);
+-        let riff_size = (mislabeled.len() - 8) as u32;
+-        mislabeled[4..8].copy_from_slice(&riff_size.to_le_bytes());
+-        let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(&mislabeled)).unwrap();
+-        assert!(!decoder.has_animation());
+-        assert!(decode_image(ImageFormat::WebP, mislabeled).is_none());
++        let shown = decode_image(ImageFormat::WebP, animation.to_vec(), SHOWN_SIDE).unwrap();
++        assert_eq!((shown.frame_count(), shown.size(0).width.0), (1, 8));
+     }
+ 
+     #[test]
+-    fn preview_webp_validates_chunk_bounds_and_both_dimension_headers() {
+-        let mut extended = LOSSY_WEBP[..12].to_vec();
+-        extended.extend_from_slice(b"VP8X\x0a\0\0\0\0\0\0\0\x07\0\0\x05\0\0");
+-        extended.extend_from_slice(&LOSSY_WEBP[12..]);
+-        let riff_size = (extended.len() - 8) as u32;
+-        extended[4..8].copy_from_slice(&riff_size.to_le_bytes());
+-        assert!(decode_image(ImageFormat::WebP, extended.clone()).is_some());
+-        extended[24] = 0; // Claims a one-pixel canvas for an eight-pixel payload.
+-        assert!(static_webp(&extended).is_none());
+-
+-        for (width, height) in [(1537u16, 6u16), (1200, 900), (0, 6)] {
+-            let mut oversized = LOSSY_WEBP.to_vec();
+-            oversized[26..28].copy_from_slice(&width.to_le_bytes());
+-            oversized[28..30].copy_from_slice(&height.to_le_bytes());
+-            assert!(static_webp(&oversized).is_none());
+-        }
+-
++    fn a_damaged_webp_is_refused() {
+         let mut malformed = LOSSY_WEBP.to_vec();
+         malformed[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+-        assert!(decode_image(ImageFormat::WebP, malformed).is_none());
+-        assert!(decode_image(ImageFormat::WebP, LOSSY_WEBP[..67].to_vec()).is_none());
+-        let mut oversized = LOSSY_WEBP.to_vec();
+-        oversized.resize(MAX_IMAGE_BYTES as usize + 1, 0);
+-        assert!(decode_image(ImageFormat::WebP, oversized).is_none());
++        assert!(decode_image(ImageFormat::WebP, malformed, SHOWN_SIDE).is_none());
++        let cut = LOSSY_WEBP[..40].to_vec();
++        assert!(decode_image(ImageFormat::WebP, cut, SHOWN_SIDE).is_none());
+     }
+ 
+     #[test]
+diff --git a/crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs b/crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs
+index 5d1225639..ad50caaf0 100644
+--- a/crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs
++++ b/crates/cate-desktop/src/native_ui/editor_preview_resources/editor_legacy.rs
+@@ -121,7 +121,6 @@ async fn editor_preview_recognizes_svg_from_captured_workspace_bytes() {
+ }
+ 
+ #[test]
+-#[ignore = "gap: media-profile-large-png-preview"]
+ fn native_editor_decodes_the_legacy_full_size_media_profile_pngs() {
+     fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+         let mut bytes = Vec::new();
+@@ -132,7 +131,8 @@ fn native_editor_decodes_the_legacy_full_size_media_profile_pngs() {
+     }
+ 
+     let small = encode_png(80, 60, &[3, 10, 250].repeat(80 * 60));
+-    let control = decode_image(ImageFormat::Png, small).expect("native PNG decoder control");
++    let control =
++        decode_image(ImageFormat::Png, small, SHOWN_SIDE).expect("native PNG decoder control");
+     assert_eq!(u32::from(control.size(0).width), 80);
+     assert_eq!(u32::from(control.size(0).height), 60);
+     assert_eq!(&control.as_bytes(0).unwrap()[..4], &[250, 10, 3, 255]);
+@@ -151,15 +151,13 @@ fn native_editor_decodes_the_legacy_full_size_media_profile_pngs() {
+         })
+         .collect();
+     let noisy = encode_png(width, height, &noise);
+-    assert!(solid.len() < MAX_IMAGE_BYTES as usize);
+-    assert!(noisy.len() > MAX_IMAGE_BYTES as usize);
+ 
+     let mut loaded = Vec::new();
+     for (name, bytes) in [("solid", solid), ("noisy", noisy)] {
+         let reference = image::load_from_memory_with_format(&bytes, ImageFormat::Png).unwrap();
+         assert_eq!((reference.width(), reference.height()), (width, height));
+         let encoded_size = bytes.len();
+-        let image = decode_image(ImageFormat::Png, bytes);
++        let image = decode_image(ImageFormat::Png, bytes, SHOWN_SIDE);
+         if let Some(image) = &image {
+             let frame = image.size(0);
+             assert_eq!(
+diff --git a/crates/cate-engine/src/file_rpc/path_watch.rs b/crates/cate-engine/src/file_rpc/path_watch.rs
+index fb14cda5d..8168caa9f 100644
+--- a/crates/cate-engine/src/file_rpc/path_watch.rs
++++ b/crates/cate-engine/src/file_rpc/path_watch.rs
+@@ -1,7 +1,12 @@
+ use super::{FileService, error, output};
+ use crate::workspace::{DirectoryEvents, FileOwner};
+ use cate_protocol::{Reply, RpcErrorCode, file_rpc as rpc};
+-use std::{future::pending, sync::Arc, time::Duration};
++use std::{
++    future::{Future, pending},
++    sync::Arc,
++    task::Poll,
++    time::Duration,
++};
+ use tokio::{sync::watch, time};
+ 
+ const POLL_WINDOW: Duration = Duration::from_secs(2);
+@@ -67,17 +72,17 @@ fn observe(owner: &FileOwner, request: &rpc::watch::Request) -> (Hints, rpc::wat
+ }
+ 
+ struct Hints {
+-    signals: [Option<watch::Receiver<bool>>; rpc::watch::MAX_PATHS],
++    signals: Vec<watch::Receiver<bool>>,
+     _registrations: Vec<Arc<DirectoryEvents>>,
+ }
+ 
+ impl Hints {
+     fn open(owner: &FileOwner, request: &rpc::watch::Request) -> Self {
+-        let mut signals = std::array::from_fn(|_| None);
++        let mut signals = Vec::new();
+         let mut registrations = Vec::new();
+-        for (index, path) in request.paths.iter().enumerate() {
++        for path in &request.paths {
+             if let Some(events) = owner.file_events(path) {
+-                signals[index] = Some(events.subscribe());
++                signals.push(events.subscribe());
+                 registrations.push(events);
+             }
+         }
+@@ -88,23 +93,30 @@ impl Hints {
+     }
+ 
+     async fn wait(&mut self) {
+-        let [a, b, c, d] = &mut self.signals;
+-        tokio::select! {
+-            () = wait_hint(a) => {}
+-            () = wait_hint(b) => {}
+-            () = wait_hint(c) => {}
+-            () = wait_hint(d) => {}
+-        }
++        let mut hints: Vec<_> = self
++            .signals
++            .iter_mut()
++            .map(|signal| Box::pin(wait_hint(signal)))
++            .collect();
++        std::future::poll_fn(|cx| {
++            if hints
++                .iter_mut()
++                .any(|hint| hint.as_mut().poll(cx).is_ready())
++            {
++                Poll::Ready(())
++            } else {
++                Poll::Pending
++            }
++        })
++        .await;
++        drop(hints);
+         // Only the confined metadata recheck can publish a version change.
+         time::sleep(COALESCE).await;
+     }
+ }
+ 
+-async fn wait_hint(signal: &mut Option<watch::Receiver<bool>>) {
+-    if let Some(signal) = signal
+-        && signal.changed().await.is_ok()
+-    {
+-        return;
++async fn wait_hint(signal: &mut watch::Receiver<bool>) {
++    if signal.changed().await.is_err() {
++        pending::<()>().await;
+     }
+-    pending::<()>().await;
+ }
+diff --git a/crates/cate-protocol/src/file_rpc.rs b/crates/cate-protocol/src/file_rpc.rs
+index 04fd54c6d..231df0436 100644
+--- a/crates/cate-protocol/src/file_rpc.rs
++++ b/crates/cate-protocol/src/file_rpc.rs
+@@ -11,7 +11,7 @@ pub mod search;
+ pub mod text;
+ pub mod watch;
+ 
+-pub const MAX_FILE_READ_BYTES: u32 = 8 * 1024 * 1024;
++pub const MAX_FILE_READ_BYTES: u32 = 64 * 1024 * 1024;
+ pub const MAX_FILE_PDF_CAPTURE_BYTES: u32 = 32 * 1024 * 1024;
+ pub const MAX_DIRECTORY_ENTRIES: usize = 128;
+ pub const MAX_DIRECTORY_NAME_UNITS: usize = 32 * 1024;
+diff --git a/crates/cate-protocol/src/file_rpc/watch.rs b/crates/cate-protocol/src/file_rpc/watch.rs
+index 2af01e935..b0d485463 100644
+--- a/crates/cate-protocol/src/file_rpc/watch.rs
++++ b/crates/cate-protocol/src/file_rpc/watch.rs
+@@ -1,7 +1,7 @@
+ use super::{FilePath, MAX_FILE_READ_BYTES};
+ use serde::{Deserialize, Serialize};
+ 
+-pub const MAX_PATHS: usize = 4;
++pub const MAX_PATHS: usize = 32;
+ 
+ /// Opaque native file observation. This is not a content digest or permission.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

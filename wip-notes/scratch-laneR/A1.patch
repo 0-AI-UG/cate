@@ -1,0 +1,11 @@
+--- a/crates/cate-desktop/src/native_ui/repository_combined.rs
++++ b/crates/cate-desktop/src/native_ui/repository_combined.rs
+@@ -4,5 +4,5 @@ use cate_protocol::{
+     repository_rpc::{
+-        ChangedFile, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
+-        CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus, IndexEdit,
+-        WorktreeRepositorySelection,
++        ChangeKind, ChangedFile, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
++        CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus, IndexEdit,
++        WorktreeRepositorySelection,
+     },

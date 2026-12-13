@@ -1,0 +1,11 @@
+--- a/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
++++ b/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
+@@ -2,7 +2,7 @@
+ //! named `ssh` on the fixture's PATH runs the server's side on this machine.
+ use super::{commits::install_hook, *};
+ use cate_protocol::repository_rpc::{
+-    Branches, ChangeKind, CommitPreparation, CommitPreparationRequest, CreateCommit,
++    Branches, ChangeKind, CommitPreparationRequest, CreateCommit,
+     CreateCommitRequest, FetchRemote, FetchRemoteRequest, PrepareCommit, PullFastForward,
+     PullFastForwardRequest, PushBranch,
+ };

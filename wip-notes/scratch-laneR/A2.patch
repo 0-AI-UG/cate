@@ -1,0 +1,10 @@
+--- a/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
++++ b/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
+@@ -478,7 +478,6 @@
+         let request = CombinedStatusRequest {
+             checkout: None,
+             ignore_whitespace: false,
+-            after: None,
+         };
+         let status = call::<CombinedStatus>(peer, &request).await;
+         let row = status.rows.into_iter().next().unwrap();

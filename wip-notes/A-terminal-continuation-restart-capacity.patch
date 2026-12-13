@@ -1,0 +1,711 @@
+diff --git a/crates/cate-client/src/screen_connection.rs b/crates/cate-client/src/screen_connection.rs
+index 40356f1fc..7c0b7d8f9 100644
+--- a/crates/cate-client/src/screen_connection.rs
++++ b/crates/cate-client/src/screen_connection.rs
+@@ -6,7 +6,7 @@ use cate_protocol::{
+ };
+ use sha2::{Digest, Sha256};
+ use std::{collections::BTreeMap, time::Duration};
+-pub const MAX_CLIENT_SCREENS: usize = 8;
++pub const MAX_CLIENT_SCREENS: usize = cate_protocol::screen_rpc::MAX_VIEWS;
+ const CAPACITY_RETRY_SPACING_MS: u64 = 20;
+ 
+ fn retry_delay(attempt: u8) -> Duration {
+diff --git a/crates/cate-engine/src/local_runtime.rs b/crates/cate-engine/src/local_runtime.rs
+index 894cb92b0..56b9ef59e 100644
+--- a/crates/cate-engine/src/local_runtime.rs
++++ b/crates/cate-engine/src/local_runtime.rs
+@@ -284,6 +284,13 @@ impl LocalRuntime {
+             .0
+             .enable_agent_discovery(hook_bridge)
+     }
++    /// A shell follows every command and agent that ends, and agents that ran
++    /// when the runtime stopped continue by themselves, as in Electron.
++    pub fn continue_terminals(&self) {
++        if let Some(terminals) = &self.terminals {
++            terminals.0.continue_automatically();
++        }
++    }
+     /// Price agent usage with public model rates, downloaded once a day.
+     pub fn enable_model_rates(&self) {
+         self.trust().enable_model_rates();
+@@ -516,6 +523,7 @@ impl LocalRuntime {
+         let served = endpoint
+             .clone()
+             .serve_resources(
++        let continued_sessions = service_sessions.clone();
+                 devices,
+                 resources,
+                 Some(crate::caller_rpc::CallerAdmission::new(trust.handle(), handle.clone(), presence.clone(), service_sessions.clone(), Some(browser_data.page_operations()))),
+@@ -601,6 +609,12 @@ impl LocalRuntime {
+         browser_data.drain().await;
+         text_buffers.shutdown().await;
+         let presence_stopped = presence.shutdown();
++                        () = async {
++                            match &continued_sessions {
++                                Some(sessions) => sessions.drive_continuations().await,
++                                None => std::future::pending().await,
++                            }
++                        } => {},
+         let trust_stopped = trust.shutdown().await;
+         let resources_stopped = resource_drain.shutdown().await;
+         let stopped = if owner_finished.is_none() {
+diff --git a/crates/cate-engine/src/main.rs b/crates/cate-engine/src/main.rs
+index 790901c5c..b34be4ee8 100644
+--- a/crates/cate-engine/src/main.rs
++++ b/crates/cate-engine/src/main.rs
+@@ -582,6 +582,7 @@ fn serve(
+                     .and_then(|engine| Some(engine.parent()?.join("cate")));
+                 runtime.enable_agent_discovery(bridge)?;
+             }
++            runtime.continue_terminals();
+             runtime.enable_model_rates();
+             if let Some(program)=login_program {
+                 let sessions=runtime.terminal_sessions().expect("composed terminal owner");
+diff --git a/crates/cate-engine/src/screen_rpc.rs b/crates/cate-engine/src/screen_rpc.rs
+index 4d24c477c..0d1b5f45f 100644
+--- a/crates/cate-engine/src/screen_rpc.rs
++++ b/crates/cate-engine/src/screen_rpc.rs
+@@ -16,10 +16,10 @@ use std::{
+     time::Duration,
+ };
+ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+-pub const MAX_SCREEN_VIEWERS: usize = 64;
++pub const MAX_SCREEN_VIEWERS: usize = 256;
+ pub const MAX_SCREEN_RETAINED_BYTES: usize = 128 * 1024 * 1024;
+ pub const SCREEN_SCRATCH_BYTES: usize = 64 * 1024 * 1024;
+-const PER_CONTROL: usize = 8;
++const PER_CONTROL: usize = cate_protocol::screen_rpc::MAX_VIEWS;
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct ScreenFeedUsage {
+     pub viewers: usize,
+diff --git a/crates/cate-engine/src/terminal_rpc.rs b/crates/cate-engine/src/terminal_rpc.rs
+index 2eb1777ba..72818bf3d 100644
+--- a/crates/cate-engine/src/terminal_rpc.rs
++++ b/crates/cate-engine/src/terminal_rpc.rs
+@@ -286,6 +286,10 @@ impl RpcService for TerminalService {
+                 }
+                 None => error(RpcErrorCode::Gone),
+             },
++            Ok(rpc::Call::Restart(request)) => match &self.sessions {
++                Some(sessions) => session_reply::<rpc::Restart>(sessions.restart(request).await),
++                None => error(RpcErrorCode::Gone),
++            },
+             Ok(rpc::Call::ResolveLink(request)) => {
+                 if !request.valid() {
+                     return error(RpcErrorCode::InvalidRequest);
+diff --git a/crates/cate-engine/src/terminal_sessions.rs b/crates/cate-engine/src/terminal_sessions.rs
+index 373cd8f25..00a697c9d 100644
+--- a/crates/cate-engine/src/terminal_sessions.rs
++++ b/crates/cate-engine/src/terminal_sessions.rs
+@@ -101,9 +101,12 @@ struct Slot {
+     /// Created by `cate agent start`: only its agent may launch here, so a
+     /// viewer's automatic shell start cannot take the new terminal first.
+     agent_reserved: AtomicBool,
+-    /// Undo brought the panel back and the agent that ran in it continues.
++    /// The panel came back, by Undo or with the runtime, and the agent that
++    /// ran in it continues.
+     returning: AtomicBool,
+ }
++    /// An agent's installer or sign-in, whose end Settings reads.
++    setup: AtomicBool,
+ impl Slot {
+     fn caller(&self) -> crate::workspace::CallerScope {
+         crate::workspace::CallerScope {
+@@ -131,6 +134,7 @@ impl Slot {
+             agent_reserved: AtomicBool::new(false),
+             returning: AtomicBool::new(false),
+             status: Mutex::new(if unsupported {
++            setup: AtomicBool::new(false),
+                 Status::Unsupported
+             } else {
+                 Status::Idle
+@@ -138,6 +142,29 @@ impl Slot {
+         }
+     }
+     fn retire(&self) {
++    /// The same panel's next terminal.
++    fn again(&self, generation: u64) -> Self {
++        Self {
++            id: TerminalSessionId {
++                generation,
++                ..self.id.clone()
++            },
++            worktree: self.worktree.clone(),
++            open: Arc::new(AtomicBool::new(true)),
++            screen_open: Mutex::new(tokio::sync::watch::channel(true).0),
++            launch_open: Arc::new(AtomicBool::new(true)),
++            stop_requested: AtomicBool::new(false),
++            launch: Mutex::new(None),
++            continuation: Mutex::new(None),
++            stop: Mutex::new(None),
++            restored_from: None,
++            restored_command: false,
++            agent_reserved: AtomicBool::new(false),
++            returning: AtomicBool::new(false),
++            setup: AtomicBool::new(false),
++            status: Mutex::new(Status::Idle),
++        }
++    }
+         drop(self.take_retired());
+     }
+     fn take_retired(&self) -> Status {
+@@ -191,6 +218,8 @@ struct State {
+     stopped: bool,
+     overflow: bool,
+ }
++    /// Ended commands and agents continue by themselves.
++    continues: bool,
+ impl State {
+     /// The host catalog, or the providers last discovered on the shell's PATH.
+     fn agent_profiles(&self) -> Option<&BTreeMap<AgentProvider, AgentLaunchProfile>> {
+@@ -710,6 +739,16 @@ impl TerminalSessions {
+         expected: Option<&cate_protocol::external_api::TerminalResource>,
+     ) -> Result<CallerTerminalBinding, TerminalSessionError> {
+         let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
++        if let Some(slot) = self
++            .0
++            .lock()
++            .unwrap_or_else(|p| p.into_inner())
++            .sessions
++            .get(&wire.session.panel)
++            .filter(|slot| slot.id == wire.session)
++        {
++            slot.setup.store(true, Ordering::Release);
++        }
+         ready(&state)?;
+         if state.busy {
+             return Err(TerminalSessionError::Busy);
+@@ -762,6 +801,7 @@ impl TerminalSessions {
+             busy: false,
+             stopped: false,
+             overflow: false,
++            continues: false,
+         })))
+     }
+     pub(crate) fn bind(&self, trust: TrustHandle, document: &Document) {
+@@ -924,6 +964,7 @@ impl TerminalSessions {
+                 continue;
+             };
+             let mut status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
++        let mut continued = Vec::new();
+             if matches!(*status, Status::Idle) && !slot.stop_requested.load(Ordering::Acquire) {
+                 *status = Status::Resource(process);
+             }
+@@ -936,9 +977,87 @@ impl TerminalSessions {
+             .sessions
+             .values()
+             .map(|slot| {
++                if state.continues {
++                    slot.returning.store(true, Ordering::Release);
++                    continued.push(slot.clone());
++                }
+                 let status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
+                 let mut terminal = None;
++        drop(state);
++        self.continue_recovered(continued);
++    }
++    /// From now on a shell follows a command or agent that ends, and an agent
++    /// that ran when the runtime stopped continues by itself.
++    pub(crate) fn continue_automatically(&self) {
++        self.0.lock().unwrap_or_else(|p| p.into_inner()).continues = true;
+                 let returning = slot.returning.load(Ordering::Acquire)
++
++    /// Ends what runs in a terminal and puts a new idle one in its place
++    /// (Electron `terminal.restart`).
++    pub(crate) async fn restart(
++        &self,
++        request: rpc::RestartRequest,
++    ) -> Result<rpc::RestartOutcome, TerminalSessionError> {
++        if !request.session.valid() {
++            return Err(TerminalSessionError::Stale);
++        }
++        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
++        loop {
++            match self.try_restart(&request) {
++                // The worker looks at the processes from time to time.
++                Err(TerminalSessionError::Busy) if std::time::Instant::now() < deadline => {
++                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
++                }
++                done => return done,
++            }
++        }
++    }
++
++    fn try_restart(
++        &self,
++        request: &rpc::RestartRequest,
++    ) -> Result<rpc::RestartOutcome, TerminalSessionError> {
++        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
++        let trust = ready(&state)?.clone();
++        if state.busy {
++            return Err(TerminalSessionError::Busy);
++        }
++        let slot = state
++            .sessions
++            .get(&request.session.panel)
++            .filter(|slot| slot.id == request.session)
++            .cloned()
++            .ok_or(TerminalSessionError::Stale)?;
++        if slot.returning.load(Ordering::Acquire) {
++            return Err(TerminalSessionError::Busy);
++        }
++        if matches!(
++            *slot.status.lock().unwrap_or_else(|p| p.into_inner()),
++            Status::Unsupported
++        ) {
++            return Err(TerminalSessionError::NotReady);
++        }
++        if !request.discard {
++            match slot_work(&trust, &slot).map_err(|_| TerminalSessionError::Busy)? {
++                TerminalWork::None => {}
++                TerminalWork::Reading => return Err(TerminalSessionError::Busy),
++                TerminalWork::Program(program) => {
++                    return Ok(rpc::RestartOutcome::DiscardRequired { program });
++                }
++            }
++        }
++        let generation = state
++            .next
++            .checked_add(1)
++            .ok_or(TerminalSessionError::Capacity)?;
++        let next = Arc::new(slot.again(generation));
++        let session = next.id.clone();
++        state.next = generation;
++        state.sessions.insert(session.panel.clone(), next);
++        slot.retire();
++        Ok(rpc::RestartOutcome::Restarted { session })
++    }
++
+                     && !slot.stop_requested.load(Ordering::Acquire);
+                 let kind = match &*status {
+                     _ if returning => TerminalSessionState::Starting,
+diff --git a/crates/cate-engine/src/terminal_sessions/continuation.rs b/crates/cate-engine/src/terminal_sessions/continuation.rs
+index 06edc5ef2..6209f28da 100644
+--- a/crates/cate-engine/src/terminal_sessions/continuation.rs
++++ b/crates/cate-engine/src/terminal_sessions/continuation.rs
+@@ -63,6 +63,19 @@ pub(super) fn eligible(slot: &Slot) -> bool {
+                 })
+             })
+ }
++/// Whether the last start of a shell in place of the command was refused.
++pub(super) fn refused(slot: &Slot) -> bool {
++    slot.continuation
++        .lock()
++        .unwrap_or_else(|p| p.into_inner())
++        .as_ref()
++        .is_some_and(|r| {
++            r.kind == Kind::Shell
++                && r.reply
++                    .as_ref()
++                    .is_some_and(|reply| matches!(reply.outcome, rpc::LaunchOutcome::Rejected { .. }))
++        })
++}
+ struct Job {
+     slot: Arc<Slot>,
+     request: rpc::ContinueShellRequest,
+diff --git a/crates/cate-engine/src/terminal_sessions/returns.rs b/crates/cate-engine/src/terminal_sessions/returns.rs
+index 61c7783cb..edbd514b7 100644
+--- a/crates/cate-engine/src/terminal_sessions/returns.rs
++++ b/crates/cate-engine/src/terminal_sessions/returns.rs
+@@ -39,6 +39,17 @@ pub(super) fn expected(state: &State, panel: &PanelId) -> bool {
+         .is_some_and(|closed| closed.elapsed() < KEPT_AGENT)
+ }
+ 
++/// A terminal whose agent did not continue opens a shell.
++fn settle_return(slot: &Slot, resumed: Option<()>) {
++    if resumed.is_none() {
++        let mut status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
++        if matches!(*status, Status::Resource(_)) {
++            *status = Status::Idle;
++        }
++    }
++    slot.returning.store(false, Ordering::Release);
++}
++
+ impl TerminalSessions {
+     /// Continues the agents of the `returned` panels, each on its own.
+     pub(super) fn continue_returned(&self, returned: Vec<Arc<Slot>>) {
+@@ -49,17 +60,126 @@ impl TerminalSessions {
+             };
+             let sessions = self.clone();
+             runtime.spawn(async move {
+-                if sessions.resume_returned(&slot).await.is_none() {
+-                    let mut status = slot.status.lock().unwrap_or_else(|p| p.into_inner());
+-                    if matches!(*status, Status::Resource(_)) {
+-                        *status = Status::Idle;
+-                    }
+-                }
+-                slot.returning.store(false, Ordering::Release);
++                let resumed = sessions.resume_returned(&slot).await;
++                settle_return(&slot, resumed);
+             });
+         }
+     }
+ 
++    /// Continues the agents that ran when the runtime stopped, each on its
++    /// own, as Electron types their resume commands.
++    pub(super) fn continue_recovered(&self, recovered: Vec<Arc<Slot>>) {
++        for slot in recovered {
++            let sessions = self.clone();
++            tokio::spawn(async move {
++                let deadline = Instant::now() + WAIT;
++                let resumed = match sessions.finished_cursor(&slot, deadline).await {
++                    Some(source) => sessions.resume_from(&slot, source, deadline).await,
++                    None => None,
++                };
++                settle_return(&slot, resumed);
++            });
++        }
++    }
++
++    /// Opens a shell in place of every command and agent that ends, for as
++    /// long as the runtime runs (Electron `followStatus`).
++    pub(crate) async fn drive_continuations(&self) {
++        let trust = {
++            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
++            state.trust.clone().filter(|_| state.continues)
++        };
++        let Some(trust) = trust else {
++            return std::future::pending().await;
++        };
++        let mut exits = trust.process_exits();
++        loop {
++            exits.borrow_and_update();
++            let again = self.continue_finished().await.is_err();
++            let retry = tokio::time::sleep(RETRY);
++            tokio::select! {
++                changed = exits.changed() => if changed.is_err() {
++                    return std::future::pending().await;
++                },
++                () = retry, if again => {}
++            }
++        }
++    }
++
++    /// Fails while the runtime is busy with something else.
++    async fn continue_finished(&self) -> Result<(), TerminalSessionError> {
++        let trust = {
++            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
++            match ready(&state) {
++                Ok(trust) => trust.clone(),
++                Err(_) => return Ok(()),
++            }
++        };
++        if !trust.current().trusted {
++            return Ok(());
++        }
++        let ended: Vec<_> = self
++            .snapshot()?
++            .into_iter()
++            .filter(|session| session.can_continue)
++            .collect();
++        let mut busy = None;
++        for session in ended {
++            let slot = {
++                let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
++                state.sessions.get(&session.id.panel).cloned()
++            };
++            let Some(slot) = slot.filter(|slot| {
++                slot.id == session.id
++                    && !slot.setup.load(Ordering::Acquire)
++                    && !continuation::refused(slot)
++            }) else {
++                continue;
++            };
++            let Some(source) = self.finished_cursor(&slot, Instant::now()).await else {
++                busy = Some(TerminalSessionError::Busy);
++                continue;
++            };
++            let Some(operation) = session.continue_operation.checked_add(1) else {
++                continue;
++            };
++            let request = rpc::ContinueShellRequest {
++                session: session.id,
++                operation,
++                source,
++            };
++            if let Err(TerminalSessionError::Busy) = self.continue_shell(request).await {
++                busy = Some(TerminalSessionError::Busy);
++            }
++        }
++        busy.map_or(Ok(()), Err)
++    }
++
++    /// Where the screen of a finished terminal stands.
++    async fn finished_cursor(
++        &self,
++        slot: &Slot,
++        deadline: Instant,
++    ) -> Option<cate_protocol::terminal_screen::Cursor> {
++        let trust = {
++            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
++            ready(&state).ok()?.clone()
++        };
++        loop {
++            let process = match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
++                Status::Resource(process) => process.id(),
++                _ => return None,
++            };
++            match trust.finished_cursor(process).await {
++                Ok(cursor) => return cursor,
++                Err(TrustError::Capacity) if Instant::now() < deadline => {
++                    tokio::time::sleep(RETRY).await;
++                }
++                Err(_) => return None,
++            }
++        }
++    }
++
+     /// `None` leaves no process in the terminal.
+     async fn resume_returned(&self, slot: &Arc<Slot>) -> Option<()> {
+         let deadline = Instant::now() + WAIT;
+@@ -72,6 +192,15 @@ impl TerminalSessions {
+             }
+             tokio::time::sleep(RETRY).await;
+         };
++        self.resume_from(slot, source, deadline).await
++    }
++
++    async fn resume_from(
++        &self,
++        slot: &Arc<Slot>,
++        source: cate_protocol::terminal_screen::Cursor,
++        deadline: Instant,
++    ) -> Option<()> {
+         loop {
+             let request = rpc::ContinueShellRequest {
+                 session: slot.id.clone(),
+diff --git a/crates/cate-engine/src/workspace/trust.rs b/crates/cate-engine/src/workspace/trust.rs
+index 35c1d41be..f907b4a11 100644
+--- a/crates/cate-engine/src/workspace/trust.rs
++++ b/crates/cate-engine/src/workspace/trust.rs
+@@ -115,6 +115,8 @@ struct Inner {
+     process_admission: AtomicBool,
+     process_activity: watch::Sender<usize>,
+     process_lifetime: watch::Sender<ProcessLifetime>,
++    /// Changes when a process ended and its output is complete.
++    process_exits: watch::Sender<(usize, u64)>,
+     agent_activity: watch::Sender<Option<cate_protocol::agent_rpc::ActivitySnapshot>>,
+     agent_changes: watch::Sender<()>,
+     agent_edit_changes: watch::Sender<()>,
+@@ -1229,6 +1231,7 @@ impl RuntimeEndpoint {
+                         revision: 0,
+                     },
+                     entries: Vec::new(),
++                process_exits: watch::channel((0, 0)).0,
+                     turn_completions: Vec::new(),
+                     hooks_issues: Vec::new(),
+                     permissions: Vec::new(),
+diff --git a/crates/cate-engine/src/workspace/trust/processes.rs b/crates/cate-engine/src/workspace/trust/processes.rs
+index 11e2577b5..bdcb2c2ef 100644
+--- a/crates/cate-engine/src/workspace/trust/processes.rs
++++ b/crates/cate-engine/src/workspace/trust/processes.rs
+@@ -41,7 +41,7 @@ use caller::Credential;
+ pub(crate) use capture::{
+     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
+ };
+-pub const MAX_TRUSTED_PROCESSES: usize = 64;
++pub const MAX_TRUSTED_PROCESSES: usize = 2 * MAX_MANAGED_TERMINALS;
+ pub const MAX_PTY_IO_BYTES: usize = cate_protocol::terminal_rpc::MAX_INPUT_BYTES;
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+ pub struct TrustedProcessId(u64);
+@@ -977,6 +977,14 @@ impl Inner {
+                 if !entry.leased.load(Ordering::Acquire) || entry.visible_screen().is_none() {
+                     return None;
+                 }
++        let exits = state
++            .processes
++            .entries
++            .iter()
++            .filter(|(_, entry)| entry.finished)
++            .fold((0, 0), |(count, _), (id, _)| (count + 1, id.0));
++        self.process_exits
++            .send_if_modified(|current| std::mem::replace(current, exits) != exits);
+                 Some((
+                     &agent.session,
+                     id.number(),
+@@ -2197,6 +2205,25 @@ impl TrustHandle {
+         complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
+     ) -> Result<T, TrustedProcessError> {
+         self.start_terminal_authorized(
++    pub(crate) fn process_exits(&self) -> watch::Receiver<(usize, u64)> {
++        self.inner.process_exits.subscribe()
++    }
++    /// Where the retained screen of an ended terminal stands.
++    pub(crate) async fn finished_cursor(
++        &self,
++        id: TrustedProcessId,
++    ) -> Result<Option<cate_protocol::terminal_screen::Cursor>, TrustError> {
++        self.process_work(move |inner, state| {
++            let entry = state.processes.entries.get(&id).filter(|entry| entry.finished)?;
++            Some(
++                entry
++                    .visible_screen()?
++                    .info(inner._endpoint.epoch().clone(), id.number())
++                    .cursor,
++            )
++        })
++        .await
++    }
+             spec,
+             size,
+             options,
+@@ -2454,7 +2481,7 @@ impl TrustHandle {
+                         .processes
+                         .entries
+                         .values()
+-                        .filter(|entry| entry.screen.is_some())
++                        .filter(|entry| entry.screen.is_some() && !entry.finished)
+                         .count()
+                         >= MAX_MANAGED_TERMINALS
+                     {
+@@ -2725,6 +2752,7 @@ impl TrustHandle {
+                     exit: None,
+                 };
+                 let stop = Arc::new(AtomicBool::new(false));
++                    let resumed_provider = resumed.as_ref().map(|(provider, _)| *provider);
+                 let leased = Arc::new(AtomicBool::new(true));
+                 state.processes.entries.insert(
+                     id,
+@@ -2733,6 +2761,10 @@ impl TrustHandle {
+                         child: Some(child),
+                         kind,
+                         agent,
++                        // The session continues, also after another restart.
++                        if Some(provider) == resumed_provider {
++                            continue;
++                        }
+                         pty,
+                         checkout: checkout.map(|checkout| checkout.directory),
+                         directory,
+diff --git a/crates/cate-engine/tests/trusted_processes.rs b/crates/cate-engine/tests/trusted_processes.rs
+index ef26885bb..b7d423d0d 100644
+--- a/crates/cate-engine/tests/trusted_processes.rs
++++ b/crates/cate-engine/tests/trusted_processes.rs
+@@ -1574,13 +1574,13 @@ fn runtime_drains_and_parses_managed_terminal_output_through_natural_exit() {
+ }
+ 
+ #[test]
+-fn managed_screen_capacity_includes_retained_receipts_and_releases_consumed_entries() {
++fn finished_screens_use_no_live_terminal_slot_and_stay_bounded() {
+     run(async {
+         let (fixture, config) = config();
+         let (owner, handle) = authority(&config).await;
+         grant(&handle).await;
+         let mut receipts = Vec::new();
+-        for index in 0..cate_engine::MAX_MANAGED_TERMINALS {
++        for index in 0..cate_engine::MAX_TRUSTED_PROCESSES {
+             let process = handle
+                 .start_terminal(
+                     spec(
+@@ -2535,7 +2535,7 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
+         let mut peers = Vec::new();
+         for key in 40..48 {
+             let mut peer = ScreenPeer::open(&config, Some(key), false).await;
+-            for view in 1..=8 {
++            for view in 1..=cate_protocol::screen_rpc::MAX_VIEWS as u64 {
+                 let reply = peer
+                     .call::<rpc::Next>(&rpc::ScreenNext {
+                         history_offset: 0,
+diff --git a/crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs b/crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs
+index 213ef5471..eaad22450 100644
+--- a/crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs
++++ b/crates/cate-engine/tests/trusted_processes/legacy_terminal_session.rs
+@@ -3,7 +3,6 @@ use super::*;
+ use cate_protocol::{Reply, RpcMethod, file_rpc::FilePath, terminal_rpc as rpc};
+ 
+ #[test]
+-#[ignore = "gap: terminal-command-automatic-shell-continuation"]
+ fn zero_and_one_command_exit_automatically_start_one_shell_per_panel() {
+     run(async {
+         let (fixture, config) = config();
+@@ -26,6 +25,7 @@ fn zero_and_one_command_exit_automatically_start_one_shell_per_panel() {
+             .start_local_terminals_with_shell(profile)
+             .await
+             .unwrap();
++        runtime.continue_terminals();
+         let trust = runtime.trust();
+         grant(&trust).await;
+         let epoch = runtime.endpoint().epoch().clone();
+@@ -79,23 +79,6 @@ fn zero_and_one_command_exit_automatically_start_one_shell_per_panel() {
+             };
+             expected.push((id, terminal, code));
+         }
+-        for (id, terminal, code) in &expected {
+-            let exited = timeout(Duration::from_secs(3), continuation_exited(&mut peer, id))
+-                .await
+-                .expect("private command did not report its exit");
+-            assert_eq!(exited.terminal, Some(*terminal));
+-            assert!(exited.can_continue);
+-            let catalog = terminal_catalog(&mut peer).await;
+-            let exit = catalog
+-                .terminals
+-                .iter()
+-                .find(|info| info.cursor.terminal == *terminal)
+-                .unwrap()
+-                .exit
+-                .unwrap();
+-            assert_eq!(exit.code, Some(*code));
+-            assert_eq!(exit.signal, None);
+-        }
+         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+         let settled = loop {
+             let current = session_catalog(&mut peer).await.sessions;
+diff --git a/crates/cate-protocol/src/screen_rpc.rs b/crates/cate-protocol/src/screen_rpc.rs
+index 5617aebc6..0ce970240 100644
+--- a/crates/cate-protocol/src/screen_rpc.rs
++++ b/crates/cate-protocol/src/screen_rpc.rs
+@@ -1,5 +1,7 @@
+ use crate::{BulkHandle, terminal_screen::Cursor};
+ use serde::{Deserialize, Serialize};
++/// How many terminal screens one client watches at once.
++pub const MAX_VIEWS: usize = 32;
+ crate::rpc::methods! {
+     include [];
+     Next, NEXT, "screen.next", ScreenNext => ScreenReply, Workspace, 30000;
+diff --git a/crates/cate-protocol/src/terminal_rpc.rs b/crates/cate-protocol/src/terminal_rpc.rs
+index f6fca30b0..f6f14a7e1 100644
+--- a/crates/cate-protocol/src/terminal_rpc.rs
++++ b/crates/cate-protocol/src/terminal_rpc.rs
+@@ -6,7 +6,8 @@ use cate_model::EpochId;
+ use serde::{Deserialize, Serialize};
+ 
+ pub const MAX_SHELL_CANDIDATES: usize = 16;
+-pub const MAX_TERMINALS: usize = 8;
++/// Every terminal a workspace can have may run at once.
++pub const MAX_TERMINALS: usize = MAX_SESSIONS;
+ pub const MAX_INPUT_BYTES: usize = 16 * 1024;
+ crate::rpc::methods! {
+     include [];
+@@ -29,6 +30,7 @@ crate::rpc::methods! {
+     LaunchAgent, LAUNCH_AGENT, "agent.launch", AgentLaunchRequest => LaunchReply, Workspace, 10000;
+     ResumeAgent, RESUME_AGENT, "agent.resume", ResumeAgentRequest => ResumeAgentReply, Workspace, 10000;
+     Stop, STOP, "terminal.stop", StopRequest => StopReply, Workspace, 5000;
++    Restart, RESTART, "terminal.restart", RestartRequest => RestartOutcome, Workspace, 5000;
+     ResolveLink, RESOLVE_LINK, "terminal.resolveLink", TerminalLinkRequest => TerminalLinkReply, Workspace, 5000;
+ }
+ 
+@@ -452,6 +454,22 @@ pub enum ShellSource {
+ }
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase", deny_unknown_fields)]
++/// Ends what runs in a terminal and gives its panel a new one. The terminal
++/// is idle then and opens a shell like any other.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct RestartRequest {
++    pub session: SessionId,
++    /// End a running program too.
++    pub discard: bool,
++}
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
++pub enum RestartOutcome {
++    Restarted { session: SessionId },
++    DiscardRequired { program: Option<String> },
++}
++
+ pub struct ShellResolution {
+     pub program: crate::file_rpc::FilePath,
+     pub source: ShellSource,

@@ -1,0 +1,408 @@
+--- a/src/term/mod.rs
++++ b/src/term/mod.rs
+@@ -77,6 +77,7 @@
+         const REPORT_ALTERNATE_KEYS   = 1 << 20;
+         const REPORT_ALL_KEYS_AS_ESC  = 1 << 21;
+         const REPORT_ASSOCIATED_TEXT  = 1 << 22;
++        const MOUSE_X10               = 1 << 23;
+         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
+         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
+                                       | Self::REPORT_EVENT_TYPES.bits()
+@@ -300,6 +301,12 @@
+     /// Range going from top to bottom of the terminal, indexed from the top of the viewport.
+     scroll_region: Range<Line>,
+ 
++    /// Lines moved above the live viewport, including evicted lines.
++    scrolled_lines: u64,
++
++    /// Retires absolute selection coordinates on changes that remap rows.
++    selection_generation: u64,
++
+     /// Modified terminal colors.
+     colors: Colors,
+ 
+@@ -441,6 +448,8 @@
+             selection: Default::default(),
+             title: Default::default(),
+             mode: Default::default(),
++            scrolled_lines: 0,
++            selection_generation: 0,
+         }
+     }
+ 
+@@ -536,12 +545,12 @@
+             Some(Selection { ty: SelectionType::Block, .. }) => {
+                 for line in (start.line.0..end.line.0).map(Line::from) {
+                     res += self
+-                        .line_to_string(line, start.column..end.column, start.column.0 != 0)
++                        .line_to_string(line, start.column..end.column, start.column.0 != 0, false)
+                         .trim_end();
+                     res += "\n";
+                 }
+ 
+-                res += self.line_to_string(end.line, start.column..end.column, true).trim_end();
++                res += self.line_to_string(end.line, start.column..end.column, true, false).trim_end();
+             },
+             Some(Selection { ty: SelectionType::Lines, .. }) => {
+                 res = self.bounds_to_string(start, end) + "\n";
+@@ -562,10 +571,22 @@
+             let start_col = if line == start.line { start.column } else { Column(0) };
+             let end_col = if line == end.line { end.column } else { self.last_column() };
+ 
+-            res += &self.line_to_string(line, start_col..end_col, line == end.line);
++            res += &self.line_to_string(line, start_col..end_col, line == end.line, false);
+         }
+ 
+         res.strip_suffix('\n').map(str::to_owned).unwrap_or(res)
++    }
++
++    /// Copy complete viewport rows with concealed glyphs represented by blank cells.
++    pub fn visible_rows_to_string(&self, top: Line, bottom: Line) -> String {
++        let mut text = String::new();
++        for row in (top.0..=bottom.0).map(Line::from) {
++            text.push_str(&self.line_to_string(row, Column(0)..self.last_column(), false, true));
++        }
++        if text.ends_with('\n') {
++            text.pop();
++        }
++        text
+     }
+ 
+     /// Convert a single line in the grid to a String.
+@@ -574,6 +595,7 @@
+         line: Line,
+         mut cols: Range<Column>,
+         include_wrapped_wide: bool,
++        redact_hidden: bool,
+     ) -> String {
+         let mut text = String::new();
+ 
+@@ -581,7 +603,7 @@
+         let line_length = cmp::min(grid_line.line_length(), cols.end + 1);
+ 
+         // Include wide char when trailing spacer is selected.
+-        if grid_line[cols.start].flags.contains(Flags::WIDE_CHAR_SPACER) {
++        if cols.start.0 > 0 && grid_line[cols.start].flags.contains(Flags::WIDE_CHAR_SPACER) {
+             cols.start -= 1;
+         }
+ 
+@@ -598,11 +620,19 @@
+                 }
+             }
+ 
+-            if cell.c == '\t' {
++            let concealed = redact_hidden && cell.flags.contains(Flags::HIDDEN);
++            if cell.c == '\t' && !concealed {
+                 tab_mode = true;
+             }
+ 
+             if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
++                if concealed {
++                    text.push(' ');
++                    if cell.flags.contains(Flags::WIDE_CHAR) {
++                        text.push(' ');
++                    }
++                    continue;
++                }
+                 // Push cells primary character.
+                 text.push(cell.c);
+ 
+@@ -651,6 +681,15 @@
+         &mut self.grid
+     }
+ 
++    /// The absolute top of the live viewport and its selection generation.
++    pub fn selection_coordinates(&self) -> (u64, u64) {
++        (self.scrolled_lines, self.selection_generation)
++    }
++
++    fn retire_selection_coordinates(&mut self) {
++        self.selection_generation = self.selection_generation.saturating_add(1);
++    }
++
+     /// Resize terminal to new dimensions.
+     pub fn resize<S: Dimensions>(&mut self, size: S) {
+         let old_cols = self.columns();
+@@ -676,6 +715,11 @@
+         let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
+         self.grid.resize(!is_alt, num_lines, num_cols);
+         self.inactive_grid.resize(is_alt, num_lines, num_cols);
++        self.scrolled_lines = self
++            .scrolled_lines
++            .max(self.grid.history_size() as u64)
++            .max(self.inactive_grid.history_size() as u64);
++        self.retire_selection_coordinates();
+ 
+         // Invalidate selection and tabs only when necessary.
+         if old_cols != num_cols {
+@@ -712,6 +756,7 @@
+ 
+     /// Swap primary and alternate screen buffer.
+     pub fn swap_alt(&mut self) {
++        self.retire_selection_coordinates();
+         if !self.mode.contains(TermMode::ALT_SCREEN) {
+             // Set alt screen cursor to the current primary screen cursor.
+             self.inactive_grid.cursor = self.grid.cursor.clone();
+@@ -747,6 +792,10 @@
+ 
+         let region = origin..self.scroll_region.end;
+ 
++        if lines != 0 {
++            self.retire_selection_coordinates();
++        }
++
+         // Scroll selection.
+         self.selection =
+             self.selection.take().and_then(|s| s.rotate(self, &region, -(lines as i32)));
+@@ -773,6 +822,13 @@
+         lines = cmp::min(lines, (self.scroll_region.end - self.scroll_region.start).0 as usize);
+ 
+         let region = origin..self.scroll_region.end;
++
++        if region.start == 0 {
++            self.scrolled_lines = self.scrolled_lines.saturating_add(lines as u64);
++        }
++        if lines != 0 && (region.start != 0 || region.end.0 as usize != self.screen_lines()) {
++            self.retire_selection_coordinates();
++        }
+ 
+         // Scroll selection.
+         self.selection = self.selection.take().and_then(|s| s.rotate(self, &region, lines as i32));
+@@ -798,6 +854,7 @@
+         self.set_scrolling_region(1, None);
+ 
+         // Clear grid.
++        self.retire_selection_coordinates();
+         self.grid.reset_region(..);
+         self.mark_fully_damaged();
+     }
+@@ -1101,7 +1158,9 @@
+             }
+         }
+ 
+-        if width == 1 {
++        // A one-column grid cannot store a second-cell wide spacer. Keep the
++        // scalar in its sole physical cell and preserve normal wrap handling.
++        if width == 1 || columns == 1 {
+             self.write_at_cursor(c);
+         } else {
+             if self.grid.cursor.point.column + 1 >= columns {
+@@ -1786,12 +1845,14 @@
+                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
+             },
+             ansi::ClearMode::All => {
++                self.retire_selection_coordinates();
+                 if self.mode.contains(TermMode::ALT_SCREEN) {
+                     self.grid.reset_region(..);
+                 } else {
+                     let old_offset = self.grid.display_offset();
+ 
+-                    self.grid.clear_viewport();
++                    let scrolled = self.grid.clear_viewport();
++                    self.scrolled_lines = self.scrolled_lines.saturating_add(scrolled as u64);
+ 
+                     // Compute number of lines scrolled by clearing the viewport.
+                     let lines = self.grid.display_offset().saturating_sub(old_offset);
+@@ -1802,7 +1863,8 @@
+ 
+                 self.selection = None;
+             },
+-            ansi::ClearMode::Saved if self.history_size() > 0 => {
++            ansi::ClearMode::Saved => {
++                self.retire_selection_coordinates();
+                 self.grid.clear_history();
+ 
+                 self.vi_mode_cursor.point.line =
+@@ -1810,8 +1872,6 @@
+ 
+                 self.selection = self.selection.take().filter(|s| !s.intersects_range(..Line(0)));
+             },
+-            // We have no history to clear.
+-            ansi::ClearMode::Saved => (),
+         }
+ 
+         self.mark_fully_damaged();
+@@ -1833,6 +1893,7 @@
+     /// Reset all important fields in the term struct.
+     #[inline]
+     fn reset_state(&mut self) {
++        self.retire_selection_coordinates();
+         if self.mode.contains(TermMode::ALT_SCREEN) {
+             mem::swap(&mut self.grid, &mut self.inactive_grid);
+         }
+@@ -1950,19 +2011,24 @@
+             },
+             NamedPrivateMode::ShowCursor => self.mode.insert(TermMode::SHOW_CURSOR),
+             NamedPrivateMode::CursorKeys => self.mode.insert(TermMode::APP_CURSOR),
++            NamedPrivateMode::ReportX10MousePress => {
++                self.mode.remove(TermMode::MOUSE_MODE);
++                self.mode.insert(TermMode::MOUSE_X10);
++                self.event_proxy.send_event(Event::MouseCursorDirty);
++            },
+             // Mouse protocols are mutually exclusive.
+             NamedPrivateMode::ReportMouseClicks => {
+-                self.mode.remove(TermMode::MOUSE_MODE);
++                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
+                 self.mode.insert(TermMode::MOUSE_REPORT_CLICK);
+                 self.event_proxy.send_event(Event::MouseCursorDirty);
+             },
+             NamedPrivateMode::ReportCellMouseMotion => {
+-                self.mode.remove(TermMode::MOUSE_MODE);
++                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
+                 self.mode.insert(TermMode::MOUSE_DRAG);
+                 self.event_proxy.send_event(Event::MouseCursorDirty);
+             },
+             NamedPrivateMode::ReportAllMouseMotion => {
+-                self.mode.remove(TermMode::MOUSE_MODE);
++                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
+                 self.mode.insert(TermMode::MOUSE_MOTION);
+                 self.event_proxy.send_event(Event::MouseCursorDirty);
+             },
+@@ -2013,16 +2079,20 @@
+             },
+             NamedPrivateMode::ShowCursor => self.mode.remove(TermMode::SHOW_CURSOR),
+             NamedPrivateMode::CursorKeys => self.mode.remove(TermMode::APP_CURSOR),
++            NamedPrivateMode::ReportX10MousePress => {
++                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
++                self.event_proxy.send_event(Event::MouseCursorDirty);
++            },
+             NamedPrivateMode::ReportMouseClicks => {
+-                self.mode.remove(TermMode::MOUSE_REPORT_CLICK);
++                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
+                 self.event_proxy.send_event(Event::MouseCursorDirty);
+             },
+             NamedPrivateMode::ReportCellMouseMotion => {
+-                self.mode.remove(TermMode::MOUSE_DRAG);
++                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
+                 self.event_proxy.send_event(Event::MouseCursorDirty);
+             },
+             NamedPrivateMode::ReportAllMouseMotion => {
+-                self.mode.remove(TermMode::MOUSE_MOTION);
++                self.mode.remove(TermMode::MOUSE_MODE | TermMode::MOUSE_X10);
+                 self.event_proxy.send_event(Event::MouseCursorDirty);
+             },
+             NamedPrivateMode::ReportFocusInOut => self.mode.remove(TermMode::FOCUS_IN_OUT),
+@@ -2055,6 +2125,9 @@
+                     style.blinking.into()
+                 },
+                 NamedPrivateMode::ShowCursor => self.mode.contains(TermMode::SHOW_CURSOR).into(),
++                NamedPrivateMode::ReportX10MousePress => {
++                    self.mode.contains(TermMode::MOUSE_X10).into()
++                },
+                 NamedPrivateMode::ReportMouseClicks => {
+                     self.mode.contains(TermMode::MOUSE_REPORT_CLICK).into()
+                 },
+--- a/src/grid/row.rs
++++ b/src/grid/row.rs
+@@ -65,6 +65,37 @@
+         self.inner.resize_with(columns, T::default);
+     }
+ 
++    /// Fold wide glyph footprints to one physical cell before narrowing to one
++    /// column. Preserve scalar/attributes and carry wrap state off removed pads.
++    pub(crate) fn single_column_cells(&mut self) -> Vec<usize>
++    where
++        T: GridCell,
++    {
++        let width = self.inner.len();
++        let mut cells: Vec<T> = Vec::with_capacity(width);
++        let mut removed = Vec::new();
++        for (index, mut cell) in self.inner.drain(..).enumerate() {
++            let flags = *cell.flags();
++            if flags.intersects(crate::term::cell::Flags::WIDE_CHAR_SPACER
++                | crate::term::cell::Flags::LEADING_WIDE_CHAR_SPACER)
++            {
++                if flags.contains(crate::term::cell::Flags::WRAPLINE) {
++                    if let Some(previous) = cells.last_mut() {
++                        previous.flags_mut().insert(crate::term::cell::Flags::WRAPLINE);
++                    }
++                }
++                removed.push(index);
++            } else {
++                cell.flags_mut().remove(crate::term::cell::Flags::WIDE_CHAR);
++                cells.push(cell);
++            }
++        }
++        self.occ -= removed.iter().filter(|&&index| index < self.occ).count();
++        cells.resize_with(width, T::default);
++        self.inner = cells;
++        removed
++    }
++
+     /// Reduce the number of columns in the row.
+     ///
+     /// This will return all non-empty cells that were removed.
+--- a/src/grid/resize.rs
++++ b/src/grid/resize.rs
+@@ -256,6 +256,14 @@
+ 
+         let mut rows = self.raw.take_all();
+         for (i, mut row) in rows.drain(..).enumerate().rev() {
++            if columns == 1 {
++                let removed = row.single_column_cells();
++                let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
++                if i == cursor_buffer_line {
++                    self.cursor.point.column.0 -= removed.iter()
++                        .filter(|&&column| column < self.cursor.point.column.0).count();
++                }
++            }
+             // Append lines left over from the previous row.
+             if let Some(buffered) = buffered.take() {
+                 // Add a column for every cell added before the cursor, if it goes beyond the new
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -48,7 +48,9 @@
+ path = "tests/ref.rs"
+ 
+ [dependencies.base64]
+-version = "0.22.0"
++version = "=0.23.1"
++default-features = false
++features = ["std"]
+ 
+ [dependencies.bitflags]
+ version = "2.4.1"
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -15,7 +15,7 @@
+ serde = ["dep:serde", "bitflags/serde", "vte/serde"]
+ 
+ [dependencies]
+-base64 = "0.22.0"
++base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
+ bitflags = "2.4.1"
+ home = "0.5.5"
+ libc = "0.2"
+--- a/src/grid/mod.rs
++++ b/src/grid/mod.rs
+@@ -306,7 +306,7 @@
+         }
+     }
+ 
+-    pub fn clear_viewport<D>(&mut self)
++    pub fn clear_viewport<D>(&mut self) -> usize
+     where
+         T: ResetDiscriminant<D>,
+         D: PartialEq,
+@@ -330,6 +330,7 @@
+         for line in (0..(self.lines - positions)).map(Line::from) {
+             self.raw[line].reset(&self.cursor.template);
+         }
++        positions
+     }
+ 
+     /// Completely reset the grid state.
+--- a/README.md
++++ b/README.md
+@@ -112,3 +112,11 @@
+ Alacritty is released under the [Apache License, Version 2.0].
+ 
+ [Apache License, Version 2.0]: https://github.com/alacritty/alacritty/blob/master/LICENSE-APACHE
++
++## Cate patch
++
++The patched terminal records X10 mouse press mode. One tracking mode is
++active at a time and switching any of them off ends tracking, as in
++xterm.js. It also exposes a monotonic count of rows scrolled above
++the viewport and a selection generation that changes when the grid can
++no longer resolve those row coordinates.

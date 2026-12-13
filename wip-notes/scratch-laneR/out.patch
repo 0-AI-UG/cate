@@ -1,0 +1,991 @@
+diff --git a/crates/cate-engine/src/repository/comparison.rs b/crates/cate-engine/src/repository/comparison.rs
+index 47ca0b9fb..9038e69da 100644
+--- a/crates/cate-engine/src/repository/comparison.rs
++++ b/crates/cate-engine/src/repository/comparison.rs
+@@ -397,11 +411,9 @@ fn capture_index_side(
+     let path = BStr::new(path.as_os_str().as_bytes());
+-    let Some(entry) = index.entry_by_path_and_stage(path, Stage::Unconflicted) else {
+-        let has_conflict = [Stage::Base, Stage::Ours, Stage::Theirs]
+-            .into_iter()
+-            .any(|stage| index.entry_by_path_and_stage(path, stage).is_some());
+-        return Ok(if has_conflict {
+-            CapturedSide::Unsupported
+-        } else {
+-            CapturedSide::Missing
+-        });
++    // A conflicted file compares with this side. Git left the other side
++    // between the conflict markers of the working file.
++    let Some(entry) = [Stage::Unconflicted, Stage::Ours]
++        .into_iter()
++        .find_map(|stage| index.entry_by_path_and_stage(path, stage))
++    else {
++        return Ok(CapturedSide::Missing);
+     };
+diff --git a/crates/cate-engine/src/repository/index_edits.rs b/crates/cate-engine/src/repository/index_edits.rs
+index 6e18b2f1e..562f843e9 100644
+--- a/crates/cate-engine/src/repository/index_edits.rs
++++ b/crates/cate-engine/src/repository/index_edits.rs
+@@ -51,3 +51,3 @@ pub(super) fn prepare(
+         let checkout = Checkout::open(root, storage, request.checkout.as_ref())?;
+-        let prepared = observe(&checkout, authority, git, &request, cancelled)?;
++        let prepared = observe(&checkout, authority, git, &request, None, cancelled)?;
+         (prepared.observation, prepared.diff)
+@@ -70,3 +70,4 @@ pub(super) fn apply(
+     let checkout = Checkout::open(root, storage, plan.request.checkout.as_ref())?;
+-    let initial = observe(&checkout, authority, git, &plan.request, cancelled)?;
++    let look = |stored| observe(&checkout, authority, git, &plan.request, stored, cancelled);
++    let mut initial = look(None)?;
+     if initial.observation != plan.observation || initial.diff != plan.diff {
+@@ -74,2 +75,15 @@ pub(super) fn apply(
+     }
++    let stored = match (initial.native, git) {
++        (true, Some(git)) => {
++            let path = index_path(&plan.request.path)?;
++            let index = initial.bytes.as_deref();
++            let entry = shadow::store(git, &initial.read, index, path, cancelled)?;
++            initial = look(Some(entry))?;
++            if initial.observation != plan.observation || initial.diff != plan.diff {
++                return Err(stale());
++            }
++            Some(entry)
++        }
++        _ => None,
++    };
+     if matches_edits(&initial.state, &initial.edits) {
+@@ -94,4 +108,3 @@ pub(super) fn apply(
+         .publish(initial.bytes.as_deref(), &replacement, || {
+-            let fresh = observe(&checkout, authority, git, &plan.request, cancelled)
+-                .map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
++            let fresh = look(stored).map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
+             if fresh.observation != plan.observation || fresh.edits != initial.edits {
+@@ -179,2 +192,4 @@ struct Observation<'a> {
+     blob: Option<(ObjectId, Vec<u8>)>,
++    /// Only Git can store the working file. Until it did, its edit names none.
++    native: bool,
+     observation: [u8; 32],
+@@ -188,2 +203,3 @@ fn observe<'a>(
+     request: &'a IndexEditRequest,
++    stored: Option<Entry>,
+     cancelled: &AtomicBool,
+@@ -254,2 +270,7 @@ fn observe<'a>(
+         IndexEdit::Stage => (ChangeArea::Working, Comparison::Working),
++        // Like `git reset`, this takes the version of HEAD and leaves the
++        // working file. The view shows a conflict as a working change.
++        IndexEdit::Unstage if conflicted(&state, path) => {
++            (ChangeArea::Working, Comparison::Working)
++        }
+         IndexEdit::Unstage => (ChangeArea::Staged, Comparison::Staged),
+@@ -271,11 +292,5 @@ fn observe<'a>(
+     let mut blob = None;
++    let mut native = false;
+     let mut edits = Vec::with_capacity(1 + usize::from(previous.is_some()));
+     match request.edit {
+-        // Git would reset it to the current branch's version.
+-        IndexEdit::Unstage if conflicted(&state, path) => {
+-            return Err(error(
+-                RpcErrorCode::Conflict,
+-                "This file has a merge conflict. Resolve and stage it first.",
+-            ));
+-        }
+         IndexEdit::Unstage => {
+@@ -297,8 +312,3 @@ fn observe<'a>(
+             }
+-            if let Some(working) = working::capture(&read, path, conversion.as_ref())? {
+-                if let Some(source) = previous
+-                    && selected(&state, source) != Some((working.raw_id, working.mode))
+-                {
+-                    return Err(stale());
+-                }
++            let shown = |path| -> Result<(), RpcError> {
+                 if previous.is_none()
+@@ -318,2 +328,22 @@ fn observe<'a>(
+                 }
++                Ok(())
++            };
++            let by_git = match &conversion {
++                Some(_) => working::capture_native(&read, path)?,
++                None => None,
++            };
++            if let Some(observation) = by_git {
++                shown(path)?;
++                native = true;
++                digest.update([2]);
++                digest.update(observation);
++                let unknown = (ObjectId::null(hash), entry::Mode::FILE);
++                edits.push((path, Some(stored.unwrap_or(unknown))));
++            } else if let Some(working) = working::capture(&read, path, conversion.as_ref())? {
++                if let Some(source) = previous
++                    && selected(&state, source) != Some((working.raw_id, working.mode))
++                {
++                    return Err(stale());
++                }
++                shown(path)?;
+                 digest.update([1]);
+@@ -355,2 +385,3 @@ fn observe<'a>(
+         blob,
++        native,
+         observation: digest.finalize().into(),
+diff --git a/crates/cate-engine/src/repository/index_edits/working.rs b/crates/cate-engine/src/repository/index_edits/working.rs
+index 52073ccee..e0cdb4aa2 100644
+--- a/crates/cate-engine/src/repository/index_edits/working.rs
++++ b/crates/cate-engine/src/repository/index_edits/working.rs
+@@ -15,3 +15,3 @@ use std::{
+     ffi::OsStr,
+-    fs::Metadata,
++    fs::{self, Metadata},
+     io,
+@@ -68,2 +68,55 @@ pub(super) fn capture(
+ 
++/// What only Git itself can stage: a symbolic link, or a file too large to
++/// hold in memory. Its identity, size and times stand for its content, as they
++/// do in the Git index.
++pub(super) fn capture_native(
++    read: &RepositoryRead<'_>,
++    path: &[u8],
++) -> Result<Option<[u8; 32]>, RpcError> {
++    if !valid_repository_path(path) {
++        return Err(error(
++            RpcErrorCode::InvalidRequest,
++            "invalid Git working path",
++        ));
++    }
++    let native = Path::new(OsStr::from_bytes(path));
++    let checkout = ConfinedDirectory::open(read.root).map_err(capture_error)?;
++    let metadata = match fs::symlink_metadata(read.root.join(native)) {
++        Ok(metadata) => metadata,
++        // `capture` tells a deleted file from an unreadable one.
++        Err(_) => return Ok(None),
++    };
++    let link = metadata.is_symlink();
++    if !link && !(metadata.is_file() && metadata.len() > MAX_WORKING_BYTES as u64) {
++        return Ok(None);
++    }
++    let parent = native
++        .parent()
++        .filter(|parent| !parent.as_os_str().is_empty())
++        .unwrap_or(Path::new("."));
++    checkout
++        .unaliased_directory_identity(parent)
++        .map_err(capture_error)?;
++    let mut proof = Sha256::new();
++    proof.update(b"cate-git-native-file-v1");
++    for value in [metadata.dev(), metadata.ino(), metadata.len()] {
++        proof.update(value.to_le_bytes());
++    }
++    proof.update(metadata.mode().to_le_bytes());
++    for value in [
++        metadata.mtime(),
++        metadata.mtime_nsec(),
++        metadata.ctime(),
++        metadata.ctime_nsec(),
++    ] {
++        proof.update(value.to_le_bytes());
++    }
++    if link {
++        let target = fs::read_link(read.root.join(native)).map_err(capture_error)?;
++        field(&mut proof, target.as_os_str().as_bytes());
++    }
++    read.verify()?;
++    Ok(Some(proof.finalize().into()))
++}
++
+ /// The working file Discard replaces on a host without a login shell. It has
+diff --git a/crates/cate-engine/src/repository/index_edits/shadow.rs b/crates/cate-engine/src/repository/index_edits/shadow.rs
+index 0d1f2c5e5..a30f9d90b 100644
+--- a/crates/cate-engine/src/repository/index_edits/shadow.rs
++++ b/crates/cate-engine/src/repository/index_edits/shadow.rs
+@@ -5,3 +5,3 @@ use super::{
+         MAX_GIT_METADATA_BYTES, RepositoryRead, error, real_directory,
+-        user_git::{GitCommand, UserGit},
++        user_git::{GitCommand, Patience, UserGit},
+         valid_repository_path,
+@@ -26,2 +26,3 @@ use std::{
+ const PREPARE_TIMEOUT: Duration = Duration::from_secs(7);
++const REFUSAL: &str = "Git could not convert this file. Check its filters and attributes.";
+ 
+@@ -103,3 +104,2 @@ pub(super) fn converted(
+ ) -> Result<Vec<(Vec<u8>, Mode)>, RpcError> {
+-    const REFUSAL: &str = "Git could not convert this file. Check its filters and attributes.";
+     let refused = || error(RpcErrorCode::Conflict, REFUSAL);
+@@ -107,30 +107,5 @@ pub(super) fn converted(
+     let deadline = Instant::now() + PREPARE_TIMEOUT;
+-    let shadow = Shadow::new(&git.storage, hash)?;
+-    if let Some(bytes) = index {
+-        let copy = shadow.write("index", bytes).map_err(|_| storage_error())?;
+-        // Git compares the content of a file that is not older than its index.
+-        // A copy with a later time would hide an edit of the same length.
+-        fs::metadata(read.layout.admin.join("index"))
+-            .and_then(|index| copy.set_modified(index.modified()?))
+-            .map_err(|_| storage_error())?;
+-    }
+-    let input = |name: &str, bytes: &[u8]| {
+-        let mut file = shadow.write(name, bytes)?;
+-        file.rewind()?;
+-        Ok(file)
+-    };
++    let shadow = Shadow::with_index(git, read, index)?;
+     let command = || shadow.user_command(git, read);
+-    let mut add = command();
+-    add.env("GIT_LITERAL_PATHSPECS", "1")
+-        .args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
+-        .stdin(input("paths", &paths.join(&0)).map_err(|_: io::Error| storage_error())?);
+-    UserGit::output(add, 0, deadline, cancelled, REFUSAL)?;
+-    let staged = IndexDirectory::open(&shadow.path, shadow.identity)
+-        .and_then(|directory| directory.read())
+-        .map_err(|_| storage_error())?;
+-    let state = super::decode_unmerged(staged.as_deref(), hash)?;
+-    let entries = paths
+-        .iter()
+-        .map(|path| super::selected(&state, path).ok_or_else(refused))
+-        .collect::<Result<Vec<_>, _>>()?;
++    let entries = shadow.add(command(), hash, paths, deadline, cancelled)?;
+     let ids: String = entries.iter().map(|(id, _)| format!("{id}\n")).collect();
+@@ -139,3 +114,3 @@ pub(super) fn converted(
+         .args(["cat-file", "--batch"])
+-        .stdin(input("ids", ids.as_bytes()).map_err(|_: io::Error| storage_error())?);
++        .stdin(shadow.input("ids", ids.as_bytes())?);
+     // Each blob follows a line of its ID, kind and size.
+@@ -166,2 +141,23 @@ pub(super) fn converted(
+ 
++/// Let the user's Git store `path` in the repository as `git add` does, and
++/// answer its blob and mode. The index stays as it is.
++pub(super) fn store(
++    git: &UserGit,
++    read: &RepositoryRead<'_>,
++    index: Option<&[u8]>,
++    path: &[u8],
++    cancelled: &AtomicBool,
++) -> Result<(ObjectId, Mode), RpcError> {
++    let shadow = Shadow::with_index(git, read, index)?;
++    let mut command = git.command(read);
++    command
++        .env("GIT_INDEX_FILE", shadow.path.join("index"))
++        .args(["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"]);
++    let hash = read.repo.object_hash();
++    shadow
++        .add(command, hash, &[path], git.patience(), cancelled)?
++        .pop()
++        .ok_or_else(|| error(RpcErrorCode::Conflict, REFUSAL))
++}
++
+ /// Write the indexed file beneath `into` as `git checkout` would write it to
+@@ -246,2 +242,52 @@ impl Shadow {
+ 
++    /// With a copy of the checkout's index for the user's Git.
++    fn with_index(
++        git: &UserGit,
++        read: &RepositoryRead<'_>,
++        index: Option<&[u8]>,
++    ) -> Result<Self, RpcError> {
++        let shadow = Self::new(&git.storage, read.repo.object_hash())?;
++        if let Some(bytes) = index {
++            let copy = shadow.write("index", bytes).map_err(|_| storage_error())?;
++            // Git compares the content of a file that is not older than its index.
++            // A copy with a later time would hide an edit of the same length.
++            fs::metadata(read.layout.admin.join("index"))
++                .and_then(|index| copy.set_modified(index.modified()?))
++                .map_err(|_| storage_error())?;
++        }
++        Ok(shadow)
++    }
++
++    fn input(&self, name: &str, bytes: &[u8]) -> Result<File, RpcError> {
++        self.write(name, bytes)
++            .and_then(|mut file| file.rewind().map(|()| file))
++            .map_err(|_| storage_error())
++    }
++
++    /// `git add` into this folder's index.
++    fn add(
++        &self,
++        mut command: GitCommand,
++        hash: Kind,
++        paths: &[&[u8]],
++        patience: impl Into<Patience>,
++        cancelled: &AtomicBool,
++    ) -> Result<Vec<(ObjectId, Mode)>, RpcError> {
++        command
++            .env("GIT_LITERAL_PATHSPECS", "1")
++            .args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
++            .stdin(self.input("paths", &paths.join(&0))?);
++        UserGit::output(command, 0, patience, cancelled, REFUSAL)?;
++        let staged = IndexDirectory::open(&self.path, self.identity)
++            .and_then(|directory| directory.read())
++            .map_err(|_| storage_error())?;
++        let state = super::decode_unmerged(staged.as_deref(), hash)?;
++        paths
++            .iter()
++            .map(|path| {
++                super::selected(&state, path).ok_or_else(|| error(RpcErrorCode::Conflict, REFUSAL))
++            })
++            .collect()
++    }
++
+     fn write(&self, name: &str, bytes: &[u8]) -> io::Result<File> {
+diff --git a/crates/cate-engine/src/repository/index_edits/commit.rs b/crates/cate-engine/src/repository/index_edits/commit.rs
+index 0d48926fd..564aaa5a0 100644
+--- a/crates/cate-engine/src/repository/index_edits/commit.rs
++++ b/crates/cate-engine/src/repository/index_edits/commit.rs
+@@ -31,3 +31,2 @@ use gix::{
+     },
+-    state::InProgress,
+     status::tree_index::TrackRenames,
+@@ -142,3 +141,6 @@ pub(in crate::repository) fn apply(
+         let (signature, signing) = match &native {
+-            Some(native) => (native.author()?, None),
++            Some(native) => match observed.head.picking {
++                Some(id) => (picked_author(read, id)?, None),
++                None => (native.author()?, None),
++            },
+             None => identity.signature(&read.repo)?,
+@@ -186,2 +188,4 @@ pub(in crate::repository) fn apply(
+                 "commit (merge)"
++            } else if observed.head.picking.is_some() {
++                "commit (cherry-pick)"
+             } else {
+@@ -278,5 +282,3 @@ pub(in crate::repository) fn apply(
+         }
+-        if merging {
+-            finish_merge(read);
+-        }
++        finish_operation(read);
+         let head_reflog_warning = head_reflog
+@@ -350,2 +352,4 @@ struct ObservedHead {
+     merging: Vec<ObjectId>,
++    /// The commit a cherry-pick in progress copies. Its author stays.
++    picking: Option<ObjectId>,
+     tree: ObjectId,
+@@ -418,3 +422,3 @@ fn observe<'a>(
+     }
+-    for id in &head.merging {
++    for id in head.merging.iter().chain(&head.picking) {
+         part(&mut digest, id.as_slice());
+@@ -462,25 +466,8 @@ fn verify_checkout(checkout: &Checkout<'_>, read: &RepositoryRead<'_>) -> Result
+     read.verify()?;
+-    let unfinished = match read.repo.state() {
+-        None => None,
+-        // Its stashed changes must come back, which Git does itself.
+-        Some(InProgress::Merge) if read.layout.admin.join("MERGE_AUTOSTASH").exists() => {
+-            Some("This merge set other changes aside. Finish or abort it in a terminal.")
+-        }
+-        Some(InProgress::Merge) => None,
+-        Some(
+-            InProgress::Rebase | InProgress::RebaseInteractive | InProgress::ApplyMailboxRebase,
+-        ) => Some("A rebase is in progress. Continue or abort it in a terminal."),
+-        Some(InProgress::ApplyMailbox) => {
+-            Some("Patches are being applied. Continue or abort that in a terminal.")
+-        }
+-        Some(InProgress::CherryPick | InProgress::CherryPickSequence) => {
+-            Some("A cherry-pick is in progress. Continue or abort it in a terminal.")
+-        }
+-        Some(InProgress::Revert | InProgress::RevertSequence) => {
+-            Some("A revert is in progress. Continue or abort it in a terminal.")
+-        }
+-        Some(InProgress::Bisect) => Some("A bisect is in progress. End it in a terminal."),
+-    };
+-    if let Some(reason) = unfinished {
+-        return Err(error(RpcErrorCode::Conflict, reason));
++    // Its stashed changes must come back, which Git does itself.
++    if read.layout.admin.join("MERGE_AUTOSTASH").exists() {
++        return Err(error(
++            RpcErrorCode::Conflict,
++            "This merge set other changes aside. Finish or abort it in a terminal.",
++        ));
+     }
+@@ -559,3 +546,4 @@ fn read_head(read: &RepositoryRead<'_>) -> Result<ObservedHead, RpcError> {
+         parent,
+-        merging: merge_heads(read)?,
++        merging: named_commits(read, "MERGE_HEAD")?,
++        picking: named_commits(read, "CHERRY_PICK_HEAD")?.pop(),
+         tree,
+@@ -564,4 +552,17 @@ fn read_head(read: &RepositoryRead<'_>) -> Result<ObservedHead, RpcError> {
+ 
+-fn merge_heads(read: &RepositoryRead<'_>) -> Result<Vec<ObjectId>, RpcError> {
+-    let path = read.layout.admin.join("MERGE_HEAD");
++/// A cherry-picked commit keeps its author and their date.
++fn picked_author(
++    read: &RepositoryRead<'_>,
++    id: ObjectId,
++) -> Result<gix::actor::Signature, RpcError> {
++    read.repo
++        .find_commit(id)
++        .ok()
++        .and_then(|commit| commit.author().ok()?.to_owned().ok())
++        .ok_or_else(unverifiable)
++}
++
++/// The commits that Git's file `name` lists for an operation in progress.
++fn named_commits(read: &RepositoryRead<'_>, name: &str) -> Result<Vec<ObjectId>, RpcError> {
++    let path = read.layout.admin.join(name);
+     verify_metadata_file(&path)?;
+@@ -575,4 +576,9 @@ fn merge_heads(read: &RepositoryRead<'_>) -> Result<Vec<ObjectId>, RpcError> {
+ 
+-/// The commit exists. Git removes the same files after `git commit`.
+-fn finish_merge(read: &RepositoryRead<'_>) {
++/// The commit exists. Git removes the same files after `git commit`, which
++/// ends a merge, cherry-pick or revert. A rebase goes on in a terminal.
++fn finish_operation(read: &RepositoryRead<'_>) {
++    let admin = &read.layout.admin;
++    let copied = ["CHERRY_PICK_HEAD", "REVERT_HEAD"]
++        .map(|name| fs::remove_file(admin.join(name)).is_ok())
++        .contains(&true);
+     for name in [
+@@ -582,5 +588,19 @@ fn finish_merge(read: &RepositoryRead<'_>) {
+         "MERGE_MODE",
++        "SQUASH_MSG",
+         "AUTO_MERGE",
+     ] {
+-        let _ = fs::remove_file(read.layout.admin.join(name));
++        let _ = fs::remove_file(admin.join(name));
++    }
++    // The last commit of a sequence also ends the sequence.
++    let sequence = admin.join("sequencer");
++    if copied
++        && verify_metadata_file(&sequence.join("todo")).is_ok()
++        && fs::read(sequence.join("todo")).is_ok_and(|todo| {
++            todo.iter()
++                .position(|byte| *byte == b'\n')
++                .is_none_or(|end| end + 1 == todo.len())
++        })
++        && real_directory(&sequence).is_ok_and(|found| found.is_some())
++    {
++        let _ = fs::remove_dir_all(sequence);
+     }
+diff --git a/crates/cate-engine/tests/trusted_processes/user_git_setup.rs b/crates/cate-engine/tests/trusted_processes/user_git_setup.rs
+index f368a26b2..dd5e42390 100644
+--- a/crates/cate-engine/tests/trusted_processes/user_git_setup.rs
++++ b/crates/cate-engine/tests/trusted_processes/user_git_setup.rs
+@@ -33,2 +33,4 @@ mod discards;
+ mod editor_moves;
++#[path = "user_git_setup/large_files.rs"]
++mod large_files;
+ #[path = "user_git_setup/patience.rs"]
+diff --git a/crates/cate-engine/tests/trusted_processes/user_git_setup/large_files.rs b/crates/cate-engine/tests/trusted_processes/user_git_setup/large_files.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/cate-engine/tests/trusted_processes/user_git_setup/large_files.rs
+@@ -0,0 +1,110 @@
++//! Stage of what Cate does not read itself: files over 16 MiB and links. The
++//! user's Git stores them, as `git add` does.
++use super::*;
++use std::os::unix::fs::symlink;
++
++const LARGE: usize = 16 * 1024 * 1024 + 1;
++
++fn stage(path: &str) -> IndexEditRequest {
++    IndexEditRequest {
++        checkout: None,
++        path: FilePath::Utf8(path.into()),
++        previous_path: None,
++        edit: IndexEdit::Stage,
++    }
++}
++
++#[test]
++fn a_file_over_16_mib_is_staged_as_git_add_does() {
++    run(async {
++        let mut workspace = Workspace::start("", true).await;
++        let file = workspace.root.join("large.bin");
++        fs::write(&file, vec![b'a'; LARGE]).unwrap();
++        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
++        // One it knows and one it does not know yet.
++        for content in [b'a', b'b'] {
++            fs::write(&file, vec![content; LARGE]).unwrap();
++            let request = stage("large.bin");
++            let plan = call::<PrepareIndexEdit>(&mut workspace.peer, &request).await;
++            assert_eq!(plan.diff.new, DiffSide::TooLarge);
++            call::<ApplyIndexEdit>(&mut workspace.peer, &plan).await;
++            let expected = workspace.git(&["hash-object", "large.bin"]);
++            let staged = workspace.git(&["ls-files", "--stage", "large.bin"]);
++            assert_eq!(staged, format!("100755 {} 0\tlarge.bin\n", expected.trim()));
++            workspace.git(&["cat-file", "-e", expected.trim()]);
++        }
++        assert_eq!(workspace.git(&["status", "--short"]), "A  large.bin\n");
++        workspace.git(&["fsck", "--strict"]);
++        workspace.stop().await;
++    });
++}
++
++#[test]
++fn a_large_file_that_changed_or_that_git_refuses_is_not_staged() {
++    run(async {
++        let mut workspace = Workspace::start("[include]\n\tpath = filters\n", true).await;
++        let file = workspace.root.join("large.bin");
++        let index = workspace.root.join(".git/index");
++        fs::write(&file, vec![b'a'; LARGE]).unwrap();
++        let before = fs::read(&index).unwrap();
++        let request = stage("large.bin");
++        let plan = call::<PrepareIndexEdit>(&mut workspace.peer, &request).await;
++        fs::write(&file, vec![b'b'; LARGE]).unwrap();
++        refused::<ApplyIndexEdit>(&mut workspace.peer, &plan).await;
++        assert_eq!(fs::read(&index).unwrap(), before);
++
++        // Its filter edits the file while Git stores it, then one fails.
++        let script = |line: &str| {
++            install_program(&workspace.home.join("bin"), "mark-large", line);
++        };
++        fs::write(
++            workspace.home.join("filters"),
++            "[filter \"large\"]\n\tclean = mark-large\n\trequired = true\n",
++        )
++        .unwrap();
++        let attributes = workspace.root.join(".git/info/attributes");
++        fs::write(attributes, "large.bin filter=large\n").unwrap();
++        for line in [
++            format!("cat > /dev/null; echo more >> '{}'; echo x", file.display()),
++            "exit 1".to_owned(),
++        ] {
++            script(&line);
++            let plan = call::<PrepareIndexEdit>(&mut workspace.peer, &request).await;
++            refused::<ApplyIndexEdit>(&mut workspace.peer, &plan).await;
++            assert_eq!(fs::read(&index).unwrap(), before);
++        }
++        assert!(!workspace.root.join(".git/index.lock").exists());
++        workspace.stop().await;
++    });
++}
++
++#[test]
++fn a_link_is_staged_as_a_link() {
++    run(async {
++        let mut workspace = Workspace::start("", true).await;
++        symlink("/outside/of/it", workspace.root.join("link")).unwrap();
++        let plan = call::<PrepareIndexEdit>(&mut workspace.peer, &stage("link")).await;
++        call::<ApplyIndexEdit>(&mut workspace.peer, &plan).await;
++        assert!(
++            workspace
++                .git(&["ls-files", "--stage", "link"])
++                .starts_with("120000 ")
++        );
++        assert_eq!(
++            workspace.git(&["cat-file", "blob", ":link"]),
++            "/outside/of/it"
++        );
++        workspace.stop().await;
++    });
++}
++
++#[test]
++fn an_untrusted_workspace_stages_no_large_file() {
++    run(async {
++        let mut workspace = Workspace::start("", false).await;
++        fs::write(workspace.root.join("large.bin"), vec![b'a'; LARGE]).unwrap();
++        refused::<PrepareIndexEdit>(&mut workspace.peer, &stage("large.bin")).await;
++        assert_eq!(workspace.git(&["ls-files"]), "notes.txt\n");
++        workspace.stop().await;
++    });
++}
+diff --git a/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs b/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
+index 0d1a040c5..caa76698e 100644
+--- a/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
++++ b/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
+@@ -277,3 +308,3 @@ fn a_pull_with_conflicts_can_be_resolved_staged_and_committed() {
+ 
+-        // Neither Discard nor Unstage picks a side.
++        // Discard picks no side.
+         let conflicted = fs::read(root.join(NOTES)).unwrap();
+@@ -285,5 +316,2 @@ fn a_pull_with_conflicts_can_be_resolved_staged_and_committed() {
+         assert!(error.message.contains("merge conflict"), "{error:?}");
+-        let unstage = index_edit(NOTES, IndexEdit::Unstage);
+-        let error = refused::<PrepareIndexEdit>(peer, &unstage).await;
+-        assert!(error.message.contains("merge conflict"), "{error:?}");
+         assert_eq!(fs::read(root.join(NOTES)).unwrap(), conflicted);
+@@ -377,4 +405,16 @@ fn a_conflict_resolved_to_this_side_finishes_the_merge() {
+ 
++/// Commit what is staged and answer whether the preparation showed a merge.
++async fn commit(peer: &mut ScreenPeer, message: &str) -> bool {
++    let preparation = call::<PrepareCommit>(peer, &PREPARE).await;
++    let merging = preparation.merging;
++    let commit = CreateCommitRequest {
++        preparation,
++        message: message.into(),
++    };
++    call::<CreateCommit>(peer, &commit).await;
++    merging
++}
++
+ #[test]
+-fn a_rebase_is_named_and_commit_changes_nothing() {
++fn a_commit_during_a_rebase_leaves_the_rebase_to_a_terminal() {
+     run(async {
+@@ -383,37 +423,13 @@ fn a_rebase_is_named_and_commit_changes_nothing() {
+         remote.commit_here(NOTES, "mine\n");
+-        remote.workspace.git(&["tag", "here"]);
+         remote.pull_conflicts().await;
+         let root = remote.workspace.root.clone();
+-        let head = remote.workspace.git(&["rev-parse", "HEAD"]);
+         let peer = &mut remote.workspace.peer;
+-        // Said while there are conflicts and after they are staged.
+-        for resolve in [false, true] {
+-            if resolve {
+-                fs::write(root.join(NOTES), "both\n").unwrap();
+-                stage(peer, NOTES).await;
+-            }
+-            let error = refused::<PrepareCommit>(peer, &PREPARE).await;
+-            assert_eq!(
+-                error.message,
+-                "A rebase is in progress. Continue or abort it in a terminal."
+-            );
+-        }
+-        let index = fs::read(root.join(".git/index")).unwrap();
+-        let commit = CreateCommitRequest {
+-            preparation: CommitPreparation {
+-                checkout: None,
+-                head: Some(head.trim().into()),
+-                staged_files: 1,
+-                merging: false,
+-                observation: [0; 32],
+-            },
+-            message: "Not now".into(),
+-        };
+-        refused::<CreateCommit>(peer, &commit).await;
++        let error = refused::<PrepareCommit>(peer, &PREPARE).await;
++        assert!(error.message.contains("merge conflicts"), "{error:?}");
++        fs::write(root.join(NOTES), "both\n").unwrap();
++        stage(peer, NOTES).await;
++        assert!(!commit(peer, "Both").await);
++
+         let workspace = &remote.workspace;
+-        assert_eq!(workspace.git(&["rev-parse", "HEAD"]), head);
+-        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+         assert!(root.join(".git/rebase-merge").is_dir());
+-
+-        // The terminal finishes it with the resolution staged here.
+         workspace.git(&["-c", "core.editor=true", "rebase", "--continue"]);
+@@ -421,5 +437,113 @@ fn a_rebase_is_named_and_commit_changes_nothing() {
+             workspace.git(&["log", "--format=%s", "-2"]),
+-            "Here\nElsewhere\n"
++            "Both\nElsewhere\n"
+         );
+         assert_eq!(workspace.git(&["show", "HEAD:notes.txt"]), "both\n");
++        assert_eq!(workspace.git(&["branch", "--show-current"]), "main\n");
++        remote.workspace.stop().await;
++    });
++}
++
++/// Runs Git that stops at a conflict.
++fn stops(workspace: &Workspace, args: &[&str]) {
++    let output = Command::new("/usr/bin/git")
++        .env_clear()
++        .env("HOME", &workspace.home)
++        .env("GIT_CONFIG_NOSYSTEM", "1")
++        .current_dir(&workspace.root)
++        .args(args)
++        .output()
++        .unwrap();
++    assert!(!output.status.success(), "{output:?}");
++}
++
++#[test]
++fn a_commit_finishes_a_cherry_pick_and_a_revert() {
++    run(async {
++        let mut workspace = Workspace::start("", true).await;
++        let root = workspace.root.clone();
++        workspace.git(&["switch", "--quiet", "-c", "other"]);
++        fs::write(root.join(NOTES), "theirs\n").unwrap();
++        let date = "--date=2020-01-02T03:04:05+0000";
++        let author = "--author=Other <other@fixture.invalid>";
++        workspace.git(&["commit", "--quiet", "-am", "Theirs", author, date]);
++        workspace.git(&["switch", "--quiet", "main"]);
++        fs::write(root.join(NOTES), "mine\n").unwrap();
++        workspace.git(&["commit", "--quiet", "-am", "Mine"]);
++        let me = workspace.git(&["log", "-1", "--format=%an"]);
++
++        stops(&workspace, &["cherry-pick", "other"]);
++        fs::write(root.join(NOTES), "picked\n").unwrap();
++        stage(&mut workspace.peer, NOTES).await;
++        assert!(!commit(&mut workspace.peer, "Picked").await);
++        assert_eq!(
++            workspace.git(&["log", "-1", "--format=%an %at %cn %s"]),
++            format!("Other 1577934245 {} Picked\n", me.trim())
++        );
++        assert!(!root.join(".git/CHERRY_PICK_HEAD").exists());
++
++        stops(&workspace, &["revert", "--no-edit", "HEAD~1"]);
++        fs::write(root.join(NOTES), "reverted\n").unwrap();
++        stage(&mut workspace.peer, NOTES).await;
++        assert!(!commit(&mut workspace.peer, "Reverted").await);
++        assert_eq!(workspace.git(&["log", "-1", "--format=%an"]), me);
++        assert!(!root.join(".git/REVERT_HEAD").exists());
++        let status = workspace.git(&["status"]);
++        assert!(status.contains("nothing to commit"), "{status}");
++        for word in ["cherry", "evert"] {
++            assert!(!status.contains(word), "{status}");
++        }
++        workspace.stop().await;
++    });
++}
++
++#[test]
++fn a_conflicted_file_shows_both_sides_and_unstage_keeps_it() {
++    run(async {
++        let mut remote = Remote::start("[pull]\n\trebase = false\n", true).await;
++        remote.commit_elsewhere(NOTES, "theirs\n");
++        remote.commit_here(NOTES, "mine\n");
++        remote.pull_conflicts().await;
++        let root = remote.workspace.root.clone();
++        let conflicted = fs::read_to_string(root.join(NOTES)).unwrap();
++        let peer = &mut remote.workspace.peer;
++        let request = CombinedStatusRequest {
++            checkout: None,
++            ignore_whitespace: false,
++            after: None,
++        };
++        let status = call::<CombinedStatus>(peer, &request).await;
++        let row = status.rows.into_iter().next().unwrap();
++        // Git wrote both sides and three markers around "mine".
++        assert_eq!(
++            row.net,
++            Some(DiffLineCounts {
++                additions: 4,
++                deletions: 0
++            })
++        );
++        let request = CombinedDiffRequest {
++            checkout: None,
++            staged: row.staged,
++            working: row.working,
++        };
++        let diff = call::<CombinedDiff>(peer, &request).await.working.unwrap();
++        let text = |text: &str| DiffSide::Text { text: text.into() };
++        assert_eq!((diff.old, diff.new), (text("mine\n"), text(&conflicted)));
++        assert!(conflicted.contains("theirs\n"), "{conflicted}");
++
++        // A file edited after the plan keeps its conflict.
++        let request = index_edit(NOTES, IndexEdit::Unstage);
++        let plan = call::<PrepareIndexEdit>(peer, &request).await;
++        fs::write(root.join(NOTES), "edited\n").unwrap();
++        refused::<ApplyIndexEdit>(peer, &plan).await;
++        assert_eq!(remote.conflicts().await, [FilePath::Utf8(NOTES.to_owned())]);
++
++        let peer = &mut remote.workspace.peer;
++        let plan = call::<PrepareIndexEdit>(peer, &request).await;
++        call::<ApplyIndexEdit>(peer, &plan).await;
++        assert_eq!(remote.conflicts().await, []);
++        let workspace = &remote.workspace;
++        assert_eq!(workspace.staged_text(), "mine\n");
++        assert_eq!(fs::read_to_string(root.join(NOTES)).unwrap(), "edited\n");
++        assert_eq!(workspace.git(&["status", "--short"]), " M notes.txt\n");
+         remote.workspace.stop().await;
+diff --git a/crates/cate-desktop/src/native_ui/repository.rs b/crates/cate-desktop/src/native_ui/repository.rs
+index 1f1a86dee..512d2e94c 100644
+--- a/crates/cate-desktop/src/native_ui/repository.rs
++++ b/crates/cate-desktop/src/native_ui/repository.rs
+@@ -2010,14 +2389,12 @@ impl RepositoryPane {
+                     .enumerate()
+-                    .filter(|(_, (edit, _))| row.action(*edit).is_some())
++                    .filter(|(_, (edit, _))| {
++                        row.action(*edit).is_some()
++                            && (*edit == IndexEdit::Stage || row.conflict().is_none())
++                    })
+                     .map(|(index, (edit, heading))| {
+                         let changed = row.action(edit).expect("visible change area");
+-                        let action = match edit {
+-                            IndexEdit::Stage => "Stage",
+-                            IndexEdit::Unstage => "Unstage",
+-                        };
+-                        let label = format!(
+-                            "{action} {}",
+-                            changed.previous_path.as_ref().map_or_else(
+-                                || file_path_label(&changed.path),
+-                                |previous| format!(
++                        let name = changed.previous_path.as_ref().map_or_else(
++                            || file_path_label(&changed.path),
++                            |previous| {
++                                format!(
+                                     "{} → {}",
+@@ -2025,25 +2402,22 @@ impl RepositoryPane {
+                                     file_path_label(&changed.path)
+-                                ),
+-                            )
+-                        );
+-                        let plan = show_actions.then(|| combined.plan(edit)).flatten();
+-                        let button = show_actions.then(|| match plan {
+-                            Some(RepositoryIndexEdit::Ready(plan)) => {
+-                                let plan = Arc::clone(plan);
+-                                bind_button_action(
+-                                    Button::new(format!("repository-combined-index-{heading}"))
+-                                        .label(action)
+-                                        .accessibility_label(label),
+-                                    cx,
+-                                    move |view, _, cx| {
+-                                        view.apply_index_edit(&plan);
+-                                        cx.stop_propagation();
+-                                    },
+                                 )
+-                            }
+-                            _ => Button::new(format!("repository-combined-index-{heading}"))
+-                                .label(action)
+-                                .accessibility_label(label)
+-                                .disabled(true),
+-                        });
++                            },
++                        );
++                        let edits = match row.conflict() {
++                            Some(_) => vec![IndexEdit::Unstage, IndexEdit::Stage],
++                            None => vec![edit],
++                        };
++                        let edits = edits.into_iter().filter(|_| show_actions);
++                        let buttons: Vec<_> = edits
++                            .clone()
++                            .map(|edit| combined_index_button(combined, edit, &name, cx))
++                            .collect();
++                        let refused: Vec<_> = edits
++                            .filter_map(|edit| match combined.plan(edit) {
++                                Some(RepositoryIndexEdit::Refused(message)) => {
++                                    Some((edit, message.clone()))
++                                }
++                                _ => None,
++                            })
++                            .collect();
+                         let (patch, comparison) = match edit {
+@@ -2094,3 +2468,3 @@ impl RepositoryPane {
+                                     )
+-                                    .children(button),
++                                    .children(buttons),
+                             )
+@@ -2099,40 +2473,23 @@ impl RepositoryPane {
+                             })
+-                            .when_some(
+-                                match plan {
+-                                    Some(RepositoryIndexEdit::Refused(message)) => {
+-                                        Some(message.clone())
+-                                    }
+-                                    _ => None,
+-                                },
+-                                |section, message| {
+-                                    section.child(
+-                                        div()
+-                                            .flex()
+-                                            .items_center()
+-                                            .gap_2()
+-                                            .px_4()
+-                                            .child(
+-                                                div()
+-                                                    .flex_1()
+-                                                    .text_sm()
+-                                                    .text_color(muted)
+-                                                    .child(message),
+-                                            )
+-                                            .child(bind_button_action(
+-                                                Button::new(format!(
+-                                                    "repository-combined-retry-{heading}"
+-                                                ))
+-                                                .label("Retry"),
+-                                                cx,
+-                                                move |view, _, _| {
+-                                                    (view.on_action)(
+-                                                        RepositoryAction::RetryCombinedIndexEdit(
+-                                                            edit,
+-                                                        ),
+-                                                    )
+-                                                },
+-                                            )),
++                            .children(refused.into_iter().map(|(edit, message)| {
++                                let action = index_edit_label(edit);
++                                div()
++                                    .flex()
++                                    .items_center()
++                                    .gap_2()
++                                    .px_4()
++                                    .child(
++                                        div().flex_1().text_sm().text_color(muted).child(message),
+                                     )
+-                                },
+-                            )
++                                    .child(bind_button_action(
++                                        Button::new(format!("repository-combined-retry-{action}"))
++                                            .label("Retry"),
++                                        cx,
++                                        move |view, _, _| {
++                                            (view.on_action)(
++                                                RepositoryAction::RetryCombinedIndexEdit(edit),
++                                            )
++                                        },
++                                    ))
++                            }))
+                             .child(body)
+@@ -2597,2 +3005,30 @@ fn commit_draft_problem(message: &str) -> Option<&'static str> {
+ 
++fn index_edit_label(edit: IndexEdit) -> &'static str {
++    match edit {
++        IndexEdit::Stage => "Stage",
++        IndexEdit::Unstage => "Unstage",
++    }
++}
++
++/// Stages or unstages the focused file `name` once its plan is ready.
++fn combined_index_button(
++    combined: &CombinedRepository,
++    edit: IndexEdit,
++    name: &str,
++    cx: &Context<RepositoryPane>,
++) -> Button {
++    let action = index_edit_label(edit);
++    let button = Button::new(format!("repository-combined-index-{action}"))
++        .label(action)
++        .accessibility_label(format!("{action} {name}"));
++    let Some(RepositoryIndexEdit::Ready(plan)) = combined.plan(edit) else {
++        return button.disabled(true);
++    };
++    let plan = Arc::clone(plan);
++    bind_button_action(button, cx, move |view, _, cx| {
++        view.apply_index_edit(&plan);
++        cx.stop_propagation();
++    })
++}
++
+ /// Electron's questions. The index has no side of an untracked file.
+diff --git a/crates/cate-desktop/src/native_ui/repository_combined.rs b/crates/cate-desktop/src/native_ui/repository_combined.rs
+index 8eb689bf9..9f31418b2 100644
+--- a/crates/cate-desktop/src/native_ui/repository_combined.rs
++++ b/crates/cate-desktop/src/native_ui/repository_combined.rs
+@@ -127,3 +127,3 @@ impl CombinedRow {
+             IndexEdit::Stage => self.working.as_ref(),
+-            IndexEdit::Unstage => self.staged.as_ref(),
++            IndexEdit::Unstage => self.staged.as_ref().or(self.conflict()),
+         }
+@@ -131,2 +131,10 @@ impl CombinedRow {
+ 
++    /// A merge conflict is one change of both areas. Stage records the file
++    /// as its resolution, Unstage goes back to the version of HEAD.
++    pub fn conflict(&self) -> Option<&FileStatus> {
++        self.working
++            .as_ref()
++            .filter(|row| row.kind == ChangeKind::Conflicted)
++    }
++
+     pub fn label(&self) -> String {
+@@ -219,2 +232,3 @@ impl CombinedRepository {
+ 
++    /// What the row's `action` for this edit shows.
+     pub fn diff(&self, edit: IndexEdit) -> Option<&FileDiff> {
+@@ -222,3 +236,3 @@ impl CombinedRepository {
+             IndexEdit::Stage => self.working.as_deref(),
+-            IndexEdit::Unstage => self.staged.as_deref(),
++            IndexEdit::Unstage => self.staged.as_deref().or(self.working.as_deref()),
+         }
+@@ -244,3 +258,22 @@ mod tests {
+     use super::*;
+-    use cate_protocol::repository_rpc::{ChangeArea, ChangeKind};
++    use cate_protocol::repository_rpc::ChangeArea;
++
++    #[test]
++    fn a_conflicted_file_can_be_staged_and_unstaged() {
++        let working = FileStatus {
++            area: ChangeArea::Working,
++            kind: ChangeKind::Conflicted,
++            path: FilePath::Utf8("both.txt".into()),
++            previous_path: None,
++        };
++        let mut row = CombinedRow {
++            staged: None,
++            working: Some(working.clone()),
++        };
++        for edit in [IndexEdit::Stage, IndexEdit::Unstage] {
++            assert_eq!(row.action(edit), Some(&working));
++        }
++        row.working.as_mut().unwrap().kind = ChangeKind::Modified;
++        assert_eq!(row.action(IndexEdit::Unstage), None);
++    }
+ 

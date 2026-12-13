@@ -1,0 +1,65 @@
+diff --git a/crates/cate-desktop/src/native_ui/worktree_lifecycle.rs b/crates/cate-desktop/src/native_ui/worktree_lifecycle.rs
+index 631573d23..c7ed466bf 100644
+--- a/crates/cate-desktop/src/native_ui/worktree_lifecycle.rs
++++ b/crates/cate-desktop/src/native_ui/worktree_lifecycle.rs
+@@ -26,7 +26,7 @@ use cate_protocol::{
+         UpdateWorktreeRequest, WorktreeBases, WorktreeInventory, WorktreePullRequest,
+         WorktreePullRequestsRequest, WorktreeReports, WorktreeRepositorySelection,
+     },
+-    runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
++    runtime_rpc::{WorkspaceLocation, WorkspaceSettings, WorkspaceSettingsFeed},
+ };
+ use std::{
+     collections::{BTreeMap, BTreeSet, VecDeque},
+@@ -97,6 +97,8 @@ pub(super) struct WorktreeLifecycleScreen {
+     /// How many worktrees were created, so that the form knows it is done.
+     pub created: u64,
+     pub reports: Arc<Reports>,
++    /// The workspace folder on its runtime's machine, once the runtime named it.
++    pub root: Option<String>,
+     /// The page of the last pull request created, and how many there were.
+     pub pull_request: Option<(u64, String)>,
+     /// The last Editor that did not move, and how many there were.
+@@ -225,6 +227,9 @@ pub(super) struct WorktreeLifecycle {
+     editor_moves: VecDeque<MoveEditorRequest>,
+     running: Background<Done>,
+     running_job: bool,
++    /// The connection that was asked for the workspace folder, and its answer.
++    located: Option<cate_client::DocumentConnectionId>,
++    location: Background<Option<String>>,
+ }
+ 
+ /// The short name of a full branch ref (`refs/heads/main` is `main`).
+@@ -654,6 +659,7 @@ impl WorktreeLifecycle {
+     /// workspace's other work; `ended` wakes the worker for the next call.
+     /// Answers whether a Git operation ended, also one that was refused.
+     pub fn drive(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) -> bool {
++        self.locate(client, ended);
+         let mut changed = false;
+         match self.running.take() {
+             Some(Done::Moved(request, error)) => {
+@@ -699,6 +705,24 @@ impl WorktreeLifecycle {
+         changed
+     }
+ 
++    /// Asks each new connection once for the folder of its workspace. A paired
++    /// workspace has no other name for its primary checkout.
++    fn locate(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) {
++        let connection = client.repository_connection().map(|(id, _)| id);
++        if connection.is_some() && connection != self.located {
++            self.located = connection;
++            self.screen.root = None;
++            let requests = client.repository_requests();
++            self.location.start(ended, async move {
++                let root = requests.call::<WorkspaceLocation>(&()).await;
++                root.ok().flatten()
++            });
++        }
++        if let Some(root) = self.location.take() {
++            self.screen.root = root;
++        }
++    }
++
+     /// Whether a Git operation of this menu is under way.
+     pub fn working(&self) -> bool {
+         self.job.is_some() || self.running_job

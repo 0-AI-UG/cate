@@ -1,0 +1,808 @@
+diff --git a/crates/cate-protocol/src/external_api.rs b/crates/cate-protocol/src/external_api.rs
+index 20153879b..f9732273d 100644
+--- a/crates/cate-protocol/src/external_api.rs
++++ b/crates/cate-protocol/src/external_api.rs
+@@ -7,11 +7,7 @@ use cate_model::{EpochId, PanelId, PanelKind};
+ use serde::{Deserialize, Serialize};
+ pub const MAX_PANELS: u16 = 128;
+ pub const DEFAULT_LIMIT: u16 = 64;
+-pub const AFTER_ARG: &str = "after";
+-pub const LIMIT_ARG: &str = "limit";
+-pub const TARGET_ARG: &str = "target";
+-pub const KIND_ARG: &str = "kind";
+-pub const CLEAR_ARG: &str = "clear";
++pub const TARGET_ARG: &str = "panel";
+ /// The message of a refusal that gives no further reason.
+ pub const UNAVAILABLE_MESSAGE: &str = "API operation unavailable";
+ mod agent;
+@@ -20,6 +16,8 @@ mod browser;
+ pub use browser::*;
+ mod editor;
+ pub use editor::*;
++mod panel;
++pub use panel::*;
+ mod targeting;
+ pub use targeting::*;
+ mod terminal;
+@@ -28,6 +26,9 @@ crate::rpc::methods! {
+     include [Version: crate::api::Version];
+     Panels, PANELS, "api.panels", PanelsRequest => PanelsReply, ExternalApi, 5000;
+     Panel, PANEL, "api.panel", PanelRequest => PanelReply, ExternalApi, 5000;
++    CreatePanel, CREATE_PANEL, "api.panel.create", PanelCreateRequest => PanelCreated, ExternalApi, 5000;
++    ClosePanel, CLOSE_PANEL, "api.panel.close", PanelCloseRequest => PanelsClosed, ExternalApi, 10000;
++    RenamePanel, RENAME_PANEL, "api.panel.title", PanelTitleRequest => PanelTitled, ExternalApi, 5000;
+     Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
+     ChangeTarget, CHANGE_TARGET, "api.target.change", TargetChange => TargetChanged, ExternalApi, 5000;
+     PrepareTerminal, PREPARE_TERMINAL, "api.terminal.prepare", TerminalResolve => SessionPreparation, ExternalApi, 5000;
+@@ -41,6 +42,7 @@ crate::rpc::methods! {
+     InspectTerminal, INSPECT_TERMINAL, "api.terminal.inspect", TerminalResolve => TerminalInspection, ExternalApi, 5000;
+     ReadTerminal, READ_TERMINAL, "api.terminal.read", TerminalReadRequest => TerminalReadReply, ExternalApi, 5000;
+     OpenEditorFile, OPEN_EDITOR_FILE, "api.editor.open", EditorOpenRequest => EditorOpened, ExternalApi, 5000;
++    ActiveEditor, ACTIVE_EDITOR, "api.editor.active", EditorActiveRequest => EditorActive, ExternalApi, 5000;
+     TerminalCursor, TERMINAL_CURSOR, "api.terminal.cursor", () => ControlCursor, ExternalApi, 5000;
+     ControlTerminal, CONTROL_TERMINAL, "api.terminal.control", ControlRequest => ControlReply, ExternalApi, 5000;
+     ListAgents, LIST_AGENTS, "api.agent.list", () => Vec<AgentRun>, ExternalApi, 5000;
+@@ -85,13 +87,28 @@ pub struct ApiPanel {
+     pub kind: PanelKind,
+     pub title: String,
+ }
++/// A panel as `cate panel list` shows it.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PanelRow {
++    pub id: PanelId,
++    pub kind: PanelKind,
++    pub title: String,
++    /// The panel the workspace's most recently active client has in focus.
++    pub focused: bool,
++    pub worktree: Option<cate_model::WorktreeId>,
++    /// The file an editor shows.
++    pub file: Option<String>,
++    /// The address of a browser's active tab.
++    pub url: Option<String>,
++}
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ pub struct PanelsReply {
+     pub caller: SessionId,
+     pub epoch: EpochId,
+     pub sequence: u64,
+-    pub panels: Vec<ApiPanel>,
++    pub panels: Vec<PanelRow>,
+     pub next: Option<PanelId>,
+ }
+ impl PanelsReply {
+@@ -120,10 +137,9 @@ pub enum ApiTarget {
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum ApiFormat {
+     Acknowledgement,
+-    Panels,
+-    Panel,
+-    Target,
+-    TargetChanged,
++    PanelList,
++    PanelTarget,
++    CreatedPanel,
+     Terminal,
+     TerminalText,
+     EditorOpened,
+@@ -151,10 +167,15 @@ pub enum ApiFormat {
+ }
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum ApiArguments {
+-    Page,
+-    Panel,
++    /// Only API clients call it; the CLI has no such command.
++    ApiOnly,
+     None,
+-    TargetChange,
++    PanelSet,
++    PanelClear,
++    PanelClose,
++    PanelTitle,
++    PanelCreate,
++    EditorActive,
+     TerminalResolve,
+     TerminalRead,
+     EditorOpen,
+@@ -218,45 +239,86 @@ pub struct ApiCommand {
+     pub format: ApiFormat,
+     pub arguments: ApiArguments,
+ }
++impl ApiCommand {
++    /// The public name an error begins with (`cate.terminal.read`).
++    pub fn name(&self) -> String {
++        match self.words {
++            ["panel", "title"] => "cate.panel.setTitle".into(),
++            ["panel", word @ ("set" | "current" | "clear")] => format!("cate.panel.target.{word}"),
++            ["panel", "create"] => "cate.canvas.createPanel".into(),
++            ["editor", "open"] => "cate.editor.openFile".into(),
++            [group, word] => format!("cate.{group}.{word}"),
++        }
++    }
++}
+ pub const PANEL_LIST: ApiCommand = ApiCommand {
+     method: Panels::SPEC,
+-    words: ["panels", "list"],
+-    help: "List one page of runtime panels",
++    words: ["panel", "list"],
++    help: "List the open panels",
+     access: ApiAccess::Read,
+     opt_in: None,
+     target: ApiTarget::None,
+-    format: ApiFormat::Panels,
+-    arguments: ApiArguments::Page,
++    format: ApiFormat::PanelList,
++    arguments: ApiArguments::None,
+ };
+-pub const PANEL_GET: ApiCommand = ApiCommand {
+-    method: Panel::SPEC,
+-    words: ["panels", "get"],
+-    help: "Inspect one resolved panel",
+-    access: ApiAccess::Read,
+-    opt_in: None,
+-    target: ApiTarget::Panel,
+-    format: ApiFormat::Panel,
+-    arguments: ApiArguments::Panel,
++pub const PANEL_CLOSE: ApiCommand = ApiCommand {
++    method: ClosePanel::SPEC,
++    words: ["panel", "close"],
++    help: "Close a panel",
++    access: ApiAccess::Control,
++    format: ApiFormat::Acknowledgement,
++    arguments: ApiArguments::PanelClose,
++    ..PANEL_LIST
++};
++pub const PANEL_TITLE: ApiCommand = ApiCommand {
++    method: RenamePanel::SPEC,
++    words: ["panel", "title"],
++    help: "Rename a panel (defaults to the calling panel)",
++    access: ApiAccess::Control,
++    format: ApiFormat::Acknowledgement,
++    arguments: ApiArguments::PanelTitle,
++    ..PANEL_LIST
++};
++pub const TARGET_CHANGE: ApiCommand = ApiCommand {
++    method: ChangeTarget::SPEC,
++    words: ["panel", "set"],
++    help: "Select the panel later commands target",
++    format: ApiFormat::PanelTarget,
++    arguments: ApiArguments::PanelSet,
++    ..PANEL_LIST
+ };
+ pub const TARGET_READ: ApiCommand = ApiCommand {
+     method: Target::SPEC,
+-    words: ["panels", "current"],
+-    help: "Show this caller's sticky panel selection",
+-    access: ApiAccess::Read,
+-    opt_in: None,
+-    target: ApiTarget::None,
+-    format: ApiFormat::Target,
+-    arguments: ApiArguments::None,
++    words: ["panel", "current"],
++    help: "Print the selected panel",
++    format: ApiFormat::PanelTarget,
++    ..PANEL_LIST
+ };
+-pub const TARGET_CHANGE: ApiCommand = ApiCommand {
++pub const TARGET_CLEAR: ApiCommand = ApiCommand {
+     method: ChangeTarget::SPEC,
+-    words: ["panels", "target"],
+-    help: "Set or clear this caller's sticky panel selection",
+-    access: ApiAccess::Read,
+-    opt_in: None,
+-    target: ApiTarget::None,
+-    format: ApiFormat::TargetChanged,
+-    arguments: ApiArguments::TargetChange,
++    words: ["panel", "clear"],
++    help: "Clear the selected panel",
++    format: ApiFormat::Acknowledgement,
++    arguments: ApiArguments::PanelClear,
++    ..PANEL_LIST
++};
++pub const PANEL_CREATE: ApiCommand = ApiCommand {
++    method: CreatePanel::SPEC,
++    words: ["panel", "create"],
++    help: "Create a panel next to the calling panel",
++    access: ApiAccess::Control,
++    format: ApiFormat::CreatedPanel,
++    arguments: ApiArguments::PanelCreate,
++    ..PANEL_LIST
++};
++pub const PANEL_GET: ApiCommand = ApiCommand {
++    method: Panel::SPEC,
++    words: ["panel", "get"],
++    help: "Inspect one resolved panel",
++    target: ApiTarget::Panel,
++    format: ApiFormat::Acknowledgement,
++    arguments: ApiArguments::ApiOnly,
++    ..PANEL_LIST
+ };
+ pub const TERMINAL_INSPECT: ApiCommand = ApiCommand {
+     method: InspectTerminal::SPEC,
+@@ -288,6 +350,15 @@ pub const EDITOR_OPEN: ApiCommand = ApiCommand {
+     format: ApiFormat::EditorOpened,
+     arguments: ApiArguments::EditorOpen,
+ };
++pub const EDITOR_ACTIVE: ApiCommand = ApiCommand {
++    method: ActiveEditor::SPEC,
++    words: ["editor", "active"],
++    help: "Print which file the target editor shows",
++    target: ApiTarget::Panel,
++    format: ApiFormat::Acknowledgement,
++    arguments: ApiArguments::EditorActive,
++    ..PANEL_LIST
++};
+ pub const CONTROL_CURSOR: ApiCommand = ApiCommand {
+     method: TerminalCursor::SPEC,
+     words: ["terminal", "cursor"],
+@@ -401,9 +472,13 @@ pub const TERMINAL_LOGIN_CAPTURE: ApiCommand = ApiCommand {
+ };
+ pub const COMMANDS: &[ApiCommand] = &[
+     PANEL_LIST,
+-    PANEL_GET,
+-    TARGET_READ,
++    PANEL_CLOSE,
++    PANEL_TITLE,
+     TARGET_CHANGE,
++    TARGET_READ,
++    TARGET_CLEAR,
++    PANEL_CREATE,
++    PANEL_GET,
+     TERMINAL_LOGIN_STATUS,
+     TERMINAL_LOGIN_CAPTURE,
+     TERMINAL_SHELL_PROFILE,
+@@ -418,6 +493,7 @@ pub const COMMANDS: &[ApiCommand] = &[
+     TERMINAL_SEND,
+     TERMINAL_RESIZE,
+     EDITOR_OPEN,
++    EDITOR_ACTIVE,
+     AGENT_START,
+     AGENT_TYPES,
+     AGENT_SEND,
+diff --git a/crates/cate-protocol/src/external_api/editor.rs b/crates/cate-protocol/src/external_api/editor.rs
+index 90c1589c6..f29867f9b 100644
+--- a/crates/cate-protocol/src/external_api/editor.rs
++++ b/crates/cate-protocol/src/external_api/editor.rs
+@@ -40,6 +40,32 @@ pub struct EditorOpened {
+     pub created: bool,
+ }
+ 
++/// `cate editor active`: the file of the targeted Files panel.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct EditorActiveRequest {
++    pub target: Option<String>,
++}
++impl EditorActiveRequest {
++    pub fn valid(&self) -> bool {
++        self.panel_request().valid()
++    }
++    pub fn panel_request(&self) -> PanelRequest {
++        PanelRequest {
++            target: self.target.clone(),
++            kind: Some(PanelKind::Editor),
++        }
++    }
++}
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct EditorActive {
++    pub panel: PanelId,
++    /// Absolute on the runtime machine; none while the panel shows no file.
++    pub file: Option<String>,
++    pub dirty: bool,
++}
++
+ /// Splits a trailing `:line` or `:line:column` from a written file target
+ /// (legacy `splitFileTarget`). A path without one is returned whole.
+ pub fn split_file_target(target: &str) -> (&str, Option<u32>, Option<u32>) {
+diff --git a/crates/cate-protocol/src/external_api/panel.rs b/crates/cate-protocol/src/external_api/panel.rs
+new file mode 100644
+index 000000000..843f9bba9
+--- /dev/null
++++ b/crates/cate-protocol/src/external_api/panel.rs
+@@ -0,0 +1,77 @@
++//! `cate panel create|close|title`: changes a
++//! terminal makes to the workspace's panels. A refusal is an RPC error whose
++//! message the caller reads.
++use super::*;
++use crate::file_rpc::FilePath;
++
++/// The longest panel type a caller may name.
++pub const MAX_PANEL_TYPE_BYTES: usize = 64;
++
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PanelCreateRequest {
++    /// The panel type's id; an unknown one is refused by name.
++    pub kind: String,
++    /// The first page of a browser panel.
++    pub url: Option<String>,
++    /// The file of an editor panel, absolute on the runtime machine.
++    pub file: Option<FilePath>,
++}
++impl PanelCreateRequest {
++    pub fn valid(&self) -> bool {
++        !self.kind.is_empty()
++            && self.kind.len() <= MAX_PANEL_TYPE_BYTES
++            && self.url.as_deref().is_none_or(valid_web_address)
++            && self.file.as_ref().is_none_or(|file| {
++                EditorOpenRequest {
++                    path: file.clone(),
++                    line: None,
++                    column: None,
++                }
++                .valid()
++            })
++    }
++}
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PanelCreated {
++    pub panel: PanelId,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PanelCloseRequest {
++    pub target: String,
++    /// End a running program and drop unsaved changes instead of refusing.
++    pub discard: bool,
++}
++impl PanelCloseRequest {
++    pub fn valid(&self) -> bool {
++        valid_selector(&self.target)
++    }
++}
++/// Every panel the close removed: a canvas takes the panels on it along.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PanelsClosed {
++    pub panels: Vec<PanelId>,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PanelTitleRequest {
++    /// Absent: the calling panel.
++    pub target: Option<String>,
++    pub title: String,
++}
++impl PanelTitleRequest {
++    pub fn valid(&self) -> bool {
++        self.target.as_deref().is_none_or(valid_selector) && !self.title.trim().is_empty()
++    }
++}
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct PanelTitled {
++    pub panel: PanelId,
++    pub title: String,
++}
+diff --git a/crates/cate-protocol/src/external_api/targeting.rs b/crates/cate-protocol/src/external_api/targeting.rs
+index 134f8c343..916b21752 100644
+--- a/crates/cate-protocol/src/external_api/targeting.rs
++++ b/crates/cate-protocol/src/external_api/targeting.rs
+@@ -4,6 +4,8 @@ use cate_model::{Document, DocumentError, PanelId, PanelKind, Placement};
+ use serde::{Deserialize, Serialize};
+ use std::collections::BTreeSet;
+ pub const MAX_TARGET_CANDIDATES: usize = 8;
++/// Eight ids and a selector at their longest fit.
++pub const MAX_TARGET_MESSAGE_BYTES: usize = 4096;
+ pub const RECENT_FOCUS_MS: u64 = 30_000;
+ pub fn valid_selector(value: &str) -> bool {
+     !value.is_empty()
+@@ -47,10 +49,14 @@ pub struct TargetRejection {
+     pub reason: TargetFailure,
+     pub candidates: Vec<PanelId>,
+     pub more: bool,
++    /// What the caller reads.
++    pub message: String,
+ }
+ impl TargetRejection {
+     pub fn valid(&self) -> bool {
+-        self.candidates.len() <= MAX_TARGET_CANDIDATES
++        !self.message.is_empty()
++            && self.message.len() <= MAX_TARGET_MESSAGE_BYTES
++            && self.candidates.len() <= MAX_TARGET_CANDIDATES
+             && self.candidates.windows(2).all(|w| w[0] < w[1])
+             && if self.reason == TargetFailure::Ambiguous {
+                 self.candidates.len() >= 2
+@@ -190,7 +196,11 @@ impl TargetChanged {
+             }
+     }
+ }
+-fn reject(reason: TargetFailure, ids: impl IntoIterator<Item = PanelId>) -> PanelResolution {
++fn reject(
++    reason: TargetFailure,
++    ids: impl IntoIterator<Item = PanelId>,
++    message: impl Into<String>,
++) -> PanelResolution {
+     let mut ids = ids.into_iter();
+     let candidates: Vec<_> = ids.by_ref().take(MAX_TARGET_CANDIDATES).collect();
+     PanelResolution::Rejected {
+@@ -198,9 +208,26 @@ fn reject(reason: TargetFailure, ids: impl IntoIterator<Item = PanelId>) -> Pane
+             reason,
+             candidates,
+             more: ids.next().is_some(),
++            message: message.into(),
+         },
+     }
+ }
++/// The panel types as the commands name them.
++pub const PANEL_TYPES: [(&str, PanelKind); 6] = [
++    ("terminal", PanelKind::Terminal),
++    ("editor", PanelKind::Editor),
++    ("browser", PanelKind::Browser),
++    ("review", PanelKind::Review),
++    ("canvas", PanelKind::Canvas),
++    ("surface", PanelKind::Surface),
++];
++pub fn panel_type(kind: PanelKind) -> &'static str {
++    PANEL_TYPES
++        .iter()
++        .find(|(_, known)| *known == kind)
++        .expect("every panel kind is listed")
++        .0
++}
+ fn resolved(document: &Document, id: &PanelId, source: TargetSource) -> PanelResolution {
+     let panel = &document.panels[id];
+     PanelResolution::Resolved {
+@@ -212,32 +239,50 @@ fn resolved(document: &Document, id: &PanelId, source: TargetSource) -> PanelRes
+         source,
+     }
+ }
++/// The panel a command acts on. With a selector it is that panel or nothing;
++/// otherwise the caller's selected panel, and then, unless `explicit` is set,
++/// the one panel of the wanted type nearby. A command that types needs an
++/// explicit panel: a misresolved keystroke runs in the wrong shell.
+ pub fn resolve_panel(
+     document: &Document,
+     caller: &PanelId,
+     sticky: Option<&PanelId>,
+     focus: &FocusSnapshot,
+     request: &PanelRequest,
++    explicit: bool,
+ ) -> Result<PanelResolution, DocumentError> {
+     if !request.valid() || !focus.valid() {
+         return Err(DocumentError::InvalidOperation("invalid target context"));
+     }
+     let placements = document.placements()?;
+     if !document.panels.contains_key(caller) {
+-        return Ok(reject(TargetFailure::CallerGone, []));
++        return Ok(reject(
++            TargetFailure::CallerGone,
++            [],
++            "the calling panel is gone",
++        ));
+     }
++    let wanted = request.kind.map(panel_type);
+     let eligible = |id: &PanelId| {
+         document
+             .panels
+             .get(id)
+             .is_some_and(|p| request.kind.is_none_or(|k| p.kind == k))
+     };
++    let other_kind = |id: &PanelId| {
++        format!(
++            "panel-is-{}-not-{}",
++            panel_type(document.panels[id].kind),
++            wanted.unwrap_or_default()
++        )
++    };
++    let typed = wanted.map_or_else(String::new, |kind| format!("{kind} "));
+     if let Some(selector) = &request.target {
+         if let Some(id) = document.panels.keys().find(|id| id.as_str() == selector) {
+             return Ok(if eligible(id) {
+                 resolved(document, id, TargetSource::Exact)
+             } else {
+-                reject(TargetFailure::Ineligible, [id.clone()])
++                reject(TargetFailure::Ineligible, [id.clone()], other_kind(id))
+             });
+         }
+         let matching: Vec<_> = document
+@@ -246,28 +291,51 @@ pub fn resolve_panel(
+             .filter(|id| id.as_str().starts_with(selector))
+             .collect();
+         let chosen: Vec<_> = matching.iter().copied().filter(|id| eligible(id)).collect();
+-        return Ok(match chosen.as_slice() {
+-            [id] => resolved(document, id, TargetSource::Prefix),
+-            [] => reject(
+-                if matching.is_empty() {
+-                    TargetFailure::Missing
+-                } else {
+-                    TargetFailure::Ineligible
+-                },
++        return Ok(match (chosen.as_slice(), matching.as_slice()) {
++            ([id], _) => resolved(document, id, TargetSource::Prefix),
++            ([], [id]) => reject(TargetFailure::Ineligible, [(*id).clone()], other_kind(id)),
++            ([], _) => reject(
++                TargetFailure::Missing,
+                 [],
++                format!("no {typed}panel matching '{selector}'"),
++            ),
++            _ => reject(
++                TargetFailure::Ambiguous,
++                chosen.iter().map(|id| (*id).clone()),
++                format!(
++                    "ambiguous {typed}panel '{selector}' matches {}",
++                    chosen
++                        .iter()
++                        .take(MAX_TARGET_CANDIDATES)
++                        .map(|id| id.as_str())
++                        .collect::<Vec<_>>()
++                        .join(", ")
++                ),
+             ),
+-            _ => reject(TargetFailure::Ambiguous, chosen.into_iter().cloned()),
+         });
+     }
+-    if let Some(id) = sticky {
+-        return Ok(if !document.panels.contains_key(id) {
+-            reject(TargetFailure::Missing, [])
+-        } else if !eligible(id) {
+-            reject(TargetFailure::Ineligible, [id.clone()])
+-        } else {
++    // A selected panel that closed since is no selection.
++    if let Some(id) = sticky.filter(|id| document.panels.contains_key(id)) {
++        return Ok(if eligible(id) {
+             resolved(document, id, TargetSource::Sticky)
++        } else {
++            reject(
++                TargetFailure::Ineligible,
++                [id.clone()],
++                format!("selected-{}", other_kind(id)),
++            )
+         });
+     }
++    let kind = wanted.unwrap_or("panel");
++    if explicit {
++        return Ok(reject(
++            TargetFailure::Missing,
++            [],
++            format!(
++                "{kind}-target-required: pass --panel <id> or select one with cate panel set <id>"
++            ),
++        ));
++    }
+     let stack = |p: &Placement| match p {
+         Placement::Window { stack, .. } | Placement::Canvas { stack, .. } => stack.clone(),
+     };
+@@ -304,12 +372,23 @@ pub fn resolve_panel(
+         ));
+     }
+     Ok(match candidates.len() {
+-        0 => reject(TargetFailure::Missing, []),
++        0 => reject(
++            TargetFailure::Missing,
++            [],
++            match wanted {
++                Some(kind) => format!("no-{kind}: no {kind} panel is open"),
++                None => "no-panel: no panel is open".into(),
++            },
++        ),
+         1 => resolved(
+             document,
+             candidates.first().expect("one panel"),
+             TargetSource::Unique,
+         ),
+-        _ => reject(TargetFailure::Ambiguous, candidates),
++        _ => reject(
++            TargetFailure::Ambiguous,
++            candidates,
++            format!("{kind}-target-required: several {typed}panels, pass --panel <id>"),
++        ),
+     })
+ }
+diff --git a/crates/cate-protocol/tests/caller_api.rs b/crates/cate-protocol/tests/caller_api.rs
+index 8995f3408..3587546a3 100644
+--- a/crates/cate-protocol/tests/caller_api.rs
++++ b/crates/cate-protocol/tests/caller_api.rs
+@@ -76,10 +76,14 @@ fn panel_api_pages_and_cli_metadata_are_bounded_ordered_and_scope_checked() {
+         },
+         epoch,
+         sequence: 2,
+-        panels: vec![api::ApiPanel {
++        panels: vec![api::PanelRow {
+             id: PanelId::new("p").unwrap(),
+             kind: PanelKind::Terminal,
+             title: "terminal".into(),
++            focused: true,
++            worktree: None,
++            file: None,
++            url: None,
+         }],
+         next: Some(PanelId::new("p").unwrap()),
+     };
+@@ -105,7 +109,7 @@ fn panel_api_pages_and_cli_metadata_are_bounded_ordered_and_scope_checked() {
+     );
+     assert_eq!(api::PANEL_LIST.method, api::Panels::SPEC);
+     assert_eq!(api::PANEL_LIST.method.scope, MethodScope::ExternalApi);
+-    assert_eq!(api::PANEL_LIST.words, ["panels", "list"]);
++    assert_eq!(api::PANEL_LIST.words, ["panel", "list"]);
+     assert_eq!(api::PANEL_LIST.target, api::ApiTarget::None);
+     assert_eq!(api::PANEL_LIST.access, ApiAccess::Read);
+     assert!(
+diff --git a/crates/cate-protocol/tests/targeting.rs b/crates/cate-protocol/tests/targeting.rs
+index 50a865474..638262a1a 100644
+--- a/crates/cate-protocol/tests/targeting.rs
++++ b/crates/cate-protocol/tests/targeting.rs
+@@ -1,6 +1,9 @@
+ use cate_model::*;
+ use cate_protocol::{
+-    cli_rpc::*, external_api::*, presence_rpc::PresenceCursor, terminal_rpc::SessionId,
++    cli_rpc::*,
++    external_api::{self as api, *},
++    presence_rpc::PresenceCursor,
++    terminal_rpc::SessionId,
+ };
+ use std::collections::BTreeMap;
+ fn id(s: &str) -> PanelId {
+@@ -68,6 +71,15 @@ fn request(target: Option<&str>, kind: Option<PanelKind>) -> PanelRequest {
+         kind,
+     }
+ }
++fn resolve_panel(
++    document: &Document,
++    caller: &PanelId,
++    sticky: Option<&PanelId>,
++    focus: &FocusSnapshot,
++    request: &PanelRequest,
++) -> Result<PanelResolution, DocumentError> {
++    api::resolve_panel(document, caller, sticky, focus, request, false)
++}
+ fn chosen(result: PanelResolution, expected: &str, source: TargetSource) {
+     let PanelResolution::Resolved {
+         panel,
+@@ -131,7 +143,7 @@ fn exact_ids_precede_filtered_prefixes_and_explicit_failures_never_fall_through(
+     );
+ }
+ #[test]
+-fn sticky_targets_override_group_and_focus_and_stale_sticky_targets_fail_closed() {
++fn sticky_targets_override_group_and_focus_and_a_closed_one_is_no_selection() {
+     let d = document(&[
+         ("caller", PanelKind::Terminal, "g"),
+         ("local", PanelKind::Browser, "g"),
+@@ -161,16 +173,17 @@ fn sticky_targets_override_group_and_focus_and_stale_sticky_targets_fail_closed(
+         .unwrap(),
+         TargetFailure::Ineligible,
+     );
+-    rejected(
++    chosen(
+         resolve_panel(
+             &d,
+             &id("caller"),
+             Some(&id("removed")),
+             &f,
+-            &request(None, None),
++            &request(None, Some(PanelKind::Browser)),
+         )
+         .unwrap(),
+-        TargetFailure::Missing,
++        "local",
++        TargetSource::PlacementGroup,
+     );
+     chosen(
+         resolve_panel(
+@@ -327,3 +340,120 @@ fn target_receipts_bind_caller_revision_and_control_only_callers_can_observe_the
+     assert_eq!(TARGET_CHANGE.access, ApiAccess::Read);
+     assert_eq!(PANEL_GET.target, ApiTarget::Panel);
+ }
++
++#[test]
++fn a_refused_target_says_what_electron_says() {
++    let d = document(&[
++        ("caller", PanelKind::Terminal, "g"),
++        ("web-a", PanelKind::Browser, "h"),
++        ("web-b", PanelKind::Browser, "h"),
++        ("notes", PanelKind::Editor, "h"),
++    ]);
++    let refusal = |sticky: Option<&str>, target, kind, explicit| {
++        let result = api::resolve_panel(
++            &d,
++            &id("caller"),
++            sticky.map(id).as_ref(),
++            &focus(&[]),
++            &request(target, kind),
++            explicit,
++        )
++        .unwrap();
++        let PanelResolution::Rejected { rejection } = result else {
++            panic!("resolved")
++        };
++        assert!(rejection.valid());
++        rejection.message
++    };
++    let terminal = Some(PanelKind::Terminal);
++    let browser = Some(PanelKind::Browser);
++    for (sticky, target, kind, explicit, message) in [
++        (
++            None,
++            Some("notes"),
++            browser,
++            false,
++            "panel-is-editor-not-browser",
++        ),
++        (
++            None,
++            Some("not"),
++            browser,
++            false,
++            "panel-is-editor-not-browser",
++        ),
++        (
++            None,
++            Some("gone"),
++            browser,
++            false,
++            "no browser panel matching 'gone'",
++        ),
++        (None, Some("gone"), None, false, "no panel matching 'gone'"),
++        (
++            None,
++            Some("web"),
++            browser,
++            false,
++            "ambiguous browser panel 'web' matches web-a, web-b",
++        ),
++        (
++            None,
++            Some("web"),
++            None,
++            false,
++            "ambiguous panel 'web' matches web-a, web-b",
++        ),
++        (
++            Some("notes"),
++            None,
++            browser,
++            false,
++            "selected-panel-is-editor-not-browser",
++        ),
++        (
++            None,
++            None,
++            browser,
++            false,
++            "browser-target-required: several browser panels, pass --panel <id>",
++        ),
++        (
++            None,
++            None,
++            Some(PanelKind::Review),
++            false,
++            "no-review: no review panel is open",
++        ),
++        (
++            None,
++            None,
++            terminal,
++            true,
++            "terminal-target-required: pass --panel <id> or select one with cate panel set <id>",
++        ),
++        (
++            Some("closed"),
++            None,
++            terminal,
++            true,
++            "terminal-target-required: pass --panel <id> or select one with cate panel set <id>",
++        ),
++    ] {
++        assert_eq!(refusal(sticky, target, kind, explicit), message);
++    }
++    // Typing reaches a selected terminal.
++    chosen(
++        api::resolve_panel(
++            &d,
++            &id("caller"),
++            Some(&id("caller")),
++            &focus(&[]),
++            &request(None, terminal),
++            true,
++        )
++        .unwrap(),
++        "caller",
++        TargetSource::Sticky,
++    );
++}

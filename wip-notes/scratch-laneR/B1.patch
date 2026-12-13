@@ -1,0 +1,10 @@
+--- a/crates/cate-desktop/src/native_ui/design/icons.rs
++++ b/crates/cate-desktop/src/native_ui/design/icons.rs
+@@ -503,6 +503,7 @@
+     Link2 => "link-2",
+     Lock => "lock",
+     LockOpen => "lock-open",
++    Minus => "minus",
+     Palette => "palette",
+     PanelLeft => "panel-left",
+     Plus => "plus",

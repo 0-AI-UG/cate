@@ -1,0 +1,3679 @@
+diff --git a/crates/cate-protocol/src/file_rpc.rs b/crates/cate-protocol/src/file_rpc.rs
+index 04fd54c6d..c59f62195 100644
+--- a/crates/cate-protocol/src/file_rpc.rs
++++ b/crates/cate-protocol/src/file_rpc.rs
+@@ -2,5 +2,3 @@ use crate::{
+     BulkHandle,
+-    repository_rpc::{
+-        DiffRequest, WorktreeRepositorySelection, is_repository_image, valid_repository_checkout,
+-    },
++    repository_rpc::{DiffRequest, WorktreeRepositorySelection, valid_repository_checkout},
+ };
+@@ -31,3 +29,3 @@ crate::rpc::methods! {
+     ReadHandoff, READ_HANDOFF, "files.readHandoff", HandoffFileReadRequest => BulkHandle, Workspace, 10000;
+-    ReadRepositoryImages, READ_REPOSITORY_IMAGES, "files.readRepositoryImages", RepositoryImageReadRequest => BulkHandle, Workspace, 10000;
++    ReadRepositorySides, READ_REPOSITORY_SIDES, "files.readRepositorySides", RepositorySidesReadRequest => BulkHandle, Workspace, 30000;
+     CapturePdf, CAPTURE_PDF, "files.pdf.capture", FilePdfCaptureRequest => BulkHandle, Workspace, 10000;
+@@ -320,3 +318,3 @@ impl HandoffFileReadRequest {
+ #[serde(rename_all = "camelCase", deny_unknown_fields)]
+-pub struct RepositoryImageReadRequest {
++pub struct RepositorySidesReadRequest {
+     pub read: u64,
+@@ -326,3 +324,3 @@ pub struct RepositoryImageReadRequest {
+ 
+-impl RepositoryImageReadRequest {
++impl RepositorySidesReadRequest {
+     pub fn valid(&self) -> bool {
+@@ -333,8 +331,2 @@ impl RepositoryImageReadRequest {
+             && self.diff.previous_path.as_ref().is_none_or(valid_path)
+-            && (is_repository_image(&self.diff.path)
+-                || self
+-                    .diff
+-                    .previous_path
+-                    .as_ref()
+-                    .is_some_and(is_repository_image))
+     }
+diff --git a/crates/cate-protocol/src/repository_rpc.rs b/crates/cate-protocol/src/repository_rpc.rs
+index a260348cd..37e5d3b08 100644
+--- a/crates/cate-protocol/src/repository_rpc.rs
++++ b/crates/cate-protocol/src/repository_rpc.rs
+@@ -46,7 +46,7 @@ crate::rpc::methods! {
+     CombinedDiff, COMBINED_DIFF, "repository.combinedDiff", CombinedDiffRequest => CombinedFileDiff, Workspace, 10000;
+-    CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 10000;
+-    ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
+-    FilteredChangedFiles, FILTERED_CHANGED_FILES, "repository.filteredChangedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
+-    WorktreeChangedFiles, WORKTREE_CHANGED_FILES, "repository.worktreeChangedFiles", WorktreeComparisonRequest => Vec<ChangedFile>, Workspace, 10000;
+-    WorktreeCommitChanges, WORKTREE_COMMIT_CHANGES, "repository.worktreeCommitChanges", WorktreeCommitRequest => Vec<ChangedFile>, Workspace, 10000;
++    CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 30000;
++    ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => ChangedFileList, Workspace, 10000;
++    FilteredChangedFiles, FILTERED_CHANGED_FILES, "repository.filteredChangedFiles", Comparison => ChangedFileList, Workspace, 10000;
++    WorktreeChangedFiles, WORKTREE_CHANGED_FILES, "repository.worktreeChangedFiles", WorktreeComparisonRequest => ChangedFileList, Workspace, 10000;
++    WorktreeCommitChanges, WORKTREE_COMMIT_CHANGES, "repository.worktreeCommitChanges", WorktreeCommitRequest => ChangedFileList, Workspace, 10000;
+     History, HISTORY, "repository.history", HistoryRequest => HistoryPage, Workspace, 10000;
+@@ -724,6 +724,10 @@ pub enum LinkedCheckout {
+ 
+-pub const MAX_STATUS_CHANGES: usize = 512;
++/// The most changes one comparison names.
++pub const MAX_STATUS_CHANGES: usize = 20_000;
+ pub const MAX_DIFF_SIDE_BYTES: usize = 32 * 1024;
+-pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 512 * 1024;
+-pub const MAX_REPOSITORY_IMAGE_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_IMAGE_BYTES)) as u32;
++/// One side of a file whose comparison does not fit in a reply.
++pub const MAX_REPOSITORY_SIDE_BYTES: usize = 8 * 1024 * 1024;
++pub const MAX_REPOSITORY_SIDES_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_SIDE_BYTES)) as u32;
++/// A larger image shows no preview.
++pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+ pub const MAX_DIFF_HUNKS: usize = 512;
+@@ -743,2 +747,22 @@ pub struct RepositoryStatus {
+     pub changes: Vec<FileStatus>,
++    /// There are more changes than `changes` holds.
++    pub truncated: bool,
++}
++
++/// The files of one comparison.
++#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub struct ChangedFileList {
++    pub files: Vec<ChangedFile>,
++    /// There are more changes than `files` holds.
++    pub truncated: bool,
++}
++
++impl From<Vec<ChangedFile>> for ChangedFileList {
++    fn from(files: Vec<ChangedFile>) -> Self {
++        Self {
++            files,
++            truncated: false,
++        }
++    }
+ }
+@@ -840,2 +864,5 @@ pub struct CombinedStatusRequest {
+     pub ignore_whitespace: bool,
++    /// The `next` of the page before this one; absent for the first.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub after: Option<StatusCursor>,
+ }
+@@ -845,2 +872,3 @@ impl CombinedStatusRequest {
+         valid_repository_checkout(self.checkout.as_ref())
++            && self.after.as_ref().is_none_or(StatusCursor::valid)
+     }
+@@ -848,4 +876,33 @@ impl CombinedStatusRequest {
+ 
++/// Where a page of the Changes list ended. The next page is refused once the
++/// list itself is another one.
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub struct StatusCursor {
++    pub path: FilePath,
++    pub list: String,
++}
++
++impl StatusCursor {
++    pub fn valid(&self) -> bool {
++        self.path.within_limit()
++            && self.path.is_relative_file()
++            && self.list.len() == 64
++            && self.list.bytes().all(|byte| byte.is_ascii_hexdigit())
++    }
++}
++
++/// How the checkout's branch stands to its upstream.
++#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub struct BranchPosition {
++    /// Full reference name; absent on a detached HEAD.
++    pub branch: Option<FilePath>,
++    /// Commits only the branch has, and only its upstream. Zero without one.
++    pub ahead: u32,
++    pub behind: u32,
++}
++
++#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
+ pub struct CombinedRepositoryStatus {
+@@ -853,3 +910,8 @@ pub struct CombinedRepositoryStatus {
+     pub head: Option<String>,
++    /// Only the first page carries it.
++    pub position: Option<BranchPosition>,
+     pub rows: Vec<CombinedStatusRow>,
++    /// There are more changes than Cate lists.
++    pub truncated: bool,
++    pub next: Option<StatusCursor>,
+ }
+@@ -859,5 +921,6 @@ impl CombinedRepositoryStatus {
+         if !self.repository_present {
+-            return self.head.is_none() && self.rows.is_empty();
++            return *self == Self::default();
+         }
+         if self.rows.len() > MAX_STATUS_CHANGES
++            || self.next.as_ref().is_some_and(|next| !next.valid())
+             || self
+@@ -1064,3 +1127,3 @@ pub fn is_repository_image(path: &FilePath) -> bool {
+ #[derive(Debug, Clone, PartialEq, Eq)]
+-pub enum RepositoryImageSide {
++pub enum RepositorySide {
+     Missing,
+@@ -1071,10 +1134,10 @@ pub enum RepositoryImageSide {
+ #[derive(Debug, Clone, PartialEq, Eq)]
+-pub struct RepositoryImagePair {
+-    pub old: RepositoryImageSide,
+-    pub new: RepositoryImageSide,
++pub struct RepositorySides {
++    pub old: RepositorySide,
++    pub new: RepositorySide,
+ }
+ 
+-impl RepositoryImagePair {
++impl RepositorySides {
+     /// A bulk body contains the old side followed by the new side. Each side
+-    /// starts with a tag. Image bytes follow a little-endian length.
++    /// starts with a tag. File bytes follow a little-endian length.
+     pub fn encode(&self) -> Option<Vec<u8>> {
+@@ -1083,6 +1146,6 @@ impl RepositoryImagePair {
+             match side {
+-                RepositoryImageSide::Missing => body.push(0),
+-                RepositoryImageSide::Unavailable => body.push(1),
+-                RepositoryImageSide::Bytes(bytes) => {
+-                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&bytes.len()) {
++                RepositorySide::Missing => body.push(0),
++                RepositorySide::Unavailable => body.push(1),
++                RepositorySide::Bytes(bytes) => {
++                    if bytes.len() > MAX_REPOSITORY_SIDE_BYTES {
+                         return None;
+@@ -1099,3 +1162,3 @@ impl RepositoryImagePair {
+     pub fn decode(mut body: &[u8]) -> Option<Self> {
+-        fn side(body: &mut &[u8]) -> Option<RepositoryImageSide> {
++        fn side(body: &mut &[u8]) -> Option<RepositorySide> {
+             let (&tag, rest) = body.split_first()?;
+@@ -1103,4 +1166,4 @@ impl RepositoryImagePair {
+             match tag {
+-                0 => Some(RepositoryImageSide::Missing),
+-                1 => Some(RepositoryImageSide::Unavailable),
++                0 => Some(RepositorySide::Missing),
++                1 => Some(RepositorySide::Unavailable),
+                 2 => {
+@@ -1108,3 +1171,3 @@ impl RepositoryImagePair {
+                     let size = u32::from_le_bytes(size.try_into().ok()?) as usize;
+-                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&size) {
++                    if size > MAX_REPOSITORY_SIDE_BYTES {
+                         return None;
+@@ -1113,3 +1176,3 @@ impl RepositoryImagePair {
+                     *body = rest;
+-                    Some(RepositoryImageSide::Bytes(image.to_vec()))
++                    Some(RepositorySide::Bytes(image.to_vec()))
+                 }
+@@ -1118,3 +1181,3 @@ impl RepositoryImagePair {
+         }
+-        if body.len() > MAX_REPOSITORY_IMAGE_BULK_BYTES as usize {
++        if body.len() > MAX_REPOSITORY_SIDES_BULK_BYTES as usize {
+             return None;
+diff --git a/crates/cate-protocol/tests/files.rs b/crates/cate-protocol/tests/files.rs
+index b0c1eff54..f35894e3f 100644
+--- a/crates/cate-protocol/tests/files.rs
++++ b/crates/cate-protocol/tests/files.rs
+@@ -60,20 +60,19 @@ fn repository_image_pair_bounds_both_sides_and_rejects_trailing_bytes() {
+     use cate_protocol::repository_rpc::{
+-        MAX_REPOSITORY_IMAGE_BULK_BYTES, MAX_REPOSITORY_IMAGE_BYTES, RepositoryImagePair,
+-        RepositoryImageSide,
++        MAX_REPOSITORY_SIDE_BYTES, MAX_REPOSITORY_SIDES_BULK_BYTES, RepositorySide, RepositorySides,
+     };
+ 
+-    let mut pair = RepositoryImagePair {
+-        old: RepositoryImageSide::Bytes(vec![1; MAX_REPOSITORY_IMAGE_BYTES]),
+-        new: RepositoryImageSide::Bytes(vec![2; MAX_REPOSITORY_IMAGE_BYTES]),
++    let mut pair = RepositorySides {
++        old: RepositorySide::Bytes(vec![1; MAX_REPOSITORY_SIDE_BYTES]),
++        new: RepositorySide::Bytes(vec![2; MAX_REPOSITORY_SIDE_BYTES]),
+     };
+     let body = pair.encode().unwrap();
+-    assert_eq!(body.len(), MAX_REPOSITORY_IMAGE_BULK_BYTES as usize);
+-    assert_eq!(RepositoryImagePair::decode(&body), Some(pair.clone()));
+-    assert!(RepositoryImagePair::decode(&body[..body.len() - 1]).is_none());
+-    pair.new = RepositoryImageSide::Missing;
++    assert_eq!(body.len(), MAX_REPOSITORY_SIDES_BULK_BYTES as usize);
++    assert_eq!(RepositorySides::decode(&body), Some(pair.clone()));
++    assert!(RepositorySides::decode(&body[..body.len() - 1]).is_none());
++    pair.new = RepositorySide::Missing;
+     let mut body = pair.encode().unwrap();
+-    assert_eq!(RepositoryImagePair::decode(&body), Some(pair.clone()));
++    assert_eq!(RepositorySides::decode(&body), Some(pair.clone()));
+     body.push(0);
+-    assert!(RepositoryImagePair::decode(&body).is_none());
+-    pair.old = RepositoryImageSide::Bytes(vec![1; MAX_REPOSITORY_IMAGE_BYTES + 1]);
++    assert!(RepositorySides::decode(&body).is_none());
++    pair.old = RepositorySide::Bytes(vec![1; MAX_REPOSITORY_SIDE_BYTES + 1]);
+     assert!(pair.encode().is_none());
+diff --git a/crates/cate-protocol/tests/repository_combined.rs b/crates/cate-protocol/tests/repository_combined.rs
+index b1692c583..7b226409a 100644
+--- a/crates/cate-protocol/tests/repository_combined.rs
++++ b/crates/cate-protocol/tests/repository_combined.rs
+@@ -6,3 +6,3 @@ use cate_protocol::{
+         CombinedRepositoryStatus, CombinedStatus, CombinedStatusRequest, CombinedStatusRow,
+-        DiffLineCounts, DiffSide, FileDiff, FileStatus, WorktreeRepositorySelection,
++        DiffLineCounts, DiffSide, FileDiff, FileStatus, StatusCursor, WorktreeRepositorySelection,
+     },
+@@ -98,4 +98,13 @@ fn combined_inventory_retains_area_paths_and_distinguishes_zero_from_unavailable
+         rows: vec![row.clone()],
++        ..Default::default()
+     };
+     assert!(summary.valid());
++    summary.next = Some(StatusCursor {
++        path: path("working.txt"),
++        list: "b".repeat(64),
++    });
++    assert!(summary.valid());
++    summary.next.as_mut().unwrap().list.pop();
++    assert!(!summary.valid());
++    summary.next = None;
+     summary.rows[0].net = None;
+@@ -112,2 +121,3 @@ fn combined_inventory_retains_area_paths_and_distinguishes_zero_from_unavailable
+         ignore_whitespace: false,
++        after: None,
+     };
+@@ -133,2 +143,3 @@ fn combined_inventory_retains_area_paths_and_distinguishes_zero_from_unavailable
+             ignore_whitespace: false,
++            after: None,
+         }
+diff --git a/crates/cate-client/src/repository_review.rs b/crates/cate-client/src/repository_review.rs
+index 5c99909c6..b908c2cff 100644
+--- a/crates/cate-client/src/repository_review.rs
++++ b/crates/cate-client/src/repository_review.rs
+@@ -3,3 +3,3 @@ use cate_protocol::{
+     repository_rpc::{
+-        ChangedFile, Comparison, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS,
++        ChangedFile, ChangedFileList, Comparison, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS,
+         MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryRevision,
+@@ -56,2 +56,3 @@ pub struct RepositoryReview {
+     files: Vec<ChangedFile>,
++    truncated: bool,
+     diffs: VecDeque<ReviewFile>,
+@@ -78,2 +79,3 @@ impl RepositoryReview {
+         self.files.clear();
++        self.truncated = false;
+         self.diffs.clear();
+@@ -106,2 +108,3 @@ impl RepositoryReview {
+             self.files.clear();
++            self.truncated = false;
+         }
+@@ -126,2 +129,7 @@ impl RepositoryReview {
+ 
++    /// The comparison has more files than `files` holds.
++    pub fn truncated(&self) -> bool {
++        self.truncated
++    }
++
+     pub fn inventory_ready(&self) -> bool {
+@@ -259,3 +267,8 @@ impl RepositoryReview {
+ 
+-    pub fn complete_changed_files(&mut self, id: ReviewRequestId, files: Vec<ChangedFile>) -> bool {
++    pub fn complete_changed_files(
++        &mut self,
++        id: ReviewRequestId,
++        list: impl Into<ChangedFileList>,
++    ) -> bool {
++        let ChangedFileList { files, truncated } = list.into();
+         if !matches!(self.inventory, Inventory::Pending(pending) if pending == id) {
+@@ -279,2 +292,3 @@ impl RepositoryReview {
+         self.files = files;
++        self.truncated = truncated;
+         self.inventory = Inventory::Ready;
+diff --git a/crates/cate-engine/src/repository.rs b/crates/cate-engine/src/repository.rs
+index a16eb2ccc..d8ea38466 100644
+--- a/crates/cate-engine/src/repository.rs
++++ b/crates/cate-engine/src/repository.rs
+@@ -41,3 +41,3 @@ mod user_remote;
+ pub(crate) mod worktrees;
+-pub(crate) use comparison::{diff_sides, read_images, verify_image_scope};
++pub(crate) use comparison::{diff_sides, read_file_sides, verify_sides_scope};
+ pub(crate) use git_identity::GitIdentity;
+@@ -720,3 +720,9 @@ pub(crate) async fn call(
+                             repo.git = git;
+-                            combined::read_status(repo, directory, ignore_whitespace, &cancelled)
++                            combined::read_status(
++                                repo,
++                                directory,
++                                ignore_whitespace,
++                                request.after.as_ref(),
++                                &cancelled,
++                            )
+                         })
+@@ -727,3 +733,9 @@ pub(crate) async fn call(
+                         .read_repository(move |root| {
+-                            combined::read_primary_status(root, git, ignore_whitespace, &cancelled)
++                            combined::read_primary_status(
++                                root,
++                                git,
++                                ignore_whitespace,
++                                request.after.as_ref(),
++                                &cancelled,
++                            )
+                         })
+@@ -1086,3 +1098,3 @@ async fn publish_branch(
+ 
+-async fn user_git(
++pub(crate) async fn user_git(
+     trust: &crate::TrustHandle,
+diff --git a/crates/cate-engine/src/repository/combined.rs b/crates/cate-engine/src/repository/combined.rs
+index d95f815ca..c46bafb2f 100644
+--- a/crates/cate-engine/src/repository/combined.rs
++++ b/crates/cate-engine/src/repository/combined.rs
+@@ -9,3 +9,3 @@ use cate_protocol::{
+         ChangeArea, ChangeKind, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
+-        CombinedStatusRow, DiffLineCounts, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES,
++        CombinedStatusRow, DiffLineCounts, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES, StatusCursor,
+         WorktreeRepositorySelection, comparison_line_chars,
+@@ -13,2 +13,3 @@ use cate_protocol::{
+ };
++use sha2::{Digest, Sha256};
+ use std::{
+@@ -21,3 +22,8 @@ use std::{
+ 
+-const MAX_INVENTORY_DIFF_BYTES: usize = 8 * 1024 * 1024;
++/// Both sides of a larger file are not read for its line counts.
++const MAX_COUNT_SIDE_BYTES: usize = 2 * 1024 * 1024;
++/// A page of the list ends with the row that passes one of these.
++const PAGE_ROWS: usize = if cfg!(test) { 8 } else { 2048 };
++const PAGE_COUNT_BYTES: usize = 16 * 1024 * 1024;
++const PAGE_REPLY_BYTES: usize = 512 * 1024;
+ 
+@@ -27,2 +33,3 @@ pub(super) fn read_primary_status(
+     ignore_whitespace: bool,
++    after: Option<&StatusCursor>,
+     cancelled: &AtomicBool,
+@@ -30,12 +37,9 @@ pub(super) fn read_primary_status(
+     let Some(read) = RepositoryRead::open_with(root, git)? else {
+-        return Ok(CombinedRepositoryStatus {
+-            repository_present: false,
+-            head: None,
+-            rows: Vec::new(),
+-        });
++        return Ok(CombinedRepositoryStatus::default());
+     };
+     let directory = ConfinedDirectory::open(root).map_err(|_| unverifiable())?;
+-    read_status(&read, &directory, ignore_whitespace, cancelled)
++    read_status(&read, &directory, ignore_whitespace, after, cancelled)
+ }
+ 
++/// One page of HEAD versus the checkout.
+ pub(super) fn read_status(
+@@ -44,2 +48,3 @@ pub(super) fn read_status(
+     ignore_whitespace: bool,
++    after: Option<&StatusCursor>,
+     cancelled: &AtomicBool,
+@@ -68,30 +73,20 @@ pub(super) fn read_status(
+     }
+-    let mut rows: Vec<_> = grouped.into_values().collect();
++    let list = list_digest(&snapshot, &changes)?;
++    if after.is_some_and(|after| after.list != list) {
++        return Err(changed());
++    }
++    let mut remaining = grouped
++        .into_values()
++        .skip_while(|row| after.is_some_and(|after| row.index_path <= after.path))
++        .peekable();
++    let mut rows = Vec::new();
+     let mut captured = Vec::new();
+-    let mut budget = MAX_INVENTORY_DIFF_BYTES;
+-    for (position, row) in rows.iter().enumerate() {
++    let mut count_bytes = 0;
++    let mut reply_bytes = 0;
++    while rows.len() < PAGE_ROWS
++        && count_bytes < PAGE_COUNT_BYTES
++        && reply_bytes < PAGE_REPLY_BYTES
++        && let Some(row) = remaining.next()
++    {
+         check_cancellation(cancelled)?;
+-        if row
+-            .staged
+-            .iter()
+-            .chain(&row.working)
+-            .any(|area| area.kind == ChangeKind::Conflicted)
+-        {
+-            continue;
+-        }
+-        // Charge HEAD and both observations of the working destination.
+-        // A working rename also checks that its source remains absent.
+-        let read_count = if row
+-            .working
+-            .as_ref()
+-            .is_some_and(|row| row.previous_path.is_some())
+-        {
+-            5
+-        } else {
+-            3
+-        };
+-        let Some(remaining) = budget.checked_sub(read_count * MAX_DIFF_SIDE_BYTES) else {
+-            continue;
+-        };
+-        budget = remaining;
+         let (_, selection) = Selection::new(CombinedDiffRequest {
+@@ -102,9 +97,19 @@ pub(super) fn read_status(
+         if let (Ok(head), Ok(working), Ok(())) = (
+-            selection.capture_head(read, &snapshot),
+-            comparison::capture_working_observation(directory, &selection.working_path),
++            selection.capture_head(read, &snapshot, MAX_COUNT_SIDE_BYTES),
++            comparison::capture_working(directory, &selection.working_path, MAX_COUNT_SIDE_BYTES),
+             selection.verify_working_source(directory),
+         ) {
+-            captured.push((position, selection, head, working));
++            count_bytes += head.len() + working.side.len();
++            captured.push((rows.len(), selection, head.into_text_side(), working));
+         }
++        reply_bytes += serde_json::to_vec(&row).map_err(|_| unverifiable())?.len();
++        rows.push(row);
+     }
++    let next = remaining
++        .peek()
++        .and_then(|_| rows.last())
++        .map(|last| StatusCursor {
++            path: last.index_path.clone(),
++            list,
++        });
+ 
+@@ -113,3 +118,5 @@ pub(super) fn read_status(
+     if !captured.is_empty()
+-        && snapshot.combined_changes(read, directory, ignore_whitespace, cancelled)? != changes
++        && !snapshot
++            .combined_changes(read, directory, ignore_whitespace, cancelled)?
++            .same_files(&changes)
+     {
+@@ -124,3 +131,3 @@ pub(super) fn read_status(
+         .collect();
+-    let stored = match index_edits::stored(read, &files, MAX_DIFF_SIDE_BYTES, cancelled) {
++    let stored = match index_edits::stored(read, &files, MAX_COUNT_SIDE_BYTES, cancelled) {
+         Ok(stored) => stored,
+@@ -141,3 +148,3 @@ pub(super) fn read_status(
+         if selection.verify_working_source(directory).is_ok()
+-            && comparison::capture_working_observation(directory, &selection.working_path)
++            && comparison::capture_working(directory, &selection.working_path, MAX_COUNT_SIDE_BYTES)
+                 .is_ok_and(|current| current == working)
+@@ -146,4 +153,4 @@ pub(super) fn read_status(
+             let working = match stored {
+-                Some(bytes) => comparison::classify(bytes),
+-                None => working.side.into_diff_side(),
++                Some(bytes) => comparison::text_or_binary(bytes),
++                None => working.side.into_text_side(),
+             };
+@@ -180,2 +187,5 @@ pub(super) fn read_status(
+         head: snapshot.head.as_ref().map(|head| head.id.to_string()),
++        position: after.is_none().then_some(changes.position),
++        truncated: changes.truncated,
++        next,
+         rows: rows
+@@ -263,3 +273,5 @@ impl Selection {
+ 
+-        let head = self.capture_head(read, &snapshot)?;
++        let head = self
++            .capture_head(read, &snapshot, MAX_DIFF_SIDE_BYTES)?
++            .into_diff_side();
+         let index = comparison::captured_index_side(&read.repo, &snapshot.index, &self.index_path)?;
+@@ -305,6 +317,9 @@ impl Selection {
+         snapshot: &status::RepositorySnapshot<'_>,
+-    ) -> Result<DiffSide, RpcError> {
++        limit: usize,
++    ) -> Result<comparison::CapturedSide, RpcError> {
+         match &snapshot.head {
+-            Some(commit) => comparison::tree_side(&read.repo, commit, &self.head_path),
+-            None => Ok(DiffSide::Missing),
++            Some(commit) => {
++                comparison::capture_tree_side(&read.repo, commit, &self.head_path, limit)
++            }
++            None => Ok(comparison::CapturedSide::Missing),
+         }
+@@ -354,6 +369,5 @@ impl Selection {
+ fn net_counts(head: &DiffSide, working: &DiffSide) -> Option<DiffLineCounts> {
+-    let hunks = comparison::hunks(head, working)?;
+-    Some(DiffLineCounts {
+-        additions: hunks.iter().map(|hunk| hunk.new_end - hunk.new_start).sum(),
+-        deletions: hunks.iter().map(|hunk| hunk.old_end - hunk.old_start).sum(),
++    comparison::line_diff(head, working).map(|diff| DiffLineCounts {
++        additions: diff.count_additions(),
++        deletions: diff.count_removals(),
+     })
+@@ -361,2 +375,15 @@ fn net_counts(head: &DiffSide, working: &DiffSide) -> Option<DiffLineCounts> {
+ 
++/// Names the list a page belongs to.
++fn list_digest(
++    snapshot: &status::RepositorySnapshot<'_>,
++    changes: &status::CombinedChanges,
++) -> Result<String, RpcError> {
++    let head = snapshot.head.as_ref().map(|head| head.id.to_string());
++    let list = serde_json::to_vec(&(head, &changes.files)).map_err(|_| unverifiable())?;
++    Ok(Sha256::digest(list)
++        .iter()
++        .map(|byte| format!("{byte:02x}"))
++        .collect())
++}
++
+ fn whitespace_counts(head: &DiffSide, working: &DiffSide) -> Option<DiffLineCounts> {
+diff --git a/crates/cate-engine/src/repository/status.rs b/crates/cate-engine/src/repository/status.rs
+index 746ca8e9b..d4f05c510 100644
+--- a/crates/cate-engine/src/repository/status.rs
++++ b/crates/cate-engine/src/repository/status.rs
+@@ -11,5 +11,5 @@ use cate_protocol::{
+     repository_rpc::{
+-        ChangeArea, ChangeKind, ChangedFile, Comparison, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES,
+-        MAX_REPOSITORY_IMAGE_BYTES, MAX_STATUS_CHANGES, RepositoryStatus, comparison_line_chars,
+-        is_repository_image,
++        BranchPosition, ChangeArea, ChangeKind, ChangedFile, ChangedFileList, Comparison, DiffSide,
++        FileStatus, MAX_DIFF_SIDE_BYTES, MAX_STATUS_CHANGES, RepositoryStatus,
++        comparison_line_chars,
+     },
+@@ -47,2 +47,6 @@ use std::{
+ const MAX_WORKING_RENAME_BYTES: usize = 8 * 1024 * 1024;
++pub(super) const MAX_CHANGES: usize = if cfg!(test) { 512 } else { MAX_STATUS_CHANGES };
++const MAX_REPLY_LIST_BYTES: usize = 768 * 1024;
++/// A watch compares the content of this many files and the metadata of the rest.
++const MAX_STAMPED_FILES: usize = 512;
+ 
+@@ -95,3 +99,3 @@ pub(super) struct Observation {
+ 
+-#[derive(PartialEq, Eq)]
++/// A listing read to describe its files; `position` may change beside them.
+ pub(super) struct CombinedChanges {
+@@ -99,2 +103,5 @@ pub(super) struct CombinedChanges {
+     pub text_changes: BTreeSet<(FilePath, ChangeArea)>,
++    /// There were more than `files` holds.
++    pub truncated: bool,
++    pub position: BranchPosition,
+ }
+@@ -129,3 +136,3 @@ pub(super) fn changed_files(
+ ) -> Result<Vec<ChangedFile>, RpcError> {
+-    changed_files_with(root, None, comparison, cancelled)
++    changed_files_with(root, None, comparison, cancelled).map(|list| list.files)
+ }
+@@ -137,3 +144,3 @@ pub(super) fn changed_files_with(
+     cancelled: &AtomicBool,
+-) -> Result<Vec<ChangedFile>, RpcError> {
++) -> Result<ChangedFileList, RpcError> {
+     comparison_files(root, git, comparison, Inventory::Raw, cancelled)
+@@ -146,3 +153,3 @@ pub(super) fn filtered_changed_files(
+     cancelled: &AtomicBool,
+-) -> Result<Vec<ChangedFile>, RpcError> {
++) -> Result<ChangedFileList, RpcError> {
+     comparison_files(
+@@ -163,3 +170,3 @@ pub(super) fn opened_changed_files(
+     cancelled: &AtomicBool,
+-) -> Result<Vec<ChangedFile>, RpcError> {
++) -> Result<ChangedFileList, RpcError> {
+     let inventory = if ignore_whitespace {
+@@ -173,3 +180,4 @@ pub(super) fn opened_changed_files(
+         Comparison::Commit { .. } | Comparison::Commits { .. } => {
+-            return compare_commits(read, comparison, inventory, cancelled).map(as_changed_files);
++            return compare_commits(read, comparison, inventory, cancelled)
++                .map(|(files, truncated)| as_changed_files(files, truncated));
+         }
+@@ -177,3 +185,6 @@ pub(super) fn opened_changed_files(
+     let snapshot = read_opened_areas(read, cancelled, Some(area), inventory, Some(directory))?;
+-    Ok(as_changed_files(snapshot.status.changes))
++    Ok(as_changed_files(
++        snapshot.status.changes,
++        snapshot.status.truncated,
++    ))
+ }
+@@ -185,3 +196,3 @@ pub(super) fn worktree_changed_files(
+     cancelled: &AtomicBool,
+-) -> Result<Vec<ChangedFile>, RpcError> {
++) -> Result<ChangedFileList, RpcError> {
+     let snapshot = read_opened_areas(
+@@ -193,3 +204,6 @@ pub(super) fn worktree_changed_files(
+     )?;
+-    Ok(as_changed_files(snapshot.status.changes))
++    Ok(as_changed_files(
++        snapshot.status.changes,
++        snapshot.status.truncated,
++    ))
+ }
+@@ -202,3 +216,3 @@ pub(super) fn worktree_commit_changes(
+     cancelled: &AtomicBool,
+-) -> Result<Vec<ChangedFile>, RpcError> {
++) -> Result<ChangedFileList, RpcError> {
+     let inventory = if ignore_whitespace {
+@@ -212,3 +226,4 @@ pub(super) fn worktree_commit_changes(
+     };
+-    compare_commits(read, comparison, inventory, cancelled).map(as_changed_files)
++    compare_commits(read, comparison, inventory, cancelled)
++        .map(|(files, truncated)| as_changed_files(files, truncated))
+ }
+@@ -221,3 +236,3 @@ fn comparison_files(
+     cancelled: &AtomicBool,
+-) -> Result<Vec<ChangedFile>, RpcError> {
++) -> Result<ChangedFileList, RpcError> {
+     if cancelled.load(Ordering::Relaxed) {
+@@ -225,13 +240,9 @@ fn comparison_files(
+     }
+-    let files = match comparison {
+-        Comparison::Staged => {
+-            read_areas(root, git, cancelled, Some(ChangeArea::Staged), inventory)?
+-                .status
+-                .changes
+-        }
+-        Comparison::Working => {
+-            read_areas(root, git, cancelled, Some(ChangeArea::Working), inventory)?
+-                .status
+-                .changes
+-        }
++    let area = |area| {
++        read_areas(root, git, cancelled, Some(area), inventory)
++            .map(|observed| (observed.status.changes, observed.status.truncated))
++    };
++    let (files, truncated) = match comparison {
++        Comparison::Staged => area(ChangeArea::Staged)?,
++        Comparison::Working => area(ChangeArea::Working)?,
+         Comparison::Commit { .. } | Comparison::Commits { .. } => {
+@@ -242,14 +253,33 @@ fn comparison_files(
+     };
+-    Ok(as_changed_files(files))
++    Ok(as_changed_files(files, truncated))
+ }
+ 
+-fn as_changed_files(files: Vec<FileStatus>) -> Vec<ChangedFile> {
+-    files
+-        .into_iter()
+-        .map(|file| ChangedFile {
+-            path: file.path,
+-            previous_path: file.previous_path,
+-            kind: file.kind,
++fn as_changed_files(mut files: Vec<FileStatus>, truncated: bool) -> ChangedFileList {
++    let truncated = fit_reply(&mut files) || truncated;
++    ChangedFileList {
++        files: files
++            .into_iter()
++            .map(|file| ChangedFile {
++                path: file.path,
++                previous_path: file.previous_path,
++                kind: file.kind,
++            })
++            .collect(),
++        truncated,
++    }
++}
++
++/// Cuts a list to what one reply holds, and tells whether it did.
++fn fit_reply(files: &mut Vec<FileStatus>) -> bool {
++    let mut bytes = 0;
++    let fits = files
++        .iter()
++        .take_while(|file| {
++            bytes += serde_json::to_vec(file).map_or(MAX_REPLY_LIST_BYTES, |row| row.len() + 1);
++            bytes <= MAX_REPLY_LIST_BYTES
+         })
+-        .collect()
++        .count();
++    let cut = fits < files.len();
++    files.truncate(fits);
++    cut
+ }
+@@ -261,3 +291,3 @@ fn compare_commits(
+     cancelled: &AtomicBool,
+-) -> Result<Vec<FileStatus>, RpcError> {
++) -> Result<(Vec<FileStatus>, bool), RpcError> {
+     if cancelled.load(Ordering::Relaxed) {
+@@ -296,5 +326,6 @@ fn compare_commits(
+     }
++    let truncated = snapshot.truncated;
+     let files = snapshot.finish()?;
+     read.verify()?;
+-    Ok(files)
++    Ok((files, truncated))
+ }
+@@ -314,2 +345,3 @@ fn read_areas(
+                 changes: Vec::new(),
++                truncated: false,
+             },
+@@ -329,4 +361,12 @@ fn read_opened_areas(
+     let snapshot = RepositorySnapshot::capture(read)?;
+-    read_snapshot(read, cancelled, area, inventory, confined, &snapshot)
+-        .map(|(observation, _)| observation)
++    let mut observation =
++        read_snapshot(read, cancelled, area, inventory, confined, &snapshot)?.observation;
++    observation.status.truncated |= fit_reply(&mut observation.status.changes);
++    Ok(observation)
++}
++
++struct SnapshotReading {
++    observation: Observation,
++    text_changes: BTreeSet<(FilePath, ChangeArea)>,
++    position: BranchPosition,
+ }
+@@ -348,2 +388,8 @@ pub(super) fn head_commit(repo: &gix::Repository) -> Result<Option<gix::Commit<'
+ 
++impl CombinedChanges {
++    pub(super) fn same_files(&self, other: &Self) -> bool {
++        self.files == other.files && self.text_changes == other.text_changes
++    }
++}
++
+ impl<'repo> RepositorySnapshot<'repo> {
+@@ -385,7 +431,8 @@ impl<'repo> RepositorySnapshot<'repo> {
+         };
+-        let (observed, text_changes) =
+-            read_snapshot(read, cancelled, None, inventory, Some(directory), self)?;
++        let read = read_snapshot(read, cancelled, None, inventory, Some(directory), self)?;
+         Ok(CombinedChanges {
+-            files: observed.status.changes,
+-            text_changes,
++            files: read.observation.status.changes,
++            truncated: read.observation.status.truncated,
++            text_changes: read.text_changes,
++            position: read.position,
+         })
+@@ -401,3 +448,3 @@ fn read_snapshot(
+     repository: &RepositorySnapshot<'_>,
+-) -> Result<(Observation, BTreeSet<(FilePath, ChangeArea)>), RpcError> {
++) -> Result<SnapshotReading, RpcError> {
+     let repo = &read.repo;
+@@ -414,2 +461,9 @@ fn read_snapshot(
+     }
++    let mut position = BranchPosition {
++        branch: repo
++            .head_name()
++            .map_err(|_| unverifiable())?
++            .and_then(|name| super::native(OsStr::from_bytes(name.as_bstr()))),
++        ..Default::default()
++    };
+     let mut snapshot = Snapshot::new(cancelled);
+@@ -424,2 +478,3 @@ fn read_snapshot(
+         let status = git.working_status(read, cancelled)?;
++        (position.ahead, position.behind) = status.ahead_behind();
+         snapshot.working_changes(&status.rows()?, index)?;
+@@ -479,2 +534,3 @@ fn read_snapshot(
+     };
++    let truncated = snapshot.truncated;
+     let changes = snapshot.finish()?;
+@@ -485,3 +541,3 @@ fn read_snapshot(
+         };
+-        content_stamp(&directory, index, &changes, cancelled)?
++        content_stamp(&directory, index, &changes, &position, cancelled)?
+     } else {
+@@ -490,4 +546,4 @@ fn read_snapshot(
+     read.verify()?;
+-    Ok((
+-        Observation {
++    Ok(SnapshotReading {
++        observation: Observation {
+             status: RepositoryStatus {
+@@ -496,2 +552,3 @@ fn read_snapshot(
+                 changes,
++                truncated,
+             },
+@@ -500,3 +557,4 @@ fn read_snapshot(
+         text_changes,
+-    ))
++        position,
++    })
+ }
+@@ -507,2 +565,3 @@ fn content_stamp(
+     changes: &[FileStatus],
++    position: &BranchPosition,
+     cancelled: &AtomicBool,
+@@ -511,2 +570,4 @@ fn content_stamp(
+     let mut hash = Sha256::new();
++    hash.update(position.ahead.to_le_bytes());
++    hash.update(position.behind.to_le_bytes());
+     hash.update((index.entries().len() as u64).to_le_bytes());
+@@ -530,3 +591,3 @@ fn content_stamp(
+         .flat_map(|row| row.previous_path.iter().chain(std::iter::once(&row.path)));
+-    for path in working_paths {
++    for (position, path) in working_paths.enumerate() {
+         if cancelled.load(Ordering::Relaxed) {
+@@ -534,6 +595,10 @@ fn content_stamp(
+         }
+-        let raster = is_repository_image(path);
+         let path = crate::workspace::native_path(path.clone()).map_err(|_| unverifiable())?;
+         hash_bytes(&mut hash, path.as_os_str().as_bytes());
+-        match comparison::capture_working_side(directory, &path)? {
++        let side = if position < MAX_STAMPED_FILES {
++            comparison::capture_working_side(directory, &path)?
++        } else {
++            WorkingSide::TooLarge
++        };
++        match side {
+             WorkingSide::Bytes(bytes) => {
+@@ -543,13 +608,7 @@ fn content_stamp(
+             WorkingSide::Missing => hash.update([1]),
++            // Its metadata stands for the content.
+             WorkingSide::TooLarge => {
+                 hash.update([2]);
+-                // Image previews have a larger read bound than text diffs. Track
+-                // changes to eligible images without loading their bytes here.
+-                if raster {
+-                    match directory.unaliased_read_version(&path, MAX_REPOSITORY_IMAGE_BYTES as u64)
+-                    {
+-                        Ok(version) => hash.update(version),
+-                        Err(cause) if cause.kind() == io::ErrorKind::InvalidData => {}
+-                        Err(_) => return Err(unverifiable()),
+-                    }
++                if let Ok(version) = directory.unaliased_read_version(&path, u64::MAX) {
++                    hash.update(version);
+                 }
+@@ -656,2 +715,3 @@ struct Snapshot<'a> {
+     failure: Option<RpcError>,
++    truncated: bool,
+     cancelled: &'a AtomicBool,
+@@ -663,2 +723,3 @@ impl<'a> Snapshot<'a> {
+             failure: None,
++            truncated: false,
+             cancelled,
+@@ -801,5 +862,4 @@ impl<'a> Snapshot<'a> {
+         }
+-        if self.changes.len() == MAX_STATUS_CHANGES {
+-            self.failure = Some(limit_error());
+-            self.cancelled.store(true, Ordering::Relaxed);
++        if self.changes.len() == MAX_CHANGES {
++            self.truncated = true;
+             return;
+diff --git a/crates/cate-engine/src/repository/comparison.rs b/crates/cate-engine/src/repository/comparison.rs
+index 47ca0b9fb..9038e69da 100644
+--- a/crates/cate-engine/src/repository/comparison.rs
++++ b/crates/cate-engine/src/repository/comparison.rs
+@@ -10,4 +10,4 @@ use cate_protocol::{
+         Comparison, DiffHunk, DiffRequest, DiffSide, FileDiff, MAX_DIFF_HUNKS, MAX_DIFF_SIDE_BYTES,
+-        MAX_REPOSITORY_IMAGE_BYTES, RepositoryImagePair, RepositoryImageSide,
+-        WorktreeRepositorySelection,
++        MAX_REPOSITORY_IMAGE_BYTES, MAX_REPOSITORY_SIDE_BYTES, RepositorySide, RepositorySides,
++        WorktreeRepositorySelection, is_repository_image,
+     },
+@@ -16,3 +16,3 @@ use gix::{
+     bstr::BStr,
+-    diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics},
++    diff::blob::{Algorithm, Diff, InternedInput, diff_with_slider_heuristics},
+     index::entry::{Mode, Stage},
+@@ -84,8 +84,21 @@ fn read_sides(
+ 
+-pub(crate) fn read_images(
++/// Both sides of one compared file as bytes: an image, or text that does not
++/// fit in a reply.
++pub(crate) fn read_file_sides(
+     root: &Path,
+     storage: &Path,
++    git: HostedGit,
+     checkout: Option<WorktreeRepositorySelection>,
+     request: DiffRequest,
+-) -> Result<RepositoryImagePair, RpcError> {
++) -> Result<RepositorySides, RpcError> {
++    let image = is_repository_image(&request.path)
++        || request
++            .previous_path
++            .as_ref()
++            .is_some_and(is_repository_image);
++    let limit = if image {
++        MAX_REPOSITORY_IMAGE_BYTES
++    } else {
++        MAX_REPOSITORY_SIDE_BYTES
++    };
+     let path = file_path(request.path)?;
+@@ -99,7 +112,7 @@ pub(crate) fn read_images(
+             previous_path.as_deref(),
+-            MAX_REPOSITORY_IMAGE_BYTES,
++            limit,
+         )?;
+-        Ok(RepositoryImagePair {
+-            old: old.into_image_side(),
+-            new: new.into_image_side(),
++        Ok(RepositorySides {
++            old: old.into_side(),
++            new: new.into_side(),
+         })
+@@ -108,2 +121,3 @@ pub(crate) fn read_images(
+         return super::worktrees::read_selected(root, storage, &checkout, |repo, directory| {
++            repo.git = git;
+             read(repo, Some(directory))
+@@ -111,3 +125,3 @@ pub(crate) fn read_images(
+     }
+-    let repo = RepositoryRead::open(root)?
++    let repo = RepositoryRead::open_with(root, git)?
+         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
+@@ -116,3 +130,3 @@ pub(crate) fn read_images(
+ 
+-pub(crate) fn verify_image_scope(
++pub(crate) fn verify_sides_scope(
+     root: &Path,
+@@ -219,3 +233,3 @@ pub(super) fn patch_sides(
+             content: capture_tree_side(&repo.repo, &commit, path, MAX_PATCH_SIDE_BYTES)?
+-                .into_patch_side(),
++                .into_text_side(),
+             executable,
+@@ -237,3 +251,3 @@ pub(super) fn patch_sides(
+             content: capture_index_side(&repo.repo, &index, path, MAX_PATCH_SIDE_BYTES)?
+-                .into_patch_side(),
++                .into_text_side(),
+             executable,
+@@ -247,3 +261,3 @@ pub(super) fn patch_sides(
+                 .is_some_and(|(_, _, mode, _, _)| mode & 0o100 != 0),
+-            content: observed.side.into_patch_side(),
++            content: observed.side.into_text_side(),
+         })
+@@ -360,3 +374,3 @@ pub(super) fn tree_side(
+ 
+-fn capture_tree_side(
++pub(super) fn capture_tree_side(
+     repo: &gix::Repository,
+@@ -397,11 +411,9 @@ fn capture_index_side(
+     let path = BStr::new(path.as_os_str().as_bytes());
+-    let Some(entry) = index.entry_by_path_and_stage(path, Stage::Unconflicted) else {
+-        let has_conflict = [Stage::Base, Stage::Ours, Stage::Theirs]
+-            .into_iter()
+-            .any(|stage| index.entry_by_path_and_stage(path, stage).is_some());
+-        return Ok(if has_conflict {
+-            CapturedSide::Unsupported
+-        } else {
+-            CapturedSide::Missing
+-        });
++    // A conflicted file compares with this side. Git left the other side
++    // between the conflict markers of the working file.
++    let Some(entry) = [Stage::Unconflicted, Stage::Ours]
++        .into_iter()
++        .find_map(|stage| index.entry_by_path_and_stage(path, stage))
++    else {
++        return Ok(CapturedSide::Missing);
+     };
+@@ -453,2 +465,9 @@ pub(super) type WorkingSide = CapturedSide;
+ impl CapturedSide {
++    pub(super) fn len(&self) -> usize {
++        match self {
++            Self::Bytes(bytes) => bytes.len(),
++            _ => 0,
++        }
++    }
++
+     pub(super) fn into_diff_side(self) -> DiffSide {
+@@ -462,3 +481,4 @@ impl CapturedSide {
+ 
+-    fn into_patch_side(self) -> DiffSide {
++    /// For a side captured with a limit of its own.
++    pub(super) fn into_text_side(self) -> DiffSide {
+         match self {
+@@ -469,7 +489,7 @@ impl CapturedSide {
+ 
+-    fn into_image_side(self) -> RepositoryImageSide {
++    fn into_side(self) -> RepositorySide {
+         match self {
+-            Self::Bytes(bytes) if !bytes.is_empty() => RepositoryImageSide::Bytes(bytes),
+-            Self::Missing => RepositoryImageSide::Missing,
+-            Self::Bytes(_) | Self::TooLarge | Self::Unsupported => RepositoryImageSide::Unavailable,
++            Self::Bytes(bytes) => RepositorySide::Bytes(bytes),
++            Self::Missing => RepositorySide::Missing,
++            Self::TooLarge | Self::Unsupported => RepositorySide::Unavailable,
+         }
+@@ -522,3 +542,3 @@ fn capture_stored(
+ 
+-fn capture_working(
++pub(super) fn capture_working(
+     directory: &ConfinedDirectory,
+@@ -565,3 +585,3 @@ pub(super) fn classify(bytes: Vec<u8>) -> DiffSide {
+ 
+-fn text_or_binary(bytes: Vec<u8>) -> DiffSide {
++pub(super) fn text_or_binary(bytes: Vec<u8>) -> DiffSide {
+     if bytes.contains(&0) {
+@@ -583,5 +603,9 @@ fn diffable(side: &DiffSide) -> Option<&str> {
+ 
+-pub(super) fn hunks(old: &DiffSide, new: &DiffSide) -> Option<Vec<DiffHunk>> {
++pub(super) fn line_diff(old: &DiffSide, new: &DiffSide) -> Option<Diff> {
+     let input = InternedInput::new(diffable(old)?, diffable(new)?);
+-    let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
++    Some(diff_with_slider_heuristics(Algorithm::Histogram, &input))
++}
++
++pub(super) fn hunks(old: &DiffSide, new: &DiffSide) -> Option<Vec<DiffHunk>> {
++    let diff = line_diff(old, new)?;
+     let mut changes = Vec::new();
+diff --git a/crates/cate-engine/src/repository/index_edits/commit.rs b/crates/cate-engine/src/repository/index_edits/commit.rs
+index 0d48926fd..564aaa5a0 100644
+--- a/crates/cate-engine/src/repository/index_edits/commit.rs
++++ b/crates/cate-engine/src/repository/index_edits/commit.rs
+@@ -31,3 +31,2 @@ use gix::{
+     },
+-    state::InProgress,
+     status::tree_index::TrackRenames,
+@@ -142,3 +141,6 @@ pub(in crate::repository) fn apply(
+         let (signature, signing) = match &native {
+-            Some(native) => (native.author()?, None),
++            Some(native) => match observed.head.picking {
++                Some(id) => (picked_author(read, id)?, None),
++                None => (native.author()?, None),
++            },
+             None => identity.signature(&read.repo)?,
+@@ -186,2 +188,4 @@ pub(in crate::repository) fn apply(
+                 "commit (merge)"
++            } else if observed.head.picking.is_some() {
++                "commit (cherry-pick)"
+             } else {
+@@ -278,5 +282,3 @@ pub(in crate::repository) fn apply(
+         }
+-        if merging {
+-            finish_merge(read);
+-        }
++        finish_operation(read);
+         let head_reflog_warning = head_reflog
+@@ -350,2 +352,4 @@ struct ObservedHead {
+     merging: Vec<ObjectId>,
++    /// The commit a cherry-pick in progress copies. Its author stays.
++    picking: Option<ObjectId>,
+     tree: ObjectId,
+@@ -418,3 +422,3 @@ fn observe<'a>(
+     }
+-    for id in &head.merging {
++    for id in head.merging.iter().chain(&head.picking) {
+         part(&mut digest, id.as_slice());
+@@ -462,25 +466,8 @@ fn verify_checkout(checkout: &Checkout<'_>, read: &RepositoryRead<'_>) -> Result
+     read.verify()?;
+-    let unfinished = match read.repo.state() {
+-        None => None,
+-        // Its stashed changes must come back, which Git does itself.
+-        Some(InProgress::Merge) if read.layout.admin.join("MERGE_AUTOSTASH").exists() => {
+-            Some("This merge set other changes aside. Finish or abort it in a terminal.")
+-        }
+-        Some(InProgress::Merge) => None,
+-        Some(
+-            InProgress::Rebase | InProgress::RebaseInteractive | InProgress::ApplyMailboxRebase,
+-        ) => Some("A rebase is in progress. Continue or abort it in a terminal."),
+-        Some(InProgress::ApplyMailbox) => {
+-            Some("Patches are being applied. Continue or abort that in a terminal.")
+-        }
+-        Some(InProgress::CherryPick | InProgress::CherryPickSequence) => {
+-            Some("A cherry-pick is in progress. Continue or abort it in a terminal.")
+-        }
+-        Some(InProgress::Revert | InProgress::RevertSequence) => {
+-            Some("A revert is in progress. Continue or abort it in a terminal.")
+-        }
+-        Some(InProgress::Bisect) => Some("A bisect is in progress. End it in a terminal."),
+-    };
+-    if let Some(reason) = unfinished {
+-        return Err(error(RpcErrorCode::Conflict, reason));
++    // Its stashed changes must come back, which Git does itself.
++    if read.layout.admin.join("MERGE_AUTOSTASH").exists() {
++        return Err(error(
++            RpcErrorCode::Conflict,
++            "This merge set other changes aside. Finish or abort it in a terminal.",
++        ));
+     }
+@@ -559,3 +546,4 @@ fn read_head(read: &RepositoryRead<'_>) -> Result<ObservedHead, RpcError> {
+         parent,
+-        merging: merge_heads(read)?,
++        merging: named_commits(read, "MERGE_HEAD")?,
++        picking: named_commits(read, "CHERRY_PICK_HEAD")?.pop(),
+         tree,
+@@ -564,4 +552,17 @@ fn read_head(read: &RepositoryRead<'_>) -> Result<ObservedHead, RpcError> {
+ 
+-fn merge_heads(read: &RepositoryRead<'_>) -> Result<Vec<ObjectId>, RpcError> {
+-    let path = read.layout.admin.join("MERGE_HEAD");
++/// A cherry-picked commit keeps its author and their date.
++fn picked_author(
++    read: &RepositoryRead<'_>,
++    id: ObjectId,
++) -> Result<gix::actor::Signature, RpcError> {
++    read.repo
++        .find_commit(id)
++        .ok()
++        .and_then(|commit| commit.author().ok()?.to_owned().ok())
++        .ok_or_else(unverifiable)
++}
++
++/// The commits that Git's file `name` lists for an operation in progress.
++fn named_commits(read: &RepositoryRead<'_>, name: &str) -> Result<Vec<ObjectId>, RpcError> {
++    let path = read.layout.admin.join(name);
+     verify_metadata_file(&path)?;
+@@ -575,4 +576,9 @@ fn merge_heads(read: &RepositoryRead<'_>) -> Result<Vec<ObjectId>, RpcError> {
+ 
+-/// The commit exists. Git removes the same files after `git commit`.
+-fn finish_merge(read: &RepositoryRead<'_>) {
++/// The commit exists. Git removes the same files after `git commit`, which
++/// ends a merge, cherry-pick or revert. A rebase goes on in a terminal.
++fn finish_operation(read: &RepositoryRead<'_>) {
++    let admin = &read.layout.admin;
++    let copied = ["CHERRY_PICK_HEAD", "REVERT_HEAD"]
++        .map(|name| fs::remove_file(admin.join(name)).is_ok())
++        .contains(&true);
+     for name in [
+@@ -582,5 +588,19 @@ fn finish_merge(read: &RepositoryRead<'_>) {
+         "MERGE_MODE",
++        "SQUASH_MSG",
+         "AUTO_MERGE",
+     ] {
+-        let _ = fs::remove_file(read.layout.admin.join(name));
++        let _ = fs::remove_file(admin.join(name));
++    }
++    // The last commit of a sequence also ends the sequence.
++    let sequence = admin.join("sequencer");
++    if copied
++        && verify_metadata_file(&sequence.join("todo")).is_ok()
++        && fs::read(sequence.join("todo")).is_ok_and(|todo| {
++            todo.iter()
++                .position(|byte| *byte == b'\n')
++                .is_none_or(|end| end + 1 == todo.len())
++        })
++        && real_directory(&sequence).is_ok_and(|found| found.is_some())
++    {
++        let _ = fs::remove_dir_all(sequence);
+     }
+@@ -625,3 +645,3 @@ fn staged_files(
+         Ok(
+-            if count > MAX_STATUS_CHANGES || cancelled.load(Ordering::Relaxed) {
++            if count == MAX_STATUS_CHANGES || cancelled.load(Ordering::Relaxed) {
+                 ControlFlow::Break(())
+@@ -633,5 +653,2 @@ fn staged_files(
+     .map_err(|_| unverifiable())?;
+-    if count > MAX_STATUS_CHANGES {
+-        return Err(metadata_limit());
+-    }
+     check_cancelled(cancelled)?;
+diff --git a/crates/cate-engine/src/repository/monitor.rs b/crates/cate-engine/src/repository/monitor.rs
+index 71bbd82af..1c95412f9 100644
+--- a/crates/cate-engine/src/repository/monitor.rs
++++ b/crates/cate-engine/src/repository/monitor.rs
+@@ -467,2 +467,3 @@ mod tests {
+                 changes: Vec::new(),
++                truncated: false,
+             },
+diff --git a/crates/cate-engine/src/repository/tests.rs b/crates/cate-engine/src/repository/tests.rs
+index c0d8d7d91..159b434bc 100644
+--- a/crates/cate-engine/src/repository/tests.rs
++++ b/crates/cate-engine/src/repository/tests.rs
+@@ -1,2 +1,2 @@
+-use super::{branches, comparison, history, status};
++use super::{branches, combined, comparison, history, status, status::MAX_CHANGES};
+ use cate_protocol::{
+@@ -6,4 +6,4 @@ use cate_protocol::{
+         Branch, BranchComparisonRequest, BranchComparisonSelection, ChangeArea, ChangeKind,
+-        ChangedFile, Comparison, DiffHunk, DiffRequest, DiffSide, HistoryRequest, MAX_BRANCHES,
+-        MAX_DIFF_SIDE_BYTES, MAX_HISTORY_PAGE, MAX_STATUS_CHANGES,
++        ChangedFile, Comparison, DiffHunk, DiffLineCounts, DiffRequest, DiffSide, HistoryRequest,
++        MAX_BRANCHES, MAX_DIFF_SIDE_BYTES, MAX_HISTORY_PAGE, StatusCursor,
+     },
+@@ -214,11 +214,10 @@ fn changed_files_apply_independent_limits_to_each_comparison() {
+ 
+-    for index in 0..MAX_STATUS_CHANGES {
++    for index in 0..MAX_CHANGES {
+         fs::write(root.join(format!("extra-{index}")), "").unwrap();
+     }
+-    assert_eq!(
+-        status::changed_files(&root, Comparison::Working, &AtomicBool::new(false))
+-            .unwrap_err()
+-            .code,
+-        RpcErrorCode::ResourceExhausted
+-    );
++    let list =
++        status::changed_files_with(&root, None, Comparison::Working, &AtomicBool::new(false))
++            .unwrap();
++    assert!(list.truncated);
++    assert_eq!(list.files.len(), MAX_CHANGES);
+     assert_eq!(
+@@ -230,8 +229,7 @@ fn changed_files_apply_independent_limits_to_each_comparison() {
+     let new = git(&root, &["rev-parse", "HEAD"]);
+-    assert_eq!(
+-        status::changed_files(&root, Comparison::Commits { old, new }, &cancelled)
+-            .unwrap_err()
+-            .code,
+-        RpcErrorCode::ResourceExhausted
+-    );
++    let list =
++        status::changed_files_with(&root, None, Comparison::Commits { old, new }, &cancelled)
++            .unwrap();
++    assert!(list.truncated);
++    assert_eq!(list.files.len(), MAX_CHANGES);
+ }
+@@ -694,10 +692,64 @@ fn reads_preserve_bounds_types_and_confined_paths() {
+     }
+-    for n in 0..=MAX_STATUS_CHANGES {
++    for n in 0..=MAX_CHANGES {
+         fs::write(root.join(format!("untracked-{n}")), "").unwrap();
+     }
++    let listed = status::read(&root, &AtomicBool::new(false)).unwrap();
++    assert!(listed.truncated);
++    assert_eq!(listed.changes.len(), MAX_CHANGES);
++}
++
++#[test]
++fn the_changes_list_comes_in_pages_of_one_unchanged_list() {
++    let (_fixture, root) = fixture();
++    let cancelled = AtomicBool::new(false);
++    git(&root, &["init", "-b", "main"]);
++    fs::write(root.join("large"), "line\n".repeat(20_000)).unwrap();
++    git(&root, &["add", "."]);
++    git(&root, &["commit", "-m", "initial"]);
++    fs::write(root.join("large"), "line\n".repeat(20_001)).unwrap();
++    for index in 10..29 {
++        fs::write(root.join(format!("new-{index}")), "one\ntwo\n").unwrap();
++    }
++    let page = |after: Option<&StatusCursor>| {
++        combined::read_primary_status(&root, None, false, after, &cancelled)
++    };
++
++    let first = page(None).unwrap();
++    assert!(first.valid());
++    let branch = first.position.clone().unwrap().branch;
++    assert_eq!(branch, Some(FilePath::Utf8("refs/heads/main".into())));
++    let mut rows = first.rows;
++    let mut next = first.next;
++    let cursor = next.clone();
++    while let Some(after) = next {
++        let following = page(Some(&after)).unwrap();
++        assert!(following.valid());
++        assert_eq!(following.position, None);
++        rows.extend(following.rows);
++        next = following.next;
++    }
++    let paths: Vec<_> = rows.iter().map(|row| row.index_path.clone()).collect();
++    let expected: Vec<_> = std::iter::once("large".to_owned())
++        .chain((10..29).map(|index| format!("new-{index}")))
++        .map(FilePath::Utf8)
++        .collect();
++    assert_eq!(paths, expected);
++    // Also files that are too large for an ordinary diff have their counts.
++    for (row, additions) in rows
++        .iter()
++        .zip(std::iter::once(1).chain(std::iter::repeat(2)))
++    {
++        assert_eq!(
++            row.net,
++            Some(DiffLineCounts {
++                additions,
++                deletions: 0
++            })
++        );
++    }
++
++    fs::write(root.join("another"), "").unwrap();
+     assert_eq!(
+-        status::read(&root, &AtomicBool::new(false))
+-            .unwrap_err()
+-            .code,
+-        RpcErrorCode::ResourceExhausted
++        page(cursor.as_ref()).unwrap_err().code,
++        RpcErrorCode::Conflict
+     );
+diff --git a/crates/cate-engine/src/repository/user_git.rs b/crates/cate-engine/src/repository/user_git.rs
+index b38e28e39..84e5c10dc 100644
+--- a/crates/cate-engine/src/repository/user_git.rs
++++ b/crates/cate-engine/src/repository/user_git.rs
+@@ -679,2 +679,3 @@ impl UserGit {
+             "--porcelain=v2",
++            "--branch",
+             "-z",
+@@ -755,3 +756,22 @@ pub(super) enum WorkingChange {
+ 
++/// The counts of a `# branch.ab +<ahead> -<behind>` row.
++pub(super) fn ahead_behind(row: &[u8]) -> Option<(u32, u32)> {
++    let counts = row.strip_prefix(b"# branch.ab ")?;
++    let (ahead, behind) = std::str::from_utf8(counts).ok()?.split_once(' ')?;
++    Some((
++        ahead.strip_prefix('+')?.parse().ok()?,
++        behind.strip_prefix('-')?.parse().ok()?,
++    ))
++}
++
+ impl WorkingStatus {
++    /// Zero for a branch without an upstream.
++    pub(super) fn ahead_behind(&self) -> (u32, u32) {
++        self.rows
++            .split(|byte| *byte == 0)
++            .take_while(|row| row.starts_with(b"# "))
++            .find_map(ahead_behind)
++            .unwrap_or_default()
++    }
++
+     /// The rows with a working change; staged-only rows are left out.
+@@ -767,3 +787,3 @@ impl WorkingStatus {
+         for record in self.rows.split(|byte| *byte == 0) {
+-            if record.is_empty() {
++            if record.is_empty() || record.starts_with(b"# ") {
+                 continue;
+@@ -820,3 +840,4 @@ mod tests {
+         let output = format!(
+-            "1 M. N... 100644 100644 100644 {ids} staged\0\
++            "# branch.head main\0# branch.ab +2 -1\0\
++             1 M. N... 100644 100644 100644 {ids} staged\0\
+              1 .M N... 100644 100644 100644 {ids} a name  with spaces\0\
+diff --git a/crates/cate-engine/src/repository/worktrees/discard.rs b/crates/cate-engine/src/repository/worktrees/discard.rs
+index 4d196087a..4b31c9284 100644
+--- a/crates/cate-engine/src/repository/worktrees/discard.rs
++++ b/crates/cate-engine/src/repository/worktrees/discard.rs
+@@ -7,3 +7,3 @@ use crate::repository::{
+     MAX_GIT_METADATA_BYTES,
+-    user_git::{HostedGit, UserGit},
++    user_git::{HostedGit, UserGit, ahead_behind},
+ };
+@@ -101,6 +101,4 @@ fn read_status(status: &[u8]) -> Option<CheckoutSummary> {
+             };
+-        } else if let Some(counts) = row.strip_prefix(b"# branch.ab ") {
+-            let (ahead, behind) = std::str::from_utf8(counts).ok()?.split_once(' ')?;
+-            summary.ahead = ahead.strip_prefix('+')?.parse().ok()?;
+-            summary.behind = behind.strip_prefix('-')?.parse().ok()?;
++        } else if row.starts_with(b"# branch.ab ") {
++            (summary.ahead, summary.behind) = ahead_behind(row)?;
+         } else {
+diff --git a/crates/cate-client/src/file_connection.rs b/crates/cate-client/src/file_connection.rs
+index 5309d0e30..dc66da99d 100644
+--- a/crates/cate-client/src/file_connection.rs
++++ b/crates/cate-client/src/file_connection.rs
+@@ -4,5 +4,5 @@ use cate_protocol::{
+         self as rpc, FileHandoff, FilePath, FilePdfCaptureRequest, FileReadRequest, FileSourcePage,
+-        HandoffFileReadRequest, RepositoryImageReadRequest, WorktreeFileReadRequest,
++        HandoffFileReadRequest, RepositorySidesReadRequest, WorktreeFileReadRequest,
+     },
+-    repository_rpc::{DiffRequest, MAX_REPOSITORY_IMAGE_BULK_BYTES, WorktreeRepositorySelection},
++    repository_rpc::{DiffRequest, MAX_REPOSITORY_SIDES_BULK_BYTES, WorktreeRepositorySelection},
+ };
+@@ -77,3 +77,3 @@ enum ReadRequest {
+     Handoff(HandoffFileReadRequest),
+-    RepositoryImages(RepositoryImageReadRequest),
++    RepositorySides(RepositorySidesReadRequest),
+     Pdf(FilePdfCaptureRequest),
+@@ -86,3 +86,3 @@ impl ReadRequest {
+             Self::Handoff(request) => request.read,
+-            Self::RepositoryImages(request) => request.read,
++            Self::RepositorySides(request) => request.read,
+             Self::Pdf(request) => request.id,
+@@ -95,3 +95,3 @@ impl ReadRequest {
+             Self::Handoff(request) => request.proof.path,
+-            Self::RepositoryImages(request) => request.diff.path,
++            Self::RepositorySides(request) => request.diff.path,
+             Self::Pdf(request) => request.path,
+@@ -104,3 +104,3 @@ impl ReadRequest {
+             Self::Handoff(request) => request.valid(),
+-            Self::RepositoryImages(request) => request.valid(),
++            Self::RepositorySides(request) => request.valid(),
+             Self::Pdf(request) => request.valid(),
+@@ -113,3 +113,3 @@ impl ReadRequest {
+             Self::Handoff(request) => request.max_bytes,
+-            Self::RepositoryImages(_) => MAX_REPOSITORY_IMAGE_BULK_BYTES,
++            Self::RepositorySides(_) => MAX_REPOSITORY_SIDES_BULK_BYTES,
+             Self::Pdf(_) => rpc::MAX_FILE_PDF_CAPTURE_BYTES,
+@@ -298,3 +298,3 @@ impl FileConnection {
+ 
+-    pub fn read_repository_images_owned(
++    pub fn read_repository_sides_owned(
+         &mut self,
+@@ -307,3 +307,3 @@ impl FileConnection {
+         self.start_read(|read| {
+-            ReadRequest::RepositoryImages(RepositoryImageReadRequest {
++            ReadRequest::RepositorySides(RepositorySidesReadRequest {
+                 read,
+@@ -420,4 +420,4 @@ impl FileConnection {
+                         ReadRequest::Handoff(request) => rpc::ReadHandoff::request(id, request),
+-                        ReadRequest::RepositoryImages(request) => {
+-                            rpc::ReadRepositoryImages::request(id, request)
++                        ReadRequest::RepositorySides(request) => {
++                            rpc::ReadRepositorySides::request(id, request)
+                         }
+@@ -528,4 +528,4 @@ impl FileConnection {
+                     ReadRequest::Handoff(_) => rpc::ReadHandoff::decode_output(value),
+-                    ReadRequest::RepositoryImages(_) => {
+-                        rpc::ReadRepositoryImages::decode_output(value)
++                    ReadRequest::RepositorySides(_) => {
++                        rpc::ReadRepositorySides::decode_output(value)
+                     }
+diff --git a/crates/cate-engine/src/file_rpc.rs b/crates/cate-engine/src/file_rpc.rs
+index 24d41f763..a26f791d5 100644
+--- a/crates/cate-engine/src/file_rpc.rs
++++ b/crates/cate-engine/src/file_rpc.rs
+@@ -8,2 +8,3 @@ mod import;
+ mod listings;
++mod order;
+ mod path_watch;
+@@ -15,2 +16,3 @@ pub(crate) struct FileService {
+     trust: crate::TrustHandle,
++    sessions: Option<crate::TerminalSessions>,
+     bulk: Option<Arc<BulkSession>>,
+@@ -37,3 +39,3 @@ enum CaptureRequest {
+     Worktree(rpc::WorktreeFileReadRequest),
+-    RepositoryImages(rpc::RepositoryImageReadRequest),
++    RepositorySides(rpc::RepositorySidesReadRequest),
+     Pdf(rpc::FilePdfCaptureRequest),
+@@ -47,3 +49,3 @@ impl CaptureRequest {
+             Self::Worktree(request) => request.read,
+-            Self::RepositoryImages(request) => request.read,
++            Self::RepositorySides(request) => request.read,
+             Self::Pdf(request) => request.id,
+@@ -57,3 +59,3 @@ impl CaptureRequest {
+             Self::Worktree(request) => request.valid(),
+-            Self::RepositoryImages(request) => request.valid(),
++            Self::RepositorySides(request) => request.valid(),
+             Self::Pdf(request) => request.valid(),
+@@ -72,2 +74,3 @@ impl FileService {
+         trust: crate::TrustHandle,
++        sessions: Option<crate::TerminalSessions>,
+     ) -> Self {
+@@ -76,2 +79,3 @@ impl FileService {
+             trust,
++            sessions,
+             bulk,
+@@ -151,5 +155,11 @@ impl FileService {
+             }
+-            CaptureRequest::RepositoryImages(input) => {
++            CaptureRequest::RepositorySides(input) => {
++                let sessions = self.sessions.as_ref();
++                let git = match crate::repository::user_git(&self.trust, sessions).await {
++                    Ok(git) => git,
++                    Err(failure) => return Reply::Error(failure),
++                };
+                 self.publish_repository_capture(capture, move |root, storage| {
+-                    crate::repository::read_images(root, storage, input.checkout, input.diff)?
++                    let (checkout, diff) = (input.checkout, input.diff);
++                    crate::repository::read_file_sides(root, storage, git, checkout, diff)?
+                         .encode()
+@@ -157,3 +167,3 @@ impl FileService {
+                             code: RpcErrorCode::ResourceExhausted,
+-                            message: "repository image capture exceeds its bound".into(),
++                            message: "repository file capture exceeds its bound".into(),
+                         })
+@@ -219,3 +229,3 @@ impl FileService {
+             }
+-            CaptureRequest::RepositoryImages(input) => {
++            CaptureRequest::RepositorySides(input) => {
+                 let selection = input.checkout.clone();
+@@ -223,3 +233,3 @@ impl FileService {
+                     .read_repository_records(move |root, storage| {
+-                        crate::repository::verify_image_scope(root, storage, selection.as_ref())
++                        crate::repository::verify_sides_scope(root, storage, selection.as_ref())
+                     })
+@@ -352,4 +362,4 @@ impl RpcService for FileService {
+             }
+-            Ok(rpc::Call::ReadRepositoryImages(request)) => {
+-                self.read::<rpc::ReadRepositoryImages>(CaptureRequest::RepositoryImages(request))
++            Ok(rpc::Call::ReadRepositorySides(request)) => {
++                self.read::<rpc::ReadRepositorySides>(CaptureRequest::RepositorySides(request))
+                     .await
+diff --git a/crates/cate-engine/tests/files.rs b/crates/cate-engine/tests/files.rs
+index 116c7c845..4ea134b7a 100644
+--- a/crates/cate-engine/tests/files.rs
++++ b/crates/cate-engine/tests/files.rs
+@@ -3527,2 +3566,3 @@ fn admitted_combined_diff_keeps_both_patches_when_the_net_change_cancels() {
+                     ignore_whitespace: false
++                    after: None,
+                 })
+@@ -3577,2 +3617,3 @@ fn admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts
+                 ignore_whitespace: false,
++                after: None,
+             })
+@@ -3622,2 +3663,3 @@ fn admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts
+                 ignore_whitespace: false,
++                after: None,
+             })
+@@ -3781,2 +3823,3 @@ fn admitted_combined_inventory_ignores_whitespace_without_changing_patch_inputs(
+             ignore_whitespace,
++            after: None,
+         };
+@@ -5255,2 +5298,3 @@ fn admitted_combined_diff_handles_a_staged_file_before_the_first_commit() {
+                 ignore_whitespace: false,
++                after: None,
+             })
+@@ -5504,3 +5548,3 @@ fn repository_status_rpc_enforces_workspace_admission_and_trust() {
+         };
+-        let rows = repo::ChangedFiles::decode_output(value).unwrap();
++        let rows = repo::ChangedFiles::decode_output(value).unwrap().files;
+         assert!(rows.is_empty(), "the initial commit has an empty tree");
+@@ -5537,3 +5581,3 @@ fn repository_status_rpc_enforces_workspace_admission_and_trust() {
+             };
+-            let rows = repo::ChangedFiles::decode_output(value).unwrap();
++            let rows = repo::ChangedFiles::decode_output(value).unwrap().files;
+             assert_eq!(rows.len(), 1);
+@@ -8481,2 +8525,3 @@ fn linked_repository_reads_require_the_exact_owned_checkout() {
+             ignore_whitespace: false,
++            after: None,
+         };
+@@ -8625,2 +8670,3 @@ fn linked_repository_reads_require_the_exact_owned_checkout() {
+                     ignore_whitespace: false,
++                    after: None,
+                 })
+@@ -9218,7 +9264,5 @@ fn commit_repository_image(root: &Path) -> String {
+ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+-    use RepositoryImageSide::{Bytes, Missing, Unavailable};
++    use RepositorySide::{Bytes, Missing, Unavailable};
+     use cate_protocol::{
+-        repository_rpc::{
+-            self as repo, Comparison, DiffRequest, RepositoryImagePair, RepositoryImageSide,
+-        },
++        repository_rpc::{self as repo, Comparison, DiffRequest, RepositorySide, RepositorySides},
+         trust_rpc::TrustChange,
+@@ -9257,3 +9301,3 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         let mut peer = Peer::open(&config, Some(111), false).await;
+-        let mut input = rpc::RepositoryImageReadRequest {
++        let mut input = rpc::RepositorySidesReadRequest {
+             read: 1,
+@@ -9267,3 +9311,3 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         rejected(
+-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
++            peer.call::<rpc::ReadRepositorySides>(&input).await,
+             RpcErrorCode::Unauthorized,
+@@ -9279,3 +9323,3 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         rejected(
+-            visitor.call::<rpc::ReadRepositoryImages>(&input).await,
++            visitor.call::<rpc::ReadRepositorySides>(&input).await,
+             RpcErrorCode::Unauthorized,
+@@ -9319,6 +9363,6 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         assert!(diff.hunks.is_none());
+-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
+-        assert!(handle.descriptor.length <= u64::from(repo::MAX_REPOSITORY_IMAGE_BULK_BYTES));
++        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
++        assert!(handle.descriptor.length <= u64::from(repo::MAX_REPOSITORY_SIDES_BULK_BYTES));
+         let pair_bytes = download(&config, 111, handle.clone()).await.unwrap();
+-        let pair = RepositoryImagePair::decode(&pair_bytes).unwrap();
++        let pair = RepositorySides::decode(&pair_bytes).unwrap();
+         assert_eq!(pair.old, Bytes(green.clone()));
+@@ -9329,3 +9373,3 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         assert_eq!(
+-            ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await,
++            ok::<rpc::ReadRepositorySides>(&mut peer, &input).await,
+             handle
+@@ -9339,3 +9383,3 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         rejected(
+-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
++            peer.call::<rpc::ReadRepositorySides>(&input).await,
+             RpcErrorCode::Conflict,
+@@ -9350,6 +9394,5 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         input.diff.comparison = Comparison::Staged;
+-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
+-        let pair =
+-            RepositoryImagePair::decode(&download(&config, 111, handle.clone()).await.unwrap())
+-                .unwrap();
++        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
++        let pair = RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
++            .unwrap();
+         assert_eq!(pair.old, Bytes(red.clone()));
+@@ -9406,5 +9449,5 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+             };
+-            let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
++            let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+             let pair =
+-                RepositoryImagePair::decode(&download(&config, 111, handle.clone()).await.unwrap())
++                RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
+                     .unwrap();
+@@ -9415,9 +9458,21 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
+         input.read += 1;
+-        for invalid in ["../outside.png", "outside.txt"] {
+-            input.diff.path = FilePath::Utf8(invalid.into());
+-            rejected(
+-                peer.call::<rpc::ReadRepositoryImages>(&input).await,
+-                RpcErrorCode::InvalidRequest,
+-            );
+-        }
++        input.diff.path = FilePath::Utf8("../outside.png".into());
++        rejected(
++            peer.call::<rpc::ReadRepositorySides>(&input).await,
++            RpcErrorCode::InvalidRequest,
++        );
++
++        // Text that does not fit in a reply comes the same way.
++        let text = "a line\n".repeat(repo::MAX_DIFF_SIDE_BYTES);
++        fs::write(root.join("long.txt"), &text).unwrap();
++        input.diff = DiffRequest {
++            comparison: Comparison::Working,
++            path: FilePath::Utf8("long.txt".into()),
++            previous_path: None,
++        };
++        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
++        let pair = RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
++            .unwrap();
++        assert_eq!((pair.old, pair.new), (Missing, Bytes(text.into_bytes())));
++        assert!(peer.release(&handle).await);
+         drop((visitor, peer, trust));
+@@ -9431,3 +9486,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+     use cate_protocol::{repository_rpc as repo, trust_rpc::TrustChange};
+-    use repo::RepositoryImageSide::{Bytes, Missing, Unavailable};
++    use repo::RepositorySide::{Bytes, Missing, Unavailable};
+ 
+@@ -9480,3 +9535,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         };
+-        let mut input = rpc::RepositoryImageReadRequest {
++        let mut input = rpc::RepositorySidesReadRequest {
+             read: 1,
+@@ -9490,3 +9545,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         rejected(
+-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
++            peer.call::<rpc::ReadRepositorySides>(&input).await,
+             RpcErrorCode::Unauthorized,
+@@ -9501,3 +9556,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         .await;
+-        let forged = rpc::RepositoryImageReadRequest {
++        let forged = rpc::RepositorySidesReadRequest {
+             checkout: Some(repo::WorktreeRepositorySelection {
+@@ -9509,3 +9564,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         rejected(
+-            peer.call::<rpc::ReadRepositoryImages>(&forged).await,
++            peer.call::<rpc::ReadRepositorySides>(&forged).await,
+             RpcErrorCode::Conflict,
+@@ -9513,7 +9568,6 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+ 
+-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
+-        let pair = repo::RepositoryImagePair::decode(
+-            &download(&config, 112, handle.clone()).await.unwrap(),
+-        )
+-        .unwrap();
++        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
++        let pair =
++            repo::RepositorySides::decode(&download(&config, 112, handle.clone()).await.unwrap())
++                .unwrap();
+         assert_eq!((pair.old, pair.new), (Missing, Unavailable));
+@@ -9523,10 +9577,9 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         input.diff.path = FilePath::Utf8("preview.png".into());
+-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
+-        let pair = repo::RepositoryImagePair::decode(
+-            &download(&config, 112, handle.clone()).await.unwrap(),
+-        )
+-        .unwrap();
++        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
++        let pair =
++            repo::RepositorySides::decode(&download(&config, 112, handle.clone()).await.unwrap())
++                .unwrap();
+         assert_eq!((pair.old, pair.new), (Bytes(green), Bytes(blue)));
+         assert_eq!(
+-            ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await,
++            ok::<rpc::ReadRepositorySides>(&mut peer, &input).await,
+             handle
+@@ -9541,3 +9594,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         rejected(
+-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
++            peer.call::<rpc::ReadRepositorySides>(&input).await,
+             RpcErrorCode::Unauthorized,
+@@ -9557,3 +9610,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         rejected(
+-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
++            peer.call::<rpc::ReadRepositorySides>(&input).await,
+             RpcErrorCode::Conflict,
+@@ -9562,3 +9615,3 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay()
+         rejected(
+-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
++            peer.call::<rpc::ReadRepositorySides>(&input).await,
+             RpcErrorCode::Conflict,
+diff --git a/crates/cate-engine/tests/files/legacy_repository/phase2_repository_review.rs b/crates/cate-engine/tests/files/legacy_repository/phase2_repository_review.rs
+index 0da9c93ab..8264bd11d 100644
+--- a/crates/cate-engine/tests/files/legacy_repository/phase2_repository_review.rs
++++ b/crates/cate-engine/tests/files/legacy_repository/phase2_repository_review.rs
+@@ -164,3 +164,3 @@ fn staged_native_rename_review_preserves_executable_mode_and_rename_metadata() {
+         let changed = ok::<repo::ChangedFiles>(&mut fixture.peer, &repo::Comparison::Staged).await;
+-        let [row] = changed.as_slice() else {
++        let [row] = changed.files.as_slice() else {
+             panic!("native status must retain the exact staged rename: {changed:?}");
+diff --git a/crates/cate-engine/tests/trusted_processes/user_git_setup.rs b/crates/cate-engine/tests/trusted_processes/user_git_setup.rs
+index f368a26b2..dd5e42390 100644
+--- a/crates/cate-engine/tests/trusted_processes/user_git_setup.rs
++++ b/crates/cate-engine/tests/trusted_processes/user_git_setup.rs
+@@ -33,2 +33,4 @@ mod discards;
+ mod editor_moves;
++#[path = "user_git_setup/large_files.rs"]
++mod large_files;
+ #[path = "user_git_setup/patience.rs"]
+@@ -429,2 +431,3 @@ fn a_diff_compares_what_the_users_git_would_store() {
+                 ignore_whitespace: false,
++                after: None,
+             },
+@@ -465,2 +468,3 @@ fn a_failing_filter_names_itself_and_never_hides_a_new_file() {
+             ignore_whitespace: false,
++            after: None,
+         };
+diff --git a/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs b/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
+index 0d1a040c5..b5fadf038 100644
+--- a/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
++++ b/crates/cate-engine/tests/trusted_processes/user_git_setup/remotes.rs
+@@ -4,3 +4,3 @@ use super::{commits::install_hook, *};
+ use cate_protocol::repository_rpc::{
+-    Branches, ChangeKind, CommitPreparation, CommitPreparationRequest, CreateCommit,
++    BranchPosition, Branches, ChangeKind, CommitPreparation, CommitPreparationRequest, CreateCommit,
+     CreateCommitRequest, FetchRemote, FetchRemoteRequest, PrepareCommit, PullFastForward,
+@@ -93,2 +93,32 @@ impl Remote {
+ 
++#[test]
++fn the_changes_list_tells_how_the_branch_stands_to_its_upstream() {
++    run(async {
++        let mut remote = Remote::start("", true).await;
++        let request = CombinedStatusRequest {
++            checkout: None,
++            ignore_whitespace: false,
++            after: None,
++        };
++        let expected = |ahead, behind| BranchPosition {
++            branch: Some(FilePath::Utf8("refs/heads/main".into())),
++            ahead,
++            behind,
++        };
++        remote.commit_here(NOTES, "mine\n");
++        remote.commit_elsewhere("theirs.txt", "theirs\n");
++        let status = call::<CombinedStatus>(&mut remote.workspace.peer, &request).await;
++        assert_eq!(status.position, Some(expected(1, 0)));
++
++        call::<FetchRemote>(
++            &mut remote.workspace.peer,
++            &FetchRemoteRequest { remote: None },
++        )
++        .await;
++        let status = call::<CombinedStatus>(&mut remote.workspace.peer, &request).await;
++        assert_eq!(status.position, Some(expected(1, 1)));
++        remote.workspace.stop().await;
++    });
++}
++
+ #[test]
+@@ -227,2 +257,3 @@ impl Remote {
+             ignore_whitespace: false,
++            after: None,
+         };
+@@ -277,3 +308,3 @@ fn a_pull_with_conflicts_can_be_resolved_staged_and_committed() {
+ 
+-        // Neither Discard nor Unstage picks a side.
++        // Discard picks no side.
+         let conflicted = fs::read(root.join(NOTES)).unwrap();
+@@ -285,5 +316,2 @@ fn a_pull_with_conflicts_can_be_resolved_staged_and_committed() {
+         assert!(error.message.contains("merge conflict"), "{error:?}");
+-        let unstage = index_edit(NOTES, IndexEdit::Unstage);
+-        let error = refused::<PrepareIndexEdit>(peer, &unstage).await;
+-        assert!(error.message.contains("merge conflict"), "{error:?}");
+         assert_eq!(fs::read(root.join(NOTES)).unwrap(), conflicted);
+@@ -377,4 +405,16 @@ fn a_conflict_resolved_to_this_side_finishes_the_merge() {
+ 
++/// Commit what is staged and answer whether the preparation showed a merge.
++async fn commit(peer: &mut ScreenPeer, message: &str) -> bool {
++    let preparation = call::<PrepareCommit>(peer, &PREPARE).await;
++    let merging = preparation.merging;
++    let commit = CreateCommitRequest {
++        preparation,
++        message: message.into(),
++    };
++    call::<CreateCommit>(peer, &commit).await;
++    merging
++}
++
+ #[test]
+-fn a_rebase_is_named_and_commit_changes_nothing() {
++fn a_commit_during_a_rebase_leaves_the_rebase_to_a_terminal() {
+     run(async {
+@@ -383,37 +423,13 @@ fn a_rebase_is_named_and_commit_changes_nothing() {
+         remote.commit_here(NOTES, "mine\n");
+-        remote.workspace.git(&["tag", "here"]);
+         remote.pull_conflicts().await;
+         let root = remote.workspace.root.clone();
+-        let head = remote.workspace.git(&["rev-parse", "HEAD"]);
+         let peer = &mut remote.workspace.peer;
+-        // Said while there are conflicts and after they are staged.
+-        for resolve in [false, true] {
+-            if resolve {
+-                fs::write(root.join(NOTES), "both\n").unwrap();
+-                stage(peer, NOTES).await;
+-            }
+-            let error = refused::<PrepareCommit>(peer, &PREPARE).await;
+-            assert_eq!(
+-                error.message,
+-                "A rebase is in progress. Continue or abort it in a terminal."
+-            );
+-        }
+-        let index = fs::read(root.join(".git/index")).unwrap();
+-        let commit = CreateCommitRequest {
+-            preparation: CommitPreparation {
+-                checkout: None,
+-                head: Some(head.trim().into()),
+-                staged_files: 1,
+-                merging: false,
+-                observation: [0; 32],
+-            },
+-            message: "Not now".into(),
+-        };
+-        refused::<CreateCommit>(peer, &commit).await;
++        let error = refused::<PrepareCommit>(peer, &PREPARE).await;
++        assert!(error.message.contains("merge conflicts"), "{error:?}");
++        fs::write(root.join(NOTES), "both\n").unwrap();
++        stage(peer, NOTES).await;
++        assert!(!commit(peer, "Both").await);
++
+         let workspace = &remote.workspace;
+-        assert_eq!(workspace.git(&["rev-parse", "HEAD"]), head);
+-        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+         assert!(root.join(".git/rebase-merge").is_dir());
+-
+-        // The terminal finishes it with the resolution staged here.
+         workspace.git(&["-c", "core.editor=true", "rebase", "--continue"]);
+@@ -421,5 +437,113 @@ fn a_rebase_is_named_and_commit_changes_nothing() {
+             workspace.git(&["log", "--format=%s", "-2"]),
+-            "Here\nElsewhere\n"
++            "Both\nElsewhere\n"
+         );
+         assert_eq!(workspace.git(&["show", "HEAD:notes.txt"]), "both\n");
++        assert_eq!(workspace.git(&["branch", "--show-current"]), "main\n");
++        remote.workspace.stop().await;
++    });
++}
++
++/// Runs Git that stops at a conflict.
++fn stops(workspace: &Workspace, args: &[&str]) {
++    let output = Command::new("/usr/bin/git")
++        .env_clear()
++        .env("HOME", &workspace.home)
++        .env("GIT_CONFIG_NOSYSTEM", "1")
++        .current_dir(&workspace.root)
++        .args(args)
++        .output()
++        .unwrap();
++    assert!(!output.status.success(), "{output:?}");
++}
++
++#[test]
++fn a_commit_finishes_a_cherry_pick_and_a_revert() {
++    run(async {
++        let mut workspace = Workspace::start("", true).await;
++        let root = workspace.root.clone();
++        workspace.git(&["switch", "--quiet", "-c", "other"]);
++        fs::write(root.join(NOTES), "theirs\n").unwrap();
++        let date = "--date=2020-01-02T03:04:05+0000";
++        let author = "--author=Other <other@fixture.invalid>";
++        workspace.git(&["commit", "--quiet", "-am", "Theirs", author, date]);
++        workspace.git(&["switch", "--quiet", "main"]);
++        fs::write(root.join(NOTES), "mine\n").unwrap();
++        workspace.git(&["commit", "--quiet", "-am", "Mine"]);
++        let me = workspace.git(&["log", "-1", "--format=%an"]);
++
++        stops(&workspace, &["cherry-pick", "other"]);
++        fs::write(root.join(NOTES), "picked\n").unwrap();
++        stage(&mut workspace.peer, NOTES).await;
++        assert!(!commit(&mut workspace.peer, "Picked").await);
++        assert_eq!(
++            workspace.git(&["log", "-1", "--format=%an %at %cn %s"]),
++            format!("Other 1577934245 {} Picked\n", me.trim())
++        );
++        assert!(!root.join(".git/CHERRY_PICK_HEAD").exists());
++
++        stops(&workspace, &["revert", "--no-edit", "HEAD~1"]);
++        fs::write(root.join(NOTES), "reverted\n").unwrap();
++        stage(&mut workspace.peer, NOTES).await;
++        assert!(!commit(&mut workspace.peer, "Reverted").await);
++        assert_eq!(workspace.git(&["log", "-1", "--format=%an"]), me);
++        assert!(!root.join(".git/REVERT_HEAD").exists());
++        let status = workspace.git(&["status"]);
++        assert!(status.contains("nothing to commit"), "{status}");
++        for word in ["cherry", "evert"] {
++            assert!(!status.contains(word), "{status}");
++        }
++        workspace.stop().await;
++    });
++}
++
++#[test]
++fn a_conflicted_file_shows_both_sides_and_unstage_keeps_it() {
++    run(async {
++        let mut remote = Remote::start("[pull]\n\trebase = false\n", true).await;
++        remote.commit_elsewhere(NOTES, "theirs\n");
++        remote.commit_here(NOTES, "mine\n");
++        remote.pull_conflicts().await;
++        let root = remote.workspace.root.clone();
++        let conflicted = fs::read_to_string(root.join(NOTES)).unwrap();
++        let peer = &mut remote.workspace.peer;
++        let request = CombinedStatusRequest {
++            checkout: None,
++            ignore_whitespace: false,
++            after: None,
++        };
++        let status = call::<CombinedStatus>(peer, &request).await;
++        let row = status.rows.into_iter().next().unwrap();
++        // Git wrote both sides and three markers around "mine".
++        assert_eq!(
++            row.net,
++            Some(DiffLineCounts {
++                additions: 4,
++                deletions: 0
++            })
++        );
++        let request = CombinedDiffRequest {
++            checkout: None,
++            staged: row.staged,
++            working: row.working,
++        };
++        let diff = call::<CombinedDiff>(peer, &request).await.working.unwrap();
++        let text = |text: &str| DiffSide::Text { text: text.into() };
++        assert_eq!((diff.old, diff.new), (text("mine\n"), text(&conflicted)));
++        assert!(conflicted.contains("theirs\n"), "{conflicted}");
++
++        // A file edited after the plan keeps its conflict.
++        let request = index_edit(NOTES, IndexEdit::Unstage);
++        let plan = call::<PrepareIndexEdit>(peer, &request).await;
++        fs::write(root.join(NOTES), "edited\n").unwrap();
++        refused::<ApplyIndexEdit>(peer, &plan).await;
++        assert_eq!(remote.conflicts().await, [FilePath::Utf8(NOTES.to_owned())]);
++
++        let peer = &mut remote.workspace.peer;
++        let plan = call::<PrepareIndexEdit>(peer, &request).await;
++        call::<ApplyIndexEdit>(peer, &plan).await;
++        assert_eq!(remote.conflicts().await, []);
++        let workspace = &remote.workspace;
++        assert_eq!(workspace.staged_text(), "mine\n");
++        assert_eq!(fs::read_to_string(root.join(NOTES)).unwrap(), "edited\n");
++        assert_eq!(workspace.git(&["status", "--short"]), " M notes.txt\n");
+         remote.workspace.stop().await;
+diff --git a/crates/cate-desktop/src/document_session.rs b/crates/cate-desktop/src/document_session.rs
+index e5b6497aa..d9d17651f 100644
+--- a/crates/cate-desktop/src/document_session.rs
++++ b/crates/cate-desktop/src/document_session.rs
+@@ -1513,3 +1521,3 @@ impl LocalDocumentSession {
+     }
+-    pub(crate) fn read_repository_images_owned(
++    pub(crate) fn read_repository_sides_owned(
+         &mut self,
+@@ -1518,3 +1526,3 @@ impl LocalDocumentSession {
+     ) -> Result<FileReadId, FileConnectionIssue> {
+-        self.files.read_repository_images_owned(checkout, diff)
++        self.files.read_repository_sides_owned(checkout, diff)
+     }
+@@ -1987,3 +1995,3 @@ impl LocalDocumentSession {
+         use cate_protocol::repository_rpc::{
+-            ChangeArea, ChangedFile, ChangedFiles, Comparison, Diff, FilteredChangedFiles,
++            ChangeArea, ChangedFile, ChangedFileList, ChangedFiles, Comparison, Diff, FilteredChangedFiles,
+             WorktreeChangedFiles, WorktreeCommitChanges, WorktreeCommitRequest,
+@@ -2041,13 +2049,18 @@ impl LocalDocumentSession {
+                                 } else {
+-                                    self.runtime_request::<WorktreeStatus>(checkout)
+-                                        .await?
+-                                        .changes
+-                                        .into_iter()
+-                                        .filter(|row| row.area == area)
+-                                        .map(|row| ChangedFile {
+-                                            path: row.path,
+-                                            previous_path: row.previous_path,
+-                                            kind: row.kind,
+-                                        })
+-                                        .collect()
++                                    let status = self
++                                        .runtime_request::<WorktreeStatus>(checkout)
++                                        .await?;
++                                    ChangedFileList {
++                                        files: status
++                                            .changes
++                                            .into_iter()
++                                            .filter(|row| row.area == area)
++                                            .map(|row| ChangedFile {
++                                                path: row.path,
++                                                previous_path: row.previous_path,
++                                                kind: row.kind,
++                                            })
++                                            .collect(),
++                                        truncated: status.truncated,
++                                    }
+                                 }
+diff --git a/crates/cate-desktop/src/reconnect.rs b/crates/cate-desktop/src/reconnect.rs
+index 461a832fb..c37fd1c2f 100644
+--- a/crates/cate-desktop/src/reconnect.rs
++++ b/crates/cate-desktop/src/reconnect.rs
+@@ -985,3 +1040,3 @@ impl LocalReconnectSession {
+     }
+-    pub fn read_repository_images_owned(
++    pub fn read_repository_sides_owned(
+         &mut self,
+@@ -990,3 +1045,3 @@ impl LocalReconnectSession {
+     ) -> Result<cate_client::FileReadId, cate_client::FileConnectionIssue> {
+-        self.session.read_repository_images_owned(checkout, diff)
++        self.session.read_repository_sides_owned(checkout, diff)
+     }
+@@ -1783,2 +1837,3 @@ impl LocalReconnectSession {
+ 
++    /// Every page of the Changes list.
+     pub async fn repository_combined_status(
+@@ -1788,5 +1843,49 @@ impl LocalReconnectSession {
+     {
+-        self.session
+-            .runtime_request::<cate_protocol::repository_rpc::CombinedStatus>(request)
+-            .await
++        use cate_protocol::{RpcErrorCode, repository_rpc::CombinedStatus};
++
++        let mut attempts = 3;
++        'list: loop {
++            let mut request = request.clone();
++            let mut list = self
++                .session
++                .runtime_request::<CombinedStatus>(&request)
++                .await?;
++            while let Some(next) = list.next.take() {
++                // The runtime ends a page with one of its rows.
++                if list
++                    .rows
++                    .last()
++                    .is_some_and(|row| row.index_path > next.path)
++                    || request
++                        .after
++                        .as_ref()
++                        .is_some_and(|after| after.path >= next.path)
++                {
++                    return Err(DocumentTransportError::Controller(
++                        DocumentConnectionIssue::MalformedReply,
++                    ));
++                }
++                request.after = Some(next);
++                let page = self
++                    .session
++                    .runtime_request::<CombinedStatus>(&request)
++                    .await;
++                match page {
++                    Ok(page) => {
++                        list.rows.extend(page.rows);
++                        list.next = page.next;
++                    }
++                    // The list changed meanwhile.
++                    Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(
++                        error,
++                    ))) if error.code == RpcErrorCode::Conflict && attempts > 1 =>
++                    {
++                        attempts -= 1;
++                        continue 'list;
++                    }
++                    Err(error) => return Err(error),
++                }
++            }
++            return Ok(list);
++        }
+     }
+@@ -1948,3 +2047,3 @@ impl LocalReconnectSession {
+         comparison: &cate_protocol::repository_rpc::Comparison,
+-    ) -> Result<Vec<cate_protocol::repository_rpc::ChangedFile>, DocumentTransportError> {
++    ) -> Result<cate_protocol::repository_rpc::ChangedFileList, DocumentTransportError> {
+         self.session
+diff --git a/crates/cate-desktop/tests/document_session.rs b/crates/cate-desktop/tests/document_session.rs
+index b66ac6736..83ac77c1e 100644
+--- a/crates/cate-desktop/tests/document_session.rs
++++ b/crates/cate-desktop/tests/document_session.rs
+@@ -345,2 +345,3 @@ fn desktop_combined_review_reads_both_patches_and_applies_each_exact_plan() {
+             ignore_whitespace: false,
++            after: None,
+         };
+diff --git a/crates/cate-desktop/src/native_ui/repository.rs b/crates/cate-desktop/src/native_ui/repository.rs
+index 1f1a86dee..512d2e94c 100644
+--- a/crates/cate-desktop/src/native_ui/repository.rs
++++ b/crates/cate-desktop/src/native_ui/repository.rs
+@@ -10,8 +10,8 @@ use cate_protocol::{
+     repository_rpc::{
+-        Branch, BranchCleanupReceipt, BranchInventory, ChangeKind, ChangedFile,
++        Branch, BranchCleanupReceipt, BranchInventory, BranchPosition, ChangeKind, ChangedFile,
+         CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
+         Comparison, DeleteBranchRequest, DiffSide, DiscardPlan, DiscardRequest, FileDiff,
+-        HistoryPage, IndexEdit, IndexEditPlan, InspectPullRequestRequest, LinkedWorktree,
+-        MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeRepositorySelection, WorktreeWatchCursor,
+-        valid_branch_name, valid_commit_message,
++        HistoryPage, IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest,
++        LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeRepositorySelection,
++        WorktreeWatchCursor, valid_branch_name, valid_commit_message,
+     },
+@@ -32,3 +32,10 @@ use gpui_kit::{
+ };
+-use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
++use std::{
++    collections::{BTreeMap, BTreeSet},
++    fmt::Write as _,
++    sync::Arc,
++};
++
++/// Rows of a long changes list that show at once.
++const ROWS_PER_PAGE: usize = 500;
+ 
+@@ -50,3 +57,5 @@ mod remote;
+ pub(super) mod images;
+-use images::{ImagePatch, ImagePreview, ImagePreviews, ImageSide};
++use images::{ImageKey, ImagePatch, ImagePreview, ImagePreviews, ImageSide, LargeText};
++
++const NO_PATCH: (ImagePatch, Option<&FileDiff>) = (ImagePatch::Comparison, None);
+ 
+@@ -61,2 +70,4 @@ pub(super) struct RepositorySnapshot {
+     pub inventory_ready: bool,
++    /// The comparison has more files than `files` holds.
++    pub truncated: bool,
+     pub expanded: BTreeMap<FilePath, ExpandedRepositoryFile>,
+@@ -69,2 +80,4 @@ pub(super) struct RepositorySnapshot {
+     pub discard: Option<RepositoryDiscard>,
++    /// A discard from a row of the Changes list.
++    pub file_discard: Option<FileDiscard>,
+     pub commit: Option<RepositoryCommit>,
+@@ -129,2 +142,12 @@ pub(super) fn branch_cleanup_candidates(
+ 
++fn discardable(kind: ChangeKind) -> bool {
++    matches!(
++        kind,
++        ChangeKind::Modified
++            | ChangeKind::TypeChanged
++            | ChangeKind::Deleted
++            | ChangeKind::Untracked
++    )
++}
++
+ pub(super) fn attached_branch(inventory: &BranchInventory) -> Option<&Branch> {
+@@ -171,2 +194,27 @@ pub(super) enum RepositoryDiscard {
+ 
++/// Discards the working changes of one Changes row. Its confirmation stays
++/// while other files change; the runtime refuses a plan whose file did.
++#[derive(Clone, PartialEq, Eq)]
++pub(super) struct FileDiscard {
++    /// The row in the Changes list.
++    pub key: FilePath,
++    pub state: FileDiscardState,
++}
++
++#[derive(Clone, PartialEq, Eq)]
++pub(super) enum FileDiscardState {
++    Preparing(DiscardRequest),
++    Confirming(Arc<DiscardPlan>),
++    Applying(Arc<DiscardPlan>),
++    Refused(String),
++}
++
++/// What the Changes toolbar does with the shown checkout's remote.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum RemoteOperation {
++    Fetch,
++    Pull,
++    Push,
++}
++
+ #[derive(Clone, PartialEq, Eq)]
+@@ -197,2 +245,3 @@ impl Default for RepositorySnapshot {
+             inventory_ready: false,
++            truncated: false,
+             expanded: BTreeMap::new(),
+@@ -204,2 +253,3 @@ impl Default for RepositorySnapshot {
+             discard: None,
++            file_discard: None,
+             commit: None,
+@@ -259,2 +309,43 @@ impl RepositorySnapshot {
+ 
++    /// Whether the Changes toolbar can run `operation` now. Pull and Push need
++    /// a branch with a commit.
++    pub(super) fn remote_available(&self, operation: RemoteOperation) -> bool {
++        !self.branch_mutating
++            && self.sources.is_none()
++            && self.refresh_error.is_none()
++            && self.combined.as_ref().is_some_and(|combined| {
++                operation == RemoteOperation::Fetch
++                    || (combined.head.is_some() && combined.position.branch.is_some())
++            })
++    }
++
++    /// The Changes rows take an edit: the list is loaded or loading again.
++    pub(super) fn file_edit(&self, key: &FilePath, edit: IndexEdit) -> Option<IndexEditRequest> {
++        if self.index_all.is_some()
++            || self.sources.is_some()
++            || self.refresh_error.is_some()
++            || self.ignore_whitespace
++        {
++            return None;
++        }
++        let row = self.combined.as_ref()?.rows.get(key)?.action(edit)?;
++        Some(IndexEditRequest {
++            path: row.path.clone(),
++            previous_path: row.previous_path.clone(),
++            checkout: self.checkout.clone(),
++            edit,
++        })
++    }
++
++    pub(super) fn file_discard_request(&self, key: &FilePath) -> Option<DiscardRequest> {
++        if self.sources.is_some() || self.refresh_error.is_some() || self.ignore_whitespace {
++            return None;
++        }
++        let row = self.combined.as_ref()?.rows.get(key)?.working.as_ref()?;
++        discardable(row.kind).then(|| DiscardRequest {
++            checkout: self.checkout.clone(),
++            path: row.path.clone(),
++        })
++    }
++
+     /// Legacy offers the copy for a settled comparison with files.
+@@ -367,9 +458,3 @@ impl RepositorySnapshot {
+         // leave out the mode and the content of links and large files.
+-        if !matches!(
+-            kind,
+-            ChangeKind::Modified
+-                | ChangeKind::TypeChanged
+-                | ChangeKind::Deleted
+-                | ChangeKind::Untracked
+-        ) {
++        if !discardable(kind) {
+             return None;
+@@ -408,2 +493,15 @@ pub(super) enum RepositoryAction {
+     },
++    /// Fetch, Pull or Push from the Changes list.
++    ChangesRemote {
++        checkout: Option<WorktreeRepositorySelection>,
++        operation: RemoteOperation,
++    },
++    /// Stage or unstage one row of the Changes list.
++    IndexFile {
++        key: FilePath,
++        edit: IndexEdit,
++    },
++    DiscardFile(FilePath),
++    ConfirmFileDiscard(Arc<DiscardPlan>),
++    DismissFileDiscard,
+     /// The commit card's stash and pop of the shown checkout.
+@@ -495,3 +593,7 @@ pub(super) struct RepositoryPane {
+     diff_views: BTreeMap<FilePath, [Option<RepositoryDiffView>; 2]>,
++    /// The large diffs a person asked for.
++    loaded_diffs: BTreeSet<ImageKey>,
+     diff_scroll: ScrollHandle,
++    /// How many files of a long list show.
++    shown_files: usize,
+     diff_mode: DiffMode,
+@@ -523,2 +625,6 @@ struct RepositoryDiffView {
+     source: FileDiff,
++    /// The text the source leaves out, once it is here.
++    large: Option<Arc<LargeText>>,
++    /// The diff waits for "Load large diff".
++    deferred: bool,
+     state: Result<Option<Entity<DiffState>>, &'static str>,
+@@ -561,3 +667,5 @@ impl RepositoryPane {
+             diff_views: BTreeMap::new(),
++            loaded_diffs: BTreeSet::new(),
+             diff_scroll: ScrollHandle::new(),
++            shown_files: ROWS_PER_PAGE,
+             diff_mode: DiffMode::Split,
+@@ -647,2 +755,3 @@ impl RepositoryPane {
+             self.diff_views.clear();
++            self.loaded_diffs.clear();
+         }
+@@ -650,2 +759,3 @@ impl RepositoryPane {
+             self.diff_scroll.set_offset(point(px(0.0), px(0.0)));
++            self.shown_files = ROWS_PER_PAGE;
+         }
+@@ -1445,3 +1555,5 @@ impl RepositoryPane {
+         let muted = cx.theme().muted_foreground;
+-        let rows = self.snapshot.files.iter().map(|file| {
++        let shown = self.shown_files;
++        let hidden = self.snapshot.files.len().saturating_sub(shown);
++        let rows = self.snapshot.files.iter().take(shown).map(|file| {
+             let combined = self.snapshot.combined.as_ref();
+@@ -1610,4 +1722,6 @@ impl RepositoryPane {
+                         .child(div().flex_1().min_w_0().child(select))
+-                        .children(open),
++                        .children(open)
++                        .children(self.file_actions(&file.path, cx)),
+                 )
++                .children(self.file_discard_prompt(&file.path, cx))
+                 .children(inline)
+@@ -1625,2 +1739,38 @@ impl RepositoryPane {
+             .children(rows);
++        if hidden > 0 {
++            files_view = files_view.child(
++                div()
++                    .flex()
++                    .justify_center()
++                    .p_2()
++                    .child(bind_button_action(
++                        Button::new("repository-more-files")
++                            .ghost()
++                            .small()
++                            .label(format!("Show more files ({hidden} hidden)")),
++                        cx,
++                        move |view, _, cx| {
++                            view.shown_files = shown + ROWS_PER_PAGE;
++                            cx.stop_propagation();
++                            cx.notify();
++                        },
++                    )),
++            );
++        }
++        if self.snapshot.truncated {
++            let notice = format!(
++                "Only the first {} changed files are listed.",
++                self.snapshot.files.len()
++            );
++            files_view = files_view.child(
++                div()
++                    .id("repository-truncated")
++                    .role(Role::Label)
++                    .aria_label(notice.clone())
++                    .p_2()
++                    .text_sm()
++                    .text_color(muted)
++                    .child(notice),
++            );
++        }
+         if let Some(status) = self.snapshot.inventory_notice() {
+@@ -1643,2 +1793,3 @@ impl RepositoryPane {
+             .flex_col()
++            .children(self.changes_bar(cx))
+             .child(self.render_diff_controls(cx))
+@@ -1647,2 +1798,230 @@ impl RepositoryPane {
+ 
++    /// Legacy's line above the changes: the branch, how it stands to its
++    /// upstream, the number of files, and Fetch, Pull and Push.
++    fn changes_bar(&self, cx: &Context<Self>) -> Option<Div> {
++        let combined = self.snapshot.combined.as_ref()?;
++        if self.snapshot.sources.is_some() {
++            return None;
++        }
++        let BranchPosition {
++            branch,
++            ahead,
++            behind,
++        } = &combined.position;
++        let name = match (branch, &combined.head) {
++            (Some(branch), _) => {
++                let name = file_path_label(branch);
++                name.strip_prefix("refs/heads/").unwrap_or(&name).to_owned()
++            }
++            (None, Some(_)) => "HEAD".into(),
++            (None, None) => "…".into(),
++        };
++        let count = |arrow: &str, count: u32| (count > 0).then(|| format!("{arrow}{count}"));
++        let position = [count("↑", *ahead), count("↓", *behind)]
++            .into_iter()
++            .flatten()
++            .collect::<Vec<_>>()
++            .join(" ");
++        let files = match self.snapshot.files.len() {
++            _ if !self.snapshot.inventory_ready && self.snapshot.files.is_empty() => None,
++            1 => Some("1 file changed".to_owned()),
++            files if self.snapshot.truncated => Some(format!("{files}+ files changed")),
++            files => Some(format!("{files} files changed")),
++        };
++        let muted = cx.theme().muted_foreground;
++        let label = |id: &'static str, text: String| {
++            div()
++                .id(id)
++                .role(Role::Label)
++                .aria_label(text.clone())
++                .flex_none()
++                .text_color(muted)
++                .child(text)
++        };
++        let operations = [
++            (RemoteOperation::Fetch, "Fetch".to_owned()),
++            (RemoteOperation::Pull, "Pull".to_owned()),
++            (
++                RemoteOperation::Push,
++                match ahead {
++                    0 => "Push".to_owned(),
++                    ahead => format!("Push ({ahead})"),
++                },
++            ),
++        ];
++        let buttons = operations.map(|(operation, label)| {
++            let checkout = self.snapshot.checkout.clone();
++            bind_button_action(
++                Button::new(format!("repository-changes-{operation:?}"))
++                    .ghost()
++                    .small()
++                    .label(label)
++                    .disabled(!self.snapshot.remote_available(operation)),
++                cx,
++                move |view, _, cx| {
++                    (view.on_action)(RepositoryAction::ChangesRemote {
++                        checkout: checkout.clone(),
++                        operation,
++                    });
++                    cx.stop_propagation();
++                },
++            )
++        });
++        let status = self
++            .snapshot
++            .branch_error
++            .as_ref()
++            .or(self.snapshot.branch_notice.as_ref());
++        Some(
++            div()
++                .flex_none()
++                .flex()
++                .flex_col()
++                .px_4()
++                .py_1()
++                .text_sm()
++                .child(
++                    div()
++                        .flex()
++                        .flex_wrap()
++                        .items_center()
++                        .gap_2()
++                        .child(design::icon(Glyph::GitBranch).small().text_color(muted))
++                        .child(
++                            div()
++                                .id("repository-changes-branch")
++                                .role(Role::Label)
++                                .aria_label(format!("Branch {name}"))
++                                .min_w_0()
++                                .truncate()
++                                .child(name),
++                        )
++                        .when(!position.is_empty(), |row| {
++                            row.child(label("repository-changes-position", position))
++                        })
++                        .children(files.map(|files| label("repository-changes-count", files)))
++                        .child(div().flex_1())
++                        .children(buttons),
++                )
++                .children(
++                    status
++                        .cloned()
++                        .map(|status| label("repository-changes-remote", status)),
++                ),
++        )
++    }
++
++    /// Legacy's icons on a file row.
++    fn file_actions(&self, key: &FilePath, cx: &Context<Self>) -> Vec<Button> {
++        let Some(row) = self
++            .snapshot
++            .combined
++            .as_ref()
++            .and_then(|combined| combined.rows.get(key))
++            .filter(|_| self.snapshot.sources.is_none() && !self.snapshot.ignore_whitespace)
++        else {
++            return Vec::new();
++        };
++        let name = row.label();
++        let mut buttons = Vec::new();
++        let index = |edit, glyph, tooltip: &str| {
++            let key = key.clone();
++            bind_button_action(
++                design::icon_button(
++                    format!("repository-row-{}-{key:?}", index_edit_label(edit)),
++                    glyph,
++                    format!("{} {name}", index_edit_label(edit)),
++                )
++                .tooltip(tooltip.to_owned())
++                .disabled(self.snapshot.file_edit(&key, edit).is_none()),
++                cx,
++                move |view, _, cx| {
++                    (view.on_action)(RepositoryAction::IndexFile {
++                        key: key.clone(),
++                        edit,
++                    });
++                    cx.stop_propagation();
++                },
++            )
++        };
++        if row.action(IndexEdit::Stage).is_some() {
++            buttons.push(index(IndexEdit::Stage, Glyph::Plus, "Stage file"));
++        }
++        if self.snapshot.file_discard_request(key).is_some() {
++            let busy = self.snapshot.file_discard.as_ref().is_some_and(|discard| {
++                matches!(
++                    discard.state,
++                    FileDiscardState::Preparing(_) | FileDiscardState::Applying(_)
++                )
++            });
++            let key = key.clone();
++            buttons.push(bind_button_action(
++                design::icon_button(
++                    format!("repository-row-Discard-{key:?}"),
++                    Glyph::Undo2,
++                    format!("Discard changes to {name}"),
++                )
++                .tooltip("Discard working changes")
++                .disabled(busy),
++                cx,
++                move |view, _, cx| {
++                    (view.on_action)(RepositoryAction::DiscardFile(key.clone()));
++                    cx.stop_propagation();
++                },
++            ));
++        }
++        if row.action(IndexEdit::Unstage).is_some() {
++            buttons.push(index(IndexEdit::Unstage, Glyph::Minus, "Unstage file"));
++        }
++        buttons
++    }
++
++    fn file_discard_prompt(&self, key: &FilePath, cx: &Context<Self>) -> Option<Div> {
++        let discard = self.snapshot.file_discard.as_ref()?;
++        if &discard.key != key {
++            return None;
++        }
++        let prompt = div().flex().items_center().gap_2().px_4().py_1().text_sm();
++        let dismiss = |label: &'static str| {
++            bind_button_action(
++                Button::new("repository-row-discard-cancel")
++                    .small()
++                    .label(label),
++                cx,
++                |view, _, cx| {
++                    (view.on_action)(RepositoryAction::DismissFileDiscard);
++                    cx.stop_propagation();
++                },
++            )
++        };
++        Some(match &discard.state {
++            FileDiscardState::Preparing(_) => return None,
++            FileDiscardState::Applying(_) => prompt.child("Discarding…"),
++            FileDiscardState::Refused(message) => prompt
++                .child(div().flex_1().child(message.clone()))
++                .child(dismiss("Dismiss")),
++            FileDiscardState::Confirming(plan) => {
++                let path = file_path_label(&plan.request.path);
++                let confirm = Arc::clone(plan);
++                prompt
++                    .child(div().flex_1().child(discard_question(&path, &plan.diff)))
++                    .child(dismiss("Cancel"))
++                    .child(bind_button_action(
++                        Button::new("repository-row-discard-confirm")
++                            .small()
++                            .danger()
++                            .label("Discard")
++                            .accessibility_label(format!("Confirm discarding {path}")),
++                        cx,
++                        move |view, _, cx| {
++                            (view.on_action)(RepositoryAction::ConfirmFileDiscard(Arc::clone(
++                                &confirm,
++                            )));
++                            cx.stop_propagation();
++                        },
++                    ))
++            }
++        })
++    }
++
+     fn index_edit_button(&self, path: &FilePath, cx: &Context<Self>) -> Option<Button> {
+@@ -2010,14 +2389,12 @@ impl RepositoryPane {
+                     .enumerate()
+-                    .filter(|(_, (edit, _))| row.action(*edit).is_some())
++                    .filter(|(_, (edit, _))| {
++                        row.action(*edit).is_some()
++                            && (*edit == IndexEdit::Stage || row.conflict().is_none())
++                    })
+                     .map(|(index, (edit, heading))| {
+                         let changed = row.action(edit).expect("visible change area");
+-                        let action = match edit {
+-                            IndexEdit::Stage => "Stage",
+-                            IndexEdit::Unstage => "Unstage",
+-                        };
+-                        let label = format!(
+-                            "{action} {}",
+-                            changed.previous_path.as_ref().map_or_else(
+-                                || file_path_label(&changed.path),
+-                                |previous| format!(
++                        let name = changed.previous_path.as_ref().map_or_else(
++                            || file_path_label(&changed.path),
++                            |previous| {
++                                format!(
+                                     "{} → {}",
+@@ -2025,25 +2402,22 @@ impl RepositoryPane {
+                                     file_path_label(&changed.path)
+-                                ),
+-                            )
+-                        );
+-                        let plan = show_actions.then(|| combined.plan(edit)).flatten();
+-                        let button = show_actions.then(|| match plan {
+-                            Some(RepositoryIndexEdit::Ready(plan)) => {
+-                                let plan = Arc::clone(plan);
+-                                bind_button_action(
+-                                    Button::new(format!("repository-combined-index-{heading}"))
+-                                        .label(action)
+-                                        .accessibility_label(label),
+-                                    cx,
+-                                    move |view, _, cx| {
+-                                        view.apply_index_edit(&plan);
+-                                        cx.stop_propagation();
+-                                    },
+                                 )
+-                            }
+-                            _ => Button::new(format!("repository-combined-index-{heading}"))
+-                                .label(action)
+-                                .accessibility_label(label)
+-                                .disabled(true),
+-                        });
++                            },
++                        );
++                        let edits = match row.conflict() {
++                            Some(_) => vec![IndexEdit::Unstage, IndexEdit::Stage],
++                            None => vec![edit],
++                        };
++                        let edits = edits.into_iter().filter(|_| show_actions);
++                        let buttons: Vec<_> = edits
++                            .clone()
++                            .map(|edit| combined_index_button(combined, edit, &name, cx))
++                            .collect();
++                        let refused: Vec<_> = edits
++                            .filter_map(|edit| match combined.plan(edit) {
++                                Some(RepositoryIndexEdit::Refused(message)) => {
++                                    Some((edit, message.clone()))
++                                }
++                                _ => None,
++                            })
++                            .collect();
+                         let (patch, comparison) = match edit {
+@@ -2094,3 +2468,3 @@ impl RepositoryPane {
+                                     )
+-                                    .children(button),
++                                    .children(buttons),
+                             )
+@@ -2099,40 +2473,23 @@ impl RepositoryPane {
+                             })
+-                            .when_some(
+-                                match plan {
+-                                    Some(RepositoryIndexEdit::Refused(message)) => {
+-                                        Some(message.clone())
+-                                    }
+-                                    _ => None,
+-                                },
+-                                |section, message| {
+-                                    section.child(
+-                                        div()
+-                                            .flex()
+-                                            .items_center()
+-                                            .gap_2()
+-                                            .px_4()
+-                                            .child(
+-                                                div()
+-                                                    .flex_1()
+-                                                    .text_sm()
+-                                                    .text_color(muted)
+-                                                    .child(message),
+-                                            )
+-                                            .child(bind_button_action(
+-                                                Button::new(format!(
+-                                                    "repository-combined-retry-{heading}"
+-                                                ))
+-                                                .label("Retry"),
+-                                                cx,
+-                                                move |view, _, _| {
+-                                                    (view.on_action)(
+-                                                        RepositoryAction::RetryCombinedIndexEdit(
+-                                                            edit,
+-                                                        ),
+-                                                    )
+-                                                },
+-                                            )),
++                            .children(refused.into_iter().map(|(edit, message)| {
++                                let action = index_edit_label(edit);
++                                div()
++                                    .flex()
++                                    .items_center()
++                                    .gap_2()
++                                    .px_4()
++                                    .child(
++                                        div().flex_1().text_sm().text_color(muted).child(message),
+                                     )
+-                                },
+-                            )
++                                    .child(bind_button_action(
++                                        Button::new(format!("repository-combined-retry-{action}"))
++                                            .label("Retry"),
++                                        cx,
++                                        move |view, _, _| {
++                                            (view.on_action)(
++                                                RepositoryAction::RetryCombinedIndexEdit(edit),
++                                            )
++                                        },
++                                    ))
++                            }))
+                             .child(body)
+@@ -2149,2 +2506,4 @@ impl RepositoryPane {
+                     source: Option<&FileDiff>,
++                    large: Option<&Arc<LargeText>>,
++                    loaded: bool,
+                     cx: &mut Context<Self>| {
+@@ -2154,6 +2513,14 @@ impl RepositoryPane {
+             };
+-            if view.as_ref().is_some_and(|view| &view.source == source) {
++            let deferred = large.is_some_and(|large| large.diff.deferred && !loaded);
++            if view.as_ref().is_some_and(|view| {
++                &view.source == source && view.large.as_ref() == large && view.deferred == deferred
++            }) {
+                 return;
+             }
+-            let state = repository_diff::prepare(source, ignore_whitespace).map(|file| {
++            let file = match large {
++                Some(_) if deferred => Ok(None),
++                Some(large) => large.diff.file.clone(),
++                None => repository_diff::prepare(source, ignore_whitespace),
++            };
++            let state = file.map(|file| {
+                 file.map(|file| {
+@@ -2170,2 +2537,4 @@ impl RepositoryPane {
+                 source: source.clone(),
++                large: large.cloned(),
++                deferred,
+                 state,
+@@ -2176,13 +2545,26 @@ impl RepositoryPane {
+             .retain(|path, _| expanded.contains_key(path));
++        self.loaded_diffs
++            .retain(|(path, _)| expanded.contains_key(path));
+         for (path, file) in expanded {
+             let sources = match file {
+-                ExpandedRepositoryFile::Diff(diff) => [Some(diff.as_ref()), None],
+-                ExpandedRepositoryFile::Combined(diff) => {
+-                    [diff.staged.as_ref(), diff.working.as_ref()]
++                ExpandedRepositoryFile::Diff(diff) => {
++                    [(ImagePatch::Comparison, Some(diff.as_ref())), NO_PATCH]
++                }
++                ExpandedRepositoryFile::Combined(diff) => [
++                    (ImagePatch::Staged, diff.staged.as_ref()),
++                    (ImagePatch::Working, diff.working.as_ref()),
++                ],
++                ExpandedRepositoryFile::Loading | ExpandedRepositoryFile::Failed => {
++                    [NO_PATCH, NO_PATCH]
+                 }
+-                ExpandedRepositoryFile::Loading | ExpandedRepositoryFile::Failed => [None, None],
+             };
+             let views = self.diff_views.entry(path.clone()).or_default();
+-            for (view, source) in views.iter_mut().zip(sources) {
+-                sync(view, source, cx);
++            for (view, (patch, source)) in views.iter_mut().zip(sources) {
++                let key = (path.clone(), patch);
++                let large = match self.snapshot.images.get(&key) {
++                    Some(ImagePreview::Text(large)) => Some(large),
++                    _ => None,
++                };
++                let loaded = self.loaded_diffs.contains(&key);
++                sync(view, source, large, loaded, cx);
+             }
+@@ -2217,2 +2599,29 @@ impl RepositoryPane {
+         let preview = self.snapshot.images.get(&(path.clone(), patch))?;
++        let muted = cx.theme().muted_foreground;
++        match preview {
++            ImagePreview::LoadingText => return Some(diff_message("Loading diff…", muted)),
++            ImagePreview::TextUnavailable => return Some(diff_message("Diff unavailable", muted)),
++            ImagePreview::Text(large)
++                if large.diff.deferred && !self.loaded_diffs.contains(&(path.clone(), patch)) =>
++            {
++                let key = (path.clone(), patch);
++                return Some(
++                    div()
++                        .p_4()
++                        .child(bind_button_action(
++                            Button::new(format!("repository-load-large-diff-{key:?}"))
++                                .label("Load large diff"),
++                            cx,
++                            move |view, _, cx| {
++                                view.loaded_diffs.insert(key.clone());
++                                cx.stop_propagation();
++                                cx.notify();
++                            },
++                        ))
++                        .into_any_element(),
++                );
++            }
++            ImagePreview::Text(_) => return None,
++            ImagePreview::Loading | ImagePreview::Ready(_) | ImagePreview::Unavailable => {}
++        }
+         let labels = match comparison {
+@@ -2223,3 +2632,2 @@ impl RepositoryPane {
+         };
+-        let muted = cx.theme().muted_foreground;
+         Some(
+@@ -2245,3 +2653,3 @@ impl RepositoryPane {
+                         },
+-                        ImagePreview::Unavailable => diff_message("Image unavailable", muted),
++                        _ => diff_message("Image unavailable", muted),
+                     };
+@@ -2597,2 +3005,30 @@ fn commit_draft_problem(message: &str) -> Option<&'static str> {
+ 
++fn index_edit_label(edit: IndexEdit) -> &'static str {
++    match edit {
++        IndexEdit::Stage => "Stage",
++        IndexEdit::Unstage => "Unstage",
++    }
++}
++
++/// Stages or unstages the focused file `name` once its plan is ready.
++fn combined_index_button(
++    combined: &CombinedRepository,
++    edit: IndexEdit,
++    name: &str,
++    cx: &Context<RepositoryPane>,
++) -> Button {
++    let action = index_edit_label(edit);
++    let button = Button::new(format!("repository-combined-index-{action}"))
++        .label(action)
++        .accessibility_label(format!("{action} {name}"));
++    let Some(RepositoryIndexEdit::Ready(plan)) = combined.plan(edit) else {
++        return button.disabled(true);
++    };
++    let plan = Arc::clone(plan);
++    bind_button_action(button, cx, move |view, _, cx| {
++        view.apply_index_edit(&plan);
++        cx.stop_propagation();
++    })
++}
++
+ /// Electron's questions. The index has no side of an untracked file.
+@@ -2830,2 +3266,3 @@ mod tests {
+             }],
++            ..Default::default()
+         };
+diff --git a/crates/cate-desktop/src/native_ui/repository_combined.rs b/crates/cate-desktop/src/native_ui/repository_combined.rs
+index 8eb689bf9..9f31418b2 100644
+--- a/crates/cate-desktop/src/native_ui/repository_combined.rs
++++ b/crates/cate-desktop/src/native_ui/repository_combined.rs
+@@ -4,5 +4,5 @@ use cate_protocol::{
+     repository_rpc::{
+-        ChangedFile, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
+-        CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus, IndexEdit,
+-        WorktreeRepositorySelection,
++        BranchPosition, ChangeKind, ChangedFile, CombinedDiffRequest, CombinedFileDiff,
++        CombinedRepositoryStatus, CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus,
++        IndexEdit, WorktreeRepositorySelection,
+     },
+@@ -127,3 +127,3 @@ impl CombinedRow {
+             IndexEdit::Stage => self.working.as_ref(),
+-            IndexEdit::Unstage => self.staged.as_ref(),
++            IndexEdit::Unstage => self.staged.as_ref().or(self.conflict()),
+         }
+@@ -131,2 +131,10 @@ impl CombinedRow {
+ 
++    /// A merge conflict is one change of both areas. Stage records the file
++    /// as its resolution, Unstage goes back to the version of HEAD.
++    pub fn conflict(&self) -> Option<&FileStatus> {
++        self.working
++            .as_ref()
++            .filter(|row| row.kind == ChangeKind::Conflicted)
++    }
++
+     pub fn label(&self) -> String {
+@@ -154,2 +162,5 @@ pub(in crate::native_ui) struct CombinedRepository {
+     pub inventory_net: BTreeMap<FilePath, DiffLineCounts>,
++    /// The checkout's commit and how its branch stands to its upstream.
++    pub head: Option<String>,
++    pub position: BranchPosition,
+     pub staged: Option<Arc<FileDiff>>,
+@@ -166,2 +177,4 @@ impl CombinedRepository {
+         self.inventory_net.clear();
++        self.head = status.head;
++        self.position = status.position.unwrap_or_default();
+         for CombinedStatusRow {
+@@ -219,2 +232,3 @@ impl CombinedRepository {
+ 
++    /// What the row's `action` for this edit shows.
+     pub fn diff(&self, edit: IndexEdit) -> Option<&FileDiff> {
+@@ -222,3 +236,3 @@ impl CombinedRepository {
+             IndexEdit::Stage => self.working.as_deref(),
+-            IndexEdit::Unstage => self.staged.as_deref(),
++            IndexEdit::Unstage => self.staged.as_deref().or(self.working.as_deref()),
+         }
+@@ -244,3 +258,22 @@ mod tests {
+     use super::*;
+-    use cate_protocol::repository_rpc::{ChangeArea, ChangeKind};
++    use cate_protocol::repository_rpc::ChangeArea;
++
++    #[test]
++    fn a_conflicted_file_can_be_staged_and_unstaged() {
++        let working = FileStatus {
++            area: ChangeArea::Working,
++            kind: ChangeKind::Conflicted,
++            path: FilePath::Utf8("both.txt".into()),
++            previous_path: None,
++        };
++        let mut row = CombinedRow {
++            staged: None,
++            working: Some(working.clone()),
++        };
++        for edit in [IndexEdit::Stage, IndexEdit::Unstage] {
++            assert_eq!(row.action(edit), Some(&working));
++        }
++        row.working.as_mut().unwrap().kind = ChangeKind::Modified;
++        assert_eq!(row.action(IndexEdit::Unstage), None);
++    }
+ 
+@@ -276,2 +309,3 @@ mod tests {
+             }],
++            ..Default::default()
+         };
+diff --git a/crates/cate-desktop/src/native_ui/repository_diff.rs b/crates/cate-desktop/src/native_ui/repository_diff.rs
+index 9411b1c45..f61b78a88 100644
+--- a/crates/cate-desktop/src/native_ui/repository_diff.rs
++++ b/crates/cate-desktop/src/native_ui/repository_diff.rs
+@@ -1,3 +1,5 @@
+ use cate_client::{ReviewDiffRows, ReviewDiffRowsError};
+-use cate_protocol::repository_rpc::{DiffSide, FileDiff, MAX_DIFF_HUNKS, comparison_line_chars};
++use cate_protocol::repository_rpc::{
++    DiffHunk, DiffSide, FileDiff, MAX_DIFF_HUNKS, comparison_line_chars,
++};
+ use gix_imara_diff::{Algorithm, Diff, InternedInput};
+@@ -15,3 +17,7 @@ pub(super) fn prepare(
+     };
+-    let mut files = DiffFile::parse(&patch)
++    parse(&patch).map(Some)
++}
++
++fn parse(patch: &str) -> Result<DiffFile, &'static str> {
++    let mut files = DiffFile::parse(patch)
+         .map_err(|_| INVALID_DIFF)?
+@@ -22,3 +28,83 @@ pub(super) fn prepare(
+     }
+-    Ok(Some(file))
++    Ok(file)
++}
++
++/// A diff beyond the limits of an ordinary reply, prepared off the UI thread.
++pub(super) struct LargeDiff {
++    pub file: Result<Option<DiffFile>, &'static str>,
++    /// Electron shows such a diff only after "Load large diff".
++    pub deferred: bool,
++}
++
++/// Electron's limits for a diff that shows by itself.
++const SHOWN_LINES: u64 = 20_000;
++const SHOWN_BYTES: usize = 2 * 1024 * 1024;
++
++pub(super) fn prepare_large(old: DiffSide, new: DiffSide, ignore_whitespace: bool) -> LargeDiff {
++    let diff = FileDiff {
++        old,
++        new,
++        hunks: Some(Vec::new()),
++    };
++    if !matches!(diff.old, DiffSide::Missing | DiffSide::Text { .. })
++        || !matches!(diff.new, DiffSide::Missing | DiffSide::Text { .. })
++    {
++        return LargeDiff {
++            file: Err(unavailable_diff_label(&diff.old, &diff.new)),
++            deferred: false,
++        };
++    }
++    let input = InternedInput::new(text(&diff.old), text(&diff.new));
++    let mut changes = Diff::compute(Algorithm::Histogram, &input);
++    changes.postprocess_lines(&input);
++    let hunks = changes
++        .hunks()
++        .map(|hunk| DiffHunk {
++            old_start: hunk.before.start,
++            old_end: hunk.before.end,
++            new_start: hunk.after.start,
++            new_end: hunk.after.end,
++        })
++        .collect();
++    let diff = FileDiff {
++        hunks: Some(hunks),
++        ..diff
++    };
++    let patch = if ignore_whitespace {
++        whitespace_patch(&diff, usize::MAX)
++    } else if changes.hunks().next().is_none() {
++        Ok(None)
++    } else {
++        whole_patch(&diff).map(Some)
++    };
++    let changed = u64::from(changes.count_additions()) + u64::from(changes.count_removals());
++    let deferred = changed > SHOWN_LINES || changed_bytes(&diff) > SHOWN_BYTES;
++    LargeDiff {
++        file: patch.and_then(|patch| patch.as_deref().map(parse).transpose()),
++        deferred,
++    }
++}
++
++fn changed_bytes(diff: &FileDiff) -> usize {
++    let bytes = |side: &DiffSide, range: fn(&DiffHunk) -> (u32, u32)| {
++        let mut lines = text(side).split_inclusive('\n');
++        let mut position = 0;
++        diff.hunks
++            .iter()
++            .flatten()
++            .map(|hunk| {
++                let (start, end) = range(hunk);
++                let skipped = (start - position) as usize;
++                position = end;
++                lines
++                    .by_ref()
++                    .skip(skipped)
++                    .take((end - start) as usize)
++                    .map(str::len)
++                    .sum::<usize>()
++            })
++            .sum::<usize>()
++    };
++    bytes(&diff.old, |hunk| (hunk.old_start, hunk.old_end))
++        + bytes(&diff.new, |hunk| (hunk.new_start, hunk.new_end))
+ }
+@@ -34,4 +120,8 @@ fn patch(diff: &FileDiff, ignore_whitespace: bool) -> Result<Option<String>, &'s
+     if ignore_whitespace {
+-        return whitespace_patch(diff);
++        return whitespace_patch(diff, MAX_DIFF_HUNKS);
+     }
++    whole_patch(diff).map(Some)
++}
++
++fn whole_patch(diff: &FileDiff) -> Result<String, &'static str> {
+     let mut patch = patch_header(diff);
+@@ -61,3 +151,3 @@ fn patch(diff: &FileDiff, ignore_whitespace: bool) -> Result<Option<String>, &'s
+     }
+-    Ok(Some(patch))
++    Ok(patch)
+ }
+@@ -95,3 +185,3 @@ fn write_hunk_header(
+ 
+-fn whitespace_patch(diff: &FileDiff) -> Result<Option<String>, &'static str> {
++fn whitespace_patch(diff: &FileDiff, limit: usize) -> Result<Option<String>, &'static str> {
+     let old: Vec<_> = text(&diff.old).split_inclusive('\n').collect();
+@@ -110,3 +200,3 @@ fn whitespace_patch(diff: &FileDiff) -> Result<Option<String>, &'static str> {
+     for (index, change) in changes.hunks().enumerate() {
+-        if index == MAX_DIFF_HUNKS {
++        if index == limit {
+             return Err("The whitespace comparison exceeds the changed range limit");
+@@ -210,3 +300,44 @@ mod tests {
+     use super::*;
+-    use cate_protocol::repository_rpc::DiffHunk;
++
++    #[test]
++    fn a_large_diff_loads_by_itself_up_to_electrons_limits() {
++        let text = |lines: u32| DiffSide::Text {
++            text: (0..lines).map(|line| format!("line {line}\n")).collect(),
++        };
++        let small = prepare_large(text(19_000), text(19_010), false);
++        assert!(!small.deferred);
++        assert!(small.file.unwrap().is_some());
++        let same = prepare_large(text(19_000), text(19_000), false);
++        assert!(same.file.unwrap().is_none());
++
++        let many_lines = prepare_large(DiffSide::Missing, text(20_001), false);
++        assert!(many_lines.deferred);
++        assert!(many_lines.file.unwrap().is_some());
++        let long_line = DiffSide::Text {
++            text: "x".repeat(SHOWN_BYTES + 1),
++        };
++        assert!(prepare_large(long_line, DiffSide::Missing, false).deferred);
++
++        // More separate changes than an ordinary reply carries.
++        let every_other = DiffSide::Text {
++            text: (0..4_000)
++                .map(|line| {
++                    if line % 2 == 0 {
++                        format!("line {line}\n")
++                    } else {
++                        format!("other {line}\n")
++                    }
++                })
++                .collect(),
++        };
++        for ignore_whitespace in [false, true] {
++            let file = prepare_large(text(4_000), every_other.clone(), ignore_whitespace).file;
++            assert!(file.unwrap().is_some());
++        }
++        assert!(
++            prepare_large(DiffSide::Binary, text(1), false)
++                .file
++                .is_err()
++        );
++    }
+     use gpui_kit::component::diff::DiffFileStatus;
+diff --git a/crates/cate-desktop/src/native_ui/repository_images.rs b/crates/cate-desktop/src/native_ui/repository_images.rs
+index 6dfff8927..6821682b4 100644
+--- a/crates/cate-desktop/src/native_ui/repository_images.rs
++++ b/crates/cate-desktop/src/native_ui/repository_images.rs
+@@ -1,2 +1,2 @@
+-use super::super::editor_preview_resources::decode_repository_image;
++use super::super::{editor_preview_resources::decode_repository_image, repository_diff};
+ use cate_client::{FileAttachment, FileConnectionIssue, FileReadId};
+@@ -6,3 +6,3 @@ use cate_protocol::{
+     repository_rpc::{
+-        DiffRequest, RepositoryImagePair, RepositoryImageSide, RepositoryRevision,
++        DiffRequest, DiffSide, RepositoryRevision, RepositorySide, RepositorySides,
+         WorktreeRepositorySelection, WorktreeWatchCursor,
+@@ -16,3 +16,3 @@ const BUSY_RETRY: Duration = Duration::from_millis(150);
+ 
+-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+ pub(in crate::native_ui) enum ImagePatch {
+@@ -34,2 +34,6 @@ pub(in crate::native_ui) enum ImagePreview {
+     Ready([ImageSide; 2]),
++    /// Text the ordinary comparison leaves out.
++    Text(Arc<LargeText>),
++    LoadingText,
++    TextUnavailable,
+     Unavailable,
+@@ -50,4 +54,23 @@ pub(in crate::native_ui) struct ImageRequest {
+     pub diff: DiffRequest,
++    /// How to compare text; absent for an image.
++    pub text: Option<TextComparison>,
+ }
+ 
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(in crate::native_ui) struct TextComparison {
++    pub ignore_whitespace: bool,
++}
++
++pub(in crate::native_ui) struct LargeText {
++    pub diff: repository_diff::LargeDiff,
++}
++
++impl PartialEq for LargeText {
++    fn eq(&self, other: &Self) -> bool {
++        std::ptr::eq(self, other)
++    }
++}
++
++impl Eq for LargeText {}
++
+ struct Entry {
+@@ -133,4 +156,5 @@ impl RepositoryImages {
+                 let (send, result) = oneshot::channel();
++                let text = read.request.text;
+                 drop(tokio::task::spawn_blocking(move || {
+-                    let _ = send.send(decode_pair(&file.bytes));
++                    let _ = send.send(decode_pair(&file.bytes, text));
+                 }));
+@@ -155,3 +179,3 @@ impl RepositoryImages {
+             {
+-                match client.read_repository_images_owned(
++                match client.read_repository_sides_owned(
+                     entry.request.checkout.clone(),
+@@ -175,3 +199,10 @@ impl RepositoryImages {
+             .iter()
+-            .map(|(key, entry)| (key.clone(), entry.preview.clone()))
++            .map(|(key, entry)| {
++                let preview = match (&entry.preview, entry.request.text) {
++                    (ImagePreview::Loading, Some(_)) => ImagePreview::LoadingText,
++                    (ImagePreview::Unavailable, Some(_)) => ImagePreview::TextUnavailable,
++                    (preview, _) => preview.clone(),
++                };
++                (key.clone(), preview)
++            })
+             .collect()
+@@ -213,10 +244,16 @@ impl RepositoryImages {
+ 
+-fn decode_pair(bytes: &[u8]) -> ImagePreview {
+-    let Some(pair) = RepositoryImagePair::decode(bytes) else {
++fn decode_pair(bytes: &[u8], text: Option<TextComparison>) -> ImagePreview {
++    let Some(pair) = RepositorySides::decode(bytes) else {
+         return ImagePreview::Unavailable;
+     };
++    if let Some(text) = text {
++        let [old, new] = [pair.old, pair.new].map(text_side);
++        return ImagePreview::Text(Arc::new(LargeText {
++            diff: repository_diff::prepare_large(old, new, text.ignore_whitespace),
++        }));
++    }
+     ImagePreview::Ready([pair.old, pair.new].map(|side| match side {
+-        RepositoryImageSide::Missing => ImageSide::Missing,
+-        RepositoryImageSide::Unavailable => ImageSide::Unavailable,
+-        RepositoryImageSide::Bytes(bytes) => {
++        RepositorySide::Missing => ImageSide::Missing,
++        RepositorySide::Unavailable => ImageSide::Unavailable,
++        RepositorySide::Bytes(bytes) => {
+             decode_repository_image(bytes).map_or(ImageSide::Unavailable, ImageSide::Ready)
+@@ -225 +262,12 @@ fn decode_pair(bytes: &[u8]) -> ImagePreview {
+ }
++
++fn text_side(side: RepositorySide) -> DiffSide {
++    match side {
++        RepositorySide::Missing => DiffSide::Missing,
++        RepositorySide::Unavailable => DiffSide::TooLarge,
++        RepositorySide::Bytes(bytes) if bytes.contains(&0) => DiffSide::Binary,
++        RepositorySide::Bytes(bytes) => {
++            String::from_utf8(bytes).map_or(DiffSide::Binary, |text| DiffSide::Text { text })
++        }
++    }
++}
+diff --git a/crates/cate-desktop/src/native_ui/repository_session.rs b/crates/cate-desktop/src/native_ui/repository_session.rs
+index 438248e5c..bd6159980 100644
+--- a/crates/cate-desktop/src/native_ui/repository_session.rs
++++ b/crates/cate-desktop/src/native_ui/repository_session.rs
+@@ -2,9 +2,9 @@ use super::pull_requests::PullRequests;
+ use super::repository::{
+-    ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RepositoryAction,
+-    RepositoryBranchCleanup, RepositoryBranchDeletion, RepositoryDiscard, RepositoryIndexEdit,
+-    RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
+-    branch_cleanup_candidates,
++    ApplyCommandCopy, ExpandedRepositoryFile, FileDiscard, FileDiscardState, OpenedPullRequestView,
++    RemoteOperation, RepositoryAction, RepositoryBranchCleanup, RepositoryBranchDeletion,
++    RepositoryDiscard, RepositoryIndexEdit, RepositorySnapshot, RepositorySources,
++    WorkingFileAction, attached_branch, branch_cleanup_candidates,
+     combined::{CombinedExpansions, CombinedRepository},
+     file_path_label,
+-    images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages},
++    images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages, TextComparison},
+     worktrees::{PullRequestForm, WorktreeView, can_adopt, can_review, pull_request_intent},
+@@ -295,7 +295,20 @@ impl RepositorySession {
+                            diff: &FileDiff| {
+-            if (is_repository_image(path) || previous_path.is_some_and(is_repository_image))
+-                && [&diff.old, &diff.new]
++            let sides = [&diff.old, &diff.new];
++            let image = is_repository_image(path) || previous_path.is_some_and(is_repository_image);
++            let wants = if image {
++                sides
+                     .into_iter()
+                     .any(|side| matches!(side, DiffSide::Binary | DiffSide::TooLarge))
+-            {
++            } else {
++                // Text beyond the limits of the ordinary comparison: a large
++                // side, or more changes than it carries.
++                let text = |side: &DiffSide| {
++                    matches!(
++                        side,
++                        DiffSide::Missing | DiffSide::Text { .. } | DiffSide::TooLarge
++                    )
++                };
++                diff.hunks.is_none() && sides.into_iter().all(text)
++            };
++            if wants {
+                 wanted.insert(
+@@ -309,2 +322,5 @@ impl RepositorySession {
+                         },
++                        text: (!image).then_some(TextComparison {
++                            ignore_whitespace: snapshot.ignore_whitespace,
++                        }),
+                     },
+@@ -371,2 +387,6 @@ impl RepositorySession {
+             || matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(..)))
++            || matches!(
++                self.file_discard_state(),
++                Some(FileDiscardState::Preparing(_))
++            )
+             || self.preparing()
+@@ -390,2 +410,6 @@ impl RepositorySession {
+             || matches!(self.discard_state(), Some(RepositoryDiscard::Applying(_)))
++            || matches!(
++                self.file_discard_state(),
++                Some(FileDiscardState::Applying(_))
++            )
+     }
+@@ -595,2 +619,65 @@ impl RepositorySession {
+             }
++            RepositoryAction::ChangesRemote {
++                checkout,
++                operation,
++            } if snapshot.checkout == checkout
++                && snapshot.remote_available(operation)
++                && self.source_request.is_none()
++                && self.worktree_request.is_none()
++                && let Some(combined) = &snapshot.combined =>
++            {
++                let branch = || {
++                    let request = PullFastForwardRequest {
++                        checkout,
++                        expected_head: combined.head.clone()?,
++                        expected_branch: combined.position.branch.clone()?,
++                    };
++                    request.valid().then_some(request)
++                };
++                let mutation = match operation {
++                    RemoteOperation::Fetch => {
++                        Some(BranchMutation::Fetch(FetchRemoteRequest { remote: None }))
++                    }
++                    RemoteOperation::Pull => branch().map(BranchMutation::Pull),
++                    RemoteOperation::Push => branch().map(BranchMutation::Push),
++                };
++                if mutation.is_some() {
++                    self.branch_mutation = mutation;
++                    let snapshot = Arc::make_mut(snapshot);
++                    snapshot.branch_mutating = true;
++                    snapshot.branch_error = None;
++                    snapshot.branch_notice = None;
++                }
++            }
++            RepositoryAction::IndexFile { key, edit } => {
++                if self.index_apply.is_none()
++                    && self.index_all.is_none()
++                    && let Some(request) = snapshot.file_edit(&key, edit)
++                {
++                    self.index_all = Some(vec![request]);
++                    Arc::make_mut(snapshot).index_all = Some(edit);
++                }
++            }
++            RepositoryAction::DiscardFile(key) => {
++                if let Some(request) = snapshot.file_discard_request(&key) {
++                    Arc::make_mut(snapshot).file_discard = Some(FileDiscard {
++                        key,
++                        state: FileDiscardState::Preparing(request),
++                    });
++                }
++            }
++            RepositoryAction::ConfirmFileDiscard(plan) => {
++                let current = snapshot.file_discard.as_ref().is_some_and(|discard| {
++                    matches!(&discard.state, FileDiscardState::Confirming(current)
++                        if Arc::ptr_eq(current, &plan))
++                        && snapshot.file_discard_request(&discard.key).as_ref()
++                            == Some(&plan.request)
++                });
++                if current && let Some(discard) = &mut Arc::make_mut(snapshot).file_discard {
++                    discard.state = FileDiscardState::Applying(plan);
++                }
++            }
++            RepositoryAction::DismissFileDiscard => {
++                Arc::make_mut(snapshot).file_discard = None;
++            }
+             RepositoryAction::Stash {
+@@ -1528,2 +1615,52 @@ impl RepositorySession {
+ 
++    fn file_discard_state(&self) -> Option<&FileDiscardState> {
++        match &self.screen {
++            RepositoryScreen::Open(snapshot) => {
++                snapshot.file_discard.as_ref().map(|discard| &discard.state)
++            }
++            _ => None,
++        }
++    }
++
++    async fn prepare_file_discard(
++        &mut self,
++        client: &mut LocalReconnectSession,
++        request: DiscardRequest,
++    ) {
++        if !self.current_connection(client) {
++            self.reconcile(Some(client));
++            return;
++        }
++        let result = client.repository_prepare_discard(&request).await;
++        if !self.current_connection(client) {
++            self.reconcile(Some(client));
++        } else if matches!(&result, Err(error) if access_withdrawn(error)) {
++            self.retire();
++            client.refresh_trust();
++        } else {
++            self.accept_file_discard(&request, result);
++        }
++    }
++
++    fn accept_file_discard(
++        &mut self,
++        request: &DiscardRequest,
++        result: Result<DiscardPlan, DocumentTransportError>,
++    ) {
++        if let RepositoryScreen::Open(snapshot) = &mut self.screen
++            && let Some(discard) = &mut Arc::make_mut(snapshot).file_discard
++            && matches!(&discard.state, FileDiscardState::Preparing(current) if current == request)
++        {
++            discard.state = match result {
++                Ok(plan) if plan.request == *request => {
++                    FileDiscardState::Confirming(Arc::new(plan))
++                }
++                Ok(_) => FileDiscardState::Refused("This file changed. Try again.".into()),
++                Err(error) => {
++                    FileDiscardState::Refused(format!("Could not prepare this discard. {error}"))
++                }
++            };
++        }
++    }
++
+     fn set_discard_state(&mut self, state: Option<RepositoryDiscard>) {
+@@ -1910,2 +2047,6 @@ impl RepositorySession {
+         }
++        if let Some(FileDiscardState::Preparing(request)) = self.file_discard_state().cloned() {
++            self.prepare_file_discard(client, request).await;
++            return;
++        }
+         if let Some(request) = self.apply_command.clone() {
+@@ -2091,7 +2232,12 @@ impl RepositorySession {
+             );
+-        if pulling || (changes_checkout && result.is_ok()) {
+-            self.compare(Comparison::Working);
+-            self.refresh_after_git();
++        // Fetch, Pull and Push of the Changes list keep it.
++        let in_changes = matches!(&self.screen, RepositoryScreen::Open(snapshot)
++            if snapshot.combined.is_some() && snapshot.sources.is_none());
++        if !in_changes {
++            if pulling || (changes_checkout && result.is_ok()) {
++                self.compare(Comparison::Working);
++                self.refresh_after_git();
++            }
++            self.request_source(SourceRequest::Branches);
+         }
+-        self.request_source(SourceRequest::Branches);
+         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
+@@ -2139,2 +2285,3 @@ impl RepositorySession {
+                 ignore_whitespace: snapshot.ignore_whitespace,
++                after: None,
+             };
+@@ -2212,3 +2359,10 @@ impl RepositorySession {
+         };
++        snapshot.truncated = status.truncated;
+         snapshot.files = combined.replace_inventory(status);
++        if let Some(discard) = &snapshot.file_discard
++            && !matches!(discard.state, FileDiscardState::Refused(_))
++            && !combined.rows.contains_key(&discard.key)
++        {
++            snapshot.file_discard = None;
++        }
+         self.combined_expansions.retain_keys(&combined.rows);
+@@ -2359,2 +2513,3 @@ impl RepositorySession {
+         let snapshot = Arc::make_mut(snapshot);
++        snapshot.truncated = self.review.truncated();
+         snapshot.inventory_ready = ready;
+@@ -2430,2 +2585,3 @@ mod tests {
+     mod phase2_repository_client_flows;
++    mod changes_list;
+     mod phase2_repository_client_status;
+@@ -2766,2 +2922,3 @@ mod tests {
+             ],
++            ..Default::default()
+         });
+@@ -2801,2 +2958,3 @@ mod tests {
+             ],
++            ..Default::default()
+         });
+@@ -2859,2 +3017,3 @@ mod tests {
+             }],
++            ..Default::default()
+         };
+@@ -2942,2 +3101,3 @@ mod tests {
+                 }],
++                ..Default::default()
+             };
+@@ -3384,2 +3544,3 @@ mod tests {
+             changes: vec![],
++            truncated: false,
+         };
+diff --git a/crates/cate-desktop/src/native_ui/repository_session/changes.rs b/crates/cate-desktop/src/native_ui/repository_session/changes.rs
+index 3d587ed05..a36cd67fc 100644
+--- a/crates/cate-desktop/src/native_ui/repository_session/changes.rs
++++ b/crates/cate-desktop/src/native_ui/repository_session/changes.rs
+@@ -10,3 +10,3 @@ use crate::native_ui::{
+     background::Background,
+-    repository::{RepositoryDiscard, RepositoryIndexEdit, RepositorySources},
++    repository::{FileDiscardState, RepositoryDiscard, RepositoryIndexEdit, RepositorySources},
+ };
+@@ -151,2 +151,10 @@ impl RepositorySession {
+         }
++        if let Some(FileDiscardState::Applying(plan)) = self.file_discard_state().cloned() {
++            if let RepositoryScreen::Open(snapshot) = &mut self.screen {
++                Arc::make_mut(snapshot).file_discard = None;
++            }
++            return Some(Box::pin(async move {
++                Answer::Discard(requests.call::<rpc::ApplyDiscard>(&plan).await)
++            }));
++        }
+         match self.worktree_request.clone()? {
+diff --git a/crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_status.rs b/crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_status.rs
+index c88b84cac..01afd990f 100644
+--- a/crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_status.rs
++++ b/crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_status.rs
+@@ -49,2 +49,3 @@ fn a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows() {
+             changes: vec![change.clone()],
++            truncated: false,
+         },
+@@ -60,2 +61,3 @@ fn a_failed_primary_watch_reports_the_error_and_keeps_confirmed_changed_rows() {
+         }],
++        ..Default::default()
+     }));
+@@ -96,2 +98,3 @@ fn an_answered_non_repository_inventory_ends_the_initial_pending_state() {
+             changes: vec![],
++            truncated: false,
+         },
+@@ -102,2 +105,3 @@ fn an_answered_non_repository_inventory_ends_the_initial_pending_state() {
+         rows: vec![],
++        ..Default::default()
+     }));
+diff --git a/crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs b/crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/cate-desktop/src/native_ui/repository_session/tests/changes_list.rs
+@@ -0,0 +1,192 @@
++//! The Changes list: its branch line, and Stage, Unstage and Discard on rows.
++use super::super::*;
++use cate_protocol::repository_rpc::{
++    BranchPosition, ChangeArea, ChangeKind, CombinedStatusRow, FileStatus,
++};
++
++fn path(name: &str) -> FilePath {
++    FilePath::Utf8(name.into())
++}
++
++fn list(names: &[&str]) -> CombinedRepositoryStatus {
++    CombinedRepositoryStatus {
++        repository_present: true,
++        head: Some("a".repeat(40)),
++        position: Some(BranchPosition {
++            branch: Some(path("refs/heads/main")),
++            ahead: 2,
++            behind: 1,
++        }),
++        rows: names
++            .iter()
++            .map(|name| CombinedStatusRow {
++                index_path: path(name),
++                staged: None,
++                working: Some(FileStatus {
++                    path: path(name),
++                    previous_path: None,
++                    area: ChangeArea::Working,
++                    kind: ChangeKind::Modified,
++                }),
++                net: None,
++            })
++            .collect(),
++        ..Default::default()
++    }
++}
++
++fn changes(names: &[&str]) -> RepositorySession {
++    let mut session = RepositorySession {
++        epoch: Some(EpochId::new("changes-list").unwrap()),
++        screen: RepositoryScreen::Open(Arc::new(RepositorySnapshot::default())),
++        ..RepositorySession::default()
++    };
++    session.act(RepositoryAction::CompareCombined);
++    session.accept_combined_status(list(names));
++    session
++}
++
++fn shown(session: &RepositorySession) -> &RepositorySnapshot {
++    match session.screen() {
++        RepositoryScreen::Open(snapshot) => snapshot,
++        _ => panic!("repository view"),
++    }
++}
++
++#[test]
++fn pull_and_push_bind_the_shown_branch_and_leave_the_list_open() {
++    for operation in [
++        RemoteOperation::Fetch,
++        RemoteOperation::Pull,
++        RemoteOperation::Push,
++    ] {
++        let mut session = changes(&["file"]);
++        session.act(RepositoryAction::ChangesRemote {
++            checkout: None,
++            operation,
++        });
++        let mutation = session.branch_mutation.take().unwrap();
++        let expected = PullFastForwardRequest {
++            checkout: None,
++            expected_head: "a".repeat(40),
++            expected_branch: path("refs/heads/main"),
++        };
++        assert_eq!(
++            mutation,
++            match operation {
++                RemoteOperation::Fetch =>
++                    BranchMutation::Fetch(FetchRemoteRequest { remote: None }),
++                RemoteOperation::Pull => BranchMutation::Pull(expected),
++                RemoteOperation::Push => BranchMutation::Push(expected),
++            }
++        );
++        assert!(!shown(&session).remote_available(operation));
++
++        // A failure is told beside the list, which stays.
++        let refused = DocumentTransportError::Io(std::io::Error::other("no route"));
++        session.finish_branch_mutation(&mutation, Err(refused));
++        let snapshot = shown(&session);
++        assert!(snapshot.combined.is_some() && snapshot.sources.is_none());
++        assert!(snapshot.branch_error.as_ref().unwrap().contains("no route"));
++        assert!(session.source_request.is_none());
++        assert!(shown(&session).remote_available(operation));
++    }
++}
++
++#[test]
++fn a_detached_head_can_only_fetch() {
++    let mut session = changes(&[]);
++    let mut detached = list(&[]);
++    detached.position = Some(BranchPosition::default());
++    session.accept_combined_status(detached);
++    assert!(shown(&session).remote_available(RemoteOperation::Fetch));
++    for operation in [RemoteOperation::Pull, RemoteOperation::Push] {
++        session.act(RepositoryAction::ChangesRemote {
++            checkout: None,
++            operation,
++        });
++        assert!(session.branch_mutation.is_none());
++    }
++}
++
++#[test]
++fn a_row_is_staged_without_being_expanded() {
++    let mut session = changes(&["one", "two"]);
++    session.act(RepositoryAction::IndexFile {
++        key: path("two"),
++        edit: IndexEdit::Stage,
++    });
++    let requests = session.index_all.clone().unwrap();
++    assert_eq!(requests.len(), 1);
++    assert_eq!(requests[0].path, path("two"));
++    // One change at a time, and a row only offers what it has.
++    assert!(
++        shown(&session)
++            .file_edit(&path("one"), IndexEdit::Stage)
++            .is_none()
++    );
++    session.index_all = None;
++    session.finish_index_all(None);
++    assert!(
++        shown(&session)
++            .file_edit(&path("one"), IndexEdit::Stage)
++            .is_some()
++    );
++    assert!(
++        shown(&session)
++            .file_edit(&path("one"), IndexEdit::Unstage)
++            .is_none()
++    );
++}
++
++#[test]
++fn a_row_discard_asks_first_and_stays_open_while_other_files_change() {
++    let mut session = changes(&["keep", "lose"]);
++    session.act(RepositoryAction::DiscardFile(path("lose")));
++    let Some(FileDiscardState::Preparing(request)) = session.file_discard_state().cloned() else {
++        panic!("a plan is prepared first");
++    };
++    assert_eq!(request.path, path("lose"));
++    assert!(!session.mutating_repository_file());
++    let plan = DiscardPlan {
++        request: request.clone(),
++        observation: [0; 32],
++        diff: FileDiff {
++            old: DiffSide::TooLarge,
++            new: DiffSide::TooLarge,
++            hunks: None,
++        },
++    };
++    session.accept_file_discard(&request, Ok(plan));
++    let Some(FileDiscardState::Confirming(plan)) = session.file_discard_state().cloned() else {
++        panic!("a person confirms the plan");
++    };
++    assert!(!session.mutating_repository_file());
++
++    session.observe_primary(RepositoryRevision {
++        epoch: EpochId::new("changes-list").unwrap(),
++        status: 2,
++        content: 2,
++    });
++    session.accept_combined_status(list(&["keep", "lose", "new"]));
++    session.act(RepositoryAction::ConfirmFileDiscard(plan));
++    assert!(matches!(
++        session.file_discard_state(),
++        Some(FileDiscardState::Applying(_))
++    ));
++    assert!(session.mutating_repository_file());
++}
++
++#[test]
++fn a_row_discard_ends_with_its_change_or_its_cancel() {
++    let mut session = changes(&["keep", "lose"]);
++    session.act(RepositoryAction::DiscardFile(path("lose")));
++    session.accept_combined_status(list(&["keep"]));
++    assert!(session.file_discard_state().is_none());
++    session.act(RepositoryAction::DiscardFile(path("lose")));
++    assert!(session.file_discard_state().is_none());
++    session.act(RepositoryAction::DiscardFile(path("keep")));
++    session.act(RepositoryAction::DismissFileDiscard);
++    assert!(session.file_discard_state().is_none());
++    assert!(!session.mutating_repository_file());
++}
+diff --git a/crates/cate-engine/src/local_runtime.rs b/crates/cate-engine/src/local_runtime.rs
+index 894cb92b0..915c2fe4b 100644
+--- a/crates/cate-engine/src/local_runtime.rs
++++ b/crates/cate-engine/src/local_runtime.rs
+@@ -571,2 +586,3 @@ impl LocalRuntime {
+                             files.clone(), scope.clone(), client.as_ref(), service_trust.clone(),
++                            service_sessions.clone(),
+                         ),

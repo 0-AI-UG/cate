@@ -1,0 +1,316 @@
+diff --git a/crates/cate-engine/src/file_rpc/search.rs b/crates/cate-engine/src/file_rpc/search.rs
+index 0f1966acb..f0d222fe8 100644
+--- a/crates/cate-engine/src/file_rpc/search.rs
++++ b/crates/cate-engine/src/file_rpc/search.rs
+@@ -1,4 +1,4 @@
+-use super::{FileService, error, output, read_error, resource_error};
++use super::{FileService, error, order::EXCLUDED_NAMES, output, read_error, resource_error};
+ use crate::workspace::native_path;
+ use crate::{TrustError, TrustHandle};
+ use cate_foundation::{ConfinedDirectory, DirectoryEntryKind};
+@@ -6,8 +6,8 @@ use cate_model::{TextSearch, TextSearchOptions};
+ use cate_protocol::file_rpc::{
+     FileEntryKind, FilePath, MAX_FILE_PATH_UNITS, Search as SearchMethod,
+     search::{
+-        ContentMatch, MAX_SEARCH_EXCLUDE_BYTES, MAX_SEARCH_SNIPPET_BYTES, Search, SearchMatch,
+-        SearchMode, SearchResult,
++        ContentMatch, MAX_SEARCH_EXCLUDE_BYTES, MAX_SEARCH_MATCHES, MAX_SEARCH_SNIPPET_BYTES,
++        Search, SearchMatch, SearchMode, SearchResult,
+     },
+ };
+ use cate_protocol::trust_rpc::{TrustCursor, TrustHealth};
+@@ -28,20 +28,22 @@ use std::{
+ mod stream;
+ pub(super) use stream::Streams;
+ 
++/// How long a search may walk that answers at once, or in batches.
+ const WALK_DEADLINE: Duration = Duration::from_secs(3);
+-const MAX_VISITED_ENTRIES: usize = 16_384;
++const STREAM_DEADLINE: Duration = Duration::from_secs(15);
++const MAX_VISITED_ENTRIES: usize = 1_000_000;
+ const MAX_DEPTH: usize = 32;
+-const MAX_FILE_BYTES: usize = 256 * 1024;
+-const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
++const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
++const MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024 * 1024;
+ const PAGE_ENTRIES: usize = 32;
+ const PAGE_NAME_BYTES: usize = 8192;
+-const MAX_IGNORE_FILE_BYTES: usize = 16 * 1024;
+-const MAX_TOTAL_IGNORE_BYTES: usize = 1024 * 1024;
+-const MAX_ACTIVE_IGNORE_PATTERNS: usize = 256;
++const MAX_IGNORE_FILE_BYTES: usize = 256 * 1024;
++const MAX_TOTAL_IGNORE_BYTES: usize = 16 * 1024 * 1024;
++const MAX_ACTIVE_IGNORE_PATTERNS: usize = 8192;
+ 
+ impl FileService {
+     pub(super) async fn search(&self, request: Search) -> Reply {
+-        if !request.valid() {
++        if !request.valid() || request.max_matches > MAX_SEARCH_MATCHES {
+             return error(RpcErrorCode::InvalidRequest, "invalid workspace search");
+         }
+         if let Err(reply) = content_matcher(&request) {
+@@ -157,7 +159,9 @@ fn scan(
+     check: impl Fn() -> Result<(), Halt>,
+ ) -> Result<SearchResult, Halt> {
+     let mut matches = Vec::new();
+-    let truncated = scan_matches(directory, request, check, |row| matches.push(row))?;
++    let truncated = scan_matches(directory, request, WALK_DEADLINE, check, |row| {
++        matches.push(row)
++    })?;
+     Ok(SearchResult { matches, truncated })
+ }
+ 
+@@ -194,6 +198,7 @@ fn globs(globs: &[String]) -> Vec<Pattern> {
+ fn scan_matches(
+     directory: &ConfinedDirectory,
+     request: &Search,
++    time: Duration,
+     check: impl Fn() -> Result<(), Halt>,
+     mut emit: impl FnMut(SearchMatch),
+ ) -> Result<bool, Halt> {
+@@ -237,7 +242,7 @@ fn scan_matches(
+         includes: globs(&request.includes),
+         ignores: Vec::new(),
+         remaining_ignore_bytes: MAX_TOTAL_IGNORE_BYTES,
+-        deadline: Instant::now() + WALK_DEADLINE,
++        deadline: Instant::now() + time,
+         check,
+         visited: 0,
+         remaining_bytes: MAX_TOTAL_BYTES,
+@@ -604,20 +609,7 @@ fn excluded_name(name: &[u8], request: &Search) -> bool {
+     };
+     (!allows_dot && name.starts_with(b"."))
+         || name.eq_ignore_ascii_case(b".git")
+-        || (request.respect_ignore
+-            && [
+-                b".DS_Store".as_slice(),
+-                b".Trash",
+-                b"node_modules",
+-                b"__pycache__",
+-                b".npm",
+-                b".cache",
+-                b".build",
+-                b".swiftpm",
+-                b"DerivedData",
+-                b"Pods",
+-            ]
+-            .contains(&name))
++        || (request.respect_ignore && EXCLUDED_NAMES.contains(&name))
+ }
+ 
+ fn content(index: usize, line: &str, start: usize, length: usize) -> ContentMatch {
+diff --git a/crates/cate-engine/src/file_rpc/search/stream.rs b/crates/cate-engine/src/file_rpc/search/stream.rs
+index 12c8e8d56..d045ad3e0 100644
+--- a/crates/cate-engine/src/file_rpc/search/stream.rs
++++ b/crates/cate-engine/src/file_rpc/search/stream.rs
+@@ -1,12 +1,12 @@
+ use super::{
+-    FileService, Halt, Search, SearchMatch, SearchMode, TrustCursor, check_search_running, error,
+-    output, resource_error, scan_matches, trusted_cursor,
++    FileService, Halt, STREAM_DEADLINE, Search, SearchMatch, SearchMode, TrustCursor,
++    check_search_running, error, output, resource_error, scan_matches, trusted_cursor,
+ };
+ use cate_protocol::{
+-    Reply, RpcErrorCode,
++    MAX_CONTROL_BYTES, Reply, RpcErrorCode,
+     file_rpc::{
+         self as rpc,
+-        search::{Batch, Cancel, MAX_SEARCH_BATCH_MATCHES, MAX_SEARCH_MATCHES, Poll, Start},
++        search::{Batch, Cancel, MAX_SEARCH_BATCH_MATCHES, MAX_STREAMED_MATCHES, Poll, Start},
+     },
+ };
+ use std::{
+@@ -20,6 +20,8 @@ use std::{
+ use tokio::sync::watch;
+ 
+ const POLL_WAIT: Duration = Duration::from_millis(250);
++/// What the matches of one batch may take in its frame.
++const MAX_BATCH_BYTES: usize = MAX_CONTROL_BYTES / 2;
+ 
+ /// Closed search IDs fenced exactly; older ones fall below the floor.
+ const MAX_FENCED_SEARCHES: usize = 2 * rpc::MAX_FILE_VIEWS;
+@@ -127,6 +129,7 @@ impl FileService {
+                     scan_matches(
+                         owner.search_directory(),
+                         &worker.request,
++                        STREAM_DEADLINE,
+                         || check_search_running(&worker.stopped, &trust, worker.trust.as_ref()),
+                         |row| worker.found(row),
+                     )
+@@ -144,7 +147,7 @@ impl FileService {
+         if self.bulk.is_none() {
+             return unauthorized();
+         }
+-        if request.search == 0 || request.after > MAX_SEARCH_MATCHES {
++        if request.search == 0 || request.after > MAX_STREAMED_MATCHES {
+             return error(RpcErrorCode::InvalidRequest, "invalid search poll request");
+         }
+         let slot = {
+@@ -271,7 +274,16 @@ impl Slot {
+                 "search offset exceeds published matches",
+             ));
+         }
+-        let end = (offset + MAX_SEARCH_BATCH_MATCHES).min(progress.matches.len());
++        let mut bytes = 0;
++        let fitting = progress.matches[offset..]
++            .iter()
++            .take(MAX_SEARCH_BATCH_MATCHES)
++            .take_while(|row| {
++                bytes += serde_json::to_vec(row).map_or(MAX_BATCH_BYTES, |row| row.len() + 1);
++                bytes <= MAX_BATCH_BYTES
++            })
++            .count();
++        let end = offset + fitting;
+         let done = end == progress.matches.len() && progress.terminal.is_some();
+         Ok(Batch {
+             search: self.search,
+@@ -342,9 +354,11 @@ mod tests {
+     fn streaming_scan_exposes_matches_before_completion_and_keeps_replay_prefix() {
+         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+         let workspace = run.root().canonicalize().unwrap();
+-        fs::write(workspace.join("source.txt"), "needle\n".repeat(12)).unwrap();
++        fs::write(workspace.join("source.txt"), "needle\n".repeat(300)).unwrap();
+         let directory = ConfinedDirectory::open(&workspace).unwrap();
+-        let slot = Slot::new(start(7), None);
++        let mut search = start(7);
++        search.request.max_matches = MAX_STREAMED_MATCHES;
++        let slot = Slot::new(search, None);
+ 
+         thread::scope(|scope| {
+             let (found, rows) = channel();
+@@ -355,6 +369,7 @@ mod tests {
+                 let result = scan_matches(
+                     &directory,
+                     &slot.request,
++                    STREAM_DEADLINE,
+                     || Ok(()),
+                     |row| {
+                         slot.found(row);
+@@ -379,7 +394,7 @@ mod tests {
+             assert_eq!(replay.next, MAX_SEARCH_BATCH_MATCHES as u16);
+             assert_eq!(replay.matches[0], partial.matches[0]);
+             let remaining = slot.batch(replay.next, &slot.progress.borrow()).unwrap();
+-            assert_eq!(remaining.next, 12);
++            assert_eq!(remaining.next, 300);
+             assert_eq!(
+                 remaining
+                     .matches
+@@ -389,13 +404,43 @@ mod tests {
+                     .as_ref()
+                     .unwrap()
+                     .line,
+-                9
++                257
+             );
+             assert!(remaining.done);
+             assert!(!remaining.truncated);
+         });
+     }
+ 
++    #[test]
++    fn a_batch_of_the_largest_matches_fits_its_frame() {
++        use cate_protocol::{
++            Message,
++            file_rpc::search::{ContentMatch, MAX_SEARCH_SNIPPET_BYTES},
++        };
++        let slot = Slot::new(start(7), None);
++        for _ in 0..MAX_SEARCH_BATCH_MATCHES {
++            slot.found(SearchMatch {
++                path: FilePath::UnixBytes(vec![255; rpc::MAX_FILE_PATH_UNITS]),
++                kind: FileEntryKind::File,
++                content: Some(ContentMatch {
++                    line: u32::MAX,
++                    snippet: "\u{1f}".repeat(MAX_SEARCH_SNIPPET_BYTES),
++                    snippet_start: u32::MAX,
++                    match_start: 0,
++                    match_end: 1,
++                }),
++            });
++        }
++        slot.finish(Ok(false));
++        let batch = slot.batch(0, &slot.progress.borrow()).unwrap();
++        assert!(batch.next > 1 && !batch.done);
++        let message = Message::Response {
++            id: u64::MAX,
++            reply: output::<rpc::SearchPoll>(&batch),
++        };
++        assert!(serde_json::to_vec(&message).unwrap().len() <= MAX_CONTROL_BYTES);
++    }
++
+     #[test]
+     fn legacy_streaming_search_preserves_unicode_paths_and_exact_match_ranges() {
+         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+@@ -409,7 +454,13 @@ mod tests {
+         fs::write(workspace.join("unmatched.ts"), "outside the result\n").unwrap();
+         let directory = ConfinedDirectory::open(&workspace).unwrap();
+         let slot = Slot::new(start(7), None);
+-        let result = scan_matches(&directory, &slot.request, || Ok(()), |row| slot.found(row));
++        let result = scan_matches(
++            &directory,
++            &slot.request,
++            STREAM_DEADLINE,
++            || Ok(()),
++            |row| slot.found(row),
++        );
+         slot.finish(result.map_err(Halt::reply));
+ 
+         let batch = slot.batch(0, &slot.progress.borrow()).unwrap();
+@@ -449,7 +500,13 @@ mod tests {
+         let mut search = start(7);
+         search.request.max_matches = 1;
+         let slot = Slot::new(search, None);
+-        let result = scan_matches(&directory, &slot.request, || Ok(()), |row| slot.found(row));
++        let result = scan_matches(
++            &directory,
++            &slot.request,
++            STREAM_DEADLINE,
++            || Ok(()),
++            |row| slot.found(row),
++        );
+         slot.finish(result.map_err(Halt::reply));
+ 
+         let batch = slot.batch(0, &slot.progress.borrow()).unwrap();
+diff --git a/crates/cate-protocol/src/file_rpc/search.rs b/crates/cate-protocol/src/file_rpc/search.rs
+index b1318715c..672b67f6b 100644
+--- a/crates/cate-protocol/src/file_rpc/search.rs
++++ b/crates/cate-protocol/src/file_rpc/search.rs
+@@ -2,8 +2,11 @@ use super::{FileEntryKind, FilePath};
+ use serde::{Deserialize, Serialize};
+ 
+ pub const MAX_SEARCH_QUERY_BYTES: usize = 256;
++/// Matches of a search that answers in one reply.
+ pub const MAX_SEARCH_MATCHES: u16 = 48;
+-pub const MAX_SEARCH_BATCH_MATCHES: usize = 8;
++/// Matches of a search that answers in batches.
++pub const MAX_STREAMED_MATCHES: u16 = 2000;
++pub const MAX_SEARCH_BATCH_MATCHES: usize = 256;
+ pub const MAX_SEARCH_SNIPPET_BYTES: usize = 512;
+ pub const MAX_SEARCH_EXCLUDES: usize = 32;
+ pub const MAX_SEARCH_EXCLUDE_BYTES: usize = 256;
+@@ -66,7 +69,7 @@ impl Search {
+         (self.mode == SearchMode::Path || !self.query.is_empty())
+             && self.query.len() <= MAX_SEARCH_QUERY_BYTES
+             && !self.query.contains(['\0', '\r', '\n'])
+-            && (1..=MAX_SEARCH_MATCHES).contains(&self.max_matches)
++            && (1..=MAX_STREAMED_MATCHES).contains(&self.max_matches)
+             && self.scope.as_ref().is_none_or(valid_scope)
+             && valid_globs(&self.excludes)
+             && valid_globs(&self.includes)
+@@ -253,17 +256,5 @@ mod tests {
+             .unwrap(),
+         };
+         assert!(serde_json::to_vec(&message).unwrap().len() <= MAX_CONTROL_BYTES);
+-        let message = Message::Response {
+-            id: u64::MAX,
+-            reply: file_rpc::SearchPoll::reply(&Batch {
+-                search: u64::MAX,
+-                next: MAX_SEARCH_MATCHES,
+-                matches: vec![row; MAX_SEARCH_BATCH_MATCHES],
+-                done: true,
+-                truncated: true,
+-            })
+-            .unwrap(),
+-        };
+-        assert!(serde_json::to_vec(&message).unwrap().len() <= MAX_CONTROL_BYTES);
+     }
+ }
