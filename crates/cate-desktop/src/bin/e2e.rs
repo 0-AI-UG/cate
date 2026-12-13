@@ -186,6 +186,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    #[cfg(all(target_os = "macos", not(feature = "native-ui")))]
+    if std::env::var_os(cate_desktop::e2e_channel::driver::DRIVER_ENV).is_some() {
+        eprintln!(
+            "cate-desktop-e2e: built without the native-ui feature, so there is no app to \
+             drive. Another Cargo build in this target directory may have replaced it. Build \
+             it again with --features e2e,native-ui."
+        );
+        return ExitCode::FAILURE;
+    }
     #[cfg(unix)]
     {
         let boot = tokio::runtime::Builder::new_current_thread()

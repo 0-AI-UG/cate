@@ -76,6 +76,18 @@ list, a window image and the app's log to the directory named in its message.
 Read the tree first: a missing or disabled element, or focus on another element,
 usually explains the failure. Retain each test attempt's own outcome.
 
+The driver also runs while the display sleeps and the session is locked, so
+tests can run overnight. macOS stops the app's frames then, so the driver asks
+for them itself, and nothing wakes or unlocks the Mac. macOS composes no window
+image either: the evidence holds `no-window-image.txt` with the reason instead
+of `window.png`. Such a run checks the accessibility tree, the app's behaviour
+and the bytes on disk, but nothing about the pixels or the pace of frames. Runs
+on a locked Mac whose display is on, or with several displays, are untested.
+
+"built without the native-ui feature" means that another Cargo build replaced
+`cate-desktop-e2e` in the target directory you use. Build it again with
+`--features e2e,native-ui`, or use a target directory of your own.
+
 A passing scenario does not prove:
 
 - that macOS gives the app real focus, or anything about activation, window

@@ -36,6 +36,10 @@ unsafe extern "C" {
 }
 
 pub(super) fn png(window: &NSWindow) -> Result<Vec<u8>, String> {
+    if super::display_sleeps() {
+        // The compositor then answers with an empty window instead of an error.
+        return Err("the display is asleep, so macOS composes no window image".into());
+    }
     // The SDK withholds this function in favour of ScreenCaptureKit, which
     // asks for the screen recording permission even for one's own windows.
     const NAME: &CStr = c"CGWindowListCreateImage";

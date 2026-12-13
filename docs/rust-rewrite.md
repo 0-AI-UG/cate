@@ -5473,6 +5473,10 @@ and patches no vendored source. Inside that process only:
   without it `sendEvent:` offers a key only as a key equivalent and beeps.
 - The first responder's `NSTextInputContext` is activated before each key. In an
   inactive app it does not stay current, and AppKit then drops typed text.
+- While the main display sleeps, a thread has every window draw at about 60
+  frames a second. The compositor then never returns a presented drawable, so
+  the display link would stop after three frames. Capture fails and names the
+  reason, as the compositor answers with an empty image.
 - Window levels stay normal, and the general pasteboard is a private one, so a
   test neither covers the person's windows nor replaces what they copied.
 

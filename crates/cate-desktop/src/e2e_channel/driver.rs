@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
-    process::Command,
+    process::{Child, Command},
     time::{Duration, Instant},
 };
 
@@ -208,12 +208,19 @@ impl DriverListener {
         Ok(Self { listener, nonce })
     }
 
-    pub fn accept(self) -> io::Result<DriverClient> {
+    /// Waits for `app`, the launched child, unless it ends first.
+    pub fn accept(self, app: &mut Child) -> io::Result<DriverClient> {
         let deadline = Instant::now() + CONNECT_DEADLINE;
         let mut stream = loop {
             match self.listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if let Some(status) = app.try_wait()? {
+                        return Err(io::Error::new(
+                            io::ErrorKind::ConnectionAborted,
+                            format!("the app ended before it connected: {status}"),
+                        ));
+                    }
                     if Instant::now() > deadline {
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
@@ -292,13 +299,27 @@ mod tests {
     use super::*;
     use cate_test_support::TestRun;
 
+    fn ended_app() -> Child {
+        let mut app = Command::new("/usr/bin/false").spawn().unwrap();
+        app.wait().unwrap();
+        app
+    }
+
+    #[test]
+    fn names_an_app_that_ended_without_connecting() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let listener = DriverListener::bind(fixture.root(), &mut Command::new("unused")).unwrap();
+        let error = listener.accept(&mut ended_app()).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    }
+
     #[test]
     fn rejects_a_driver_connection_from_another_launch() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let listener = DriverListener::bind(fixture.root(), &mut Command::new("unused")).unwrap();
         let mut stream = UnixStream::connect(fixture.root().join(SOCKET)).unwrap();
         write_frame(&mut stream, &(listener.nonce ^ 1).to_be_bytes()).unwrap();
-        let error = listener.accept().err().unwrap();
+        let error = listener.accept(&mut ended_app()).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 
@@ -308,7 +329,7 @@ mod tests {
         let listener = DriverListener::bind(fixture.root(), &mut Command::new("unused")).unwrap();
         let mut stream = UnixStream::connect(fixture.root().join(SOCKET)).unwrap();
         stream.write_all(&u32::MAX.to_be_bytes()).unwrap();
-        let error = listener.accept().err().unwrap();
+        let error = listener.accept(&mut ended_app()).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

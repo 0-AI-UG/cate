@@ -17,7 +17,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject},
 };
 use objc2_app_kit::{NSApplication, NSWindow};
-use std::{ffi::c_void, io, path::PathBuf, sync::mpsc};
+use std::{ffi::c_void, io, path::PathBuf, sync::mpsc, time::Duration};
 
 /// Emulates an app in use and starts answering the fixture. Call it once on
 /// the main thread, before the app runs.
@@ -40,6 +40,9 @@ pub(super) fn install() -> io::Result<()> {
                 eprintln!("cate-desktop-e2e: driver connection: {error}");
             }
         })?;
+    std::thread::Builder::new()
+        .name("cate-e2e-frames".into())
+        .spawn(draw_while_the_display_sleeps)?;
     Ok(())
 }
 
@@ -54,13 +57,9 @@ type Answer = (DriverReply, Option<Vec<u8>>);
 
 fn answer(request: DriverRequest) -> Answer {
     let result = match request {
-        DriverRequest::Windows => {
-            let windows = emulation::windows();
-            draw_while_the_display_sleeps(&windows);
-            Ok(DriverReply::Windows(
-                windows.iter().map(|w| describe(w)).collect(),
-            ))
-        }
+        DriverRequest::Windows => Ok(DriverReply::Windows(
+            emulation::windows().iter().map(|w| describe(w)).collect(),
+        )),
         DriverRequest::Elements { window } => {
             find(window).map(|window| DriverReply::Elements(accessibility::elements(&window)))
         }
@@ -115,16 +114,29 @@ fn answer(request: DriverRequest) -> Answer {
     (result.unwrap_or_else(DriverReply::Failed), None)
 }
 
-/// A display that is asleep asks no window for a frame, so the app would stop
-/// drawing. Every wait of a test lists the windows, which draws one here.
-fn draw_while_the_display_sleeps(windows: &[Retained<NSWindow>]) {
-    // SAFETY: Both functions only read the display's state.
-    if unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } == 0 {
-        return;
+fn display_sleeps() -> bool {
+    // SAFETY: Both functions only read the display's state, on any thread.
+    unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+}
+
+/// While the display sleeps, macOS never gives back the drawables a window
+/// presented, so its display link stops after three frames. This thread then
+/// asks for frames at a display's pace, whatever the test does meanwhile:
+/// `displayLayer:` draws without the link. With the display on it does nothing.
+fn draw_while_the_display_sleeps() {
+    loop {
+        std::thread::sleep(Duration::from_millis(16));
+        if display_sleeps() {
+            on_main(draw_windows);
+        }
     }
+}
+
+fn draw_windows() {
     let Some(class) = AnyClass::get(c"GPUIView") else {
         return;
     };
+    let windows = emulation::windows();
     for content in windows.iter().filter_map(|window| window.contentView()) {
         for view in content.subviews().iter().chain([content]) {
             // SAFETY: GPUI's view implements this method, ignores its argument

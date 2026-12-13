@@ -138,7 +138,7 @@ impl App {
             launch.env("CATE_DESKTOP_DEV_TRUST", "1");
         }
         let mut desktop = launch.spawn().expect("launch the desktop under test");
-        let driver = match listener.accept() {
+        let driver = match listener.accept(&mut desktop) {
             Ok(driver) => driver,
             Err(error) => {
                 let _ = desktop.kill();
@@ -285,7 +285,10 @@ impl App {
         if let Some(window) = windows.into_iter().find(|window| window.key) {
             let tree = self.driver.elements(window.id)?;
             fs::write(report.join("tree.txt"), describe(&tree))?;
-            fs::write(report.join("window.png"), self.driver.capture(window.id)?)?;
+            match self.driver.capture(window.id) {
+                Ok(image) => fs::write(report.join("window.png"), image)?,
+                Err(error) => fs::write(report.join("no-window-image.txt"), format!("{error}\n"))?,
+            }
         }
         report.canonicalize()
     }
