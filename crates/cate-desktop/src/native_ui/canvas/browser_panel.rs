@@ -15,7 +15,7 @@ use cate_desktop::MacosPageFrameCopy;
 use cate_model::{
     BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation,
     BrowserViewport, BrowserZoom, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE,
-    NodeId, Operation, PanelClaim, PanelId, PanelKind, PanelOpen, WindowId,
+    NodeId, Operation, PanelClaim, PanelId, PanelKind, PanelOpen, Placement, WindowId,
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, valid_page_key_text,
@@ -1919,6 +1919,7 @@ impl WorkspaceCanvas {
                             .is_some_and(|target| target.tab != tab)
                     });
                     self.browser_selection.insert(panel.clone(), tab);
+                    self.return_to_browser(&panel, None);
                     if retired {
                         self.retire_browser_panel_demand(&panel);
                     }
@@ -2041,14 +2042,46 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    /// Called as a window draws: a Browser or tab the user just opened on the
-    /// start page takes the keyboard in its address field.
+    /// The user goes to `panel` from the panel they were in: a Browser on the
+    /// start page then takes the keyboard like one just opened (legacy).
+    pub(super) fn return_to_browser(&mut self, panel: &PanelId, before: Option<&PanelId>) {
+        let browser = |record: &cate_model::Panel| record.kind == PanelKind::Browser;
+        if before != Some(panel) && self.document.panels.get(panel).is_some_and(browser) {
+            self.browser_chrome.open_focus = Some(panel.clone());
+        }
+    }
+
+    /// Called as a window draws: a Browser or tab the user just opened or
+    /// went back to takes the keyboard in its address field while it shows
+    /// the start page.
     fn apply_address_open_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.browser_chrome.open_focus.clone() else {
             return;
         };
-        // A created panel or tab is not in the document until its edit lands.
-        if !window.is_window_active() || self.browser_open_focus.contains_key(&panel) {
+        // A created panel or tab is not in the document until its edit lands,
+        // and a press that may become a drag ends first.
+        if !window.is_window_active()
+            || self.gesture_active()
+            || self.browser_open_focus.contains_key(&panel)
+        {
+            return;
+        }
+        // The window that shows the panel takes the request.
+        let detached =
+            self.document
+                .placements()
+                .ok()
+                .and_then(|mut places| match places.remove(&panel) {
+                    Some(Placement::Window { window, .. }) if window != WindowId::main() => {
+                        Some(window)
+                    }
+                    _ => None,
+                });
+        let drawn = self.dock_state.detached.iter().find_map(|(id, handle)| {
+            let handle = AnyWindowHandle::from((*handle)?);
+            (handle == window.window_handle()).then_some(id)
+        });
+        if drawn != detached.as_ref() {
             return;
         }
         let Some(state) = self.browser_state(&panel) else {

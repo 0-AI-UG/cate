@@ -877,12 +877,14 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.focused_panel();
         self.show_tab(stack, panel);
         // A lone tab moves its node; another tab leaves its stack.
         match node {
             Some(node) if moves_node => self.begin_node_drag(node, None, event, window, cx),
             _ => self.begin_panel_drag(node, stack, panel, event, window, cx),
         }
+        self.return_to_browser(panel, before.as_ref());
         cx.notify();
     }
 

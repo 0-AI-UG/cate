@@ -297,7 +297,8 @@ in Git history and the sibling checkout.
   History records visits and feeds address suggestions.
 - The Browser panel holds its data as in Electron: a Bookmarks submenu,
   History and Passwords tabs, a Downloads popover and a bookmark star. The
-  address bar is always a field and custom size sits in the menu. Settings
+  address bar is always a field, it takes the keyboard when the user goes back
+  to a Browser on the start page, and custom size sits in the menu. Settings
   has a Browser page.
 - `cate browser` page operations: snapshot, find, click, fill, wait,
   screenshot, hover, check, select, drag, dialog, console, network,

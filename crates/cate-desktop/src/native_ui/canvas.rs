@@ -504,6 +504,22 @@ impl WorkspaceCanvas {
         self.selection.extend(node);
     }
 
+    /// Selects `node` as the one the user works in now. A split node does not
+    /// say which of its panels that is.
+    fn go_to_node(&mut self, node: &NodeId) {
+        let before = self.focused_panel();
+        self.select_node(Some(node.clone()));
+        let lone = self.canvas().is_some_and(|canvas| {
+            matches!(
+                canvas.nodes.get(node).map(|node| &node.dock),
+                Some(Dock::Stack { .. })
+            )
+        });
+        if let Some(panel) = self.shown_panel_of(node).filter(|_| lone) {
+            self.return_to_browser(&panel, before.as_ref());
+        }
+    }
+
     fn canvas(&self) -> Option<&Canvas> {
         self.document.canvases.get(self.canvas.as_ref()?)
     }
@@ -1602,7 +1618,7 @@ impl WorkspaceCanvas {
                                     view.selection.insert(node_id.clone());
                                 }
                             } else {
-                                view.select_node(Some(node_id.clone()));
+                                view.go_to_node(&node_id);
                             }
                             view.terminal_focus = None;
                             view.terminal_keys.observe(None);

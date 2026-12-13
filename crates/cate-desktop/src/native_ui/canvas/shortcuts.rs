@@ -156,6 +156,10 @@ impl WorkspaceCanvas {
                         self.dock_state.surface_focus = Some(panel);
                         cx.notify();
                     }
+                    Some(PanelKind::Browser) => {
+                        self.return_to_browser(&panel, None);
+                        cx.notify();
+                    }
                     _ => return false,
                 }
             }
@@ -263,7 +267,7 @@ impl WorkspaceCanvas {
         let next = ids[index].clone();
         let rect = canvas.nodes[&next].rect;
         self.glide_on(rect, window);
-        self.select_node(Some(next));
+        self.go_to_node(&next);
         cx.notify();
     }
 

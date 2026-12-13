@@ -195,7 +195,7 @@ impl WorkspaceCanvas {
         if self.node_locked(node) {
             if edge.is_none() {
                 if !self.selection.contains(node) {
-                    self.select_node(Some(node.clone()));
+                    self.go_to_node(node);
                 }
                 self.terminal_focus = None;
                 self.focus.focus(window, cx);
@@ -285,7 +285,7 @@ impl WorkspaceCanvas {
             _activation: activation,
         });
         if !self.selection.contains(node) {
-            self.select_node(Some(node.clone()));
+            self.go_to_node(node);
         }
         self.terminal_focus = None;
         self.focus.focus(window, cx);
