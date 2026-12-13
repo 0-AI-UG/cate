@@ -3,6 +3,9 @@
 use super::{App, DriverRequest, MouseButton, MousePhase};
 use std::time::Duration;
 
+/// The canvas follows a press on it from the next frame on.
+const FRAMES: Duration = Duration::from_millis(100);
+
 /// Waits until the zoom card shows this percent.
 fn zoomed_to(app: &mut App, percent: &str) {
     app.wait_for(percent, |app| {
@@ -319,6 +322,38 @@ fn one_panel(app: &mut App) -> (f64, f64) {
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXTextField", "Filter files");
     standing_still(app, "Untitled")
+}
+
+/// Like Electron, also when the panel already has its place.
+#[test]
+fn auto_layout_ends_with_zoom_to_fit() {
+    let mut app = App::start("auto-layout", &[], None);
+    one_panel(&mut app);
+    let fitted = |app: &mut App| {
+        app.wait_for("the panel to fill the canvas", |app| {
+            let zoom = app.find("AXButton", "Reset Zoom")?.value;
+            (zoom != "100%" && zoom != "50%").then_some(zoom)
+        })
+    };
+    app.key("shift-cmd-l");
+    let percent = fitted(&mut app);
+    let place = standing_still(&mut app, "Untitled");
+    app.key("cmd-1");
+    assert_eq!(standing_still(&mut app, "Untitled"), place);
+    zoomed_to(&mut app, &percent);
+    // The same from the menu, at another zoom.
+    app.key("cmd-0");
+    zoomed_to(&mut app, "100%");
+    for percent in ["90%", "80%", "70%", "60%", "50%"] {
+        app.click("AXButton", "Zoom Out");
+        zoomed_to(&mut app, percent);
+    }
+    let empty = (290.0, 500.0);
+    app.mouse(MousePhase::Down, MouseButton::Right, empty, 1);
+    std::thread::sleep(FRAMES);
+    app.mouse(MousePhase::Up, MouseButton::Right, empty, 1);
+    app.click("AXMenuItem", "Auto Layout Canvas");
+    fitted(&mut app);
 }
 
 /// Electron centres a revealed panel at the zoom the user has.

@@ -47,10 +47,18 @@ impl WorkspaceCanvas {
         }
     }
 
-    fn zoom_to(&mut self, bounds: Rect, limit: f64, window: &Window, cx: &mut Context<Self>) {
+    /// Shows `bounds`, enlarged up to `limit`.
+    pub(super) fn zoom_to(
+        &mut self,
+        bounds: Rect,
+        limit: f64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.gesture_active() {
             return;
         }
+        self.stop_camera();
         let (width, height) = self.scene_dimensions(window);
         self.zoom = fit_zoom(bounds, width, height, limit);
         self.center_on(bounds, window);

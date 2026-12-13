@@ -605,7 +605,7 @@ fn screen_rect(viewport: CanvasViewport, rect: Rect) -> Option<Rect> {
     })
 }
 
-fn bounding(rects: &[Rect]) -> Option<Rect> {
+pub(super) fn bounding(rects: &[Rect]) -> Option<Rect> {
     let first = rects.first()?;
     let (mut left, mut top) = (first.x, first.y);
     let (mut right, mut bottom) = (first.x + first.width, first.y + first.height);

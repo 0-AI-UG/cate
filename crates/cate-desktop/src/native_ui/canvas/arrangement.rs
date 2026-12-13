@@ -1,4 +1,4 @@
-use super::{WorkspaceCanvas, tools::SpawnKind};
+use super::{MAX_ZOOM, WorkspaceCanvas, placement_picker::bounding, tools::SpawnKind};
 
 /// Legacy creation titles in creation order (Files, Terminal, Browser,
 /// Review); a canvas cannot hold another canvas.
@@ -176,10 +176,15 @@ impl WorkspaceCanvas {
                 }
             })
             .collect();
-        if changes
+        // Legacy Auto Layout ends with Zoom to Fit, also when nothing moves.
+        let arranged: Vec<_> = changes.iter().map(|change| change.replacement).collect();
+        let moves = changes
             .iter()
-            .all(|change| change.expected == change.replacement)
-        {
+            .any(|change| change.expected != change.replacement);
+        if entire_canvas && let Some(bounds) = bounding(&arranged) {
+            self.zoom_to(bounds, MAX_ZOOM, window, cx);
+        }
+        if !moves {
             return;
         }
         changes.sort_unstable_by(|a, b| a.node.cmp(&b.node));

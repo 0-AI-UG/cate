@@ -310,6 +310,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Auto Layout in the Rust desktop ends with Zoom to Fit, also when no panel moves.
+
 - Reveal in the Rust desktop centres the panel and keeps the zoom. Before, it changed the zoom to fit the panel.
 
 - Resting on New terminal in the Rust desktop's canvas toolbar shows the agents in a menu that arrow keys and Return use too, like Electron's.
