@@ -300,6 +300,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Command-S right after typing in the Rust desktop is no longer lost now and then. When a save cannot happen, the Editor says why until you save again.
+
 - Closing a detached window in the Rust desktop asks in that window, not in the main one.
 
 - VoiceOver and other assistive tools on the Mac can find the focused control in Rust desktop windows.

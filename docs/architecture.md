@@ -734,6 +734,10 @@ File publication has a separate explicit write capability and a durable intent.
 Desktop Save binds the displayed editor attachment and draft. It can wait for
 acknowledgment of the local edit already included in that draft. An intervening
 shared draft or a newer local edit requires a fresh Save action.
+Save is accepted while an earlier operation of this view is still running: the
+runtime also reports the view's own edits and saves back to it, and these do not
+count as intervening. A Save that cannot be carried out leaves its reason on
+screen until the text is saved or Save is used again.
 An atomic exchange retains the actual replaced file until publication and recovery
 state are verified. Ambiguous outcomes retain the intent and available versions;
 recovery observes them rather than automatically replaying a save.

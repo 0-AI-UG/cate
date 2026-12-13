@@ -35,6 +35,13 @@ pub(super) struct EditorSession {
     synced: Option<Arc<str>>,
     desired: Option<String>,
     acknowledged_edit: Option<(u64, TextVersion)>,
+    /// The disk versions before and after this view's own last save.
+    own_save: Option<(wire::DiskVersion, wire::DiskVersion)>,
+    /// The runtime refused a stale save; the next capture shows why.
+    refused_save: bool,
+    /// `error` says a requested save did not happen. It stays until the text
+    /// is saved or Save is used again, so typing on does not hide it.
+    lost_save: bool,
     in_flight: bool,
     edit_in_flight: bool,
     watch: bool,
@@ -56,6 +63,9 @@ pub(super) struct EditorSession {
     retired_destination: Option<FileReadId>,
     overwrite: Option<OverwriteConfirmation>,
 }
+
+const SAVE_UNAVAILABLE: &str =
+    "This file was not saved because Cate is not connected to it. Save again once it is.";
 
 enum SaveRequest {
     Existing(ObservedSave),
@@ -187,6 +197,9 @@ impl EditorSession {
             synced: None,
             desired: None,
             acknowledged_edit: None,
+            own_save: None,
+            refused_save: false,
+            lost_save: false,
             in_flight: false,
             edit_in_flight: false,
             watch: false,
@@ -360,7 +373,9 @@ impl EditorSession {
                 self.oversized_draft = draft.text.is_none();
                 self.desired = draft.text;
                 if !self.oversized_draft {
-                    snapshot.error = None;
+                    if !self.lost_save {
+                        snapshot.error = None;
+                    }
                 } else {
                     self.save = None;
                 }
@@ -378,6 +393,18 @@ impl EditorSession {
                     }) =>
             {
                 self.save = Some(SaveRequest::Existing(observed));
+                if std::mem::take(&mut self.lost_save) {
+                    Arc::make_mut(&mut self.snapshot).error = None;
+                }
+            }
+            EditorAction::Save(_) | EditorAction::SaveUnavailable
+                if !self.oversized_draft && !self.competing_draft =>
+            {
+                if self.ready && !self.open {
+                    self.save_changed();
+                } else {
+                    self.lose_save(SAVE_UNAVAILABLE);
+                }
             }
             EditorAction::Recreate(request)
                 if self.snapshot.recreate.as_ref() == Some(&request)
@@ -467,11 +494,18 @@ impl EditorSession {
     ) -> bool {
         let changed = self.ready != ready || resumed || self.attachment != attachment;
         if changed {
+            let unsent_save = self.save.is_some()
+                || matches!(
+                    self.retry,
+                    Some((EditorRequest::Command(EditorCommand::PrepareSave(_)), _))
+                );
             self.ready = ready;
             self.attachment = attachment;
             self.watch = false;
             self.capture = false;
             self.acknowledged_edit = None;
+            self.own_save = None;
+            self.refused_save = false;
             self.edit_in_flight = false;
             self.prepared = None;
             self.save = None;
@@ -490,7 +524,12 @@ impl EditorSession {
             if ready {
                 self.head = None;
                 self.open = true;
-                Arc::make_mut(&mut self.snapshot).error = None;
+                if !self.lost_save {
+                    Arc::make_mut(&mut self.snapshot).error = None;
+                }
+            }
+            if unsent_save {
+                self.lose_save(SAVE_UNAVAILABLE);
             }
         }
         if let Some(result) = result {
@@ -541,6 +580,9 @@ impl EditorSession {
                 && (matches!(result.command, EditorCommand::PrepareSave(_))
                     || Self::text_owner_busy(&result))
             {
+                if matches!(result.command, EditorCommand::PrepareSave(_)) {
+                    self.lose_save(SAVE_UNAVAILABLE);
+                }
                 return false;
             }
             if self.buffer.is_none()
@@ -589,6 +631,13 @@ impl EditorSession {
     }
 
     fn publish_snapshot(&mut self, client: &LocalReconnectSession, view: FilesView) {
+        if self.lost_save
+            && self.desired.is_none()
+            && self.head.as_ref().is_some_and(|head| !head.dirty)
+        {
+            self.lost_save = false;
+            Arc::make_mut(&mut self.snapshot).error = None;
+        }
         let head = self.head.as_ref();
         // A verified, previously writable buffer can take a local draft
         // while offline. Writing still requires the current attachment.
@@ -731,12 +780,11 @@ impl EditorSession {
     }
 
     fn editable_head(&self) -> Option<&wire::Head> {
-        if !self.ready
-            || self.capture
-            || self.competing_draft
-            || self.oversized_draft
-            || self.synced.is_none()
-        {
+        self.writable_head().filter(|_| !self.capture)
+    }
+
+    fn writable_head(&self) -> Option<&wire::Head> {
+        if !self.ready || self.competing_draft || self.oversized_draft || self.synced.is_none() {
             return None;
         }
         let head = self.head.as_ref()?;
@@ -751,17 +799,13 @@ impl EditorSession {
         self.copy_source()
     }
 
+    /// The source of a Save asked for while an operation is still running.
+    /// `take_save` decides once everything before it has been observed. Our own
+    /// edit also comes back through the watch and is captured again, so a
+    /// pending capture does not mean that someone else changed the draft.
     fn pending_save_source(&self) -> Option<ObservedSaveSource> {
-        let head = self.editable_head()?;
-        let editing = self.edit_in_flight
-            || matches!(
-                self.retry,
-                Some((EditorRequest::Command(EditorCommand::Edit(_)), _))
-            );
-        if !editing
-            || self.open
-            || self.prepared.is_some()
-            || self.desired.is_none()
+        let head = self.writable_head()?;
+        if self.open
             || head.external.is_some()
             || head.disk_observation != wire::DiskObservation::Present
         {
@@ -1207,7 +1251,9 @@ impl EditorSession {
                     && self.save_source().is_some_and(|source| {
                         source.attachment == observed.source.attachment
                             && source.buffer == observed.source.buffer
-                            && source.baseline == observed.source.baseline
+                            && (source.baseline == observed.source.baseline
+                                || self.own_save
+                                    == Some((observed.source.baseline, source.baseline)))
                             && (source.expected == observed.source.expected
                                 || observed.pending_edit
                                     && self.acknowledged_edit.as_ref().is_some_and(
@@ -1251,6 +1297,15 @@ impl EditorSession {
                 self.recreation_changed();
                 None
             }
+            // An earlier save already wrote the text this one asked for.
+            SaveRequest::Existing(observed)
+                if !head.dirty
+                    && head.external.is_none()
+                    && head.disk_observation == wire::DiskObservation::Present
+                    && self.synced.as_ref() == Some(&observed.text) =>
+            {
+                None
+            }
             SaveRequest::Existing(_) => {
                 self.save_changed();
                 None
@@ -1259,7 +1314,12 @@ impl EditorSession {
     }
 
     fn save_changed(&mut self) {
-        self.fail("The draft changed before saving. Review it and try again.".into());
+        self.lose_save("The draft changed before saving. Review it and try again.");
+    }
+
+    fn lose_save(&mut self, reason: &str) {
+        self.fail(reason.into());
+        self.lost_save = true;
     }
 
     fn recreation_changed(&mut self) {
@@ -1449,8 +1509,17 @@ impl EditorSession {
                         version: capture.head.version.clone(),
                     });
                 }
+                let savable = capture.head.dirty
+                    && capture.head.external.is_none()
+                    && capture.head.pending_save.is_none()
+                    && capture.head.disk_observation == wire::DiskObservation::Present;
                 self.observe_head(capture.head);
                 self.synced = Some(capture.text.into());
+                // A disk conflict, a missing file or a failed save explains
+                // itself on screen.
+                if std::mem::take(&mut self.refused_save) && savable && !self.competing_draft {
+                    self.save_changed();
+                }
             }
             (command, Ok(EditorValue::Head(head))) => {
                 if matches!(
@@ -1476,6 +1545,11 @@ impl EditorSession {
             }
             (_, Ok(EditorValue::Saved(saved))) => {
                 let buffer = saved.head.buffer;
+                if saved.info.status == wire::SaveStatus::Saved && saved.info.destination.is_none()
+                {
+                    self.own_save = Some((saved.info.baseline, saved.info.target));
+                }
+                self.lost_save = false;
                 self.head = Some(saved.head);
                 self.capture = true;
                 let snapshot = Arc::make_mut(&mut self.snapshot);
@@ -1517,6 +1591,7 @@ impl EditorSession {
                 // A stale save observation is not a failure: refresh the
                 // draft, whose state then shows any disk conflict.
                 self.save = None;
+                self.refused_save = true;
                 self.capture = self.head.is_some();
             }
             (command, Err(error)) => {
@@ -1551,6 +1626,7 @@ impl EditorSession {
     }
 
     fn fail(&mut self, message: String) {
+        self.lost_save = false;
         if self.snapshot.error.as_deref() != Some(&message) {
             Arc::make_mut(&mut self.snapshot).error = Some(message);
         }
@@ -1912,14 +1988,6 @@ mod tests {
         let edit = editor.next_action(&mut client, FilesView::new(1)).unwrap();
         assert!(matches!(edit, EditorCommand::Edit(_)));
         editor.in_flight = true;
-        editor.publish_snapshot(&client, FilesView::new(1));
-        assert!(
-            editor
-                .snapshot()
-                .observe_save(1, Arc::from("base one"))
-                .is_none()
-        );
-
         editor.edit_in_flight = true;
         editor.publish_snapshot(&client, FilesView::new(1));
 
@@ -1949,6 +2017,202 @@ mod tests {
             Some(EditorCommand::PrepareSave(save))
                 if save.expected == head.version && save.baseline == head.baseline
         ));
+    }
+
+    /// Types one letter whose edit the watch reports before its reply, and
+    /// returns the session while it captures the buffer because of that.
+    fn capturing_its_own_edit() -> (EditorSession, wire::Head) {
+        let (mut editor, _) = conflict();
+        let mut head = editor.head.clone().unwrap();
+        head.external = None;
+        head.dirty = false;
+        editor.open = false;
+        capture(&mut editor, head.clone(), "base");
+        let mut client = idle_client();
+        draft(&mut editor, 1, "base one");
+        let edit = editor.next_action(&mut client, FilesView::new(1)).unwrap();
+        assert!(matches!(edit, EditorCommand::Edit(_)));
+        editor.in_flight = true;
+        editor.edit_in_flight = true;
+
+        head.version.heads = vec![[6; 32]];
+        head.dirty = true;
+        editor.observe_watch(EditorWatchUpdate::Head(Box::new(head.clone())));
+        editor.publish_snapshot(&client, FilesView::new(1));
+        assert!(
+            editor
+                .snapshot()
+                .observe_save(1, Arc::from("base one"))
+                .is_some()
+        );
+        let attachment = editor.attachment;
+        editor.reconcile_attachment(
+            attachment,
+            true,
+            false,
+            Some(EditorResult {
+                command: edit,
+                outcome: Ok(EditorValue::Head(head.clone())),
+            }),
+        );
+        assert!(matches!(
+            editor.next_action(&mut client, FilesView::new(1)),
+            Some(EditorCommand::Capture(_))
+        ));
+        editor.in_flight = true;
+        editor.publish_snapshot(&client, FilesView::new(1));
+        (editor, head)
+    }
+
+    /// Saves what the view shows, as Command-S does.
+    fn press_save(editor: &mut EditorSession, revision: u64, text: &str) {
+        editor.publish_snapshot(&idle_client(), FilesView::new(1));
+        let save = editor
+            .snapshot()
+            .observe_save(revision, Arc::from(text))
+            .expect("the view can ask for a save");
+        editor.act(EditorAction::Save(save));
+    }
+
+    #[test]
+    fn save_right_after_typing_is_kept_while_the_own_edit_is_captured_again() {
+        let mut client = idle_client();
+        let (mut editor, head) = capturing_its_own_edit();
+        press_save(&mut editor, 1, "base one");
+        editor.in_flight = false;
+        capture(&mut editor, head.clone(), "base one");
+        assert!(matches!(
+            editor.next_action(&mut client, FilesView::new(1)),
+            Some(EditorCommand::PrepareSave(save))
+                if save.expected == head.version && save.baseline == head.baseline
+        ));
+
+        // The same capture can instead bring someone else's change.
+        let (mut editor, mut head) = capturing_its_own_edit();
+        press_save(&mut editor, 1, "base one");
+        editor.in_flight = false;
+        head.version.heads = vec![[7; 32]];
+        capture(&mut editor, head, "base one, peer");
+        assert!(editor.next_action(&mut client, FilesView::new(1)).is_none());
+        assert!(editor.snapshot().error.is_some());
+    }
+
+    #[test]
+    fn save_during_an_own_save_writes_the_newer_text_or_nothing_twice() {
+        for type_again in [false, true] {
+            let mut client = idle_client();
+            let (mut editor, mut head) = capturing_its_own_edit();
+            press_save(&mut editor, 1, "base one");
+            editor.in_flight = false;
+            capture(&mut editor, head.clone(), "base one");
+            let first = editor.next_action(&mut client, FilesView::new(1));
+            let Some(EditorCommand::PrepareSave(first)) = first else {
+                panic!("the first save did not prepare");
+            };
+            editor.in_flight = true;
+            let shown = if type_again {
+                "base one two"
+            } else {
+                "base one"
+            };
+            if type_again {
+                draft(&mut editor, 2, shown);
+            }
+            editor.publish_snapshot(&client, FilesView::new(1));
+            press_save(&mut editor, 1 + u64::from(type_again), shown);
+
+            editor.in_flight = false;
+            let written = wire::DiskVersion {
+                bytes: 8,
+                sha256: [8; 32],
+            };
+            let info = wire::SaveInfo {
+                recreate: false,
+                create_parents: false,
+                destination: None,
+                overwrite: None,
+                operation: first.operation,
+                version: head.version.clone(),
+                baseline: first.baseline,
+                target: written,
+                status: wire::SaveStatus::Saved,
+            };
+            head.save_counter = first.operation;
+            head.baseline = written;
+            head.dirty = false;
+            editor.receive(EditorResult {
+                command: EditorCommand::Save(wire::Save {
+                    buffer: first.buffer,
+                    operation: first.operation,
+                }),
+                outcome: Ok(EditorValue::Saved(wire::Saved {
+                    info,
+                    head: head.clone(),
+                })),
+            });
+            capture(&mut editor, head.clone(), "base one");
+            editor.capture = false;
+            let next = editor.next_action(&mut client, FilesView::new(1));
+            if !type_again {
+                assert!(next.is_none() && editor.snapshot().error.is_none());
+                continue;
+            }
+            let Some(edit @ EditorCommand::Edit(_)) = next else {
+                panic!("the newer text was not sent");
+            };
+            head.version.heads = vec![[9; 32]];
+            head.dirty = true;
+            editor.receive(EditorResult {
+                command: edit,
+                outcome: Ok(EditorValue::Head(head.clone())),
+            });
+            assert!(matches!(
+                editor.next_action(&mut client, FilesView::new(1)),
+                Some(EditorCommand::PrepareSave(save))
+                    if save.expected == head.version && save.baseline == written
+            ));
+        }
+    }
+
+    #[test]
+    fn a_save_that_cannot_happen_says_so_until_save_is_used_again() {
+        let (mut editor, _) = capturing_its_own_edit();
+        press_save(&mut editor, 1, "base one");
+        editor.reconcile_attachment(None, false, false, None);
+        let reason = editor.snapshot().error.clone();
+        assert!(
+            reason.is_some(),
+            "a save lost with its connection is silent"
+        );
+        draft(&mut editor, 2, "base one two");
+        assert_eq!(editor.snapshot().error, reason);
+
+        editor.act(EditorAction::SaveUnavailable);
+        assert_eq!(editor.snapshot().error, reason);
+
+        // The runtime refuses a save because someone else edited the draft.
+        let mut client = idle_client();
+        let (mut editor, mut head) = capturing_its_own_edit();
+        press_save(&mut editor, 1, "base one");
+        editor.in_flight = false;
+        capture(&mut editor, head.clone(), "base one");
+        let save = editor.next_action(&mut client, FilesView::new(1)).unwrap();
+        editor.receive(EditorResult {
+            command: save,
+            outcome: Err(EditorFailure::Remote(RpcError {
+                code: RpcErrorCode::Conflict,
+                message: "stale".into(),
+            })),
+        });
+        assert!(matches!(
+            editor.next_action(&mut client, FilesView::new(1)),
+            Some(EditorCommand::Capture(_))
+        ));
+        head.version.heads = vec![[7; 32]];
+        capture(&mut editor, head, "base one, peer");
+        assert!(editor.snapshot().error.is_some());
+        press_save(&mut editor, 1, "base one, peer");
+        assert!(editor.snapshot().error.is_none());
     }
 
     #[test]

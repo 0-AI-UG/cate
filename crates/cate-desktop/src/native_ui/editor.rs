@@ -311,6 +311,8 @@ pub(super) enum EditorAction {
     },
     Draft(EditorDraftInput),
     Save(ObservedSave),
+    /// Save was asked for while the file cannot take one.
+    SaveUnavailable,
     Recreate(ObservedRecreation),
     SaveAs {
         destination: FilePath,
@@ -423,8 +425,13 @@ impl EditorPane {
     }
 
     fn can_save(&self) -> bool {
+        self.wants_save() && self.snapshot.ordinary_save_source().is_some()
+    }
+
+    /// Whether the shown text is unsaved and nothing on screen already says
+    /// why it cannot be saved.
+    fn wants_save(&self) -> bool {
         self.can_edit()
-            && self.snapshot.ordinary_save_source().is_some()
             && self.unsaved()
             && !self.too_large()
             && !self.snapshot.conflict
@@ -439,6 +446,8 @@ impl EditorPane {
                 .observe_save(self.revision, Arc::from(input.committed.to_string()))
         {
             (self.on_action)(EditorAction::Save(observed));
+        } else if self.wants_save() {
+            (self.on_action)(EditorAction::SaveUnavailable);
         }
     }
 
