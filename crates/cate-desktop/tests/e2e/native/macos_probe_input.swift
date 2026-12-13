@@ -2555,7 +2555,35 @@ import Vision
         guard CFEqual(trustPath.window, trustFolder.window) else {
             throw ProbeError("the external checkout did not request trust in its destination window")
         }
-        try press(trustFolder.element, until: deadline, name: "Trust and open")
+        if let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] {
+            func trustKey(_ code: CGKeyCode) throws {
+                try DisplayState().requireInputSession()
+                guard let window = focusedWindow(app, pid: pid), CFEqual(window, trustFolder.window),
+                      let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+                else { throw ProbeError("the external checkout trust card lost keyboard focus") }
+                try postAuditedKeys(down, up, pid: pid, in: window)
+            }
+            if keys == "decline" {
+                try trustKey(36)
+                _ = try await desktopControl("Open Workspace…", role: kAXButtonRole, app: app, pid: pid,
+                                             until: deadline)
+                guard try unique(in: trustFolder.window, pid: pid, role: kAXButtonRole, label: "Trust and open") == nil,
+                      try unique(in: trustFolder.window, pid: pid, role: kAXTextAreaRole, label: "File contents") == nil
+                else { throw ProbeError("Return on the initial trust selection did not leave the checkout closed") }
+                try MacOSWindowProbe.printJSON(["initialTrustReturnDeclined": true])
+                return
+            }
+            guard keys == "open" else { throw ProbeError("unknown keyboard trust fixture \(keys)") }
+            try trustKey(try layoutKeyCode(for: "2"))
+            try await clock.sleep(for: .milliseconds(200))
+            guard try unique(in: trustFolder.window, pid: pid, role: kAXButtonRole, label: "Trust and open") != nil
+            else { throw ProbeError("a digit answered the trust question") }
+            try trustKey(125)
+            try trustKey(36)
+        } else {
+            try press(trustFolder.element, until: deadline, name: "Trust and open")
+        }
         let externalEditor = try await desktopControl(
             "File contents", role: kAXTextAreaRole, app: app, pid: pid, until: deadline,
             expectedValue: String(decoding: changedNotes, as: UTF8.self)
@@ -2575,6 +2603,9 @@ import Vision
         )
         try MacOSWindowProbe.printJSON(["repositoryOpenedExternalWorkingFile": true,
                                        "repositoryTrustVerifiedExternalWorkspace": true])
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] == "open" {
+            return
+        }
         try await verifyRepositoryCommit(pid: pid, app: app, workspace: workspace,
                                          checkout: adopted, index: linkedIndex, until: deadline)
     }

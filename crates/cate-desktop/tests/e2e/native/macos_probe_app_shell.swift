@@ -1166,9 +1166,10 @@ extension MacOSProbeInput {
             }
         }
         try await save(from: before, to: mainEdit, in: files.window)
-        // Opening the file inline leaves the Files tab's title unchanged.
-        try await chooseFromContextMenu("Move Panel into New Window", target: "Untitled", role: kAXRadioButtonRole,
-                                        app: app, pid: pid, until: deadline)
+        guard let detach = appShellMenuItem("Window", "Move Panel into New Window", app: app) else {
+            throw ProbeError("the Window menu did not offer to detach the focused Editor")
+        }
+        try press(detach, until: deadline, name: "Window > Move Panel into New Window")
         let detached: AXUIElement = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: "the Editor did not mount in a detached window"
         ) {
@@ -1181,11 +1182,24 @@ extension MacOSProbeInput {
         try await save(from: mainEdit, to: detachedEdit, in: detached)
         trace("Command-S saved exact file bytes from both the main and detached Editors")
         try closeAppShellWindow(detached, pid: pid, until: deadline)
+        var confirmedClose = false
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "the saved detached Editor did not close"
         ) {
-            ownedWindowIDs(pid: pid).count == 1
-                && focusedWindow(app, pid: pid).map { CFEqual($0, files.window) } == true ? true : nil
+            if ownedWindowIDs(pid: pid).count == 1,
+               focusedWindow(app, pid: pid).map({ CFEqual($0, files.window) }) == true {
+                return true
+            }
+            if messageDialog(in: detached, pid: pid, offering: ["Save", "Don't Save", "Cancel"]) != nil {
+                throw ProbeError("the detached Editor asked to save again after Command-S wrote its draft")
+            }
+            if !confirmedClose, let question = messageDialog(in: detached, pid: pid,
+                    titled: "Close this window and its 1 panel?", offering: ["OK", "Cancel"]),
+               let ok = try unique(in: question, pid: pid, role: kAXButtonRole, label: "OK") {
+                try press(ok, until: deadline, name: "Close the saved detached panel")
+                confirmedClose = true
+            }
+            return nil
         }
     }
 
@@ -1224,6 +1238,12 @@ extension MacOSProbeInput {
         defer { restore() }
         _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: id, page: bounds,
                                          click: true, wheel: false, physicalInput: true, deadline: deadline)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the web page did not receive the focus click"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.focusClicks > 0 ? true : nil
+        }
         try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
                             to: window, app: app, pid: pid, until: deadline)
         let _: Bool = try await waitFor(
@@ -1235,7 +1255,8 @@ extension MacOSProbeInput {
         try requireNoFilesPanel(in: window, count: count, pid: pid)
         try await clock.sleep(for: .milliseconds(200))
         guard let before = origin.metrics else { throw ProbeError("the Browser did not retain its initial viewport") }
-        try postAppShellKey(try layoutKeyCode(for: "="), flags: .maskCommand,
+        let zoomKey = try (try? layoutKeyCode(for: "=")) ?? layoutKeyCode(for: "+")
+        try postAppShellKey(zoomKey, flags: .maskCommand,
                             to: window, app: app, pid: pid, until: deadline)
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "Command-= did not zoom the live web page"
@@ -1729,6 +1750,7 @@ private final class AppShellBrowserOrigin {
     private var held: [NWConnection] = []
     private(set) var port: NWEndpoint.Port?
     private(set) var pageRequests = 0
+    private(set) var focusClicks = 0
     private(set) var findShortcutReceipts = 0
     private(set) var metrics: PageMetrics?
     private(set) var failure: String?
@@ -1800,8 +1822,10 @@ private final class AppShellBrowserOrigin {
         if line == "GET \(page) HTTP/1.1" {
             pageRequests += 1
             let claimsScript = panelClaims ? """
+                addEventListener('pointerdown', () => fetch('\(page)/focus-click'));
                 addEventListener('keydown', event => {
-                    if (event.code === 'KeyF' && event.metaKey && event.shiftKey && !event.repeat) {
+                    if ((event.code === 'KeyF' || event.key.toLowerCase() === 'f') &&
+                        event.metaKey && event.shiftKey && !event.repeat) {
                         event.preventDefault();
                         fetch('\(page)/find-shortcut');
                     }
@@ -1827,6 +1851,9 @@ private final class AppShellBrowserOrigin {
                 """)
         } else if line == "GET \(page)/change HTTP/1.1" {
             held.append(connection)
+        } else if panelClaims && line == "GET \(page)/focus-click HTTP/1.1" {
+            focusClicks += 1
+            send(connection, contentType: "text/plain", body: "ok")
         } else if panelClaims && line == "GET \(page)/find-shortcut HTTP/1.1" {
             findShortcutReceipts += 1
             send(connection, contentType: "text/plain", body: "ok")
