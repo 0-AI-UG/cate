@@ -11,11 +11,12 @@ use super::{
     detached::update_in_window,
     editor_close::save_before_close,
     terminal_close::{close_question, closes_recoverably},
+    worktree_tab_switch::{switch_operation, switch_question},
 };
 use crate::native_ui::worker::{CloseOutcome, Request};
 use cate_model::{
-    Batch, Discard, Document, EpochId, Operation, PanelId, PanelKind, Placement, PlacementTarget,
-    WindowId, WorktreeId,
+    Batch, Discard, Document, EpochId, Operation, Panel, PanelId, PanelKind, Placement,
+    PlacementTarget, WindowId, WorktreeId,
 };
 use cate_protocol::{CloseBlocker, ClosingWork};
 use gpui_kit::{App, AsyncWindowContext, Context, PromptLevel, Task, WeakEntity, Window};
@@ -199,6 +200,31 @@ fn questions(
     asked
 }
 
+/// What ends the programs a question is about.
+#[derive(Clone, Copy)]
+enum Ending {
+    Close,
+    /// The terminal starts again in another checkout.
+    Switch,
+}
+
+impl Ending {
+    /// The question, its detail and the button that goes ahead.
+    fn question(self, program: Option<&str>) -> (String, &'static str, &'static str) {
+        match self {
+            Self::Close => {
+                let (message, detail) = close_question(program);
+                (message, detail, "Close")
+            }
+            Self::Switch => (
+                switch_question(program),
+                "The process running in this terminal will be terminated.",
+                "Switch",
+            ),
+        }
+    }
+}
+
 /// Why a close ended without removing anything more.
 enum Stop {
     /// The person cancelled, or a save failed and its Editor says why.
@@ -277,6 +303,29 @@ impl WorkspaceCanvas {
         .detach();
     }
 
+    /// Moves terminal or Review `panel` to checkout `target`, after asking
+    /// about the program that ends with it. The runtime starts a terminal
+    /// again there (Electron `switchPanelWorktree`).
+    pub(super) fn switch_panel_worktree(
+        &mut self,
+        panel: &PanelId,
+        target: Option<WorktreeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = panel.clone();
+        let turn = Arc::clone(&self.closes.turn);
+        cx.spawn_in(window, async move |view, cx| {
+            let _turn = turn.lock().await;
+            if let Err(stop) = switch(&view, &panel, target, cx).await {
+                let _ = cx.update(|window, cx| {
+                    stop.show("Could not switch the worktree", window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Asks about the programs and unsaved files of the panels bound to
     /// `worktree` before it is discarded. `None` means Cancel: the worktree
     /// stays, and a failure was already shown. Pass the map on to the removal
@@ -298,7 +347,10 @@ impl WorkspaceCanvas {
         cx.spawn_in(window, async move |view, cx| {
             let _turn = turn.lock().await;
             let asked = match epoch(&view, cx) {
-                Ok(epoch) => ask(&view, &epoch, &panels, &mut BTreeMap::new(), cx).await,
+                Ok(epoch) => {
+                    let mut answers = BTreeMap::new();
+                    ask(&view, &epoch, &panels, Ending::Close, &mut answers, cx).await
+                }
                 Err(stop) => Err(stop),
             };
             if let Err(stop) = &asked {
@@ -363,7 +415,15 @@ async fn run(
         let Some(removal) = left(&moves, cx) else {
             return Ok(());
         };
-        let discard = ask(view, &epoch, &removal.removed, &mut answers, cx).await?;
+        let discard = ask(
+            view,
+            &epoch,
+            &removal.removed,
+            Ending::Close,
+            &mut answers,
+            cx,
+        )
+        .await?;
         // Panels that came or went while a question was open start over.
         if left(&moves, cx).as_ref() != Some(&removal) {
             continue;
@@ -401,12 +461,67 @@ async fn run(
     ))
 }
 
+async fn switch(
+    view: &WeakEntity<WorkspaceCanvas>,
+    panel: &PanelId,
+    target: Option<WorktreeId>,
+    cx: &mut AsyncWindowContext,
+) -> Result<(), Stop> {
+    let mut answers = BTreeMap::new();
+    for _ in 0..ROUNDS {
+        let epoch = epoch(view, cx)?;
+        let panels = std::slice::from_ref(panel);
+        let discard = ask(view, &epoch, panels, Ending::Switch, &mut answers, cx).await?;
+        let operation = view
+            .update(cx, |view, _| {
+                switch_operation(&view.document, panel, target.clone())
+            })
+            .map_err(|_| Stop::Kept)?;
+        let Some(operation) = operation else {
+            return Ok(());
+        };
+        // Only a replaced panel may lose work: its session starts again.
+        let operations = match (
+            operation,
+            view.read_with(cx, |view, _| view.document.panels.get(panel).cloned()),
+        ) {
+            (Operation::SetPanelWorktree { id, worktree }, Ok(Some(record)))
+                if !discard.is_empty() =>
+            {
+                vec![Operation::ReplacePanel {
+                    id,
+                    panel: Panel { worktree, ..record },
+                }]
+            }
+            (operation, _) => vec![operation],
+        };
+        let batch = Batch {
+            operations,
+            discard,
+        };
+        match send(view, &epoch, batch, cx).await {
+            CloseOutcome::Closed => return Ok(()),
+            CloseOutcome::Refused => {}
+            CloseOutcome::Unconfirmed => {
+                return Err(Stop::Failed(
+                    "The workspace could not be reached, so the switch was not confirmed.",
+                ));
+            }
+        }
+        cx.background_executor().timer(REFUSED_PAUSE).await;
+    }
+    Err(Stop::Failed(
+        "The workspace refused the switch. The panel stays in its worktree.",
+    ))
+}
+
 /// Asks about each program and unsaved file that removing `panels` would end
 /// and `answers` does not cover yet. Returns what may be lost.
 async fn ask(
     view: &WeakEntity<WorkspaceCanvas>,
     epoch: &EpochId,
     panels: &[PanelId],
+    ending: Ending,
     answers: &mut BTreeMap<PanelId, String>,
     cx: &mut AsyncWindowContext,
 ) -> Result<BTreeMap<PanelId, Discard>, Stop> {
@@ -440,12 +555,12 @@ async fn ask(
         let panel = &panels[0];
         let answer = update_in_window(view, cx, |view, window, cx| match &work {
             ClosingWork::Program { name } => {
-                let (message, detail) = close_question(name.as_deref());
+                let (message, detail, go) = ending.question(name.as_deref());
                 window.prompt(
                     PromptLevel::Critical,
                     &message,
                     Some(detail),
-                    &["Close", "Cancel"],
+                    &[go, "Cancel"],
                     cx,
                 )
             }

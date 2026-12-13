@@ -26,7 +26,9 @@ impl WorkspaceCanvas {
     }
 }
 
-/// The running program a close asks about first, if any.
+/// The running program this client knows of, if any. A close asks the runtime
+/// itself; the tests here read what reached the view.
+#[cfg(test)]
 pub(in crate::native_ui) fn close_asks(pane: Option<&TerminalPane>) -> Option<&ForegroundProgram> {
     pane.filter(|pane| pane.live())?.foreground.as_ref()
 }

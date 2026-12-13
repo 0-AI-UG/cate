@@ -218,6 +218,7 @@ impl RenderOnce for MenuButton {
         let drawn = Rc::clone(&place);
         let button = self.button.when(open, |button| button.selected(true));
         let press = move |window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
             let menu = Menu {
                 id: self.id.clone(),
                 label: self.label.clone(),
@@ -335,6 +336,19 @@ pub(in crate::native_ui) fn menu_open(window: &Window, cx: &App) -> bool {
 /// Whether the menu open in this window is the one called `id`.
 pub(in crate::native_ui) fn menu_shows(id: &str, window: &Window, cx: &App) -> bool {
     open_in(window, cx).is_some_and(|open| open.list.read(cx).id == id)
+}
+
+/// Whether the open menu is drawn at this point of the window.
+pub(in crate::native_ui) fn menu_covers(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+    open_in(window, cx).is_some_and(|open| open.list.read(cx).covers(at, cx))
+}
+
+/// The active row of the menu `id`, in whichever window has it open.
+pub(in crate::native_ui) fn active_row(id: &str, cx: &App) -> Option<Option<SharedString>> {
+    let menus = cx.try_global::<OpenMenus>()?.0.values();
+    let mut lists = menus.map(|open| open.list.read(cx));
+    let list = lists.find(|list| list.id == id)?;
+    Some(list.nav.active.map(|index| list.rows[index].id.clone()))
 }
 
 /// Replaces what the menu `id` offers while it is open; the active row stays

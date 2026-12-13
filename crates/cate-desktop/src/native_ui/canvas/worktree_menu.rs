@@ -21,8 +21,7 @@ use super::{
     worktree_tint::{checkout_name, checkout_rows, is_root},
 };
 use crate::native_ui::{
-    bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, ui_px},
+    design::{self, ActiveCateTheme, Glyph, MenuButton, Picked, ui_px},
     worker::Request,
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycleScreen},
 };
@@ -33,7 +32,6 @@ use cate_model::{
 use gpui_kit::{
     AnyElement, AnyWindowHandle, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
     MouseButton, Role, Stateful, Subscription, Window,
-    base::Selectable,
     component::{
         Icon, Sizable,
         button::{Button, ButtonVariants},
@@ -64,12 +62,8 @@ pub(super) struct WorktreeMenu {
     anchor: Option<RowKey>,
     /// The worktree whose palette is shown.
     recoloring: Option<WorktreeId>,
-    /// The row whose "More actions" menu is open.
-    more: Option<RowKey>,
     rename: Option<WorktreeRename>,
     create: Option<create_form::CreateForm>,
-    /// A terminal tab's open Worktree switch list.
-    pub tab_switch: Option<super::worktree_tab_switch::TabSwitchMenu>,
     /// The Editor move this window asked for last.
     pub editor_move: Option<super::worktree_tab_switch::EditorMove>,
     /// The open card, which keeps Tab and the arrow keys inside.
@@ -270,7 +264,6 @@ impl WorktreeMenu {
     /// Closing the menu drops its transient parts.
     fn close(&mut self) {
         self.recoloring = None;
-        self.more = None;
         self.rename = None;
         self.create = None;
     }
@@ -344,12 +337,7 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
-        let (text, muted, hover, border) = (
-            theme.text_primary,
-            theme.text_muted,
-            theme.hover,
-            theme.border_subtle,
-        );
+        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
         let ring = theme.border_focus;
         let color = cx.cate().worktree_color(&row.color).unwrap_or(muted);
         let menu = &self.dock_state.worktree_menu;
@@ -359,7 +347,6 @@ impl WorkspaceCanvas {
             .as_ref()
             .filter(|rename| Some(&rename.id) == row.record.as_ref());
         let recoloring = row.record.is_some() && menu.recoloring == row.record;
-        let more_open = menu.more.as_ref() == Some(&row.key);
         let busy = row.removing || menu.busy(&row.key);
 
         let dot = {
@@ -432,25 +419,22 @@ impl WorkspaceCanvas {
             }
         };
         let more = {
-            let key = row.key.clone();
-            bind_button_action(
+            let view = cx.weak_entity();
+            let (row, rows, primary) = (row.clone(), rows.to_vec(), primary.to_owned());
+            MenuButton::new(
                 Button::new(format!("canvas-worktree-more-{index}"))
                     .ghost()
                     .xsmall()
                     .icon(Icon::default().path("icons/ellipsis.svg"))
                     .tooltip("More actions")
-                    .accessibility_label("More actions")
-                    .selected(more_open),
-                cx,
-                move |view, _, cx| {
-                    cx.stop_propagation();
-                    let menu = &mut view.dock_state.worktree_menu;
-                    menu.more = if menu.more.as_ref() == Some(&key) {
-                        None
-                    } else {
-                        Some(key.clone())
-                    };
-                    cx.notify();
+                    .accessibility_label("More actions"),
+                format!("canvas-worktree-actions-{index}"),
+                "Worktree Actions",
+                move |_, cx| {
+                    view.update(cx, |view, cx| {
+                        view.worktree_actions(&row, &rows, &primary, cx)
+                    })
+                    .unwrap_or_default()
                 },
             )
         };
@@ -511,7 +495,6 @@ impl WorkspaceCanvas {
                         }))
                 }))
         });
-        let actions = more_open.then(|| self.worktree_row_actions(index, &row, rows, primary, cx));
         let key = row.key.clone();
         let pointed = row.key.clone();
         let keys = keys.to_vec();
@@ -528,11 +511,9 @@ impl WorkspaceCanvas {
             .cursor_pointer()
             .hover(move |row| row.bg(hover))
             .when(selected, |item| item.bg(color.opacity(0.16)))
-            .when(more_open, |item| item.border_1().border_color(border))
             .child(line)
             .children(report)
             .children(swatches)
-            .children(actions)
             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                 view.hover_checkout(LensSource::MenuRow, pointed.clone(), *hovered, cx);
             }))
@@ -549,152 +530,82 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    /// A row's "More actions" list (legacy `runWorktreeContextMenu`):
-    /// Publish branch and the pull request, then Update from and Merge into
-    /// the primary for a linked worktree, then
-    /// Rename… and Change color…, then Discard for a linked worktree.
-    fn worktree_row_actions(
+    /// A row's "More actions" (legacy `runWorktreeContextMenu`): Publish
+    /// branch and the pull request, then Update from and Merge into the
+    /// primary for a linked worktree, then Rename… and Change color…, then
+    /// Discard for a linked worktree.
+    fn worktree_actions(
         &self,
-        index: usize,
         row: &MenuRow,
         rows: &[MenuRow],
         primary: &str,
         cx: &Context<Self>,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let theme = &cx.cate().app;
-        let (text, hover, border) = (theme.text_primary, theme.hover, theme.border_subtle);
-        let ring = theme.border_focus;
-        let item = |id: String, label: String| {
-            reachable(div().id(id), ring)
-                .role(Role::MenuItem)
-                .aria_label(label.clone())
-                .h(ui_px(24.0))
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded_md()
-                .text_color(text)
-                .cursor_pointer()
-                .hover(move |item| item.bg(hover))
-                .child(label)
-        };
-        let separator = || div().my_1().h(ui_px(1.0)).bg(border);
-        let mut list = div()
-            .id(format!("canvas-worktree-actions-{index}"))
-            .role(Role::Menu)
-            .aria_label("Worktree Actions")
-            .mt_1()
-            .flex()
-            .flex_col();
-        let publish = row.key.clone();
-        let pull = PullRequestItem::of(row, &self.document, self.row_pull_request(row));
-        list = list
-            .child(
-                item(
-                    format!("canvas-worktree-publish-{index}"),
-                    "Publish branch".into(),
-                )
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.close_row_actions(window, cx);
-                    view.send_worktree_intent(WorktreeIntent::Publish(publish.clone()));
+    ) -> Vec<Vec<design::MenuRow>> {
+        let send = |id: &'static str, label: String, intent: WorktreeIntent| {
+            design::MenuRow::new(
+                id,
+                label,
+                cx.listener(move |view, _: &Picked, _, cx| {
+                    view.send_worktree_intent(intent.clone());
                     cx.notify();
-                })),
+                }),
             )
-            .child(
-                item(
-                    format!("canvas-worktree-pull-request-item-{index}"),
-                    pull.label().into(),
-                )
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.close_row_actions(window, cx);
+        };
+        let pull = PullRequestItem::of(row, &self.document, self.row_pull_request(row));
+        let mut git = vec![
+            send(
+                "publish",
+                "Publish branch".into(),
+                WorktreeIntent::Publish(row.key.clone()),
+            ),
+            design::MenuRow::new(
+                "pull-request",
+                pull.label(),
+                cx.listener(move |view, _: &Picked, _, cx| {
                     view.run_pull_request_item(&pull, cx);
                     cx.notify();
-                })),
-            );
+                }),
+            ),
+        ];
         if let Some(id) = row.key.clone() {
-            let merge = id.clone();
-            list = list
-                .child(
-                    item(
-                        format!("canvas-worktree-update-{index}"),
-                        format!("Update from {primary}"),
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        cx.stop_propagation();
-                        view.close_row_actions(window, cx);
-                        view.send_worktree_intent(WorktreeIntent::Update(id.clone()));
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    item(
-                        format!("canvas-worktree-merge-{index}"),
-                        format!("Merge into {primary}"),
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        cx.stop_propagation();
-                        view.close_row_actions(window, cx);
-                        view.send_worktree_intent(WorktreeIntent::PrepareMerge(merge.clone()));
-                        cx.notify();
-                    })),
-                );
+            git.push(send(
+                "update",
+                format!("Update from {primary}"),
+                WorktreeIntent::Update(id.clone()),
+            ));
+            git.push(send(
+                "merge",
+                format!("Merge into {primary}"),
+                WorktreeIntent::PrepareMerge(id),
+            ));
         }
+        let mut record_rows = Vec::new();
         if let Some(record) = row.record.clone() {
-            let seed = row.label.clone();
-            let rename_record = record.clone();
-            list = list
-                .child(separator())
-                .child(
-                    item(format!("canvas-worktree-rename-{index}"), "Rename…".into()).on_click(
-                        cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.close_row_actions(window, cx);
-                            view.begin_worktree_rename(
-                                rename_record.clone(),
-                                seed.clone(),
-                                window,
-                                cx,
-                            );
-                        }),
-                    ),
-                )
-                .child(
-                    item(
-                        format!("canvas-worktree-recolor-{index}"),
-                        "Change color…".into(),
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        cx.stop_propagation();
-                        view.close_row_actions(window, cx);
+            let (renamed, seed) = (record.clone(), row.label.clone());
+            record_rows = vec![
+                design::MenuRow::new(
+                    "rename",
+                    "Rename…",
+                    cx.listener(move |view, _: &Picked, window, cx| {
+                        view.begin_worktree_rename(renamed.clone(), seed.clone(), window, cx);
+                    }),
+                ),
+                design::MenuRow::new(
+                    "recolor",
+                    "Change color…",
+                    cx.listener(move |view, _: &Picked, _, cx| {
                         view.dock_state.worktree_menu.recoloring = Some(record.clone());
                         cx.notify();
-                    })),
-                );
+                    }),
+                ),
+            ];
         }
         let targets = lifecycle::discard_targets(&self.dock_state.worktree_menu, rows, row);
-        if !targets.is_empty() {
-            list = list.child(separator()).child(
-                item(
-                    format!("canvas-worktree-discard-{index}"),
-                    lifecycle::discard_label(targets.len()),
-                )
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.close_row_actions(window, cx);
-                    view.send_worktree_intent(WorktreeIntent::PrepareDiscard(targets.clone()));
-                    cx.notify();
-                })),
-            );
-        }
-        list
-    }
-
-    /// A picked row of "More actions" takes the list along.
-    fn close_row_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock_state.worktree_menu.more = None;
-        self.focus_worktree_menu(window, cx);
+        let discard = (!targets.is_empty()).then(|| {
+            let label = lifecycle::discard_label(targets.len());
+            send("discard", label, WorktreeIntent::PrepareDiscard(targets))
+        });
+        vec![git, record_rows, discard.into_iter().collect()]
     }
 
     fn begin_worktree_rename(
@@ -821,7 +732,7 @@ impl WorkspaceCanvas {
             return;
         }
         match event.keystroke.key.as_str() {
-            "escape" if menu.more.take().is_some() | menu.recoloring.take().is_some() => {
+            "escape" if menu.recoloring.take().is_some() => {
                 self.focus_worktree_menu(window, cx);
             }
             "escape" => self.close_worktree_menu(window, cx),

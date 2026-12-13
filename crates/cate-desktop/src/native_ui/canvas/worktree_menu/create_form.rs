@@ -189,7 +189,6 @@ impl WorkspaceCanvas {
         name.update(cx, |input, cx| input.focus(window, cx));
         self.terminal_focus = None;
         let menu = &mut self.dock_state.worktree_menu;
-        menu.more = None;
         menu.create = Some(CreateForm {
             name,
             filter,

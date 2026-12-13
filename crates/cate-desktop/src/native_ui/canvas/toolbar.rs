@@ -15,7 +15,7 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, CateTheme, Glyph, ui_px, ui_scale},
+    design::{ActiveCateTheme, CateTheme, Glyph, menu_covers, ui_px, ui_scale},
     shell::{OpenSettingsPage, SettingsPage},
     worker::Request,
 };
@@ -618,9 +618,10 @@ impl WorkspaceCanvas {
             // The card is wider than its holder, which is as wide as the button.
             let card = self
                 .render_worktree_menu(cx)
-                .on_mouse_down_out(cx.listener(|view, _, window, cx| {
-                    // A question the list asked is not a press elsewhere.
-                    if window.has_active_prompt() {
+                .on_mouse_down_out(cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                    // Neither a question the list asked nor a row's menu is
+                    // a press elsewhere.
+                    if window.has_active_prompt() || menu_covers(event.position, window, cx) {
                         return;
                     }
                     view.close_worktree_menu(window, cx);

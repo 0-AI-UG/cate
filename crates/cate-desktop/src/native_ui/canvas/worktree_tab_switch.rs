@@ -6,35 +6,26 @@
 //! shows the same file of the other checkout or a draft with its text.
 
 use super::{
-    WorkspaceCanvas, detached::update_in_window, terminal_close::close_asks,
-    worktree_lens::LensSource, worktree_menu::menu_rows, worktree_tint::worktree_choices,
+    WorkspaceCanvas, detached::update_in_window, worktree_lens::LensSource,
+    worktree_menu::menu_rows, worktree_tint::worktree_choices,
 };
 use crate::native_ui::{
-    design::{ActiveCateTheme, Glyph, ui_px},
-    worker::Request,
+    design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, active_row, show_menu, ui_px},
     worktree_lifecycle::{KeptEditor, WorktreeIntent},
 };
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
 use cate_protocol::repository_rpc::MoveEditorRequest;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Hsla, MouseButton, Pixels, Point,
-    PromptLevel, Role, Window, anchored,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Hsla, MouseButton, PromptLevel, Role,
+    Window, canvas,
     component::{Icon, Sizable},
-    deferred, div,
+    div,
     prelude::*,
-    px,
 };
+use std::{cell::Cell, rc::Rc};
 
 #[cfg(test)]
 mod tests;
-
-/// The open checkout list of one tab's switch.
-pub(super) struct TabSwitchMenu {
-    panel: PanelId,
-    at: Point<Pixels>,
-    /// The checkout the pointer is on, whose color the tab previews.
-    preview: Option<Option<WorktreeId>>,
-}
 
 /// A request to move an Editor, and the window to ask in.
 pub(super) struct EditorMove {
@@ -119,8 +110,21 @@ pub(super) fn switch_operation(
     })
 }
 
+/// The menu of `panel`'s switch.
+fn switch_id(panel: &PanelId) -> String {
+    format!("dock-tab-worktree-menu-{}", panel.as_str())
+}
+
+/// The menu row of one checkout.
+fn choice_id(checkout: &Option<WorktreeId>) -> String {
+    match checkout {
+        Some(id) => format!("worktree-{}", id.as_str()),
+        None => "primary".into(),
+    }
+}
+
 impl WorkspaceCanvas {
-    /// The tab's Worktree switch and its open list, when it shows one.
+    /// The tab's Worktree switch, when it shows one.
     pub(super) fn worktree_tab_switch(
         &self,
         panel: &PanelId,
@@ -132,13 +136,10 @@ impl WorkspaceCanvas {
         let theme = &cx.cate().app;
         let (muted, hover) = (theme.text_muted, theme.hover);
         let color = cx.cate().worktree_color(&row.color).unwrap_or(muted);
-        let open = self
-            .dock_state
-            .worktree_menu
-            .tab_switch
-            .as_ref()
-            .filter(|menu| &menu.panel == panel);
-        let target = panel.clone();
+        let open = active_row(&switch_id(panel), cx).is_some();
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let drawn = Rc::clone(&place);
+        let (target, checkout) = (panel.clone(), current.clone());
         let (source, key) = (LensSource::Tab(panel.clone()), current.clone());
         let button = div()
             .id(format!("dock-tab-worktree-{}", panel.as_str()))
@@ -150,6 +151,7 @@ impl WorkspaceCanvas {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 }
             })
+            .relative()
             .flex()
             .min_w_0()
             .max_w(ui_px(120.0))
@@ -161,7 +163,7 @@ impl WorkspaceCanvas {
             .text_xs()
             .text_color(color)
             .hover(move |button| button.bg(hover))
-            .when(open.is_some(), move |button| button.bg(hover))
+            .when(open, move |button| button.bg(hover))
             .child(
                 Icon::default()
                     .path(Glyph::GitFork.path())
@@ -173,154 +175,75 @@ impl WorkspaceCanvas {
             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                 view.hover_checkout(source.clone(), key.clone(), *hovered, cx);
             }))
-            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                let menu = &mut view.dock_state.worktree_menu.tab_switch;
-                *menu = match menu {
-                    Some(open) if open.panel == target => None,
-                    _ => Some(TabSwitchMenu {
-                        panel: target.clone(),
-                        at: event.position(),
-                        preview: None,
-                    }),
-                };
+                let groups = view.worktree_tab_switch_rows(&target, &checkout, cx);
+                show_menu(
+                    Menu {
+                        id: switch_id(&target).into(),
+                        label: "Worktree".into(),
+                        groups,
+                        at: At::ButtonStart(place.get()),
+                    },
+                    window,
+                    cx,
+                );
                 cx.notify();
-            }));
-        let list = open.map(|menu| self.worktree_tab_switch_list(panel, &current, menu.at, cx));
-        Some(
-            div()
-                .flex()
-                .min_w_0()
-                .child(button)
-                .children(list)
-                .into_any_element(),
-        )
+            }))
+            .child(
+                canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            );
+        Some(button.into_any_element())
     }
 
-    fn worktree_tab_switch_list(
+    /// Focus on the canvas, then the checkouts. The current one is checked
+    /// and cannot be picked again.
+    fn worktree_tab_switch_rows(
         &self,
         panel: &PanelId,
         current: &Option<WorktreeId>,
-        at: Point<Pixels>,
         cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = &cx.cate().app;
-        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
-        let (border, surface) = (theme.border_subtle, theme.surface[1]);
+    ) -> Vec<Vec<MenuRow>> {
         let rows = menu_rows(&self.document, self.workspace_root());
         let focused = self.focused_checkout().as_ref() == Some(current);
         let focus = rows.iter().find(|row| &row.key == current).map(|row| {
-            let label = focus_label(&row.label, focused);
             let next = (!focused).then(|| current.clone());
-            div()
-                .id("dock-tab-worktree-focus")
-                .role(Role::MenuItem)
-                .aria_label(label.clone())
-                .h(ui_px(24.0))
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded_md()
-                .text_xs()
-                .text_color(text)
-                .cursor_pointer()
-                .hover(move |item| item.bg(hover))
-                .child(label)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.dock_state.worktree_menu.tab_switch = None;
+            MenuRow::new(
+                "focus",
+                focus_label(&row.label, focused),
+                cx.listener(move |view, _: &Picked, _, cx| {
                     view.focus_checkout(next.clone());
                     cx.notify();
-                }))
+                }),
+            )
         });
-        let offered = rows.into_iter().filter(|row| !row.removing);
-        let items = offered.enumerate().map(|(index, row)| {
-            let checked = &row.key == current;
-            let target = row.key.clone();
-            let preview = row.key.clone();
-            let panel = panel.clone();
-            div()
-                .id(format!("dock-tab-worktree-choice-{index}"))
-                .role(Role::MenuItem)
-                .aria_label(row.name.clone())
-                .aria_selected(checked)
-                .h(ui_px(24.0))
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded_md()
-                .text_xs()
-                .text_color(if checked { muted } else { text })
-                .child(
-                    div()
-                        .flex_none()
-                        .w(ui_px(12.0))
-                        .when(checked, |mark| mark.child("✓")),
-                )
-                .child(div().flex_1().truncate().child(row.name))
-                .when(!checked, |item| {
-                    item.cursor_pointer()
-                        .hover(move |item| item.bg(hover))
-                        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
-                            view.preview_tab_switch(preview.clone(), *hovered);
-                            cx.notify();
-                        }))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.dock_state.worktree_menu.tab_switch = None;
-                            view.ask_switch_panel_worktree(&panel, target.clone(), window, cx);
-                            cx.notify();
-                        }))
-                })
-        });
-        let list = div()
-            .id(format!("dock-tab-worktree-menu-{}", panel.as_str()))
-            .role(Role::Menu)
-            .aria_label("Worktree")
-            .min_w(px(180.0))
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(border)
-            .bg(surface)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                view.dock_state.worktree_menu.tab_switch = None;
-                cx.notify();
-            }))
-            .children(focus)
-            .child(div().my_1().h(ui_px(1.0)).bg(border))
-            .children(items);
-        deferred(
-            anchored()
-                .position(at)
-                .snap_to_window_with_margin(px(8.0))
-                .child(list),
-        )
-        .with_priority(1)
-        .into_any_element()
-    }
-
-    fn preview_tab_switch(&mut self, checkout: Option<WorktreeId>, hovered: bool) {
-        if let Some(menu) = &mut self.dock_state.worktree_menu.tab_switch {
-            if hovered {
-                menu.preview = Some(checkout);
-            } else if menu.preview.as_ref() == Some(&checkout) {
-                menu.preview = None;
+        let checkouts = rows.into_iter().filter(|row| !row.removing).map(|row| {
+            let (panel, target) = (panel.clone(), row.key.clone());
+            let choice = MenuRow::new(
+                choice_id(&row.key),
+                row.name,
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.ask_switch_panel_worktree(&panel, target.clone(), window, cx);
+                    cx.notify();
+                }),
+            );
+            if &row.key == current {
+                choice.checked(true).enabled(false)
+            } else {
+                choice
             }
-        }
+        });
+        vec![focus.into_iter().collect(), checkouts.collect()]
     }
 
     /// The color of the checkout `panel`'s open switch points at.
     pub(super) fn previewed_tint(&self, panel: &PanelId, cx: &App) -> Option<Hsla> {
-        let menu = self.dock_state.worktree_menu.tab_switch.as_ref()?;
-        let checkout = menu.preview.as_ref().filter(|_| &menu.panel == panel)?;
-        self.checkout_color(checkout, cx)
+        let active = active_row(&switch_id(panel), cx)??;
+        let rows = menu_rows(&self.document, self.workspace_root());
+        let row = rows.iter().find(|row| choice_id(&row.key) == active)?;
+        self.checkout_color(&row.key, cx)
     }
 
     /// Legacy `switchPanelWorktree`: the runtime restarts a terminal in its
@@ -347,27 +270,7 @@ impl WorkspaceCanvas {
             }
             return;
         }
-        let Some(program) = close_asks(self.terminals.get(panel)) else {
-            self.switch_panel_worktree(panel, target);
-            return;
-        };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &switch_question(program.name.as_deref()),
-            Some("The process running in this terminal will be terminated."),
-            &["Switch", "Cancel"],
-            cx,
-        );
-        let panel = panel.clone();
-        cx.spawn(async move |view, cx| {
-            if answer.await == Ok(0) {
-                let _ = view.update(cx, |view, cx| {
-                    view.switch_panel_worktree(&panel, target);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.switch_panel_worktree(panel, target, window, cx);
     }
 
     fn move_editor(&mut self, request: MoveEditorRequest, window: &Window) {
@@ -429,22 +332,5 @@ impl WorkspaceCanvas {
             });
         })
         .detach();
-    }
-
-    fn switch_panel_worktree(&mut self, panel: &PanelId, target: Option<WorktreeId>) {
-        let (Some(operation), Some(epoch)) = (
-            switch_operation(&self.document, panel, target),
-            self.editable_epoch().cloned(),
-        ) else {
-            return;
-        };
-        self.layout_send_failed = self
-            .requests
-            .try_send(Request::DockLayout {
-                folder: self.folder.clone(),
-                epoch,
-                operation: Box::new(operation),
-            })
-            .is_err();
     }
 }
