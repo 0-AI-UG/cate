@@ -33,6 +33,10 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
         let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_APP_SHELL_NORMAL_QUIT"] == "1" {
+            try await verifyNormalQuit(app: app, pid: pid, until: deadline)
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_BROWSER_ADDRESS"] == "1" {
             let origin = try AppShellBrowserOrigin()
             defer { origin.stop() }
@@ -299,6 +303,50 @@ extension MacOSProbeInput {
                 emitSummary: false, until: clock.now.advanced(by: .seconds(5)), desktop: true)
             throw ProbeError("\(error); still waiting for \(waiting)")
         }
+    }
+
+    private static func verifyNormalQuit(app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        guard let desktop = NSRunningApplication(processIdentifier: pid)?.executableURL else {
+            throw ProbeError("cannot identify the isolated quit fixture executable")
+        }
+        let executable = desktop.resolvingSymlinksInPath().path
+        func runningFixturePIDs() throws -> [pid_t] {
+            let count = proc_listallpids(nil, 0)
+            guard count > 0 else { throw ProbeError("cannot count native processes for the quit check") }
+            var pids = [pid_t](repeating: 0, count: Int(count) + 64)
+            let returned = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+            guard returned > 0, returned < pids.count else { throw ProbeError("cannot sample native processes for the quit check") }
+            return pids.prefix(Int(returned)).filter { candidate in
+                var path = [UInt8](repeating: 0, count: 4096)
+                let length = path.withUnsafeMutableBytes { proc_pidpath(candidate, $0.baseAddress, UInt32($0.count)) }
+                return length > 0 && String(decoding: path.prefix(while: { $0 != 0 }), as: UTF8.self) == executable
+            }
+        }
+        let clock = ContinuousClock()
+        let initial: [pid_t] = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                                 failure: "the signed fixture did not start its crash supervisor") {
+            let candidates = try runningFixturePIDs()
+            return candidates.count == 2 && candidates.contains(pid) ? candidates : nil
+        }
+        trace("before normal Quit, isolated Cate PIDs: \(initial.sorted())")
+        try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                        failure: "a Cate process remained after normal Quit") {
+            let remaining = try runningFixturePIDs()
+            guard remaining.allSatisfy(initial.contains) else {
+                throw ProbeError("Cate relaunched while quitting with PIDs \(remaining)")
+            }
+            return remaining.isEmpty ? true : nil
+        }
+        let quietUntil = clock.now.advanced(by: .seconds(12))
+        while clock.now < quietUntil {
+            try DisplayState().requireInputSession()
+            let returned = try runningFixturePIDs()
+            guard returned.isEmpty else { throw ProbeError("Cate returned after normal Quit with PIDs \(returned)") }
+            try await clock.sleep(for: .milliseconds(150))
+        }
+        try MacOSWindowProbe.printJSON(["normalQuit": true, "appAndSupervisorExitedAndStayedGone": true])
     }
 
     private static func quitUnwarnedAppShell(app: AXUIElement, pid: Int32,
