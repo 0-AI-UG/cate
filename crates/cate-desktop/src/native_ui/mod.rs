@@ -799,6 +799,10 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let snapshot = updates.borrow_and_update().clone();
+        // `apply_snapshot` sees only later changes.
+        if let Some(preferences) = &snapshot.shortcuts {
+            shortcuts::apply(preferences, cx);
+        }
         let sidebar_width = snapshot
             .ui_state
             .as_ref()

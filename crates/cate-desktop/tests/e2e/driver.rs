@@ -4,6 +4,7 @@
 
 mod menus;
 mod overlays;
+mod shortcuts;
 
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{
@@ -33,6 +34,16 @@ impl App {
     /// Opens a trusted workspace holding `files`. Its terminals run `script`
     /// with `/bin/sh -c`, or an interactive shell without one.
     fn start(name: &'static str, files: &[(&str, &str)], script: Option<&str>) -> Self {
+        Self::start_with(name, files, script, &[])
+    }
+
+    /// Also starts with these files of the device, such as saved settings.
+    fn start_with(
+        name: &'static str,
+        files: &[(&str, &str)],
+        script: Option<&str>,
+        device: &[(&str, &str)],
+    ) -> Self {
         // Unix socket names need a short root, and the app compares real paths.
         let base = Path::new("/tmp").canonicalize().unwrap();
         let fixture = TestRun::new_in(&base).unwrap();
@@ -54,13 +65,12 @@ impl App {
             &["commit", "--quiet", "--allow-empty", "-m", "Fixture"],
         );
         // A fresh device shows the first-run tour over every window.
-        let state = root.join("device/ui-state.json");
-        fs::write(
-            &state,
-            r#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#,
-        )
-        .unwrap();
-        fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).unwrap();
+        let tour_done = r#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#;
+        for (file, contents) in device.iter().chain(&[("ui-state.json", tour_done)]) {
+            let path = root.join("device").join(file);
+            fs::write(&path, contents).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let (key, _) = cate_foundation::SigningKey::generate().unwrap();
         fs::write(root.join("engine-release.spki"), key.public_key()).unwrap();
 

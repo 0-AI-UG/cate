@@ -302,6 +302,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Shortcuts changed in the Rust desktop's Settings work from the start of the app again, not only after the next change.
+
 - Command-S right after typing in the Rust desktop is no longer lost now and then. When a save cannot happen, the Editor says why until you save again.
 
 - Closing a detached window in the Rust desktop asks in that window, not in the main one.
