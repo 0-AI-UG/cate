@@ -2253,6 +2253,14 @@ import Vision
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
 
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] != nil {
+            let primaryIndex = try Data(contentsOf: workspace.appendingPathComponent(".git/index"))
+            try await verifyExternalRepositoryOpen(
+                pid: pid, app: app, report: report, workspace: workspace,
+                primaryIndexBeforeOpen: primaryIndex, until: deadline)
+            return
+        }
+
         try await verifyRepositoryFileContext(pid: pid, app: app, report: report, workspace: workspace,
                                               until: deadline)
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
@@ -2329,7 +2337,6 @@ import Vision
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
         let adopted = workspace.deletingLastPathComponent()
             .appendingPathComponent("fixture-adoptable", isDirectory: true)
-        let adoptedAdmin = workspace.appendingPathComponent(".git/worktrees/fixture-adoptable", isDirectory: true)
         let linkedNotes = adopted.appendingPathComponent("working-notes.txt")
         try await selectRepositoryWorktree("fixture-adoptable", app: app, pid: pid, until: deadline)
         do {
@@ -2532,12 +2539,33 @@ import Vision
         try MacOSWindowProbe.printJSON(["repositoryOpenedPrimaryWorkingFile": true,
                                        "repositoryComparisonDismissed": true])
 
+        try await verifyExternalRepositoryOpen(
+            pid: pid, app: app, report: report, workspace: workspace,
+            primaryIndexBeforeOpen: originalPrimaryIndex, until: deadline)
+    }
+
+    private static func verifyExternalRepositoryOpen(
+        pid: Int32, app: AXUIElement, report: URL, workspace: URL,
+        primaryIndexBeforeOpen: Data, until deadline: ContinuousClock.Instant
+    ) async throws {
+        let clock = ContinuousClock()
+        let notesPath = "working-notes.txt"
+        let primaryNotes = workspace.appendingPathComponent(notesPath)
+        let primaryWorkingText = try Data(contentsOf: primaryNotes)
+        let adopted = workspace.deletingLastPathComponent()
+            .appendingPathComponent("fixture-adoptable", isDirectory: true)
+        let linkedNotes = adopted.appendingPathComponent(notesPath)
+        let changedNotes = Data("CONTEXTMARKER\nLINKEDLIVE\n".utf8)
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] != nil {
+            try changedNotes.write(to: linkedNotes)
+        }
+        let label = "Open \(notesPath)"
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
         try await selectRepositoryWorktree("fixture-adoptable", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(notesPath, app: app, pid: pid, until: deadline)
-        let linkedIndex = adoptedAdmin.appendingPathComponent("index")
+        let linkedIndex = workspace.appendingPathComponent(".git/worktrees/fixture-adoptable/index")
         let linkedIndexBeforeOpen = try Data(contentsOf: linkedIndex)
         try await pressDesktopControl(label, app: app, pid: pid, until: deadline)
         // The prompt names the native realpath, including the /private/tmp
@@ -2566,7 +2594,7 @@ import Vision
             }
             if keys == "decline" {
                 try trustKey(36)
-                _ = try await desktopControl("Open Workspace…", role: kAXButtonRole, app: app, pid: pid,
+                _ = try await desktopControl("Open a workspace", role: kAXListRole, app: app, pid: pid,
                                              until: deadline)
                 guard try unique(in: trustFolder.window, pid: pid, role: kAXButtonRole, label: "Trust and open") == nil,
                       try unique(in: trustFolder.window, pid: pid, role: kAXTextAreaRole, label: "File contents") == nil
@@ -2591,8 +2619,8 @@ import Vision
         guard CFEqual(externalEditor.window, trustFolder.window),
               try unique(in: externalEditor.window, pid: pid, role: kAXButtonRole, label: "Trust and open") == nil,
               try Data(contentsOf: linkedNotes) == changedNotes,
-              try Data(contentsOf: primaryNotes) == Data(primaryWorkingText.utf8),
-              try Data(contentsOf: primaryIndex) == originalPrimaryIndex,
+              try Data(contentsOf: primaryNotes) == primaryWorkingText,
+              try Data(contentsOf: workspace.appendingPathComponent(".git/index")) == primaryIndexBeforeOpen,
               try Data(contentsOf: linkedIndex) == linkedIndexBeforeOpen else {
             throw ProbeError("opening the external working file changed a checkout or kept the trust prompt visible")
         }
