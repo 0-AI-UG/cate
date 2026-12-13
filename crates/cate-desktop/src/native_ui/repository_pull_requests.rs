@@ -10,7 +10,7 @@ use super::{
         },
     },
     RepositoryAction, RepositoryPane, RepositorySources, bind_button_action,
-    design::{self, Glyph},
+    design::{self, Glyph, MenuButton, MenuRow},
 };
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
 use cate_protocol::{
@@ -25,7 +25,6 @@ use gpui_kit::{
         Sizable,
         button::ButtonVariants,
         input::{Input, InputEvent, InputState},
-        menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         spinner::Spinner,
     },
     div,
@@ -91,7 +90,7 @@ impl RepositoryPane {
     fn change_filter(
         pane: &WeakEntity<Self>,
         change: impl Fn(&mut PullRequestFilter) + 'static,
-    ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static {
+    ) -> impl Fn(&design::Picked, &mut Window, &mut gpui_kit::App) + 'static {
         let pane = pane.clone();
         move |_, _, cx| {
             let _ = pane.update(cx, |view, cx| {
@@ -189,31 +188,34 @@ impl RepositoryPane {
                 ),
             )
             .child(
-                design::button("repository-pull-request-sort", "Sort")
-                    .icon(design::icon(Glyph::ChevronsUpDown))
-                    .accessibility_label("Sort pull requests")
-                    .dropdown_menu(move |menu, _, _| {
-                        PullRequestSort::ALL
-                            .into_iter()
-                            .fold(menu, |menu, (value, label)| {
-                                menu.item(
-                                    PopupMenuItem::new(label).checked(value == sort).on_click(
-                                        Self::change_filter(&sort_pane, move |filter| {
-                                            filter.sort = value;
-                                        }),
-                                    ),
-                                )
-                            })
-                    }),
+                MenuButton::new(
+                    design::button("repository-pull-request-sort", "Sort")
+                        .icon(design::icon(Glyph::ChevronsUpDown))
+                        .accessibility_label("Sort pull requests"),
+                    "repository-pull-request-sort-menu",
+                    "Sort pull requests",
+                    move |_, _| {
+                        let rows = PullRequestSort::ALL.into_iter().map(|(value, label)| {
+                            let sort_by = move |filter: &mut PullRequestFilter| filter.sort = value;
+                            MenuRow::new(label, label, Self::change_filter(&sort_pane, sort_by))
+                                .checked(value == sort)
+                        });
+                        vec![rows.collect()]
+                    },
+                )
+                .start(),
             )
             .child(
-                design::button("repository-pull-request-filters", "Filters")
-                    .icon(design::icon(Glyph::Settings2))
-                    .selected(active)
-                    .accessibility_label(if active { "Filters, active" } else { "Filters" })
-                    .dropdown_menu(move |menu, _, _| {
-                        Self::filter_menu(menu, &filter, &names, &filter_pane)
-                    }),
+                MenuButton::new(
+                    design::button("repository-pull-request-filters", "Filters")
+                        .icon(design::icon(Glyph::Settings2))
+                        .selected(active)
+                        .accessibility_label(if active { "Filters, active" } else { "Filters" }),
+                    "repository-pull-request-filter-menu",
+                    "Filters",
+                    move |_, _| Self::filter_menu(&filter, &names, &filter_pane),
+                )
+                .start(),
             )
             .child(bind_button_action(
                 design::icon_button(
@@ -231,53 +233,38 @@ impl RepositoryPane {
     }
 
     fn filter_menu(
-        mut menu: PopupMenu,
         filter: &PullRequestFilter,
         names: &[String],
         pane: &WeakEntity<Self>,
-    ) -> PopupMenu {
-        menu = menu.max_h(px(420.0)).scrollable(true).label("Show");
-        for (value, label) in PullRequestShow::ALL {
-            menu = menu.item(
-                PopupMenuItem::new(label)
-                    .checked(value == filter.show)
-                    .on_click(Self::change_filter(pane, move |filter| filter.show = value)),
-            );
-        }
-        menu = menu.separator().label("Repository").item(
-            PopupMenuItem::new("All repositories")
-                .checked(filter.repository.is_none())
-                .on_click(Self::change_filter(pane, |filter| filter.repository = None)),
-        );
-        for name in names {
+    ) -> Vec<Vec<MenuRow>> {
+        let mut show = vec![MenuRow::note("Show")];
+        show.extend(PullRequestShow::ALL.into_iter().map(|(value, label)| {
+            let pick = Self::change_filter(pane, move |filter| filter.show = value);
+            MenuRow::new(label, label, pick).checked(value == filter.show)
+        }));
+        let all = Self::change_filter(pane, |filter| filter.repository = None);
+        let mut repositories = vec![
+            MenuRow::note("Repository"),
+            MenuRow::new("all", "All repositories", all).checked(filter.repository.is_none()),
+        ];
+        repositories.extend(names.iter().map(|name| {
             let picked = name.clone();
-            menu = menu.item(
-                PopupMenuItem::new(name.clone())
-                    .checked(
-                        filter
-                            .repository
-                            .as_ref()
-                            .is_some_and(|shown| shown.eq_ignore_ascii_case(name)),
-                    )
-                    .on_click(Self::change_filter(pane, move |filter| {
-                        filter.repository = Some(picked.clone());
-                    })),
-            );
-        }
+            let pick = Self::change_filter(pane, move |filter| {
+                filter.repository = Some(picked.clone());
+            });
+            let shown = filter.repository.as_ref();
+            MenuRow::new(format!("repository-{name}"), name.clone(), pick)
+                .checked(shown.is_some_and(|shown| shown.eq_ignore_ascii_case(name)))
+        }));
+        let mut groups = vec![show, repositories];
         if filter.active() {
-            menu = menu
-                .separator()
-                .item(
-                    PopupMenuItem::new("Reset filters").on_click(Self::change_filter(
-                        pane,
-                        |filter| {
-                            filter.show = PullRequestShow::All;
-                            filter.repository = None;
-                        },
-                    )),
-                );
+            let reset = Self::change_filter(pane, |filter| {
+                filter.show = PullRequestShow::All;
+                filter.repository = None;
+            });
+            groups.push(vec![MenuRow::new("reset", "Reset filters", reset)]);
         }
-        menu
+        groups
     }
 
     fn sign_in_progress(

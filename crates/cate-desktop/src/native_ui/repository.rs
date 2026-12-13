@@ -1,6 +1,6 @@
 use super::{
     bind_button_action,
-    design::{self, Glyph},
+    design::{self, Glyph, MenuButton, MenuRow},
     pull_requests::{PullRequestsIntent, PullRequestsScreen},
     repository_diff,
 };
@@ -25,7 +25,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         diff::{Diff, DiffInlineUnit, DiffMode, DiffState},
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
-        menu::{DropdownMenu, PopupMenuItem},
     },
     div, img, point,
     prelude::*,
@@ -2333,68 +2332,67 @@ impl RepositoryPane {
                     cx.stop_propagation();
                 },
             ))
-            .child(
+            .child(MenuButton::new(
                 Button::new("repository-display")
                     .ghost()
                     .small()
                     .icon(design::icon(Glyph::Settings2))
-                    .label("Display")
-                    .dropdown_menu(move |mut menu, _, _| {
-                        let (split, word, wrap, whitespace, full) = display;
-                        let toggles: [(&str, bool, DisplayToggle); 5] = [
-                            ("Split diff", split, |view| {
-                                view.diff_mode = if view.diff_mode == DiffMode::Split {
-                                    DiffMode::Unified
-                                } else {
-                                    DiffMode::Split
-                                };
-                                None
-                            }),
-                            ("Word differences", word, |view| {
-                                view.word_diff = !view.word_diff;
-                                None
-                            }),
-                            ("Wrap lines", wrap, |view| {
-                                view.wrap_diff = !view.wrap_diff;
-                                None
-                            }),
-                            ("Ignore whitespace", whitespace, |view| {
-                                Some(RepositoryAction::SetIgnoreWhitespace(
-                                    !view.snapshot.ignore_whitespace,
-                                ))
-                            }),
-                            ("Full file context", full, |view| {
-                                view.diff_context = if view.diff_context == DiffContext::Full {
-                                    DiffContext::Surrounding
-                                } else {
-                                    DiffContext::Full
-                                };
-                                None
-                            }),
-                        ];
-                        for (label, checked, toggle) in toggles {
-                            let pane = pane.clone();
-                            menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                                move |_, _, cx| {
-                                    let _ = pane.update(cx, |view, cx| match toggle(view) {
-                                        Some(action) => (view.on_action)(action),
-                                        None => view.update_diff_state(cx),
-                                    });
-                                },
-                            ));
-                        }
+                    .label("Display"),
+                "repository-display-menu",
+                "Display",
+                move |_, _| {
+                    let (split, word, wrap, whitespace, full) = display;
+                    let toggles: [(&str, bool, DisplayToggle); 5] = [
+                        ("Split diff", split, |view| {
+                            view.diff_mode = if view.diff_mode == DiffMode::Split {
+                                DiffMode::Unified
+                            } else {
+                                DiffMode::Split
+                            };
+                            None
+                        }),
+                        ("Word differences", word, |view| {
+                            view.word_diff = !view.word_diff;
+                            None
+                        }),
+                        ("Wrap lines", wrap, |view| {
+                            view.wrap_diff = !view.wrap_diff;
+                            None
+                        }),
+                        ("Ignore whitespace", whitespace, |view| {
+                            Some(RepositoryAction::SetIgnoreWhitespace(
+                                !view.snapshot.ignore_whitespace,
+                            ))
+                        }),
+                        ("Full file context", full, |view| {
+                            view.diff_context = if view.diff_context == DiffContext::Full {
+                                DiffContext::Surrounding
+                            } else {
+                                DiffContext::Full
+                            };
+                            None
+                        }),
+                    ];
+                    let toggles = toggles.map(|(label, checked, toggle)| {
                         let pane = pane.clone();
-                        menu.separator().item(
-                            PopupMenuItem::new("Copy apply command")
-                                .disabled(!can_copy)
-                                .on_click(move |_, _, cx| {
-                                    let _ = pane.update(cx, |view, _| {
-                                        (view.on_action)(RepositoryAction::CopyApplyCommand);
-                                    });
-                                }),
-                        )
-                    }),
-            )
+                        MenuRow::new(label, label, move |_, _, cx| {
+                            let _ = pane.update(cx, |view, cx| match toggle(view) {
+                                Some(action) => (view.on_action)(action),
+                                None => view.update_diff_state(cx),
+                            });
+                        })
+                        .checked(checked)
+                    });
+                    let pane = pane.clone();
+                    let copy = MenuRow::new("copy", "Copy apply command", move |_, _, cx| {
+                        let _ = pane.update(cx, |view, _| {
+                            (view.on_action)(RepositoryAction::CopyApplyCommand);
+                        });
+                    })
+                    .enabled(can_copy);
+                    vec![toggles.into(), vec![copy]]
+                },
+            ))
     }
 }
 

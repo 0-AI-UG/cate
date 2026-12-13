@@ -5,19 +5,14 @@
 use super::{
     super::shell::{OpenSettingsPage, SettingsPage},
     RepositoryPane, bind_button_action,
-    design::{self, Glyph},
+    design::{self, Glyph, MenuButton, MenuRow},
     file_path_label,
 };
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
 use cate_protocol::{file_rpc::FilePath, repository_rpc::RepositoryRemote};
 use gpui_kit::{
     AnyElement, Context, IntoElement, Role,
-    component::{
-        Sizable,
-        button::ButtonVariants,
-        menu::{DropdownMenu, PopupMenuItem},
-        spinner::Spinner,
-    },
+    component::{Sizable, button::ButtonVariants, spinner::Spinner},
     div,
     prelude::*,
     px,
@@ -134,26 +129,30 @@ impl RepositoryPane {
         let pane = cx.weak_entity();
         let label = file_path_label(&shown);
         Some(
-            design::button("repository-remote-select", label)
-                .xsmall()
-                .icon(design::icon(Glyph::ChevronsUpDown))
-                .accessibility_label("Git remote")
-                .dropdown_menu(move |menu, _, _| {
-                    names.iter().fold(menu, |menu, name| {
+            MenuButton::new(
+                design::button("repository-remote-select", label)
+                    .xsmall()
+                    .icon(design::icon(Glyph::ChevronsUpDown))
+                    .accessibility_label("Git remote"),
+                "repository-remote-menu",
+                "Git remote",
+                move |_, _| {
+                    let rows = names.iter().map(|name| {
                         let (pane, picked) = (pane.clone(), name.clone());
-                        menu.item(
-                            PopupMenuItem::new(file_path_label(name))
-                                .checked(*name == shown)
-                                .on_click(move |_, _, cx| {
-                                    let _ = pane.update(cx, |view, cx| {
-                                        view.remote = Some(picked.clone());
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                    })
-                })
-                .into_any_element(),
+                        let label = file_path_label(name);
+                        MenuRow::new(label.clone(), label, move |_, _, cx| {
+                            let _ = pane.update(cx, |view, cx| {
+                                view.remote = Some(picked.clone());
+                                cx.notify();
+                            });
+                        })
+                        .checked(*name == shown)
+                    });
+                    vec![rows.collect()]
+                },
+            )
+            .start()
+            .into_any_element(),
         )
     }
 }
