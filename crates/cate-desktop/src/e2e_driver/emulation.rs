@@ -1,0 +1,286 @@
+//! Makes AppKit answer as if a person were using this app's windows, while
+//! the windows stay behind everyone else's. Replaces methods in this process
+//! only; nothing here reaches the window server.
+
+use super::{application, later_on_main, main_thread};
+use objc2::{
+    class, ffi, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
+    sel,
+};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWindow};
+use std::{
+    ffi::CStr,
+    io,
+    sync::{
+        OnceLock,
+        atomic::{AtomicPtr, Ordering},
+    },
+};
+
+/// The window that plays the key window. Only compared, never dereferenced.
+static KEY: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+const VISIBLE: usize = 1 << 1;
+
+/// This app's visible windows.
+pub(super) fn windows() -> Vec<Retained<NSWindow>> {
+    application()
+        .windows()
+        .iter()
+        .filter(|window| window.isVisible() && is_ours(window))
+        .collect()
+}
+
+fn is_ours(window: &NSWindow) -> bool {
+    // Key-value observers give a window a generated subclass.
+    [c"GPUIWindow", c"GPUIPanel"]
+        .into_iter()
+        .filter_map(AnyClass::get)
+        // SAFETY: Every object answers `isKindOfClass:`.
+        .any(|class| unsafe { msg_send![window, isKindOfClass: class] })
+}
+
+/// The key window. As AppKit does, another window takes over for a closed one.
+fn key_window() -> Option<Retained<NSWindow>> {
+    let key = KEY.load(Ordering::Relaxed);
+    let windows = windows();
+    if let Some(window) = windows.iter().find(|w| pointer(w) == key) {
+        return Some(window.clone());
+    }
+    let next = windows.last()?.clone();
+    make_key(&next);
+    Some(next)
+}
+
+fn pointer(window: &NSWindow) -> *mut AnyObject {
+    std::ptr::from_ref(window).cast_mut().cast()
+}
+
+fn make_key(window: &NSWindow) {
+    let next = pointer(window);
+    let previous = KEY.swap(next, Ordering::Relaxed);
+    if previous == next {
+        return;
+    }
+    let (next, previous) = (next.addr(), previous.addr());
+    // AppKit reports a key change after the call that asked for it returns.
+    later_on_main(move || {
+        for window in windows() {
+            let address = pointer(&window).addr();
+            if address == previous {
+                window.resignKeyWindow();
+                window.resignMainWindow();
+            }
+        }
+        for window in windows() {
+            if pointer(&window).addr() == next {
+                window.becomeKeyWindow();
+                window.becomeMainWindow();
+            }
+        }
+    });
+}
+
+extern "C-unwind" fn order_behind(this: &NSWindow, _: Sel, _: *mut AnyObject) {
+    this.setIgnoresMouseEvents(true);
+    this.orderBack(None);
+}
+
+extern "C-unwind" fn order_front_regardless(this: &NSWindow, command: Sel) {
+    order_behind(this, command, std::ptr::null_mut());
+}
+
+extern "C-unwind" fn make_key_and_order(this: &NSWindow, command: Sel, sender: *mut AnyObject) {
+    order_behind(this, command, sender);
+    make_key_window(this, command);
+}
+
+extern "C-unwind" fn make_key_window(this: &NSWindow, _: Sel) {
+    if is_ours(this) {
+        make_key(this);
+    }
+}
+
+extern "C-unwind" fn is_key(this: &NSWindow, _: Sel) -> Bool {
+    Bool::new(pointer(this) == KEY.load(Ordering::Relaxed))
+}
+
+extern "C-unwind" fn visible(_: &NSWindow, _: Sel) -> usize {
+    VISIBLE
+}
+
+/// Pop-up and floating levels would put a window above other apps.
+extern "C-unwind" fn normal_level(_: &NSWindow, _: Sel, _: isize) {}
+
+extern "C-unwind" fn app_key_window(_: &NSApplication, _: Sel) -> *mut NSWindow {
+    key_window().map_or(std::ptr::null_mut(), Retained::autorelease_ptr)
+}
+
+extern "C-unwind" fn yes(_: &NSApplication, _: Sel) -> Bool {
+    Bool::YES
+}
+
+extern "C-unwind" fn ignore(_: &NSApplication, _: Sel) {}
+
+extern "C-unwind" fn ignore_flag(_: &NSApplication, _: Sel, _: Bool) {}
+
+extern "C-unwind" fn ignore_sender(_: &NSApplication, _: Sel, _: *mut AnyObject) {}
+
+extern "C-unwind" fn no_attention(_: &NSApplication, _: Sel, _: usize) -> isize {
+    0
+}
+
+extern "C-unwind" fn accessory_policy(this: &NSApplication, _: Sel, _: isize) -> Bool {
+    // SAFETY: The replaced method lives on GPUI's subclass, so `super` is AppKit's.
+    unsafe {
+        msg_send![super(this, class!(NSApplication)),
+            setActivationPolicy: NSApplicationActivationPolicy::Accessory]
+    }
+}
+
+/// Copying in a test must not replace what the person copied.
+extern "C-unwind" fn private_pasteboard(_: &AnyClass, _: Sel) -> *mut AnyObject {
+    static PASTEBOARD: OnceLock<usize> = OnceLock::new();
+    let address = *PASTEBOARD.get_or_init(|| {
+        // SAFETY: A standard constructor; the app keeps the one object for good.
+        let board: Retained<AnyObject> =
+            unsafe { msg_send![class!(NSPasteboard), pasteboardWithUniqueName] };
+        Retained::into_raw(board).expose_provenance()
+    });
+    std::ptr::with_exposed_provenance_mut(address)
+}
+
+pub(super) fn install() -> io::Result<()> {
+    main_thread();
+    let application = gpui_class(c"GPUIApplication")?;
+    if application.instance_method(sel!(_keyWindow)).is_none() {
+        return Err(io::Error::other(
+            "this macOS has no -[NSApplication _keyWindow], so the driver cannot deliver keys",
+        ));
+    }
+    let window = class!(NSWindow);
+    let ours = [gpui_class(c"GPUIWindow")?, gpui_class(c"GPUIPanel")?];
+    // SAFETY: Every function below has the signature its encoding states,
+    // which is the one AppKit declares. No window or app exists yet.
+    unsafe {
+        macro_rules! replace {
+            ($class:expr, $selector:expr, $types:expr, $function:expr, $signature:ty) => {
+                let function: $signature = $function;
+                let function = std::mem::transmute::<$signature, Imp>(function);
+                let types: &CStr = $types;
+                ffi::class_replaceMethod(
+                    std::ptr::from_ref::<AnyClass>($class).cast_mut(),
+                    $selector,
+                    function,
+                    types.as_ptr(),
+                );
+            };
+        }
+        type Window = extern "C-unwind" fn(&NSWindow, Sel);
+        type WindowSender = extern "C-unwind" fn(&NSWindow, Sel, *mut AnyObject);
+        type App = extern "C-unwind" fn(&NSApplication, Sel);
+        type AppSender = extern "C-unwind" fn(&NSApplication, Sel, *mut AnyObject);
+        replace!(
+            window,
+            sel!(orderFront:),
+            c"v@:@",
+            order_behind,
+            WindowSender
+        );
+        replace!(
+            window,
+            sel!(orderFrontRegardless),
+            c"v@:",
+            order_front_regardless,
+            Window
+        );
+        replace!(
+            window,
+            sel!(makeKeyAndOrderFront:),
+            c"v@:@",
+            make_key_and_order,
+            WindowSender
+        );
+        replace!(window, sel!(makeKeyWindow), c"v@:", make_key_window, Window);
+        replace!(
+            window,
+            sel!(setLevel:),
+            c"v@:q",
+            normal_level,
+            extern "C-unwind" fn(&NSWindow, Sel, isize)
+        );
+        for class in ours {
+            type Flag = extern "C-unwind" fn(&NSWindow, Sel) -> Bool;
+            replace!(class, sel!(isKeyWindow), c"B@:", is_key, Flag);
+            replace!(class, sel!(isMainWindow), c"B@:", is_key, Flag);
+            replace!(
+                class,
+                sel!(occlusionState),
+                c"Q@:",
+                visible,
+                extern "C-unwind" fn(&NSWindow, Sel) -> usize
+            );
+        }
+        // `sendEvent:` finds the window for a key press with the private `_keyWindow`.
+        for selector in [sel!(keyWindow), sel!(_keyWindow), sel!(mainWindow)] {
+            replace!(
+                application,
+                selector,
+                c"@@:",
+                app_key_window,
+                extern "C-unwind" fn(&NSApplication, Sel) -> *mut NSWindow
+            );
+        }
+        replace!(
+            application,
+            sel!(isActive),
+            c"B@:",
+            yes,
+            extern "C-unwind" fn(&NSApplication, Sel) -> Bool
+        );
+        replace!(application, sel!(activate), c"v@:", ignore, App);
+        replace!(
+            application,
+            sel!(activateIgnoringOtherApps:),
+            c"v@:B",
+            ignore_flag,
+            extern "C-unwind" fn(&NSApplication, Sel, Bool)
+        );
+        replace!(application, sel!(hide:), c"v@:@", ignore_sender, AppSender);
+        replace!(
+            application,
+            sel!(hideOtherApplications:),
+            c"v@:@",
+            ignore_sender,
+            AppSender
+        );
+        replace!(
+            application,
+            sel!(requestUserAttention:),
+            c"q@:Q",
+            no_attention,
+            extern "C-unwind" fn(&NSApplication, Sel, usize) -> isize
+        );
+        replace!(
+            application,
+            sel!(setActivationPolicy:),
+            c"B@:q",
+            accessory_policy,
+            extern "C-unwind" fn(&NSApplication, Sel, isize) -> Bool
+        );
+        replace!(
+            class!(NSPasteboard).metaclass(),
+            sel!(generalPasteboard),
+            c"@@:",
+            private_pasteboard,
+            extern "C-unwind" fn(&AnyClass, Sel) -> *mut AnyObject
+        );
+    }
+    Ok(())
+}
+
+fn gpui_class(name: &CStr) -> io::Result<&'static AnyClass> {
+    AnyClass::get(name)
+        .ok_or_else(|| io::Error::other(format!("GPUI registered no {}", name.to_string_lossy())))
+}

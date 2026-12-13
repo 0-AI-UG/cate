@@ -1,5 +1,7 @@
 //! The private startup channel used by the instrumented desktop entry point.
 
+pub mod driver;
+
 use cate_model::EpochId;
 use cate_protocol::VersionInfo;
 use serde::{Deserialize, Serialize};
@@ -84,17 +86,18 @@ pub struct StartupChannel {
     nonce: u128,
 }
 
+fn launch_nonce() -> io::Result<u128> {
+    let token = std::env::var(NONCE_ENV)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "missing desktop launch nonce"))?;
+    u128::from_str_radix(&token, 16)
+        .ok()
+        .filter(|_| token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid desktop launch nonce"))
+}
+
 impl StartupChannel {
     pub async fn connect(fixture: &Path) -> io::Result<Self> {
-        let token = std::env::var(NONCE_ENV).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "missing desktop launch nonce")
-        })?;
-        let nonce = u128::from_str_radix(&token, 16)
-            .ok()
-            .filter(|_| token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "invalid desktop launch nonce")
-            })?;
+        let nonce = launch_nonce()?;
         let stream = UnixStream::connect(fixture.join(SOCKET)).await?;
         Ok(Self { stream, nonce })
     }

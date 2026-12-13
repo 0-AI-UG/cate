@@ -1,0 +1,510 @@
+//! Scenarios in the real app through its in-process driver. They run while
+//! someone else uses the Mac; see docs/rust-rewrite.md for what they cannot
+//! prove.
+
+use super::artifact;
+use cate_desktop::e2e_channel::driver::{
+    DriverClient, DriverListener, DriverRequest, DriverWindow, Element, MouseButton, MousePhase,
+};
+use cate_test_support::{FixtureProcess, TestRun};
+use std::{
+    fs, io,
+    os::unix::{fs::DirBuilderExt, fs::PermissionsExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The app, its engine and the fixture folder, stopped in that order.
+struct App {
+    name: &'static str,
+    driver: DriverClient,
+    desktop: Child,
+    _engine: FixtureProcess,
+    fixture: TestRun,
+}
+
+impl App {
+    /// Opens a trusted workspace holding `files`. Its terminals run `script`
+    /// with `/bin/sh -c`, or an interactive shell without one.
+    fn start(name: &'static str, files: &[(&str, &str)], script: Option<&str>) -> Self {
+        // Unix socket names need a short root, and the app compares real paths.
+        let base = Path::new("/tmp").canonicalize().unwrap();
+        let fixture = TestRun::new_in(&base).unwrap();
+        let root = fixture.root();
+        for folder in ["project", "home", "engines", "device"] {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(root.join(folder))
+                .unwrap();
+        }
+        let project = root.join("project");
+        for (file, contents) in files {
+            fs::write(project.join(file), contents).unwrap();
+        }
+        git(&project, &["init", "--quiet", "--template=", "-b", "main"]);
+        git(&project, &["add", "--all"]);
+        git(
+            &project,
+            &["commit", "--quiet", "--allow-empty", "-m", "Fixture"],
+        );
+        // A fresh device shows the first-run tour over every window.
+        let state = root.join("device/ui-state.json");
+        fs::write(
+            &state,
+            r#"{"whatsNewSeenVersion":"","onboardingCompleted":true}"#,
+        )
+        .unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).unwrap();
+        let (key, _) = cate_foundation::SigningKey::generate().unwrap();
+        fs::write(root.join("engine-release.spki"), key.public_key()).unwrap();
+
+        let mut serve = Command::new(artifact("CATE_E2E_ENGINE"));
+        serve
+            .env_clear()
+            .current_dir(root)
+            .arg("serve")
+            .arg(&project)
+            .arg("--data-root")
+            .arg(root)
+            .args(["--shell", "/bin/sh", "--shell-home"])
+            .arg(root.join("home"))
+            .arg("--shell-env=PATH=/usr/bin:/bin");
+        if let Some(script) = script {
+            serve.args(["--shell-arg=-c", &format!("--shell-arg={script}")]);
+        }
+        let mut engine = FixtureProcess::spawn(&mut serve).expect("launch the fixture engine");
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(engine.read_json(""))
+            .expect("fixture engine readiness");
+
+        let mut launch = Command::new(env!("CARGO_BIN_EXE_cate-desktop-e2e"));
+        launch.env_clear();
+        let listener = DriverListener::bind(root, &mut launch).unwrap();
+        // Development control ends the app when its input closes, also when
+        // this test dies, and trusts only a project inside the data root.
+        launch
+            .env("CATE_DESKTOP_DATA_ROOT", root)
+            .env("CATE_DESKTOP_DEV_CONTROL", "1")
+            .env("CATE_DESKTOP_DEV_TRUST", "1")
+            .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
+            .env("CATE_DESKTOP_RELEASE_KEY", root.join("engine-release.spki"))
+            .arg("--workspace")
+            .arg(&project)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(root.join("desktop.log")).unwrap())
+            .process_group(0);
+        let mut desktop = launch.spawn().expect("launch the desktop under test");
+        let driver = match listener.accept() {
+            Ok(driver) => driver,
+            Err(error) => {
+                let _ = desktop.kill();
+                let _ = desktop.wait();
+                let log = fs::read_to_string(root.join("desktop.log")).unwrap_or_default();
+                panic!("the desktop did not start its driver: {error}\n{log}");
+            }
+        };
+        let mut app = Self {
+            name,
+            driver,
+            desktop,
+            _engine: engine,
+            fixture,
+        };
+        app.wait_for("the workspace window", |app| {
+            app.find("AXGroup", "Open a surface")
+        });
+        app
+    }
+
+    fn project(&self) -> PathBuf {
+        self.fixture.root().join("project")
+    }
+
+    fn window(&mut self) -> Option<DriverWindow> {
+        let windows = self.driver.windows().unwrap();
+        assert!(
+            windows.iter().all(|window| !window.app_really_active),
+            "macOS made the app under test active"
+        );
+        windows.into_iter().find(|window| window.key)
+    }
+
+    fn elements(&mut self) -> Vec<Element> {
+        self.window().map_or_else(Vec::new, |window| {
+            self.driver.elements(window.id).unwrap_or_default()
+        })
+    }
+
+    /// The one element with this role and name.
+    fn find(&mut self, role: &str, label: &str) -> Option<Element> {
+        unique(&self.elements(), role, label)
+    }
+
+    /// The one element with this role and name inside the element named `scope`.
+    fn find_in(&mut self, scope: &str, role: &str, label: &str) -> Option<Element> {
+        let elements = self.elements();
+        let start = elements.iter().position(|element| element.label == scope)?;
+        let depth = elements[start].depth;
+        let inside = elements[start + 1..]
+            .iter()
+            .take_while(|element| element.depth > depth)
+            .cloned()
+            .collect::<Vec<_>>();
+        unique(&inside, role, label)
+    }
+
+    /// Polls until `ready` answers, or fails the test with what was expected.
+    fn wait_for<T>(&mut self, what: &str, mut ready: impl FnMut(&mut Self) -> Option<T>) -> T {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Some(value) = ready(self) {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_element(&mut self, role: &str, label: &str) -> Element {
+        self.wait_for(&format!("an enabled {role} named {label}"), |app| {
+            app.find(role, label).filter(|element| element.enabled)
+        })
+    }
+
+    fn mouse(&mut self, phase: MousePhase, button: MouseButton, (x, y): (f64, f64), clicks: isize) {
+        let window = self.window().expect("a key window for the pointer").id;
+        self.driver
+            .send(&DriverRequest::Mouse {
+                window,
+                phase,
+                button,
+                x,
+                y,
+                clicks,
+            })
+            .unwrap();
+    }
+
+    fn press_at(&mut self, button: MouseButton, at: (f64, f64)) {
+        self.mouse(MousePhase::Move, button, at, 0);
+        self.mouse(MousePhase::Down, button, at, 1);
+        self.mouse(MousePhase::Up, button, at, 1);
+    }
+
+    fn click(&mut self, role: &str, label: &str) {
+        let at = self.wait_element(role, label).center();
+        self.press_at(MouseButton::Left, at);
+    }
+
+    fn key(&mut self, chord: &str) {
+        self.driver.send(&DriverRequest::Key(chord.into())).unwrap();
+    }
+
+    fn text(&mut self, text: &str) {
+        self.driver.send(&DriverRequest::Text(text.into())).unwrap();
+    }
+
+    /// Keeps the tree, the window image and the app's log of a failed test.
+    fn retain_evidence(&mut self) -> io::Result<PathBuf> {
+        let reports = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reports/native-e2e");
+        let report = reports.join(format!("driver-{}-{}", self.name, std::process::id()));
+        fs::create_dir_all(&report)?;
+        fs::copy(
+            self.fixture.root().join("desktop.log"),
+            report.join("desktop.log"),
+        )?;
+        let windows = self.driver.windows()?;
+        fs::write(report.join("windows.txt"), format!("{windows:#?}\n"))?;
+        if let Some(window) = windows.into_iter().find(|window| window.key) {
+            let tree = self.driver.elements(window.id)?;
+            fs::write(report.join("tree.txt"), describe(&tree))?;
+            fs::write(report.join("window.png"), self.driver.capture(window.id)?)?;
+        }
+        report.canonicalize()
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            match self.retain_evidence() {
+                Ok(report) => eprintln!("driver evidence in {}", report.display()),
+                Err(error) => eprintln!("could not keep driver evidence: {error}"),
+            }
+        }
+        // Closing the input asks the app to quit.
+        drop(self.desktop.stdin.take());
+        let deadline = Instant::now() + PATIENCE;
+        while Instant::now() < deadline {
+            if matches!(self.desktop.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.desktop.kill();
+        let _ = self.desktop.wait();
+        if !std::thread::panicking() {
+            panic!("the desktop under test did not quit");
+        }
+    }
+}
+
+fn unique(elements: &[Element], role: &str, label: &str) -> Option<Element> {
+    let mut matches = elements
+        .iter()
+        .filter(|element| element.role == role && element.label == label);
+    matches.next().filter(|_| matches.next().is_none()).cloned()
+}
+
+fn describe(elements: &[Element]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for element in elements {
+        let _ = writeln!(
+            text,
+            "{:indent$}{} {:?} value={:?} [{} {} {} {}]{}{}",
+            "",
+            element.role,
+            element.label,
+            element.value,
+            element.x,
+            element.y,
+            element.width,
+            element.height,
+            if element.focused { " focused" } else { "" },
+            if element.enabled { "" } else { " disabled" },
+            indent = element.depth * 2,
+        );
+    }
+    text
+}
+
+fn git(folder: &Path, arguments: &[&str]) -> String {
+    let output = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("HOME", folder)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.name=Cate Fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(["-c", "commit.gpgsign=false"])
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .stderr(Stdio::inherit())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {arguments:?} failed");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The branches of the repository's checkouts and the commit each is on.
+fn checkouts(project: &Path) -> Vec<(String, String)> {
+    git(project, &["worktree", "list", "--porcelain"])
+        .split("\n\n")
+        .filter_map(|entry| {
+            let line = |name: &str| entry.lines().find_map(|line| line.strip_prefix(name));
+            Some((line("branch refs/heads/")?.into(), line("HEAD ")?.into()))
+        })
+        .collect()
+}
+
+#[test]
+fn editor_takes_typed_text_and_saves_its_exact_bytes() {
+    let mut app = App::start("editor", &[("notes.txt", "first line\n")], None);
+    app.click("AXButton", "Files");
+    app.click("AXButton", "notes.txt");
+    app.click("AXTextArea", "File contents");
+    app.wait_for("the Editor to take the keyboard focus", |app| {
+        app.find("AXTextArea", "File contents")
+            .filter(|editor| editor.focused)
+    });
+    app.key("cmd-up");
+    // A character no key on common layouts types, and a line break.
+    app.text("Typed \u{fc}\u{20ac}\u{4e2d} here\n");
+    let expected = "Typed \u{fc}\u{20ac}\u{4e2d} here\nfirst line\n";
+    app.wait_for("the Editor to show the typed text", |app| {
+        app.find("AXTextArea", "File contents")
+            .filter(|editor| editor.value == expected)
+    });
+    let file = app.project().join("notes.txt");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "first line\n");
+    app.key("cmd-s");
+    app.wait_for("the saved bytes", |_| {
+        (fs::read(&file).unwrap() == expected.as_bytes()).then_some(())
+    });
+}
+
+#[test]
+fn terminal_receives_text_control_c_and_arrows_at_the_pty() {
+    let mut app = App::start(
+        "terminal",
+        &[],
+        Some(concat!(
+            "/bin/stty raw -echo || exit 1; : > \"$HOME/typed\"; ",
+            "printf ready; exec /bin/cat > \"$HOME/typed\"",
+        )),
+    );
+    let typed = app.fixture.root().join("home/typed");
+    app.click("AXButton", "Terminal");
+    app.wait_for("the terminal's shell", |_| typed.exists().then_some(()));
+    app.click("AXButton", "Focus terminal");
+    app.text("ls -la\n");
+    for key in ["ctrl-c", "up", "down", "left", "right"] {
+        app.key(key);
+    }
+    let expected = b"ls -la\r\x03\x1b[A\x1b[B\x1b[D\x1b[C";
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let received = fs::read(&typed).unwrap();
+        if received == expected {
+            return;
+        }
+        assert!(
+            expected.starts_with(&received) && Instant::now() < deadline,
+            "the PTY received {:?}",
+            received.escape_ascii().to_string()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Opens a Canvas and its Worktrees menu with the keyboard alone.
+fn open_worktrees_menu(app: &mut App) {
+    app.key("c");
+    app.wait_for("the Canvas to open", |app| {
+        app.find("AXGroup", "Open a surface")
+            .is_none()
+            .then_some(())
+    });
+    app.key("alt-cmd-w");
+    app.wait_element("AXButton", "Create new worktree\u{2026}");
+}
+
+#[test]
+fn worktrees_menu_creates_a_worktree_by_keyboard_alone() {
+    let mut app = App::start("worktrees", &[("shared.txt", "BASE\n")], None);
+    open_worktrees_menu(&mut app);
+    let mut presses = 0;
+    while !app
+        .wait_element("AXButton", "Create new worktree\u{2026}")
+        .focused
+    {
+        presses += 1;
+        assert!(presses <= 18, "Tab never reached Create new worktree");
+        app.key("tab");
+    }
+    app.key("space");
+    app.wait_for("the name field to take the keyboard focus", |app| {
+        app.find("AXTextField", "What are you working on?")
+            .filter(|field| field.focused)
+    });
+    app.text("typed-name");
+    app.key("enter");
+    let project = app.project();
+    app.wait_for("the checkout of the typed name", |_| {
+        checkouts(&project)
+            .iter()
+            .any(|(branch, _)| branch.contains("typed-name"))
+            .then_some(())
+    });
+}
+
+#[test]
+fn worktree_base_chooser_opens_and_starts_from_the_clicked_branch() {
+    let mut app = App::start("worktree-base", &[("shared.txt", "BASE\n")], None);
+    let project = app.project();
+    let tree = git(&project, &["rev-parse", "HEAD^{tree}"]);
+    let topic = git(
+        &project,
+        &["commit-tree", "-p", "HEAD", "-m", "Topic", tree.trim()],
+    );
+    git(&project, &["branch", "topic", topic.trim()]);
+    open_worktrees_menu(&mut app);
+    app.click("AXButton", "Create new worktree\u{2026}");
+    // This button sits in the part of the menu whose clicks once closed it.
+    app.click("AXButton", "based on main");
+    let row = app.wait_for("topic among the base branches", |app| {
+        app.find_in("Base branch or pull request", "AXStaticText", "topic")
+    });
+    app.press_at(MouseButton::Left, row.center());
+    app.wait_element("AXButton", "based on topic");
+    app.click("AXTextField", "What are you working on?");
+    app.text("from-topic");
+    app.key("enter");
+    app.wait_for("a checkout on the commit of topic", |_| {
+        checkouts(&project)
+            .iter()
+            .any(|(branch, commit)| branch.contains("from-topic") && commit == topic.trim())
+            .then_some(())
+    });
+}
+
+/// Loading the address needs a Browser host, which this binary does not have.
+#[test]
+fn browser_address_field_takes_a_typed_address() {
+    let address = "127.0.0.1:9/typed";
+    let mut app = App::start("browser-address", &[], None);
+    app.click("AXButton", "Browser");
+    app.click("AXTextField", "Web address");
+    app.wait_for("the address field to take the keyboard focus", |app| {
+        app.find("AXTextField", "Web address")
+            .filter(|field| field.focused)
+    });
+    app.text(address);
+    app.wait_for("the address field to show the typed address", |app| {
+        app.find("AXTextField", "Web address")
+            .filter(|field| field.value == address)
+    });
+}
+
+#[test]
+fn right_click_opens_the_menu_of_the_file_under_the_pointer() {
+    let mut app = App::start("right-click", &[("notes.txt", ""), ("other.txt", "")], None);
+    app.click("AXButton", "Files");
+    let at = app.wait_element("AXButton", "other.txt").center();
+    app.press_at(MouseButton::Right, at);
+    app.wait_for("the menu of other.txt", |app| {
+        app.find("AXMenu", "other.txt Menu")
+    });
+    app.press_at(MouseButton::Left, (20.0, 400.0));
+    app.wait_for("the menu to close", |app| {
+        app.find("AXMenu", "other.txt Menu").is_none().then_some(())
+    });
+}
+
+#[test]
+fn scroll_moves_the_file_list_under_the_pointer() {
+    let names = (0..120)
+        .map(|index| format!("file-{index:03}.txt"))
+        .collect::<Vec<_>>();
+    let files = names
+        .iter()
+        .map(|name| (name.as_str(), ""))
+        .collect::<Vec<_>>();
+    let mut app = App::start("scroll", &files, None);
+    app.click("AXButton", "Files");
+    let before = app.wait_element("AXButton", "file-003.txt");
+    let window = app.window().unwrap().id;
+    let (x, y) = before.center();
+    app.driver
+        .send(&DriverRequest::Scroll {
+            window,
+            x,
+            y,
+            dx: 0,
+            dy: -40,
+        })
+        .unwrap();
+    app.wait_for("the file list to move up by 40 points", |app| {
+        app.find("AXButton", "file-003.txt")
+            .filter(|row| (before.y - row.y - 40.0).abs() < 1.0)
+    });
+}

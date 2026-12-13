@@ -1,0 +1,294 @@
+//! Messages between a driver test and `cate-desktop-e2e`, and the test's end
+//! of the connection. The fixture listens; the app only ever connects to the
+//! endpoint it was launched with and proves the launch nonce first.
+
+use super::{NONCE_ENV, SOCKET};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    io::{self, Read, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+/// Tells `cate-desktop-e2e` to run the desktop itself under the driver.
+pub const DRIVER_ENV: &str = "CATE_E2E_DRIVER";
+const MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
+const CONNECT_DEADLINE: Duration = Duration::from_secs(20);
+const REPLY_DEADLINE: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MousePhase {
+    Move,
+    Down,
+    Drag,
+    Up,
+}
+
+/// Points are in the window's content, from its top left corner.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum DriverRequest {
+    Windows,
+    /// The window's accessibility tree in document order.
+    Elements {
+        window: isize,
+    },
+    Mouse {
+        window: isize,
+        phase: MousePhase,
+        button: MouseButton,
+        x: f64,
+        y: f64,
+        clicks: isize,
+    },
+    Scroll {
+        window: isize,
+        x: f64,
+        y: f64,
+        dx: i32,
+        dy: i32,
+    },
+    /// One chord such as `cmd-s`, `ctrl-c`, `shift-tab` or `left`, for the key window.
+    Key(String),
+    /// Typed text for the key window, one key press per character.
+    Text(String),
+    /// A PNG of the window as the compositor holds it.
+    Capture {
+        window: isize,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DriverWindow {
+    pub id: isize,
+    pub title: String,
+    pub width: f64,
+    pub height: f64,
+    /// The emulated key window.
+    pub key: bool,
+    /// Whether macOS itself, without the emulation, considers this app active.
+    pub app_really_active: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Element {
+    pub depth: usize,
+    pub role: String,
+    pub label: String,
+    pub value: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub focused: bool,
+    pub enabled: bool,
+}
+
+impl Element {
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum DriverReply {
+    Done,
+    Windows(Vec<DriverWindow>),
+    Elements(Vec<Element>),
+    /// The PNG follows as one raw frame.
+    Image,
+    Failed(String),
+}
+
+fn write_frame(stream: &mut UnixStream, bytes: &[u8]) -> io::Result<()> {
+    let length = u32::try_from(bytes.len())
+        .ok()
+        .filter(|length| *length <= MAX_FRAME_BYTES)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "oversized driver frame"))?;
+    stream.write_all(&length.to_be_bytes())?;
+    stream.write_all(bytes)
+}
+
+fn read_frame(stream: &mut UnixStream, limit: u32) -> io::Result<Vec<u8>> {
+    let mut length = [0; 4];
+    stream.read_exact(&mut length)?;
+    let length = u32::from_be_bytes(length);
+    if length > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "oversized driver frame",
+        ));
+    }
+    let mut bytes = vec![0; length as usize];
+    stream.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn read_json<T: DeserializeOwned>(stream: &mut UnixStream) -> io::Result<T> {
+    serde_json::from_slice(&read_frame(stream, MAX_FRAME_BYTES)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// The app's end: proves the launch nonce, then answers requests in order.
+pub struct DriverChannel(UnixStream);
+
+impl DriverChannel {
+    pub fn connect(fixture: &Path) -> io::Result<Self> {
+        let nonce = super::launch_nonce()?;
+        let mut stream = UnixStream::connect(fixture.join(SOCKET))?;
+        write_frame(&mut stream, &nonce.to_be_bytes())?;
+        Ok(Self(stream))
+    }
+
+    /// Returns once the test closes its end.
+    pub fn serve(
+        mut self,
+        mut answer: impl FnMut(DriverRequest) -> (DriverReply, Option<Vec<u8>>),
+    ) -> io::Result<()> {
+        loop {
+            let request = match read_json(&mut self.0) {
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+                request => request?,
+            };
+            let (reply, image) = answer(request);
+            write_frame(&mut self.0, &serde_json::to_vec(&reply)?)?;
+            if let Some(image) = image {
+                write_frame(&mut self.0, &image)?;
+            }
+        }
+    }
+}
+
+pub struct DriverListener {
+    listener: UnixListener,
+    nonce: u128,
+}
+
+impl DriverListener {
+    /// The caller owns the private fixture directory and reaps the child.
+    pub fn bind(fixture: &Path, child: &mut Command) -> io::Result<Self> {
+        let mut bytes = [0; 16];
+        cate_foundation::fill_random(&mut bytes)?;
+        let nonce = u128::from_be_bytes(bytes);
+        let listener = UnixListener::bind(fixture.join(SOCKET))?;
+        listener.set_nonblocking(true)?;
+        child
+            .current_dir(fixture)
+            .env("CATE_E2E_FIXTURE_ROOT", fixture)
+            .env(DRIVER_ENV, "1")
+            .env(NONCE_ENV, format!("{nonce:032x}"));
+        Ok(Self { listener, nonce })
+    }
+
+    pub fn accept(self) -> io::Result<DriverClient> {
+        let deadline = Instant::now() + CONNECT_DEADLINE;
+        let mut stream = loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() > deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "the app did not connect to its test driver",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(REPLY_DEADLINE))?;
+        stream.set_write_timeout(Some(REPLY_DEADLINE))?;
+        if read_frame(&mut stream, 16)? != self.nonce.to_be_bytes() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "desktop driver nonce does not match this launch",
+            ));
+        }
+        Ok(DriverClient(stream))
+    }
+}
+
+/// The test's end. Each call is one request and its reply.
+pub struct DriverClient(UnixStream);
+
+impl DriverClient {
+    fn request(&mut self, request: &DriverRequest) -> io::Result<DriverReply> {
+        write_frame(&mut self.0, &serde_json::to_vec(request)?)?;
+        match read_json(&mut self.0)? {
+            DriverReply::Failed(error) => Err(io::Error::other(error)),
+            reply => Ok(reply),
+        }
+    }
+
+    pub fn windows(&mut self) -> io::Result<Vec<DriverWindow>> {
+        match self.request(&DriverRequest::Windows)? {
+            DriverReply::Windows(windows) => Ok(windows),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn elements(&mut self, window: isize) -> io::Result<Vec<Element>> {
+        match self.request(&DriverRequest::Elements { window })? {
+            DriverReply::Elements(elements) => Ok(elements),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn capture(&mut self, window: isize) -> io::Result<Vec<u8>> {
+        match self.request(&DriverRequest::Capture { window })? {
+            DriverReply::Image => read_frame(&mut self.0, MAX_FRAME_BYTES),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    /// Sends one input request.
+    pub fn send(&mut self, request: &DriverRequest) -> io::Result<()> {
+        match self.request(request)? {
+            DriverReply::Done => Ok(()),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+}
+
+fn unexpected(reply: &DriverReply) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("unexpected driver reply {reply:?}"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_test_support::TestRun;
+
+    #[test]
+    fn rejects_a_driver_connection_from_another_launch() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let listener = DriverListener::bind(fixture.root(), &mut Command::new("unused")).unwrap();
+        let mut stream = UnixStream::connect(fixture.root().join(SOCKET)).unwrap();
+        write_frame(&mut stream, &(listener.nonce ^ 1).to_be_bytes()).unwrap();
+        let error = listener.accept().err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn rejects_an_oversized_driver_greeting() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let listener = DriverListener::bind(fixture.root(), &mut Command::new("unused")).unwrap();
+        let mut stream = UnixStream::connect(fixture.root().join(SOCKET)).unwrap();
+        stream.write_all(&u32::MAX.to_be_bytes()).unwrap();
+        let error = listener.accept().err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+}

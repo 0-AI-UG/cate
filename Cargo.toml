@@ -137,7 +137,8 @@ faster-hex = { path = "third_party/gpui-sources/faster-hex-0.10.1" }
 multiversion-macros = { path = "third_party/gpui-sources/multiversion-macros-0.8.1" }
 
 [workspace.lints.rust]
-# The Desktop macOS browser broker ABI is the sole module-level exception.
+# Module-level exceptions: the Desktop macOS browser broker ABI, and the test
+# driver that only the `e2e` feature compiles.
 unsafe_code = "deny"
 unused_must_use = "deny"
 

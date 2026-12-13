@@ -55,5 +55,35 @@ increment button in the launched process's foreground window, invokes a native
 Accessibility press, checks the counter, and captures the window before and
 after the action.
 
-The native application E2E gate still requires AppDriver integration for input,
-focus and application failure artifacts. Retain each test attempt's own outcome.
+### App driver
+
+`cargo xtask test-e2e` builds `cate-desktop-e2e`, which is the desktop's own UI
+with a test driver inside, and runs every scenario in
+`crates/cate-desktop/tests/e2e/driver.rs` on macOS. Run one scenario with:
+
+```sh
+cargo xtask test-e2e --filter \
+  driver::editor_takes_typed_text_and_saves_its_exact_bytes
+```
+
+You can keep using the Mac. The app stays behind your windows, its key presses
+and clicks exist only inside its own process, and your keyboard focus, pointer
+and clipboard stay yours. Each scenario uses a temporary folder and its own
+runtime. Only the `e2e` feature compiles the driver; no product build has it.
+
+When a scenario fails it writes the accessibility tree (`tree.txt`), the window
+list, a window image and the app's log to the directory named in its message.
+Read the tree first: a missing or disabled element, or focus on another element,
+usually explains the failure. Retain each test attempt's own outcome.
+
+A passing scenario does not prove:
+
+- that macOS gives the app real focus, or anything about activation, window
+  order, Spaces, full screen and input methods;
+- that VoiceOver or another real Accessibility client can read or press
+  anything: the driver reads the tree inside the app;
+- the signed bundle, its sandbox and its entry point;
+- page loading in the Browser, as this binary has no Browser host.
+
+Use the signed native probes for these. The full list is under
+[focus emulation](rust-rewrite.md#focus-emulation-and-what-it-cannot-prove).

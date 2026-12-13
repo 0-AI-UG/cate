@@ -1,5 +1,20 @@
 use std::process::ExitCode;
 
+// The desktop under test is the product's own UI and session code: the same
+// source file `main.rs` compiles, with the same entry function. Only this
+// entry point and `e2e_driver` (the driver and its AppKit emulation) differ.
+// Nothing in `native_ui` may ask whether the driver is present.
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+macro_rules! terminal_ime_probe_module {
+    ($location:ident) => {};
+}
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+#[path = "../e2e_driver/mod.rs"]
+mod e2e_driver;
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+#[path = "../native_ui/mod.rs"]
+mod native_ui;
+
 #[cfg(unix)]
 async fn synchronize_fixture() -> Result<(), Box<dyn std::error::Error>> {
     use cate_client::{DocumentConnectionState, TrustState};
@@ -153,6 +168,24 @@ async fn synchronize_fixture() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    if std::env::var_os(cate_desktop::e2e_channel::driver::DRIVER_ENV).is_some() {
+        // The app starts this executable again as its helpers. Only the crash
+        // supervisor runs: the alert about a hung window would take the
+        // keyboard focus. Any other child finds no listening fixture and ends.
+        if std::env::var_os("CATE_DESKTOP_CRASH_SUPERVISOR").is_some()
+            && let Some(status) = native_ui::run_helper()
+        {
+            return status;
+        }
+        return match e2e_driver::install().and_then(|()| native_ui::run()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("cate-desktop-e2e: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     #[cfg(unix)]
     {
         let boot = tokio::runtime::Builder::new_current_thread()
@@ -168,6 +201,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    eprintln!("cate-desktop-e2e: AppDriver and native window integration are pending");
+    eprintln!("cate-desktop-e2e: this launch opened no window");
     ExitCode::FAILURE
 }

@@ -95,9 +95,14 @@ This is how to set up, build, test, run and release the Rust rewrite.
 until implemented.
 
 Do not use `cargo test --all-features` for ordinary tests. The `e2e` feature
-enables a deliberately failing native test gate until AppDriver is
-implemented. Both its binary and test target require that feature, and the
-production graph check rejects it.
+builds `cate-desktop-e2e`, which carries the in-process test driver, and the
+tests that use it. Both the binary and the test target require that feature, and
+the production graph check rejects it.
+
+The driver tests need a logged-in graphical session but not your attention. The
+app stays behind your windows, takes no focus and never moves the pointer. What
+they cannot prove is listed under
+[focus emulation](rust-rewrite.md#focus-emulation-and-what-it-cannot-prove).
 
 ## Build IDs
 

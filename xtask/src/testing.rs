@@ -602,7 +602,11 @@ pub(crate) fn e2e(args: &[String]) -> Result {
         "-p",
         "cate-desktop",
         "--features",
-        "e2e",
+        if cfg!(target_os = "macos") {
+            "e2e,native-ui"
+        } else {
+            "e2e"
+        },
         "--test",
         "e2e",
     ]);

@@ -1,0 +1,183 @@
+//! The in-process test driver of `cate-desktop-e2e`. It reads the app's own
+//! accessibility tree and delivers `NSEvent`s through `NSApplication`, so a
+//! test needs neither the keyboard focus nor the pointer of the person using
+//! the Mac. See docs/rust-rewrite.md, "Focus emulation and what it cannot
+//! prove".
+#![allow(unsafe_code)] // AppKit messaging and method replacement.
+
+mod accessibility;
+mod capture;
+mod emulation;
+mod input;
+
+use cate_desktop::e2e_channel::driver::{DriverChannel, DriverReply, DriverRequest, DriverWindow};
+use objc2::{
+    MainThreadMarker, class, msg_send,
+    rc::{Retained, autoreleasepool},
+    runtime::AnyObject,
+};
+use objc2_app_kit::{NSApplication, NSWindow};
+use std::{ffi::c_void, io, path::PathBuf, sync::mpsc};
+
+/// Emulates an app in use and starts answering the fixture. Call it once on
+/// the main thread, before the app runs.
+pub(super) fn install() -> io::Result<()> {
+    let fixture = required_directory("CATE_E2E_FIXTURE_ROOT")?;
+    if fixture != std::env::current_dir()?.canonicalize()?
+        || !required_directory("CATE_DESKTOP_DATA_ROOT")?.starts_with(&fixture)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a driven desktop runs in its fixture directory with its data inside it",
+        ));
+    }
+    let channel = DriverChannel::connect(&fixture)?;
+    emulation::install()?;
+    std::thread::Builder::new()
+        .name("cate-e2e-driver".into())
+        .spawn(move || {
+            if let Err(error) = channel.serve(|request| on_main(move || answer(request))) {
+                eprintln!("cate-desktop-e2e: driver connection: {error}");
+            }
+        })?;
+    Ok(())
+}
+
+fn required_directory(key: &str) -> io::Result<PathBuf> {
+    std::env::var_os(key)
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{key} is missing")))?
+        .canonicalize()
+}
+
+type Answer = (DriverReply, Option<Vec<u8>>);
+
+fn answer(request: DriverRequest) -> Answer {
+    let result = match request {
+        DriverRequest::Windows => Ok(DriverReply::Windows(
+            emulation::windows().iter().map(|w| describe(w)).collect(),
+        )),
+        DriverRequest::Elements { window } => {
+            find(window).map(|window| DriverReply::Elements(accessibility::elements(&window)))
+        }
+        DriverRequest::Mouse {
+            window,
+            phase,
+            button,
+            x,
+            y,
+            clicks,
+        } => find(window)
+            .and_then(|window| input::mouse(&window, phase, button, (x, y), clicks))
+            .map(|()| DriverReply::Done),
+        DriverRequest::Scroll {
+            window,
+            x,
+            y,
+            dx,
+            dy,
+        } => find(window)
+            .and_then(|window| input::scroll(&window, (x, y), (dx, dy)))
+            .map(|()| DriverReply::Done),
+        DriverRequest::Key(chord) => input::key(&chord).map(|()| DriverReply::Done),
+        DriverRequest::Text(text) => input::text(&text).map(|()| DriverReply::Done),
+        DriverRequest::Capture { window } => {
+            return match find(window).and_then(|window| capture::png(&window)) {
+                Ok(png) => (DriverReply::Image, Some(png)),
+                Err(error) => (DriverReply::Failed(error), None),
+            };
+        }
+    };
+    (result.unwrap_or_else(DriverReply::Failed), None)
+}
+
+fn find(id: isize) -> Result<Retained<NSWindow>, String> {
+    emulation::windows()
+        .into_iter()
+        .find(|window| window.windowNumber() == id)
+        .ok_or_else(|| format!("no window {id}"))
+}
+
+fn describe(window: &NSWindow) -> DriverWindow {
+    let (width, height) = content_size(window);
+    // SAFETY: Standard accessors, on the main thread.
+    let (title, active): (Option<Retained<AnyObject>>, bool) = unsafe {
+        let current: Retained<AnyObject> =
+            msg_send![class!(NSRunningApplication), currentApplication];
+        (msg_send![window, title], msg_send![&*current, isActive])
+    };
+    DriverWindow {
+        id: window.windowNumber(),
+        title: title.map_or_else(String::new, |title| string(&title)),
+        width,
+        height,
+        key: window.isKeyWindow(),
+        app_really_active: active,
+    }
+}
+
+fn content_size(window: &NSWindow) -> (f64, f64) {
+    window.contentView().map_or((0.0, 0.0), |view| {
+        let size = view.frame().size;
+        (size.width, size.height)
+    })
+}
+
+fn application() -> Retained<NSApplication> {
+    NSApplication::sharedApplication(main_thread())
+}
+
+fn main_thread() -> MainThreadMarker {
+    MainThreadMarker::new().expect("the driver answers on the main thread")
+}
+
+/// The text of an `NSString`, or the description of another object.
+fn string(object: &AnyObject) -> String {
+    // SAFETY: `description` of an `NSString` is itself, and its UTF-8 bytes
+    // live as long as the retained string.
+    unsafe {
+        let text: Retained<AnyObject> = msg_send![object, description];
+        let bytes: *const std::ffi::c_char = msg_send![&*text, UTF8String];
+        if bytes.is_null() {
+            return String::new();
+        }
+        std::ffi::CStr::from_ptr(bytes)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[repr(C)]
+struct DispatchQueue {
+    _opaque: [u8; 0],
+}
+
+unsafe extern "C" {
+    static _dispatch_main_q: DispatchQueue;
+    fn dispatch_async_f(
+        queue: *const DispatchQueue,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
+}
+
+/// Queues `work` behind the main run loop's pending events.
+fn later_on_main(work: impl FnOnce() + Send + 'static) {
+    type Work = Box<dyn FnOnce() + Send>;
+    extern "C" fn run(context: *mut c_void) {
+        // SAFETY: `context` is the box leaked below, handed over exactly once.
+        let work = unsafe { Box::from_raw(context.cast::<Work>()) };
+        autoreleasepool(|_| work());
+    }
+    let work: Box<Work> = Box::new(Box::new(work));
+    // SAFETY: The main queue is static and `run` takes over the box.
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(work).cast(), run) };
+}
+
+fn on_main<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, result) = mpsc::sync_channel(1);
+    later_on_main(move || {
+        let _ = done.send(work());
+    });
+    result.recv().expect("the main run loop answers the driver")
+}

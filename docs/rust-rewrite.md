@@ -5463,6 +5463,8 @@ and patches no vendored source. Inside that process only:
   `occlusionState` answer as for a visible window the person is using.
   AppKit routes key events by its private `_keyWindow`, which is answered too;
   without it `sendEvent:` offers a key only as a key equivalent and beeps.
+- The first responder's `NSTextInputContext` is activated before each key. In an
+  inactive app it does not stay current, and AppKit then drops typed text.
 - Window levels stay normal, and the general pasteboard is a private one, so a
   test neither covers the person's windows nor replaces what they copied.
 

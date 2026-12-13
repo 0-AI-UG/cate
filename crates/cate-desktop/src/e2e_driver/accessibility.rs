@@ -1,0 +1,68 @@
+//! Reads the tree AccessKit publishes to AppKit, as an assistive tool would,
+//! but without leaving the process. The first read turns the tree on.
+
+use super::{content_size, string};
+use cate_desktop::e2e_channel::driver::Element;
+use objc2::{msg_send, rc::Retained, runtime::AnyObject, sel};
+use objc2_app_kit::NSWindow;
+use objc2_core_foundation::CGRect;
+
+const MAX_DEPTH: usize = 64;
+
+pub(super) fn elements(window: &NSWindow) -> Vec<Element> {
+    let mut elements = Vec::new();
+    if let Some(view) = window.contentView() {
+        collect(window, &view, 0, &mut elements);
+    }
+    elements
+}
+
+fn collect(window: &NSWindow, object: &AnyObject, depth: usize, elements: &mut Vec<Element>) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    // SAFETY: NSAccessibility getters of a live object on the main thread,
+    // each sent only to an object that implements it.
+    let children: Option<Retained<AnyObject>> = unsafe {
+        macro_rules! read {
+            ($name:ident, $default:expr) => {
+                if msg_send![object, respondsToSelector: sel!($name)] {
+                    msg_send![object, $name]
+                } else {
+                    $default
+                }
+            };
+        }
+        let text = |object: Option<Retained<AnyObject>>| {
+            object.map_or_else(String::new, |object| string(&object))
+        };
+        let role: Option<Retained<AnyObject>> = read!(accessibilityRole, None);
+        let label: Option<Retained<AnyObject>> = read!(accessibilityLabel, None);
+        // AccessKit publishes a control's name as its title.
+        let title: Option<Retained<AnyObject>> = read!(accessibilityTitle, None);
+        let value: Option<Retained<AnyObject>> = read!(accessibilityValue, None);
+        let frame: CGRect = read!(accessibilityFrame, CGRect::ZERO);
+        let frame = window.convertRectFromScreen(frame);
+        elements.push(Element {
+            depth,
+            role: text(role),
+            label: text(label.or(title)),
+            value: text(value),
+            x: frame.origin.x,
+            y: content_size(window).1 - frame.origin.y - frame.size.height,
+            width: frame.size.width,
+            height: frame.size.height,
+            focused: read!(isAccessibilityFocused, false),
+            enabled: read!(isAccessibilityEnabled, false),
+        });
+        read!(accessibilityChildren, None)
+    };
+    let Some(children) = children else { return };
+    // SAFETY: `accessibilityChildren` is an `NSArray`, retained here.
+    let count: usize = unsafe { msg_send![&*children, count] };
+    for index in 0..count {
+        // SAFETY: `index` is below `count`.
+        let child: Retained<AnyObject> = unsafe { msg_send![&*children, objectAtIndex: index] };
+        collect(window, &child, depth + 1, elements);
+    }
+}

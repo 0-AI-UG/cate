@@ -1,3 +1,6 @@
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+mod driver;
+
 #[cfg(unix)]
 use cate_test_support::{FixtureProcess, TestRun};
 #[cfg(unix)]
@@ -134,6 +137,8 @@ fn native_browser_host_owns_its_private_profile_until_exit() {
         });
 }
 
+/// Platforms without a driver have no scenario that opens a window.
+#[cfg(not(all(target_os = "macos", feature = "native-ui")))]
 #[test]
 fn native_application_gate_requires_a_real_window() {
     #[cfg(unix)]
