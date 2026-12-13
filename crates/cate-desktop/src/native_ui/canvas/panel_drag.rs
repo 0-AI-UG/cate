@@ -8,7 +8,7 @@
 
 use super::{
     WorkspaceCanvas,
-    node_dock::{NODE_RADIUS, NODE_TAB_BAR, offset},
+    node_dock::{NODE_RADIUS, offset},
     window_dock::content_bounds,
 };
 use crate::native_ui::worker::Request;
@@ -128,12 +128,13 @@ fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     rect.is_valid().then_some(rect)
 }
 
-fn dock_drop_indicator_rect(drop: &PanelDrop) -> Option<Rect> {
+/// `tab_bar`: the drawn height of the tab bar the indicator stays below.
+fn dock_drop_indicator_rect(drop: &PanelDrop, tab_bar: f64) -> Option<Rect> {
     // A tab drop shows its slot in the tab bar instead.
     if matches!(drop.target, DockDropTarget::Tab { .. }) || drop.window.is_some() {
         return None;
     }
-    let rect = drop_indicator(drop.stack_rect, &drop.target, NODE_TAB_BAR);
+    let rect = drop_indicator(drop.stack_rect, &drop.target, tab_bar);
     match drop.clip {
         Some(clip) => intersect(rect, clip),
         None => Some(rect),
@@ -456,7 +457,7 @@ impl WorkspaceCanvas {
                     (rect.width, rect.height),
                     Point {
                         x: (press.x - corner.x).clamp(0.0, rect.width * zoom),
-                        y: (press.y - corner.y).clamp(0.0, NODE_TAB_BAR),
+                        y: (press.y - corner.y).clamp(0.0, self.dock_state.bars.node_tabs),
                     },
                 )
             }
@@ -778,7 +779,7 @@ impl WorkspaceCanvas {
             ..rect
         };
         if let Some(drop) = self.dock_drop() {
-            let rect = dock_drop_indicator_rect(drop)?;
+            let rect = dock_drop_indicator_rect(drop, self.dock_state.bars.node_tabs)?;
             return Some(
                 positioned(local(rect))
                     .id("dock-drop-indicator")
@@ -860,13 +861,17 @@ impl WorkspaceCanvas {
         }
         let theme = cx.theme();
         Some(
-            positioned(drop_indicator(drop.stack_rect, &drop.target, NODE_TAB_BAR))
-                .id("dock-drop-indicator")
-                .rounded(px(6.0))
-                .border_2()
-                .border_color(theme.drag_border)
-                .bg(theme.drop_target)
-                .into_any_element(),
+            positioned(drop_indicator(
+                drop.stack_rect,
+                &drop.target,
+                self.dock_state.bars.node_tabs,
+            ))
+            .id("dock-drop-indicator")
+            .rounded(px(6.0))
+            .border_2()
+            .border_color(theme.drag_border)
+            .bg(theme.drop_target)
+            .into_any_element(),
         )
     }
 

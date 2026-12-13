@@ -3,7 +3,7 @@
 //! split node. Ported from the legacy CanvasNode, DockTabStack and DockTabBar.
 
 use super::{WorkspaceCanvas, agent_status::agent_title};
-use crate::native_ui::worker::Request;
+use crate::native_ui::{design::ui_px, worker::Request};
 use cate_model::{
     Axis, CanvasNode, Dock, DockId, EpochId, NodeId, Operation, PanelId, PanelKind, Point, Rect,
     canvas::{DockFrames, SplitHandle, StackFrame, dock_frames_with, resize_split},
@@ -47,9 +47,9 @@ pub(super) fn active_panels<'a>(
 }
 
 /// Compact tab bar of a node's stack.
-pub(super) const NODE_TAB_BAR: f64 = 26.0;
+const NODE_TAB_BAR: f64 = 26.0;
 /// The strip a split node is grabbed by; a stack node is grabbed by its tab bar.
-pub(super) const GRAB_STRIP: f64 = 22.0;
+const GRAB_STRIP: f64 = 22.0;
 /// Legacy node corner radius.
 pub(super) const NODE_RADIUS: f32 = 9.0;
 const TAB_HEIGHT: f32 = 22.0;
@@ -57,7 +57,33 @@ const TAB_MAX_WIDTH: f32 = 160.0;
 /// Each side of a one-point divider accepts a press this far away.
 const DIVIDER_HIT: f32 = 6.0;
 /// Tab bar of a window stack.
-pub(super) const WINDOW_TAB_BAR: f64 = 36.0;
+const WINDOW_TAB_BAR: f64 = 36.0;
+
+/// How tall the bars are drawn: they grow with the device UI scale, like the
+/// text in them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BarHeights {
+    pub node_tabs: f64,
+    pub grab_strip: f64,
+    pub window_tabs: f64,
+}
+
+impl BarHeights {
+    pub fn at(ui_scale: f32) -> Self {
+        let scale = f64::from(ui_scale);
+        Self {
+            node_tabs: NODE_TAB_BAR * scale,
+            grab_strip: GRAB_STRIP * scale,
+            window_tabs: WINDOW_TAB_BAR * scale,
+        }
+    }
+}
+
+impl Default for BarHeights {
+    fn default() -> Self {
+        Self::at(1.0)
+    }
+}
 
 /// How a node frame stands out: the active node, one of several selected,
 /// or neither.
@@ -133,7 +159,9 @@ impl NodeEmphasis {
 pub(super) fn dim_overlay(split_root: bool, color: Hsla) -> AnyElement {
     div()
         .absolute()
-        .top(px(if split_root { GRAB_STRIP } else { NODE_TAB_BAR } as f32))
+        .top(ui_px(
+            if split_root { GRAB_STRIP } else { NODE_TAB_BAR } as f32
+        ))
         .left_0()
         .right_0()
         .bottom_0()
@@ -252,7 +280,7 @@ impl WorkspaceCanvas {
         height: f64,
     ) -> DockFrames<'a> {
         let top = if matches!(node.dock, Dock::Split { .. }) {
-            GRAB_STRIP
+            self.dock_state.bars.grab_strip
         } else {
             0.0
         };
@@ -295,7 +323,7 @@ impl WorkspaceCanvas {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(GRAB_STRIP as f32))
+                    .h(ui_px(GRAB_STRIP as f32))
                     .flex()
                     .items_center()
                     .justify_end()
@@ -386,16 +414,18 @@ impl WorkspaceCanvas {
         let bar = div()
             .id(format!("dock-tab-bar-{}", frame.stack.as_str()))
             .role(Role::TabList)
-            .h(px((if compact {
-                NODE_TAB_BAR
-            } else {
-                WINDOW_TAB_BAR
-            }) as f32))
+            .h(ui_px(
+                (if compact {
+                    NODE_TAB_BAR
+                } else {
+                    WINDOW_TAB_BAR
+                }) as f32,
+            ))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(if compact { 2.0 } else { 4.0 }))
-            .px(px(if compact { 2.0 } else { 6.0 }))
+            .gap(ui_px(if compact { 2.0 } else { 4.0 }))
+            .px(ui_px(if compact { 2.0 } else { 6.0 }))
             .overflow_hidden()
             .bg(tab_bar)
             .border_b_1()
@@ -405,7 +435,7 @@ impl WorkspaceCanvas {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(20.0))
+                    .min_w(ui_px(20.0))
                     .h_full()
                     .when_some(grab, |rest, grab| {
                         rest.cursor(CursorStyle::OpenHand).on_mouse_down(
@@ -531,8 +561,8 @@ impl WorkspaceCanvas {
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(px(if compact { 22.0 } else { 24.0 }))
-                .min_w(px(100.0))
+                .h(ui_px(if compact { TAB_HEIGHT } else { 24.0 }))
+                .min_w(ui_px(100.0))
                 .px_2()
                 .rounded(px(NODE_RADIUS - 3.0))
                 .border_1()
@@ -601,7 +631,7 @@ impl WorkspaceCanvas {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(20.0))
+                .size(ui_px(20.0))
                 .rounded_md()
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.7))
@@ -617,7 +647,7 @@ impl WorkspaceCanvas {
                         } else {
                             "icons/lock-open.svg"
                         })
-                        .size(px(12.0))
+                        .size(ui_px(12.0))
                         .text_color(if locked { cx.theme().primary } else { muted }),
                 )
                 .into_any_element(),
@@ -672,15 +702,15 @@ impl WorkspaceCanvas {
             .flex()
             .items_center()
             .gap_1()
-            .h(px(if compact { TAB_HEIGHT } else { 24.0 }))
+            .h(ui_px(if compact { TAB_HEIGHT } else { 24.0 }))
             .min_w_0()
-            .max_w(px(if compact { TAB_MAX_WIDTH } else { 200.0 }))
-            .pl(px(if compact { 8.0 } else { 10.0 }))
+            .max_w(ui_px(if compact { TAB_MAX_WIDTH } else { 200.0 }))
+            .pl(ui_px(if compact { 8.0 } else { 10.0 }))
             .pr_1()
             .rounded(px(NODE_RADIUS - 3.0))
             // Legacy DockTabBar: 11px titles in a node's compact bar, 12px
             // in the window dock.
-            .text_size(px(if compact { 11.0 } else { 12.0 }))
+            .text_size(ui_px(if compact { 11.0 } else { 12.0 }))
             .bg(if active {
                 active_bg
             } else {
@@ -1053,7 +1083,7 @@ fn control_button(
         .flex()
         .items_center()
         .justify_center()
-        .size(px(20.0))
+        .size(ui_px(20.0))
         .rounded_md()
         .text_xs()
         .text_color(color)
@@ -1087,6 +1117,22 @@ pub(super) fn offset(rect: Rect, by: Point) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_starts_where_the_scaled_tab_bars_end() {
+        for scale in [0.8, 1.0, 1.5] {
+            let rem = px(crate::native_ui::design::metrics::TEXT_MD * scale);
+            let bars = BarHeights::at(scale);
+            for (drawn, counted) in [
+                (NODE_TAB_BAR, bars.node_tabs),
+                (GRAB_STRIP, bars.grab_strip),
+                (WINDOW_TAB_BAR, bars.window_tabs),
+            ] {
+                let drawn = f64::from(ui_px(drawn as f32).to_pixels(rem).as_f32());
+                assert!((drawn - counted).abs() < 1e-3, "{scale}: {drawn} {counted}");
+            }
+        }
+    }
 
     /// Legacy `useCanvasNodeStyle`: the lone selection glows faintly, every
     /// member of a multi-selection gets the 2px accent ring, and all others

@@ -6,7 +6,7 @@
 //! at the pinch point anywhere, as Chromium delivers it to legacy as a
 //! Control-wheel.
 
-use super::{MAX_ZOOM, MIN_ZOOM, WorkspaceCanvas, node_dock::NODE_TAB_BAR, tools::CanvasTool};
+use super::{MAX_ZOOM, MIN_ZOOM, WorkspaceCanvas, tools::CanvasTool};
 use cate_model::Point;
 use gpui_kit::{
     AnyElement, Context, DispatchPhase, HitboxBehavior, PinchEvent, ScrollEvent, Window, canvas,
@@ -181,7 +181,9 @@ impl WorkspaceCanvas {
                     .then_some((id, rect))
             })
             .last()
-            .is_some_and(|(id, rect)| self.selection.contains(id) && at.y >= rect.y + NODE_TAB_BAR)
+            .is_some_and(|(id, rect)| {
+                self.selection.contains(id) && at.y >= rect.y + self.dock_state.bars.node_tabs
+            })
     }
 }
 

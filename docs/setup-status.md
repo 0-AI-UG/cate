@@ -390,7 +390,8 @@ in Git history and the sibling checkout.
   commands for Finish, the paired devices that cannot connect once the
   workspace stops (with Stay available), who is connected, the Cate version,
   and Stop Workspace…, whose question names the running work. Device
-  UI scale applies to text, chrome, terminal, Files, palette and toolbar.
+  UI scale applies to text, chrome, terminal, Files, palette, toolbar, tab
+  bars and minimap. The canvas world itself does not scale with it.
   Workspace settings are a generic service over the full legacy catalog.
 - Help > Show Tutorial, Check for Updates, What's New and Warn before quit
   work. Join pairs devices over Direct and the Workspaces view opens SSH
@@ -673,14 +674,13 @@ in Git history and the sibling checkout.
   the runtime does not report its machine name or whether it is a server.
   Stop Workspace also asks when nothing runs; Electron then stops at once.
 - The workspace picker does not list WSL distributions.
-- Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).
 - The native picker exposes no cancel action.
 - Share: Anywhere access (Cate Connect relay) says it is not available yet.
 - The update dialog has no version text and no Install on next quit; the
   desktop updater has no install-on-quit path.
-- The opening logo does not bounce and the trust card does not focus "Don't open" first.
+- The opening logo does not bounce.
 - Development watch, restart and graphical launch on other platforms.
 - Remaining differences are recorded only in
   [app shell parity](../reports/rewrite-round/app-shell-parity.md).

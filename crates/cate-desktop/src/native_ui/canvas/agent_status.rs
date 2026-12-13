@@ -22,7 +22,7 @@ use gpui_kit::{
     },
     div, img,
     prelude::*,
-    pulsating_between, px,
+    pulsating_between,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -666,7 +666,7 @@ impl WorkspaceCanvas {
         let (provider, _) = panel_agent(self.agent_activity.as_deref()?, panel)?;
         Some(
             img(agent_logo(provider))
-                .size(px(13.0))
+                .size(ui_px(13.0))
                 .flex_none()
                 .into_any_element(),
         )

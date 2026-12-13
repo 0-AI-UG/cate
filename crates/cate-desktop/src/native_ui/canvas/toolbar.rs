@@ -15,7 +15,7 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, CateTheme, ui_px},
+    design::{ActiveCateTheme, CateTheme, ui_px, ui_scale},
     shell::{OpenSettingsPage, SettingsPage},
     worker::Request,
 };
@@ -128,8 +128,6 @@ const CARD_WIDTH_CLOSED: f32 = 148.0;
 const CARD_WIDTH_OPEN: f32 = 176.0;
 const MAP_WIDTH: f64 = 172.0;
 const MAP_HEIGHT: f64 = 84.0;
-/// The map's box above the zoom controls.
-const MAP_BOX_HEIGHT: f32 = 112.0;
 /// Distance of a card from a canvas edge it is not tucked against.
 const CARD_INSET: f32 = 16.0;
 /// Space between the toolbar and the zoom card.
@@ -138,7 +136,7 @@ const CARD_GAP: f32 = 8.0;
 const COMPACT_BUTTON: f32 = 28.0;
 
 /// Whether the centred toolbar fits between the canvas edges and a bottom
-/// corner card; an unmeasured toolbar counts as fitting.
+/// corner card, in unscaled points; an unmeasured toolbar counts as fitting.
 fn toolbar_fits(area: f32, toolbar: f32, corner: super::tools::MinimapCorner, card: f32) -> bool {
     let left_inset = if corner.bottom() && !corner.right() {
         CARD_INSET + card + CARD_GAP
@@ -166,6 +164,14 @@ fn tool_button(id: &'static str, icon: &'static str, tooltip: &str, label: &str)
         .icon(glyph(icon))
         .tooltip(tooltip.to_owned())
         .accessibility_label(label.to_owned())
+}
+
+/// A press on the map, which is laid out in unscaled points.
+fn map_point(local: gpui_kit::Point<gpui_kit::Pixels>, ui_scale: f32) -> Point {
+    Point {
+        x: f64::from(local.x.as_f32() / ui_scale),
+        y: f64::from(local.y.as_f32() / ui_scale),
+    }
 }
 
 fn minimap_node_color<'a>(
@@ -272,10 +278,10 @@ impl WorkspaceCanvas {
         } else {
             CARD_WIDTH_CLOSED
         };
-        let area = self.scene_dimensions(window).0 as f32;
+        let scale = ui_scale(cx);
         let horizontal = toolbar_fits(
-            area,
-            self.dock_state.toolbar_width.get(),
+            self.scene_dimensions(window).0 as f32 / scale,
+            self.dock_state.toolbar_width.get() / scale,
             self.dock_state.minimap_corner,
             card_width,
         );
@@ -379,7 +385,7 @@ impl WorkspaceCanvas {
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(CONTROLS_BOTTOM))
+                .bottom(ui_px(CONTROLS_BOTTOM))
                 .flex()
                 .justify_center()
                 .child(
@@ -436,8 +442,8 @@ impl WorkspaceCanvas {
         );
         div()
             .absolute()
-            .right(px(right))
-            .bottom(px(CONTROLS_BOTTOM))
+            .right(ui_px(right))
+            .bottom(ui_px(CONTROLS_BOTTOM))
             .flex()
             .flex_col()
             .items_end()
@@ -784,7 +790,7 @@ impl WorkspaceCanvas {
         let map = open.then(|| {
             div()
                 .relative()
-                .h(px(MAP_BOX_HEIGHT - 28.0))
+                .h(ui_px(MAP_HEIGHT as f32))
                 .children(self.render_minimap(window, cx))
         });
         let controls = div()
@@ -797,7 +803,7 @@ impl WorkspaceCanvas {
             .child(
                 div()
                     .w(px(1.0))
-                    .h(px(12.0))
+                    .h(ui_px(12.0))
                     .flex_none()
                     .bg(theme.surface[5]),
             )
@@ -822,17 +828,17 @@ impl WorkspaceCanvas {
         };
         let placed = div().absolute();
         let placed = if corner.bottom() {
-            placed.bottom(px(CONTROLS_BOTTOM))
+            placed.bottom(ui_px(CONTROLS_BOTTOM))
         } else {
-            placed.top(px(CARD_INSET))
+            placed.top(ui_px(CARD_INSET))
         };
         let placed = match (corner.right(), corner.bottom()) {
-            (true, true) => placed.right(px(CONTROLS_BOTTOM)),
-            (true, false) => placed.right(px(CARD_INSET)),
-            (false, _) => placed.left(px(CARD_INSET)),
+            (true, true) => placed.right(ui_px(CONTROLS_BOTTOM)),
+            (true, false) => placed.right(ui_px(CARD_INSET)),
+            (false, _) => placed.left(ui_px(CARD_INSET)),
         };
         placed
-            .w(px(if open {
+            .w(ui_px(if open {
                 CARD_WIDTH_OPEN
             } else {
                 CARD_WIDTH_CLOSED
@@ -882,11 +888,11 @@ impl WorkspaceCanvas {
             div()
                 .id(format!("minimap-node-{}", id.as_str()))
                 .absolute()
-                .left(px(rect.x as f32))
-                .top(px(rect.y as f32))
-                .w(px(rect.width as f32))
-                .h(px(rect.height as f32))
-                .rounded(px(2.0))
+                .left(ui_px(rect.x as f32))
+                .top(ui_px(rect.y as f32))
+                .w(ui_px(rect.width as f32))
+                .h(ui_px(rect.height as f32))
+                .rounded(ui_px(2.0))
                 .border_1()
                 .border_color(outline)
                 .bg(fill.opacity(0.42))
@@ -947,11 +953,11 @@ impl WorkspaceCanvas {
                 .child(
                     div()
                         .absolute()
-                        .left(px(outline.x as f32))
-                        .top(px(outline.y as f32))
-                        .w(px(outline.width as f32))
-                        .h(px(outline.height as f32))
-                        .rounded(px(2.0))
+                        .left(ui_px(outline.x as f32))
+                        .top(ui_px(outline.y as f32))
+                        .w(ui_px(outline.width as f32))
+                        .h(ui_px(outline.height as f32))
+                        .rounded(ui_px(2.0))
                         .border_1()
                         .border_color(theme.app.text_secondary),
                 )
@@ -967,10 +973,7 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         let local = position - self.dock_state.minimap_bounds.get().origin;
-        let point = map.to_canvas(Point {
-            x: f64::from(local.x.as_f32()),
-            y: f64::from(local.y.as_f32()),
-        });
+        let point = map.to_canvas(map_point(local, ui_scale(cx)));
         self.center_camera(point, window);
         cx.notify();
     }
@@ -1052,6 +1055,26 @@ mod tests {
         hover.settle();
         hover.close();
         assert_eq!(hover, HoverIntent::default());
+    }
+
+    #[test]
+    fn a_press_on_a_scaled_minimap_reaches_the_point_drawn_there() {
+        let node = Rect {
+            x: 400.0,
+            y: 300.0,
+            width: 600.0,
+            height: 400.0,
+        };
+        let map = Minimap::new([node], node, MAP_WIDTH, MAP_HEIGHT).unwrap();
+        let drawn = map.to_map(node);
+        for scale in [0.8, 1.0, 1.5] {
+            let rem = gpui_kit::px(crate::native_ui::design::metrics::TEXT_MD * scale);
+            let at = |units: f64| ui_px(units as f32).to_pixels(rem);
+            let pressed =
+                map.to_canvas(map_point(gpui_kit::point(at(drawn.x), at(drawn.y)), scale));
+            assert!((pressed.x - node.x).abs() < 0.1, "{scale}: {pressed:?}");
+            assert!((pressed.y - node.y).abs() < 0.1, "{scale}: {pressed:?}");
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use super::{
     WorkspaceCanvas,
-    node_dock::{DockOwner, NodeBodies, WINDOW_TAB_BAR, placeholder},
+    node_dock::{BarHeights, DockOwner, NodeBodies, placeholder},
 };
 use crate::native_ui::WORKSPACE_HEADER;
 use cate_model::{
@@ -102,6 +102,8 @@ pub(super) struct DockState {
     pub suppress_click: bool,
     /// Redraws when the main window moves, so `main_content` stays current.
     pub main_moves: Option<Subscription>,
+    /// The bars as this client draws them.
+    pub bars: BarHeights,
     pub demand: DockDemand,
     /// The canvas view, built before the stack that shows it.
     pub canvas_area: RefCell<Option<AnyElement>>,
@@ -237,7 +239,7 @@ impl WorkspaceCanvas {
         }
         let (width, height) = self.root_size(window);
         let chrome = if self.main_dock().is_some() {
-            WINDOW_TAB_BAR
+            self.dock_state.bars.window_tabs
         } else {
             0.0
         };

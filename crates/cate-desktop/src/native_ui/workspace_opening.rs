@@ -5,12 +5,13 @@
 //! stopped. Plain waiting is the logo alone.
 
 use super::{
-    WorkspacesView, bind_button_action,
+    WorkspacesView,
     connection_blocker::Status,
     connection_problem,
     design::{
-        self, ActiveCateTheme, Glyph,
-        metrics::{TEXT_MD, TEXT_XS},
+        self, ActiveCateTheme, Glyph, kbd,
+        list_nav::{ListKey, ListNav},
+        metrics::{RADIUS_DIALOG, TEXT_MD, TEXT_TITLE, TEXT_XS},
         ui_px,
     },
     worker::{Request, SavedWorkspaceAction, Screen},
@@ -18,12 +19,23 @@ use super::{
 };
 use cate_desktop::{ConnectionProblem, DesktopWorkspace};
 use gpui_kit::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, Styled,
-    component::ActiveTheme, div, prelude::*,
+    AnyElement, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Keystroke,
+    ParentElement, Role, Styled, Window, component::ActiveTheme, div, prelude::*, px, relative,
 };
 use std::time::{Duration, Instant};
 
 const TRUST_TITLE: &str = "Do you trust this workspace?";
+/// The safe answer comes first and is active, so a stray Enter cannot trust.
+const TRUST_ANSWERS: [&str; 2] = ["Don't open", "Trust and open"];
+const DECLINE: usize = 0;
+const TRUST: usize = 1;
+
+/// The trust question on screen.
+pub(super) struct TrustQuestion {
+    request: u64,
+    nav: ListNav,
+    focus: FocusHandle,
+}
 
 /// A wait shorter than this shows no card (legacy `GRACE_MS`).
 const GRACE: Duration = Duration::from_millis(400);
@@ -74,10 +86,9 @@ impl WorkspacesView {
             Screen::Starting | Screen::Opening => {
                 (Some(design::logo(32.0, theme.text_muted)), None)
             }
-            Screen::Trust { request, folder } => (
-                Some(design::logo(24.0, theme.text_muted.opacity(0.5))),
-                Some(self.trust_card(*request, folder, cx)),
-            ),
+            Screen::Trust { request, folder } => {
+                (None, Some(self.trust_card(*request, folder, cx)))
+            }
             Screen::OpeningRuntimeUpdate { folder, control } => (
                 None,
                 Some(self.status_card(self.runtime_update_status(folder, control, cx), cx)),
@@ -227,7 +238,49 @@ impl WorkspacesView {
         }
     }
 
-    /// The trust question (legacy `WorkspaceTrustCard`): "Don't open" leaves
+    /// Asks a new trust question: it takes the keyboard once, when it shows.
+    pub(super) fn focus_trust_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Trust { request, .. } = self.snapshot.screen else {
+            self.trust_question = None;
+            return;
+        };
+        if (self.trust_question.as_ref()).is_some_and(|question| question.request == request) {
+            return;
+        }
+        let focus = cx.focus_handle().tab_stop(true);
+        self.trust_question = Some(TrustQuestion {
+            request,
+            nav: ListNav::at(DECLINE),
+            focus: focus.clone(),
+        });
+        // After this frame, which is the first to draw the card.
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+    }
+
+    fn trust_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(question) = &mut self.trust_question else {
+            return;
+        };
+        match trust_key(&mut question.nav, &event.keystroke, event.is_held) {
+            Some(ListKey::Pick(index)) => {
+                cx.stop_propagation();
+                let request = question.request;
+                self.answer_trust(request, index, cx);
+            }
+            Some(_) => {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    fn answer_trust(&mut self, request: u64, index: usize, cx: &mut Context<Self>) {
+        let trusted = index == TRUST;
+        self.request(Request::AnswerTrust { request, trusted }, cx);
+    }
+
+    /// The trust question (Electron `WorkspaceTrustCard`): "Don't open" leaves
     /// the workspace closed; only "Trust and open" trusts it.
     fn trust_card(
         &self,
@@ -237,92 +290,171 @@ impl WorkspacesView {
     ) -> AnyElement {
         let theme = cx.cate().app.clone();
         let label = workspace_label(folder);
-        let answer = |id: &'static str, text: &'static str, trusted: bool| {
-            let button = if trusted {
-                design::primary_button(id, text)
-            } else {
-                design::button(id, text)
-            };
-            bind_button_action(button, cx, move |view, _, cx| {
-                view.request(Request::AnswerTrust { request, trusted }, cx)
-            })
+        let question =
+            (self.trust_question.as_ref()).filter(|question| question.request == request);
+        let active = question.and_then(|question| question.nav.active);
+        let rows = TRUST_ANSWERS.iter().enumerate().map(|(index, answer)| {
+            div()
+                .id(*answer)
+                .role(Role::Button)
+                .aria_label(*answer)
+                .w_full()
+                .rounded(ui_px(design::metrics::RADIUS))
+                .px_2()
+                .py_1()
+                .text_size(ui_px(TEXT_MD))
+                .text_color(theme.text_primary)
+                .cursor_pointer()
+                .when(active == Some(index), |row| {
+                    row.bg(theme.hover).aria_active_descendant()
+                })
+                // Read with the first answer, so the question is heard.
+                .when(index == DECLINE, |row| {
+                    row.aria_description(format!("{TRUST_TITLE} {label}"))
+                })
+                .on_mouse_move(cx.listener(move |view, _, _, cx| {
+                    if let Some(question) = &mut view.trust_question
+                        && question.nav.active != Some(index)
+                    {
+                        question.nav.active = Some(index);
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.answer_trust(request, index, cx);
+                }))
+                .child(*answer)
+        });
+        let hint = |key: &str, label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(ui_px(6.0))
+                .child(kbd(key.to_owned(), cx))
+                .child(label)
         };
         div()
             .id("workspace-trust")
             .role(Role::Group)
             .aria_label(TRUST_TITLE)
-            .w(ui_px(420.0))
-            .rounded(ui_px(10.0))
+            .when_some(question, |card, question| card.track_focus(&question.focus))
+            .on_key_down(cx.listener(|view, event, _, cx| view.trust_key(event, cx)))
+            .w(ui_px(380.0))
+            .max_w(relative(0.92))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(ui_px(RADIUS_DIALOG))
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(design::dialog_border())
             .bg(theme.surface[1])
             .shadow_lg()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
                     .px_4()
                     .pt_3()
-                    .text_size(ui_px(TEXT_MD))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text_primary)
-                    .child(design::icon(Glyph::CircleAlert).text_color(cx.theme().warning))
-                    .child(TRUST_TITLE),
-            )
-            .child(
-                div()
-                    .px_4()
-                    .py_3()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
+                    .pb_1()
                     .child(
                         div()
-                            .text_size(ui_px(TEXT_MD))
-                            .text_color(theme.text_secondary)
-                            .child(
-                                "Trusting lets Cate run terminals, agents and git in this folder and apply the skills it ships in .cate/. A workspace's git config and files can run code on your machine through them.",
-                            ),
+                            .text_size(ui_px(TEXT_TITLE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_primary)
+                            .child(TRUST_TITLE),
                     )
                     .child(
                         div()
                             .id("trust-folder-path")
                             .role(Role::Label)
                             .aria_label(label.clone())
-                            .px_2p5()
-                            .py_2()
-                            .rounded(ui_px(6.0))
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .bg(theme.surface[5])
+                            .font_family(cx.theme().mono_font_family.clone())
                             .text_size(ui_px(TEXT_XS))
                             .text_color(theme.text_muted)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(theme.text_muted)
-                            .child("Only open workspaces you would run code from. This is remembered per workspace."),
-                    )
-                    .child(
-                        div()
-                            .pt_2()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(answer("decline-workspace-trust", "Don't open", false))
-                            .child(answer("trust-workspace", "Trust and open", true)),
+                            .child(label.clone()),
                     ),
+            )
+            .child(
+                div()
+                    .px_4()
+                    .pb_2()
+                    .text_size(ui_px(TEXT_XS))
+                    .text_color(theme.text_muted)
+                    .child("Trust lets this workspace run code on its host."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .px(ui_px(6.0))
+                    .pb(ui_px(6.0))
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .border_t_1()
+                    .border_color(design::dialog_border())
+                    .px_4()
+                    .py(ui_px(6.0))
+                    .text_size(ui_px(11.5))
+                    .text_color(theme.text_muted)
+                    .child(hint("\u{2191}\u{2193}", "Navigate"))
+                    .child(hint("Enter", "Select"))
+                    .child(hint("Esc", TRUST_ANSWERS[DECLINE])),
             )
             .into_any_element()
     }
 }
 
+/// The keys of the trust card. No digits and no wrapping round: only a
+/// deliberate pick trusts.
+fn trust_key(nav: &mut ListNav, keystroke: &Keystroke, held: bool) -> Option<ListKey> {
+    let edge = match keystroke.key.as_str() {
+        "escape" if !keystroke.modifiers.modified() => return Some(ListKey::Pick(DECLINE)),
+        "up" => DECLINE,
+        "down" => TRUST,
+        "home" | "end" => return nav.key(keystroke, &[true; 2]),
+        // A held key that opened the workspace must not answer.
+        "enter" if !held => return nav.key(keystroke, &[true; 2]),
+        _ => return None,
+    };
+    if nav.active == Some(edge) {
+        return None;
+    }
+    nav.key(keystroke, &[true; 2])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_trust_card_starts_on_the_safe_answer_and_only_a_deliberate_pick_trusts() {
+        let mut nav = ListNav::at(DECLINE);
+        let mut press = |key: &'static str, held| {
+            let picked = trust_key(&mut nav, &Keystroke::parse(key).unwrap(), held);
+            (picked, nav.active.unwrap())
+        };
+        assert_eq!(
+            press("enter", false),
+            (Some(ListKey::Pick(DECLINE)), DECLINE)
+        );
+        // Up stays on the safe answer, and no digit picks.
+        assert_eq!(press("up", false), (None, DECLINE));
+        assert_eq!(press("2", false), (None, DECLINE));
+        assert_eq!(press("down", false), (Some(ListKey::Moved), TRUST));
+        assert_eq!(press("down", false), (None, TRUST));
+        assert_eq!(press("enter", true), (None, TRUST));
+        assert_eq!(
+            press("escape", false),
+            (Some(ListKey::Pick(DECLINE)), TRUST)
+        );
+        assert_eq!(press("enter", false), (Some(ListKey::Pick(TRUST)), TRUST));
+        assert_eq!(press("up", false), (Some(ListKey::Moved), DECLINE));
+    }
 
     #[test]
     fn the_opening_view_delays_its_status_card_for_400_milliseconds() {

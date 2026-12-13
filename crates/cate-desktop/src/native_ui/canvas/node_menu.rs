@@ -7,12 +7,12 @@
 //! connect to, a drag onto another node connects that node's panel.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::design::{ActiveCateTheme, At, Menu, MenuRow, Picked, show_menu};
+use crate::native_ui::design::{ActiveCateTheme, At, Menu, MenuRow, Picked, show_menu, ui_px};
 use cate_desktop::facing_side;
 use cate_model::{NodeId, PanelId};
 use gpui_kit::{
     AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, Render, Role, Window,
-    component::Icon, div, prelude::*, px,
+    component::Icon, div, prelude::*,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -137,7 +137,7 @@ impl WorkspaceCanvas {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(20.0))
+                .size(ui_px(20.0))
                 .rounded_md()
                 .cursor(CursorStyle::OpenHand)
                 .hover(|button| button.opacity(0.7))
@@ -152,7 +152,7 @@ impl WorkspaceCanvas {
                 .child(
                     Icon::default()
                         .path("icons/spline.svg")
-                        .size(px(12.0))
+                        .size(ui_px(12.0))
                         .text_color(muted),
                 )
                 .into_any_element(),

@@ -9,7 +9,7 @@
 
 use super::{WorkspaceCanvas, window_dock::find_stack};
 use crate::native_ui::{
-    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu},
+    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu, ui_px},
     worker::Request,
 };
 use cate_model::{
@@ -148,7 +148,7 @@ impl WorkspaceCanvas {
                 .find(|(_, node)| find_stack(&node.dock, stack).is_some())
         {
             let strip = match node.dock {
-                Dock::Split { .. } => super::node_dock::GRAB_STRIP,
+                Dock::Split { .. } => self.dock_state.bars.grab_strip,
                 Dock::Stack { .. } => 0.0,
             };
             return Some((
@@ -532,7 +532,7 @@ impl WorkspaceCanvas {
                 .role(Role::Button)
                 .aria_label("New Tab")
                 .flex_none()
-                .size(px(side))
+                .size(ui_px(side))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -548,7 +548,7 @@ impl WorkspaceCanvas {
                 }))
                 .child(
                     design::icon(Glyph::Plus)
-                        .size(px(if compact { 12.0 } else { 13.0 }))
+                        .size(ui_px(if compact { 12.0 } else { 13.0 }))
                         .text_color(muted),
                 )
                 .into_any_element(),
@@ -576,7 +576,7 @@ impl WorkspaceCanvas {
                 .role(Role::Button)
                 .aria_label("Split Right")
                 .flex_none()
-                .size(px(side))
+                .size(ui_px(side))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -597,7 +597,7 @@ impl WorkspaceCanvas {
                 .child(
                     Icon::default()
                         .path("icons/panel-right.svg")
-                        .size(px(if compact { 12.0 } else { 14.0 }))
+                        .size(ui_px(if compact { 12.0 } else { 14.0 }))
                         .text_color(muted),
                 )
                 .into_any_element(),

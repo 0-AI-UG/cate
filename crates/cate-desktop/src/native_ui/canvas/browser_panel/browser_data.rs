@@ -8,7 +8,7 @@ use crate::native_ui::{
     browser_favicons::thumbnail,
     browser_session::{BrowserBookmarkTarget, BrowserData},
     browser_tabs,
-    design::{ActiveCateTheme, Glyph, icon, icon_button, metrics},
+    design::{ActiveCateTheme, Glyph, icon, icon_button, metrics, ui_px},
     saved_passwords::{self, SavedPasswordsIntent, SavedPasswordsScreen},
     worker::{BrowserIntent, Request},
 };
@@ -400,7 +400,7 @@ impl WorkspaceCanvas {
                 .role(Role::Group)
                 .aria_label("Downloads")
                 .absolute()
-                .top(px(metrics::HEADER_HEIGHT * 2.0))
+                .top(ui_px(metrics::HEADER_HEIGHT * 2.0))
                 .right_2()
                 .w(px(320.0))
                 .occlude()

@@ -323,6 +323,8 @@ Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser ar
 
 ### Changed
 
+- The trust question in the Rust desktop starts on Don't open and takes the arrow keys, Enter and Escape. Tab bars and the minimap follow the UI scale.
+
 - **Updates**: the app and the workspace engine update from signed feeds, and a running workspace keeps its connection until it can switch safely.
 
 ## [2.1.0-beta.15] - 2026-11-13

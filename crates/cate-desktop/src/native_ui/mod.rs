@@ -591,6 +591,7 @@ struct WorkspacesView {
     /// (legacy `GRACE_MS`), and when the current open began.
     opening_grace: Option<Task<()>>,
     opening_started: Option<std::time::Instant>,
+    trust_question: Option<workspace_opening::TrustQuestion>,
     errors: errors::Errors,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
     /// The picker's Add an SSH machine… field, while it is open.
@@ -853,6 +854,7 @@ impl WorkspacesView {
             theme_removal: None,
             opening_grace: None,
             opening_started: None,
+            trust_question: None,
             errors: Default::default(),
             workspace_picker_trigger: Default::default(),
             machine_form: None,
@@ -1472,6 +1474,7 @@ impl Render for WorkspacesView {
         {
             self.usage_price_editor = None;
         }
+        self.focus_trust_question(window, cx);
         let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
         if let Screen::Workspace {
             folder,

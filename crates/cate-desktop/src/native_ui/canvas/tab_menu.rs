@@ -11,7 +11,7 @@ use super::{
 use crate::native_ui::{
     app_menu::RunCommand,
     canvas::CanvasCommand,
-    design::{At, Menu, MenuRow, Picked, show_menu},
+    design::{At, Menu, MenuRow, Picked, show_menu, ui_px},
     palette::ShellCommand,
     terminal_caption_session::valid_caption,
     worker::Request,
@@ -425,7 +425,7 @@ impl WorkspaceCanvas {
             div()
                 .id(format!("dock-tab-rename-{}", panel.as_str()))
                 .flex_1()
-                .min_w(px(80.0))
+                .min_w(ui_px(80.0))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" && view.escape_tab_rename(window, cx) {

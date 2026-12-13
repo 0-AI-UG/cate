@@ -25,8 +25,8 @@ fn the_left_split_indicator_cannot_paint_on_the_sidebars_side_of_the_canvas_boun
         panels: vec![],
         window: None,
     };
-    let indicator =
-        dock_drop_indicator_rect(&drop).expect("the visible part of the left split still paints");
+    let indicator = dock_drop_indicator_rect(&drop, 26.0)
+        .expect("the visible part of the left split still paints");
     assert_eq!(
         indicator,
         Rect {
@@ -40,7 +40,7 @@ fn the_left_split_indicator_cannot_paint_on_the_sidebars_side_of_the_canvas_boun
     // Hit testing already trims a partly covered target. Its indicator also
     // stays within the Canvas when the stack starts at the sidebar boundary.
     drop.stack_rect = intersect(target, canvas).unwrap();
-    let indicator = dock_drop_indicator_rect(&drop).unwrap();
+    let indicator = dock_drop_indicator_rect(&drop, 26.0).unwrap();
     assert_eq!(indicator.x, canvas.x);
     assert!(indicator.x + indicator.width <= canvas.x + canvas.width);
 }

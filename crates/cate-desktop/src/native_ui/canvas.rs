@@ -1282,6 +1282,7 @@ fn reconcile_terminal_focus_reports(
 impl WorkspaceCanvas {
     /// Per-frame bookkeeping shared by the dock and the canvas.
     fn render_prelude(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_state.bars = node_dock::BarHeights::at(crate::native_ui::design::ui_scale(cx));
         // The canvas takes the keyboard when nothing else has it, so canvas
         // shortcuts work without a click first.
         if window.focused(cx).is_none() {

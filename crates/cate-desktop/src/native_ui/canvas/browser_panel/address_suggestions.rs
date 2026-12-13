@@ -1,7 +1,7 @@
 use super::{AddressEdit, WorkspaceCanvas};
 use crate::native_ui::{
     browser_session::AddressSuggestion,
-    design::{ActiveCateTheme, metrics},
+    design::{ActiveCateTheme, metrics, ui_px},
     worker::{BrowserIntent, Request},
 };
 use gpui_kit::{
@@ -114,7 +114,7 @@ impl WorkspaceCanvas {
                 .role(Role::Group)
                 .aria_label("Address suggestions")
                 .absolute()
-                .top(px(metrics::HEADER_HEIGHT * 2.0))
+                .top(ui_px(metrics::HEADER_HEIGHT * 2.0))
                 .left_1()
                 .right_1()
                 .p_1()
