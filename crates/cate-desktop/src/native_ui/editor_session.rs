@@ -500,6 +500,34 @@ impl EditorSession {
         }
     }
 
+    /// Retry found that the save never reached the file, which still holds the
+    /// text it was based on. Save what the view shows now, as Save would.
+    fn retry_save(&mut self) {
+        let Some(head) = self.head.as_ref().filter(|head| {
+            !self.oversized_draft
+                && !self.competing_draft
+                && head.dirty
+                && head.external.is_none()
+                && head.pending_save.is_none()
+                && head.disk_observation == wire::DiskObservation::Present
+        }) else {
+            return;
+        };
+        let (Some(source), Some(synced)) = (self.observed_source(head), &self.synced) else {
+            return;
+        };
+        self.save = Some(SaveRequest::Existing(Arc::new(ObservedSave {
+            source,
+            basis: self.snapshot.draft_basis.clone(),
+            revision: self.snapshot.edited_through,
+            pending_edit: self.desired.is_some(),
+            text: self
+                .desired
+                .as_deref()
+                .map_or_else(|| Arc::clone(synced), Arc::from),
+        })));
+    }
+
     fn refuse_save(&mut self) {
         if self.oversized_draft || self.competing_draft {
             return;
@@ -1626,6 +1654,9 @@ impl EditorSession {
             }
             (_, Ok(EditorValue::Saved(saved))) => {
                 let buffer = saved.head.buffer;
+                let retry = reconciliation.is_some()
+                    && saved.info.status == wire::SaveStatus::Abandoned
+                    && saved.info.destination.is_none();
                 if saved.info.status == wire::SaveStatus::Saved && saved.info.destination.is_none()
                 {
                     self.own_save = Some((saved.info.baseline, saved.info.target));
@@ -1648,8 +1679,13 @@ impl EditorSession {
                         }
                         None
                     }
+                    // An outside change or a deleted file explains itself.
+                    _ if retry => None,
                     state => Some(format!("The save finished with status {state:?}.")),
                 };
+                if retry {
+                    self.retry_save();
+                }
             }
             (
                 EditorCommand::OpenWorktree(_) | EditorCommand::OpenHandoff(_),

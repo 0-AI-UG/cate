@@ -750,6 +750,14 @@ screen until the text is saved or Save is used again.
 An atomic exchange retains the actual replaced file until publication and recovery
 state are verified. Ambiguous outcomes retain the intent and available versions;
 recovery observes them rather than automatically replaying a save.
+A runtime can end at any step of a publication. The kept intent holds back edits
+until a client asks to settle it, and the file then decides: exactly the intended
+bytes mean saved, anything else not saved. Incomplete staged files never keep a
+save undecided. The file's current text becomes the observation, so an outside
+change is an ordinary conflict. A displaced file that changed unobserved returns
+to its path first. Staged content that the save did not write stays in the
+workspace. Desktop's Retry settles the save, and if the file still holds the text
+that the save was based on, saves what the Editor shows.
 Explicit recreation of a missing buffer path publishes without replacing an
 existing directory entry. Recovery identifies its publication using the retained
 staged inode, and any competing destination remains untouched.

@@ -8,8 +8,13 @@ use sha2::{Digest, Sha256};
 use std::{io::Write, os::fd::AsFd};
 mod directory;
 mod missing_parents;
+mod recovery;
 pub use directory::{ConfinedDirectoryPublisher, DirectoryCopyLimits};
 use missing_parents::ParentBinding;
+
+/// A point where a test can end the writing process.
+#[cfg(test)]
+use recovery::tests::boundary;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -548,8 +553,7 @@ impl ConfinedFileWriter {
         self.parent(plan)?;
         Ok(result)
     }
-    /// Without staging evidence, abandon an attempted publication only if the
-    /// original inode and contents are still current.
+    /// Whether the original inode and contents are still current.
     pub fn original_is_current(&self, plan: &FileReplacement) -> io::Result<bool> {
         if plan.recreate {
             return Ok(false);
@@ -567,6 +571,8 @@ impl ConfinedFileWriter {
         }
         let parent = self.parent(plan)?;
         mkdirat(&parent, plan.name(), Mode::RWXU)?;
+        #[cfg(test)]
+        boundary("directory-created");
         Self::stage_contents(plan, bytes, &parent)?;
         self.parent(plan)?;
         Ok(())
@@ -586,15 +592,23 @@ impl ConfinedFileWriter {
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
             Mode::RUSR | Mode::WUSR,
         )?;
+        #[cfg(test)]
+        boundary("marker-created");
         marker.write_all(&serde_json::to_vec(plan).map_err(io::Error::other)?)?;
         marker.sync_all()?;
+        #[cfg(test)]
+        boundary("marker-written");
         let mut file = opened(
             &dir,
             "replacement".as_ref(),
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
             Mode::RUSR | Mode::WUSR,
         )?;
+        #[cfg(test)]
+        boundary("replacement-created");
         file.write_all(bytes)?;
+        #[cfg(test)]
+        boundary("replacement-written");
         fchmod(
             &file,
             Mode::from_bits_truncate(plan.mode.try_into().map_err(|_| invalid())?),
@@ -605,6 +619,8 @@ impl ConfinedFileWriter {
         }
         sync(&dir)?;
         sync(parent)?;
+        #[cfg(test)]
+        boundary("staged");
         Ok(())
     }
     pub fn publish(&self, plan: &FileReplacement) -> io::Result<FileReplacementState> {
@@ -626,6 +642,8 @@ impl ConfinedFileWriter {
             }
             self.parent(plan)?;
             linkat(&stage, "replacement", &parent, leaf, AtFlags::empty())?;
+            #[cfg(test)]
+            boundary("published");
             return self.confirm_publication(plan);
         }
         let current = stamp(&parent, leaf, plan.previous.bytes, true)?;
@@ -645,6 +663,8 @@ impl ConfinedFileWriter {
         }
         self.parent(plan)?;
         renameat_with(&stage, "replacement", &parent, leaf, RenameFlags::EXCHANGE)?;
+        #[cfg(test)]
+        boundary("published");
         self.confirm_publication(plan)
     }
 
@@ -691,7 +711,8 @@ impl ConfinedFileWriter {
         Ok(())
     }
 
-    fn cleanup_in_parent(plan: &FileReplacement, parent: &Dir, published: bool) -> io::Result<()> {
+    /// The staging directory, unless it is absent or someone else's.
+    fn owned_stage(plan: &FileReplacement, parent: &Dir) -> io::Result<Option<Dir>> {
         let file = match opened(
             parent,
             plan.name().as_ref(),
@@ -699,7 +720,7 @@ impl ConfinedFileWriter {
             Mode::empty(),
         ) {
             Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
         let m = file.metadata()?;
@@ -709,7 +730,13 @@ impl ConfinedFileWriter {
         {
             return Err(conflict());
         }
-        let stage = Dir::from_std_file(file);
+        Ok(Some(Dir::from_std_file(file)))
+    }
+
+    fn cleanup_in_parent(plan: &FileReplacement, parent: &Dir, published: bool) -> io::Result<()> {
+        let Some(stage) = Self::owned_stage(plan, parent)? else {
+            return Ok(());
+        };
         let marker = match opened(&stage, "plan.json".as_ref(), OFlags::RDONLY, Mode::empty()) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound && stage.entries()?.next().is_none() => {
@@ -742,12 +769,16 @@ impl ConfinedFileWriter {
                     return Err(conflict());
                 }
                 unlinkat(&stage, "replacement", AtFlags::empty())?;
+                #[cfg(test)]
+                boundary("replacement-removed");
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
         unlinkat(&stage, "plan.json", AtFlags::empty())?;
         sync(&stage)?;
+        #[cfg(test)]
+        boundary("marker-removed");
         unlinkat(parent, plan.name(), AtFlags::REMOVEDIR)?;
         sync(parent)?;
         Ok(())

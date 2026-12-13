@@ -315,6 +315,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Closing a detached window in the Rust desktop asks in that window, not in the main one.
 
+- If the runtime of the Rust desktop ends while it writes a file, Retry now always decides the save: the file has the saved text, or Retry saves it, or the Editor shows the change from outside. Before, the Editor could stay read-only for good.
+
 - VoiceOver and other assistive tools on the Mac can find the focused control in Rust desktop windows.
 
 - **Rust PTY exec errors**: retain Rust's private error pipe until exec by marking non-stdio descriptors close-on-exec. Missing and non-executable programs now report spawn failure instead of an apparent successful child. The pinned adapter patch is replay-verified against its original archive.

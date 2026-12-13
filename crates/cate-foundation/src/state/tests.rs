@@ -39,7 +39,11 @@ pub(super) fn publication_boundary(boundary: &str) {
         writeln!(output, "{CRASH_MARKER}{boundary} {}", std::process::id()).unwrap();
         output.flush().unwrap();
         kill_process(getpid(), Signal::KILL).unwrap();
-        panic!("writer survived SIGKILL");
+        // The signal may reach another thread first. This one must not go on:
+        // unwinding would remove what the killed writer leaves behind.
+        loop {
+            std::thread::park();
+        }
     }
 }
 

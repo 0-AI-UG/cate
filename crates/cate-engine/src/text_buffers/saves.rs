@@ -230,6 +230,14 @@ fn uncertain(state: &Registry, id: TextBufferId) -> Result<TextSaveOutcome> {
     info.status = TextSaveStatus::NeedsReconcile;
     outcome(state, id, info)
 }
+fn saved_text(entry: &Entry) -> Result<String> {
+    let text = entry.replica.snapshot()?.text;
+    Ok(if entry.bom == Some(true) {
+        format!("{UTF8_BOM}{text}")
+    } else {
+        text
+    })
+}
 fn retire(
     inner: &Inner,
     state: &mut Registry,
@@ -237,6 +245,7 @@ fn retire(
     intent: Intent,
     disposition: Disposition,
     identity: Option<(u64, u64)>,
+    settled: bool,
 ) -> Result<TextSaveOutcome> {
     let mut candidate = state.entry(id)?.copy();
     if intent.resolved.is_none() {
@@ -254,7 +263,12 @@ fn retire(
             return uncertain(state, id);
         }
     }
-    if inner
+    if settled {
+        // The outcome is known. Staged evidence that this save did not write
+        // stays in the workspace, but it cannot hold back the buffer.
+        let text = saved_text(state.entry(id)?)?;
+        let _ = inner.writer.discard_settled(&intent.plan, text.as_bytes());
+    } else if inner
         .writer
         .cleanup(&intent.plan, disposition == Disposition::Saved)
         .is_err()
@@ -279,7 +293,35 @@ fn retire(
     if state.adopt(id, candidate, inner.options).is_err() {
         return uncertain(state, id);
     }
+    if settled && disposition == Disposition::Abandoned {
+        // Report what the file holds now: an outside change is a conflict.
+        let _ = reconcile_disk(inner, state, id);
+    }
     outcome(state, id, info)
+}
+/// Decide an unfinished save from what its destination holds, without writing
+/// the text again. The writer may have died anywhere, so incomplete staging
+/// evidence does not matter.
+fn settle(
+    inner: &Inner,
+    state: &mut Registry,
+    id: TextBufferId,
+    intent: Intent,
+) -> Result<TextSaveOutcome> {
+    let published = if intent.started {
+        match inner.writer.settle(&intent.plan) {
+            Ok(published) => published,
+            Err(_) => return uncertain(state, id),
+        }
+    } else {
+        None
+    };
+    let disposition = if published.is_some() {
+        Disposition::Saved
+    } else {
+        Disposition::Abandoned
+    };
+    retire(inner, state, id, intent, disposition, published, true)
 }
 fn finish(
     inner: &Inner,
@@ -305,12 +347,14 @@ fn finish(
         return uncertain(state, id);
     }
     if let Some(disposition) = intent.resolved {
-        return retire(inner, state, id, intent, disposition, None);
+        return retire(inner, state, id, intent, disposition, None, !publish);
+    }
+    if !publish {
+        return settle(inner, state, id, intent);
     }
     // Record attempt admission before workspace I/O. Once admitted, later calls
     // may only observe/reconcile; they cannot forward the same write again.
-    let reconcile = !publish;
-    let publish = publish && !intent.started;
+    let publish = !intent.started;
     if publish {
         intent.started = true;
         let mut candidate = state.entry(id)?.copy();
@@ -336,17 +380,19 @@ fn finish(
             return uncertain(state, id);
         }
         let identity = intent.plan.previous_identity;
-        return retire(inner, state, id, intent, Disposition::Saved, Some(identity));
+        return retire(
+            inner,
+            state,
+            id,
+            intent,
+            Disposition::Saved,
+            Some(identity),
+            false,
+        );
     }
     if publish && matches!(observed, Observed::Absent | Observed::Staged) {
         if observed == Observed::Absent {
-            let entry = state.entry(id)?;
-            let text = entry.replica.snapshot()?.text;
-            let text = if entry.bom == Some(true) {
-                format!("{UTF8_BOM}{text}")
-            } else {
-                text
-            };
+            let text = saved_text(state.entry(id)?)?;
             if inner.writer.stage(&intent.plan, text.as_bytes()).is_err() {
                 return uncertain(state, id);
             }
@@ -364,20 +410,15 @@ fn finish(
                     .confirm_publication(&intent.plan)
                     .is_ok_and(|observed| observed == Observed::Published { identity }) =>
         {
-            retire(inner, state, id, intent, Disposition::Saved, Some(identity))
-        }
-        Observed::Staged if reconcile => {
-            retire(inner, state, id, intent, Disposition::Abandoned, None)
-        }
-        Observed::Absent
-            if reconcile
-                && (!intent.started
-                    || inner
-                        .writer
-                        .original_is_current(&intent.plan)
-                        .unwrap_or(false)) =>
-        {
-            retire(inner, state, id, intent, Disposition::Abandoned, None)
+            retire(
+                inner,
+                state,
+                id,
+                intent,
+                Disposition::Saved,
+                Some(identity),
+                false,
+            )
         }
         _ => uncertain(state, id),
     }
@@ -679,11 +720,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn identical_byte_save_recovers_only_an_admitted_intent_with_the_original_inode() {
+    async fn identical_byte_save_recovers_only_an_admitted_intent_without_a_write() {
         for (started, replaced, expected) in [
             (false, false, TextSaveStatus::Abandoned),
             (true, false, TextSaveStatus::Saved),
-            (true, true, TextSaveStatus::NeedsReconcile),
+            // The file holds exactly the text of the save, whoever wrote it.
+            (true, true, TextSaveStatus::Saved),
         ] {
             let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
             let root = fixture.root().join("p");
@@ -741,6 +783,108 @@ mod tests {
             assert_eq!(after.identity, before.identity);
             assert_eq!(after.bytes, b"unchanged");
             assert!(!stage.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_cut_off_while_staging_is_abandoned_and_the_next_one_works() {
+        for (destination, recreate, create_parents) in [
+            (None, false, false),
+            (None, true, false),
+            (Some("copy"), false, false),
+            (Some("copy"), true, false),
+            (Some("new/nested/copy"), true, true),
+        ] {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let root = fixture.root().join("p");
+            fs::create_dir(&root).unwrap();
+            let file = root.join("file");
+            fs::write(&file, "base").unwrap();
+            let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+            let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+            let directory = Arc::new(ConfinedDirectory::open(config.runtime.workspace()).unwrap());
+            let options = TextBufferOptions::default();
+            let owner = TextBufferOwner::new(directory.clone(), &endpoint, options).unwrap();
+            let handle = owner.handle();
+            let mut replica = handle
+                .open("file".into(), TextActorId::new([1; 16]).unwrap())
+                .await
+                .unwrap();
+            replica
+                .edit(&TextEdit {
+                    expected: replica.snapshot().unwrap().version,
+                    start: 4,
+                    delete_bytes: 0,
+                    insert: " draft".into(),
+                })
+                .unwrap();
+            let snapshot = handle.merge(Arc::new(replica)).await.unwrap();
+            let id = snapshot.text.buffer;
+            if recreate && destination.is_none() {
+                fs::remove_file(&file).unwrap();
+            }
+            let overwrite = destination.filter(|_| !recreate).map(|path| {
+                fs::write(root.join(path), "previous").unwrap();
+                disk("previous")
+            });
+            let request = wire::PrepareSave {
+                buffer: id,
+                operation: 1,
+                expected: snapshot.text.version,
+                baseline: snapshot.baseline,
+                recreate,
+                create_parents,
+                destination: destination.map(|path| FilePath::Utf8(path.into())),
+                overwrite,
+            };
+            let prepared = handle.prepare_observed_save(request.clone()).await.unwrap();
+            handle
+                .work(move |inner, state| {
+                    let mut candidate = state.entry(id)?.copy();
+                    let intent = candidate.save.as_mut().unwrap();
+                    intent.started = true;
+                    let plan = intent.plan.clone();
+                    state.adopt(id, candidate, options)?;
+                    Ok(inner.writer.stage(&plan, b"base draft")?)
+                })
+                .await
+                .unwrap();
+            let stage = root.join(prepared.recovery_path.unwrap());
+            if create_parents {
+                fs::remove_dir_all(stage.join("tree")).unwrap();
+            }
+            fs::write(stage.join("replacement"), "base dr").unwrap();
+            drop(owner);
+            drop(endpoint);
+
+            let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+            let owner = TextBufferOwner::new(directory, &endpoint, options).unwrap();
+            let handle = owner.handle();
+            let settled = handle.reconcile_save(id, 1).await.unwrap();
+            assert_eq!(settled.info.status, TextSaveStatus::Abandoned);
+            assert!(settled.snapshot.dirty && settled.snapshot.pending_save.is_none());
+            assert!(!stage.exists());
+            let target = root.join(destination.unwrap_or("file"));
+            assert_eq!(
+                fs::read_to_string(&target).ok().as_deref(),
+                match (recreate, destination) {
+                    (true, _) => None,
+                    (false, Some(_)) => Some("previous"),
+                    (false, None) => Some("base"),
+                }
+            );
+            handle
+                .prepare_observed_save(wire::PrepareSave {
+                    operation: 2,
+                    ..request
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                handle.save(id, 2).await.unwrap().info.status,
+                TextSaveStatus::Saved
+            );
+            assert_eq!(fs::read_to_string(target).unwrap(), "base draft");
         }
     }
 

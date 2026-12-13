@@ -132,9 +132,13 @@ impl ConfinedFileWriter {
     pub(super) fn stage_parent_tree(plan: &FileReplacement, stage: &Dir) -> io::Result<()> {
         let MissingPath { parents, leaf, .. } = plan.missing()?;
         let mut directory = make_child(stage, TREE.as_ref())?;
+        #[cfg(test)]
+        boundary("tree-created");
         for name in parents {
             directory = make_child(&directory, name)?;
         }
+        #[cfg(test)]
+        boundary("tree-without-file");
         linkat(stage, REPLACEMENT, &directory, leaf, AtFlags::empty())?;
         sync(&directory)
     }
@@ -204,6 +208,8 @@ impl ConfinedFileWriter {
         }
         let first = plan.missing()?.first;
         renameat_with(stage, TREE, anchor, first, RenameFlags::NOREPLACE)?;
+        #[cfg(test)]
+        boundary("published");
         self.confirm_publication(plan)
     }
 

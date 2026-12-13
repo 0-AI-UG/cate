@@ -8,7 +8,7 @@ use crate::native_ui::editor::{
 const SHOWN: &str = "base\nshown\n";
 const LATER: &str = "base\nshown\nlater\n";
 
-fn draft(
+pub(super) fn draft(
     revision: u64,
     basis: &DraftBasis,
     text: &str,
@@ -22,7 +22,7 @@ fn draft(
     }
 }
 
-async fn editor(
+pub(super) async fn editor(
     files: &mut FilesSession,
     client: &mut LocalReconnectSession,
     what: &str,
@@ -188,22 +188,12 @@ async fn later_typing_survives_a_runtime_that_dies_during_the_save() {
         let found = fs::read_to_string(&path).unwrap();
         assert!(["base\n", SHOWN].contains(&found.as_str()), "{found:?}");
 
-        let engine = std::env::var_os("CATE_TEST_ENGINE").unwrap();
-        workspace.runtime = FixtureProcess::spawn(
-            Command::new(engine)
-                .arg("serve")
-                .arg(workspace.paths.workspace())
-                .arg("--data-root")
-                .arg(workspace.paths.data_root())
-                .current_dir(workspace.fixture.root()),
-        )
-        .unwrap();
-        workspace.runtime.read_json("").await.unwrap();
+        workspace.restart().await;
         client.retry().unwrap();
         // The runtime may first ask about the interrupted save, and the view
         // about a draft whose edit got no answer. The text stays throughout.
         let mut generation = 0;
-        let mut checks = 0;
+        let mut retried = false;
         loop {
             let (_, view) = editor(&mut files, &mut client, "the next answer", |view| {
                 view.disk.is_some()
@@ -213,15 +203,11 @@ async fn later_typing_survives_a_runtime_that_dies_during_the_save() {
             })
             .await;
             assert_eq!(view.text.as_deref(), Some(LATER), "{steps}");
-            assert!(view.dirty, "{steps}");
+            // Retry saves what the view shows if the first save did not happen.
+            assert!(view.dirty || retried, "{steps}");
             let action = if let Some(observed) = view.save_reconciliation.clone() {
-                // A runtime killed while it writes can stay unsure of the
-                // result. The text then stays here, unsaved.
-                checks += 1;
-                if checks > 3 {
-                    assert_eq!(files.editor_undelivered(), Some(2), "{steps}");
-                    break;
-                }
+                assert!(!retried, "{steps}: one Retry decides the save");
+                retried = true;
                 EditorAction::ReconcileSave(observed)
             } else if let Some(observed) = view.resolution.clone() {
                 EditorAction::ResolveConflict {
@@ -235,7 +221,10 @@ async fn later_typing_survives_a_runtime_that_dies_during_the_save() {
             files.editor_action(&mut client, id, action, &mut generation);
         }
         let found = fs::read_to_string(&path).unwrap();
-        assert!(["base\n", SHOWN].contains(&found.as_str()), "{found:?}");
+        assert!(
+            ["base\n", SHOWN].contains(&found.as_str()) || retried && found == LATER,
+            "{found:?}"
+        );
         workspace.stop(client).await;
     }
 }

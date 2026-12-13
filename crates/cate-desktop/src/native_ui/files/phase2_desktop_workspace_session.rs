@@ -22,6 +22,9 @@ mod phase2_desktop_editor_view;
 #[path = "typing_after_save.rs"]
 mod typing_after_save;
 
+#[path = "saving_after_a_crash.rs"]
+mod saving_after_a_crash;
+
 #[path = "phase2_desktop_files_tree_state.rs"]
 mod phase2_desktop_files_tree_state;
 
@@ -52,6 +55,15 @@ impl Workspace {
             &DataPaths::new(&fixture.root().join("d")).unwrap(),
         )
         .unwrap();
+        let runtime = Self::serve(&fixture, &paths).await;
+        Self {
+            fixture,
+            paths,
+            runtime,
+        }
+    }
+
+    async fn serve(fixture: &TestRun, paths: &WorkspacePaths) -> FixtureProcess {
         let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
         let mut runtime = FixtureProcess::spawn(
             Command::new(engine)
@@ -66,11 +78,12 @@ impl Workspace {
             runtime.read_json("").await.unwrap()["runtime_id"],
             paths.runtime_id()
         );
-        Self {
-            fixture,
-            paths,
-            runtime,
-        }
+        runtime
+    }
+
+    /// Starts a runtime for this workspace again after the last one ended.
+    async fn restart(&mut self) {
+        self.runtime = Self::serve(&self.fixture, &self.paths).await;
     }
 
     async fn open(&self, trusted: bool) -> (LocalReconnectSession, FilesSession) {
