@@ -2779,9 +2779,9 @@ import Vision
                                          until: deadline, activate: true, expectedValue: expected)
         }
 
-        func saveShortcut(_ flags: CGEventFlags) async throws {
+        func saveShortcut(_ flags: CGEventFlags, expectedText: String) async throws {
             let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app,
-                                                  pid: pid, until: deadline, activate: true, expectedValue: edited)
+                                                  pid: pid, until: deadline, activate: true, expectedValue: expectedText)
             try DisplayState().requireInputSession()
             guard AXUIElementSetAttributeValue(editor.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                     == .success else {
@@ -2792,7 +2792,7 @@ import Vision
                                                         failure: "the file editor did not get focus") {
                     guard let window = focusedWindow(app, pid: pid), CFEqual(window, editor.window),
                           let current = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents"),
-                          attribute(current, kAXValueAttribute) as? String == edited else { return nil }
+                          attribute(current, kAXValueAttribute) as? String == expectedText else { return nil }
                     if attribute(current, kAXFocusedAttribute) as? Bool == true { return current }
                     guard let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
                           CFEqual(focused, current) else { return nil }
@@ -3171,7 +3171,7 @@ import Vision
         try await pressEditorShortcut("Undo", app: app, pid: pid, until: deadline)
         try await verifyEditorText(edited)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-        try await saveShortcut(.maskCommand)
+        try await saveShortcut(.maskCommand, expectedText: edited)
         let savedFile = workspace.appendingPathComponent("fixture-folder/fixture-note.txt")
         let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not save the exact file bytes") {
             (try? Data(contentsOf: savedFile)) == Data(edited.utf8) ? true : nil
@@ -3182,7 +3182,7 @@ import Vision
                                           desktop: true, expectedLabels: [])
         // Like legacy SavePathDialog, Shift-Command-S asks for a file name; Save
         // creates missing folders and an existing name asks Replace it?.
-        try await saveShortcut([.maskCommand, .maskShift])
+        try await saveShortcut([.maskCommand, .maskShift], expectedText: edited)
         try await replaceDesktopText("File name", role: kAXTextFieldRole,
                                      from: "fixture-folder/fixture-note.txt", to: "fixture-folder/fixture-copy.txt",
                                      app: app, pid: pid, until: deadline)
@@ -3195,6 +3195,8 @@ import Vision
             else { return nil }
             return true
         }
+        _ = try await desktopControl(copyFile.lastPathComponent, role: kAXRadioButtonRole, app: app,
+                                     pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-copy.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["CATEFILESAVED"], matchWords: true)
@@ -3215,9 +3217,9 @@ import Vision
             }
         }
         try overwriteOriginal.write(to: overwriteFile, options: .withoutOverwriting)
-        try await saveShortcut([.maskCommand, .maskShift])
+        try await saveShortcut([.maskCommand, .maskShift], expectedText: edited)
         try await replaceDesktopText("File name", role: kAXTextFieldRole,
-                                     from: "fixture-folder/fixture-note.txt", to: "fixture-folder/fixture-overwrite.txt",
+                                     from: "fixture-folder/fixture-copy.txt", to: "fixture-folder/fixture-overwrite.txt",
                                      app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Save", app: app, pid: pid, until: deadline)
         _ = try await desktopControl(replacePrompt, role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
@@ -3243,8 +3245,20 @@ import Vision
             else { return nil }
             return true
         }
-        try await verifyEditorText(edited)
-        trace("cancelled a Replace, rejected a changed destination, and overwrote only after fresh confirmation")
+        _ = try await desktopControl(overwriteFile.lastPathComponent, role: kAXRadioButtonRole, app: app,
+                                     pid: pid, until: deadline)
+        let destinationEdit = edited + "CATEDESTINATIONEDIT\n"
+        try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: edited, to: destinationEdit,
+                                     app: app, pid: pid, until: deadline)
+        try await saveShortcut(.maskCommand, expectedText: destinationEdit)
+        let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not save the new Editor destination") {
+            (try? Data(contentsOf: overwriteFile)) == Data(destinationEdit.utf8) ? true : nil
+        }
+        guard try Data(contentsOf: savedFile) == Data(edited.utf8),
+              try Data(contentsOf: copyFile) == Data(edited.utf8) else {
+            throw ProbeError("Command-S changed an earlier file after Save As")
+        }
+        trace("Save As followed the destination after fresh confirmation; Command-S saved only that destination")
         try await showFilesTree(app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
         let markdown = "# CATEPREVIEWTITLE\n\n- CATEPREVIEWITEM\n"

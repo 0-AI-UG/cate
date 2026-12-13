@@ -187,6 +187,8 @@ extension MacOSProbeInput {
             (try? Data(contentsOf: existing)) == sourceBytes ? true : nil
         }
         try await awaitDismissal()
+        _ = try await desktopControl(existing.lastPathComponent, role: kAXRadioButtonRole, app: app,
+                                     pid: pid, until: deadline)
         guard try Data(contentsOf: source) == sourceBytes else {
             throw ProbeError("replacing the Save As destination changed the source file")
         }
