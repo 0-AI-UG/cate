@@ -1,5 +1,5 @@
 use super::{
-    design::{self, Glyph, metrics::ROW_HEIGHT},
+    design::{self, At, Glyph, Menu, MenuRow, Picked, metrics::ROW_HEIGHT},
     file_drop::MAX_DROP_FILES,
     files_session::FilesDragTransfer,
     repository::file_path_label,
@@ -17,16 +17,15 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EntityId, ExternalPaths,
     FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
     Render, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions,
-    anchored,
     base::{Disableable, Selectable},
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
     },
-    deferred, div,
+    div,
     prelude::*,
-    px, uniform_list,
+    uniform_list,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -507,9 +506,8 @@ pub(super) struct FilesPane {
     query_error: Option<&'static str>,
     entry_prompt: Option<EntryPrompt>,
     delete_prompt: Option<DeletePrompt>,
-    menu: Option<RowMenu>,
-    /// The tree background's context menu, at its pointer position.
-    root_menu: Option<Point<Pixels>>,
+    /// What the open context menu acts on.
+    menu: Option<FilesMenu>,
     /// Legacy "Open in Integrated Terminal": the window opens a terminal at
     /// the workspace folder.
     open_terminal: Option<OpenTerminal>,
@@ -814,9 +812,14 @@ struct RowMenu {
     parent: FilePath,
     name: FilePath,
     kind: FileEntryKind,
-    at: Point<Pixels>,
     /// The rows Delete acts on: the multi-selection when the row is in it.
     targets: Vec<EntryTarget>,
+}
+
+enum FilesMenu {
+    Row(RowMenu),
+    /// The tree's background.
+    Root,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -853,6 +856,31 @@ impl RowMenuItem {
             Self::NewFolder => "New Folder…",
             Self::OpenTerminal => "Open in Integrated Terminal",
             Self::FindInFolder => "Find in Folder…",
+        }
+    }
+
+    /// The label over a selection of `count` entries.
+    fn label_for(self, count: usize) -> SharedString {
+        match self {
+            _ if count < 2 => self.label().into(),
+            Self::Delete => format!("Delete {count} Items").into(),
+            Self::Copy => format!("Copy {count} Items").into(),
+            Self::Open => format!("Open {count} Files").into(),
+            Self::OpenOnCanvas => format!("Open {count} Files on Canvas").into(),
+            _ => self.label().into(),
+        }
+    }
+
+    /// Items of one group stand together between the menu's lines.
+    fn group(self) -> u8 {
+        match self {
+            Self::Open | Self::OpenOnCanvas => 0,
+            Self::NewFile | Self::NewFolder => 1,
+            Self::OpenTerminal => 2,
+            Self::Copy | Self::Paste => 3,
+            Self::FindInFolder => 4,
+            Self::Rename | Self::CopyPath | Self::CopyRelativePath | Self::CopyName => 5,
+            Self::Delete => 6,
         }
     }
 }
@@ -956,7 +984,6 @@ impl FilesPane {
             entry_prompt: None,
             delete_prompt: None,
             menu: None,
-            root_menu: None,
             open_terminal: None,
             pending_pdf: None,
             view: FilesView::Explorer,
@@ -1011,8 +1038,6 @@ impl FilesPane {
 
     pub(super) fn hide_sidebar(&mut self) {
         self.focus_search = false;
-        self.menu = None;
-        self.root_menu = None;
     }
 
     pub(super) fn show_beside_file(&mut self, has_file: bool, cx: &mut Context<Self>) {
@@ -1093,14 +1118,6 @@ impl FilesPane {
                     }
                     Some(_) => {}
                 }
-            }
-            if self.menu.as_ref().is_some_and(|menu| {
-                snapshot.search.is_some() || !snapshot.is_expanded(&menu.parent)
-            }) {
-                self.menu = None;
-            }
-            if snapshot.search.is_some() {
-                self.root_menu = None;
             }
             if self.delete_prompt.as_ref().is_some_and(|prompt| {
                 snapshot.search.is_some()
@@ -1504,8 +1521,8 @@ impl FilesPane {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|view, event: &MouseDownEvent, _, cx| {
-                    view.open_root_menu(event.position, cx);
+                cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                    view.open_root_menu(event.position, window, cx);
                 }),
             )
             .flex_1()
@@ -1788,6 +1805,7 @@ impl FilesPane {
             .ghost()
             .small()
             .w_full()
+            .h(design::ui_px(ROW_HEIGHT))
             .selected(highlighted)
             .disabled(
                 external && self.snapshot.export_pending
@@ -1860,12 +1878,13 @@ impl FilesPane {
             .px_1()
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                     view.open_menu(
                         menu_parent.clone(),
                         menu_name.clone(),
                         kind,
                         event.position,
+                        window,
                         cx,
                     );
                 }),
@@ -1891,12 +1910,13 @@ impl FilesPane {
             .px_1()
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                     view.open_menu(
                         menu_parent.clone(),
                         menu_name.clone(),
                         FileEntryKind::Symlink,
                         event.position,
+                        window,
                         cx,
                     );
                 }),
@@ -1906,6 +1926,7 @@ impl FilesPane {
                     .ghost()
                     .small()
                     .w_full()
+                    .h(design::ui_px(ROW_HEIGHT))
                     .selected(self.cursor.as_ref() == Some(path))
                     .accessibility_label(label)
                     .child(row),
@@ -1980,7 +2001,7 @@ impl FilesPane {
     }
 
     fn navigate(&mut self, key: TreeKey, window: &mut Window, cx: &mut Context<Self>) {
-        if self.entry_prompt.is_some() || self.menu.is_some() {
+        if self.entry_prompt.is_some() {
             return;
         }
         let rows = self.snapshot.visible_rows();
@@ -2016,6 +2037,7 @@ impl FilesPane {
         name: FilePath,
         kind: FileEntryKind,
         at: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
@@ -2023,7 +2045,6 @@ impl FilesPane {
             // Entry actions bind to the live listing: list the row's folder.
             (self.on_action)(FilesAction::Focus(parent.clone()));
         }
-        self.root_menu = None;
         let in_selection = parent
             .join_name(&name)
             .is_some_and(|path| self.anchor.is_some() && self.selection.contains(&path));
@@ -2036,14 +2057,105 @@ impl FilesPane {
                 kind,
             }]
         };
-        self.menu = Some(RowMenu {
+        let label = format!("{} Menu", file_path_label(&name));
+        let menu = RowMenu {
             parent,
             name,
             kind,
-            at,
             targets,
-        });
+        };
+        self.show_menu(FilesMenu::Row(menu), label.into(), at, window, cx);
+    }
+
+    fn menu_id(cx: &Context<Self>) -> String {
+        format!("files-menu-{}", cx.entity_id())
+    }
+
+    fn show_menu(
+        &mut self,
+        menu: FilesMenu,
+        label: SharedString,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A right-click gives the tree the keyboard, which the menu returns.
+        if let Some(focus) = &self.tree_focus {
+            focus.focus(window, cx);
+        }
+        let groups = self.menu_rows(&menu, cx);
+        self.menu = Some(menu);
+        design::show_menu(
+            Menu {
+                id: Self::menu_id(cx).into(),
+                label,
+                groups,
+                at: At::Pointer(at),
+            },
+            window,
+            cx,
+        );
         cx.notify();
+    }
+
+    /// The folder's listing may arrive while the menu is open, and its row
+    /// may go.
+    fn refresh_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = &self.menu else {
+            return;
+        };
+        let id = Self::menu_id(cx);
+        if !design::menu_shows(&id, window, cx) {
+            self.menu = None;
+            return;
+        }
+        let shown = self.snapshot.search.is_none()
+            && match menu {
+                FilesMenu::Row(menu) => self.snapshot.is_expanded(&menu.parent),
+                FilesMenu::Root => true,
+            };
+        if shown {
+            design::update_menu(&id, self.menu_rows(menu, cx), window, cx);
+        } else {
+            self.menu = None;
+            window.defer(cx, move |window, cx| {
+                if design::menu_shows(&id, window, cx) {
+                    design::close_menu(window, cx);
+                }
+            });
+        }
+    }
+
+    fn menu_rows(&self, menu: &FilesMenu, cx: &Context<Self>) -> Vec<Vec<MenuRow>> {
+        let (items, count) = match menu {
+            FilesMenu::Row(menu) => (self.menu_items(menu), menu.targets.len()),
+            FilesMenu::Root => (self.root_menu_items(), 1),
+        };
+        if items.is_empty() {
+            return vec![vec![MenuRow::note("Loading…")]];
+        }
+        items
+            .chunk_by(|a, b| a.group() == b.group())
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|&item| {
+                        let label = item.label_for(count);
+                        let row = MenuRow::new(
+                            item.label(),
+                            label,
+                            cx.listener(move |view, _: &Picked, window, cx| {
+                                view.run_menu_item(item, window, cx);
+                            }),
+                        );
+                        match item {
+                            RowMenuItem::Delete => row.keys(Some(Box::new(DeleteEntry))),
+                            _ => row,
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// A row click: legacy Command-click toggles the row in the selection,
@@ -2286,7 +2398,7 @@ impl FilesPane {
 
     /// Command-Backspace: deletes the selection, else the cursor row.
     fn delete_cursor(&mut self, cx: &mut Context<Self>) {
-        if self.entry_prompt.is_some() || self.menu.is_some() {
+        if self.entry_prompt.is_some() {
             return;
         }
         // Legacy deletes the selected rows (the cursor is one of them unless
@@ -2399,8 +2511,10 @@ impl FilesPane {
     }
 
     fn run_menu_item(&mut self, item: RowMenuItem, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = self.menu.take() else {
-            return;
+        let menu = match self.menu.take() {
+            Some(FilesMenu::Row(menu)) => menu,
+            Some(FilesMenu::Root) => return self.run_root_item(item, window, cx),
+            None => return,
         };
         cx.notify();
         if !self.menu_items(&menu).contains(&item) {
@@ -2427,7 +2541,6 @@ impl FilesPane {
             name,
             kind,
             targets,
-            ..
         } = menu;
         let action = match item {
             RowMenuItem::Open | RowMenuItem::OpenOnCanvas => {
@@ -2499,7 +2612,7 @@ impl FilesPane {
         (self.on_action)(action);
     }
 
-    fn open_root_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_root_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         if self.snapshot.search.is_some() {
             return;
         }
@@ -2509,9 +2622,7 @@ impl FilesPane {
             // New File/Folder bind to the live root listing.
             (self.on_action)(FilesAction::Focus(root));
         }
-        self.menu = None;
-        self.root_menu = Some(at);
-        cx.notify();
+        self.show_menu(FilesMenu::Root, "Files Menu".into(), at, window, cx);
     }
 
     /// The live root page, if it is settled.
@@ -2547,7 +2658,7 @@ impl FilesPane {
     }
 
     fn run_root_item(&mut self, item: RowMenuItem, window: &mut Window, cx: &mut Context<Self>) {
-        if self.root_menu.take().is_none() || !self.root_menu_items().contains(&item) {
+        if !self.root_menu_items().contains(&item) {
             return;
         }
         cx.notify();
@@ -2597,108 +2708,6 @@ impl FilesPane {
                 cx,
             );
         }
-    }
-
-    fn row_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (at, label, items, root, count) = match (&self.menu, self.root_menu) {
-            (Some(menu), _) => (
-                menu.at,
-                format!("{} Menu", file_path_label(&menu.name)),
-                self.menu_items(menu),
-                false,
-                menu.targets.len(),
-            ),
-            (None, Some(at)) => (at, "Files Menu".into(), self.root_menu_items(), true, 1),
-            (None, None) => return None,
-        };
-        let theme = cx.theme();
-        let (text, muted, hover) = (theme.foreground, theme.muted_foreground, theme.list_hover);
-        let (border, surface) = (theme.border, theme.popover);
-        let mut list = div()
-            .id(if root {
-                "workspace-root-menu"
-            } else {
-                "workspace-entry-menu"
-            })
-            .role(gpui_kit::Role::Menu)
-            .aria_label(label)
-            .min_w(design::ui_px(180.0))
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(design::ui_px(8.0))
-            .border_1()
-            .border_color(border)
-            .bg(surface)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                view.menu = None;
-                view.root_menu = None;
-                cx.notify();
-            }));
-        if items.is_empty() {
-            list = list.child(
-                div()
-                    .h(design::ui_px(ROW_HEIGHT))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Loading…"),
-            );
-        }
-        for item in items {
-            // Legacy "Delete N Items" / "Copy N Items" for a multi-selection.
-            let label = match item {
-                RowMenuItem::Delete if count > 1 => {
-                    SharedString::from(format!("Delete {count} Items"))
-                }
-                RowMenuItem::Copy if count > 1 => SharedString::from(format!("Copy {count} Items")),
-                RowMenuItem::Open if count > 1 => SharedString::from(format!("Open {count} Files")),
-                RowMenuItem::OpenOnCanvas if count > 1 => {
-                    SharedString::from(format!("Open {count} Files on Canvas"))
-                }
-                _ => SharedString::from(item.label()),
-            };
-            list = list.child(
-                div()
-                    .id(label.clone())
-                    .role(gpui_kit::Role::MenuItem)
-                    .aria_label(label.clone())
-                    .h(design::ui_px(ROW_HEIGHT))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(text)
-                    .cursor_pointer()
-                    .hover(|row| row.bg(hover))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        cx.stop_propagation();
-                        if root {
-                            view.run_root_item(item, window, cx);
-                        } else {
-                            view.run_menu_item(item, window, cx);
-                        }
-                    }))
-                    .child(label),
-            );
-        }
-        Some(
-            deferred(
-                anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(list),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
     }
 
     /// One result button: opens the match (or a local copy of an external
@@ -3014,6 +3023,7 @@ fn page_group(page: u64) -> u64 {
 
 impl Render for FilesPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_menu(window, cx);
         let mode = self.mode();
         let label = search_label(mode);
         let restored = self
@@ -3144,7 +3154,6 @@ impl Render for FilesPane {
                 }
                 None => self.directory(cx),
             })
-            .children(self.row_menu(cx))
     }
 }
 
@@ -3456,7 +3465,6 @@ mod tests {
                     name,
                     kind,
                 }],
-                at: Point::default(),
             };
             let items = files.menu_items(&menu);
             assert_eq!(
@@ -3552,7 +3560,6 @@ mod tests {
             parent: targets[0].parent.clone(),
             name: targets[0].name.clone(),
             kind: targets[0].kind,
-            at: Point::default(),
             targets,
         };
         assert_eq!(

@@ -9,7 +9,6 @@ fn destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard() 
         parent: root.clone(),
         name: folder.clone(),
         kind: FileEntryKind::Directory,
-        at: Point::default(),
         targets: vec![EntryTarget {
             parent: root,
             name: folder.clone(),

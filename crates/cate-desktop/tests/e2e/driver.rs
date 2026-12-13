@@ -2,6 +2,8 @@
 //! someone else uses the Mac; see docs/rust-rewrite.md for what they cannot
 //! prove.
 
+mod menus;
+
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{
     DriverClient, DriverListener, DriverRequest, DriverWindow, Element, MouseButton, MousePhase,
