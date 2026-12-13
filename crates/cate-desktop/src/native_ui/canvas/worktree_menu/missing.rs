@@ -155,11 +155,7 @@ impl WorkspaceCanvas {
             .text_xs()
             .text_center()
             .text_color(muted)
-            .child(
-                Icon::default()
-                    .path("icons/git-branch.svg")
-                    .size(ui_px(18.0)),
-            )
+            .child(Icon::default().path(Glyph::Split.path()).size(ui_px(18.0)))
             .child(
                 div()
                     .child("Parallel branches need a git repository.")

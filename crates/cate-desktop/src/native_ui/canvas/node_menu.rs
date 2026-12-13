@@ -7,7 +7,9 @@
 //! connect to, a drag onto another node connects that node's panel.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::design::{ActiveCateTheme, At, Menu, MenuRow, Picked, show_menu, ui_px};
+use crate::native_ui::design::{
+    ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu, ui_px,
+};
 use cate_desktop::facing_side;
 use cate_model::{NodeId, PanelId};
 use gpui_kit::{
@@ -151,7 +153,7 @@ impl WorkspaceCanvas {
                 )
                 .child(
                     Icon::default()
-                        .path("icons/spline.svg")
+                        .path(Glyph::Spline.path())
                         .size(ui_px(12.0))
                         .text_color(muted),
                 )

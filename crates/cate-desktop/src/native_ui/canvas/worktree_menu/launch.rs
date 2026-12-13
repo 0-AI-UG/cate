@@ -5,7 +5,7 @@ use super::{
     super::{WorkspaceCanvas, toolbar::toolbar_spawns, tools::SpawnKind},
     MenuRow,
 };
-use crate::native_ui::bind_button_action;
+use crate::native_ui::{bind_button_action, design::Glyph};
 use cate_model::{Document, WorktreeId};
 use gpui_kit::{
     AnyElement, Context, MouseButton, MouseDownEvent, Role,
@@ -45,7 +45,7 @@ pub(super) fn launch_icon(kind: SpawnKind) -> &'static str {
     match kind {
         SpawnKind::Files => "icons/file-text.svg",
         SpawnKind::Terminal => "icons/square-terminal.svg",
-        SpawnKind::Review => "icons/git-compare-arrows.svg",
+        SpawnKind::Review => Glyph::GitCompare.path(),
         SpawnKind::Browser => "icons/globe.svg",
     }
 }

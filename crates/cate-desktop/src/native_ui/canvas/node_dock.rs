@@ -3,7 +3,10 @@
 //! split node. Ported from the legacy CanvasNode, DockTabStack and DockTabBar.
 
 use super::{WorkspaceCanvas, agent_status::agent_title};
-use crate::native_ui::{design::ui_px, worker::Request};
+use crate::native_ui::{
+    design::{Glyph, ui_px},
+    worker::Request,
+};
 use cate_model::{
     Axis, CanvasNode, Dock, DockId, EpochId, NodeId, Operation, PanelId, PanelKind, Point, Rect,
     canvas::{DockFrames, SplitHandle, StackFrame, dock_frames_with, resize_split},
@@ -643,9 +646,9 @@ impl WorkspaceCanvas {
                 .child(
                     Icon::default()
                         .path(if locked {
-                            "icons/lock.svg"
+                            Glyph::Lock.path()
                         } else {
-                            "icons/lock-open.svg"
+                            Glyph::LockOpen.path()
                         })
                         .size(ui_px(12.0))
                         .text_color(if locked { cx.theme().primary } else { muted }),

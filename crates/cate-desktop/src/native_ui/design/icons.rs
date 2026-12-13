@@ -492,6 +492,7 @@ glyphs! {
     FolderOpen => "folder-open",
     GitBranch => "git-branch",
     GitCompare => "git-compare-arrows",
+    GitFork => "git-fork",
     GitPullRequest => "git-pull-request",
     Globe => "globe",
     House => "house",
@@ -499,6 +500,9 @@ glyphs! {
     Laptop => "laptop",
     LayoutDashboard => "layout-dashboard",
     Library => "library",
+    Link2 => "link-2",
+    Lock => "lock",
+    LockOpen => "lock-open",
     Palette => "palette",
     PanelLeft => "panel-left",
     Plus => "plus",
@@ -511,6 +515,8 @@ glyphs! {
     Settings2 => "settings-2",
     Share => "share-2",
     Sparkles => "sparkles",
+    Spline => "spline",
+    Split => "split",
     Square => "square",
     Terminal => "terminal",
     TriangleAlert => "triangle-alert",
@@ -562,6 +568,7 @@ impl AssetSource for Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, path::Path};
 
     #[test]
     fn every_icon_resolves_to_an_svg() {
@@ -576,5 +583,30 @@ mod tests {
         assert!(assets.load("icons/check.svg").unwrap().is_some());
         assert!(assets.load("icons/github.svg").unwrap().is_none());
         assert_eq!(assets.list("cate/").unwrap().len(), Glyph::ALL.len() + 1);
+    }
+
+    /// GPUI draws nothing for a path without an asset, so the button of a
+    /// misspelled or unlisted one looks empty.
+    #[test]
+    fn every_icon_path_named_in_the_source_is_embedded() {
+        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src/native_ui")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path
+                    != Path::new(env!("CARGO_MANIFEST_DIR")).join("src/native_ui/design/icons.rs")
+                {
+                    let source = fs::read_to_string(&path).unwrap_or_default();
+                    for literal in source
+                        .split('"')
+                        .filter(|text| text.starts_with("icons/") && text.ends_with(".svg"))
+                    {
+                        assert!(lookup(literal).is_some(), "{literal} in {}", path.display());
+                    }
+                }
+            }
+        }
     }
 }

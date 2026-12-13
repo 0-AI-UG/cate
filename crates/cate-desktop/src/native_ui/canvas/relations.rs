@@ -7,7 +7,7 @@
 
 use super::{WorkspaceCanvas, tab_menu::collect_panels};
 use crate::native_ui::{
-    design::{ActiveCateTheme, At, Menu, MenuRow, Picked, show_menu},
+    design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu},
     relation_session::RelationChange,
     worker::Request,
 };
@@ -170,7 +170,7 @@ pub(super) fn render<'a>(
                     }))
                     .child(
                         Icon::default()
-                            .path("icons/link-2.svg")
+                            .path(Glyph::Link2.path())
                             .size(px(12.0))
                             .text_color(muted),
                     )
