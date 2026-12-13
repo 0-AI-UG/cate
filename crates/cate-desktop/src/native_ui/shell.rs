@@ -274,14 +274,15 @@ enum NavRow {
 
 /// The navigation of `scope` while `page` shows: each group with a page
 /// matching `query`, and under it (legacy) only the shown page's group's
-/// pages. A search lists every page it finds.
+/// pages. A search lists every page it finds, Shortcuts also by its rows.
 fn navigation_rows(page: SettingsPage, query: &str, scope: Scope) -> Vec<NavRow> {
     let mut rows = Vec::new();
     let mut group = "";
-    for entry in SettingsPage::ALL
-        .into_iter()
-        .filter(|p| p.scope() == scope && p.matches(query))
-    {
+    for entry in SettingsPage::ALL.into_iter().filter(|p| {
+        p.scope() == scope
+            && (p.matches(query)
+                || (*p == SettingsPage::Shortcuts && super::shortcuts::titled(query)))
+    }) {
         let active = entry.shares_group(page);
         if entry.group() != group {
             group = entry.group();

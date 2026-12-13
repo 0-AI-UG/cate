@@ -6,6 +6,7 @@
 use super::{
     WorkspacesView, bind_button_action,
     design::{self, ActiveCateTheme},
+    shell::SettingsPage,
     worker::{Request, Screen},
 };
 use crate::native_ui::design::ui_px;
@@ -41,6 +42,15 @@ fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
         .items_center()
         .child(orb(first))
         .child(orb(second).ml(ui_px(-6.0)))
+}
+
+/// Whether the settings search `query` (lowercase) shows the row `title` of
+/// the Shortcuts page. A search for the page itself shows every row (legacy).
+fn finds_shortcut(query: &str, title: &str) -> bool {
+    let page = SettingsPage::Shortcuts;
+    page.title().to_lowercase().contains(query)
+        || title.to_lowercase().contains(query)
+        || (page.matches(query) && !super::shortcuts::titled(query))
 }
 
 impl WorkspacesView {
@@ -624,7 +634,7 @@ impl WorkspacesView {
             .map(|search| search.read(cx).value().trim().to_lowercase())
             .unwrap_or_default();
         let searching = !query.is_empty();
-        let matches = |title: &str| !searching || title.to_lowercase().contains(&query);
+        let matches = |title: &str| finds_shortcut(&query, title);
         let expanded = self.shortcuts_expanded || searching;
         let count = REBINDABLE.len() + fixed.len();
         let recording = self.recording_shortcut.as_ref().map(|(id, _)| *id);
@@ -877,6 +887,15 @@ mod tests {
     use super::*;
     use crate::native_ui::app_menu::{Minimize, Quit};
     use gpui_kit::KeyBinding;
+
+    #[test]
+    fn a_search_shows_the_shortcuts_it_names_or_all_of_a_matching_page() {
+        assert!(finds_shortcut("", "Rename Panel"));
+        assert!(finds_shortcut("rename", "Rename Panel"));
+        assert!(!finds_shortcut("rename", "Zoom In"));
+        assert!(finds_shortcut("shortcut", "Zoom In"));
+        assert!(finds_shortcut("hotkeys", "Zoom In"));
+    }
 
     #[test]
     fn shortcuts_list_menu_items_with_their_last_bound_key() {

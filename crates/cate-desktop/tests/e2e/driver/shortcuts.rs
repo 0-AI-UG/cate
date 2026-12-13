@@ -68,22 +68,26 @@ fn changed_selection_keys_select_and_delete_every_panel() {
     app.wait_gone("AXTextField", "Web address");
 }
 
+/// Records Command-R for the action `name`, which shows `key` now.
+fn record(app: &mut App, name: &str, key: &str) {
+    let row = format!("{name} shortcut {key}");
+    let button = app.wait_for(&row, |app| app.find_in(&row, "AXButton", key));
+    app.press_at(MouseButton::Left, button.center());
+    app.wait_element("AXButton", "Press keys…");
+    app.key("cmd-r");
+    app.wait_element("AXGroup", &format!("{name} shortcut ⌘R"));
+}
+
 #[test]
 fn a_recorded_shortcut_names_the_action_that_has_it_and_clears_it_there() {
     let mut app = App::start("shortcut-conflict", &[], None);
     app.key("cmd-,");
-    app.click("AXButton", "Device Tools settings");
-    app.click("AXButton", "Shortcuts");
+    // The search finds the rows from the page that opens first.
     app.click("AXTextField", "Search settings");
     app.text("panel");
+    app.click("AXButton", "Shortcuts");
     // New Files Panel gets the key of Rename Panel.
-    let record = app.wait_for("the New Files Panel shortcut", |app| {
-        app.find_in("New Files Panel shortcut ⌘N", "AXButton", "⌘N")
-    });
-    app.press_at(MouseButton::Left, record.center());
-    app.wait_element("AXButton", "Press keys…");
-    app.key("cmd-r");
-    app.wait_element("AXGroup", "New Files Panel shortcut ⌘R");
+    record(&mut app, "New Files Panel", "⌘N");
     app.wait_for("the notice", |app| {
         app.elements()
             .into_iter()
@@ -93,4 +97,18 @@ fn a_recorded_shortcut_names_the_action_that_has_it_and_clears_it_there() {
     app.wait_element("AXGroup", "Rename Panel shortcut None");
     app.wait_gone("AXButton", "Clear there");
     app.wait_element("AXGroup", "New Files Panel shortcut ⌘R");
+    // Two others have the key: one button takes it from both.
+    let shortcuts = [("Rename Panel", "None"), ("Close Panel", "⌘W")];
+    for (name, key) in shortcuts {
+        record(&mut app, name, key);
+    }
+    app.wait_for("both names in the notice", |app| {
+        app.elements()
+            .into_iter()
+            .find(|element| element.label == "Also bound to New Files Panel, Rename Panel")
+    });
+    app.click("AXButton", "Clear those");
+    app.wait_element("AXGroup", "New Files Panel shortcut None");
+    app.wait_element("AXGroup", "Rename Panel shortcut None");
+    app.wait_element("AXGroup", "Close Panel shortcut ⌘R");
 }

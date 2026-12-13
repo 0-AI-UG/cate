@@ -54,6 +54,22 @@ fn settings_search_filters_unmatched_device_pages_and_groups() {
 }
 
 #[test]
+fn settings_search_leads_from_another_page_to_a_matching_shortcut() {
+    let rows = |query| navigation_rows(SettingsPage::Canvas, query, Scope::Device);
+    assert_eq!(
+        rows("rename panel"),
+        [
+            NavRow::Group {
+                first: SettingsPage::Shortcuts,
+                active: false
+            },
+            NavRow::Page(SettingsPage::Shortcuts),
+        ]
+    );
+    assert!(rows("rename panels").is_empty());
+}
+
+#[test]
 fn providers_setup_navigation_is_available_only_to_workspace_settings() {
     assert!(navigation_rows(SettingsPage::Providers, "providers", Scope::Device).is_empty());
     assert_eq!(

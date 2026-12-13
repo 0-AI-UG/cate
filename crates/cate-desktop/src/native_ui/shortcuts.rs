@@ -19,7 +19,7 @@ use cate_model::{
     PanelClaim,
     interaction::{CANVAS_ACTIONS, CanvasActionSpec, Shortcut},
 };
-use gpui_kit::{App, Global, KeyBinding, Keystroke, NoAction, OperatingSystem, Unbind};
+use gpui_kit::{Action, App, Global, KeyBinding, Keystroke, NoAction, OperatingSystem, Unbind};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{LazyLock, Mutex},
@@ -57,6 +57,17 @@ enum Runs {
     Canvas(&'static CanvasActionSpec),
 }
 
+/// Who gets an action's key while a web page has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageRule {
+    App,
+    /// The page alone, like a legacy key policy or panel claim without
+    /// `fromGuests`.
+    Page,
+    /// The page first. The app runs what the page leaves alone.
+    PageThenApp,
+}
+
 impl Rebindable {
     fn canvas(spec: &'static CanvasActionSpec) -> Self {
         Self {
@@ -67,13 +78,24 @@ impl Rebindable {
         }
     }
 
-    /// Whether a web page with the keyboard keeps this action's key, like a
-    /// legacy key policy or panel claim without `fromGuests`.
-    fn page_keeps(&self) -> bool {
-        match &self.runs {
-            Runs::Shell(_) => PAGE_KEEPS.contains(&self.id),
-            Runs::Canvas(spec) => spec.yields_to_text || spec.no_repeat,
+    /// Who gets this action's key while a web page has the keyboard.
+    fn page_rule(&self) -> PageRule {
+        let (page, app) = match &self.runs {
+            Runs::Shell(_) => (PAGE_KEEPS.contains(&self.id), APP_KEEPS.contains(&self.id)),
+            Runs::Canvas(spec) => (
+                spec.yields_to_text || spec.no_repeat,
+                browser_tabs::zoom_binding(spec.action, "cmd-0").is_some(),
+            ),
+        };
+        match (page, app) {
+            (true, _) => PageRule::Page,
+            (_, true) => PageRule::App,
+            _ => PageRule::PageThenApp,
         }
+    }
+
+    fn action(&self) -> Box<dyn Action> {
+        self.bindings(self.default)[0].1.action().boxed_clone()
     }
 
     /// Everything the keymap holds for this action on `chord`: what runs it,
@@ -87,7 +109,7 @@ impl Rebindable {
                 }
                 // After what runs it, because the later of two equally deep
                 // bindings wins.
-                if self.page_keeps() {
+                if self.page_rule() != PageRule::App {
                     let page = KeyBinding::new(chord, NoAction {}, Some(browser_tabs::WEB_PAGE));
                     bindings.push((chord, page));
                 }
@@ -145,6 +167,18 @@ const PAGE_KEEPS: [&str; 8] = [
     "closeOtherTabs",
     "openWorktreeMenu",
     "toggleKeepAwake",
+];
+
+/// The shell actions whose key never reaches a web page (legacy `fromGuests`
+/// and the Browser's own keys).
+const APP_KEEPS: [&str; 7] = [
+    "commandPalette",
+    "closeWindow",
+    "panel.new.editor",
+    "panel.new.terminal",
+    "panel.new.browser",
+    "renamePanel",
+    "closePanel",
 ];
 
 macro_rules! rebindable {
@@ -474,6 +508,14 @@ pub(super) fn renames_with_reload_key(cx: &App) -> bool {
         .is_none_or(|chord| chord.as_deref() == Some("cmd-r"))
 }
 
+/// Whether an action's title contains `query` (lowercase), so the settings
+/// search finds its row.
+pub(super) fn titled(query: &str) -> bool {
+    REBINDABLE
+        .iter()
+        .any(|entry| entry.title.to_lowercase().contains(query))
+}
+
 /// Whether `stroke` is the key of an action that leaves it to a web page
 /// with the keyboard.
 pub(super) fn page_keeps(stroke: &Keystroke, cx: &App) -> bool {
@@ -482,9 +524,24 @@ pub(super) fn page_keeps(stroke: &Keystroke, cx: &App) -> bool {
 
 fn page_keeps_in(applied: &Chords, stroke: &Keystroke) -> bool {
     let pressed = pressed_chord(stroke);
-    REBINDABLE
-        .iter()
-        .any(|entry| entry.page_keeps() && applied_chord(applied, entry) == Some(pressed.as_str()))
+    REBINDABLE.iter().any(|entry| {
+        entry.page_rule() == PageRule::Page
+            && applied_chord(applied, entry) == Some(pressed.as_str())
+    })
+}
+
+/// What the app runs for `stroke` when the web page with the keyboard leaves
+/// it alone.
+pub(super) fn page_then_app(stroke: &Keystroke, cx: &App) -> Option<Box<dyn Action>> {
+    page_then_app_in(applied_chords(cx), stroke).map(Rebindable::action)
+}
+
+fn page_then_app_in(applied: &Chords, stroke: &Keystroke) -> Option<&'static Rebindable> {
+    let pressed = pressed_chord(stroke);
+    REBINDABLE.iter().find(|entry| {
+        entry.page_rule() == PageRule::PageThenApp
+            && applied_chord(applied, entry) == Some(pressed.as_str())
+    })
 }
 
 /// The canvas action `stroke` runs now.
@@ -586,13 +643,7 @@ pub(super) fn apply(preferences: &ShortcutPreferences, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{Action, AsKeystroke, KeyContext, Keymap};
-
-    impl Rebindable {
-        fn action(&self) -> Box<dyn Action> {
-            self.bindings(self.default)[0].1.action().boxed_clone()
-        }
-    }
+    use gpui_kit::{AsKeystroke, KeyContext, Keymap};
 
     fn keystroke(chord: &str) -> Keystroke {
         Keystroke::parse_with_os(chord, OperatingSystem::Mac).unwrap()
@@ -658,6 +709,18 @@ mod tests {
             "toggleTool",
             "toggleCanvasToolbar",
         ];
+        let app_first = [
+            "commandPalette",
+            "closeWindow",
+            "closePanel",
+            "renamePanel",
+            "panel.new.editor",
+            "panel.new.terminal",
+            "panel.new.browser",
+            "zoomIn",
+            "zoomOut",
+            "zoomReset",
+        ];
         let keymap = defaults();
         for entry in REBINDABLE.iter() {
             let keeps = kept.contains(&entry.id);
@@ -668,13 +731,15 @@ mod tests {
                 "{}",
                 entry.id
             );
+            let app = app_first.contains(&entry.id);
+            assert_eq!(
+                page_then_app_in(&Chords::new(), &stroke).map(|found| found.id),
+                (!keeps && !app).then_some(entry.id),
+                "{}",
+                entry.id
+            );
             if matches!(entry.runs, Runs::Shell(_)) {
-                assert_eq!(
-                    app_runs(&keymap, entry.default, &PAGE),
-                    !keeps,
-                    "{}",
-                    entry.id
-                );
+                assert_eq!(app_runs(&keymap, entry.default, &PAGE), app, "{}", entry.id);
                 // The tabs, the toolbar and the address are not the page.
                 assert!(app_runs(&keymap, entry.default, &PAGE[..2]), "{}", entry.id);
                 assert!(
@@ -698,7 +763,10 @@ mod tests {
         assert!(page_keeps_in(&applied, &keystroke("cmd-j")));
         assert!(!app_runs(&keymap, "cmd-j", &PAGE) && app_runs(&keymap, "cmd-j", &PAGE[..2]));
         assert!(!page_keeps_in(&applied, &keystroke("shift-cmd-o")));
-        assert!(app_runs(&keymap, "shift-cmd-o", &PAGE));
+        // New Window has it now, and runs once the page left the key alone.
+        assert!(!app_runs(&keymap, "shift-cmd-o", &PAGE));
+        let next = page_then_app_in(&applied, &keystroke("shift-cmd-o")).map(|entry| entry.id);
+        assert_eq!(next, Some("newWindow"));
     }
 
     #[test]
