@@ -371,13 +371,15 @@ in Git history and the sibling checkout.
 - Several main windows, each with its own navigation and runtime
   connection; two windows can show one workspace. Detached windows,
   window frame restore and "Other windows" in the panel tree.
-- Sidebar: workspaces, panel tree grouped by worktree, a search field,
+- Sidebar: workspaces (those on another computer with its glyph, name and a
+  tinted card), panel tree grouped by worktree, a search field,
   agents that need attention in every open workspace as Electron's cards
   (resting the pointer on one of the shown workspace shows its panel for the
   moment), collaborator avatars on the shown
   workspace's row, the collapsible sections Workspaces, Shared with you, Not
   open (after a minute without a connection) and Running in background (open or
-  stop what still runs on this machine), What's New and Electron's update icon button (Check for
+  stop what still runs on this machine, read again every 15 seconds while the
+  app is in front), What's New and Electron's update icon button (Check for
   updates, Restart to update, Update failed. Click to retry.). Restart to
   update opens the update dialog. The plus button and Command-O
   open the workspace picker over the workspace. Multi-select, reorder, rename, close,

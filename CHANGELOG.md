@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field.
 
+- Workspaces on another computer stand out in the Rust desktop sidebar, with a server or globe glyph and the computer's name. The list of workspaces running in the background is read again only while Cate is in front, and at once when you come back.
+
 - The Rust desktop Share dialog shows a pairing QR code and link, and lists every device that opened the workspace with its name and when it was last there.
 
 - The Rust desktop asks whether to keep waiting or reload when it stops responding. Editor text that has not reached its workspace holds the reload back.

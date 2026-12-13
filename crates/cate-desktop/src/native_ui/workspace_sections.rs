@@ -45,7 +45,9 @@ fn in_use(connection: OpenConnection, now: Instant) -> bool {
     connection == OpenConnection::Connected || placement_changes_at(connection, now).is_some()
 }
 
-fn text_tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+pub(super) fn text_tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView {
     let text = text.into();
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }

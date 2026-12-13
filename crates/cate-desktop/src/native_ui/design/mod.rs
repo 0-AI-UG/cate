@@ -21,8 +21,8 @@ pub(super) use menu::{
 #[cfg(test)]
 pub(super) use theme::catalog;
 pub(super) use theme::{
-    ActiveCateTheme, CateTheme, SYSTEM, export_theme, follow_system, import_custom_themes, install,
-    is_custom, remove_custom_theme, selected, themes, ui_scale, write_theme_export,
+    ActiveCateTheme, CateTheme, Palette, SYSTEM, export_theme, follow_system, import_custom_themes,
+    install, is_custom, remove_custom_theme, selected, themes, ui_scale, write_theme_export,
 };
 
 /// A fixed legacy pixel size that follows the device UI scale. GPUI Kit's

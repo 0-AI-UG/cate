@@ -15,7 +15,7 @@ use super::{
     sidebar_menu::MenuTarget,
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen},
     workspace_label,
-    workspace_sections::{Section, sections},
+    workspace_sections::{Section, sections, text_tooltip},
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
@@ -23,6 +23,7 @@ use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use cate_model::{Document, PanelId, PanelKind, Placement, WindowId, WorktreeStatus};
 use cate_protocol::terminal_rpc::ForegroundProgram;
+use cate_transport::machine::MachineTarget;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement,
     MouseButton, MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
@@ -315,6 +316,105 @@ fn kind_glyph(kind: PanelKind) -> Glyph {
     }
 }
 
+/// Where a workspace that is not on this computer runs: its glyph, the name
+/// its pill shows and what the pill says about it.
+fn elsewhere(workspace: &DesktopWorkspace) -> Option<(Glyph, String, &'static str)> {
+    const MACHINE: &str = "Workspace on another computer";
+    match workspace {
+        DesktopWorkspace::Local(_) => None,
+        DesktopWorkspace::Remote {
+            target: MachineTarget::Ssh(target),
+            ..
+        } => Some((Glyph::Server, target.destination.clone(), MACHINE)),
+        DesktopWorkspace::Remote {
+            target: MachineTarget::Wsl { distribution },
+            ..
+        } => Some((Glyph::Server, format!("WSL: {distribution}"), MACHINE)),
+        DesktopWorkspace::Direct { .. } => Some((
+            Glyph::Globe,
+            "Remote computer".into(),
+            "Shared workspace, running on another computer",
+        )),
+    }
+}
+
+/// Legacy `WorkspaceGlyph`: a folder here, a server for another computer and
+/// a globe for a shared workspace.
+fn workspace_glyph(workspace: &DesktopWorkspace, theme: &design::Palette) -> gpui_kit::Div {
+    let shared = matches!(workspace, DesktopWorkspace::Direct { .. });
+    let glyph = elsewhere(workspace).map_or(Glyph::Folder, |(glyph, ..)| glyph);
+    let slot = div()
+        .size(ui_px(20.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center();
+    if shared {
+        slot.rounded(ui_px(4.0))
+            .bg(theme.text_primary.opacity(0.1))
+            .child(
+                design::icon(glyph)
+                    .size(ui_px(13.0))
+                    .text_color(theme.text_primary),
+            )
+    } else {
+        slot.child(
+            design::icon(glyph)
+                .size(ui_px(15.0))
+                .text_color(theme.text_muted),
+        )
+    }
+}
+
+/// The computer a workspace runs on, beside its name.
+fn place_pill(
+    index: usize,
+    workspace: &DesktopWorkspace,
+    theme: &design::Palette,
+) -> Option<AnyElement> {
+    let (glyph, name, title) = elsewhere(workspace)?;
+    let pill = div()
+        .id(("sidebar-workspace-place", index))
+        .max_w(ui_px(112.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded_full()
+        .bg(theme.text_primary.opacity(0.08))
+        .px(ui_px(6.0))
+        .py(ui_px(2.0))
+        .text_size(ui_px(10.0))
+        .text_color(theme.text_secondary)
+        .tooltip(text_tooltip(title))
+        .child(design::icon(glyph).size(ui_px(10.0)).flex_none())
+        .child(div().min_w_0().truncate().child(name));
+    Some(pill.into_any_element())
+}
+
+/// A workspace's row and what it shows below. One that runs on another
+/// computer stands out as a tinted card with a line on its left.
+fn workspace_card(
+    workspace: &DesktopWorkspace,
+    row: AnyElement,
+    expanded: Option<AnyElement>,
+    theme: &design::Palette,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .when(elsewhere(workspace).is_some(), |card| {
+            card.my(ui_px(2.0))
+                .rounded(ui_px(RADIUS))
+                .border_l_2()
+                .border_color(theme.text_primary.opacity(0.3))
+                .bg(theme.text_primary.opacity(0.04))
+        })
+        .child(row)
+        .children(expanded)
+        .into_any_element()
+}
+
 impl WorkspacesView {
     /// Closes the workspace view covering the canvas, if any.
     pub(super) fn show_canvas(&mut self, folder: &DesktopWorkspace, cx: &mut Context<Self>) {
@@ -571,15 +671,7 @@ impl WorkspacesView {
                     )
                 }),
             )
-            .child(
-                design::icon(if current {
-                    Glyph::FolderOpen
-                } else {
-                    Glyph::Folder
-                })
-                .size(ui_px(15.0))
-                .text_color(theme.text_muted),
-            )
+            .child(workspace_glyph(workspace, &theme))
             .child(
                 self.render_workspace_rename(workspace, cx)
                     .unwrap_or_else(|| {
@@ -593,6 +685,7 @@ impl WorkspacesView {
                     }),
             )
             .children(self.kept_status(workspace, cx))
+            .children(place_pill(index, workspace, &theme))
             .children(share)
             .child(more_button(index, workspace, cx))
             .into_any_element()
@@ -689,8 +782,13 @@ impl WorkspacesView {
             agent_threads::matches_search(&query, &[&self.snapshot.history.name(workspace)])
         };
         if !listed.contains(folder) && matches(folder) {
-            workspaces.push(self.workspace_row(listed.len(), folder, true, true, share.take(), cx));
-            workspaces.push(self.expanded(folder, cx));
+            let row = self.workspace_row(listed.len(), folder, true, true, share.take(), cx);
+            workspaces.push(workspace_card(
+                folder,
+                row,
+                Some(self.expanded(folder, cx)),
+                &theme,
+            ));
         }
         let connected = matches!(self.snapshot.screen, Screen::Workspace { .. });
         for (section, entries) in sections(
@@ -713,10 +811,9 @@ impl WorkspacesView {
                     let workspace = &listed[index];
                     let current = workspace == folder;
                     let share = if current { share.take() } else { None };
-                    rows.push(self.workspace_row(index, workspace, current, in_use, share, cx));
-                    if current {
-                        rows.push(self.expanded(folder, cx));
-                    }
+                    let row = self.workspace_row(index, workspace, current, in_use, share, cx);
+                    let expanded = current.then(|| self.expanded(folder, cx));
+                    rows.push(workspace_card(workspace, row, expanded, &theme));
                 }
             }
             workspaces.push(self.section(section, rows, cx));
@@ -1148,6 +1245,30 @@ impl WorkspacesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_on_another_computer_shows_where_it_runs() {
+        let remote = |target| DesktopWorkspace::Remote {
+            target,
+            folder: "/srv/project".into(),
+        };
+        let ssh = remote(MachineTarget::Ssh("user@build.example".parse().unwrap()));
+        let wsl = remote(MachineTarget::Wsl {
+            distribution: "Ubuntu".into(),
+        });
+        let shown = |workspace| elsewhere(&workspace).map(|(glyph, name, _)| (glyph, name));
+        assert_eq!(shown(DesktopWorkspace::Local("/project".into())), None);
+        assert_eq!(
+            shown(ssh),
+            Some((Glyph::Server, "user@build.example".into()))
+        );
+        assert_eq!(shown(wsl), Some((Glyph::Server, "WSL: Ubuntu".into())));
+        let shared = DesktopWorkspace::Direct { scope: [7; 32] };
+        assert_eq!(
+            shown(shared),
+            Some((Glyph::Globe, "Remote computer".into()))
+        );
+    }
 
     #[test]
     fn a_collapsed_canvas_hides_its_panels_and_keeps_its_disclosure() {

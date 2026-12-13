@@ -941,6 +941,7 @@ pub(super) struct Worker {
     pub shutdown: watch::Sender<bool>,
     pub finished: watch::Receiver<bool>,
     pub terminal_palette: watch::Sender<LaunchPalette>,
+    pub attention: super::app_attention::AppAttention,
     /// Client-local work every window holds while quitting would cut it off.
     pub quit_blockers: super::quit_blockers::QuitBlockers,
     pub thread: JoinHandle<io::Result<()>>,
@@ -950,11 +951,13 @@ impl Worker {
     pub fn start() -> io::Result<Self> {
         let (shutdown, closing) = watch::channel(false);
         let quit_blockers = super::quit_blockers::QuitBlockers::default();
+        let attention = super::app_attention::AppAttention::default();
         let shared = windows::DriverShared {
             ssh_launcher: settings::ssh_launcher()?,
             ssh_helper: std::env::current_exe()?,
             ssh_prompt_root: settings::ssh_prompt_root()?,
             closing,
+            in_front: attention.in_front(),
             quit_blockers: quit_blockers.clone(),
         };
         let (opener, mut opened) = mpsc::unbounded_channel();
@@ -987,6 +990,7 @@ impl Worker {
             shutdown,
             finished,
             terminal_palette,
+            attention,
             quit_blockers,
             thread,
         })
@@ -1096,7 +1100,7 @@ struct Owner {
 impl Owner {
     #[cfg(test)]
     async fn drive(&mut self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
-        self.drive_with_browser_updates(workspaces, None, None)
+        self.drive_with_browser_updates(workspaces, None, None, watch::channel(true).1)
             .await
     }
 
@@ -1105,12 +1109,16 @@ impl Owner {
         workspaces: &DesktopWorkspaces,
         browser_updates: Option<mpsc::Sender<BrowserUpdate>>,
         terminal_palette: Option<watch::Receiver<LaunchPalette>>,
+        in_front: watch::Receiver<bool>,
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
         let mut open = KeptWorkspaces::default();
         let kept = kept::observe(open.subscribe(), self.updates.clone());
-        let running =
-            workspace_activity::observe_running(workspaces.running_here(), self.updates.clone());
+        let running = workspace_activity::observe_running(
+            workspaces.running_here(),
+            self.updates.clone(),
+            in_front,
+        );
         let result = tokio::select! {
             result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},

@@ -24,6 +24,7 @@ pub(in crate::native_ui) enum RunningIntent {
 pub(super) async fn observe_running(
     here: RunningHere,
     updates: watch::Sender<Snapshot>,
+    mut in_front: watch::Receiver<bool>,
 ) -> std::convert::Infallible {
     let mut snapshots = updates.subscribe();
     loop {
@@ -41,12 +42,32 @@ pub(super) async fn observe_running(
                     changed
                 });
             }
-            let again = follow_up.next().unwrap_or_else(|| Instant::now() + REFRESH);
+            let again = follow_up.next();
             tokio::select! {
                 _ = snapshots.wait_for(|snapshot| snapshot.history.listed != listed) => break,
-                () = tokio::time::sleep_until(again) => {}
+                () = async {
+                    match again {
+                        Some(again) => tokio::time::sleep_until(again).await,
+                        None => refresh_due(&mut in_front).await,
+                    }
+                } => {}
             }
         }
+    }
+}
+
+/// The next regular refresh: after [`REFRESH`] while the app is in front, and
+/// right away when it comes back there.
+async fn refresh_due(in_front: &mut watch::Receiver<bool>) {
+    let due = Instant::now() + REFRESH;
+    if *in_front.borrow_and_update() {
+        tokio::select! {
+            () = tokio::time::sleep_until(due) => return,
+            Ok(_) = in_front.wait_for(|front| !*front) => {}
+        }
+    }
+    if in_front.wait_for(|front| *front).await.is_err() {
+        tokio::time::sleep_until(due).await;
     }
 }
 
@@ -77,5 +98,37 @@ impl Owner {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn running_workspaces_refresh_only_while_the_app_is_in_front_and_when_it_returns() {
+        let (front, mut in_front) = watch::channel(true);
+        let started = Instant::now();
+        refresh_due(&mut in_front).await;
+        assert_eq!(started.elapsed(), REFRESH);
+
+        // It leaves during the wait and comes back much later.
+        let started = Instant::now();
+        let away = Duration::from_secs(5);
+        let back = Duration::from_secs(600);
+        tokio::join!(refresh_due(&mut in_front), async {
+            tokio::time::sleep(away).await;
+            front.send_replace(false);
+            tokio::time::sleep(back - away).await;
+            assert_eq!(started.elapsed(), back);
+            front.send_replace(true);
+        });
+        assert_eq!(started.elapsed(), back);
+
+        // Nobody reports any more: the plain interval.
+        drop(front);
+        let started = Instant::now();
+        refresh_due(&mut in_front).await;
+        assert_eq!(started.elapsed(), REFRESH);
     }
 }
