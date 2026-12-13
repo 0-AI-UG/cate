@@ -10,7 +10,7 @@ use gpui_kit::{Context, KeyContext, KeyDownEvent, Window};
 use std::collections::BTreeSet;
 
 /// Screen points one pan key moves the canvas.
-const PAN_STEP: f64 = 100.0;
+const PAN_STEP: f64 = 120.0;
 
 impl WorkspaceCanvas {
     /// Runs the canvas action bound to the key, unless it yields to the
