@@ -497,12 +497,17 @@ import Vision
         guard CGPreflightPostEventAccess(), let area = screenBounds(control.element) else {
             throw ProbeError("hovering \(label) requires its geometry and permission to post events")
         }
+        trace("hovering \(label) inside AX bounds \(area)")
         for point in [CGPoint(x: area.midX - 2, y: area.midY), CGPoint(x: area.midX, y: area.midY)] {
-            guard CGWarpMouseCursorPosition(point) == .success,
+            try auditInputFocus("hover \(label)", pid: pid, expectedWindow: control.window)
+            guard let windowID = windowAt(point), ownedWindowIDs(pid: pid).contains(windowID),
+                  CGWarpMouseCursorPosition(point) == .success,
                   let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
                                      mouseCursorPosition: point, mouseButton: .left) else {
-                throw ProbeError("could not rest the pointer on \(label)")
+                throw ProbeError("the hover point \(point) is outside the owned window for \(label)")
             }
+            move.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
+            move.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID))
             // A cursor warp changes the position without delivering mouseMoved to AppKit.
             move.post(tap: .cghidEventTap)
             try await ContinuousClock().sleep(for: .milliseconds(60))

@@ -93,7 +93,7 @@ extension MacOSProbeInput {
                 throw ProbeError("unknown Files search dismissal fixture")
             }
             try await verifyFilesSearchDismissal(file: dismissal == "file", app: app, pid: pid,
-                                                workspace: workspace)
+                                                workspace: workspace, report: report)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
             try MacOSWindowProbe.printJSON(["nativeSearchDismissed": dismissal])
             return
@@ -568,7 +568,7 @@ extension MacOSProbeInput {
     }
 
     private static func verifyFilesSearchDismissal(file: Bool, app: AXUIElement, pid: Int32,
-                                                  workspace: URL) async throws {
+                                                  workspace: URL, report: URL) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(25))
         let first = "dismiss-a.txt"
@@ -580,6 +580,7 @@ extension MacOSProbeInput {
             .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
 
         let files = try await showFocusedFilesSearch(containing: first, app: app, pid: pid, until: deadline)
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
         guard let search = try unique(in: files.panel, pid: pid, role: kAXTextFieldRole, label: "Search",
                                       expectedValue: ""),
               AXUIElementSetAttributeValue(search, kAXValueAttribute as CFString, query as CFString) == .success
@@ -606,11 +607,21 @@ extension MacOSProbeInput {
             hoverTarget = firstLine
         }
         try await hoverDesktopControl(hoverTarget, app: app, pid: pid, until: deadline)
-        let action: AXUIElement = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(4))),
-            failure: "the mounted search did not expose \(label)"
-        ) {
-            try unique(in: target.window, pid: pid, role: kAXButtonRole, label: label)
+        let action: AXUIElement
+        do {
+            action = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the mounted search did not expose \(label)"
+            ) {
+                try unique(in: target.window, pid: pid, role: kAXButtonRole, label: label)
+            }
+        } catch {
+            try? await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("search-hover.png"), emitSummary: false,
+                until: clock.now.advanced(by: .seconds(2)), desktop: true,
+                expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first
+            )
+            throw error
         }
         try press(action, until: deadline, name: label)
         let _: Bool = try await waitFor(
