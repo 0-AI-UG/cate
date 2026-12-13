@@ -56817,7 +56817,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/repository_session/changes.rs",
+          "test": "git_that_ended_makes_the_shown_rows_and_branches_load_again"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/SourceControlView.test.tsx",
@@ -69473,6 +69478,14 @@
         {
           "path": "crates/cate-desktop/src/native_ui/worker/worktree_files_test.rs",
           "test": "a_merge_that_waits_in_a_hook_leaves_the_worker_free"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
+          "test": "a_save_does_not_replace_what_a_merge_wrote_meanwhile"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
+          "test": "a_merge_does_not_report_success_for_a_checkout_that_moved_on"
         }
       ]
     },
@@ -70265,6 +70278,10 @@
         {
           "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests.rs",
           "test": "refuses_ignored_files_staged_changes_active_panels_and_unowned_checkouts"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes/user_git_setup/beside.rs",
+          "test": "discarding_a_worktree_waits_for_one_that_starts"
         }
       ],
       "foundation_scope": "The runtime inventories real Git worktree registrations and distinguishes ready, missing and unverified checkouts. It can forget a verified stale adoption while preserving a replacement directory, Git metadata and branch references. Recovery also preserves competing directories. Native trusted repository coverage includes staged and working changed-file lists, file diffs, checkout history, and branch comparisons through an immutable merge base.",
