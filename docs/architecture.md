@@ -1120,7 +1120,8 @@ code, **share** a workspace.
   (`createSettledAgentPanels` in the agents runtime, which also delays its
   attention notification), so a wait that a turn ends at once never shows.
   A thread's own menu helps with the wait: review the agent's changes,
-  dismiss, rename, close. A dismissed thread stays away, in this window only,
+  dismiss, rename, close. The menu closes when its card disappears.
+  A dismissed thread stays away, in this window only,
   until its agent works or asks something again; a question cannot be
   dismissed.
   `workspacePlacement` puts each listed

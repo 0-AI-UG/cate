@@ -41,6 +41,21 @@ it('resolves null on Escape and opens a submenu on hover', async () => {
   expect(await result).toBeNull()
 })
 
+it('dismisses only the menu that owns the aborted signal', async () => {
+  const first = new AbortController()
+  const second = new AbortController()
+  let firstResult!: Promise<string | null>
+  let secondResult!: Promise<string | null>
+  act(() => { firstResult = showContextMenu([{ id: 'copy', label: 'Copy' }], { signal: first.signal }) })
+  act(() => { secondResult = showContextMenu([{ id: 'paste', label: 'Paste' }], { signal: second.signal }) })
+  expect(await firstResult).toBeNull()
+  act(() => first.abort())
+  expect(row('Paste')).toBeTruthy()
+  act(() => second.abort())
+  expect(await secondResult).toBeNull()
+  expect(document.querySelector('[role="menu"]')).toBeNull()
+})
+
 it('draws accelerators with key symbols on a Mac and named keys elsewhere', () => {
   expect(acceleratorLabel('CmdOrCtrl+Shift+v', true)).toBe('⌘⇧V')
   expect(acceleratorLabel('CmdOrCtrl+Shift+v', false)).toBe('Ctrl+Shift+V')
