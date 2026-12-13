@@ -385,7 +385,7 @@ fn limit() -> RpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skill_catalog::{mirror::Prepared, publish_bundle};
+    use crate::skill_catalog::{Publication, mirror::Prepared, publish_bundle};
     use std::{fs, os::unix::fs::symlink};
 
     const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -484,7 +484,7 @@ mod tests {
                 &target.directory,
                 Some(commit),
                 &files,
-                update,
+                Publication::updating(update),
             )
             .unwrap()
         };

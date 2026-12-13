@@ -15,6 +15,7 @@ crate::rpc::methods! {
     InstallBundled, INSTALL_BUNDLED, "skill.installBundled", BundledSkillTarget => BundledSkillInstallation, Workspace, 15000;
     AdoptLegacyBundled, ADOPT_LEGACY_BUNDLED, "skill.adoptLegacyBundled", BundledSkillTarget => AdoptedBundledSkill, Workspace, 15000;
     UpdateBundled, UPDATE_BUNDLED, "skill.updateBundled", BundledSkillTarget => BundledSkillInstallation, Workspace, 15000;
+    ReinstallBundled, REINSTALL_BUNDLED, "skill.reinstallBundled", ReinstallBundledSkill => ReinstalledBundledSkill, Workspace, 15000;
     RemoveBundled, REMOVE_BUNDLED, "skill.removeBundled", BundledSkillTarget => BundledSkillRemoval, Workspace, 15000;
     SyncWorktree, SYNC_WORKTREE, "skill.syncWorktree", WorktreeSkillRequest => WorktreeSkillSync, Workspace, 15000;
     Catalog, CATALOG, "skill.catalog", SkillCatalogRequest => SkillCatalogPage, Workspace, 5000;
@@ -128,6 +129,26 @@ pub struct BundledSkillInstallation {
     /// Workspace-relative path of the installed entry point.
     pub entry: String,
     pub reused: bool,
+}
+
+/// Replaces every installed copy of a bundled skill, edited ones too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReinstallBundledSkill {
+    pub id: String,
+}
+
+impl ReinstallBundledSkill {
+    pub fn valid(&self) -> bool {
+        bundled_id(&self.id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReinstalledBundledSkill {
+    /// The agents that have the bundled copy now.
+    pub installed_targets: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

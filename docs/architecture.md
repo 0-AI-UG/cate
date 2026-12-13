@@ -435,6 +435,13 @@ viewer must not prevent progress for other resources or clients.
 - **Push:** registers a device delivery target and encryption key, seals
   notifications per device, expires invalid targets and removes revoked devices.
 - **Runtime:** exposes identity, lifecycle, diagnostics, stop and update progress.
+  It tells admitted clients its machine's host name and whether that machine
+  sleeps on its own: macOS and Windows do, Linux does with a battery, under a
+  graphical session or under WSL, and any other is a server. Clients word the
+  Availability choices for it. The name is a peer's text: show it only when it
+  is at most 128 bytes without control characters, and never decide on it.
+  A paired device remembers the last name, so its lists can name the computer
+  while it is not connected.
 
 ### 7.10 Versions and updates
 
@@ -1191,6 +1198,9 @@ warm data remains visible while revalidation runs.
 The skill service owns sources, curated discovery, registry queries, installation,
 project manifests and per-worktree mirrors. Provider definitions declare target
 paths and bundle layout. Publish atomically and preserve user-edited copies.
+Only an explicit reinstall of a bundled skill replaces edits: it writes the
+bundled files for every agent that has the skill or whose project folder exists,
+and keeps files the bundle does not have.
 Bundled skills install through the same trusted, permission-gated path as other
 sources. Cate writes project-local agent files, never user-global agent settings.
 Desktop's catalog is the legacy Skills dialog content: search as you type, a

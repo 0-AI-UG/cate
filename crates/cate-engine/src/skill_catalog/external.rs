@@ -1,6 +1,6 @@
 use super::{
-    BundledSkills, SKILL_RECORD, http, installation_error, legacy, managed_member_path, mirror,
-    publish_bundle, read_ownership, registered, skill_name,
+    BundledSkills, Publication, SKILL_RECORD, http, installation_error, legacy,
+    managed_member_path, mirror, publish_bundle, read_ownership, registered, skill_name,
 };
 use cate_foundation::ConfinedFileWriter;
 use cate_protocol::{RpcError, RpcErrorCode, skill_rpc as rpc};
@@ -356,7 +356,7 @@ fn publish_catalog(
         directory,
         Some(commit),
         files,
-        update,
+        Publication::updating(update),
     );
     match (result, legacy_id) {
         (Err(cause), Some(legacy_id)) if cause.code == RpcErrorCode::Conflict && !update => {
@@ -752,7 +752,7 @@ mod tests {
                 name,
                 remote_commit,
                 files,
-                update,
+                Publication::updating(update),
             )
         };
         assert!(publish(&files, "bundled-skill", None, false).unwrap());
@@ -1107,7 +1107,7 @@ mod tests {
                     &target.directory,
                     Some(commit),
                     files,
-                    update
+                    Publication::updating(update)
                 )
                 .unwrap()
             );

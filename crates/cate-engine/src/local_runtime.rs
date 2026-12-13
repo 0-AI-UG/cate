@@ -503,6 +503,7 @@ impl LocalRuntime {
             .to_str()
             .filter(|path| cate_protocol::machine_folders::canonical_machine_path(path))
             .map(str::to_owned);
+        let machine = crate::workspace::this_machine();
         let service_sessions = terminals.as_ref().map(|owner| owner.0.clone());
         let pull_requests = crate::repository::github::PullRequestList::default();
         let mut owner_finished = None;
@@ -524,6 +525,7 @@ impl LocalRuntime {
                     }.with_page_titles(browser_data.title_access());
                     Arc::new(WorkspaceService {
                         workspace_folder: workspace_folder.clone(),
+                        machine: machine.clone(),
                         tunnel_scope: scope.clone(),
                         direct: crate::direct_access_rpc::DirectAccessService {
                             host_local: client.as_ref().is_some_and(crate::LocalClient::host_local),
@@ -656,6 +658,7 @@ fn document_error(error: cate_protocol::DocumentCommandError) -> io::Error {
 
 struct WorkspaceService {
     workspace_folder: Option<String>,
+    machine: cate_protocol::runtime_rpc::RuntimeMachine,
     tunnel_scope: Option<Arc<BulkSession>>,
     direct: crate::direct_access_rpc::DirectAccessService,
     runtime: crate::runtime_rpc::RuntimeUpdateService,
@@ -713,6 +716,13 @@ impl cate_transport::RpcService for WorkspaceService {
                     code: RpcErrorCode::InvalidRequest,
                     message: "invalid RPC parameters".into(),
                 }),
+            };
+        }
+        if request.method == cate_protocol::runtime_rpc::MACHINE {
+            use cate_protocol::{RpcMethod, runtime_rpc::Machine};
+            return match cate_protocol::runtime_rpc::Call::decode(request.method, request.params) {
+                Ok(_) => Machine::reply(&self.machine).expect("machine serializes"),
+                Err(error) => cate_protocol::Reply::Error(error),
             };
         }
         if matches!(

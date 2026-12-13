@@ -203,7 +203,6 @@ fn both_opted_in_bundles_seed_only_the_existing_tool_directory() {
 }
 
 #[test]
-#[ignore = "gap: skill-service-explicit-bundled-reinstall"]
 fn explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target() {
     run(async {
         let mut workspace = SeededWorkspace::start().await;
@@ -212,9 +211,8 @@ fn explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target() {
         fs::write(&path, "edited").unwrap();
         let reply = workspace
             .peer
-            .call::<skill::UpdateBundled>(&skill::BundledSkillTarget {
+            .call::<skill::ReinstallBundled>(&skill::ReinstallBundledSkill {
                 id: "cate/cate-cli".into(),
-                provider: AgentProvider::Codex,
             })
             .await;
         let bytes = fs::read_to_string(path).unwrap();
@@ -224,10 +222,32 @@ fn explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target() {
         );
         assert!(!workspace.root().join(".claude").exists());
         workspace.stop().await;
-        assert!(
-            matches!(&reply, Reply::Ok(_)) && bytes == CLI,
-            "explicit reinstall should restore only the selected bundled bytes. Native update replied {reply:?} with edited bytes retained: {}",
-            bytes == "edited"
+        assert_eq!(
+            output::<skill::ReinstallBundled>(reply),
+            skill::ReinstalledBundledSkill {
+                installed_targets: 1
+            }
         );
+        assert_eq!(bytes, CLI);
+    });
+}
+
+#[test]
+fn the_runtime_names_its_machine() {
+    run(async {
+        let mut workspace = SeededWorkspace::start().await;
+        let machine =
+            output::<runtime_rpc::Machine>(workspace.peer.call::<runtime_rpc::Machine>(&()).await);
+        let host = std::process::Command::new("/usr/bin/uname")
+            .arg("-n")
+            .output()
+            .unwrap();
+        let host = String::from_utf8(host.stdout).unwrap();
+        let expected = runtime_rpc::RuntimeMachine::new(host.trim(), machine.sleeps);
+        assert_eq!(machine, expected);
+        if cfg!(target_os = "macos") {
+            assert!(machine.sleeps);
+        }
+        workspace.stop().await;
     });
 }

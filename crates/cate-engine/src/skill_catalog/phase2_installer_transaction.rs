@@ -1,4 +1,4 @@
-use super::{BundledSkills, SKILL_RECORD, mirror, publish_bundle, rpc};
+use super::{BundledSkills, Publication, SKILL_RECORD, mirror, publish_bundle, rpc};
 use cate_model::AgentProvider;
 use cate_protocol::{Reply, RpcErrorCode, RpcMethod, file_rpc::FilePath, trust_rpc::TrustChange};
 use cate_test_support::TestRun;
@@ -312,7 +312,7 @@ async fn different_catalog_skill_cannot_claim_an_installed_codex_destination() {
                     "review",
                     Some(COMMIT),
                     &files("review", "body"),
-                    false,
+                    Publication::New,
                 )
             })
             .await
@@ -333,7 +333,7 @@ async fn different_catalog_skill_cannot_claim_an_installed_codex_destination() {
                     "review",
                     Some(COMMIT),
                     &files("review", "other"),
-                    update,
+                    Publication::updating(update),
                 )
             })
             .await
@@ -540,4 +540,116 @@ async fn blocked_linked_skill_publication_rolls_back_both_consumer_roots() {
         matches!(changed, Reply::Error(_)) && after_primary == prior_primary,
         "mirror failure must reject the update and preserve both roots; update={changed:?}, canonical before={prior_primary:?}, after={after_primary:?}"
     );
+}
+
+#[tokio::test]
+async fn a_reinstall_replaces_edits_and_returns_a_removed_skill_but_keeps_other_files() {
+    let workspace = Workspace::start().await;
+    let [claude, codex, opencode, pi] = AgentProvider::ALL;
+    let request = rpc::ReinstallBundledSkill { id: OWNED.into() };
+    let mut v1 = BundledSkills::open(None).await.unwrap();
+    let mut original = files("owned", "v1");
+    original.insert("old.py".into(), b"managed".to_vec());
+    original.insert("edited.py".into(), b"original".to_vec());
+    v1.skills.insert(OWNED.into(), original);
+    let v1 = Arc::new(v1);
+    for provider in [claude, codex] {
+        let reply = workspace
+            .call::<rpc::InstallBundled>(&v1, &target(provider))
+            .await;
+        assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    }
+    let reply = workspace
+        .call::<rpc::RemoveBundled>(&v1, &target(claude))
+        .await;
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    let edited = bundle_path(&workspace.root, codex, "owned");
+    fs::write(edited.join("SKILL.md"), b"my skill").unwrap();
+    fs::write(edited.join("edited.py"), b"my edit").unwrap();
+    fs::write(edited.join("user.md"), b"my notes").unwrap();
+    // A folder Cate never managed, with a link at a bundled path.
+    let unmanaged = bundle_path(&workspace.root, opencode, "owned");
+    fs::create_dir_all(&unmanaged).unwrap();
+    let linked = workspace.root.join("linked.md");
+    fs::write(&linked, b"elsewhere").unwrap();
+    std::os::unix::fs::symlink(&linked, unmanaged.join("SKILL.md")).unwrap();
+
+    let v2 = bundled("v2").await;
+    for _ in 0..2 {
+        let reply = workspace.call::<rpc::ReinstallBundled>(&v2, &request).await;
+        let Reply::Ok(value) = reply else {
+            panic!("reinstall failed: {reply:?}");
+        };
+        let result = rpc::ReinstallBundled::decode_output(value).unwrap();
+        assert_eq!(result.installed_targets, 3);
+    }
+    for provider in [claude, codex, opencode] {
+        let path = bundle_path(&workspace.root, provider, "owned");
+        let (entry, record) = snapshot(&path, SKILL_RECORD);
+        assert_eq!(entry.as_bytes(), files("owned", "v2")["SKILL.md"]);
+        assert_eq!(record["files"].as_object().unwrap().len(), 1);
+    }
+    assert!(!edited.join("old.py").exists());
+    assert_eq!(fs::read(edited.join("edited.py")).unwrap(), b"my edit");
+    assert_eq!(fs::read(edited.join("user.md")).unwrap(), b"my notes");
+    assert_eq!(fs::read(linked).unwrap(), b"elsewhere");
+    let unused = bundle_path(&workspace.root, pi, "owned");
+    assert!(!unused.ancestors().nth(2).unwrap().exists());
+
+    // The copies are managed again, so the next release reaches them.
+    let reply = workspace
+        .call::<rpc::UpdateBundled>(&bundled("v3").await, &target(opencode))
+        .await;
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    workspace.runtime.serve(async {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reinstall_needs_trust_a_bundled_skill_and_a_free_destination() {
+    let workspace = Workspace::start().await;
+    let catalog = bundled("v1").await;
+    let call = |id: &str| {
+        let request = rpc::ReinstallBundledSkill { id: id.into() };
+        let (workspace, catalog) = (&workspace, &catalog);
+        async move {
+            workspace
+                .call::<rpc::ReinstallBundled>(catalog, &request)
+                .await
+        }
+    };
+    let code = |reply| match reply {
+        Reply::Error(error) => error.code,
+        Reply::Ok(value) => panic!("reinstalled: {value}"),
+    };
+    assert_eq!(code(call("cate/missing").await), RpcErrorCode::Gone);
+    assert_eq!(code(call("owned").await), RpcErrorCode::InvalidRequest);
+
+    let trust = workspace.runtime.trust();
+    trust
+        .write_project_skill(false, |_, writer| {
+            publish_bundle(
+                &writer,
+                "a/owned",
+                AgentProvider::Codex,
+                "owned",
+                Some(COMMIT),
+                &files("owned", "theirs"),
+                Publication::New,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(code(call(OWNED).await), RpcErrorCode::Conflict);
+    let theirs = bundle_path(&workspace.root, AgentProvider::Codex, "owned").join("SKILL.md");
+    assert!(fs::read_to_string(&theirs).unwrap().contains("theirs"));
+
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(code(call(OWNED).await), RpcErrorCode::Unauthorized);
+    workspace.runtime.serve(async {}).await.unwrap();
 }

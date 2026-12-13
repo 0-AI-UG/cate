@@ -14,6 +14,7 @@ pub struct RuntimeStopped {
 crate::rpc::methods! {
     include [];
     WorkspaceLocation, WORKSPACE_LOCATION, "runtime.workspaceLocation", () => Option<String>, Workspace, 1000;
+    Machine, MACHINE, "runtime.machine", () => RuntimeMachine, Workspace, 5000;
     UpdateReadiness, UPDATE_READINESS, "runtime.updateReadiness", () => UpdateStatus, Workspace, 1000;
     CommitIdleUpdate, COMMIT_IDLE_UPDATE, "runtime.commitIdleUpdate", UpdateCommit => UpdateOutcome, Workspace, 10000;
     CommitConfirmedUpdate, COMMIT_CONFIRMED_UPDATE, "runtime.commitConfirmedUpdate", UpdateCommit => UpdateOutcome, Workspace, 10000;
@@ -44,6 +45,40 @@ crate::rpc::methods! {
     DevicePushStatus, DEVICE_PUSH_STATUS, "runtime.pushStatus", () => crate::push::PushStatus, Workspace, 1000;
     RegisterDevicePush, REGISTER_DEVICE_PUSH, "runtime.registerPush", crate::push::PushRegistration => crate::push::PushStatus, Workspace, 5000;
     UnregisterDevicePush, UNREGISTER_DEVICE_PUSH, "runtime.unregisterPush", () => crate::push::PushStatus, Workspace, 5000;
+}
+
+/// The longest machine name, in bytes.
+pub const MAX_MACHINE_NAME: usize = 128;
+
+/// The machine the runtime runs on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeMachine {
+    /// A peer's text; [`Self::name`] checks it.
+    name: Option<String>,
+    /// It sleeps on its own (a laptop or desktop, not a server), so keeping
+    /// it awake means something.
+    pub sleeps: bool,
+}
+
+impl RuntimeMachine {
+    /// Named by its host name, without the `.local` of the local network.
+    pub fn new(host: &str, sleeps: bool) -> Self {
+        let name = host.strip_suffix(".local").unwrap_or(host);
+        Self {
+            name: valid_machine_name(name).then(|| name.to_owned()),
+            sleeps,
+        }
+    }
+
+    /// The machine as its owner knows it, when the name can be shown.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|name| valid_machine_name(name))
+    }
+}
+
+pub fn valid_machine_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= MAX_MACHINE_NAME && !name.chars().any(char::is_control)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

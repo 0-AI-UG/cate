@@ -141,7 +141,8 @@ impl BundledSkills {
                         let managed =
                             mirror::catalog::managed(&writer, &request.id, request.provider)?;
                         let moves = !managed.is_empty() && !managed.contains(&installed);
-                        let result = catalog.install(&writer, request.clone(), update && !moves)?;
+                        let publication = Publication::updating(update && !moves);
+                        let result = catalog.install(&writer, request.clone(), publication)?;
                         external::retire_others(root, &storage, &writer, managed, &installed)?;
                         mirror::reconcile(root, &writer, [request]);
                         Ok(result)
@@ -150,6 +151,26 @@ impl BundledSkills {
                 {
                     Ok(result) if update => rpc::UpdateBundled::reply(&result),
                     Ok(result) => rpc::InstallBundled::reply(&result),
+                    Err(cause) => return Reply::Error(cause),
+                }
+            }
+            rpc::Call::ReinstallBundled(request) if request.valid() => {
+                if !self.skills.contains_key(&request.id) {
+                    return error(RpcErrorCode::Gone, "bundled skill is unavailable");
+                }
+                let catalog = self.clone();
+                let storage = trust.skill_state_directory().to_owned();
+                match trust
+                    .write_project_skill(false, move |root, writer| {
+                        catalog.reinstall(root, &storage, &writer, &request.id)
+                    })
+                    .await
+                {
+                    Ok(installed_targets) => {
+                        rpc::ReinstallBundled::reply(&rpc::ReinstalledBundledSkill {
+                            installed_targets,
+                        })
+                    }
                     Err(cause) => return Reply::Error(cause),
                 }
             }
@@ -263,7 +284,7 @@ impl BundledSkills {
         &self,
         writer: &cate_foundation::ConfinedFileWriter,
         request: rpc::BundledSkillTarget,
-        update: bool,
+        publication: Publication,
     ) -> Result<rpc::BundledSkillInstallation, RpcError> {
         let err = |code, message: &str| RpcError {
             code,
@@ -284,7 +305,7 @@ impl BundledSkills {
             name,
             None,
             files,
-            update,
+            publication,
         )?;
         set_intent(writer, &request, SeedIntent::Wanted)?;
         let entry = format!(
@@ -298,6 +319,34 @@ impl BundledSkills {
             reused: !published,
         })
     }
+    /// Legacy `seeder.reinstall`: the bundled copy for every agent that has the
+    /// skill or whose project folder exists, also over edits and after a removal.
+    fn reinstall(
+        &self,
+        root: &Path,
+        storage: &Path,
+        writer: &cate_foundation::ConfinedFileWriter,
+        id: &str,
+    ) -> Result<u32, RpcError> {
+        let mut installed = 0;
+        for provider in cate_model::AgentProvider::ALL {
+            let target = rpc::BundledSkillTarget {
+                id: id.to_owned(),
+                provider,
+            };
+            let managed = mirror::catalog::managed(writer, id, provider)?;
+            if managed.is_empty() && !seed::has_tool_directory(writer, provider)? {
+                continue;
+            }
+            self.install(writer, target.clone(), Publication::Overwrite)?;
+            let current = rpc::CatalogInstallationTarget::Bundled(target.clone());
+            external::retire_others(root, storage, writer, managed, &current)?;
+            mirror::reconcile(root, writer, [target]);
+            installed += 1;
+        }
+        Ok(installed)
+    }
+
     fn remove(
         writer: &cate_foundation::ConfinedFileWriter,
         request: &rpc::BundledSkillTarget,
@@ -329,7 +378,7 @@ fn publish_bundle(
     name: &str,
     remote_commit: Option<&str>,
     files: &BTreeMap<String, Vec<u8>>,
-    update: bool,
+    publication: Publication,
 ) -> Result<bool, RpcError> {
     let definition = provider.definition();
     if definition.skill_name_matches_directory
@@ -365,20 +414,51 @@ fn publish_bundle(
         .collect();
     bundle.insert(SKILL_RECORD.into(), &record);
     let destination = Path::new(definition.project_skills).join(name);
-    if update {
-        let previous = read_ownership(
+    let ownership = || {
+        read_ownership(
             writer,
             &destination,
             id,
             provider,
             remote_commit.map(|_| name),
-        )?
-        .ok_or_else(ownership_conflict)?;
-        writer.update_directory(&destination, &previous, &bundle)
-    } else {
-        writer.publish_new_directory(&destination, &bundle)
+        )
+    };
+    match publication {
+        Publication::New => writer.publish_new_directory(&destination, &bundle),
+        Publication::Update => {
+            let previous = ownership()?.ok_or_else(ownership_conflict)?;
+            writer.update_directory(&destination, &previous, &bundle)
+        }
+        Publication::Overwrite
+            if writer
+                .has_unaliased_directory(&destination)
+                .map_err(installation_error)? =>
+        {
+            let previous = ownership()?.unwrap_or_default();
+            writer
+                .overwrite_directory(&destination, &previous, &bundle)
+                .map(|()| true)
+        }
+        Publication::Overwrite => writer.publish_new_directory(&destination, &bundle),
     }
     .map_err(installation_error)
+}
+
+/// What a bundle may do to the folder it goes to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Publication {
+    /// Nothing is there yet.
+    New,
+    /// Replaces an unedited managed copy.
+    Update,
+    /// Replaces whatever is at the bundle's own paths.
+    Overwrite,
+}
+
+impl Publication {
+    fn updating(update: bool) -> Self {
+        if update { Self::Update } else { Self::New }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]

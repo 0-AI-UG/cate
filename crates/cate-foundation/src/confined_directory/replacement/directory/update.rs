@@ -32,13 +32,25 @@ struct Tree {
 #[derive(Clone, Copy)]
 struct Baseline<'a> {
     hashes: &'a BTreeMap<String, String>,
-    // Removal retains a previously managed entry if its bytes have changed.
-    required_record: Option<&'a str>,
+    required: Required<'a>,
+}
+
+/// The managed entries whose bytes must still match. Any other one whose bytes
+/// have changed counts as unmanaged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Required<'a> {
+    Every,
+    Record(&'a str),
+    Nothing,
 }
 
 impl Baseline<'_> {
     fn requires(self, name: &str) -> bool {
-        self.required_record.is_none_or(|record| name == record)
+        match self.required {
+            Required::Every => true,
+            Required::Record(record) => name == record,
+            Required::Nothing => false,
+        }
     }
 }
 
@@ -63,10 +75,29 @@ impl ConfinedFileWriter {
         }
         let baseline = Baseline {
             hashes: managed,
-            required_record: None,
+            required: Required::Every,
         };
         self.change_directory(path, baseline, replacement)
             .map(|change| change != Change::Unchanged)
+    }
+
+    /// Write `replacement` over whatever the directory has at its paths, edited
+    /// or never managed. Other entries stay, except matching managed files.
+    pub fn overwrite_directory(
+        &self,
+        path: &Path,
+        managed: &BTreeMap<String, String>,
+        replacement: &BTreeMap<String, &[u8]>,
+    ) -> io::Result<()> {
+        if replacement.is_empty() {
+            return Err(invalid());
+        }
+        let baseline = Baseline {
+            hashes: managed,
+            required: Required::Nothing,
+        };
+        self.change_directory(path, baseline, replacement)
+            .map(|_| ())
     }
 
     /// Remove matching files and the required ownership record, preserving
@@ -82,7 +113,7 @@ impl ConfinedFileWriter {
         }
         let baseline = Baseline {
             hashes: managed,
-            required_record: Some(record),
+            required: Required::Record(record),
         };
         self.change_directory(path, baseline, &BTreeMap::new())
             .map(|change| change == Change::Replaced)
@@ -95,7 +126,7 @@ impl ConfinedFileWriter {
         replacement: &BTreeMap<String, &[u8]>,
     ) -> io::Result<Change> {
         self.root.validate_path(path)?;
-        if baseline.hashes.is_empty()
+        if (baseline.hashes.is_empty() && baseline.required != Required::Nothing)
             || baseline.hashes.len() > MAX_ENTRIES
             || replacement.len() > MAX_ENTRIES
         {
@@ -117,14 +148,14 @@ impl ConfinedFileWriter {
             .iter()
             .map(|(name, bytes)| (name.clone(), crate::sha256_hex(bytes)))
             .collect();
-        if *baseline.hashes == next_hashes {
+        if *baseline.hashes == next_hashes && baseline.required != Required::Nothing {
             self.verify_parent(path, &installed)?;
             sync(&parent)?;
             return Ok(Change::Unchanged);
         }
         let next_baseline = Baseline {
             hashes: &next_hashes,
-            required_record: None,
+            required: Required::Every,
         };
 
         let mut token = [0; 16];
@@ -137,7 +168,8 @@ impl ConfinedFileWriter {
         let prepared = (|| {
             mkdirat(&stage, next_name, Mode::RWXU)?;
             let next = open_child(&stage, next_name)?;
-            materialize(&installed, &next, &original, replacement)?;
+            let overwrite = baseline.required == Required::Nothing;
+            materialize(&installed, &next, &original, replacement, overwrite)?;
             let staged = capture(&next, next_baseline)?;
             let next = if staged.members.is_empty() {
                 verify_child(&stage, next_name, &next)?;
@@ -352,7 +384,14 @@ fn materialize(
     stage: &Dir,
     original: &Tree,
     replacement: &BTreeMap<String, &[u8]>,
+    overwrite: bool,
 ) -> io::Result<()> {
+    let replaced = |path: &Path| {
+        overwrite
+            && path
+                .to_str()
+                .is_some_and(|name| replacement.contains_key(name))
+    };
     let managed_dirs: BTreeSet<_> = original
         .members
         .iter()
@@ -360,7 +399,7 @@ fn materialize(
         .flat_map(|(path, _)| path.ancestors().skip(1))
         .collect();
     for (path, member) in &original.members {
-        if member.managed {
+        if member.managed || replaced(path) {
             continue;
         }
         if member.kind == Kind::Directory {

@@ -764,6 +764,10 @@ and checks the catalog at startup.
   The reply reports `reused` when nothing changed. If concurrent changes
   prevent restoring an interrupted swap, the error gives the location of the
   retained files.
+- `skill.reinstallBundled` writes the bundled release for every agent that has
+  the skill or whose project folder exists, also after a removal. It replaces
+  edited copies of the bundled files and keeps other local files. A folder that
+  belongs to another skill returns a conflict. The reply counts the agents.
 - `skill.removeBundled` removes the ownership record and managed files that
   still match, and the whole directory when no local entries remain. The reply
   is `removed`, `removedKeepingLocalEntries` or `alreadyUnmanaged`. It works

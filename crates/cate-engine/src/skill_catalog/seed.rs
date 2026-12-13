@@ -1,4 +1,4 @@
-use super::{BundledSkills, installed_ownership};
+use super::{BundledSkills, Publication, installed_ownership};
 use cate_foundation::{ConfinedFileWriter, DirectoryEntryKind};
 use cate_model::AgentProvider;
 use cate_protocol::{RpcError, RpcErrorCode, skill_rpc::BundledSkillTarget};
@@ -107,6 +107,19 @@ pub(super) fn set_intent(
     Ok(())
 }
 
+/// The agent's project folder (`.claude`, `.codex`) says it is used here.
+pub(super) fn has_tool_directory(
+    writer: &ConfinedFileWriter,
+    provider: AgentProvider,
+) -> Result<bool, RpcError> {
+    let directory = Path::new(provider.definition().project_skills)
+        .parent()
+        .expect("provider skill path has a tool directory");
+    writer
+        .has_unaliased_directory(directory)
+        .map_err(super::installation_error)
+}
+
 impl BundledSkills {
     pub(crate) async fn reconcile(self: &Arc<Self>, trust: &crate::TrustHandle) {
         if !trust.current().trusted {
@@ -166,7 +179,7 @@ impl BundledSkills {
         let provider = Path::new(target.provider.definition().project_skills);
         let destination = provider.join(name);
         if installed_ownership(writer, &destination, &target)?.is_some() {
-            self.install(writer, target, true)?;
+            self.install(writer, target, Publication::Update)?;
             return Ok(());
         }
 
@@ -190,21 +203,18 @@ impl BundledSkills {
         };
         if legacy == Some(SeedIntent::Wanted) && directory_exists(&destination)? {
             self.adopt_legacy(writer, target.clone())?;
-            self.install(writer, target, true)?;
+            self.install(writer, target, Publication::Update)?;
             return Ok(());
         }
 
-        let provider_tool = provider
-            .parent()
-            .expect("provider skill path has a tool directory");
-        if intent.is_none() && legacy.is_none() && !directory_exists(provider_tool)? {
+        if intent.is_none() && legacy.is_none() && !has_tool_directory(writer, target.provider)? {
             return Ok(());
         }
         if directory_exists(&destination)? {
             return Ok(());
         }
         set_intent(writer, &target, SeedIntent::Wanted)?;
-        self.install(writer, target, false)?;
+        self.install(writer, target, Publication::New)?;
         Ok(())
     }
 }
