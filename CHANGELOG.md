@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Settings › CLI in the Rust desktop has Reinstall skill, which replaces the installed copies of the Cate CLI skill in the workspace, edited ones too.
 
+- A web page in the Rust desktop takes the keyboard when you go to its Browser, open an address or choose its tab, without a click in the page. A page that changes by itself leaves a field you type in alone, and an open dialog or menu keeps the keyboard.
+
 - Going back to a Browser on its start page in the Rust desktop puts the keyboard in the address field, by a click on it or its tab, also in a split or after selecting it with an arrow key, Reveal, Next or Previous Panel, or Enter on the selected panel.
 
 - Workspaces on another computer stand out in the Rust desktop sidebar, with a server or globe glyph and the computer's name. The list of workspaces running in the background is read again only while Cate is in front, and at once when you come back.

@@ -23,7 +23,7 @@ fn an_overlay_keeps_the_keyboard_until_escape_closes_it() {
 
 impl App {
     /// The element with the keyboard, which must be in the dialog `name`.
-    fn held_by(&mut self, name: &str, after: &str) -> String {
+    pub(super) fn held_by(&mut self, name: &str, after: &str) -> String {
         self.wait_for(&format!("the keyboard in {name} after {after}"), |app| {
             let elements = app.elements();
             let dialog = elements

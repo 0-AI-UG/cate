@@ -2,7 +2,7 @@ use super::{WorkspaceCanvas, panel_of_kind, surface_picker::panel_opening};
 use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
-    design::{ActiveCateTheme, Glyph, button, icon, metrics},
+    design::{ActiveCateTheme, Glyph, button, dialog_has_keyboard, icon, menu_open, metrics},
     editor::MarkdownWebLink,
     layout_session::PageZoom,
     shell::{OpenSettingsPage, SettingsPage},
@@ -107,6 +107,9 @@ pub(super) struct AddressEdit {
     suggestions: AddressSuggestions,
     /// The History tab's search field while that tab shows.
     history_search: Option<Entity<InputState>>,
+    /// The person asked for another page and typed nothing here since, so
+    /// the page takes the keyboard when it comes.
+    page_asked: bool,
 }
 
 #[derive(Default)]
@@ -123,6 +126,12 @@ impl BrowserAddresses {
         self.0
             .iter_mut()
             .find(|edit| edit.window == window && &edit.panel == panel)
+    }
+
+    fn ask_page(&mut self, panel: &PanelId) {
+        for edit in self.0.iter_mut().filter(|edit| &edit.panel == panel) {
+            edit.page_asked = true;
+        }
     }
 
     fn by_input(&mut self, input: &Entity<InputState>) -> Option<&mut AddressEdit> {
@@ -224,6 +233,8 @@ struct BrowserVisual {
     history: Option<(BrowserCanvasDemand, PageHistoryState)>,
     unavailable: bool,
     focused_generation: Option<u64>,
+    /// The next demand takes the keyboard, as this page has it already.
+    keeps_keyboard: bool,
     pressed_generation: Option<u64>,
     keyboard_focus: Option<Arc<BrowserKeyboardFocus>>,
     ime: ime::BrowserIme,
@@ -262,8 +273,17 @@ impl BrowserVisual {
             self.history = None;
             self.unavailable = false;
             self.focused_generation = None;
+            self.keeps_keyboard = false;
             self.pressed_generation = None;
             self.retire_keyboard_focus();
+        }
+    }
+
+    /// The target page has the keyboard, also before it has a size or a frame.
+    fn take_keyboard(&mut self) {
+        self.keeps_keyboard = self.demand.is_none();
+        if let Some(demand) = &self.demand {
+            self.focused_generation = Some(demand.generation);
         }
     }
 
@@ -281,10 +301,11 @@ impl BrowserVisual {
                 .as_ref()
                 .map(|demand| (demand.width, demand.height))
         {
-            let keep_focus = self
-                .demand
-                .as_ref()
-                .is_some_and(|demand| self.focused_generation == Some(demand.generation));
+            let keep_focus = self.keeps_keyboard
+                || self
+                    .demand
+                    .as_ref()
+                    .is_some_and(|demand| self.focused_generation == Some(demand.generation));
             self.demand = dimensions.map(|(width, height)| BrowserCanvasDemand {
                 attachment: target.attachment,
                 panel: target.panel.clone(),
@@ -303,6 +324,7 @@ impl BrowserVisual {
                 .as_ref()
                 .filter(|_| keep_focus)
                 .map(|demand| demand.generation);
+            self.keeps_keyboard &= self.demand.is_none();
             self.frame = None;
             self.autofill_offer = None;
             self.unavailable = false;
@@ -603,7 +625,6 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         self.prepare_browser_addresses(window, cx);
-        self.apply_address_open_focus(window, cx);
         let handle = window.window_handle();
         let targets: BTreeMap<_, _> = panels
             .into_iter()
@@ -653,8 +674,14 @@ impl WorkspaceCanvas {
                 *surface = BrowserSurface::new(handle, cx.focus_handle().tab_stop(false));
             }
             surface.in_viewport = in_viewport;
-            surface.visual.borrow_mut().select(Some(target));
+            let mut visual = surface.visual.borrow_mut();
+            visual.select(Some(target));
+            if surface.focus.is_focused(window) {
+                // Another page in a focused Browser has the keyboard too.
+                visual.take_keyboard();
+            }
         }
+        self.apply_browser_focus(window, cx);
         self.publish_browser_demands();
     }
 
@@ -671,6 +698,16 @@ impl WorkspaceCanvas {
             else {
                 continue;
             };
+            let moved = self
+                .browser_chrome
+                .addresses
+                .get(handle, panel)
+                .is_some_and(|edit| edit.tab != tab.id || edit.url != tab.url);
+            if moved && self.browser_has_keyboard(panel, window, cx) {
+                self.browser_chrome
+                    .open_focus
+                    .get_or_insert_with(|| panel.clone());
+            }
             let history = tab.url == BROWSER_HISTORY_URL;
             let search = (history
                 && self
@@ -689,6 +726,7 @@ impl WorkspaceCanvas {
                     edit.tab = tab.id;
                     edit.navigation = tab.navigation;
                     edit.url.clone_from(&tab.url);
+                    edit.page_asked = false;
                     if history {
                         if search.is_some() {
                             edit.history_search = search;
@@ -712,6 +750,7 @@ impl WorkspaceCanvas {
                         input,
                         suggestions: AddressSuggestions::default(),
                         history_search: search,
+                        page_asked: false,
                     });
                 }
             }
@@ -734,6 +773,9 @@ impl WorkspaceCanvas {
             let Some(edit) = view.browser_chrome.addresses.by_input(&entity) else {
                 return;
             };
+            if matches!(event, InputEvent::Change) {
+                edit.page_asked = false;
+            }
             match event {
                 InputEvent::PressEnter { .. } => {
                     let suggestion = edit.suggestions.selected_url().map(str::to_owned);
@@ -2027,6 +2069,7 @@ impl WorkspaceCanvas {
                 }
             }
             browser_tabs::BrowserTabsAction::Traverse(direction) => {
+                self.browser_chrome.addresses.ask_page(&panel);
                 if window.is_window_active()
                     && let Some((demand, history)) = self.live_browser_history(&panel, window)
                 {
@@ -2113,8 +2156,8 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    /// The user goes to `panel` from the panel they were in: a Browser on the
-    /// start page then takes the keyboard like one just opened (legacy).
+    /// The user goes to `panel` from the panel they were in: a Browser then
+    /// takes the keyboard like one just opened (legacy).
     pub(super) fn return_to_browser(&mut self, panel: &PanelId, before: Option<&PanelId>) {
         let browser = |record: &cate_model::Panel| record.kind == PanelKind::Browser;
         if before != Some(panel) && self.document.panels.get(panel).is_some_and(browser) {
@@ -2122,10 +2165,33 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Called as a window draws: a Browser or tab the user just opened or
-    /// went back to takes the keyboard in its address field while it shows
-    /// the start page.
-    fn apply_address_open_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the user works in Browser `panel`, so that another page in it
+    /// may take the keyboard. A field they may be typing in keeps it.
+    fn browser_has_keyboard(&self, panel: &PanelId, window: &Window, cx: &App) -> bool {
+        if let Some(surface) = self.browser_surface.in_window(panel, window)
+            && surface.focus.is_focused(window)
+        {
+            return true;
+        }
+        let handle = window.window_handle();
+        let Some(edit) = self.browser_chrome.addresses.get(handle, panel) else {
+            return false;
+        };
+        let typing = |input: &Entity<InputState>| input.focus_handle(cx).is_focused(window);
+        if typing(&edit.input) {
+            return edit.page_asked;
+        }
+        // The History tab's search goes away with the tab.
+        edit.history_search.as_ref().is_some_and(typing)
+            || self.focus.is_focused(window)
+                && self.terminal_focus.is_none()
+                && (edit.page_asked || self.active_panel().as_ref() == Some(panel))
+    }
+
+    /// Called as a window draws: a Browser the user just opened, went to or
+    /// brought to another page takes the keyboard, on the start page in its
+    /// address field and else in the page.
+    fn apply_browser_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.browser_chrome.open_focus.clone() else {
             return;
         };
@@ -2159,12 +2225,38 @@ impl WorkspaceCanvas {
             return;
         };
         self.browser_chrome.open_focus = None;
+        // What the same press opened keeps the keyboard (legacy
+        // `panelMayTakeFocus`).
+        if menu_open(window, cx)
+            || dialog_has_keyboard(window, cx)
+            || self.dock_state.tab_rename.is_some()
+            || window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("PopupMenu"))
+        {
+            return;
+        }
         let selected = self.browser_selection.get(&panel).copied();
         if browser_tabs::displayed_tab(&state, selected)
             .is_some_and(|tab| tab.url == BROWSER_NEW_TAB_URL)
         {
             self.focus_browser_address(&panel, window, cx);
+        } else {
+            self.focus_browser_page(&panel, window, cx);
         }
+    }
+
+    fn focus_browser_page(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(surface) = self.browser_surface.in_window(panel, window) else {
+            return;
+        };
+        surface.visual.borrow_mut().take_keyboard();
+        surface.focus.clone().focus(window, cx);
+        self.terminal_focus = None;
+        self.terminal_keys.observe(None);
+        self.retire_terminal_ime();
+        let _ = self.browser_keyboard_focus(panel, window, cx);
     }
 
     fn focus_browser_address(
@@ -2347,6 +2439,9 @@ impl WorkspaceCanvas {
     fn edit_browser(&mut self, panel: PanelId, operation: BrowserTabOperation) {
         if let BrowserTabOperation::Open { url: None } = &operation {
             self.browser_chrome.open_focus = Some(panel.clone());
+        }
+        if let BrowserTabOperation::Navigate { .. } = &operation {
+            self.browser_chrome.addresses.ask_page(&panel);
         }
         let sent = self.submit_browser_with_page(
             Operation::EditBrowser {
@@ -2749,6 +2844,37 @@ mod browser_tests {
         visual.select(Some(replacement.clone()));
         assert!(visual.measure(&replacement, Some((1000, 600))).is_some());
         assert_eq!(visual.focused_generation, None);
+    }
+
+    #[test]
+    fn a_page_takes_the_keyboard_before_and_after_it_has_a_size() {
+        let target = BrowserTarget {
+            attachment: 1,
+            panel: PanelId::new("browser").unwrap(),
+            tab: 2,
+            navigation: 3,
+            viewport: BrowserViewport::Compact,
+        };
+        let size = Some((800, 600));
+        let mut visual = BrowserVisual::default();
+        visual.select(Some(target.clone()));
+        visual.take_keyboard();
+        assert!(visual.measure(&target, None).is_none());
+        let first = visual.measure(&target, size).unwrap();
+        assert_eq!(visual.focused_generation, Some(first.generation));
+
+        // The next page waits for its own demand again.
+        let next = BrowserTarget {
+            navigation: 4,
+            ..target
+        };
+        visual.select(Some(next.clone()));
+        assert_eq!(visual.focused_generation, None);
+        visual.take_keyboard();
+        let second = visual.measure(&next, size).unwrap();
+        assert_eq!(visual.focused_generation, Some(second.generation));
+        visual.take_keyboard();
+        assert_eq!(visual.focused_generation, Some(second.generation));
     }
 
     #[test]

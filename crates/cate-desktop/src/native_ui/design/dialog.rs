@@ -3,8 +3,8 @@
 //! gives the keyboard back when it goes away.
 
 use gpui_kit::{
-    App, Context, Div, FocusHandle, Global, SharedString, Stateful, WeakEntity, Window, WindowId,
-    base::FocusTrapElement, prelude::*,
+    App, Context, Div, FocusHandle, Global, SharedString, Stateful, WeakEntity, WeakFocusHandle,
+    Window, WindowId, base::FocusTrapElement, prelude::*,
 };
 
 #[derive(IntoElement)]
@@ -25,8 +25,12 @@ impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let held = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
             cx.on_release_in(window, Held::give_back).detach();
+            let focus = cx.focus_handle();
+            let open = &mut cx.default_global::<Open>().0;
+            open.retain(|dialog| dialog.upgrade().is_some());
+            open.push(focus.downgrade());
             Held {
-                focus: cx.focus_handle(),
+                focus,
                 opened: false,
                 before: None,
                 inside: None,
@@ -46,6 +50,19 @@ impl RenderOnce for Dialog {
 struct Shown(Vec<(WindowId, WeakEntity<Held>, FocusHandle)>);
 
 impl Global for Shown {}
+
+#[derive(Default)]
+struct Open(Vec<WeakFocusHandle>);
+
+impl Global for Open {}
+
+/// Whether a dialog of this window has the keyboard.
+pub(in crate::native_ui) fn dialog_has_keyboard(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Open>().is_some_and(|open| {
+        let mut dialogs = open.0.iter().filter_map(WeakFocusHandle::upgrade);
+        dialogs.any(|dialog| dialog.contains_focused(window, cx))
+    })
+}
 
 /// For a window that lost its keyboard place in the frame it just drew: gives
 /// it back if a dialog went away with it, else returns false.
