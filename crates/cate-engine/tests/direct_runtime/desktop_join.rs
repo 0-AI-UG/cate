@@ -521,6 +521,77 @@ async fn a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_
     .expect("paired desktop offline recovery fixture deadline");
 }
 
+/// A paired computer cannot start the runtime: an open that meets it on its
+/// way out waits for the one its host starts next.
+#[tokio::test]
+async fn a_paired_workspace_opened_while_its_runtime_stops_connects_to_the_next_one() {
+    timeout(Duration::from_secs(30), async {
+        let scratch = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = scratch.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("network.bin"), b"before the stop").unwrap();
+        cate_foundation::prepare_private_directory(&scratch.root().join("empty-engine-root"))
+            .unwrap();
+        let config = EngineConfig::new(&workspace, &scratch.root().join("d")).unwrap();
+        let host = identity();
+        let release = identity();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        let address = access.local_addr();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+
+        let mut device = DesktopDevice::open(desktop_config(scratch.root(), *release.public_key()))
+            .await
+            .unwrap();
+        let workspaces = device.workspaces();
+        let joined = open_invited_desktop(workspaces, &access).await;
+        let saved = joined.location();
+        drop(joined);
+
+        let window = NonZeroU64::MIN;
+        let mut navigation = workspaces.navigation().await.unwrap();
+        navigation.open_window(window, None).unwrap();
+        let opening = navigation.begin_workspace_open(window).unwrap();
+        stop.send(()).unwrap();
+        let mut opening = opening
+            .open_saved(workspaces, &saved, None, Instant::now() + WAIT)
+            .await
+            .unwrap();
+        let restart = async {
+            serving.await.unwrap().unwrap();
+            fs::write(workspace.join("network.bin"), b"after the stop").unwrap();
+            let mut runtime = config.start_local_terminals().await.unwrap();
+            rebind_fixture_listener(&mut runtime, address, &host).await;
+            let (stop, stopped) = oneshot::channel::<()>();
+            let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+            (stop, serving)
+        };
+        let opened = async {
+            loop {
+                if let Some(prompt) = opening.trust_prompt() {
+                    opening.answer_trust(prompt, false).unwrap();
+                }
+                let progress = Box::pin(opening.step(workspaces.host())).await.unwrap();
+                if let Some(SelectedWorkspaceProgress::HistoryRecorded(result)) = progress {
+                    result.unwrap();
+                    break opening.take_connection().unwrap();
+                }
+            }
+        };
+        let (mut connection, (stop, serving)) = tokio::join!(opened, restart);
+        assert_eq!(connection.location(), saved);
+        let session = connection.client_mut().unwrap();
+        assert_eq!(desktop_file(session).await, b"after the stop");
+        drop(connection);
+        device.finish_exit().await.unwrap();
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("paired reopen deadline");
+}
+
 #[tokio::test]
 #[ignore = "gap: paired-desktop-deliberate-stop-notice"]
 async fn a_joined_desktop_confirms_stop_and_both_clients_wait_for_an_explicit_restart() {
