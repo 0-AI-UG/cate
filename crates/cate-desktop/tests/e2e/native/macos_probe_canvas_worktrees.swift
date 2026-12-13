@@ -632,6 +632,16 @@ extension MacOSProbeInput {
                 try await choose("New Terminal in Worktree", role: kAXButtonRole, keyboard: false)
             }
         }
+        func closeWorktrees() async throws {
+            guard let window = focusedWindow(app, pid: pid),
+                  try unique(in: window, pid: pid, role: kAXMenuRole, label: "Worktrees") != nil else { return }
+            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(until: deadline, failure: "the probe did not close the old Worktrees menu") {
+                guard let current = focusedWindow(app, pid: pid), CFEqual(current, window),
+                      try unique(in: current, pid: pid, role: kAXMenuRole, label: "Worktrees") == nil else { return nil }
+                return true
+            }
+        }
         func create(pull: Bool, keyboard: Bool, name: String) async throws -> String {
             try await openWorktrees(keyboard: keyboard)
             try await choose("Create new worktree…", role: kAXButtonRole, keyboard: keyboard)
@@ -941,11 +951,22 @@ extension MacOSProbeInput {
             guard let record = try snapshot().worktrees[id] else { throw ProbeError("the managed checkout disappeared") }
             let checkout = URL(fileURLWithPath: record.path)
             if mode == "repository-missing" {
-                try files.moveItem(at: checkout, to: root.appendingPathComponent("moved-fixture-checkout"))
+                try await closeWorktrees()
+                let moved = root.appendingPathComponent("moved-fixture-checkout")
+                try files.moveItem(at: checkout, to: moved)
+                _ = try await git(["worktree", "prune", "--expire=now"])
+                let listing = try await git(["worktree", "list", "--porcelain"])
+                guard !String(decoding: listing, as: UTF8.self).contains(checkout.path) else {
+                    throw ProbeError("Git still listed the moved fixture checkout")
+                }
                 try await openWorktrees()
                 try await button("Remove missing worktrees")
                 let _: Bool = try await waitFor(until: deadline, failure: "missing worktree record was not removed") {
                     try snapshot().worktrees[id] == nil ? true : nil
+                }
+                guard try Data(contentsOf: moved.appendingPathComponent("topic.txt")) == Data("TOPIC\n".utf8),
+                      try await !git(["branch", "--list", "fixture-managed"]).isEmpty else {
+                    throw ProbeError("missing-worktree cleanup changed the moved checkout or its branch")
                 }
             } else if mode == "repository-files" {
                 if let window = focusedWindow(app, pid: pid),
@@ -970,32 +991,45 @@ extension MacOSProbeInput {
                 try await button("shared.txt")
                 _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                              until: deadline, expectedValue: "PRIMARY\n")
-                let before = try snapshot().panels.count
-                let tab = try await desktopControl("shared.txt", role: kAXRadioButtonRole, app: app, pid: pid,
-                                                   until: deadline)
-                guard let switcher = try unique(in: tab.element, pid: pid, role: kAXButtonRole, label: "Worktree") else {
-                    throw ProbeError("the active Files tab did not expose Worktree")
+                let panels = try snapshot().panels
+                guard panels[panel]?.worktree == nil,
+                      panels.values.filter({ ["editor", "terminal", "review"].contains($0.kind) }).count == 1 else {
+                    throw ProbeError("the Files fixture did not have one switchable panel in the primary checkout")
                 }
-                try press(switcher, until: deadline, name: "Switch the active Files tab")
+                let switcher = try await desktopControl("Worktree", role: kAXButtonRole, app: app, pid: pid,
+                                                        until: deadline)
+                try press(switcher.element, until: deadline, name: "Open the Files tab Worktree control")
                 let row = try await desktopControl("fixture-managed", role: kAXMenuItemRole,
                                                    app: app, pid: pid, until: deadline)
-                try clickRepositoryFixture(row.element, pid: pid)
+                try press(row.element, until: deadline, name: "Switch Files to fixture-managed")
                 let _: Bool = try await waitFor(until: deadline, failure: "Files tab did not switch in place") {
                     let document = try snapshot()
-                    return document.panels[panel]?.worktree == id && document.panels.count == before ? true : nil
+                    return document.panels[panel]?.worktree == id && document.panels.count == panels.count ? true : nil
                 }
                 _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                              until: deadline, expectedValue: "BASE\n")
             } else if mode == "repository-worktree-actions" {
                 try Data("fixture change\n".utf8).write(to: checkout.appendingPathComponent("changed.txt"))
+                try await closeWorktrees()
                 try await openWorktrees()
-                let row = try await worktreeRow("fixture-managed")
-                let _: AXUIElement = try await waitFor(until: deadline, failure: "the row did not show live status and PR") {
-                    guard try unique(in: row, pid: pid, role: kAXStaticTextRole, label: "1 unsaved change") != nil else {
-                        return nil
+                let clock = ContinuousClock()
+                let expected = ["1 unsaved change", "#42 open"]
+                try await MacOSWindowProbe.capture(
+                    pid: pid, to: report.appendingPathComponent("worktree-row-report.png"), emitSummary: false,
+                    until: min(deadline, clock.now.advanced(by: .seconds(10))), desktop: true,
+                    expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first,
+                    pixelWitness: { image, frame in
+                        guard let window = focusedWindow(app, pid: pid),
+                              let row = try unique(in: window, pid: pid, role: kAXGroupRole, label: "fixture-managed"),
+                              let bounds = screenBounds(row), frame.contains(bounds) else { return false }
+                        let scale = CGFloat(image.width) / frame.width
+                        let region = CGRect(x: (bounds.minX - frame.minX) * scale, y: (bounds.minY - frame.minY) * scale,
+                                            width: bounds.width * scale, height: bounds.height * scale)
+                        guard let raster = image.cropping(to: region.integral) else { return false }
+                        return try Set(MacOSWindowProbe.desktopLabels(in: raster, expected: expected,
+                                                                     matchWords: false, textRegion: nil)) == Set(expected)
                     }
-                    return try unique(in: row, pid: pid, role: "AXLink", label: "#42 open")
-                }
+                )
                 try await more("fixture-managed")
                 let publish = try await desktopControl("Publish branch", role: kAXMenuItemRole,
                                                        app: app, pid: pid, until: deadline)
@@ -1053,6 +1087,60 @@ extension MacOSProbeInput {
         func snapshot() throws -> WorktreeToolbarFixture.Document {
             try JSONDecoder().decode(WorktreeToolbarFixture.self, from: Data(contentsOf: documentURL)).document
         }
+        let clock = ContinuousClock()
+        func clickReviewControl(_ label: String, role: String) async throws -> AXUIElement {
+            let control = try await desktopControl(label, role: role, app: app, pid: pid, until: deadline)
+            try DisplayState().requireInputSession()
+            try auditInputFocus("find pointer target for \(label)", pid: pid, expectedWindow: control.window)
+            guard CGPreflightPostEventAccess(), let bounds = screenBounds(control.element), !bounds.isEmpty else {
+                throw ProbeError("Review had no pointer target for \(label)")
+            }
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            let fractions: [CGFloat] = [0.5, 0.25, 0.75]
+            var misses: Set<String> = []
+            for y in fractions {
+                for x in fractions {
+                    let point = CGPoint(x: bounds.minX + bounds.width * x, y: bounds.minY + bounds.height * y)
+                    guard let nativeWindow = windowAt(point), ownedWindowIDs(pid: pid).contains(nativeWindow) else { continue }
+                    var hit: AXUIElement?
+                    guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                          let hit else { continue }
+                    var candidate: AXUIElement? = hit
+                    for _ in 0..<12 {
+                        guard let current = candidate else { break }
+                        if CFEqual(current, control.element) {
+                            trace("Review pointer target \(label) at \(point) in \(bounds)")
+                            for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                                try auditInputFocus("post \(kind) for \(label)", pid: pid, expectedWindow: control.window)
+                                guard windowAt(point) == nativeWindow,
+                                      let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                                          mouseCursorPosition: point, mouseButton: .left) else {
+                                    throw ProbeError("Review lost the native pointer target for \(label)")
+                                }
+                                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                                event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(nativeWindow))
+                                event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(nativeWindow))
+                                event.post(tap: .cghidEventTap)
+                            }
+                            return control.window
+                        }
+                        candidate = ownedElement(current, kAXParentAttribute, pid: pid)
+                    }
+                    let role = attribute(hit, kAXRoleAttribute) as? String ?? "unknown"
+                    let name = attribute(hit, kAXTitleAttribute) as? String
+                        ?? attribute(hit, kAXDescriptionAttribute) as? String ?? ""
+                    misses.insert("\(role) \(name)")
+                }
+            }
+            trace("Review pointer misses for \(label) in \(bounds): \(misses.sorted())")
+            try? await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("existing-review-pointer.png"), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: .seconds(3))), desktop: true,
+                expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first
+            )
+            throw ProbeError("the Review probe could not hit-test \(label)")
+        }
         let original = try snapshot()
         try await pressDesktopControl("Add Terminal", app: app, pid: pid, until: deadline, activate: true)
         if let position = try? await desktopControl("Create new terminal at position 1", role: kAXButtonRole,
@@ -1067,30 +1155,57 @@ extension MacOSProbeInput {
                                                app: app, pid: pid, until: deadline, maximumWait: .seconds(2)) {
             try press(spot.element, until: deadline, name: "Place fixture Review")
         }
+        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
         _ = try await desktopControl("one.txt", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let before = try snapshot()
         // The dropdown wrapper opens on mouse-down rather than the trigger's AXPress.
-        let trigger = try await desktopControl("Review with…", role: kAXButtonRole,
-                                               app: app, pid: pid, until: deadline)
-        try clickRepositoryFixture(trigger.element, pid: pid)
-        let provider = try await desktopControl("Review with Codex", role: kAXMenuItemRole,
-                                                app: app, pid: pid, until: deadline)
-        try clickRepositoryFixture(provider.element, pid: pid)
-        let existing = try await desktopControl("Use Terminal", role: kAXButtonRole,
-                                                app: app, pid: pid, until: deadline)
-        try press(existing.element, until: deadline, name: "Choose the existing Terminal")
+        _ = try await clickReviewControl("Review with…", role: kAXButtonRole)
+        _ = try await clickReviewControl("Review with Codex", role: kAXMenuItemRole)
+        // The placement button supplies AXPress even when GPUI hit testing
+        // returns the underlying terminal or the window.
+        let placement = try await desktopControl("Use Terminal", role: kAXButtonRole, app: app, pid: pid,
+                                                  until: deadline)
+        try auditInputFocus("choose the existing Review Terminal", pid: pid, expectedWindow: placement.window)
+        try press(placement.element, until: deadline, name: "Use Terminal")
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                        failure: "the existing Terminal choice did not dismiss the Review placement picker") {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, placement.window) else { return nil }
+            return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Use Terminal") == nil ? true : nil
+        }
+        trace("Review placement accepted the existing Terminal choice")
         let receipt = workspace.appendingPathComponent("existing-review-prompt.received")
-        let text: String = try await waitFor(until: deadline, failure: "fixture Codex did not receive the Review prompt") {
-            guard let text = try? String(contentsOf: receipt, encoding: .utf8),
-                  text.contains("Review only the recorded agent edits below"), text.contains("one.txt"),
-                  text.contains("Report actionable findings in your response") else { return nil }
-            return text
+        let text: String
+        do {
+            text = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(24))),
+                                     failure: "fixture Codex did not finish receiving the Review prompt") {
+                if let window = focusedWindow(app, pid: pid),
+                   let dialog = messageDialog(in: window, pid: pid, offering: ["OK"]) {
+                    let message = attribute(dialog, kAXTitleAttribute) as? String ?? "unlabeled error"
+                    throw ProbeError("Review launch showed an error dialog: \(message)")
+                }
+                return try? String(contentsOf: receipt, encoding: .utf8)
+            }
+        } catch {
+            let pending = workspace.appendingPathComponent("existing-review-prompt.pending")
+            if let bytes = try? Data(contentsOf: pending) {
+                try? bytes.write(to: report.appendingPathComponent("existing-review-prompt.pending"))
+            }
+            try? await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("existing-review-launch.png"), emitSummary: false,
+                until: min(deadline, clock.now.advanced(by: .seconds(3))), desktop: true,
+                expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first
+            )
+            throw error
+        }
+        try Data(text.utf8).write(to: report.appendingPathComponent("existing-review-prompt.txt"))
+        guard text.contains("Review only the recorded agent edits below"), text.contains("one.txt"),
+              text.contains("Report actionable findings in your response") else {
+            throw ProbeError("fixture Codex received an unexpected Review prompt")
         }
         let after = try snapshot()
         guard Set(after.panels.keys) == Set(before.panels.keys), after.panels[target]?.kind == "terminal" else {
             throw ProbeError("Review replaced the target panel or added a second Terminal")
         }
-        try Data(text.utf8).write(to: report.appendingPathComponent("existing-review-prompt.txt"))
         try MacOSWindowProbe.printJSON(["reviewReusedTerminal": target])
     }
 }
