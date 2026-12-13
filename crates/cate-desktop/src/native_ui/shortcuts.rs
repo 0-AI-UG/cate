@@ -1,23 +1,28 @@
 //! Editable shortcuts (legacy `shortcutRegistry` and Settings › Shortcuts):
-//! the shell actions a person can rebind, by legacy action id, and the
-//! overrides from `customShortcuts` applied to the app keymap. Only
-//! differences from the defaults are stored; an empty key disables an
-//! action. Canvas keys (zoom, tools, navigation) are matched by the canvas
-//! itself and stay fixed.
+//! the actions a person can rebind, by legacy action id, and the overrides
+//! from `customShortcuts` applied to the app keymap. Only differences from
+//! the defaults are stored; an empty key disables an action. The canvas
+//! matches its own keys (zoom, tools, navigation) with `canvas_action`; the
+//! keymap only carries their labels.
 
 use super::{
     app_menu::{
-        CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand, rename_menu_label,
+        CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand, menu_label,
+        rename_menu_label,
     },
+    browser_tabs,
     canvas::{CanvasCommand, PanelAction},
     palette::{OpenSettings, ShellCommand, ToggleCommandPalette, ToggleSidebar},
 };
 use cate_desktop::{ShortcutPreferences, StoredShortcut};
-use cate_model::PanelClaim;
-use gpui_kit::{Action, App, Global, KeyBinding, Keystroke, OperatingSystem, Unbind};
+use cate_model::{
+    PanelClaim,
+    interaction::{CANVAS_ACTIONS, CanvasActionSpec, Shortcut},
+};
+use gpui_kit::{App, Global, KeyBinding, Keystroke, OperatingSystem, Unbind};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
 };
 
 /// Chords as the `&'static str` GPUI's bindings take: each distinct chord
@@ -35,21 +40,71 @@ fn interned(chord: &str) -> &'static str {
     chord
 }
 
-/// A rebindable shell action.
+/// A rebindable action.
 pub(super) struct Rebindable {
     /// The legacy action id `customShortcuts` keys by.
     pub id: &'static str,
     pub title: &'static str,
     /// The default chord in GPUI's notation.
     pub default: &'static str,
-    action: fn() -> Box<dyn Action>,
-    bind: fn(&'static str) -> KeyBinding,
+    runs: Runs,
+}
+
+enum Runs {
+    /// Bound in the app keymap.
+    Shell(fn(&'static str) -> KeyBinding),
+    /// Matched by the canvas.
+    Canvas(&'static CanvasActionSpec),
 }
 
 impl Rebindable {
-    pub(super) fn action(&self) -> Box<dyn Action> {
-        (self.action)()
+    fn canvas(spec: &'static CanvasActionSpec) -> Self {
+        Self {
+            id: spec.id,
+            title: spec.title,
+            default: interned(&default_chord(&spec.key)),
+            runs: Runs::Canvas(spec),
+        }
     }
+
+    /// Everything the keymap holds for this action on `chord`: what runs it,
+    /// what the menu bar shows and what a focused Browser does with it.
+    fn bindings(&self, chord: &'static str) -> Vec<(&'static str, KeyBinding)> {
+        match &self.runs {
+            Runs::Shell(bind) => {
+                let mut bindings = vec![(chord, bind(chord))];
+                if self.id == "renamePanel" {
+                    bindings.push((chord, rename_menu_label(chord)));
+                }
+                bindings
+            }
+            Runs::Canvas(spec) => {
+                let label = menu_label(chord, canvas(CanvasCommand::Action(spec.action)));
+                let page = std::iter::once(chord)
+                    .chain(aliases(spec))
+                    .filter_map(|key| Some((key, browser_tabs::zoom_binding(spec.action, key)?)));
+                std::iter::once((chord, label)).chain(page).collect()
+            }
+        }
+    }
+}
+
+fn aliases(spec: &CanvasActionSpec) -> impl Iterator<Item = &'static str> {
+    spec.aliases.iter().map(|key| interned(&default_chord(key)))
+}
+
+fn default_chord(key: &Shortcut) -> String {
+    spelled(key.control, key.option, key.shift, key.command, key.key)
+}
+
+/// The canvas keys' launch bindings.
+pub(super) fn canvas_key_bindings() -> Vec<KeyBinding> {
+    REBINDABLE
+        .iter()
+        .filter(|entry| matches!(entry.runs, Runs::Canvas(_)))
+        .flat_map(|entry| entry.bindings(entry.default))
+        .map(|(_, binding)| binding)
+        .collect()
 }
 
 macro_rules! rebindable {
@@ -58,8 +113,7 @@ macro_rules! rebindable {
             id: $id,
             title: $title,
             default: $default,
-            action: || Box::new($action),
-            bind: |chord| KeyBinding::new(chord, $action, None),
+            runs: Runs::Shell(|chord| KeyBinding::new(chord, $action, None)),
         }
     };
 }
@@ -70,7 +124,14 @@ const fn canvas(command: CanvasCommand) -> RunCommand {
 
 /// The rebindable actions in Settings order, each with the default the
 /// shell binds at launch (`palette::bind_keys`, `app_menu::install`).
-pub(super) const REBINDABLE: &[Rebindable] = &[
+pub(super) static REBINDABLE: LazyLock<Vec<Rebindable>> = LazyLock::new(|| {
+    SHELL
+        .into_iter()
+        .chain(CANVAS_ACTIONS.iter().map(Rebindable::canvas))
+        .collect()
+});
+
+const SHELL: [Rebindable; 28] = [
     rebindable!(
         "commandPalette",
         "Command Palette",
@@ -262,21 +323,32 @@ pub(super) fn chord(shortcut: &StoredShortcut) -> Option<String> {
         .iter()
         .find(|(_, legacy)| *legacy == shortcut.key)
         .map_or_else(|| shortcut.key.to_lowercase(), |(gpui, _)| (*gpui).into());
+    let chord = spelled(
+        shortcut.control,
+        shortcut.option,
+        shortcut.shift,
+        shortcut.command,
+        &key,
+    );
+    Keystroke::parse_with_os(&chord, OperatingSystem::Mac)
+        .is_ok()
+        .then_some(chord)
+}
+
+fn spelled(control: bool, option: bool, shift: bool, command: bool, key: &str) -> String {
     let mut chord = String::new();
     for (on, name) in [
-        (shortcut.control, "ctrl-"),
-        (shortcut.option, "alt-"),
-        (shortcut.shift, "shift-"),
-        (shortcut.command, "cmd-"),
+        (control, "ctrl-"),
+        (option, "alt-"),
+        (shift, "shift-"),
+        (command, "cmd-"),
     ] {
         if on {
             chord.push_str(name);
         }
     }
-    chord.push_str(&key);
-    Keystroke::parse_with_os(&chord, OperatingSystem::Mac)
-        .is_ok()
-        .then_some(chord)
+    chord.push_str(key);
+    chord
 }
 
 /// Whether a recorded chord can be a shortcut (legacy: at least Command,
@@ -317,10 +389,19 @@ pub(super) fn clear(preferences: &mut ShortcutPreferences, id: &str) {
 }
 
 /// The chord each rebindable action has in the app keymap now.
+type Chords = BTreeMap<&'static str, Option<String>>;
+
 #[derive(Clone)]
-struct Applied(BTreeMap<&'static str, Option<String>>);
+struct Applied(Chords);
 
 impl Global for Applied {}
+
+fn applied_chord<'a>(applied: &'a Chords, entry: &'a Rebindable) -> Option<&'a str> {
+    match applied.get(entry.id) {
+        Some(chord) => chord.as_deref(),
+        None => Some(entry.default),
+    }
+}
 
 /// Whether Rename Panel still has the Browser's reload key, Command-R.
 pub(super) fn renames_with_reload_key(cx: &App) -> bool {
@@ -329,37 +410,78 @@ pub(super) fn renames_with_reload_key(cx: &App) -> bool {
         .is_none_or(|chord| chord.as_deref() == Some("cmd-r"))
 }
 
+/// The canvas action `stroke` runs now.
+pub(super) fn canvas_action(stroke: &Keystroke, cx: &App) -> Option<&'static CanvasActionSpec> {
+    static DEFAULTS: Chords = Chords::new();
+    let applied = cx
+        .try_global::<Applied>()
+        .map_or(&DEFAULTS, |applied| &applied.0);
+    canvas_action_in(applied, stroke)
+}
+
+/// An action's own key first, then the fixed aliases of the bound actions.
+fn canvas_action_in(applied: &Chords, stroke: &Keystroke) -> Option<&'static CanvasActionSpec> {
+    let pressed = spelled(
+        stroke.modifiers.control,
+        stroke.modifiers.alt,
+        stroke.modifiers.shift,
+        stroke.modifiers.platform,
+        &stroke.key,
+    );
+    let bound: Vec<_> = REBINDABLE
+        .iter()
+        .filter_map(|entry| match entry.runs {
+            Runs::Canvas(spec) => Some((spec, applied_chord(applied, entry)?)),
+            Runs::Shell(_) => None,
+        })
+        .collect();
+    bound
+        .iter()
+        .find(|(_, chord)| *chord == pressed)
+        .or_else(|| {
+            bound
+                .iter()
+                .find(|(spec, _)| aliases(spec).any(|alias| alias == pressed))
+        })
+        .map(|(spec, _)| *spec)
+}
+
 /// The keymap changes that move each action from `applied` to what
-/// `preferences` asks: the old chord is unbound for that action, the new
-/// one bound after it, so it takes precedence.
-fn changes(
-    applied: &mut BTreeMap<&'static str, Option<String>>,
-    preferences: &ShortcutPreferences,
-) -> Vec<KeyBinding> {
+/// `preferences` asks. The old chords go first, because an `Unbind` also
+/// takes the same kind of action off a chord another entry just got; every
+/// action that has such a chord is bound again after it.
+fn changes(applied: &mut Chords, preferences: &ShortcutPreferences) -> Vec<KeyBinding> {
     let mut bindings = Vec::new();
-    for entry in REBINDABLE {
+    let mut moved = BTreeSet::new();
+    let mut freed = BTreeSet::new();
+    for entry in REBINDABLE.iter() {
         let wanted = resolved(entry, preferences);
-        let current = applied
-            .get(entry.id)
-            .cloned()
-            .unwrap_or_else(|| Some(entry.default.to_owned()));
-        if wanted == current {
+        let current = applied_chord(applied, entry).map(interned);
+        if wanted.as_deref() == current {
             continue;
         }
-        if let Some(current) = &current {
-            bindings.push(KeyBinding::new(
-                interned(current),
-                Unbind(entry.action().name().into()),
-                None,
-            ));
-        }
-        if let Some(wanted) = &wanted {
-            bindings.push((entry.bind)(interned(wanted)));
-            if entry.id == "renamePanel" {
-                bindings.push(rename_menu_label(interned(wanted)));
+        if let Some(current) = current {
+            for (chord, binding) in entry.bindings(current) {
+                let unbind = Unbind(binding.action().name().into());
+                bindings.push(KeyBinding::new(chord, unbind, None));
             }
+            freed.insert(current);
         }
+        moved.insert(entry.id);
         applied.insert(entry.id, wanted);
+    }
+    for entry in REBINDABLE.iter() {
+        if let Some(chord) = applied_chord(applied, entry)
+            && (moved.contains(entry.id) || freed.contains(chord))
+        {
+            let chord = interned(chord);
+            bindings.extend(
+                entry
+                    .bindings(chord)
+                    .into_iter()
+                    .map(|(_, binding)| binding),
+            );
+        }
     }
     bindings
 }
@@ -381,7 +503,13 @@ pub(super) fn apply(preferences: &ShortcutPreferences, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{AsKeystroke, KeyContext, Keymap};
+    use gpui_kit::{Action, AsKeystroke, KeyContext, Keymap};
+
+    impl Rebindable {
+        fn action(&self) -> Box<dyn Action> {
+            self.bindings(self.default)[0].1.action().boxed_clone()
+        }
+    }
 
     fn keystroke(chord: &str) -> Keystroke {
         Keystroke::parse_with_os(chord, OperatingSystem::Mac).unwrap()
@@ -399,15 +527,19 @@ mod tests {
     fn defaults() -> Keymap {
         let mut bindings: Vec<KeyBinding> = super::super::palette::shell_key_bindings().into();
         bindings.extend(super::super::app_menu::key_bindings());
+        bindings.extend(canvas_key_bindings());
         Keymap::new(bindings)
     }
 
     #[test]
     fn every_default_is_what_the_shell_binds_at_launch() {
         let keymap = defaults();
-        for entry in REBINDABLE {
+        for entry in REBINDABLE.iter() {
+            let keystroke = keystroke(entry.default);
             assert!(
-                runs(&keymap, entry.default, entry.action().as_ref()),
+                keymap
+                    .bindings_for_action(entry.action().as_ref())
+                    .any(|binding| binding.keystrokes()[0].as_keystroke() == &keystroke),
                 "{} is not bound to {}",
                 entry.id,
                 entry.default
@@ -462,6 +594,97 @@ mod tests {
         clear(&mut preferences, "renamePanel");
         keymap.add_bindings(changes(&mut applied, &preferences));
         assert_eq!(label(&keymap), None);
+    }
+
+    fn record(preferences: &mut ShortcutPreferences, id: &str, chord: &str) {
+        set(preferences, id, stored(&keystroke(chord)));
+    }
+
+    fn canvas_id(applied: &Chords, chord: &str) -> Option<&'static str> {
+        canvas_action_in(applied, &keystroke(chord)).map(|spec| spec.id)
+    }
+
+    /// The keys a person sees in the menu bar and the palette.
+    fn label(keymap: &Keymap, id: &str) -> Option<String> {
+        let entry = REBINDABLE.iter().find(|entry| entry.id == id).unwrap();
+        keymap
+            .bindings_for_action(entry.action().as_ref())
+            .next_back()
+            .map(|binding| binding.keystrokes()[0].as_keystroke().key.clone())
+    }
+
+    #[test]
+    fn a_recorded_zoom_key_replaces_the_default_on_the_canvas_in_the_menu_and_in_a_browser() {
+        let page_takes = |keymap: &Keymap, chord: &str| {
+            let browser = ["Workspace", "CateBrowserPanel"]
+                .map(|context| KeyContext::parse(context).unwrap());
+            !keymap
+                .bindings_for_input(&[keystroke(chord)], &browser)
+                .0
+                .is_empty()
+        };
+        let mut preferences = ShortcutPreferences::default();
+        record(&mut preferences, "zoomIn", "cmd-j");
+        let mut keymap = defaults();
+        let mut applied = Chords::new();
+        assert_eq!(canvas_id(&applied, "cmd-="), Some("zoomIn"));
+        assert!(page_takes(&keymap, "cmd-=") && !page_takes(&keymap, "cmd-j"));
+
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert_eq!(canvas_id(&applied, "cmd-j"), Some("zoomIn"));
+        assert_eq!(canvas_id(&applied, "cmd-="), None);
+        assert_eq!(label(&keymap, "zoomIn").as_deref(), Some("j"));
+        assert!(page_takes(&keymap, "cmd-j") && !page_takes(&keymap, "cmd-="));
+        // The aliases answer while the action has a key.
+        assert_eq!(canvas_id(&applied, "cmd-+"), Some("zoomIn"));
+        assert!(page_takes(&keymap, "cmd-+"));
+
+        clear(&mut preferences, "zoomIn");
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        for chord in ["cmd-j", "cmd-=", "cmd-+", "shift-cmd-="] {
+            assert_eq!(canvas_id(&applied, chord), None, "{chord}");
+            assert!(!page_takes(&keymap, chord), "{chord}");
+        }
+        assert_eq!(label(&keymap, "zoomIn"), None);
+
+        record(&mut preferences, "zoomIn", "cmd-=");
+        assert!(preferences.custom.is_empty());
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert_eq!(canvas_id(&applied, "cmd-+"), Some("zoomIn"));
+        assert_eq!(label(&keymap, "zoomIn").as_deref(), Some("="));
+        assert!(page_takes(&keymap, "cmd-=") && page_takes(&keymap, "cmd-+"));
+    }
+
+    #[test]
+    fn another_canvas_action_can_take_a_zoom_alias() {
+        let mut preferences = ShortcutPreferences::default();
+        record(&mut preferences, "tidyGrid", "cmd-+");
+        let mut applied = Chords::new();
+        let _ = changes(&mut applied, &preferences);
+        assert_eq!(canvas_id(&applied, "cmd-+"), Some("tidyGrid"));
+        assert_eq!(canvas_id(&applied, "cmd-="), Some("zoomIn"));
+        assert_eq!(canvas_id(&applied, "cmd-g"), None);
+    }
+
+    #[test]
+    fn two_actions_can_swap_their_keys() {
+        let terminal = canvas(CanvasCommand::NewTerminal);
+        let files = canvas(CanvasCommand::NewFilesPanel);
+        let mut preferences = ShortcutPreferences::default();
+        record(&mut preferences, "panel.new.terminal", "cmd-n");
+        record(&mut preferences, "panel.new.editor", "cmd-t");
+        let mut keymap = defaults();
+        let mut applied = Chords::new();
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert!(runs(&keymap, "cmd-n", &terminal) && runs(&keymap, "cmd-t", &files));
+
+        // One of two actions on the same key moves away; the other keeps it.
+        record(&mut preferences, "panel.new.editor", "cmd-n");
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        record(&mut preferences, "panel.new.terminal", "cmd-t");
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert!(runs(&keymap, "cmd-n", &files) && runs(&keymap, "cmd-t", &terminal));
+        assert!(!runs(&keymap, "cmd-n", &terminal));
     }
 
     #[test]

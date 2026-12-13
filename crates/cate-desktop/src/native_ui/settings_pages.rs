@@ -608,7 +608,7 @@ impl WorkspacesView {
     /// The Shortcuts page (legacy `ShortcutsPage`), folded behind "Show
     /// all" like legacy: each rebindable action records a new chord
     /// (Escape cancels), disables or resets it; the menu bar's other keys
-    /// (system commands and canvas keys) are listed read-only after them.
+    /// (system commands) are listed read-only after them.
     pub(super) fn shortcuts_page(&self, cx: &Context<Self>) -> AnyElement {
         use super::shortcuts::{REBINDABLE, resolved};
         let theme = cx.cate().app.clone();

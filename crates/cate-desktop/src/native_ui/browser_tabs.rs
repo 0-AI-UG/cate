@@ -7,7 +7,7 @@ use super::{
 use crate::native_ui::design::ui_px;
 use cate_model::{
     BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTab, BrowserTabOperation, BrowserZoom,
-    MAX_BROWSER_TABS, PanelId,
+    MAX_BROWSER_TABS, PanelId, interaction::CanvasAction,
 };
 use cate_protocol::browser_host::PageHistoryState;
 use gpui_kit::{
@@ -46,15 +46,22 @@ actions!(
     ]
 );
 
-/// A focused Browser claims page zoom, as legacy Cmd+=/- zoomed the page, not the canvas.
-fn bindings() -> [KeyBinding; 6] {
+/// A focused Browser claims the canvas zoom keys: they zoom the page.
+pub(super) fn zoom_binding(action: CanvasAction, key: &'static str) -> Option<KeyBinding> {
+    let context = Some(BROWSER_CONTEXT);
+    match action {
+        CanvasAction::ZoomIn => Some(KeyBinding::new(key, ZoomInPage, context)),
+        CanvasAction::ZoomOut => Some(KeyBinding::new(key, ZoomOutPage, context)),
+        CanvasAction::ZoomReset => Some(KeyBinding::new(key, ResetPageZoom, context)),
+        _ => None,
+    }
+}
+
+fn bindings() -> [KeyBinding; 3] {
     [
         KeyBinding::new("cmd-l", FocusAddress, Some(BROWSER_CONTEXT)),
         KeyBinding::new("cmd-r", ReloadPage, Some(BROWSER_CONTEXT)),
         KeyBinding::new("cmd-shift-r", ForceReloadPage, Some(BROWSER_CONTEXT)),
-        KeyBinding::new("cmd-=", ZoomInPage, Some(BROWSER_CONTEXT)),
-        KeyBinding::new("cmd--", ZoomOutPage, Some(BROWSER_CONTEXT)),
-        KeyBinding::new("cmd-0", ResetPageZoom, Some(BROWSER_CONTEXT)),
     ]
 }
 
@@ -760,10 +767,10 @@ mod tests {
 
     #[test]
     fn the_focused_browser_claims_its_page_zoom_shortcuts() {
-        let keymap = Keymap::new(bindings().to_vec());
+        let keymap = Keymap::new(super::super::shortcuts::canvas_key_bindings());
         let root = KeyContext::parse("Root").unwrap();
         let browser = KeyContext::parse(BROWSER_CONTEXT).unwrap();
-        for key in ["cmd-=", "cmd--", "cmd-0"] {
+        for key in ["cmd-=", "cmd-+", "shift-cmd-=", "cmd--", "cmd-0"] {
             let stroke = [Keystroke::parse(key).unwrap()];
             let (outside, pending) =
                 keymap.bindings_for_input(&stroke, std::slice::from_ref(&root));

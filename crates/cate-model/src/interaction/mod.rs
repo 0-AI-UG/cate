@@ -58,33 +58,72 @@ pub enum CanvasAction {
 
 pub struct CanvasActionSpec {
     pub action: CanvasAction,
+    /// The id a custom shortcut is stored under.
+    pub id: &'static str,
     pub title: &'static str,
     pub key: Shortcut,
-    /// Further fixed keys that also run the action.
+    /// Further fixed keys that also run the action while it is bound.
     pub aliases: &'static [Shortcut],
-    /// A panel that owns the keyboard (a terminal) or a text field keeps the key.
+    /// A panel that owns the keyboard (a terminal) keeps the key.
     pub yields_to_keyboard_owner: bool,
+    /// A focused text field or web page keeps the key.
+    pub yields_to_text: bool,
+    /// A held key runs the action once.
+    pub no_repeat: bool,
+}
+
+impl CanvasActionSpec {
+    const fn yields_to_owner(self) -> Self {
+        Self {
+            yields_to_keyboard_owner: true,
+            ..self
+        }
+    }
+    const fn yields_to_text(self) -> Self {
+        Self {
+            yields_to_text: true,
+            ..self
+        }
+    }
+    const fn no_repeat(self) -> Self {
+        Self {
+            no_repeat: true,
+            ..self
+        }
+    }
 }
 
 const fn spec(
     action: CanvasAction,
+    id: &'static str,
     title: &'static str,
     key: Shortcut,
-    yields_to_keyboard_owner: bool,
 ) -> CanvasActionSpec {
     CanvasActionSpec {
         action,
+        id,
         title,
         key,
         aliases: &[],
-        yields_to_keyboard_owner,
+        yields_to_keyboard_owner: false,
+        yields_to_text: false,
+        no_repeat: false,
     }
 }
 
-const fn shift(key: &'static str) -> Shortcut {
+const fn shift(key: Shortcut) -> Shortcut {
+    Shortcut { shift: true, ..key }
+}
+const fn option(key: Shortcut) -> Shortcut {
     Shortcut {
-        shift: true,
-        ..self::key(key)
+        option: true,
+        ..key
+    }
+}
+const fn control(key: Shortcut) -> Shortcut {
+    Shortcut {
+        control: true,
+        ..key
     }
 }
 
@@ -93,132 +132,127 @@ pub const CANVAS_ACTIONS: &[CanvasActionSpec] = {
     use CanvasAction::*;
     &[
         CanvasActionSpec {
-            aliases: &[
-                Shortcut {
-                    shift: true,
-                    ..command("=")
-                },
-                command("+"),
-            ],
-            ..spec(ZoomIn, "Zoom In", command("="), false)
+            aliases: &[shift(command("=")), command("+")],
+            ..spec(ZoomIn, "zoomIn", "Zoom In", command("="))
         },
-        spec(ZoomOut, "Zoom Out", command("-"), false),
-        spec(ZoomReset, "Reset Zoom", command("0"), false),
-        spec(ZoomToFit, "Zoom to Fit", command("1"), false),
-        spec(ZoomToSelection, "Zoom to Selection", command("2"), false),
+        spec(ZoomOut, "zoomOut", "Zoom Out", command("-")),
+        spec(ZoomReset, "zoomReset", "Reset Zoom", command("0")),
+        spec(ZoomToFit, "zoomToFit", "Zoom to Fit", command("1")),
         spec(
-            FocusNext,
-            "Next Panel",
-            Shortcut {
-                control: true,
-                ..key("tab")
-            },
-            false,
+            ZoomToSelection,
+            "zoomToSelection",
+            "Zoom to Selection",
+            command("2"),
         ),
+        spec(FocusNext, "focusNext", "Next Panel", control(key("tab"))),
         spec(
             FocusPrevious,
+            "focusPrevious",
             "Previous Panel",
-            Shortcut {
-                control: true,
-                shift: true,
-                ..key("tab")
-            },
-            false,
+            control(shift(key("tab"))),
         ),
         spec(
             AutoLayout,
+            "autoLayout",
             "Auto Layout Canvas",
-            Shortcut {
-                shift: true,
-                ..command("l")
-            },
-            false,
-        ),
+            shift(command("l")),
+        )
+        .yields_to_text(),
         spec(
             TidyGrid,
+            "tidyGrid",
             "Tidy Selected Panels into Grid",
             command("g"),
-            true,
-        ),
-        spec(NavigateUp, "Navigate to Panel Above", command("up"), false),
+        )
+        .yields_to_owner()
+        .yields_to_text(),
+        // Command-arrows are line start and end in a shell and in text.
+        spec(
+            NavigateUp,
+            "navigateUp",
+            "Navigate to Panel Above",
+            command("up"),
+        )
+        .yields_to_owner()
+        .yields_to_text(),
         spec(
             NavigateDown,
+            "navigateDown",
             "Navigate to Panel Below",
             command("down"),
-            false,
-        ),
+        )
+        .yields_to_owner()
+        .yields_to_text(),
         spec(
             NavigateLeft,
+            "navigateLeft",
             "Navigate to Panel Left",
             command("left"),
-            false,
-        ),
+        )
+        .yields_to_owner()
+        .yields_to_text(),
         spec(
             NavigateRight,
+            "navigateRight",
             "Navigate to Panel Right",
             command("right"),
-            false,
-        ),
-        spec(PanUp, "Pan Canvas Up", shift("up"), true),
-        spec(PanDown, "Pan Canvas Down", shift("down"), true),
-        spec(PanLeft, "Pan Canvas Left", shift("left"), true),
-        spec(PanRight, "Pan Canvas Right", shift("right"), true),
+        )
+        .yields_to_owner()
+        .yields_to_text(),
+        spec(PanUp, "panUp", "Pan Canvas Up", shift(key("up"))).yields_to_text(),
+        spec(PanDown, "panDown", "Pan Canvas Down", shift(key("down"))).yields_to_text(),
+        spec(PanLeft, "panLeft", "Pan Canvas Left", shift(key("left"))).yields_to_text(),
+        spec(
+            PanRight,
+            "panRight",
+            "Pan Canvas Right",
+            shift(key("right")),
+        )
+        .yields_to_text(),
         spec(
             DeleteNode,
+            "deleteNode",
             "Delete Focused Panel",
             command("backspace"),
-            true,
-        ),
+        )
+        .yields_to_owner()
+        .yields_to_text()
+        .no_repeat(),
         spec(
             ToggleMinimap,
+            "toggleMinimap",
             "Toggle Minimap",
-            Shortcut {
-                shift: true,
-                ..command("m")
-            },
-            false,
+            shift(command("m")),
         ),
-        // Control-Space is safe while typing (legacy); Shift-Space swallowed spaces.
+        // Control-Space is a shell's NUL and an editor's suggestions;
+        // Shift-Space swallowed spaces.
         spec(
             ToggleTool,
+            "toggleTool",
             "Toggle Select / Hand Tool",
-            Shortcut {
-                control: true,
-                ..key("space")
-            },
-            false,
-        ),
+            control(key("space")),
+        )
+        .yields_to_owner()
+        .yields_to_text()
+        .no_repeat(),
         spec(
             SelectTool,
+            "selectTool",
             "Select Tool",
-            Shortcut {
-                option: true,
-                ..command("1")
-            },
-            false,
+            option(command("1")),
         ),
-        spec(
-            HandTool,
-            "Hand Tool",
-            Shortcut {
-                option: true,
-                ..command("2")
-            },
-            false,
-        ),
+        spec(HandTool, "handTool", "Hand Tool", option(command("2"))),
         spec(
             ToggleCanvasToolbar,
+            "toggleCanvasToolbar",
             "Expand / Collapse Canvas Toolbar",
-            Shortcut {
-                option: true,
-                ..command("b")
-            },
-            false,
-        ),
+            option(command("b")),
+        )
+        .no_repeat(),
     ]
 };
 
-/// The action a key press runs, if any.
+/// The action a key press runs by default, if any.
 pub fn canvas_action(
     key: &str,
     command: bool,
@@ -286,7 +320,7 @@ mod tests {
         assert_eq!(action(command("+")), Some(CanvasAction::ZoomIn));
         assert_eq!(action(command("1")), Some(CanvasAction::ZoomToFit));
         assert_eq!(action(command("up")), Some(CanvasAction::NavigateUp));
-        assert_eq!(action(shift("left")), Some(CanvasAction::PanLeft));
+        assert_eq!(action(shift(key("left"))), Some(CanvasAction::PanLeft));
         assert_eq!(
             action(Shortcut {
                 control: true,
@@ -326,8 +360,39 @@ mod tests {
         assert_eq!(action(key("space")), None);
         assert_eq!(action(key("up")), None);
         assert_eq!(action(command("z")), None);
-        let pan = find(shift("up")).unwrap();
-        assert!(pan.yields_to_keyboard_owner);
-        assert!(!find(command("0")).unwrap().yields_to_keyboard_owner);
+    }
+
+    /// Which keys a terminal, a text field and key repeat keep, as Electron
+    /// declares them.
+    #[test]
+    fn canvas_actions_yield_their_keys_like_electron() {
+        let ids = |keeps: fn(&CanvasActionSpec) -> bool| {
+            CANVAS_ACTIONS
+                .iter()
+                .filter(|spec| keeps(spec))
+                .map(|spec| spec.id)
+                .collect::<Vec<_>>()
+        };
+        let arrows = [
+            "navigateUp",
+            "navigateDown",
+            "navigateLeft",
+            "navigateRight",
+        ];
+        let owner = [&["tidyGrid"][..], &arrows, &["deleteNode", "toggleTool"]].concat();
+        assert_eq!(ids(|spec| spec.yields_to_keyboard_owner), owner);
+        let pans = ["panUp", "panDown", "panLeft", "panRight"];
+        let text = [
+            &["autoLayout", "tidyGrid"][..],
+            &arrows,
+            &pans,
+            &["deleteNode", "toggleTool"],
+        ]
+        .concat();
+        assert_eq!(ids(|spec| spec.yields_to_text), text);
+        assert_eq!(
+            ids(|spec| spec.no_repeat),
+            ["deleteNode", "toggleTool", "toggleCanvasToolbar"]
+        );
     }
 }

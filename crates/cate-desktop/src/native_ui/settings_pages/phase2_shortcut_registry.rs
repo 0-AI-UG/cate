@@ -1,7 +1,7 @@
 use super::shortcuts;
 use crate::native_ui::app_menu::{NextWorkspace, menus};
 use cate_foundation::JsonStore;
-use cate_model::{interaction::canvas_action, settings::SettingsTable};
+use cate_model::settings::SettingsTable;
 use cate_test_support::TestRun;
 use gpui_kit::{KeyBinding, KeyContext, Keymap, Keystroke};
 use serde_json::{Value, json};
@@ -54,13 +54,20 @@ fn a_stored_arrow_glyph_matches_the_native_right_arrow_event() {
 }
 
 #[test]
-#[ignore = "gap: native-shortcut-registry-does-not-disable-a-cleared-canvas-binding"]
 fn a_valid_empty_toggle_tool_override_disables_its_native_default() {
+    use crate::native_ui::shortcuts::{REBINDABLE, resolved};
+    use cate_desktop::ShortcutPreferences;
+
     let values = shortcut_values(json!({"toggleTool": stored("", false, false, false)}));
     assert_eq!(values["toggleTool"]["key"], "");
-    let matched = canvas_action("space", false, false, false, true).map(|bound| bound.action);
+    let preferences = ShortcutPreferences {
+        custom: serde_json::from_value(values).unwrap(),
+    };
+    let toggle = REBINDABLE.iter().find(|entry| entry.id == "toggleTool");
+    assert_eq!(toggle.unwrap().default, "ctrl-space");
     assert_eq!(
-        matched, None,
+        resolved(toggle.unwrap(), &preferences),
+        None,
         "explicitly cleared Toggle Tool should stop matching Control-Space"
     );
 }
@@ -95,7 +102,6 @@ fn a_private_shortcut_document_retains_unknown_actions_and_explicit_empty_bindin
 }
 
 #[test]
-#[ignore = "gap: native-shortcut-storage-does-not-elide-default-bindings"]
 fn restoring_shortcut_defaults_persists_only_the_unknown_action_override() {
     use crate::native_ui::shortcuts::{clear, set, stored};
     use cate_desktop::ShortcutPreferences;
@@ -140,7 +146,6 @@ fn the_native_shortcut_projection_changes_when_its_keymap_changes() {
 }
 
 #[test]
-#[ignore = "gap: native-shortcut-settings-edits-do-not-reach-registry"]
 fn a_shortcut_settings_edit_updates_the_native_projection_without_an_unrelated_change() {
     use crate::native_ui::shortcuts::{REBINDABLE, resolved, set, stored};
     use cate_desktop::ShortcutPreferences;

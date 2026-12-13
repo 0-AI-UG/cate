@@ -84,24 +84,19 @@ pub(super) fn install(cx: &mut App) {
         }
     });
     cx.bind_keys(key_bindings());
-    cx.bind_keys(MENU_CANVAS_ACTIONS.map(|(_, action, key)| {
-        KeyBinding::new(
-            key,
-            canvas(CanvasCommand::Action(action)),
-            Some(MENU_LABEL_ONLY),
-        )
-    }));
+    cx.bind_keys(super::shortcuts::canvas_key_bindings());
     cx.set_menus(menus());
 }
 
 /// Shows `key` beside Rename Panel in the menu bar. The item is not what the
 /// key runs, because a Browser keeps the key but not the pick.
 pub(super) fn rename_menu_label(key: &'static str) -> KeyBinding {
-    KeyBinding::new(
-        key,
-        canvas(CanvasCommand::PickRename),
-        Some(MENU_LABEL_ONLY),
-    )
+    menu_label(key, canvas(CanvasCommand::PickRename))
+}
+
+/// Shows `key` beside the items that run `command`, without binding it.
+pub(super) fn menu_label(key: &'static str, command: RunCommand) -> KeyBinding {
+    KeyBinding::new(key, command, Some(MENU_LABEL_ONLY))
 }
 
 /// The app's own shortcuts (legacy `BUILTIN_ACTIONS` keys).
@@ -259,15 +254,15 @@ fn panel(action: PanelAction) -> RunCommand {
     canvas(CanvasCommand::Panel(action))
 }
 
-/// The canvas actions of the View and Go menus, with the keys they show.
-const MENU_CANVAS_ACTIONS: [(&str, CanvasAction, &str); 7] = [
-    ("View", CanvasAction::ZoomIn, "cmd-="),
-    ("View", CanvasAction::ZoomOut, "cmd--"),
-    ("View", CanvasAction::ZoomReset, "cmd-0"),
-    ("View", CanvasAction::ZoomToFit, "cmd-1"),
-    ("View", CanvasAction::ToggleMinimap, "shift-cmd-m"),
-    ("Go", CanvasAction::FocusNext, "ctrl-tab"),
-    ("Go", CanvasAction::FocusPrevious, "ctrl-shift-tab"),
+/// The canvas actions of the View and Go menus.
+const MENU_CANVAS_ACTIONS: [(&str, CanvasAction); 7] = [
+    ("View", CanvasAction::ZoomIn),
+    ("View", CanvasAction::ZoomOut),
+    ("View", CanvasAction::ZoomReset),
+    ("View", CanvasAction::ZoomToFit),
+    ("View", CanvasAction::ToggleMinimap),
+    ("Go", CanvasAction::FocusNext),
+    ("Go", CanvasAction::FocusPrevious),
 ];
 
 /// The menu bar in legacy order: App, File, Edit, View, Go, Panel, Window,
@@ -283,8 +278,8 @@ pub(super) fn menus() -> Vec<Menu> {
     let canvas_actions = |menu: &str| {
         MENU_CANVAS_ACTIONS
             .iter()
-            .filter(move |(name, ..)| *name == menu)
-            .map(|(_, action, _)| canvas_item(CanvasCommand::Action(*action)))
+            .filter(move |(name, _)| *name == menu)
+            .map(|(_, action)| canvas_item(CanvasCommand::Action(*action)))
             .collect::<Vec<_>>()
     };
     vec![

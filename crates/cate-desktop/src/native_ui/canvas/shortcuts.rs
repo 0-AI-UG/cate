@@ -1,35 +1,27 @@
 //! Runs the canvas actions of the shared registry from key presses.
 
-use super::{WorkspaceCanvas, canvas_bounds, tools::CanvasTool};
+use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, canvas_bounds, tools::CanvasTool};
+use crate::native_ui::shortcuts::canvas_action;
 use cate_desktop::{CanvasArrangement, CanvasDirection, CanvasViewport};
 use cate_model::{
-    Canvas, Dock, NodeId, PanelId, PanelKind, Point, Rect,
-    interaction::{CanvasAction, canvas_action},
+    Canvas, Dock, NodeId, PanelId, PanelKind, Point, Rect, interaction::CanvasAction,
 };
-use gpui_kit::{Context, KeyDownEvent, Window};
+use gpui_kit::{Context, KeyContext, KeyDownEvent, Window};
 use std::collections::BTreeSet;
 
 /// Screen points one pan key moves the canvas.
 const PAN_STEP: f64 = 100.0;
 
 impl WorkspaceCanvas {
-    /// Runs the canvas action bound to the key. A focused terminal keeps the
-    /// keys of actions that yield to the keyboard owner.
+    /// Runs the canvas action bound to the key, unless it yields to the
+    /// focused terminal, text field or web page.
     pub(super) fn canvas_shortcut(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let keystroke = &event.keystroke;
-        let modifiers = &keystroke.modifiers;
-        let Some(spec) = canvas_action(
-            &keystroke.key,
-            modifiers.platform,
-            modifiers.shift,
-            modifiers.alt,
-            modifiers.control,
-        ) else {
+        let Some(spec) = canvas_action(&event.keystroke, cx) else {
             return false;
         };
         if self.claimed(spec.action, window, cx) {
@@ -38,10 +30,11 @@ impl WorkspaceCanvas {
         }
         if self.canvas().is_none()
             || (spec.yields_to_keyboard_owner && self.terminal_focus.is_some())
+            || (spec.yields_to_text && text_focused(&window.context_stack()))
         {
             return false;
         }
-        if spec.action == CanvasAction::ToggleTool && event.is_held {
+        if spec.no_repeat && event.is_held {
             cx.stop_propagation();
             return true;
         }
@@ -305,6 +298,13 @@ impl WorkspaceCanvas {
     }
 }
 
+/// Whether a text field or a web page has the keyboard.
+fn text_focused(contexts: &[KeyContext]) -> bool {
+    contexts
+        .iter()
+        .any(|context| context.contains("Input") || context.contains(KEYBOARD_CONTEXT))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlainKey {
     ToggleTool,
@@ -367,6 +367,23 @@ mod tests {
         assert_eq!(plain_key("backspace", true, true), None);
         assert_eq!(plain_key("enter", false, false), Some(PlainKey::Activate));
         assert_eq!(plain_key("enter", true, true), None);
+    }
+
+    #[test]
+    fn text_fields_and_pages_keep_the_keys_that_yield_to_text() {
+        let stack = |names: &[&str]| -> Vec<_> {
+            names
+                .iter()
+                .map(|name| KeyContext::parse(name).unwrap())
+                .collect()
+        };
+        assert!(text_focused(&stack(&["Workspace", "Input"])));
+        assert!(text_focused(&stack(&[
+            "CateBrowserPanel",
+            KEYBOARD_CONTEXT
+        ])));
+        assert!(!text_focused(&stack(&["Workspace", "CateBrowserPanel"])));
+        assert!(!text_focused(&[]));
     }
 
     #[test]
