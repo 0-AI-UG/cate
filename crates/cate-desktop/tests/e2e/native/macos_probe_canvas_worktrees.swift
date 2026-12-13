@@ -1069,10 +1069,13 @@ extension MacOSProbeInput {
         }
         _ = try await desktopControl("one.txt", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let before = try snapshot()
-        try await pressDesktopControl("Review with…", app: app, pid: pid, until: deadline)
+        // The dropdown wrapper opens on mouse-down rather than the trigger's AXPress.
+        let trigger = try await desktopControl("Review with…", role: kAXButtonRole,
+                                               app: app, pid: pid, until: deadline)
+        try clickRepositoryFixture(trigger.element, pid: pid)
         let provider = try await desktopControl("Review with Codex", role: kAXMenuItemRole,
                                                 app: app, pid: pid, until: deadline)
-        try press(provider.element, until: deadline, name: "Review with fixture Codex")
+        try clickRepositoryFixture(provider.element, pid: pid)
         let existing = try await desktopControl("Use Terminal", role: kAXButtonRole,
                                                 app: app, pid: pid, until: deadline)
         try press(existing.element, until: deadline, name: "Choose the existing Terminal")
