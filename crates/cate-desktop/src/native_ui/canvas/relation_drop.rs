@@ -13,8 +13,8 @@ use super::{
 use crate::native_ui::{design::ActiveCateTheme, worker::Request};
 use cate_desktop::{CanvasViewport, facing_side, placement_at_connection_end};
 use cate_model::{
-    CanvasId, DockId, EpochId, NodeId, Operation, PanelDefinition, PanelId, PanelKind,
-    PlacementTarget, Point, Rect, Relation, RelationId, SURFACE_DEFINITION, Side,
+    CanvasId, DockId, EpochId, NodeId, Operation, PanelDefinition, PanelId, PlacementTarget, Point,
+    Rect, Relation, RelationId, SURFACE_DEFINITION, Side,
 };
 use gpui_kit::{AnyElement, Context, KeyDownEvent, MouseButton, Role, Window, div, prelude::*, px};
 
@@ -158,9 +158,7 @@ impl WorkspaceCanvas {
             return;
         }
         self.select_node(Some(node));
-        if definition.kind == PanelKind::Terminal {
-            self.focus_when_opened(panel.clone());
-        }
+        self.focus_when_opened(definition.kind, &panel);
     }
 
     /// A choice key typed while the picker is open picks that type.

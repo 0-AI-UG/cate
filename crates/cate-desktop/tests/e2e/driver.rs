@@ -505,6 +505,25 @@ fn browser_address_field_takes_a_typed_address() {
     });
 }
 
+/// Like Electron, where the start page leaves the keyboard to the address.
+#[test]
+fn a_new_browser_and_a_new_tab_take_the_keyboard_in_the_address_field() {
+    let mut app = App::start("browser-open-focus", &[], None);
+    app.click("AXButton", "Browser");
+    for typed in ["first", "second"] {
+        app.wait_for("the empty address field to have the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|field| field.focused && field.value.is_empty())
+        });
+        app.text(typed);
+        app.wait_for("the address field to show the typed text", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|field| field.value == typed)
+        });
+        app.click("AXButton", "Open New Tab");
+    }
+}
+
 #[test]
 fn right_click_opens_the_menu_of_the_file_under_the_pointer() {
     let mut app = App::start("right-click", &[("notes.txt", ""), ("other.txt", "")], None);

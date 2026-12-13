@@ -46,6 +46,8 @@ pub(in crate::native_ui) struct BrowserChrome {
     /// The latest finished download save this canvas already acted on.
     handled_save: Option<u64>,
     downloads_open: Option<(AnyWindowHandle, PanelId)>,
+    /// The Browser the user just opened or added a tab to.
+    pub(in crate::native_ui::canvas) open_focus: Option<PanelId>,
 }
 
 impl WorkspaceCanvas {

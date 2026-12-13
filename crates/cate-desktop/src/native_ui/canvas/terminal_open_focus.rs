@@ -41,9 +41,12 @@ fn opened(document: &Document, panel: &PanelId, screen: bool) -> Opened {
 }
 
 impl WorkspaceCanvas {
-    /// Focuses `panel` once it shows as a terminal.
-    pub(super) fn focus_when_opened(&mut self, panel: PanelId) {
-        self.terminal_open_focus = Some(panel);
+    /// Focuses the created `panel` once it shows: a terminal's screen, or the
+    /// address of a Browser on its start page.
+    pub(super) fn focus_when_opened(&mut self, kind: PanelKind, panel: &PanelId) {
+        let opened = |wanted| (kind == wanted).then(|| panel.clone());
+        self.terminal_open_focus = opened(PanelKind::Terminal);
+        self.browser_chrome.open_focus = opened(PanelKind::Browser);
     }
 
     /// Called as a window draws: the window the user is in hands the

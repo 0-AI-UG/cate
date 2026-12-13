@@ -195,9 +195,10 @@ impl WorkspaceCanvas {
                 target,
             },
         );
-        if sent && definition.kind == PanelKind::Terminal {
-            self.focus_when_opened(id);
-        } else if sent && let Some(stack) = editor_stack {
+        if sent {
+            self.focus_when_opened(definition.kind, &id);
+        }
+        if sent && let Some(stack) = editor_stack {
             self.show_tab(&stack, &id);
             cx.notify();
         }

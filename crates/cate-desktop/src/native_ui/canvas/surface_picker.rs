@@ -76,9 +76,7 @@ impl WorkspaceCanvas {
             self.terminal_focus = None;
             self.dock_state.surface_focus = Some(id.clone());
         }
-        if definition.kind == PanelKind::Terminal {
-            self.focus_when_opened(id.clone());
-        }
+        self.focus_when_opened(definition.kind, &id);
         Some(id)
     }
 
@@ -214,9 +212,7 @@ impl WorkspaceCanvas {
         if self.dock_state.surface_focus.as_ref() == Some(panel) {
             self.dock_state.surface_focus = None;
         }
-        if definition.kind == PanelKind::Terminal {
-            self.focus_when_opened(panel.clone());
-        }
+        self.focus_when_opened(definition.kind, panel);
         cx.notify();
     }
 

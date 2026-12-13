@@ -608,6 +608,7 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         self.prepare_browser_addresses(window, cx);
+        self.apply_address_open_focus(window, cx);
         let handle = window.window_handle();
         let targets: BTreeMap<_, _> = panels
             .into_iter()
@@ -2040,6 +2041,28 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
+    /// Called as a window draws: a Browser or tab the user just opened on the
+    /// start page takes the keyboard in its address field.
+    fn apply_address_open_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.browser_chrome.open_focus.clone() else {
+            return;
+        };
+        // A created panel or tab is not in the document until its edit lands.
+        if !window.is_window_active() || self.browser_open_focus.contains_key(&panel) {
+            return;
+        }
+        let Some(state) = self.browser_state(&panel) else {
+            return;
+        };
+        self.browser_chrome.open_focus = None;
+        let selected = self.browser_selection.get(&panel).copied();
+        if browser_tabs::displayed_tab(&state, selected)
+            .is_some_and(|tab| tab.url == BROWSER_NEW_TAB_URL)
+        {
+            self.focus_browser_address(&panel, window, cx);
+        }
+    }
+
     fn focus_browser_address(
         &mut self,
         panel: &PanelId,
@@ -2208,6 +2231,9 @@ impl WorkspaceCanvas {
     }
 
     fn edit_browser(&mut self, panel: PanelId, operation: BrowserTabOperation) {
+        if let BrowserTabOperation::Open { url: None } = &operation {
+            self.browser_chrome.open_focus = Some(panel.clone());
+        }
         let sent = self.submit_browser_with_page(
             Operation::EditBrowser {
                 id: panel,
