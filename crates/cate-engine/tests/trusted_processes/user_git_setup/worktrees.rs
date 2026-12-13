@@ -174,7 +174,7 @@ async fn agree(workspace: &mut Workspace, panels: &[&PanelId]) -> BTreeMap<Panel
 
 /// Starts the shell of `panel` and types `text` as the peer's input number
 /// `sequence`. Answers the terminal.
-async fn type_into_shell(
+pub(super) async fn type_into_shell(
     workspace: &mut Workspace,
     sequence: u64,
     panel: &PanelId,

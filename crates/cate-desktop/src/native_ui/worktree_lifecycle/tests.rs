@@ -66,7 +66,7 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
     session.act(WorktreeIntent::LoadReports(
         WorktreePullRequestsRequest::default(),
     ));
-    assert!(!session.pending() && session.reports_wanted.is_some());
+    assert!(!session.working() && session.reports_wanted.is_some());
     let mut reports = Reports::default();
     let path = FilePath::Utf8("/w/topic".into());
     let missing = WorktreeId::new("gone").unwrap();
@@ -168,7 +168,7 @@ fn a_file_saved_while_closing_goes_with_the_worktree() {
 fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
     let mut session = WorktreeLifecycle::default();
     session.act(WorktreeIntent::LoadBases { fetch: false });
-    assert!(!session.pending(), "loading blocks nothing");
+    assert!(!session.working(), "loading blocks nothing");
     assert_eq!(session.bases_wanted, Some(false));
     assert!(session.screen().bases.loading);
     let list = WorktreeBases {
@@ -389,7 +389,7 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     };
     let mut session = WorktreeLifecycle::default();
     session.act(WorktreeIntent::PrepareDiscard(vec![id.clone()]));
-    assert!(session.pending());
+    assert!(session.working());
     assert_eq!(
         session.screen().busy,
         Some(WorktreeBusy::Worktree(id.clone()))
@@ -405,7 +405,7 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     let shown = confirmation();
     session.screen.confirmation = Some(Arc::clone(&shown));
     session.act(WorktreeIntent::Update(id.clone()));
-    assert!(!session.pending());
+    assert!(!session.working());
 
     let stale = confirmation();
     session.act(WorktreeIntent::Confirm(
@@ -413,7 +413,7 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
         CloseAnswers::new(),
     ));
     assert!(
-        !session.pending(),
+        !session.working(),
         "only the shown confirmation is answered"
     );
     session.act(WorktreeIntent::Confirm(

@@ -3,6 +3,7 @@ mod agent_spawn;
 mod agent_threads;
 mod app_menu;
 mod app_updates;
+mod background;
 mod browser_downloads;
 mod browser_favicons;
 mod browser_session;

@@ -545,8 +545,17 @@ Executable preview content is inert. Trust is enforced inside the owning runtime
 services, including in-process calls. Revocation terminates active processes,
 revokes their API tokens and stops trusted background work. One workspace trust
 decision applies to every client.
-Foreground repository, content-search, and skill requests use bounded waiting
-for the trust worker. They revalidate trust before starting native work.
+Foreground content-search and skill requests use bounded waiting for the trust
+worker. They revalidate trust before starting native work.
+Repository work holds neither the trust worker nor its lock while Git runs. The
+runtime checks trust and the workspace folder on that worker, releases it, runs
+the work, and checks the folder again there before it answers. One repository
+change runs at a time per workspace and later ones wait; reads, terminals,
+typing, launches and file edits go on beside it. Git with the user's setup runs
+under the trust grant it was admitted with. Ending that grant stops its process
+groups and starts no further Git for it, not even to take a merge back: such a
+merge stays in the checkout and the answer says so. A trust change is complete
+only after those processes ended.
 Idle background observers yield the worker. Trusted startup and successful
 trust or skill-policy transitions reconcile the eligible skill state.
 
@@ -1016,6 +1025,9 @@ the checkout and publishes its Ready record. A checkout that Git or `gh` could
 not finish is taken back; one whose post-checkout hook failed is kept and the
 hook's message shown. `.cate/.gitignore` is written once and never replaced. A
 host without a login shell refuses to start a worktree this way.
+Git runs here without the document's worktree reservation, which terminals in
+other worktrees need. The runtime takes it only to read the known worktrees and
+to publish the new record.
 While the menu is open, the runtime reports each checkout's Git status and, in a
 separate answer, the pull request `gh` finds for its branch or recorded number.
 Publishing a branch pushes it to `origin` by name with the user's Git. Creating a

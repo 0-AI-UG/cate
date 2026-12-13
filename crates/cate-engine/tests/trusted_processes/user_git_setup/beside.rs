@@ -1,0 +1,241 @@
+//! What goes on in a workspace while its Git waits for the user's hook.
+use super::{
+    NOTES, Workspace, call,
+    commits::install_hook,
+    run,
+    worktree_merges::{HOOKED, Topic, commit, primary_state},
+    worktrees::{open, type_into_shell},
+};
+use crate::{ScreenPeer, screen_offer, session_catalog, terminal_command};
+use cate_model::{PanelId, PanelKind, TextEdit};
+use cate_protocol::{
+    Reply, RpcErrorCode, RpcMethod,
+    file_rpc::{self, FilePath, text},
+    repository_rpc::{
+        Branches, MergeWorktree, StartWorktree, StartWorktreeRequest, Status, WorktreeBase,
+    },
+    screen_rpc::ScreenNext,
+    terminal_rpc::{SessionState, TerminalAction, TerminalCommand},
+    trust_rpc,
+};
+use std::{fs, path::Path, process::Command, time::Duration};
+use tokio::time::{sleep, timeout};
+
+/// Names its process and waits for the test.
+const HELD: &str = "echo $$ > \"$HOME/held\"; while [ ! -e \"$HOME/go\" ]; do sleep 0.1; done";
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(15), async {
+        while !done() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+async fn hook_waits(workspace: &Workspace) -> String {
+    let note = workspace.home.join("held");
+    let read = || fs::read_to_string(&note).unwrap_or_default();
+    until("the hook starts", || read().ends_with('\n')).await;
+    read().trim().to_owned()
+}
+
+fn runs(process: &str) -> bool {
+    let probe = Command::new("/bin/kill").args(["-0", process]).output();
+    probe.unwrap().status.success()
+}
+
+async fn answer<M: RpcMethod>(peer: &mut ScreenPeer, request: u64) -> M::Output {
+    match peer.receive(request).await {
+        Reply::Ok(value) => M::decode_output(value).unwrap(),
+        Reply::Error(error) => panic!("{}: {error:?}", M::SPEC.name),
+    }
+}
+
+/// Types a command that leaves `note` in the home folder, and sees it printed.
+async fn use_terminal(workspace: &mut Workspace, terminal: u64, sequence: u64, note: &str) {
+    let mut view = ScreenNext {
+        view: 1,
+        terminal,
+        history_offset: 0,
+        after: None,
+        hidden: false,
+    };
+    let (before, _, _) = screen_offer(workspace.peer.update(&view).await);
+    let sessions = session_catalog(&mut workspace.peer).await.sessions;
+    let input = TerminalCommand {
+        epoch: sessions[0].id.epoch.clone(),
+        sequence,
+        terminal,
+        action: TerminalAction::Input {
+            bytes: format!("echo seen; : > \"$HOME/{note}\"\n").into_bytes(),
+        },
+    };
+    let sent = terminal_command(&mut workspace.peer, &input).await;
+    assert!(matches!(sent, Reply::Ok(_)), "{sent:?}");
+    let file = workspace.home.join(note);
+    until("the shell runs what was typed", || file.exists()).await;
+    view.after = Some(before.clone());
+    let printed = timeout(Duration::from_secs(5), workspace.peer.update(&view)).await;
+    let (after, _, exit) = screen_offer(printed.expect("the screen shows what was printed"));
+    assert!(exit.is_none() && after.revision > before.revision);
+}
+
+async fn save_notes(workspace: &mut Workspace) {
+    let path = FilePath::Utf8("draft.txt".into());
+    let opened = call::<file_rpc::OpenText>(&mut workspace.peer, &text::Open { path }).await;
+    let edit = text::Edit {
+        buffer: opened.buffer,
+        edit: TextEdit {
+            expected: opened.version,
+            start: 0,
+            delete_bytes: 0,
+            insert: "saved ".into(),
+        },
+    };
+    let edited = call::<file_rpc::EditText>(&mut workspace.peer, &edit).await;
+    let prepare = text::PrepareSave {
+        buffer: opened.buffer,
+        operation: 1,
+        expected: edited.version,
+        baseline: edited.baseline,
+        create_parents: false,
+        overwrite: None,
+        destination: None,
+        recreate: false,
+    };
+    call::<file_rpc::PrepareTextSave>(&mut workspace.peer, &prepare).await;
+    let save = text::Save {
+        buffer: opened.buffer,
+        operation: 1,
+    };
+    let saved = call::<file_rpc::SaveText>(&mut workspace.peer, &save).await;
+    assert_eq!(saved.info.status, text::SaveStatus::Saved);
+}
+
+/// A terminal that runs, and a merge that waits in the user's hook.
+async fn merging() -> (Workspace, Topic, u64, u64) {
+    let mut workspace = Workspace::start(HOOKED, true).await;
+    let topic = Topic::start(&mut workspace).await;
+    commit(&workspace, "draft.txt", "draft\n");
+    topic.commit(&workspace, "topic.txt", "topic\n");
+    install_hook(&workspace, "pre-merge-commit", HELD);
+    let first = open(&mut workspace, 1, "first", PanelKind::Terminal, None).await;
+    let shell = type_into_shell(&mut workspace, 1, &first, ": > \"$HOME/ready\"\n").await;
+    let ready = workspace.home.join("ready");
+    until("the shell is ready", || ready.exists()).await;
+    let request = topic.merge(&workspace);
+    let merge = workspace.peer.send::<MergeWorktree>(&request).await;
+    (workspace, topic, shell, merge)
+}
+
+#[test]
+fn a_waiting_hook_stops_nothing_else() {
+    run(async {
+        let (mut workspace, _topic, shell, merge) = merging().await;
+        hook_waits(&workspace).await;
+
+        use_terminal(&mut workspace, shell, 2, "typed").await;
+        let second = open(&mut workspace, 2, "second", PanelKind::Terminal, None).await;
+        type_into_shell(&mut workspace, 3, &second, ": > \"$HOME/second\"\n").await;
+        let started = workspace.home.join("second");
+        until("a second terminal starts", || started.exists()).await;
+        save_notes(&mut workspace).await;
+        let text = fs::read_to_string(workspace.root.join("draft.txt")).unwrap();
+        assert_eq!(text, "saved draft\n");
+        call::<Status>(&mut workspace.peer, &()).await;
+        call::<Branches>(&mut workspace.peer, &()).await;
+
+        // Another change waits for this one.
+        let plan = workspace
+            .peer
+            .send::<cate_protocol::repository_rpc::PrepareIndexEdit>(&Workspace::request())
+            .await;
+        sleep(Duration::from_millis(300)).await;
+        assert!(workspace.root.join("topic.txt").exists());
+        assert!(runs(&hook_waits(&workspace).await), "Git still waits");
+
+        fs::write(workspace.home.join("go"), "").unwrap();
+        answer::<MergeWorktree>(&mut workspace.peer, merge).await;
+        workspace.peer.receive(plan).await;
+        let merged = workspace.git(&["log", "--format=%s", "-1"]);
+        assert!(merged.starts_with("Merge branch"), "{merged}");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn withdrawing_trust_ends_the_hook_and_runs_no_more_git() {
+    run(async {
+        let (mut workspace, _topic, _shell, merge) = merging().await;
+        let before = primary_state(&workspace);
+        let hook = hook_waits(&workspace).await;
+        // A later Git would leave this note.
+        install_hook(&workspace, "reference-transaction", ": > \"$HOME/later\"");
+        let current = call::<trust_rpc::Snapshot>(&mut workspace.peer, &()).await;
+        let withdraw = trust_rpc::TrustChange {
+            expected: current.cursor,
+            trusted: false,
+        };
+        let after = call::<trust_rpc::Change>(&mut workspace.peer, &withdraw).await;
+        assert!(!after.trusted);
+        assert!(!runs(&hook), "the hook ended before the answer");
+        let Reply::Error(error) = workspace.peer.receive(merge).await else {
+            panic!("the merge cannot have finished");
+        };
+        assert_eq!(error.code, RpcErrorCode::Unauthorized);
+        assert!(error.message.contains("no longer trusted"), "{error:?}");
+        assert!(!workspace.home.join("later").exists());
+        // What Git had merged stays, and the person can take it back.
+        assert!(workspace.root.join("topic.txt").exists());
+        workspace.git(&["reset", "--quiet", "--merge"]);
+        assert_eq!(primary_state(&workspace), before);
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_new_worktree_waits_for_its_hook_without_stopping_terminals_in_others() {
+    run(async {
+        let mut workspace = Workspace::start(HOOKED, true).await;
+        let start = |name: &str| StartWorktreeRequest {
+            name: name.into(),
+            from: WorktreeBase::Head,
+        };
+        call::<StartWorktree>(&mut workspace.peer, &start("ready")).await;
+        let snapshot = crate::caption_snapshot(&mut workspace.peer).await;
+        let (id, ready) = snapshot.document.worktrees.into_iter().next().unwrap();
+        install_hook(&workspace, "post-checkout", HELD);
+        let slow = workspace.peer.send::<StartWorktree>(&start("slow")).await;
+        hook_waits(&workspace).await;
+
+        let panel = open(&mut workspace, 1, "beside", PanelKind::Terminal, Some(&id)).await;
+        let typed = "pwd > \"$HOME/folder.new\"; mv \"$HOME/folder.new\" \"$HOME/folder\"\n";
+        type_into_shell(&mut workspace, 1, &panel, typed).await;
+        let folder = workspace.home.join("folder");
+        until("a terminal starts in the other worktree", || {
+            folder.exists()
+        })
+        .await;
+        let folder = fs::read_to_string(folder).unwrap();
+        assert!(
+            Path::new(folder.trim_end()).ends_with(Path::new(&ready.path).file_name().unwrap())
+        );
+        running(&mut workspace, &panel).await;
+
+        fs::write(workspace.home.join("go"), "").unwrap();
+        let started = answer::<StartWorktree>(&mut workspace.peer, slow).await;
+        assert_eq!(started.warning, None);
+        let snapshot = crate::caption_snapshot(&mut workspace.peer).await;
+        assert_eq!(snapshot.document.worktrees.len(), 2);
+        assert!(workspace.root.join(NOTES).exists());
+        workspace.stop().await;
+    });
+}
+
+async fn running(workspace: &mut Workspace, panel: &PanelId) {
+    let sessions = session_catalog(&mut workspace.peer).await.sessions;
+    let session = sessions.into_iter().find(|item| item.id.panel == *panel);
+    assert_eq!(session.unwrap().state, SessionState::Running);
+}

@@ -160,7 +160,7 @@ fn run(
             command.env("GIT_EDITOR", ":");
             command
         }
-        None => isolated(read, signature),
+        None => isolated(read, signature).into(),
     };
     command.args(["hook", "run", "--ignore-missing"]);
     if let Some(path) = index_path {

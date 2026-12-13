@@ -129,7 +129,7 @@ pub use document_recovery::DocumentRecoveryError;
 pub use document_session::{
     AgentNotificationSnapshot, BrowserDownloadProgress, BrowserDownloadTransferKind,
     DirectAccessCommand, DirectAccessResponse, DocumentTransportError, DocumentTransportProgress,
-    FilesView, LocalDocumentSession, SkillCatalogCommand, SkillCatalogMutation,
+    FilesView, LocalDocumentSession, RepositoryRequests, SkillCatalogCommand, SkillCatalogMutation,
     SkillCatalogMutationResponse, SkillCatalogResponse, SkillSourceCommand, SkillSourceResponse,
 };
 #[cfg(unix)]

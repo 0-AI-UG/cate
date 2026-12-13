@@ -4,7 +4,7 @@ use super::{
     MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, RepositoryRead,
     comparison::commit_id,
     error, native, real_directory, unverifiable,
-    user_git::{FetchMapping, HostedGit, Patience, UserGit},
+    user_git::{FetchMapping, GitCommand, HostedGit, Patience, UserGit},
     worktrees::SelectedIndexCheckout,
 };
 use cate_foundation::ConfinedDirectory;
@@ -383,15 +383,15 @@ fn run_switch(
 }
 
 /// The user's Git, or an isolated one on a host without a login shell.
-pub(super) fn mutation_command(read: &RepositoryRead<'_>, git: Option<&UserGit>) -> Command {
+pub(super) fn mutation_command(read: &RepositoryRead<'_>, git: Option<&UserGit>) -> GitCommand {
     match git {
         Some(git) => git.command(read),
-        None => git_mutation_command(read),
+        None => git_mutation_command(read).into(),
     }
 }
 
 pub(super) fn run_mutation(
-    command: Command,
+    command: GitCommand,
     git: Option<&UserGit>,
     patience: Patience,
     cancelled: &AtomicBool,
@@ -454,7 +454,7 @@ pub(super) fn configure_git_mutation_command(
 }
 
 pub(super) fn run_git_mutation_command(
-    command: Command,
+    command: impl Into<GitCommand>,
     deadline: Instant,
     cancelled: &AtomicBool,
     refusal: &'static str,
@@ -467,12 +467,13 @@ pub(super) fn run_git_mutation_command(
 }
 
 pub(super) fn run_git_mutation_status(
-    mut command: Command,
+    command: impl Into<GitCommand>,
     deadline: Instant,
     cancelled: &AtomicBool,
 ) -> Result<ExitStatus, RpcError> {
     check_ready(deadline, cancelled)?;
     let child = command
+        .into()
         .spawn()
         .map_err(|_| error(RpcErrorCode::Gone, "Git executable is unavailable"))?;
     wait_for_mutation(child, deadline)

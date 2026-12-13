@@ -209,7 +209,7 @@ impl FileService {
             CaptureRequest::Worktree(input) => {
                 let selection = input.checkout.clone();
                 self.trust
-                    .repository_index_operation(move |root, storage, _| {
+                    .read_repository_records(move |root, storage| {
                         crate::repository::worktrees::verify_workspace_checkout(
                             root, storage, &selection,
                         )
@@ -220,7 +220,7 @@ impl FileService {
             CaptureRequest::RepositoryImages(input) => {
                 let selection = input.checkout.clone();
                 self.trust
-                    .repository_index_operation(move |root, storage, _| {
+                    .read_repository_records(move |root, storage| {
                         crate::repository::verify_image_scope(root, storage, selection.as_ref())
                     })
                     .await
@@ -243,7 +243,7 @@ impl FileService {
     ) -> Result<Result<BulkPublication, Reply>, BulkResourceError> {
         let result = self
             .trust
-            .repository_index_operation(move |root, storage, _| {
+            .read_repository_records(move |root, storage| {
                 match capture.publish_bytes_on_worker(|| read(root, storage)) {
                     Ok(result) => result.map(Ok),
                     Err(failure) => Ok(Err(failure)),

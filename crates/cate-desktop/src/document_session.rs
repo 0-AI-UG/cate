@@ -19,6 +19,7 @@ mod github_requests;
 mod historical_usage_requests;
 mod path_watch;
 mod power_requests;
+mod repository_requests;
 mod skill_catalog_mutations;
 mod skill_catalog_requests;
 mod skill_source_requests;
@@ -79,6 +80,7 @@ use files_lanes::{FilesLaneIssue, FilesLanes};
 use github_requests::GitHubRequests;
 use historical_usage_requests::HistoricalUsageRequests;
 use power_requests::{LifetimeRequests, PowerRequests, WorkspaceSettingsRequests};
+pub use repository_requests::RepositoryRequests;
 use skill_catalog_mutations::SkillCatalogMutations;
 pub use skill_catalog_mutations::{SkillCatalogMutation, SkillCatalogMutationResponse};
 use skill_catalog_requests::SkillCatalogRequests;
@@ -431,6 +433,7 @@ pub struct LocalDocumentSession {
     requests: ControlRequests,
     next_runtime_rpc: u64,
     runtime_reply: Option<RuntimeWaiter>,
+    repository_lane: repository_requests::RepositoryLane,
     file_imports: file_import::FileImports,
     awaiting_shutdown_commit: bool,
     control: Option<Box<Control>>,
@@ -594,6 +597,7 @@ impl LocalDocumentSession {
             requests: ControlRequests::default(),
             next_runtime_rpc: 0,
             runtime_reply: None,
+            repository_lane: Default::default(),
             file_imports: file_import::FileImports::default(),
             awaiting_shutdown_commit: false,
             control: None,
@@ -2090,6 +2094,11 @@ impl LocalDocumentSession {
         result
     }
 
+    /// For repository changes, which must not hold this session up.
+    pub(crate) fn repository_requests(&self) -> RepositoryRequests {
+        self.repository_lane.requests()
+    }
+
     pub(crate) async fn runtime_request<M: RpcMethod>(
         &mut self,
         params: &M::Params,
@@ -2545,6 +2554,7 @@ impl LocalDocumentSession {
                 RequestOwner::AgentPrompt => self.agent_prompt.expire(origin.id),
                 RequestOwner::AgentLaunch => self.agent_launch_requests.expire(origin.id),
                 RequestOwner::GitHub => self.github_requests.expire(origin.id),
+                RequestOwner::Repository => self.repository_lane.expire(origin.id),
             }
         }
         Ok(progress)
@@ -2686,6 +2696,7 @@ impl LocalDocumentSession {
         }
         self.requests = ControlRequests::default();
         self.runtime_reply = None;
+        self.repository_lane = Default::default();
         self.file_imports = file_import::FileImports::default();
         self.next_runtime_rpc = 0;
         self.presence_observed = None;
@@ -2808,6 +2819,7 @@ impl LocalDocumentSession {
         self.deferred.clear();
         self.requests = ControlRequests::default();
         self.runtime_reply = None;
+        self.repository_lane = Default::default();
         self.file_imports = file_import::FileImports::default();
         self.awaiting_shutdown_commit = false;
         self.presence_observed = None;
@@ -3034,6 +3046,9 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.github_requests.take_request() {
                 self.queue_control(RequestOwner::GitHub, message)?;
+            }
+            while let Some(message) = self.repository_lane.take_request() {
+                self.queue_control(RequestOwner::Repository, message)?;
             }
             for effect in self.files.take_requests()? {
                 if Some(effect.connection) != self.file_generation {
@@ -3344,6 +3359,7 @@ impl LocalDocumentSession {
                 Ok(DocumentTransportProgress::Received)
             }
             ()=warning_retry=>Ok(DocumentTransportProgress::Received),
+            ()=self.repository_lane.ready()=>Ok(DocumentTransportProgress::Received),
             ()=editor_watch_retry=>{
                 let now = Instant::now();
                 for (_, lane) in self.files_lanes.lanes_mut() {
@@ -3423,6 +3439,10 @@ impl LocalDocumentSession {
                             }
                             let _ = waiter.reply.send(reply);
                         }
+                        Ok(DocumentTransportProgress::Received)
+                    }
+                    RequestOwner::Repository=>{
+                        self.repository_lane.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::Trust=>{

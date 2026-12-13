@@ -43,7 +43,9 @@ pub(crate) use comparison::{diff_sides, read_images, verify_image_scope};
 pub(crate) use git_identity::GitIdentity;
 pub(crate) use index_edits::commit::cleanup_signing_stages;
 pub(crate) use monitor::RepositoryMonitor;
-pub(crate) use user_git::{HostedGit, Limits as GitLimits, SILENCE as GIT_SILENCE};
+pub(crate) use user_git::{
+    Grant as GitGrant, HostedGit, Limits as GitLimits, SILENCE as GIT_SILENCE,
+};
 
 pub(crate) async fn open_worktree_text(
     trust: &crate::TrustHandle,
@@ -56,7 +58,7 @@ pub(crate) async fn open_worktree_text(
     let interruption = status::Interruption::default();
     let cancelled = interruption.flag();
     trust
-        .repository_index_operation(move |root, storage, _| {
+        .read_repository_records(move |root, storage| {
             let open = files.open_worktree_snapshot(|workspace, limit| {
                 if cancelled.load(Ordering::Relaxed) {
                     return Err(unverifiable());
@@ -231,7 +233,7 @@ pub(crate) async fn call(
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let credential = credential.cloned();
-            let read = trust.repository_index_operation(move |root, _, _| {
+            let read = trust.read_repository(move |root| {
                 if request.fetch {
                     let origin = rpc::FetchRemoteRequest { remote: None };
                     fetch::fetch(root, &git, origin, credential.as_deref(), &cancelled)?;
@@ -308,7 +310,7 @@ pub(crate) async fn call(
             };
             bounded_reply::<rpc::WorktreeSummaries>(
                 trust
-                    .repository_index_operation(move |root, storage, _| {
+                    .read_repository_records(move |root, storage| {
                         worktrees::overview::summaries(
                             root,
                             storage,
@@ -349,7 +351,7 @@ pub(crate) async fn call(
         }
         Ok(rpc::Call::WorktreePullRequests(request)) => {
             let checkouts = trust
-                .repository_index_operation(move |root, storage, _| {
+                .read_repository_records(move |root, storage| {
                     Ok((
                         root.to_owned(),
                         worktrees::overview::branches(root, storage)?,
@@ -582,7 +584,7 @@ pub(crate) async fn call(
         }
         Ok(rpc::Call::ResolveExternalFile(request)) => bounded_reply::<rpc::ResolveExternalFile>(
             trust
-                .repository_index_operation(move |root, storage, _| {
+                .read_repository_records(move |root, storage| {
                     worktrees::resolve_external_file(root, storage, request)
                 })
                 .await,
@@ -890,7 +892,7 @@ pub(crate) async fn call(
             let cancelled = interruption.flag();
             bounded_reply::<rpc::ReadStash>(
                 trust
-                    .repository_index_operation(move |root, storage, _| {
+                    .read_repository_records(move |root, storage| {
                         stash::read(root, storage, request, &cancelled)
                     })
                     .await,

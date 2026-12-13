@@ -60,7 +60,16 @@ async fn refreshing_native_branch_choices_fetches_and_replaces_the_observed_inve
             });
             assert!(matches!(repository.screen(), RepositoryScreen::Open(view)
                 if view.branch_mutating && view.branch_error.is_none()));
-            repository.step(client).await;
+            let ended = Arc::new(Notify::new());
+            repository.drive(client, false, &ended);
+            while repository.mutating_repository_file() {
+                tokio::select! {
+                    () = ended.notified() => {}
+                    step = connection.step(device.workspaces().host()) => { step.unwrap(); }
+                }
+                repository.drive(connection.client_mut().unwrap(), false, &ended);
+            }
+            let client = connection.client_mut().unwrap();
             assert_pending_sources(&repository, "refresh after Fetch");
             repository.step(client).await;
             let refreshed = branches(&repository);

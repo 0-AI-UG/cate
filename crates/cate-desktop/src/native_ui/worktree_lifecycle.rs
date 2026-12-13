@@ -10,26 +10,29 @@
 //! The view asks; this session calls the runtime and keeps the busy row,
 //! the confirmation and the last error.
 
-use super::{repository::attached_branch, terminal_file_link::worktree_selection};
+use super::{
+    background::Background, repository::attached_branch, terminal_file_link::worktree_selection,
+};
 use cate_client::TrustState;
-use cate_desktop::{DocumentTransportError, LocalReconnectSession};
+use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
 use cate_model::{Document, PanelId, WorktreeId};
 use cate_protocol::{
     RpcError,
     file_rpc::FilePath,
     repository_rpc::{
-        Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest,
+        self as rpc, Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest,
         ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome,
         MoveEditorRequest, PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome,
         UpdateWorktreeRequest, WorktreeBases, WorktreeInventory, WorktreePullRequest,
         WorktreePullRequestsRequest, WorktreeReports, WorktreeRepositorySelection,
     },
-    runtime_rpc::WorkspaceSettingsFeed,
+    runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
+use tokio::sync::Notify;
 
 #[cfg(test)]
 mod tests;
@@ -220,6 +223,8 @@ pub(super) struct WorktreeLifecycle {
     bases_wanted: Option<bool>,
     reports_wanted: Option<WorktreePullRequestsRequest>,
     editor_moves: VecDeque<MoveEditorRequest>,
+    running: Background<Done>,
+    running_job: bool,
 }
 
 /// The short name of a full branch ref (`refs/heads/main` is `main`).
@@ -318,14 +323,14 @@ fn bound_panels<'a>(
 
 /// The checkout of worktree `id` among those Git lists.
 async fn read_checkout(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     inventory: &WorktreeInventory,
     id: &WorktreeId,
 ) -> Checkout {
     if let Some(selection) = worktree_selection(document, inventory, id) {
         return client
-            .repository_worktree_summary(&selection)
+            .call::<rpc::WorktreeSummary>(&selection)
             .await
             .map_or(Checkout::Unknown, Checkout::Known);
     }
@@ -456,16 +461,16 @@ fn closes_panels(settings: &WorkspaceSettingsFeed) -> bool {
 }
 
 async fn prepare_discard(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     worktrees: &[WorktreeId],
 ) -> Result<WorktreeConfirmation, String> {
     let settings = client
-        .read_workspace_settings()
+        .call::<WorkspaceSettings>(&())
         .await
         .map_err(|error| failed("Reading the workspace settings", &error))?;
     let inventory = client
-        .repository_worktrees()
+        .call::<rpc::Worktrees>(&())
         .await
         .map_err(|error| failed("Reading the worktrees", &error))?;
     let mut checkouts = Vec::new();
@@ -484,10 +489,6 @@ impl WorktreeLifecycle {
         &self.screen
     }
 
-    pub fn pending(&self) -> bool {
-        self.job.is_some() || !self.editor_moves.is_empty()
-    }
-
     /// Whether `confirmation` is the one shown, not an older equal one.
     fn shows(&self, confirmation: &Arc<WorktreeConfirmation>) -> bool {
         self.screen
@@ -499,7 +500,7 @@ impl WorktreeLifecycle {
     /// Takes a request. A new operation waits for the running one and for
     /// any open confirmation to be answered.
     pub fn act(&mut self, intent: WorktreeIntent) {
-        let idle = self.job.is_none() && self.screen.confirmation.is_none();
+        let idle = !self.working() && self.screen.confirmation.is_none();
         let (job, busy) = match intent {
             WorktreeIntent::DismissError => {
                 self.screen.error = None;
@@ -537,7 +538,7 @@ impl WorktreeLifecycle {
                 return;
             }
             WorktreeIntent::Confirm(confirmation, answers) => {
-                if self.job.is_some() || !self.shows(&confirmation) {
+                if self.working() || !self.shows(&confirmation) {
                     return;
                 }
                 self.screen.confirmation = None;
@@ -649,16 +650,30 @@ impl WorktreeLifecycle {
         }
     }
 
-    /// Runs the queued request to its end.
-    pub async fn step(&mut self, client: &mut LocalReconnectSession) {
+    /// Takes what finished and starts what is queued. It runs beside the
+    /// workspace's other work; `ended` wakes the worker for the next call.
+    pub fn drive(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) {
+        match self.running.take() {
+            Some(Done::Moved(request, error)) => {
+                let count = self.screen.kept_editor.as_ref().map_or(0, |kept| kept.0);
+                self.screen.kept_editor = Some((count + 1, KeptEditor { request, error }));
+            }
+            Some(Done::Job(outcome)) => self.finish(outcome),
+            Some(Done::Quiet) | None => {}
+        }
+        if self.running.running() {
+            return;
+        }
+        let requests = client.repository_requests();
         if let Some(request) = self.editor_moves.pop_front() {
-            let error = match client.repository_move_editor(&request).await {
-                Ok(MoveEditorOutcome::Moved) => return,
-                Ok(MoveEditorOutcome::Unsaved) => None,
-                Err(error) => Some(error.to_string()),
-            };
-            let count = self.screen.kept_editor.as_ref().map_or(0, |kept| kept.0);
-            self.screen.kept_editor = Some((count + 1, KeptEditor { request, error }));
+            self.running.start(ended, async move {
+                let error = match requests.call::<rpc::MoveEditor>(&request).await {
+                    Ok(MoveEditorOutcome::Moved) => return Done::Quiet,
+                    Ok(MoveEditorOutcome::Unsaved) => None,
+                    Err(error) => Some(error.to_string()),
+                };
+                Done::Moved(request, error)
+            });
             return;
         }
         let Some(job) = self.job.take() else {
@@ -669,54 +684,39 @@ impl WorktreeLifecycle {
             .core()
             .projection()
             .map(|projection| projection.confirmed().document.clone());
-        let outcome = match (job, document) {
-            (_, None) => Err("The workspace document is not loaded yet.".to_owned()),
-            (Job::Create(request), Some(_)) => match create(client, &request).await {
-                Ok(warning) => {
-                    self.screen.created += 1;
-                    warning.map_or(Ok(()), Err)
-                }
-                Err(error) => Err(error),
-            },
-            (Job::Publish(id), Some(document)) => publish(client, &document, id.as_ref()).await,
-            (Job::CreatePullRequest(id), Some(document)) => {
-                match create_pull_request(client, &document, id.as_ref()).await {
-                    Ok(url) => {
-                        let count = self
-                            .screen
-                            .pull_request
-                            .as_ref()
-                            .map_or(0, |(count, _)| *count);
-                        self.screen.pull_request = Some((count + 1, url));
-                        Ok(())
-                    }
-                    Err(error) => Err(error),
-                }
+        self.running_job = true;
+        self.running.start(ended, async move {
+            Done::Job(match document {
+                None => Err("The workspace document is not loaded yet.".to_owned()),
+                Some(document) => run(&requests, &document, job).await,
+            })
+        });
+    }
+
+    /// Whether a Git operation of this menu is under way.
+    pub fn working(&self) -> bool {
+        self.job.is_some() || self.running_job
+    }
+
+    fn finish(&mut self, outcome: Result<JobResult, String>) {
+        self.running_job = false;
+        let outcome = outcome.and_then(|result| match result {
+            JobResult::Done => Ok(()),
+            JobResult::Created(warning) => {
+                self.screen.created += 1;
+                warning.map_or(Ok(()), Err)
             }
-            (Job::Update(id), Some(document)) => update(client, &document, &id).await,
-            (Job::PrepareMerge(id), Some(document)) => {
-                match prepare_merge(client, &document, &id).await {
-                    Ok(confirmation) => {
-                        self.screen.confirmation = Some(Arc::new(confirmation));
-                        Ok(())
-                    }
-                    Err(error) => Err(error),
-                }
+            JobResult::PullRequest(url) => {
+                let shown = self.screen.pull_request.as_ref();
+                let count = shown.map_or(0, |(count, _)| *count);
+                self.screen.pull_request = Some((count + 1, url));
+                Ok(())
             }
-            (Job::PrepareDiscard(worktrees), Some(document)) => {
-                prepare_discard(client, &document, &worktrees)
-                    .await
-                    .map(|confirmation| self.screen.confirmation = Some(Arc::new(confirmation)))
+            JobResult::Confirm(confirmation) => {
+                self.screen.confirmation = Some(Arc::new(*confirmation));
+                Ok(())
             }
-            (Job::ForgetMissing(request), Some(_)) => forget_missing(client, &request).await,
-            (Job::Initialize, Some(_)) => client
-                .repository_initialize()
-                .await
-                .map_err(|error| format!("Couldn’t initialize git: {error}")),
-            (Job::Apply(confirmation, answers), Some(document)) => {
-                apply(client, &document, &confirmation, answers).await
-            }
-        };
+        });
         // The row stays busy only while its confirmation is open.
         if self.screen.confirmation.is_none() {
             self.screen.busy = None;
@@ -725,25 +725,73 @@ impl WorktreeLifecycle {
     }
 }
 
+/// What a request left for the screen.
+enum Done {
+    Quiet,
+    Moved(MoveEditorRequest, Option<String>),
+    Job(Result<JobResult, String>),
+}
+
+enum JobResult {
+    Done,
+    Created(Option<String>),
+    PullRequest(String),
+    Confirm(Box<WorktreeConfirmation>),
+}
+
+async fn run(
+    client: &RepositoryRequests,
+    document: &Document,
+    job: Job,
+) -> Result<JobResult, String> {
+    match job {
+        Job::Create(request) => create(client, &request).await.map(JobResult::Created),
+        Job::Publish(id) => publish(client, document, id.as_ref()).await.map(done),
+        Job::CreatePullRequest(id) => create_pull_request(client, document, id.as_ref())
+            .await
+            .map(JobResult::PullRequest),
+        Job::Update(id) => update(client, document, &id).await.map(done),
+        Job::PrepareMerge(id) => prepare_merge(client, document, &id)
+            .await
+            .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
+        Job::PrepareDiscard(worktrees) => prepare_discard(client, document, &worktrees)
+            .await
+            .map(|confirmation| JobResult::Confirm(Box::new(confirmation))),
+        Job::ForgetMissing(request) => forget_missing(client, &request).await.map(done),
+        Job::Initialize => client
+            .call::<rpc::InitializeRepository>(&())
+            .await
+            .map(done)
+            .map_err(|error| format!("Couldn’t initialize git: {error}")),
+        Job::Apply(confirmation, answers) => apply(client, document, &confirmation, answers)
+            .await
+            .map(done),
+    }
+}
+
+fn done((): ()) -> JobResult {
+    JobResult::Done
+}
+
 /// Answers what a hook reported after the worktree was finished.
 async fn create(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     request: &StartWorktreeRequest,
 ) -> Result<Option<String>, String> {
     client
-        .repository_start_worktree(request)
+        .call::<rpc::StartWorktree>(request)
         .await
         .map(|started| started.warning)
         .map_err(|error| failed("Creating the worktree", &error))
 }
 
 async fn selection(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     id: &WorktreeId,
 ) -> Result<WorktreeRepositorySelection, String> {
     let inventory = client
-        .repository_worktrees()
+        .call::<rpc::Worktrees>(&())
         .await
         .map_err(|error| failed("Reading the worktrees", &error))?;
     worktree_selection(document, &inventory, id)
@@ -757,7 +805,7 @@ fn busy_checkout(id: &Option<WorktreeId>) -> WorktreeBusy {
 
 /// The branch and commit checkout `id` is on now; `None` is the primary.
 async fn displayed(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     id: Option<&WorktreeId>,
 ) -> Result<PushBranchRequest, String> {
@@ -766,8 +814,8 @@ async fn displayed(
         None => None,
     };
     let inventory = match &checkout {
-        Some(checkout) => client.repository_worktree_branches(checkout).await,
-        None => client.repository_branches().await,
+        Some(checkout) => client.call::<rpc::WorktreeBranches>(checkout).await,
+        None => client.call::<rpc::Branches>(&()).await,
     }
     .map_err(|error| failed("Reading the branches", &error))?;
     let branch =
@@ -780,26 +828,26 @@ async fn displayed(
 }
 
 async fn publish(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     id: Option<&WorktreeId>,
 ) -> Result<(), String> {
     let request = displayed(client, document, id).await?;
     client
-        .repository_publish_branch(&request)
+        .call::<rpc::PublishBranch>(&request)
         .await
         .map_err(|error| failed("Publish", &error))
 }
 
 /// Answers the page to open.
 async fn create_pull_request(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     id: Option<&WorktreeId>,
 ) -> Result<String, String> {
     let request = displayed(client, document, id).await?;
     client
-        .repository_create_pull_request(&request)
+        .call::<rpc::CreatePullRequest>(&request)
         .await
         .map(|created| created.url)
         .map_err(|error| failed("Creating the pull request", &error))
@@ -808,11 +856,11 @@ async fn create_pull_request(
 /// Drops the entries at once, as legacy `pruneWorktrees` and
 /// `removeOrphanWorktree`. One refusal keeps them all.
 async fn forget_missing(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     request: &ForgetMissingWorktreesRequest,
 ) -> Result<(), String> {
     client
-        .repository_forget_missing_worktrees(request)
+        .call::<rpc::ForgetMissingWorktrees>(request)
         .await
         .map_err(|error| {
             if request.worktree.is_none() {
@@ -824,17 +872,17 @@ async fn forget_missing(
 }
 
 async fn update(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     id: &WorktreeId,
 ) -> Result<(), String> {
     let checkout = selection(client, document, id).await?;
     let primary = client
-        .repository_branches()
+        .call::<rpc::Branches>(&())
         .await
         .map_err(|error| failed("Reading the branches", &error))?;
     let linked = client
-        .repository_worktree_branches(&checkout)
+        .call::<rpc::WorktreeBranches>(&checkout)
         .await
         .map_err(|error| failed("Reading the worktree branches", &error))?;
     let (Some(base), Some(branch)) = (attached_branch(&primary), attached_branch(&linked)) else {
@@ -851,7 +899,7 @@ async fn update(
     if !request.valid() {
         return Err(format!("Could not update from {base_name}."));
     }
-    match client.repository_update_worktree(&request).await {
+    match client.call::<rpc::UpdateWorktree>(&request).await {
         Ok(UpdateWorktreeOutcome::Updated) => Ok(()),
         Ok(UpdateWorktreeOutcome::Conflicts) => Err(format!(
             "Conflicts updating from {base_name}. Open a terminal here to resolve them."
@@ -861,17 +909,17 @@ async fn update(
 }
 
 async fn prepare_merge(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     id: &WorktreeId,
 ) -> Result<WorktreeConfirmation, String> {
     let checkout = selection(client, document, id).await?;
     let primary = client
-        .repository_branches()
+        .call::<rpc::Branches>(&())
         .await
         .map_err(|error| failed("Reading the branches", &error))?;
     let linked = client
-        .repository_worktree_branches(&checkout)
+        .call::<rpc::WorktreeBranches>(&checkout)
         .await
         .map_err(|error| failed("Reading the worktree branches", &error))?;
     merge_confirmation(document, id, checkout, &primary, &linked)
@@ -888,14 +936,14 @@ fn after_asking(shown: CheckoutSummary, now: CheckoutSummary) -> CheckoutSummary
 }
 
 async fn apply(
-    client: &mut LocalReconnectSession,
+    client: &RepositoryRequests,
     document: &Document,
     confirmation: &WorktreeConfirmation,
     mut answers: CloseAnswers,
 ) -> Result<(), String> {
     match &confirmation.action {
         Confirmed::Merge { request, .. } => client
-            .repository_merge_worktree(request)
+            .call::<rpc::MergeWorktree>(request)
             .await
             .map_err(|error| {
                 failed(
@@ -917,7 +965,7 @@ async fn apply(
                     && let Some(shown) = request.shown.take()
                 {
                     let now = match selection(client, document, &request.worktree).await {
-                        Ok(checkout) => client.repository_worktree_summary(&checkout).await.ok(),
+                        Ok(checkout) => client.call::<rpc::WorktreeSummary>(&checkout).await.ok(),
                         Err(_) => None,
                     };
                     request.shown = Some(match now {
@@ -925,7 +973,7 @@ async fn apply(
                         None => shown,
                     });
                 }
-                match client.repository_discard_worktree(&request).await {
+                match client.call::<rpc::DiscardWorktree>(&request).await {
                     Ok(receipt) => {
                         if receipt.panels_kept > 0 {
                             errors.push(format!(

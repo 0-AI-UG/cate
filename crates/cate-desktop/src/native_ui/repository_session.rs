@@ -16,22 +16,22 @@ use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        AdoptWorktreeRequest, ApplyCommandRequest, Branch, BranchCleanupReceipt,
-        BranchComparisonRequest, BranchInventory, CheckoutPullRequestRequest,
-        CleanupBranchesRequest, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
-        CombinedStatusRequest, Comparison, CreateBranchRequest, DeleteBranchRequest, DiffRequest,
-        DiffSide, DiscardPlan, DiscardRequest, FetchRemoteRequest, FileDiff, HistoryPage,
-        HistoryRequest, IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest,
-        LinkedCheckout, LinkedWorktree, OpenedPullRequest, PullFastForwardRequest, PullRequestHead,
-        PushBranchRequest, RepositoryRevision, RepositoryWatch, RepositoryWatchResult,
-        StashOperation, StashRequest, StashStateRequest, SwitchBranchRequest,
-        WorktreeBranchComparisonRequest, WorktreeHistoryRequest, WorktreeInventory,
-        WorktreeRepositorySelection, WorktreeWatchCursor, WorktreeWatchRequest,
+        ApplyCommandRequest, Branch, BranchCleanupReceipt, BranchComparisonRequest,
+        BranchInventory, CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedDiffRequest,
+        CombinedFileDiff, CombinedRepositoryStatus, CombinedStatusRequest, Comparison,
+        CreateBranchRequest, DeleteBranchRequest, DiffRequest, DiffSide, DiscardPlan,
+        DiscardRequest, FetchRemoteRequest, FileDiff, HistoryPage, HistoryRequest, IndexEdit,
+        IndexEditPlan, IndexEditRequest, InspectPullRequestRequest, LinkedCheckout, LinkedWorktree,
+        OpenedPullRequest, PullFastForwardRequest, PullRequestHead, PushBranchRequest,
+        RepositoryRevision, RepositoryWatch, RepositoryWatchResult, StashOperation,
+        SwitchBranchRequest, WorktreeBranchComparisonRequest, WorktreeHistoryRequest,
+        WorktreeInventory, WorktreeRepositorySelection, WorktreeWatchCursor, WorktreeWatchRequest,
         WorktreeWatchResult, is_repository_image, valid_branch_name,
     },
 };
 use std::{collections::BTreeMap, sync::Arc};
 
+mod changes;
 mod commit;
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -71,6 +71,7 @@ pub(super) struct RepositorySession {
     /// The last primary review a person closed, shown again on reopen while
     /// its inventory and expanded diffs refresh.
     warm: Option<Arc<RepositorySnapshot>>,
+    change: changes::RunningChange,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -361,24 +362,27 @@ impl RepositorySession {
 
     pub fn pending(&self) -> bool {
         self.pending
-            || self.commit_preparation_pending()
             || self.source_request.is_some()
-            || self.branch_mutation.is_some()
-            || self.stash_apply.is_some()
             || self.apply_command.is_some()
-            || self.worktree_request.is_some()
-            || self.index_apply.is_some()
-            || self.index_all.is_some()
             || matches!(
-                self.discard_state(),
-                Some(RepositoryDiscard::Preparing(..) | RepositoryDiscard::Applying(_))
+                self.worktree_request,
+                Some(WorktreeRequest::List(_) | WorktreeRequest::InspectPullRequest(_))
             )
-            || matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing))
-            || self.combined_preparing().is_some()
+            || matches!(self.discard_state(), Some(RepositoryDiscard::Preparing(..)))
+            || self.preparing()
+    }
+
+    /// The runtime prepares nothing while a change runs, so this waits for it.
+    fn preparing(&self) -> bool {
+        !self.change.holds()
+            && (self.commit_preparation_pending()
+                || matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing))
+                || self.combined_preparing().is_some())
     }
 
     pub fn mutating_repository_file(&self) -> bool {
-        self.index_apply.is_some()
+        self.change.running()
+            || self.index_apply.is_some()
             || self.index_all.is_some()
             || self.commit.creating()
             || self.branch_mutation.is_some()
@@ -402,9 +406,7 @@ impl RepositorySession {
         client: &LocalReconnectSession,
         action: &WorkingFileAction,
     ) -> bool {
-        !self.mutating_worktree()
-            && !self.mutating_repository_file()
-            && self.current_connection(client)
+        self.current_connection(client)
             && action.worktree_cursor.as_deref().is_none_or(|cursor| {
                 self.worktree_cursor.as_ref() == Some(cursor)
                     && self.epoch.as_ref() == Some(&cursor.epoch)
@@ -414,7 +416,17 @@ impl RepositorySession {
     }
 
     pub fn act(&mut self, action: RepositoryAction) {
-        if self.mutating_worktree() || self.mutating_repository_file() {
+        // One change at a time. Looking around and typing go on.
+        if (self.mutating_worktree() || self.mutating_repository_file())
+            && !matches!(
+                action,
+                RepositoryAction::CommitDraft { .. }
+                    | RepositoryAction::Select(_)
+                    | RepositoryAction::FocusFile(_)
+                    | RepositoryAction::SelectCombined { .. }
+                    | RepositoryAction::CollapseAll
+            )
+        {
             return;
         }
         if let RepositoryScreen::Open(snapshot) = &mut self.screen
@@ -1155,20 +1167,6 @@ impl RepositorySession {
     }
 
     /// Shows the changes of the opened pull request, in its own checkout.
-    async fn open_pull_request(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &InspectPullRequestRequest,
-    ) {
-        let result = client.repository_open_pull_request(request).await;
-        if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.retire();
-            client.refresh_trust();
-            return;
-        }
-        self.finish_opening_pull_request(request, result);
-    }
-
     fn finish_opening_pull_request(
         &mut self,
         request: &InspectPullRequestRequest,
@@ -1222,52 +1220,6 @@ impl RepositorySession {
         self.show_pull_requests();
     }
 
-    /// Shows the Changes of a checkout Cate does not own yet, adopting it
-    /// first for the observed registration.
-    async fn adopt_worktree(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        selected: &LinkedWorktree,
-    ) {
-        let Some(observation) = &selected.observation else {
-            self.request_worktrees(WorktreeRequest::List(None), "Refreshing worktrees…");
-            return;
-        };
-        let result = client
-            .repository_adopt_worktree(&AdoptWorktreeRequest {
-                registration: selected.registration.clone(),
-                observation: observation.clone(),
-            })
-            .await;
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let status = match result {
-            Ok(LinkedWorktree {
-                registration,
-                checkout,
-                observation: Some(observation),
-                ..
-            }) if registration == selected.registration && checkout == selected.checkout => {
-                self.select_checkout(Some(WorktreeRepositorySelection {
-                    registration,
-                    observation,
-                }));
-                self.compare_combined();
-                return;
-            }
-            Ok(_) => "The worktree changed. Review the refreshed list.".into(),
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-                return;
-            }
-            Err(error) => format!("Could not open the worktree. {error}"),
-        };
-        self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
-    }
-
     async fn inspect_pull_request(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -1307,20 +1259,6 @@ impl RepositorySession {
                 Err(error) => Some(format!("Inspecting the pull request failed. {error}")),
             };
         }
-    }
-
-    async fn checkout_pull_request(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &CheckoutPullRequestRequest,
-    ) {
-        let result = client.repository_checkout_pull_request(request).await;
-        if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.retire();
-            client.refresh_trust();
-            return;
-        }
-        self.finish_pull_request_checkout(request, result);
     }
 
     fn finish_pull_request_checkout(
@@ -1488,51 +1426,6 @@ impl RepositorySession {
             })
             .collect();
         (!requests.is_empty()).then_some(requests)
-    }
-
-    /// Prepare and apply each queued edit; the first refusal stops the run.
-    async fn apply_index_all(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        requests: Vec<IndexEditRequest>,
-    ) {
-        let mut failure = None;
-        for request in &requests {
-            if !self.current_connection(client) {
-                self.reconcile(Some(client));
-                return;
-            }
-            let result = match client.repository_prepare_index_edit(request).await {
-                Ok(plan) if &plan.request == request => {
-                    client.repository_apply_index_edit(&plan).await
-                }
-                Ok(_) => {
-                    failure = Some(format!(
-                        "{} changed. Reload the changes and retry.",
-                        file_path_label(&request.path)
-                    ));
-                    break;
-                }
-                Err(error) => Err(error),
-            };
-            if let Err(error) = result {
-                if access_withdrawn(&error) {
-                    self.retire();
-                    client.refresh_trust();
-                    return;
-                }
-                failure = Some(format!(
-                    "Could not update {} in the index. {error}",
-                    file_path_label(&request.path)
-                ));
-                break;
-            }
-        }
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        self.finish_index_all(failure);
     }
 
     /// The run changed the index: reload the inventory and wait for a fresh
@@ -1714,36 +1607,6 @@ impl RepositorySession {
         }
     }
 
-    async fn apply_discard(&mut self, client: &mut LocalReconnectSession, plan: &DiscardPlan) {
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        self.set_discard_state(None);
-        if !self.discard_matches(&plan.request, &plan.diff) {
-            return;
-        }
-        let result = client.repository_apply_discard(plan).await;
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        if result.as_ref().is_err_and(access_withdrawn) {
-            self.retire();
-            client.refresh_trust();
-            return;
-        }
-        self.revision = None;
-        self.set_worktree_cursor(None);
-        if !self.invalidate_combined() {
-            self.pending |= self.review.invalidate_working_comparison(true);
-            self.set_index_state(None);
-        }
-        if let Err(error) = result {
-            self.fail(format!("The runtime did not confirm the discard. {error}"));
-        }
-    }
-
     fn set_index_state(&mut self, state: Option<RepositoryIndexEdit>) {
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             if snapshot.combined.is_some() && state.is_none() {
@@ -1900,48 +1763,6 @@ impl RepositorySession {
         }
     }
 
-    async fn apply_index_edit(&mut self, client: &mut LocalReconnectSession, plan: &IndexEditPlan) {
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        if self.index_request_for(plan.request.edit).as_ref() != Some(&plan.request)
-            || self.displayed_index_diff(&plan.request) != Some(&plan.diff)
-        {
-            self.set_index_state(None);
-            self.invalidate_combined();
-            return;
-        }
-        let result = client.repository_apply_index_edit(plan).await;
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        match result {
-            Ok(()) => {
-                self.revision = None;
-                self.set_worktree_cursor(None);
-                if !self.invalidate_combined() {
-                    self.pending |= self.review.invalidate_working_comparison(true);
-                    self.set_index_state(None);
-                }
-            }
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-            }
-            Err(error) => {
-                let message = format!("The runtime did not confirm the index edit. {error}");
-                if self.invalidate_combined() {
-                    self.fail(message);
-                } else {
-                    self.pending |= self.review.invalidate_working_comparison(true);
-                    self.set_index_state(Some(RepositoryIndexEdit::Refused(message)));
-                }
-            }
-        }
-    }
-
     fn selected_checkout_changed(&mut self, error: &DocumentTransportError) -> bool {
         if self.checkout().is_none()
             || !matches!(error,
@@ -2086,36 +1907,9 @@ impl RepositorySession {
     }
 
     pub async fn step(&mut self, client: &mut LocalReconnectSession) {
-        if let Some(operation) = self.stash_apply.take() {
-            self.apply_stash(client, operation).await;
+        if let Some(RepositoryDiscard::Preparing(request, diff)) = self.discard_state().cloned() {
+            self.prepare_discard(client, request, diff).await;
             return;
-        }
-        if let Some(request) = self.branch_mutation.take() {
-            self.apply_branch_mutation(client, &request).await;
-            return;
-        }
-        if self.commit.creating() {
-            self.apply_commit(client).await;
-            return;
-        }
-        if let Some(plan) = self.index_apply.take() {
-            self.apply_index_edit(client, &plan).await;
-            return;
-        }
-        if let Some(requests) = self.index_all.take() {
-            self.apply_index_all(client, requests).await;
-            return;
-        }
-        match self.discard_state().cloned() {
-            Some(RepositoryDiscard::Preparing(request, diff)) => {
-                self.prepare_discard(client, request, diff).await;
-                return;
-            }
-            Some(RepositoryDiscard::Applying(plan)) => {
-                self.apply_discard(client, &plan).await;
-                return;
-            }
-            _ => {}
         }
         if let Some(request) = self.apply_command.clone() {
             let result = client.repository_apply_command(&request).await;
@@ -2129,28 +1923,23 @@ impl RepositorySession {
             }
             return;
         }
-        if let Some(request) = self.worktree_request.clone() {
-            match request {
-                WorktreeRequest::List(status) => {
-                    let result = client.repository_worktrees().await;
-                    self.worktree_request = None;
-                    self.finish_worktrees(client, result, status);
-                }
-                WorktreeRequest::Adopt(selected) => self.adopt_worktree(client, &selected).await,
-                WorktreeRequest::InspectPullRequest(request) => {
-                    self.inspect_pull_request(client, &request).await
-                }
-                WorktreeRequest::OpenPullRequest(request) => {
-                    self.open_pull_request(client, &request).await;
-                }
-                WorktreeRequest::CheckoutPullRequest(request) => {
-                    self.checkout_pull_request(client, &request).await
-                }
+        match self.worktree_request.clone() {
+            Some(WorktreeRequest::List(status)) => {
+                let result = client.repository_worktrees().await;
+                self.worktree_request = None;
+                self.finish_worktrees(client, result, status);
+                return;
             }
-            return;
+            Some(WorktreeRequest::InspectPullRequest(request)) => {
+                self.inspect_pull_request(client, &request).await;
+                return;
+            }
+            // `drive` runs the others. What was asked before them is read on.
+            _ => {}
         }
-        if matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing))
-            || self.combined_preparing().is_some()
+        if !self.change.holds()
+            && (matches!(self.index_state(), Some(RepositoryIndexEdit::Preparing))
+                || self.combined_preparing().is_some())
         {
             self.prepare_index_edit(client).await;
             return;
@@ -2228,7 +2017,7 @@ impl RepositorySession {
             }
             return;
         }
-        if !self.pending && self.commit_preparation_pending() {
+        if !self.pending && !self.change.holds() && self.commit_preparation_pending() {
             self.prepare_commit(client).await;
             return;
         }
@@ -2270,8 +2059,6 @@ impl RepositorySession {
         self.queue_index_edit();
     }
 
-    /// Legacy `git stash` / `git stash pop` from the commit card: the
-    /// runtime binds the operation to the stash state it reports first.
     /// A comparison chosen while the command was read keeps the clipboard.
     fn finish_apply_command(
         &mut self,
@@ -2291,106 +2078,6 @@ impl RepositorySession {
             }
             Err(_) => ApplyCommandCopy::Failed("Could not copy comparison".into()),
         };
-    }
-
-    async fn apply_stash(&mut self, client: &mut LocalReconnectSession, operation: StashOperation) {
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let checkout = self.checkout().cloned();
-        let result = match client
-            .repository_stash_state(&StashStateRequest { checkout })
-            .await
-        {
-            Ok(observation) => {
-                let request = StashRequest {
-                    observation,
-                    operation,
-                };
-                if request.valid() {
-                    client.repository_apply_stash(&request).await.map(Some)
-                } else {
-                    Ok(None)
-                }
-            }
-            Err(error) => Err(error),
-        };
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.retire();
-            client.refresh_trust();
-            return;
-        }
-        let error = match result {
-            Ok(Some(_)) => None,
-            Ok(None) => Some("There is nothing to stash or pop.".to_owned()),
-            Err(error) => Some(format!("Stash operation failed. {error}")),
-        };
-        self.revision = None;
-        self.set_worktree_cursor(None);
-        self.retire_commit_preparation();
-        self.set_index_state(None);
-        self.set_discard_state(None);
-        if !self.invalidate_combined() {
-            self.pending |= self.review.invalidate_working_comparison(true);
-        }
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen {
-            let snapshot = Arc::make_mut(snapshot);
-            snapshot.stash_mutating = false;
-            snapshot.stash_error = error;
-        }
-    }
-
-    async fn apply_branch_mutation(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &BranchMutation,
-    ) {
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let result = match request {
-            BranchMutation::Create(request) => client
-                .repository_create_branch(request)
-                .await
-                .map(|()| None),
-            BranchMutation::Switch(request) => client
-                .repository_switch_branch(request)
-                .await
-                .map(|()| None),
-            BranchMutation::Delete(request) => client
-                .repository_delete_branch(request)
-                .await
-                .map(|()| None),
-            BranchMutation::Cleanup(request) => {
-                client.repository_cleanup_branches(request).await.map(Some)
-            }
-            BranchMutation::Fetch(request) => {
-                client.repository_fetch_remote(request).await.map(|()| None)
-            }
-            BranchMutation::Pull(request) => client
-                .repository_pull_fast_forward(request)
-                .await
-                .map(|()| None),
-            BranchMutation::Push(request) => {
-                client.repository_push_branch(request).await.map(|()| None)
-            }
-        };
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.retire();
-            client.refresh_trust();
-            return;
-        }
-        self.finish_branch_mutation(request, result);
     }
 
     fn finish_branch_mutation(
@@ -3108,7 +2795,7 @@ mod tests {
                 (path("working"), IndexEdit::Stage),
             ])
         );
-        assert!(session.pending() && session.mutating_repository_file());
+        assert!(session.mutating_repository_file());
         let RepositoryScreen::Open(snapshot) = session.screen() else {
             panic!("repository view");
         };

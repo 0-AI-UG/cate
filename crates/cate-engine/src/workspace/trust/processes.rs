@@ -1093,7 +1093,9 @@ impl Inner {
     }
     pub(super) fn stop_processes(&self, state: &mut State) -> Result<(), TrustError> {
         let _ = self.cleanup_requested.swap(false, Ordering::AcqRel);
+        let git = self.end_git_grant();
         let result = state.processes.stop_all();
+        git.wait_idle();
         self.process_activity_changed(state);
         result.map_err(|_| {
             self.block();

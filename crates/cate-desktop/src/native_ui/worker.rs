@@ -75,7 +75,7 @@ use std::{
     sync::Arc,
     thread::JoinHandle,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 pub(super) use workspace_activity::RunningIntent;
 
 mod browser_history;
@@ -2052,6 +2052,7 @@ impl Owner {
         let mut published_runtime_update = None;
         let mut repository = RepositorySession::default();
         let mut worktree_lifecycle = WorktreeLifecycle::default();
+        let git_ended = Arc::new(Notify::new());
         let mut github = GitHubAccount::default();
         let mut agent_spawn = AgentSpawn::default();
         let mut files = FilesPanels::new(workspaces.supports_native_pdf());
@@ -2322,10 +2323,7 @@ impl Owner {
                     &visible_browsers,
                     wanted_pdf.as_ref(),
                     browser_updates.as_ref(),
-                    !repository.mutating_worktree()
-                        && !repository.mutating_repository_file()
-                        && !repository.pending()
-                        && !review_watch_due,
+                    !repository.pending() && !review_watch_due,
                     browser_focus,
                 )
                 .await;
@@ -2344,6 +2342,8 @@ impl Owner {
                     repository.act(RepositoryAction::PullRequests(PullRequestsIntent::Refresh));
                 }
                 worktree_lifecycle.reconcile(client);
+                worktree_lifecycle.drive(client, &git_ended);
+                repository.drive(client, worktree_lifecycle.working(), &git_ended);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()
                     && let Some(proof) = incoming_handoff.take()
@@ -2560,23 +2560,7 @@ impl Owner {
             self.reconcile_notification_feed(&folder, connection.client_mut());
             let mut machine_work = None;
             let mut paired = None::<Result<_, cate_desktop::DocumentTransportError>>;
-            let incoming = if worktree_lifecycle.pending()
-                && let Some(client) = connection.client_mut()
-            {
-                tokio::select! {
-                    biased;
-                    _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
-                    () = worktree_lifecycle.step(client) => continue,
-                }
-            } else if (repository.mutating_worktree() || repository.mutating_repository_file())
-                && let Some(client) = connection.client_mut()
-            {
-                tokio::select! {
-                    biased;
-                    _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
-                    _ = repository.step(client) => continue,
-                }
-            } else if (repository.pending() || review_watch_due)
+            let incoming = if (repository.pending() || review_watch_due)
                 && let Some(client) = connection.client_mut()
             {
                 let watch = !repository.pending();
@@ -2589,6 +2573,12 @@ impl Owner {
                         }
                         incoming
                     },
+                    () = git_ended.notified() => {
+                        if !watch {
+                            repository.retry_interrupted_step();
+                        }
+                        continue;
+                    }
                     _ = async {
                         if watch {
                             repository.watch(client).await;
@@ -2648,6 +2638,7 @@ impl Owner {
                         continue;
                     }
                     () = files.wait_for_preview_job() => continue,
+                    () = git_ended.notified() => continue,
                     () = repository.wait_for_image_job() => continue,
                     work = machine_folders.finished() => {
                         machine_work = Some(work);

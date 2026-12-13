@@ -542,6 +542,104 @@ async fn move_an_unsaved_editor(mut worker: Worker, source: &Path, project: &Pat
     assert_eq!(fs::read(project.join("notes.txt")).unwrap(), b"primary");
 }
 
+/// A merge waits in the person's hook. The worker goes on with everything else
+/// and shows the merge once Git has ended.
+async fn work_while_a_hook_waits(mut worker: Worker, source: &Path, project: &Path) {
+    let (folder, panel, checkout) = bound_panel(&mut worker, source, project).await;
+    let commit = |root: &Path, name: &str| {
+        fs::write(root.join(name), name).unwrap();
+        git(root, &["add", "--all"]);
+        git(
+            root,
+            &["commit", "--quiet", "--no-gpg-sign", "-m", "Fixture"],
+        );
+    };
+    commit(project, "primary.txt");
+    commit(&checkout, "topic.txt");
+    let (held, go) = (source.join("held"), source.join("go"));
+    let hook = project.join(".git/hooks/pre-merge-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\n: > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.1; done\n",
+            held.display(),
+            go.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let lifecycle = |state: &Snapshot| match &state.screen {
+        Screen::Workspace {
+            worktree_lifecycle, ..
+        } => Some(Arc::clone(worktree_lifecycle)),
+        _ => None,
+    };
+    let shown = worker.snapshots.borrow().clone();
+    let Screen::Workspace {
+        document: Some(document),
+        ..
+    } = &shown.screen
+    else {
+        unreachable!();
+    };
+    let worktree = document.document.panels[&panel].worktree.clone().unwrap();
+    let ask = |intent| Request::WorktreeLifecycle {
+        folder: folder.clone(),
+        intent,
+    };
+    let prepare = ask(WorktreeIntent::PrepareMerge(worktree));
+    worker.requests.send(prepare).await.unwrap();
+    let asked = worker
+        .until("the merge question", |state| {
+            lifecycle(state).is_some_and(|it| it.confirmation.is_some() || it.error.is_some())
+        })
+        .await;
+    let asked = lifecycle(&asked).unwrap();
+    assert_eq!(asked.error, None);
+    let confirm = WorktreeIntent::Confirm(asked.confirmation.clone().unwrap(), Default::default());
+    worker.requests.send(ask(confirm)).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !held.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the hook starts");
+
+    // A new panel, a listing and a change of a file all go through.
+    let primary = open_files_panel(&worker.requests, &mut worker.snapshots, &folder).await;
+    let files = worker
+        .files(&primary, |files| lists(files, "primary.txt"))
+        .await;
+    let create = FilesAction::CreateEntry {
+        kind: CreateKind::File,
+        request: CreateEntryRequest {
+            parent: files.directory.clone(),
+            name: FilePath::Utf8("beside.txt".into()),
+        },
+        page: files.page.clone().unwrap(),
+    };
+    worker.act(&folder, &primary, create).await;
+    worker
+        .files(&primary, |files| lists(files, "beside.txt"))
+        .await;
+    assert!(project.join("beside.txt").exists());
+    let waiting = lifecycle(&worker.snapshots.borrow()).unwrap();
+    assert!(waiting.busy.is_some() && waiting.error.is_none());
+
+    fs::write(&go, "").unwrap();
+    let merged = worker
+        .until("the end of the merge", |state| {
+            lifecycle(state).is_some_and(|it| it.busy.is_none())
+        })
+        .await;
+    assert_eq!(lifecycle(&merged).unwrap().error, None);
+    assert!(project.join("topic.txt").exists());
+    assert!(!project.join(".git/MERGE_HEAD").exists());
+}
+
 /// The runtime of `project`, whose shell and Git use a home folder of its own.
 async fn start_runtime(root: &Path, project: &Path) -> FixtureProcess {
     let home = root.join("home");
@@ -650,6 +748,14 @@ async fn discarding_a_worktree_deletes_its_checkout_panel_and_record() {
 async fn an_editor_with_unsaved_text_moves_to_another_checkout_once_agreed() {
     with_worker(|worker, source, project| async move {
         move_an_unsaved_editor(worker, &source, &project).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_merge_that_waits_in_a_hook_leaves_the_worker_free() {
+    with_worker(|worker, source, project| async move {
+        work_while_a_hook_waits(worker, &source, &project).await;
     })
     .await;
 }

@@ -2,7 +2,8 @@
 
 use super::{
     super::{
-        MAX_GIT_METADATA_BYTES, RepositoryRead, error, real_directory, user_git::UserGit,
+        MAX_GIT_METADATA_BYTES, RepositoryRead, error, real_directory,
+        user_git::{GitCommand, UserGit},
         valid_repository_path,
     },
     index::IndexDirectory,
@@ -289,7 +290,7 @@ impl Shadow {
     }
 
     /// The user's Git in their checkout. It stages into this folder.
-    fn user_command(&self, git: &UserGit, read: &RepositoryRead<'_>) -> Command {
+    fn user_command(&self, git: &UserGit, read: &RepositoryRead<'_>) -> GitCommand {
         let mut command = git.command(read);
         command
             .env("GIT_INDEX_FILE", self.path.join("index"))

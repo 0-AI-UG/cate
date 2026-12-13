@@ -583,11 +583,11 @@ in Git history and the sibling checkout.
 - A conflicted file shows no comparison of its sides, and a rebase is continued
   in a terminal. Commit hooks need Git 2.36. Stage still refuses files over 16
   MiB.
-- While Git runs for Commit, a merge, an update, Pull, Push or a branch switch,
-  the runtime refuses terminal output, typing and launches in that workspace,
-  and other repository reads wait. The desktop takes no other input for that
-  workspace until Git ends. A slow hook now makes that last as long as the hook,
-  at most two minutes after its last output.
+- While Git runs for one change, other changes to the same repository wait up to
+  20 seconds and then say that Git is still running. Discarding a worktree still
+  holds the document's worktree bindings, so a terminal in any worktree cannot
+  start until its checkout is removed. A merge or a new worktree that withdrawn
+  trust stopped stays unfinished on disk, because no Git may run there then.
 - More Git mutations in the Repository overlay and descriptor-bound Git
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. Discard, Remove and Clean up ask about each

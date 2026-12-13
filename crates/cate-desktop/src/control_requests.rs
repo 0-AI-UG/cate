@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RequestOwner {
     Document,
+    Repository,
     Presence,
     Bookmarks,
     SavedPasswords,

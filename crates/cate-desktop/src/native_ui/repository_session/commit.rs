@@ -1,11 +1,11 @@
 use super::{RepositoryScreen, RepositorySession, access_withdrawn};
 use crate::native_ui::repository::{RepositoryCommit, RepositorySnapshot, RepositorySources};
-use cate_desktop::LocalReconnectSession;
+use cate_desktop::{DocumentTransportError, LocalReconnectSession};
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        CommitPreparation, CommitPreparationRequest, Comparison, CreateCommitRequest,
-        MAX_COMMIT_MESSAGE_BYTES, WorktreeRepositorySelection,
+        CommitPreparation, CommitPreparationRequest, CommitReceipt, Comparison,
+        CreateCommitRequest, MAX_COMMIT_MESSAGE_BYTES, WorktreeRepositorySelection,
     },
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -23,6 +23,10 @@ impl CommitController {
     pub(super) fn close(&mut self) {
         self.refresh = false;
         self.create = None;
+    }
+
+    pub(super) fn take(&mut self) -> Option<CreateCommitRequest> {
+        self.create.take()
     }
 
     pub(super) fn creating(&self) -> bool {
@@ -196,24 +200,12 @@ impl RepositorySession {
         }
     }
 
-    pub(super) async fn apply_commit(&mut self, client: &mut LocalReconnectSession) {
-        let Some(request) = self.commit.create.take() else {
-            return;
-        };
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let result = client.repository_create_commit(&request).await;
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.close();
-            client.refresh_trust();
-            return;
-        }
+    /// Shows what became of a commit on the card of its own checkout.
+    pub(super) fn finish_commit(
+        &mut self,
+        request: &CreateCommitRequest,
+        result: Result<CommitReceipt, DocumentTransportError>,
+    ) {
         let RepositoryScreen::Open(snapshot) = &mut self.screen else {
             return;
         };

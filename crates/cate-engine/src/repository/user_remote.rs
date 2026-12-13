@@ -9,7 +9,7 @@ use super::{
     error,
     pull::verify_head,
     pull_request::GitHubCredential,
-    user_git::{Patience, UserGit},
+    user_git::{GitCommand, Patience, UserGit},
     worktrees::SelectedIndexCheckout,
 };
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::PullFastForwardRequest};
@@ -17,7 +17,6 @@ use reqwest::Url;
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::AtomicBool,
 };
 
@@ -136,7 +135,7 @@ impl Transfer<'_> {
 
     /// Git, with the runtime's own GitHub credential when it was given one for
     /// this remote. It then replaces the user's helpers, which would store it.
-    fn command(&self, read: &RepositoryRead<'_>, address: &[&str]) -> Result<Command, RpcError> {
+    fn command(&self, read: &RepositoryRead<'_>, address: &[&str]) -> Result<GitCommand, RpcError> {
         let Some(credential) = self.credential else {
             return Ok(self.git.command(read));
         };
@@ -161,7 +160,7 @@ impl Transfer<'_> {
         Ok(command)
     }
 
-    fn run(&self, command: Command, refusal: &str) -> Result<(), RpcError> {
+    fn run(&self, command: GitCommand, refusal: &str) -> Result<(), RpcError> {
         UserGit::transfer(command, self.patience.clone(), self.cancelled)?
             .map_err(|failed| failed.everything(refusal))
     }

@@ -53,7 +53,7 @@ pub(super) async fn open(
     let cancelled = interruption.flag();
     let (user_git, gh) = (git.clone(), github.clone());
     let context = trust
-        .repository_index_operation(move |root, _, _| {
+        .read_repository(move |root| {
             let git = user_git
                 .as_deref()
                 .ok_or_else(worktrees::discard::needs_git)?;
@@ -139,6 +139,7 @@ fn context(
         ],
     );
     let refusal = format!("GitHub CLI could not read pull request #{number}.");
+    let command = git.admitted(command);
     let printed = UserGit::output(command, MAX_CONTEXT_BYTES, deadline, cancelled, &refusal)?;
     let context = Context::parse(&printed).ok_or_else(|| {
         error(

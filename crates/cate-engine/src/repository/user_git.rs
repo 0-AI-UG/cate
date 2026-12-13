@@ -10,11 +10,12 @@ use cate_protocol::{RpcError, RpcErrorCode};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
+    ops::{Deref, DerefMut},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -91,6 +92,8 @@ impl Patience {
 #[derive(Clone)]
 pub(crate) struct Limits {
     pub silence: Duration,
+    /// The trust grant this Git was admitted with.
+    pub grant: Grant,
     /// Set once the runtime stops.
     pub stopping: Arc<AtomicBool>,
 }
@@ -99,8 +102,110 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             silence: SILENCE,
+            grant: Grant::default(),
             stopping: Arc::default(),
         }
+    }
+}
+
+/// One trust grant. Git with the user's setup starts only before it ended, and
+/// Git that still runs then is stopped.
+#[derive(Clone, Default)]
+pub(crate) struct Grant(Arc<GrantState>);
+
+#[derive(Default)]
+struct GrantState {
+    processes: Mutex<GrantUse>,
+    idle: Condvar,
+}
+
+#[derive(Default)]
+struct GrantUse {
+    ended: bool,
+    running: usize,
+}
+
+impl Grant {
+    fn state(&self) -> std::sync::MutexGuard<'_, GrantUse> {
+        self.0
+            .processes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub(crate) fn ended(&self) -> bool {
+        self.state().ended
+    }
+
+    /// Starts no further process and lets the running ones be stopped.
+    pub(crate) fn end(&self) {
+        self.state().ended = true;
+    }
+
+    /// Waits until the processes of an ended grant are gone.
+    pub(crate) fn wait_idle(&self) {
+        let limit = CLOSING * 2;
+        let _ = self
+            .0
+            .idle
+            .wait_timeout_while(self.state(), limit, |state| state.running > 0);
+    }
+
+    /// Held while one process runs.
+    fn admit(&self) -> Result<Running, RpcError> {
+        let mut state = self.state();
+        if state.ended {
+            return Err(withdrawn());
+        }
+        state.running += 1;
+        Ok(Running(self.clone()))
+    }
+}
+
+struct Running(Grant);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.state().running -= 1;
+        self.0.0.idle.notify_all();
+    }
+}
+
+/// No Git runs after this, so what it left stays.
+fn withdrawn() -> RpcError {
+    error(
+        RpcErrorCode::Unauthorized,
+        "Git was stopped because this workspace is no longer trusted. An unfinished merge or other change can be left in the checkout. Check it in a terminal.",
+    )
+}
+
+/// A command that runs only under its grant. One made `From` a plain command
+/// is Git without the user's setup, which needs none.
+pub(super) struct GitCommand {
+    command: Command,
+    grant: Grant,
+}
+
+impl From<Command> for GitCommand {
+    fn from(command: Command) -> Self {
+        Self {
+            command,
+            grant: Grant::default(),
+        }
+    }
+}
+
+impl Deref for GitCommand {
+    type Target = Command;
+
+    fn deref(&self) -> &Command {
+        &self.command
+    }
+}
+
+impl DerefMut for GitCommand {
+    fn deref_mut(&mut self) -> &mut Command {
+        &mut self.command
     }
 }
 
@@ -174,12 +279,18 @@ impl Kept {
 }
 
 /// Waits for Git and ends its whole process group when `patience` is over.
-fn wait(mut child: Child, patience: &Patience, heard: &Heard) -> Result<ExitStatus, RpcError> {
+fn wait(
+    mut child: Child,
+    running: &Running,
+    patience: &Patience,
+    heard: &Heard,
+) -> Result<ExitStatus, RpcError> {
     let group = rustix::process::Pid::from_child(&child);
     let mut stopping = None;
     let problem = loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
+            Ok(None) if running.0.ended() => break withdrawn(),
             Ok(None) => match patience.over(heard.last(), &mut stopping) {
                 None => thread::sleep(Duration::from_millis(20)),
                 Some(reason) => break error(RpcErrorCode::DeadlineExceeded, &reason),
@@ -311,17 +422,17 @@ impl UserGit {
 
     /// Git in `read`'s checkout. It never prompts and takes no lock it can do
     /// without. A `GIT_DIR` of the shell cannot point it at another repository.
-    pub(super) fn command(&self, read: &RepositoryRead<'_>) -> Command {
+    pub(super) fn command(&self, read: &RepositoryRead<'_>) -> GitCommand {
         self.prepare(Command::new(&self.executable), read.root)
     }
 
     /// Git in a folder that is not a repository yet.
-    pub(super) fn command_in(&self, folder: &Path) -> Command {
+    pub(super) fn command_in(&self, folder: &Path) -> GitCommand {
         self.prepare(Command::new(&self.executable), folder)
     }
 
     /// The same Git for `GitHubCredential::configure_git`.
-    pub(super) fn authenticated_command(&self, read: &RepositoryRead<'_>) -> Command {
+    pub(super) fn authenticated_command(&self, read: &RepositoryRead<'_>) -> GitCommand {
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", GIT_AUTH_WRAPPER, "cate-git"])
@@ -329,7 +440,15 @@ impl UserGit {
         self.prepare(command, read.root)
     }
 
-    fn prepare(&self, mut command: Command, folder: &Path) -> Command {
+    /// Another program that runs the user's Git, under the same grant.
+    pub(super) fn admitted(&self, command: Command) -> GitCommand {
+        GitCommand {
+            command,
+            grant: self.limits.grant.clone(),
+        }
+    }
+
+    fn prepare(&self, mut command: Command, folder: &Path) -> GitCommand {
         command.env_clear().envs(&self.environment);
         for name in [
             "GIT_DIR",
@@ -350,13 +469,13 @@ impl UserGit {
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);
-        command
+        self.admitted(command)
     }
 
     /// What `command` printed, at most `limit` bytes. When it failed, `refusal`
     /// with the reason Git gave.
     pub(super) fn output(
-        mut command: Command,
+        mut command: GitCommand,
         limit: usize,
         patience: impl Into<Patience>,
         cancelled: &AtomicBool,
@@ -364,6 +483,7 @@ impl UserGit {
     ) -> Result<Vec<u8>, RpcError> {
         let patience = patience.into();
         check_ready(patience.deadline, cancelled)?;
+        let running = command.grant.admit()?;
         let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -396,6 +516,9 @@ impl UserGit {
                 }
                 Ok(_) => {}
                 Err(_) => break Err(error(RpcErrorCode::Gone, "Git operation was interrupted")),
+            }
+            if running.0.ended() {
+                break Err(withdrawn());
             }
             if let Some(reason) = patience.over(heard.last(), &mut stopping) {
                 break Err(error(RpcErrorCode::DeadlineExceeded, &reason));
@@ -434,7 +557,7 @@ impl UserGit {
     /// it. Programs its hooks leave behind keep running, also when they hold
     /// its output open.
     pub(super) fn mutate(
-        command: Command,
+        command: GitCommand,
         patience: impl Into<Patience>,
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Failed>, RpcError> {
@@ -443,7 +566,7 @@ impl UserGit {
 
     /// `mutate` for a command that also prints why it stopped.
     pub(super) fn transfer(
-        command: Command,
+        command: GitCommand,
         patience: impl Into<Patience>,
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Failed>, RpcError> {
@@ -453,7 +576,7 @@ impl UserGit {
     /// `printed` also keeps what the command prints, and the end of a long
     /// output instead of its start.
     fn change(
-        mut command: Command,
+        mut command: GitCommand,
         printed: bool,
         patience: Patience,
         cancelled: &AtomicBool,
@@ -469,6 +592,7 @@ impl UserGit {
             command.stdout(writer);
             Some(other)
         };
+        let running = command.grant.admit()?;
         let child = command
             .stderr(writer)
             .spawn()
@@ -489,7 +613,7 @@ impl UserGit {
             // It only shows that Git still works.
             heard.listen(other, |_| true);
         }
-        if wait(child, &patience, &heard)?.success() {
+        if wait(child, &running, &patience, &heard)?.success() {
             return Ok(Ok(()));
         }
         let ended = Instant::now();

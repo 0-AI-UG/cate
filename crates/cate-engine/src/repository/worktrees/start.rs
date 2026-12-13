@@ -279,15 +279,18 @@ impl Checkout<'_> {
             self.path,
             &["pr", "checkout", &number.to_string(), "--branch", &branch],
         );
-        let problem =
-            match UserGit::transfer(command, Instant::now() + CHECKOUT_TIMEOUT, self.cancelled) {
-                Ok(Ok(())) => return Ok(()),
-                Ok(Err(failed)) => error(
-                    RpcErrorCode::Conflict,
-                    &checkout_problem(number, &failed.everything("").message),
-                ),
-                Err(stopped) => stopped,
-            };
+        let problem = match UserGit::transfer(
+            self.git.admitted(command),
+            Instant::now() + CHECKOUT_TIMEOUT,
+            self.cancelled,
+        ) {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(failed)) => error(
+                RpcErrorCode::Conflict,
+                &checkout_problem(number, &failed.everything("").message),
+            ),
+            Err(stopped) => stopped,
+        };
         self.remove(Some(&branch));
         Err(problem)
     }

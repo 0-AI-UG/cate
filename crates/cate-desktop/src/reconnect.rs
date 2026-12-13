@@ -468,6 +468,10 @@ impl LocalReconnectSession {
         }
         self.session.trusted_document_connection()
     }
+    /// For repository changes, which go on while this session steps.
+    pub fn repository_requests(&self) -> crate::document_session::RepositoryRequests {
+        self.session.repository_requests()
+    }
     pub fn watch_agent_notifications(&mut self, enabled: bool) {
         let live = matches!(self.state(), ReconnectState::Live { .. });
         self.session.watch_agent_notifications(enabled && live);
@@ -1682,39 +1686,12 @@ impl LocalReconnectSession {
             .await
     }
 
-    pub async fn repository_merge_worktree(
-        &mut self,
-        request: &cate_protocol::repository_rpc::MergeWorktreeRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::MergeWorktree>(request)
-            .await
-    }
-
-    pub async fn repository_update_worktree(
-        &mut self,
-        request: &cate_protocol::repository_rpc::UpdateWorktreeRequest,
-    ) -> Result<cate_protocol::repository_rpc::UpdateWorktreeOutcome, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::UpdateWorktree>(request)
-            .await
-    }
-
     pub async fn repository_inspect_pull_request(
         &mut self,
         request: &cate_protocol::repository_rpc::InspectPullRequestRequest,
     ) -> Result<cate_protocol::repository_rpc::PullRequestHead, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::InspectPullRequest>(request)
-            .await
-    }
-
-    pub async fn repository_checkout_pull_request(
-        &mut self,
-        request: &cate_protocol::repository_rpc::CheckoutPullRequestRequest,
-    ) -> Result<cate_protocol::repository_rpc::LinkedWorktree, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::CheckoutPullRequest>(request)
             .await
     }
 
@@ -1733,99 +1710,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::repository_rpc::WorktreeArchive, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::RemoveWorktree>(request)
-            .await
-    }
-
-    /// What a worktree's checkout holds that no other one does.
-    pub async fn repository_worktree_summary(
-        &mut self,
-        checkout: &cate_protocol::repository_rpc::WorktreeRepositorySelection,
-    ) -> Result<cate_protocol::repository_rpc::CheckoutSummary, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::WorktreeSummary>(checkout)
-            .await
-    }
-
-    /// Pushes the displayed branch to `origin` under its own name.
-    pub async fn repository_publish_branch(
-        &mut self,
-        request: &cate_protocol::repository_rpc::PushBranchRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::PublishBranch>(request)
-            .await
-    }
-
-    pub async fn repository_forget_missing_worktrees(
-        &mut self,
-        request: &cate_protocol::repository_rpc::ForgetMissingWorktreesRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::ForgetMissingWorktrees>(request)
-            .await
-    }
-
-    pub async fn repository_move_editor(
-        &mut self,
-        request: &cate_protocol::repository_rpc::MoveEditorRequest,
-    ) -> Result<cate_protocol::repository_rpc::MoveEditorOutcome, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::MoveEditor>(request)
-            .await
-    }
-
-    pub async fn repository_initialize(&mut self) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::InitializeRepository>(&())
-            .await
-    }
-
-    /// Publishes the displayed branch and opens a pull request for it.
-    pub async fn repository_create_pull_request(
-        &mut self,
-        request: &cate_protocol::repository_rpc::PushBranchRequest,
-    ) -> Result<cate_protocol::repository_rpc::CreatedPullRequest, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::CreatePullRequest>(request)
-            .await
-    }
-
-    /// Starts a worktree with the user's Git.
-    pub async fn repository_start_worktree(
-        &mut self,
-        request: &cate_protocol::repository_rpc::StartWorktreeRequest,
-    ) -> Result<cate_protocol::repository_rpc::StartedWorktree, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::StartWorktree>(request)
-            .await
-    }
-
-    /// The pull request's worktree, made when there is none, and its changes.
-    pub async fn repository_open_pull_request(
-        &mut self,
-        request: &cate_protocol::repository_rpc::InspectPullRequestRequest,
-    ) -> Result<cate_protocol::repository_rpc::OpenedPullRequest, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::OpenPullRequestWorktree>(request)
-            .await
-    }
-
-    /// Deletes a worktree's checkout, branch, panels and record.
-    pub async fn repository_discard_worktree(
-        &mut self,
-        request: &cate_protocol::repository_rpc::DiscardWorktreeRequest,
-    ) -> Result<cate_protocol::repository_rpc::DiscardedWorktree, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::DiscardWorktree>(request)
-            .await
-    }
-
-    /// The workspace's current settings, read once.
-    pub async fn read_workspace_settings(
-        &mut self,
-    ) -> Result<cate_protocol::runtime_rpc::WorkspaceSettingsFeed, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::runtime_rpc::WorkspaceSettings>(&())
             .await
     }
 
@@ -2006,103 +1890,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::repository_rpc::BranchInventory, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::Branches>(&())
-            .await
-    }
-
-    pub async fn repository_create_branch(
-        &mut self,
-        request: &cate_protocol::repository_rpc::CreateBranchRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::CreateBranch>(request)
-            .await
-    }
-
-    pub async fn repository_fetch_remote(
-        &mut self,
-        request: &cate_protocol::repository_rpc::FetchRemoteRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::FetchRemote>(request)
-            .await
-    }
-
-    pub async fn repository_pull_fast_forward(
-        &mut self,
-        request: &cate_protocol::repository_rpc::PullFastForwardRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::PullFastForward>(request)
-            .await
-    }
-
-    pub async fn repository_push_branch(
-        &mut self,
-        request: &cate_protocol::repository_rpc::PushBranchRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::PushBranch>(request)
-            .await
-    }
-
-    pub async fn repository_switch_branch(
-        &mut self,
-        request: &cate_protocol::repository_rpc::SwitchBranchRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::SwitchBranch>(request)
-            .await
-    }
-
-    pub async fn repository_delete_branch(
-        &mut self,
-        request: &cate_protocol::repository_rpc::DeleteBranchRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::DeleteBranch>(request)
-            .await
-    }
-
-    pub async fn repository_cleanup_branches(
-        &mut self,
-        request: &cate_protocol::repository_rpc::CleanupBranchesRequest,
-    ) -> Result<cate_protocol::repository_rpc::BranchCleanupReceipt, DocumentTransportError> {
-        let receipt = self
-            .session
-            .runtime_request::<cate_protocol::repository_rpc::CleanupBranches>(request)
-            .await?;
-        let total =
-            u64::from(receipt.deleted) + u64::from(receipt.kept) + u64::from(receipt.unconfirmed);
-        if total != request.targets.len() as u64 {
-            return Err(DocumentTransportError::Controller(
-                DocumentConnectionIssue::MalformedReply,
-            ));
-        }
-        Ok(receipt)
-    }
-
-    pub async fn repository_stash_state(
-        &mut self,
-        request: &cate_protocol::repository_rpc::StashStateRequest,
-    ) -> Result<cate_protocol::repository_rpc::StashState, DocumentTransportError> {
-        let observation = self
-            .session
-            .runtime_request::<cate_protocol::repository_rpc::ReadStash>(request)
-            .await?;
-        if observation.checkout != request.checkout || !observation.valid() {
-            return Err(DocumentTransportError::Controller(
-                DocumentConnectionIssue::MalformedReply,
-            ));
-        }
-        Ok(observation)
-    }
-
-    pub async fn repository_apply_stash(
-        &mut self,
-        request: &cate_protocol::repository_rpc::StashRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::ApplyStash>(request)
             .await
     }
 

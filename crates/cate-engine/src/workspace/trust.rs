@@ -36,6 +36,14 @@ use std::{
 use tokio::sync::{Semaphore, watch};
 
 const MAX_TRUST_WORKER_WAITERS: usize = 16;
+const MAX_REPOSITORY_WORK: usize = 8;
+/// How long a change waits for the one before it.
+const REPOSITORY_CHANGE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long a worktree operation waits for a terminal that is starting.
+const WORKTREE_RESERVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Keeps other changes to the repository out while any copy of it lives.
+type RepositoryLane = Arc<tokio::sync::OwnedMutexGuard<()>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustError {
@@ -89,6 +97,13 @@ struct Inner {
     worker_waiters: Arc<Semaphore>,
     skill_observer: Arc<Semaphore>,
     worktree_binding_operations: Arc<tokio::sync::Mutex<()>>,
+    /// Held by the one change to the repository that runs.
+    repository_changes: Arc<tokio::sync::Mutex<()>>,
+    /// Repository work that runs outside the trust worker. Stopping waits for it.
+    repository_work: Arc<Semaphore>,
+    repository_waiters: Arc<Semaphore>,
+    /// The current grant, for Git with the user's setup.
+    git_grant: Mutex<crate::repository::GitGrant>,
     conversation_readers: Arc<Semaphore>,
     accepting: AtomicBool,
     /// Set when this owner stops, which also ends Git that runs hooks.
@@ -321,27 +336,72 @@ impl TrustHandle {
         git: crate::repository::HostedGit,
         github: Option<crate::repository::github::GitHubCli>,
     ) -> Result<cate_protocol::repository_rpc::StartedWorktree, cate_protocol::RpcError> {
-        self.with_worktree_publication(document, move |root, storage, reservation, identity| {
-            // Once Git has started, the record follows even if the RPC is canceled.
-            let running = AtomicBool::new(false);
-            let (started, publication) = crate::repository::worktrees::start::start(
-                root,
-                storage,
-                &git,
-                github.as_ref(),
-                &request,
-                reservation.document(),
-                &running,
-            )?;
-            crate::skill_catalog::reconcile_linked_catalog_skills(
-                root,
-                storage,
-                identity,
-                &started.worktree,
-            );
-            Ok((started, publication))
+        let (trust, document) = (self.clone(), document.clone());
+        // Once Git has started, the record follows even if the RPC is canceled.
+        tokio::spawn(async move {
+            let lane = trust.repository_lane(None).await?;
+            // Hooks can take long here. Terminals need the bindings meanwhile.
+            let (_, observed) = trust.worktree_binding_reservation(&document).await?;
+            let known = observed.document().clone();
+            drop(observed);
+            let storage = trust.storage().to_owned();
+            let identity = trust.inner.root_identity;
+            let (started, publication) = trust
+                .repository_operation(Some(lane.clone()), move |root, _| {
+                    let running = AtomicBool::new(false);
+                    let (started, publication) = crate::repository::worktrees::start::start(
+                        root,
+                        &storage,
+                        &git,
+                        github.as_ref(),
+                        &request,
+                        &known,
+                        &running,
+                    )?;
+                    if !git.as_ref().is_some_and(|git| git.limits.grant.ended()) {
+                        crate::skill_catalog::reconcile_linked_catalog_skills(
+                            root,
+                            &storage,
+                            identity,
+                            &started.worktree,
+                        );
+                    }
+                    Ok((started, publication))
+                })
+                .await?;
+            if let Some(publication) = publication {
+                trust.record_worktree(&document, publication).await?;
+            }
+            drop(lane);
+            Ok(started)
         })
         .await
+        .map_err(|_| cate_protocol::RpcError {
+            code: cate_protocol::RpcErrorCode::Gone,
+            message: "Git worktree publication worker stopped".into(),
+        })?
+    }
+
+    /// Records a worktree whose Git ran without the document's reservation.
+    async fn record_worktree(
+        &self,
+        document: &crate::DocumentHandle,
+        publication: crate::repository::worktrees::PublishedWorktree,
+    ) -> Result<(), cate_protocol::RpcError> {
+        let reserved = match self.worktree_binding_reservation(document).await {
+            Ok((_operation, reservation)) => document
+                .publish_worktree(reservation, publication)
+                .await
+                .is_ok(),
+            Err(_) => false,
+        };
+        if reserved {
+            return Ok(());
+        }
+        Err(cate_protocol::RpcError {
+            code: cate_protocol::RpcErrorCode::Conflict,
+            message: "The worktree was created, but its entry could not be saved. Open the workspace again to see it.".into(),
+        })
     }
 
     pub(crate) async fn checkout_pull_request(
@@ -733,17 +793,25 @@ impl TrustHandle {
                 message: "trusted workspace required for Git repository operations".into(),
             });
         }
-        let reservation = document
-            .reserve_worktree_bindings()
-            .await
-            .map_err(|cause| RpcError {
-                code: match cause {
-                    DocumentCommandError::LimitExceeded => RpcErrorCode::ResourceExhausted,
-                    DocumentCommandError::Stopped => RpcErrorCode::Gone,
-                    _ => RpcErrorCode::Conflict,
-                },
-                message: "could not reserve durable worktree bindings".into(),
-            })?;
+        let waiting = tokio::time::Instant::now();
+        let reservation = loop {
+            match document.reserve_worktree_bindings().await {
+                Err(DocumentCommandError::LimitExceeded)
+                    if waiting.elapsed() < WORKTREE_RESERVATION_WAIT =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                result => break result,
+            }
+        }
+        .map_err(|cause| RpcError {
+            code: match cause {
+                DocumentCommandError::LimitExceeded => RpcErrorCode::ResourceExhausted,
+                DocumentCommandError::Stopped => RpcErrorCode::Gone,
+                _ => RpcErrorCode::Conflict,
+            },
+            message: "could not reserve durable worktree bindings".into(),
+        })?;
         Ok((operation, reservation))
     }
 
@@ -759,8 +827,11 @@ impl TrustHandle {
     ) -> Result<T, cate_protocol::RpcError> {
         let storage = self.inner._endpoint.paths().directory().to_owned();
         let workspace_identity = self.inner.root_identity;
-        self.repository_operation(move |root| operation(root, &storage, workspace_identity))
-            .await
+        let lane = self.repository_lane(None).await?;
+        self.repository_operation(Some(lane), move |root, _| {
+            operation(root, &storage, workspace_identity)
+        })
+        .await
     }
 
     /// The runtime's private folder.
@@ -768,6 +839,7 @@ impl TrustHandle {
         crate::repository::GitLimits {
             silence: (self.inner.git_silence.get().copied())
                 .unwrap_or(crate::repository::GIT_SILENCE),
+            grant: self.inner.git_grant().clone(),
             stopping: self.inner.git_stopping.clone(),
         }
     }
@@ -784,28 +856,39 @@ impl TrustHandle {
         &self,
         read: impl FnOnce(&std::path::Path) -> Result<T, cate_protocol::RpcError> + Send + 'static,
     ) -> Result<T, cate_protocol::RpcError> {
-        self.repository_operation(read).await
+        self.repository_operation(None, move |root, _| read(root))
+            .await
     }
 
+    /// A change to the repository or to what the runtime prepared for one.
     pub(crate) async fn repository_index_operation<T: Send + 'static>(
         &self,
         operation: impl FnOnce(
             &std::path::Path,
             &std::path::Path,
-            &cate_protocol::trust_rpc::TrustCursor,
+            &TrustCursor,
         ) -> Result<T, cate_protocol::RpcError>
         + Send
         + 'static,
     ) -> Result<T, cate_protocol::RpcError> {
-        let owner = self.clone();
-        self.repository_operation(move |root| {
-            operation(
-                root,
-                owner.inner._endpoint.paths().directory(),
-                &owner.current().cursor,
-            )
+        let lane = self.repository_lane(Some(REPOSITORY_CHANGE_WAIT)).await?;
+        let storage = self.storage().to_owned();
+        self.repository_operation(Some(lane), move |root, cursor| {
+            operation(root, &storage, cursor)
         })
         .await
+    }
+
+    /// `read_repository` that also needs the runtime's private folder.
+    pub(crate) async fn read_repository_records<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&std::path::Path, &std::path::Path) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
+    ) -> Result<T, cate_protocol::RpcError> {
+        let storage = self.storage().to_owned();
+        self.repository_operation(None, move |root, _| read(root, &storage))
+            .await
     }
 
     pub(crate) async fn read_worktree_repository<T: Send + 'static>(
@@ -825,34 +908,91 @@ impl TrustHandle {
         .await
     }
 
+    /// Waits for the repository change that runs, for at most `limit`.
+    async fn repository_lane(
+        &self,
+        limit: Option<std::time::Duration>,
+    ) -> Result<RepositoryLane, cate_protocol::RpcError> {
+        let lane = self.inner.repository_changes.clone().lock_owned();
+        let Some(limit) = limit else {
+            return Ok(Arc::new(lane.await));
+        };
+        tokio::time::timeout(limit, lane)
+            .await
+            .map(Arc::new)
+            .map_err(|_| cate_protocol::RpcError {
+                code: cate_protocol::RpcErrorCode::Conflict,
+                message: "Another Git operation is still running in this workspace. Try again when it has finished.".into(),
+            })
+    }
+
+    /// Runs `work` outside the trust worker, between a check of trust and the
+    /// workspace folder and another check of the folder. Reads pass no `lane`.
     async fn repository_operation<T: Send + 'static>(
         &self,
-        read: impl FnOnce(&std::path::Path) -> Result<T, cate_protocol::RpcError> + Send + 'static,
+        lane: Option<RepositoryLane>,
+        work: impl FnOnce(&std::path::Path, &TrustCursor) -> Result<T, cate_protocol::RpcError>
+        + Send
+        + 'static,
     ) -> Result<T, cate_protocol::RpcError> {
         use cate_protocol::{RpcError, RpcErrorCode};
-        self.process_work_with_capacity(true, move |inner, state| {
-            let denied = || RpcError {
-                code: RpcErrorCode::Unauthorized,
-                message: "trusted workspace required for Git repository operations".into(),
-            };
-            let current = inner.verify(state).map_err(|_| denied())?;
-            if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
-                return Err(denied());
-            }
-            inner.verify_process_root(state).map_err(|_| denied())?;
-            let result = read(inner._endpoint.paths().workspace());
-            inner.verify_process_root(state).map_err(|_| denied())?;
-            result
-        })
-        .await
-        .map_err(|cause| RpcError {
+        let denied = || RpcError {
+            code: RpcErrorCode::Unauthorized,
+            message: "trusted workspace required for Git repository operations".into(),
+        };
+        let unavailable = |cause: TrustError| RpcError {
             code: if cause == TrustError::Capacity {
                 RpcErrorCode::ResourceExhausted
             } else {
                 RpcErrorCode::Gone
             },
             message: "workspace trust worker unavailable".into(),
-        })?
+        };
+        let permit = {
+            let _waiter = self
+                .inner
+                .repository_waiters
+                .try_acquire()
+                .map_err(|_| unavailable(TrustError::Capacity))?;
+            self.inner
+                .repository_work
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| unavailable(TrustError::Stopped))?
+        };
+        let cursor = self
+            .process_work_with_capacity(true, move |inner, state| {
+                let current = inner.verify(state).map_err(|_| denied())?;
+                if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+                    return Err(denied());
+                }
+                inner.verify_process_root(state).map_err(|_| denied())?;
+                Ok(current.cursor)
+            })
+            .await
+            .map_err(unavailable)??;
+        let inner = self.inner.clone();
+        // These stay with the work, which goes on when its caller is gone.
+        let (result, _held) = tokio::task::spawn_blocking(move || {
+            let result = work(inner._endpoint.paths().workspace(), &cursor);
+            (result, (lane, permit))
+        })
+        .await
+        .map_err(|_| {
+            self.inner.block();
+            unavailable(TrustError::Work)
+        })?;
+        let checked = self
+            .process_work_with_capacity(true, |inner, state| inner.verify_process_root(state))
+            .await;
+        match checked {
+            Ok(Ok(_)) => result,
+            // What finished while the runtime stops still counts.
+            Err(TrustError::Stopped) => result,
+            Ok(Err(_)) => Err(denied()),
+            Err(cause) => Err(unavailable(cause)),
+        }
     }
 
     /// Keep project skill writes ordered with trust changes and root checks.
@@ -1008,6 +1148,10 @@ impl RuntimeEndpoint {
                 worker_waiters: Arc::new(Semaphore::new(MAX_TRUST_WORKER_WAITERS)),
                 skill_observer: Arc::new(Semaphore::new(1)),
                 worktree_binding_operations: Arc::new(tokio::sync::Mutex::new(())),
+                repository_changes: Arc::default(),
+                repository_work: Arc::new(Semaphore::new(MAX_REPOSITORY_WORK)),
+                repository_waiters: Arc::new(Semaphore::new(MAX_TRUST_WORKER_WAITERS)),
+                git_grant: Mutex::default(),
                 conversation_readers: Arc::new(Semaphore::new(2)),
                 accepting: AtomicBool::new(true),
                 git_stopping: Arc::default(),
@@ -1052,6 +1196,13 @@ impl TrustOwner {
             .acquire()
             .await
             .map_err(|_| TrustError::Stopped)?;
+        // A merge that its stopping cut short is taken back first.
+        let _repository_work = self
+            .inner
+            .repository_work
+            .acquire_many(MAX_REPOSITORY_WORK as u32)
+            .await
+            .map_err(|_| TrustError::Stopped)?;
         let permit = self
             .inner
             .workers
@@ -1077,6 +1228,19 @@ impl Drop for TrustOwner {
     }
 }
 impl Inner {
+    fn git_grant(&self) -> std::sync::MutexGuard<'_, crate::repository::GitGrant> {
+        self.git_grant
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Ends the current grant for Git. The next one starts with a new grant.
+    fn end_git_grant(&self) -> crate::repository::GitGrant {
+        let ended = std::mem::take(&mut *self.git_grant());
+        ended.end();
+        ended
+    }
+
     fn project_skill<T>(
         &self,
         state: &mut State,

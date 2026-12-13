@@ -21,6 +21,8 @@ use std::{
     time::Duration,
 };
 
+#[path = "user_git_setup/beside.rs"]
+mod beside;
 #[path = "user_git_setup/branches.rs"]
 mod branches;
 #[path = "user_git_setup/commits.rs"]
