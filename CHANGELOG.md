@@ -310,6 +310,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Command-Backspace in the Rust desktop closes only the panel you work in. A panel that an arrow key, Shift-click, a marquee or Select All merely selected stays open.
+
 - Auto Layout in the Rust desktop ends with Zoom to Fit, also when no panel moves.
 
 - Reveal in the Rust desktop centres the panel and keeps the zoom. Before, it changed the zoom to fit the panel.

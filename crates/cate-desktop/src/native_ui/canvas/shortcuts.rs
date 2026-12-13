@@ -268,14 +268,14 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    /// Closes the panel the user works in of the single selected node.
-    /// Delete closes the selected node's shown panel as its tab's × does:
-    /// an unsaved Editor or a running terminal asks first.
+    /// Closes the panel the user works in as its tab's × does: an unsaved
+    /// Editor or a running terminal asks first. A node that is only selected
+    /// (an arrow key, Shift-click, a marquee or Select All) keeps its panels.
     fn close_selected_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self
             .selection
             .first()
-            .filter(|_| self.selection.len() == 1)
+            .filter(|_| self.selection.len() == 1 && !self.dock_state.only_selected)
             .and_then(|node| self.preferred_panel_of(node))
         else {
             return;

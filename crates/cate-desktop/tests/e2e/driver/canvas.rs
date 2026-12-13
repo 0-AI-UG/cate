@@ -384,3 +384,59 @@ fn reveal_centres_the_panel_and_keeps_the_zoom() {
     let middle = panel.x + panel.width / 2.0;
     assert!((middle - (280.0 + 820.0 / 2.0)).abs() < 2.0, "{middle}");
 }
+
+/// Electron's Delete Focused Panel needs a panel the user works in.
+#[test]
+fn command_backspace_keeps_a_panel_that_is_only_selected() {
+    let mut app = App::start("delete-focused", &[], None);
+    app.key("c");
+    type Way = (&'static str, fn(&mut App));
+    let ways: [Way; 3] = [
+        ("an arrow key", |app| app.key("cmd-right")),
+        ("Select All", |app| app.key("cmd-a")),
+        ("a marquee", |app| {
+            let panel = app.wait_element("AXGroup", "Canvas Files");
+            let (x, y) = (panel.x - 40.0, panel.y + 60.0);
+            app.mouse(MousePhase::Move, MouseButton::Left, (x, y), 0);
+            app.mouse(MousePhase::Down, MouseButton::Left, (x, y), 1);
+            std::thread::sleep(FRAMES);
+            for step in 1..=4 {
+                let at = (x + f64::from(step) * 20.0, y + f64::from(step) * 10.0);
+                app.mouse(MousePhase::Drag, MouseButton::Left, at, 1);
+            }
+            let end = (x + 80.0, y + 40.0);
+            app.mouse(MousePhase::Up, MouseButton::Left, end, 1);
+        }),
+    ];
+    for (way, select) in ways {
+        app.click("AXButton", "Add Files Panel");
+        app.wait_element("AXTextField", "Filter files");
+        // Empty canvas takes the keyboard and clears the selection. The panel
+        // then stands to the right of the middle.
+        app.press_at(MouseButton::Left, (290.0, 300.0));
+        for _ in 0..2 {
+            app.key("shift-left");
+        }
+        standing_still(&mut app, "Untitled");
+        select(&mut app);
+        standing_still(&mut app, "Untitled");
+        app.key("cmd-backspace");
+        // Time for a wrong close to reach the runtime and come back.
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(app.find("AXTextField", "Filter files").is_some(), "{way}");
+        // It was selected: Delete Selected Panels closes it.
+        app.key("backspace");
+        app.wait_for(&format!("no panel after {way}"), |app| {
+            app.find("AXTextField", "Filter files")
+                .is_none()
+                .then_some(())
+        });
+    }
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXTextField", "Filter files");
+    let tab = standing_still(&mut app, "Untitled");
+    app.press_at(MouseButton::Left, (290.0, 300.0));
+    app.press_at(MouseButton::Left, tab);
+    app.key("cmd-backspace");
+    app.wait_gone("AXTextField", "Filter files");
+}

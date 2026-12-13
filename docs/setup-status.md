@@ -141,7 +141,7 @@ in Git history and the sibling checkout.
   borders. Snap to grid is a device preference in Settings > Canvas, off
   by default. Auto Layout Canvas (Shift-Command-L) and Tidy Grid
   (Command-G) are single guarded edits; Auto Layout ends with Zoom to Fit. Reveal centres a panel at the
-  current zoom.
+  current zoom, and Command-Backspace closes only a panel the user works in.
 - Select and Hand tools, marquee selection, minimap, bottom toolbar with
   Keep Awake and a zoom percent that resets zoom, the agents in a menu over
   New terminal (by pointer and keyboard), Electron's right-click
