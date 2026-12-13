@@ -315,6 +315,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Closing a detached window in the Rust desktop asks in that window, not in the main one.
 
+- When the connection drops while you type in the Rust desktop's Editor, it no longer says that the shared draft changed if only you typed. A real change by someone else is still shown.
+
+- If the runtime of the Rust desktop ends while it writes a file, Retry now always decides the save: the file has the saved text, or Retry saves it, or the Editor shows the change from outside. Before, the Editor could stay read-only for good.
+
 - If the runtime of the Rust desktop ends while it writes a file, Retry now always decides the save: the file has the saved text, or Retry saves it, or the Editor shows the change from outside. Before, the Editor could stay read-only for good.
 
 - VoiceOver and other assistive tools on the Mac can find the focused control in Rust desktop windows.

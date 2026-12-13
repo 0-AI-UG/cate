@@ -44,6 +44,9 @@ pub(super) struct EditorSession {
     lost_save: bool,
     in_flight: bool,
     edit_in_flight: bool,
+    /// The text after our last edit that got no answer, and the attachment
+    /// it was lost on. The runtime may hold it, or may still receive it.
+    lost_edit: Option<(Arc<str>, Option<FileAttachment>)>,
     watch: bool,
     capture: bool,
     open: bool,
@@ -205,6 +208,7 @@ impl EditorSession {
             lost_save: false,
             in_flight: false,
             edit_in_flight: false,
+            lost_edit: None,
             watch: false,
             capture: false,
             open: true,
@@ -1341,6 +1345,34 @@ impl EditorSession {
         }))
     }
 
+    /// Keeps an edit that got no answer until a capture shows whether the
+    /// runtime has it. False when the runtime refused the edit, or leaves edits
+    /// unanswered again and again: then the draft needs a decision.
+    fn lose_edit(&mut self, edit: &TextEdit, error: &EditorFailure) -> bool {
+        match error {
+            EditorFailure::NotSent => true,
+            EditorFailure::Unknown
+                if !self
+                    .lost_edit
+                    .as_ref()
+                    .is_some_and(|(_, lost)| lost.is_some() && *lost == self.attachment) =>
+            {
+                let Some(synced) = &self.synced else {
+                    return false;
+                };
+                self.lost_edit = Some((spliced(synced, edit).into(), self.attachment));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn found_edit(&mut self) {
+        if self.lost_edit.take().is_some() && !self.lost_save {
+            Arc::make_mut(&mut self.snapshot).error = None;
+        }
+    }
+
     fn take_save(&mut self) -> Option<EditorCommand> {
         let head = self.head.as_ref()?;
         match self.save.take()? {
@@ -1555,11 +1587,9 @@ impl EditorSession {
         self.busy_retries = 0;
         match (result.command, result.outcome) {
             (EditorCommand::Edit(edit), Ok(EditorValue::Head(head))) => {
+                self.found_edit();
                 if let Some(synced) = &self.synced {
-                    let mut text = synced.to_string();
-                    let start = edit.edit.start as usize;
-                    let end = start + edit.edit.delete_bytes as usize;
-                    text.replace_range(start..end, &edit.edit.insert);
+                    let text = spliced(synced, &edit.edit);
                     let mut confirmed = self
                         .save_before_typing()
                         .filter(|save| *save.text == *text)
@@ -1598,6 +1628,15 @@ impl EditorSession {
             }
             (_, Ok(EditorValue::Capture(capture))) => {
                 self.buffer = Some(capture.head.buffer);
+                if let Some((text, _)) = &self.lost_edit
+                    && **text == *capture.text
+                {
+                    // Exactly what our unanswered edit made of the text, so
+                    // nobody else's change is in it.
+                    self.synced = Some(Arc::clone(text));
+                    self.competing_draft = false;
+                    self.found_edit();
+                }
                 let changed_basis = self
                     .snapshot
                     .draft_basis
@@ -1712,10 +1751,15 @@ impl EditorSession {
                 self.capture = self.head.is_some();
             }
             (command, Err(error)) => {
-                self.save = None;
+                let saving = self.save.take().is_some();
                 self.capture = self.head.is_some() && !matches!(command, EditorCommand::Capture(_));
-                if matches!(command, EditorCommand::Edit(_)) {
-                    self.competing_draft = true;
+                let mut save_lost = false;
+                if let EditorCommand::Edit(edit) = &command {
+                    if self.lose_edit(&edit.edit, &error) {
+                        save_lost = saving || self.lost_save;
+                    } else {
+                        self.competing_draft = true;
+                    }
                 }
                 self.fail(match error {
                     EditorFailure::Remote(error) => error.message,
@@ -1723,6 +1767,7 @@ impl EditorSession {
                         format!("The runtime could not confirm this editor operation ({other:?}).")
                     }
                 });
+                self.lost_save = save_lost;
             }
             _ => self.fail("The runtime returned an unexpected editor response.".into()),
         }
@@ -1738,6 +1783,7 @@ impl EditorSession {
 
     fn mark_competing_draft(&mut self) {
         self.competing_draft = true;
+        self.lost_edit = None;
         self.save = None;
         self.fail("The shared buffer changed while a local edit was pending.".into());
     }
@@ -1750,8 +1796,16 @@ impl EditorSession {
     }
 }
 
+fn spliced(text: &str, edit: &TextEdit) -> String {
+    let start = edit.start as usize;
+    let mut text = text.to_owned();
+    text.replace_range(start..start + edit.delete_bytes as usize, &edit.insert);
+    text
+}
+
 #[cfg(test)]
 mod tests {
+    mod lost_edit;
     mod phase2_desktop_panels_editor_save;
     mod typing_after_save;
 

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::native_ui::editor::{
-    ConflictChoice, DraftBasis, EditorAction, EditorDraftInput, EditorSnapshot, ObservedSave,
+    DraftBasis, EditorAction, EditorDraftInput, EditorSnapshot, ObservedSave,
 };
 
 const SHOWN: &str = "base\nshown\n";
@@ -190,8 +190,8 @@ async fn later_typing_survives_a_runtime_that_dies_during_the_save() {
 
         workspace.restart().await;
         client.retry().unwrap();
-        // The runtime may first ask about the interrupted save, and the view
-        // about a draft whose edit got no answer. The text stays throughout.
+        // The runtime may first ask about the interrupted save. The text stays
+        // throughout.
         let mut generation = 0;
         let mut retried = false;
         loop {
@@ -209,13 +209,9 @@ async fn later_typing_survives_a_runtime_that_dies_during_the_save() {
                 assert!(!retried, "{steps}: one Retry decides the save");
                 retried = true;
                 EditorAction::ReconcileSave(observed)
-            } else if let Some(observed) = view.resolution.clone() {
-                EditorAction::ResolveConflict {
-                    observed,
-                    choice: ConflictChoice::KeepDraft,
-                }
             } else {
-                assert!(!view.unsent, "{steps}");
+                // Nobody else typed, so there is nothing to decide.
+                assert!(view.resolution.is_none() && !view.unsent, "{steps}");
                 break;
             };
             files.editor_action(&mut client, id, action, &mut generation);

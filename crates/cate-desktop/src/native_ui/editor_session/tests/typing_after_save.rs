@@ -14,15 +14,15 @@ use std::sync::Arc;
 const SHOWN: &str = "base one";
 const LATER: &str = "base one two";
 
-struct Fixture {
-    editor: EditorSession,
+pub(super) struct Fixture {
+    pub(super) editor: EditorSession,
     /// What the runtime's buffer holds.
-    head: wire::Head,
-    text: String,
+    pub(super) head: wire::Head,
+    pub(super) text: String,
     /// What the runtime wrote to the file, oldest first.
     written: Vec<String>,
     changes: u8,
-    sent: Option<EditorCommand>,
+    pub(super) sent: Option<EditorCommand>,
     /// What the view shows: the state after the worker's last round.
     view: Arc<EditorSnapshot>,
     /// The view's last Save, which each of its drafts carries.
@@ -39,7 +39,7 @@ fn disk(text: &str) -> wire::DiskVersion {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (mut editor, _) = conflict();
         let mut head = editor.head.clone().unwrap();
         head.external = None;
@@ -60,13 +60,13 @@ impl Fixture {
         }
     }
 
-    fn publish(&mut self) {
+    pub(super) fn publish(&mut self) {
         self.editor
             .publish_snapshot(&idle_client(), FilesView::new(1));
         self.view = Arc::clone(self.editor.snapshot());
     }
 
-    fn type_text(&mut self, revision: u64, text: &str) {
+    pub(super) fn type_text(&mut self, revision: u64, text: &str) {
         self.editor.act(EditorAction::Draft(EditorDraftInput {
             revision,
             basis: self.editor.snapshot.draft_basis.clone().unwrap(),
@@ -92,13 +92,13 @@ impl Fixture {
         EditorAction::Save(save)
     }
 
-    fn save(&mut self, revision: u64, text: &str) {
+    pub(super) fn save(&mut self, revision: u64, text: &str) {
         let action = self.press(revision, text);
         self.editor.act(action);
     }
 
     /// Sends the next request, as `EditorSession::drive` orders them.
-    fn send(&mut self) -> bool {
+    pub(super) fn send(&mut self) -> bool {
         if self.sent.is_some() {
             return true;
         }
@@ -118,7 +118,7 @@ impl Fixture {
         self.sent.is_some()
     }
 
-    fn change(&mut self, text: String) {
+    pub(super) fn change(&mut self, text: String) {
         self.changes += 1;
         self.head.version.heads = vec![[self.changes; 32]];
         self.head.bytes = text.len() as u32;
@@ -127,7 +127,7 @@ impl Fixture {
     }
 
     /// Carries out the sent request on the runtime.
-    fn answer(&mut self) {
+    pub(super) fn answer(&mut self) {
         let command = self.sent.take().expect("a request is on its way");
         let stale = || {
             Err(EditorFailure::Remote(RpcError {
@@ -194,7 +194,11 @@ impl Fixture {
         }
     }
 
-    fn reply(&mut self, command: EditorCommand, outcome: Result<EditorValue, EditorFailure>) {
+    pub(super) fn reply(
+        &mut self,
+        command: EditorCommand,
+        outcome: Result<EditorValue, EditorFailure>,
+    ) {
         self.sent = None;
         let attachment = self.editor.attachment;
         self.editor.reconcile_attachment(
@@ -212,7 +216,7 @@ impl Fixture {
             .observe_watch(EditorWatchUpdate::Head(Box::new(self.head.clone())));
     }
 
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..30 {
             if !self.send() {
                 assert_eq!(
@@ -227,7 +231,7 @@ impl Fixture {
         panic!("the Editor never comes to rest");
     }
 
-    fn shows(&self, text: &str, unsaved: bool) {
+    pub(super) fn shows(&self, text: &str, unsaved: bool) {
         let snapshot = self.editor.snapshot();
         assert_eq!(snapshot.text.as_deref(), Some(text));
         assert_eq!(snapshot.dirty, unsaved);
@@ -440,11 +444,10 @@ fn later_typing_survives_a_save_that_fails_or_gets_no_answer() {
                 assert!(fixture.editor.snapshot().error.is_some(), "{point}");
                 fixture.settle();
                 assert!(fixture.written.is_empty(), "{point}");
-                // An edit without an answer asks what to do with the draft.
-                if !edit {
-                    assert_eq!(fixture.text, LATER, "{point}");
-                    assert!(fixture.editor.snapshot().error.is_some(), "{point}");
-                }
+                // A refused edit asks what to do with the draft.
+                let refused = edit && failure() != EditorFailure::Unknown;
+                assert_eq!(fixture.text == LATER, !refused, "{point}");
+                assert!(fixture.editor.snapshot().error.is_some(), "{point}");
             }
             fixture.shows(LATER, true);
         });
@@ -455,7 +458,6 @@ fn later_typing_survives_a_save_that_fails_or_gets_no_answer() {
 fn later_typing_survives_a_lost_connection_and_the_save_is_not_repeated() {
     at_each_point_of_a_save(|fixture, point| {
         fixture.type_text(2, LATER);
-        let edit = matches!(fixture.sent, Some(EditorCommand::Edit(_)));
         let result = fixture.sent.take().map(|command| EditorResult {
             command,
             outcome: Err(EditorFailure::Unknown),
@@ -480,9 +482,8 @@ fn later_typing_survives_a_lost_connection_and_the_save_is_not_repeated() {
         fixture.type_text(3, "base one two three");
         fixture.settle();
         assert!(fixture.written.is_empty(), "{point}");
-        if !edit {
-            assert_eq!(fixture.text, "base one two three", "{point}");
-        }
+        assert_eq!(fixture.text, "base one two three", "{point}");
+        assert!(!fixture.editor.snapshot().conflict, "{point}");
         fixture.shows("base one two three", true);
     });
 }

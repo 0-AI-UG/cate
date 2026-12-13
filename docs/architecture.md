@@ -747,6 +747,11 @@ Save is accepted while an earlier operation of this view is still running: the
 runtime also reports the view's own edits and saves back to it, and these do not
 count as intervening. A Save that cannot be carried out leaves its reason on
 screen until the text is saved or Save is used again.
+An edit can lose its answer with the connection. The view keeps the text that edit
+made. A capture with exactly that text is the view's own edit, a capture without
+it lets the view send the edit again, and only another text asks what to do with
+the draft. The runtime never applies both, since it takes one edit of a device
+from one version. Edits that stay unanswered on a live connection ask as well.
 An atomic exchange retains the actual replaced file until publication and recovery
 state are verified. Ambiguous outcomes retain the intent and available versions;
 recovery observes them rather than automatically replaying a save.
