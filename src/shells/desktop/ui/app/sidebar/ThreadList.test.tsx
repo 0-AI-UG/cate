@@ -181,6 +181,21 @@ it('renames and closes through the panel actions, the rename editing the card', 
   expect(rows()[0].querySelector('input')!.value).toBe('ready')
 })
 
+it('keeps rename keystrokes away from sidebar shortcuts', async () => {
+  const sidebarKeyDown = vi.fn()
+  agent('ready', 'waitingForInput', true)
+  act(() => root.render(<div onKeyDown={sidebarKeyDown}>
+    <ThreadList entries={entries} open={['ws']} />
+    <ContextMenuHost />
+  </div>))
+  vi.mocked(runPanelMenuItem).mockImplementationOnce(async (_ws, _panel, _id, options) => { options!.rename!(); return true })
+  await openMenu(rows()[0])
+  await pick('Rename…')
+  const input = rows()[0].querySelector('input')!
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })) })
+  expect(sidebarKeyDown).not.toHaveBeenCalled()
+})
+
 it('keeps showing the next wait of an agent that went to work while its menu was open', async () => {
   agent('ready', 'waitingForInput', true); render()
   await openMenu(rows()[0])

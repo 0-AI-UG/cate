@@ -20,6 +20,7 @@ export function PanelRenameInput({ workspaceId, record, className, onDone }: {
   return (
     <InlineEditInput
       ref={inputRef}
+      stopKeyPropagation
       className={`flex-1 min-w-0 bg-surface-3 border border-subtle rounded px-1 py-0 outline-none text-primary ${className}`}
       value={value}
       onChange={setValue}
