@@ -90,9 +90,9 @@ export interface AgentHooks {
   ): Promise<Record<string, string>>
   /** Write (or, for 'off', remove) workspace-scoped hook files for the PTY's
    *  cwd and keep the ones we wrote out of git status via .git/info/exclude.
-   *  `config` carries per-agent tri-state overrides: 'auto' (default) injects
+   *  `config` carries per-agent tri-state overrides: 'auto' injects
    *  only when the agent's own config folder exists in the cwd or optional
-   *  base-workspace `baseCwd`, 'on' always injects, and 'off' strips any
+   *  base-workspace `baseCwd`, 'on' (default) always injects, and 'off' strips any
    *  entries Cate previously wrote.
    *  Best-effort and idempotent; never touches the user's home dir (~/.codex,
    *  ~/.claude etc. are the CLIs' USER-GLOBAL config dirs — injection stays

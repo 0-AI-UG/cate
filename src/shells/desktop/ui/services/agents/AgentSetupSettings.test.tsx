@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setRuntimeResolver } from '@kernel/rpc/client'
 import { installClientUi } from '@kernel/interaction'
-import { AGENTS, type AgentSetupSnapshot, type AgentAvailability } from '@services/agents/contract'
+import { AGENTS, resolveAgentHookMode, type AgentSetupSnapshot, type AgentAvailability } from '@services/agents/contract'
 import { AgentSpawnFlyout } from './AgentSpawnFlyout'
 import { AgentSetupSettings } from './AgentSetupSettings'
 import { workspaceSettingsTable } from '@panels/settings'
@@ -21,7 +21,7 @@ describe('AI & Agents settings', () => {
   const inspectHooks = vi.fn()
   const setSetting = vi.fn(async ({ key, value }) => {
     settingsStream.emit({ kind: 'change', rev: ++settingsRevision, change: { [key]: value } })
-    publish({ ...serverSnapshot, agents: serverSnapshot.agents.map((agent) => ({ ...agent, hooksReady: value[agent.agentId] === 'on' })) })
+    publish({ ...serverSnapshot, agents: serverSnapshot.agents.map((agent) => ({ ...agent, hooksReady: resolveAgentHookMode(value, agent.agentId) === 'on' })) })
   })
   let availabilityStream: ReturnType<typeof fakeStream<ChannelEvent<AgentAvailability, AgentAvailability>>>
   let serverSnapshot: AgentSetupSnapshot
@@ -72,7 +72,7 @@ describe('AI & Agents settings', () => {
     vi.clearAllMocks()
     setSetting.mockImplementation(async ({ key, value }) => {
       settingsStream.emit({ kind: 'change', rev: ++settingsRevision, change: { [key]: value } })
-      if (key === 'agentHookInjection') publish({ ...serverSnapshot, agents: serverSnapshot.agents.map((agent) => ({ ...agent, hooksReady: value[agent.agentId] === 'on' })) })
+      if (key === 'agentHookInjection') publish({ ...serverSnapshot, agents: serverSnapshot.agents.map((agent) => ({ ...agent, hooksReady: resolveAgentHookMode(value, agent.agentId) === 'on' })) })
     })
     setupInspect.mockResolvedValue(snapshot())
     inspectHooks.mockResolvedValue([])
@@ -193,9 +193,10 @@ describe('AI & Agents settings', () => {
     info.hooksReady = false
     setupInspect.mockResolvedValue(state)
     await render()
+    await act(async () => { settingsStream.emit({ kind: 'change', rev: ++settingsRevision, change: { agentHookInjection: { codex: 'auto' } } }) })
     await expand('codex')
     await act(async () => { const integration = row('codex').querySelector<HTMLSelectElement>('[aria-label="Codex integration"]')!; integration.value = 'on'; integration.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(setSetting).toHaveBeenCalledWith({ key: 'agentHookInjection', value: { codex: 'on' } })
+    expect(setSetting).toHaveBeenCalledWith({ key: 'agentHookInjection', value: {} })
     expect(row('codex').textContent).not.toContain('Integration off')
   })
 

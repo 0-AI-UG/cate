@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isRpcError } from '@kernel/rpc/contract'
 import type { PanelRecord } from '@workspace/document/contract'
-import type { AgentHookConfig } from '../contract'
+import { AGENTS, type AgentHookConfig } from '../contract'
 import { createAgentsCore, type AgentsCore } from './core'
 import { createAgentStarter, type AgentStartPorts } from './start'
 
@@ -25,7 +25,8 @@ const worktrees: Record<string, string> = { 'wt-lead': '/repo/.cate/worktrees/le
 
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'cate-agent-start-'))
-  hookConfig = { codex: 'on' }
+  // Every other agent in 'auto' (the default is 'on'), with no folder here.
+  hookConfig = { ...Object.fromEntries(AGENTS.map((agent) => [agent.id, 'auto'])), codex: 'on' }
   agents = createAgentsCore({
     root,
     agentsDir: path.join(root, '.agents-data'),

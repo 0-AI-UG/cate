@@ -18,7 +18,8 @@ export const agentSettings = defineSettings({
   scope: 'workspace',
   keys: {
     /** Per-agent override of repo-local hook injection. A missing agent is
-     *  'auto': inject only when its config folder already exists. */
+     *  'on' (DEFAULT_AGENT_HOOK_MODE); 'auto' injects only when its config
+     *  folder already exists. */
     agentHookInjection: setting<Partial<Record<AgentId, AgentHookMode>>>(
       {},
       everyValue((mode) => mode === 'auto' || mode === 'on' || mode === 'off'),

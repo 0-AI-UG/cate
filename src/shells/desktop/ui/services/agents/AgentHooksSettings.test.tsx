@@ -68,7 +68,7 @@ describe('agent activity controls', () => {
 
   it('shows a neutral status when Auto has no agent config folder', async () => {
     inspectHooks.mockResolvedValue([])
-    await render(<HookHarness workspaceId="ws" />, install())
+    await render(<HookHarness workspaceId="ws" />, install({ codex: 'auto' }))
     expect(host.querySelector('[data-agent-hook-id="codex"]')?.textContent).toContain('Not configured in this workspace')
   })
 
@@ -82,13 +82,14 @@ describe('agent activity controls', () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install({ codex: 'off' }))
     const row = host.querySelector('[data-agent-hook-id="claude-code"]')!
-    await act(async () => { const select = row.querySelector('select')!; select.value = 'on'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(set).toHaveBeenCalledWith({ key: 'agentHookInjection', value: { codex: 'off', 'claude-code': 'on' } })
+    await act(async () => { const select = row.querySelector('select')!; select.value = 'auto'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(set).toHaveBeenCalledWith({ key: 'agentHookInjection', value: { codex: 'off', 'claude-code': 'auto' } })
 
     const codex = host.querySelector('[data-agent-hook-id="codex"]')!
     expect(codex.textContent).toContain('Off for new terminals')
-    await act(async () => { const select = codex.querySelector('select')!; select.value = 'auto'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(set).toHaveBeenLastCalledWith({ key: 'agentHookInjection', value: { 'claude-code': 'on' } })
+    await act(async () => { const select = codex.querySelector('select')!; select.value = 'on'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    // On is the default: choosing it drops the override.
+    expect(set).toHaveBeenLastCalledWith({ key: 'agentHookInjection', value: { 'claude-code': 'auto' } })
   })
 
   it('shows an error when inspection fails', async () => {

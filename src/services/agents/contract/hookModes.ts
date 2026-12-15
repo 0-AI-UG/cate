@@ -3,15 +3,20 @@ import type { AgentId } from './registry'
 /** Per-agent workspace hook-file preference. */
 export type AgentHookMode = 'auto' | 'on' | 'off'
 
-/** Sparse per-agent overrides; any agent absent resolves to 'auto'. */
+/** Sparse per-agent overrides; any agent absent resolves to the default. */
 export type AgentHookConfig = Partial<Record<AgentId, AgentHookMode>>
 
-/** The effective mode for one agent (missing → 'auto'). */
+/** The mode of an agent the workspace sets none for: on, so an agent typed
+ *  into a plain shell reports its session (and resumes on restore) without
+ *  its config folder in the repo first. */
+export const DEFAULT_AGENT_HOOK_MODE: AgentHookMode = 'on'
+
+/** The effective mode for one agent (missing → DEFAULT_AGENT_HOOK_MODE). */
 export function resolveAgentHookMode(
   config: AgentHookConfig | undefined,
   agentId: AgentId,
 ): AgentHookMode {
-  return config?.[agentId] ?? 'auto'
+  return config?.[agentId] ?? DEFAULT_AGENT_HOOK_MODE
 }
 
 /** THE rule for whether an agent's Cate hooks are enabled in a checkout.

@@ -18,7 +18,10 @@ import {
   type AgentHooks,
   type AgentHooksDeps,
 } from './agentHooks'
-import { AGENT_HOOK_SPECS, CATE_HOOK_MARKER, agentHookFolder, type AgentApprovalDetection, type AgentHookEvent } from '../../contract'
+import { AGENTS, AGENT_HOOK_SPECS, CATE_HOOK_MARKER, agentHookFolder, type AgentApprovalDetection, type AgentHookConfig, type AgentHookEvent } from '../../contract'
+
+/** Every agent in 'auto' (the default is 'on'). */
+const ALL_AUTO: AgentHookConfig = Object.fromEntries(AGENTS.map((agent) => [agent.id, 'auto']))
 
 const posix = process.platform !== 'win32'
 
@@ -239,7 +242,7 @@ describe('agentHooks capability', () => {
 
   test('envForPty plants the hook env, agent-agnostic and non-clobbering', async () => {
     const cap = makeCap()
-    const env = await cap.envForPty('rpty-1-local', { PATH: '/usr/bin:/bin', HOME: '/home/u' })
+    const env = await cap.envForPty('rpty-1-local', { PATH: '/usr/bin:/bin', HOME: '/home/u' }, ALL_AUTO)
 
     expect(env.CATE_TERMINAL_ID).toBe('rpty-1-local')
     expect(env.CATE_HOOK_ENDPOINT).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
@@ -263,14 +266,14 @@ describe('agentHooks capability', () => {
     const cwd = tmpDir('codex-workspace')
     mkdirSync(path.join(cwd, '.codex'))
 
-    const env = await cap.envForPty('rpty-codex', { PATH: '/usr/bin:/bin' }, undefined, cwd)
+    const env = await cap.envForPty('rpty-codex', { PATH: '/usr/bin:/bin' }, ALL_AUTO, cwd)
     expect(env.CODEX_EXEC_SERVER_URL).toBe('')
     expect(env.CATE_TERMINAL_ID).toBe('rpty-codex')
 
-    const explicit = await cap.envForPty('rpty-explicit', { CODEX_EXEC_SERVER_URL: 'ws://localhost:8765' }, undefined, cwd)
+    const explicit = await cap.envForPty('rpty-explicit', { CODEX_EXEC_SERVER_URL: 'ws://localhost:8765' }, ALL_AUTO, cwd)
     expect(explicit.CODEX_EXEC_SERVER_URL).toBe('ws://localhost:8765')
     expect((await cap.envForPty('rpty-off', {}, { codex: 'off' }, cwd)).CODEX_EXEC_SERVER_URL).toBeUndefined()
-    expect((await cap.envForPty('rpty-no-codex', {}, undefined, tmpDir('other-workspace'))).CODEX_EXEC_SERVER_URL).toBeUndefined()
+    expect((await cap.envForPty('rpty-no-codex', {}, ALL_AUTO, tmpDir('other-workspace'))).CODEX_EXEC_SERVER_URL).toBeUndefined()
   })
 
   test('returns graph context through supported native submit hooks only', async () => {
@@ -739,13 +742,13 @@ describe('agentHooks capability', () => {
     // the merge leaves an unparseable user file untouched.
     mkdirSync(path.join(cwd, '.claude'), { recursive: true })
     writeFileSync(path.join(cwd, '.claude', 'settings.local.json'), '{broken json')
-    await capAll.prepareWorkspace(cwd)
+    await capAll.prepareWorkspace(cwd, ALL_AUTO)
     expect(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')).toBe('{broken json')
 
     // No agent folders present → 'auto' writes nothing at all.
     const capNone = makeCap()
     const cwd2 = tmpDir('ws3')
-    await capNone.prepareWorkspace(cwd2)
+    await capNone.prepareWorkspace(cwd2, ALL_AUTO)
     expect(existsSync(path.join(cwd2, '.claude'))).toBe(false)
     expect(existsSync(path.join(cwd2, '.codex'))).toBe(false)
     expect(existsSync(path.join(cwd2, '.cursor'))).toBe(false)
@@ -758,7 +761,7 @@ describe('agentHooks capability', () => {
     mkdirSync(path.join(cwd, '.git'))
     mkdirSync(path.join(cwd, '.codex')) // only codex is "in use" here
 
-    await cap.prepareWorkspace(cwd) // no config → all 'auto'
+    await cap.prepareWorkspace(cwd, ALL_AUTO)
 
     expect(existsSync(path.join(cwd, '.codex', 'hooks.json'))).toBe(true)
     // The rest have no folder → auto skips them (no litter).
@@ -774,7 +777,7 @@ describe('agentHooks capability', () => {
     mkdirSync(path.join(baseCwd, '.claude'))
     mkdirSync(path.join(worktreeCwd, '.git'))
 
-    await cap.prepareWorkspace(worktreeCwd, undefined, baseCwd)
+    await cap.prepareWorkspace(worktreeCwd, ALL_AUTO, baseCwd)
 
     expect(existsSync(path.join(worktreeCwd, '.claude', 'settings.local.json'))).toBe(true)
     expect(existsSync(path.join(baseCwd, '.claude', 'settings.local.json'))).toBe(false)
@@ -822,7 +825,7 @@ describe('agentHooks capability', () => {
     const gated = tmpDir('ws-opencode-auto')
 
     // auto + no .opencode folder → no file (the ambient env var still covers it).
-    await cap.prepareWorkspace(gated)
+    await cap.prepareWorkspace(gated, ALL_AUTO)
     expect(existsSync(path.join(gated, rel))).toBe(false)
 
     // 'on' writes it even without the folder; it must land in opencode's scan
@@ -837,7 +840,7 @@ describe('agentHooks capability', () => {
     const used = tmpDir('ws-opencode-used')
     mkdirSync(path.join(used, '.opencode', 'plugin'), { recursive: true })
     writeFileSync(path.join(used, '.opencode', 'plugin', 'user.js'), '// mine\n')
-    await cap.prepareWorkspace(used)
+    await cap.prepareWorkspace(used, ALL_AUTO)
     expect(existsSync(path.join(used, rel))).toBe(true)
     await cap.prepareWorkspace(used, { opencode: 'off' })
     expect(existsSync(path.join(used, rel))).toBe(false)
@@ -850,7 +853,7 @@ describe('agentHooks capability', () => {
     mkdirSync(path.join(cwd, '.git'))
     mkdirSync(path.join(cwd, '.claude')) // folder present but left un-injected
     mkdirSync(path.join(cwd, '.codex')) // injected below
-    await cap.prepareWorkspace(cwd, { codex: 'on', 'claude-code': 'off' })
+    await cap.prepareWorkspace(cwd, { ...ALL_AUTO, codex: 'on', 'claude-code': 'off' })
 
     const states = await cap.inspectWorkspace(cwd)
     const byId = Object.fromEntries(states.map((s) => [s.agentId, s]))

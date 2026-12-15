@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { useT, useWorkspaceSetting, workspaceSettingsFor, setWorkspaceSetting } from '../../kernel/settings'
 import {
-  AGENTS, AGENT_DEFS, AGENT_APPROVAL_DETECTION, agentHookInUse, agentHooksEnabled, resolveAgentHookMode,
+  AGENTS, AGENT_DEFS, AGENT_APPROVAL_DETECTION, DEFAULT_AGENT_HOOK_MODE, agentHookInUse, agentHooksEnabled, resolveAgentHookMode,
   type AgentApprovalDetection, type AgentDef, type AgentHookAgentState, type AgentHookConfig, type AgentHookMode, type AgentId,
 } from '@services/agents/contract'
 
@@ -44,7 +44,7 @@ function agentHookStatus(row: AgentHookRow, config: AgentHookConfig): string {
 }
 function withHookMode(config: AgentHookConfig, agentId: AgentId, mode: AgentHookMode): AgentHookConfig {
   const next = { ...config }
-  if (mode === 'auto') delete next[agentId]
+  if (mode === DEFAULT_AGENT_HOOK_MODE) delete next[agentId]
   else next[agentId] = mode
   return next
 }

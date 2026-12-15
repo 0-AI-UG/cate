@@ -76,7 +76,8 @@ export function evaluateAgentCliHooks(
 /**
  * The one CLI a started agent uses. A configured preference is strict:
  * silently falling back would violate the user's choice. Without one, the
- * first hook-ready CLI in canonical registry order.
+ * first hook-ready CLI in use in the checkout, else the first hook-ready one,
+ * in canonical registry order.
  */
 export async function resolveDriverAgent(
   inspect: InspectFolders,
@@ -107,7 +108,11 @@ export async function resolveDriverAgent(
     }
     return preferredState.agent
   }
-  const first = states.find(ready)?.agent
+  // Hooks are on for every agent by default, so the pick prefers an agent the
+  // checkout already uses (its folder here or in the base checkout).
+  const inUse = (state: AgentCliHookState): boolean =>
+    state.folderPresent || fallbackById.get(state.agent.id)?.folderPresent === true
+  const first = (states.find((state) => ready(state) && inUse(state)) ?? states.find(ready))?.agent
   if (first) return first
   throw new AgentCliHookError('none-ready', 'No agent CLI has Cate hooks enabled in this worktree.')
 }

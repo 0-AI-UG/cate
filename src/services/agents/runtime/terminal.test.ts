@@ -470,6 +470,7 @@ describe('terminal agents', () => {
   })
 
   it('flags an agent running without Cate hooks until one of its hooks arrives', async () => {
+    hookConfig = { 'claude-code': 'auto' } // no .claude folder: nothing installed
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     terminal.scan('pty-1', 'term', 'claude')
     await vi.waitFor(() => expect(agents.panels.state('term')).toMatchObject({ agentId: 'claude-code', hooksMissing: true }), { timeout: 5_000 })

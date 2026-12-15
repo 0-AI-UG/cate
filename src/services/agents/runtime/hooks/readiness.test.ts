@@ -5,6 +5,10 @@ import {
   inspectAgentCliHooks,
   resolveDriverAgent,
 } from './readiness'
+import { AGENTS, type AgentHookConfig } from '../../contract'
+
+/** Every agent in 'auto' (the default is 'on'). */
+const ALL_AUTO: AgentHookConfig = Object.fromEntries(AGENTS.map((agent) => [agent.id, 'auto']))
 
 const inspect = vi.fn()
 
@@ -17,7 +21,7 @@ describe('agent CLI hook readiness', () => {
     inspect.mockResolvedValue([])
     const [state] = await inspectAgentCliHooks(inspect, '/repo')
 
-    expect(evaluateAgentCliHooks(state)).toEqual({
+    expect(evaluateAgentCliHooks(state, ALL_AUTO)).toEqual({
       mode: 'auto',
       ready: false,
       autoSkipped: true,
@@ -27,6 +31,23 @@ describe('agent CLI hook readiness', () => {
       ready: true,
       autoSkipped: false,
     })
+  })
+
+  it('turns hooks on for an agent the workspace sets no mode for', async () => {
+    inspect.mockResolvedValue([])
+    const [state] = await inspectAgentCliHooks(inspect, '/repo')
+    expect(evaluateAgentCliHooks(state)).toEqual({ mode: 'on', ready: true, autoSkipped: false })
+  })
+
+  it('picks an agent the checkout uses when every agent is on by default', async () => {
+    inspect.mockImplementation(async (cwd: string) =>
+      cwd === '/repo'
+        ? [{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true }]
+        : [],
+    )
+    await expect(resolveDriverAgent(inspect, '/repo', '')).resolves.toMatchObject({ id: 'codex' })
+    await expect(resolveDriverAgent(inspect, '/repo/worktree', '', { fallbackCwd: '/repo' })).resolves.toMatchObject({ id: 'codex' })
+    await expect(resolveDriverAgent(inspect, '/elsewhere', '')).resolves.toMatchObject({ id: 'claude-code' })
   })
 
   it('uses registry order instead of inspection response order', async () => {
@@ -52,7 +73,7 @@ describe('agent CLI hook readiness', () => {
       { agentId: 'codex', displayName: 'Codex', folderPresent: false, injected: false },
     ])
 
-    await expect(resolveDriverAgent(inspect, '/repo', 'codex')).rejects.toMatchObject({
+    await expect(resolveDriverAgent(inspect, '/repo', 'codex', { hookConfig: ALL_AUTO })).rejects.toMatchObject({
       name: 'AgentCliHookError',
       code: 'preferred-not-ready',
     } satisfies Partial<AgentCliHookError>)
@@ -60,7 +81,7 @@ describe('agent CLI hook readiness', () => {
 
   it('fails automatic selection when no CLI is hook-ready', async () => {
     inspect.mockResolvedValue([])
-    await expect(resolveDriverAgent(inspect, '/repo', '')).rejects.toMatchObject({
+    await expect(resolveDriverAgent(inspect, '/repo', '', { hookConfig: ALL_AUTO })).rejects.toMatchObject({
       code: 'none-ready',
     })
   })
@@ -80,6 +101,7 @@ describe('agent CLI hook readiness', () => {
     )
     await expect(resolveDriverAgent(inspect, '/repo/worktree', '', {
       fallbackCwd: '/repo',
+      hookConfig: ALL_AUTO,
     })).resolves.toMatchObject({ id: 'codex', command: 'codex' })
   })
 })
