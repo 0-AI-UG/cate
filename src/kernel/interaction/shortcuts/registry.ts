@@ -131,4 +131,3 @@ export function shortcutDisplay(shortcuts: ResolvedShortcuts, action: ActionId |
   const binding = action ? shortcuts[action] : undefined
   return binding?.key ? displayString(binding) : null
 }
-
