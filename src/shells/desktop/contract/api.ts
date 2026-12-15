@@ -10,6 +10,7 @@ import type { GuestKeyPress, MenuModel } from './menu'
 import type { FileRef } from '@workspace/files/contract'
 import type { Machine, MachineSetup, RunningWork, RuntimeInstallProgress } from '@runtime/daemon/contract'
 import type { PipeMessage } from './pipe'
+import type { CanvasBackgroundData } from './canvasBackgrounds'
 
 export type DesktopWindowKind = 'main' | 'detached'
 
@@ -252,6 +253,11 @@ export interface DesktopApi {
   }
   dialogs: {
     open(request: OpenDialogRequest): Promise<string[] | null>
+    /** Picks an image and copies it into the managed wallpaper folder; its
+     *  path, or null when cancelled or refused. */
+    pickCanvasBackground(): Promise<string | null>
+    /** A managed wallpaper's bytes, or null. */
+    readCanvasBackground(path: string): Promise<CanvasBackgroundData | null>
   }
   os: {
     openExternal(url: string): Promise<void>

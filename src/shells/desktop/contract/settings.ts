@@ -24,6 +24,8 @@ export const canvasSettings = defineSettings({
     snapToGrid: setting(false),
     /** Offer numbered spots for a new panel instead of placing it at once. */
     placementPicker: setting(true),
+    /** The canvas wallpaper: `builtin:<id>`, a managed copy's path, or empty for none. */
+    canvasBackgroundImagePath: setting(''),
   },
 })
 

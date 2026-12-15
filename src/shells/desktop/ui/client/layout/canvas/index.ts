@@ -48,6 +48,14 @@ export {
 } from './ports'
 export { installCanvasSettings, canvasSetting, type CanvasSettingsSources } from './settings'
 export { useCanvasSetting, useWorkspaceSetting } from './settingsHooks'
+export {
+  BUILTIN_WALLPAPERS,
+  BUILTIN_WALLPAPER_PREFIX,
+  installCanvasBackgroundPort,
+  canvasBackgroundPort,
+  type BuiltinWallpaper,
+  type CanvasBackgroundPort,
+} from './background/wallpapers'
 export { installScreenshotPort, screenshotPort, type ScreenshotPort, type RecentScreenshot } from './screenshots'
 export {
   primaryCanvasId,

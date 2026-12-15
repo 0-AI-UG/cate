@@ -563,7 +563,7 @@ setting.
 |---|---|---|
 | Appearance (`kernel/interaction`) | themes, `uiScale` | |
 | Editor (`panels/editor`) | `editorFontSize`, `editorFontFamily` | |
-| Canvas (`shells/desktop`) | `canvasGridStyle`, `snapToGrid`, `placementPicker` | |
+| Canvas (`shells/desktop`) | `canvasGridStyle`, `snapToGrid`, `placementPicker`, `canvasBackgroundImagePath` | |
 | Relations (`workspace/relations`) | | `panelRelationsEnabled` |
 | Terminal (`services/terminal`) | font, cursor blink, option as meta | `defaultShellPath`, `terminalScrollback` |
 | Browser (`services/browser`) | `browserProxyUrl`, `linkOpenTarget` | `browserSearchEngine` |
@@ -639,7 +639,10 @@ arrangement, and relation curves as data (`panelConnectionCurve`), which every
 shell draws as it is. It treats a record with a `canvasId` as a canvas, never
 testing the type name. The desktop draws it in
 `shells/desktop/ui/client/layout/canvas`, mounting nodes near the viewport
-only; culling disposes views, never sessions.
+only; culling disposes views, never sessions. The device's wallpaper (a
+bundled image or an upload the shell copies into `canvas-backgrounds/`) sits
+behind the grid as one composited layer that pan and zoom move by transform
+only, drifting a little like a distant backdrop.
 
 On the desktop canvas each question has one home, and every gesture, menu and
 layer asks it (12.6):
