@@ -6,156 +6,70 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.de.md">Deutsch</a>
+  <b>Un seul canevas pour tous vos agents de code.</b><br />
+  Lancez Claude Code, Codex et d’autres agents côte à côte, chacun dans son propre git worktree.
 </p>
 
-> **Note :** Cette traduction a été générée automatiquement et peut contenir des inexactitudes.
-
 <p align="center">
-  Un IDE à canevas infini pour agents de code en parallèle.
+  <a href="https://github.com/0-AI-UG/cate/releases/latest"><b>Télécharger</b></a> ·
+  <a href="https://cate.cero-ai.com">Site web</a> ·
+  <a href="https://cate.cero-ai.com/blog">Blog</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/0-AI-UG/cate?style=flat-square" alt="MIT License" /></a>
-  <a href="https://github.com/0-AI-UG/cate/actions"><img src="https://img.shields.io/github/actions/workflow/status/0-AI-UG/cate/ci.yml?style=flat-square" alt="CI" /></a>
   <a href="https://github.com/0-AI-UG/cate/releases"><img src="https://img.shields.io/github/downloads/0-AI-UG/cate/total?style=flat-square" alt="Downloads" /></a>
-</p>
-
----
-
-<p align="center">
-  <img src="assets/demo-canvas.gif" alt="Cate demo" width="900" />
-</p>
-
-Cate est un IDE de bureau construit sur un canevas infini, conçu pour faire tourner de nombreux terminaux et agents de code à la fois. Lancez Claude Code, Codex ou n'importe quel agent CLI dans un terminal Cate et le canevas devient votre centre de contrôle : chaque terminal indique si son agent travaille, a terminé ou attend votre réponse, et Cate envoie une notification dès que l'un d'eux a besoin de vous. Créez des worktrees git parallèles en un clic : chacun reçoit son propre territoire coloré sur le canevas, si bien que cinq agents sur cinq branches restent cinq flux de travail bien distincts au lieu d'une pile d'onglets.
-
-Autour de ce cœur, un IDE complet : éditeurs Monaco, navigateurs intégrés, visionneuses de documents, outils git et un chat d'agent intégré. Faites flotter les panneaux n'importe où sur le canevas, ancrez-les en onglets et divisions, ou détachez-les dans leurs propres fenêtres. Cate restaure toute la disposition à la réouverture du dossier.
-
-**Démarrage :** ouvrez un dossier et il devient un espace de travail. Cliquez droit pour ajouter des panneaux, appuyez sur `Cmd+K` pour la palette de commandes, glissez des panneaux sur le dock pour créer onglets et divisions. Aucun fichier de configuration.
-
-<p align="center">
-  <em>Psst. Hé, toi, rejoins nos stargazers :)</em>
+  <a href="https://github.com/0-AI-UG/cate/stargazers"><img src="https://img.shields.io/github/stars/0-AI-UG/cate?style=flat-square" alt="Stars" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/0-AI-UG/cate"><img src="https://img.shields.io/github/stars/0-AI-UG/cate?style=social" alt="Star Cate on GitHub" /></a>
+  <img src="assets/cate-canvas.gif" alt="Agents, terminaux, éditeurs et navigateurs sur un même canevas Cate" width="900" />
 </p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a>
+</p>
+
+## Pourquoi Cate
+
+Cinq agents dans cinq onglets de terminal, c’est vite le chaos : on ne sait plus lequel travaille, lequel a terminé et lequel vous attend. Cate réunit tous les agents, terminaux, éditeurs et navigateurs d’un projet sur un seul canevas zoomable. Chaque agent a son worktree, son coin du canevas et un état visible d’un coup d’œil.
 
 ## Installation
 
-Téléchargez une version précompilée. Ne compilez pas depuis les sources pour un usage quotidien.
-
-| Plateforme | Formats | Lien |
-|----------|---------|------|
-| macOS | DMG, ZIP (`arm64`, `x64`) | [Dernière version](https://github.com/0-AI-UG/cate/releases/latest) |
-| Windows | Installeur NSIS, ZIP (`x64`) | [Dernière version](https://github.com/0-AI-UG/cate/releases/latest) |
-| Linux | AppImage, DEB, `tar.gz` (`x64`) | [Dernière version](https://github.com/0-AI-UG/cate/releases/latest) |
-
-Sur macOS, Homebrew fonctionne aussi :
+Téléchargez la dernière version pour macOS, Windows ou Linux sur la [page des releases](https://github.com/0-AI-UG/cate/releases/latest), ou sur macOS :
 
 ```sh
 brew install --cask cate
 ```
 
-## Ce qu'il contient
+Ouvrez un dossier et il devient un espace de travail. Rien à configurer.
 
-- **Terminaux conscients des agents :** les CLI d'agents prises en charge signalent le début et la fin d'un tour ainsi que les demandes d'autorisation. C'est ce qui alimente l'état du panneau (en cours, en attente, terminé) et la notification quand un agent attend votre réponse. Un agent qui n'envoie aucun hook n'affiche aucun état.
-- **Les sessions d'agent survivent aux redémarrages :** le flux de hooks transporte l'identifiant de session de chaque CLI. Rouvrez le projet : les terminaux reviennent avec leur historique et l'agent est rattaché via sa propre commande de reprise. Un identifiant périmé retombe sur un simple shell plutôt que de reprendre la mauvaise conversation.
-- **Worktrees pour branches parallèles :** décrivez ce sur quoi vous travaillez et Cate crée un worktree et une branche, à partir d'une branche locale ou distante ou d'une PR ouverte. Chacun reçoit une couleur qui le suit dans la barre latérale, les onglets du dock et un territoire dessiné derrière ses panneaux sur le canevas.
-- **Des panneaux sur le canevas ou dans le dock :** terminaux, éditeurs Monaco, navigateurs, visionneuses PDF/image/DOCX, canevas imbriqués. Faites-les flotter sur le canevas, ancrez-les en onglets et divisions, ou glissez-les dans leur propre fenêtre. La disposition est conservée par projet.
-- **Git et recherche :** barre latérale de contrôle de source pour l'index, les commits, les branches, le stash et l'historique, sur plusieurs dépôts ; badges git dans l'arborescence ; diffs côte à côte. Recherche ripgrep sur l'espace de travail, et `Cmd+K` pour les commandes, les panneaux et les fichiers.
-- **Une CLI que les agents peuvent appeler :** dans un terminal Cate, `cate` pilote un panneau navigateur (`open`, `screenshot`, `snapshot`, `click`, `type`), lit un autre terminal, ouvre des fichiers, gère les panneaux. Réglages → CLI autorise chaque surface séparément en lecture et en contrôle.
-- **Local et distant suivent le même chemin :** un seul démon runtime sert tous les espaces de travail. Pointez Cate vers une machine en SSH ou WSL : terminaux, git, recherche et agents s'y exécutent ; éditeurs, navigateur et canevas restent en local.
+## Fonctionnalités
 
-## Raccourcis clavier
+- **Des agents côte à côte.** Lancez Claude Code, Codex, OpenCode ou Pi dans n’importe quel terminal. Cate indique si chacun travaille, a terminé ou attend, et vous prévient quand l’un d’eux a besoin d’une réponse.
+- **Un worktree par tâche.** Nommez la tâche et Cate crée la branche et le worktree, depuis une branche locale, une branche distante ou une pull request ouverte. Les panneaux prennent la couleur de leur worktree.
+- **À traiter.** La barre latérale liste tous les agents qui vous attendent, dans tous les espaces de travail. Un clic vous y amène.
+- **Tout sur le canevas.** Terminaux, éditeurs Monaco, navigateurs, revues des modifications des agents, et visionneuses PDF, image et Markdown. Flottants, ancrés en onglets et en splits, ou dans leur propre fenêtre.
+- **Panneaux connectés.** Tracez une connexion d’un agent vers un navigateur ou un éditeur, et l’agent reçoit ce panneau comme contexte.
+- **Partage en direct.** Associez un autre ordinateur ou votre iPhone avec un QR code. Tout le monde voit les mêmes terminaux, agents et dispositions, en direct, avec un chiffrement de bout en bout.
+- **Local ou distant.** Ouvrez un dossier local, un hôte SSH ou une distribution WSL. Terminaux, git et agents tournent là où se trouvent les fichiers.
+- **Les sessions survivent aux redémarrages.** Les terminaux reviennent avec leur historique et chaque agent reprend sa conversation.
+- **Une CLI pour les agents.** Dans un terminal Cate, `cate` permet à un agent de piloter un navigateur, lire un autre terminal, ouvrir des fichiers et lancer ou relancer d’autres agents.
 
-macOS ci-dessous ; sous Windows/Linux, utilisez `Ctrl` à la place de `Cmd`.
+`Cmd+K` pour tout le reste. Les raccourcis sont modifiables dans les réglages.
 
-| Panneaux & fichiers | | Vue & navigation | |
-|---|---|---|---|
-| Nouveau terminal | `Cmd+T` | Palette de commandes | `Cmd+K` |
-| Nouvel éditeur | `Cmd+Shift+E` | Tout rechercher | `Cmd+Shift+F` |
-| Nouveau navigateur | `Cmd+Shift+B` | Afficher/masquer la barre latérale | `Cmd+B` |
-| Nouvel agent | `Cmd+Shift+A` | Afficher/masquer l'explorateur | `Cmd+Shift+X` |
-| Nouveau canevas | `Cmd+Shift+C` | Afficher/masquer la minimap | `Cmd+Shift+M` |
-| Nouveau fichier | `Cmd+N` | Panneau suivant / précédent | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Enregistrer le fichier | `Cmd+S` | Se déplacer entre les panneaux | `Cmd+←↑↓→` |
-| Fermer le panneau | `Cmd+W` | Supprimer le panneau actif | `Cmd+Backspace` |
+## Partage et espaces distants
 
-| Canevas | |
-|---|---|
-| Zoom avant / arrière | `Cmd+=` / `Cmd+-` |
-| Réinitialiser le zoom | `Cmd+0` |
-| Zoom global / sur la sélection | `Cmd+1` / `Cmd+2` |
-| Disposition automatique du canevas | `Cmd+Shift+L` |
-| Déplacer le canevas | `Shift+←↑↓→` |
-| Basculer outil sélection / main | `Shift+Space` |
-| Annuler / rétablir | `Cmd+Z` / `Cmd+Shift+Z` |
+Chaque espace de travail a un petit runtime en arrière-plan sur la machine qui contient ses fichiers. Cliquez sur **Partager** pour associer un autre appareil, sur le même réseau ou depuis n’importe où via Cate Connect. Les appareils associés ont un accès complet, et retirer un appareil le déconnecte immédiatement.
 
-Chaque raccourci est reconfigurable dans les Réglages.
-
-## Compiler depuis les sources
-
-Pour les contributeurs. Sinon, utilisez la version ci-dessus.
-
-**Prérequis :**
-- [Bun](https://bun.sh) : gestionnaire de paquets et lanceur de scripts.
-- [Node.js](https://nodejs.org/) 22.16 ou version ultérieure (voir `.nvmrc`) sur votre PATH. Les scripts de build s'exécutent avec ; le démon runtime embarque son propre Node 22.
-- **Linux uniquement :** `node-pty` fournit des binaires précompilés pour macOS et Windows, mais pas pour Linux, donc il compile depuis les sources. Installez Python 3 et une chaîne d'outils C++ :
-  - Debian/Ubuntu : `sudo apt install build-essential python3`
-  - Fedora/RHEL : `sudo dnf install @development-tools gcc-c++ make python3`
-  - Arch : `sudo pacman -S base-devel python`
-
-Clone frais, une seule commande installe tout (dépendances et démon runtime local) :
-
-```bash
-git clone https://github.com/0-AI-UG/cate.git
-cd cate
-bun run setup
-```
-
-Puis :
-
-```bash
-bun run dev          # serveur de dev avec rechargement à chaud
-bun run typecheck
-bun run test         # tests unitaires (vitest)
-bun run test:e2e     # tests d'intégration Playwright
-bun run build        # build de production
-bun run package      # packaging pour distribution (:mac, :win, :linux)
-```
-
-Les binaires packagés se retrouvent dans `release/`. Le démon runtime se reconstruit avec `bun run runtime:tarball` (à relancer après toute modification sous `src/runtime/`).
-
-## Architecture
-
-```text
-src/
-├── cli/        # La CLI `cate` disponible dans les terminaux Cate (contrôle du navigateur, panneaux, éditeur)
-├── main/       # Processus principal Electron : IPC, espaces de travail, fenêtres, updater, sécurité
-├── preload/    # Pont IPC à isolation de contexte
-├── renderer/   # App React 18 : canevas, docking, panneaux, barre latérale, stores, hooks
-├── runtime/    # Démon runtime pour les espaces de travail distants (SSH) : terminaux, agents, recherche
-└── shared/     # Canaux IPC et types partagés
-```
-
-Cate fait passer toute l'IPC par un pont preload à isolation de contexte. L'accès au système de fichiers est limité aux racines d'espace de travail enregistrées, les panneaux navigateur désactivent l'intégration Node, et les terminaux ne peuvent pas s'ouvrir hors des répertoires approuvés.
-
-**Stack :** Electron 41, React 18, Zustand 5, Monaco 0.52, xterm.js 5.5 + node-pty 1.1, Tailwind 3.4, electron-vite, electron-builder, electron-updater, Sentry. PDF et DOCX via pdf.js et mammoth, git via simple-git, surveillance des fichiers via `@parcel/watcher` et chokidar.
+Réglages de l’espace → Disponibilité définit ce qui se passe quand vous quittez Cate : terminer le travail en cours puis s’arrêter, rester disponible, ou s’arrêter tout de suite. Clients et runtimes se mettent à jour ensemble ; Cate met à jour les anciens runtimes pour vous.
 
 ## Contribuer
 
-Voir [CONTRIBUTING.md](CONTRIBUTING.md). L'historique version par version se trouve dans le [CHANGELOG](CHANGELOG.md).
+Issues et pull requests sont bienvenues. [CONTRIBUTING.md](CONTRIBUTING.md) explique comment compiler depuis les sources, et [docs/architecture.md](docs/architecture.md) comment Cate est construit.
 
-## Historique des étoiles
-
-<a href="https://www.star-history.com/?repos=0-AI-UG%2Fcate&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=0-AI-UG/cate&type=date&theme=dark&legend=top-left&sealed_token=LE-sv5TdJtUmugufglkRue9ZJ6mVXcScJNurvXl9qwGAOHy-taiZA7-UfpBCAHbsxUZESm-1aSxX55u3DTth--kCTUty5gqe7XMhmI-dHz2IOkizZgAk26fW8iovuRbeMSyla3c2T9w9fAj6x2_SZZEGbmvonWJvvLcI-X35nHZFkQQIn_ueBO07uQZM" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=0-AI-UG/cate&type=date&legend=top-left&sealed_token=LE-sv5TdJtUmugufglkRue9ZJ6mVXcScJNurvXl9qwGAOHy-taiZA7-UfpBCAHbsxUZESm-1aSxX55u3DTth--kCTUty5gqe7XMhmI-dHz2IOkizZgAk26fW8iovuRbeMSyla3c2T9w9fAj6x2_SZZEGbmvonWJvvLcI-X35nHZFkQQIn_ueBO07uQZM" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=0-AI-UG/cate&type=date&legend=top-left&sealed_token=LE-sv5TdJtUmugufglkRue9ZJ6mVXcScJNurvXl9qwGAOHy-taiZA7-UfpBCAHbsxUZESm-1aSxX55u3DTth--kCTUty5gqe7XMhmI-dHz2IOkizZgAk26fW8iovuRbeMSyla3c2T9w9fAj6x2_SZZEGbmvonWJvvLcI-X35nHZFkQQIn_ueBO07uQZM" />
- </picture>
-</a>
+Si Cate vous est utile, une étoile aide d’autres personnes à le trouver.
 
 ## Licence
 

@@ -6,85 +6,70 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.de.md">Deutsch</a>
+  <b>One canvas for all your coding agents.</b><br />
+  Run Claude Code, Codex and other agents side by side, each on its own git worktree.
 </p>
 
 <p align="center">
-  An infinite canvas IDE for parallel coding agents.
+  <a href="https://github.com/0-AI-UG/cate/releases/latest"><b>Download</b></a> ·
+  <a href="https://cate.cero-ai.com">Website</a> ·
+  <a href="https://cate.cero-ai.com/blog">Blog</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/0-AI-UG/cate?style=flat-square" alt="MIT License" /></a>
-  <a href="https://github.com/0-AI-UG/cate/actions"><img src="https://img.shields.io/github/actions/workflow/status/0-AI-UG/cate/ci.yml?style=flat-square" alt="CI" /></a>
   <a href="https://github.com/0-AI-UG/cate/releases"><img src="https://img.shields.io/github/downloads/0-AI-UG/cate/total?style=flat-square" alt="Downloads" /></a>
-</p>
-
----
-
-<p align="center">
-  <img src="assets/demo-canvas.gif" alt="Cate demo" width="900" />
-</p>
-
-Run Claude Code, Codex, or any agent CLI in a Cate terminal and the canvas becomes mission control: every terminal shows whether its agent is working, finished, or waiting on you, and Cate notifies you the moment one needs input. One click spins up a git worktree with its own colored territory on the canvas, so five agents on five branches stay five visibly separate workstreams instead of a pile of tabs.
-
-Share that workspace across computers and your iPhone, or invite someone to work alongside you. Everyone connects to the same running workspace, with live terminals, editor buffers, agent conversations, and canvas layouts. Run it on your laptop or a remote machine and follow the work from another device.
-
-Open a folder and it becomes a workspace. No config files.
-
-<p align="center">
-  <em>Pst. Hey, you, join our stargazers :)</em>
+  <a href="https://github.com/0-AI-UG/cate/stargazers"><img src="https://img.shields.io/github/stars/0-AI-UG/cate?style=flat-square" alt="Stars" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/0-AI-UG/cate"><img src="https://img.shields.io/github/stars/0-AI-UG/cate?style=social" alt="Star Cate on GitHub" /></a>
+  <img src="assets/cate-canvas.gif" alt="Agents, terminals, editors and browsers on one Cate canvas" width="900" />
 </p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a>
+</p>
+
+## Why Cate
+
+Five agents in five terminal tabs is a mess: you lose track of which one is working, which one is done and which one is waiting for you. Cate puts every agent, terminal, editor and browser of a project on one zoomable canvas. Each agent gets its own worktree, its own corner of the canvas, and a status you can see at a glance.
 
 ## Install
 
-Download a prebuilt release. Don't build from source for daily use.
-
-| Platform | Formats | Link |
-|----------|---------|------|
-| macOS | DMG, ZIP (`arm64`, `x64`) | [Latest release](https://github.com/0-AI-UG/cate/releases/latest) |
-| Windows | NSIS installer, ZIP (`x64`) | [Latest release](https://github.com/0-AI-UG/cate/releases/latest) |
-| Linux | AppImage, DEB, `tar.gz` (`x64`) | [Latest release](https://github.com/0-AI-UG/cate/releases/latest) |
-
-On macOS you can also install with Homebrew:
+Download the latest release for macOS, Windows or Linux from the [releases page](https://github.com/0-AI-UG/cate/releases/latest), or on macOS:
 
 ```sh
 brew install --cask cate
 ```
 
-## What's inside
+Open a folder and it becomes a workspace. There is nothing to configure.
 
-- **Shared live workspaces.** Pair devices to work together in the same workspace. Panels, editor buffers, agent conversations, and layouts stay in sync, with presence showing who else is connected.
-- **Agent-aware terminals.** Supported agent CLIs report turn start, turn end, and permission prompts, so each panel shows running / waiting / finished and pings you when it needs an answer.
-- **Agent sessions survive restarts.** Reopen the project and terminals come back with their scrollback, each agent reattached with its own resume command.
-- **Shared agent prompt queues.** Send prompts with file or photo attachments from the app or CLI. The runtime holds each panel's queue, so connected clients see the same pending and failed prompts.
-- **Agent usage overview.** Track workspace token usage and API-equivalent cost by time, agent, and model, plus Claude Code and Codex subscription limits, from the Usage button in the sidebar.
-- **Worktrees for parallel branches.** Type what you're working on and Cate creates the worktree and branch, off a local branch, a remote branch, or an open PR.
-- **Panels on a canvas or in a dock.** Terminals, Monaco editors, browsers, PDF/image/DOCX viewers, nested canvases. Float, dock into tabs and splits, or detach into their own window. Layout persists per project.
-- **Git and search.** Multi-repo source control, git badges in the file tree, side-by-side diffs, ripgrep search, and `Cmd+K` for commands, panels, and files.
-- **A CLI agents can call.** In a Cate terminal, `cate` drives a browser panel, reads another terminal, opens files, manages panels, and starts or prompts agents.
-- **Local and remote are the same path.** Open a folder on your computer, an SSH host, or a WSL distro. Terminals, git, search, and agents run on the machine holding the workspace.
+## Features
+
+- **Agents side by side.** Start Claude Code, Codex, OpenCode or Pi in any terminal. Cate shows whether each one is working, finished or waiting, and notifies you when one needs an answer.
+- **A worktree per task.** Name the task and Cate creates the branch and worktree, from a local branch, a remote branch or an open pull request. Panels carry the worktree's color.
+- **Needs attention.** The sidebar lists every agent waiting on you, across workspaces. Click one to jump to it.
+- **Everything on the canvas.** Terminals, Monaco editors, browsers, reviews of agent changes, and PDF, image and Markdown viewers. Float them, dock them into tabs and splits, or move them into their own window.
+- **Connected panels.** Draw a connection from an agent to a browser or editor and the agent gets that panel as context.
+- **Share a live workspace.** Pair another computer or your iPhone with a QR code. Everyone sees the same terminals, agents and layout, live, end-to-end encrypted.
+- **Local or remote.** Open a folder on your machine, an SSH host or a WSL distro. Terminals, git and agents run where the files are.
+- **Sessions survive restarts.** Terminals come back with their scrollback and each agent resumes its conversation.
+- **A CLI for agents.** Inside a Cate terminal, `cate` lets an agent drive a browser panel, read another terminal, open files and start or prompt other agents.
 
 Press `Cmd+K` for everything else. Shortcuts are rebindable in Settings.
 
-## Shared workspaces and remote access
+## Sharing and remote workspaces
 
-Open **Share** in a workspace to pair another device using a QR code or pairing code. Devices connect over the same network or through Cate Connect from anywhere, with end-to-end encryption. Paired devices remember the workspace for future connections; removing a device revokes its access and disconnects it immediately.
+Every workspace has a small background runtime on the machine that holds its files. Click **Share** to pair another device: on the same network, or from anywhere through Cate Connect. Paired devices get full access to the workspace, and removing a device disconnects it at once.
 
-You can use the workspace from several devices yourself or share it with trusted collaborators. Everyone sees and controls the same live workspace, including its files, terminals, agents, panels, and layout. Every paired device has full workspace access. The iOS app lets you follow agent conversations, send prompts and attachments, and use workspace panels from your iPhone.
-
-Each workspace has a background runtime on the machine holding its files. Cate installs it when you open a workspace on an SSH host or WSL distro, so the work runs there while your devices connect to it.
-
-In Workspace Settings → Availability, choose what happens when you close Cate: finish what's running and then stop, always stay available, or stop with Cate. A paired device can reconnect while the workspace is running, but cannot start a stopped workspace.
-
-Clients and workspace runtimes must use the same Cate version. Cate updates older runtimes automatically when idle, or asks first when work is running; if a runtime is newer, update your app.
+Workspace Settings → Availability decides what happens when you quit Cate: finish running work and stop, stay available, or stop right away. Clients and runtimes update together; Cate updates older runtimes for you.
 
 ## Contributing
 
-Build-from-source instructions and the contribution workflow are in [CONTRIBUTING.md](CONTRIBUTING.md). Release history is in the [CHANGELOG](CHANGELOG.md).
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building from source and the workflow, and [docs/architecture.md](docs/architecture.md) explains how Cate is put together.
+
+If Cate is useful to you, a star helps other people find it.
 
 ## License
 

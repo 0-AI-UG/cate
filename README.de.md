@@ -6,156 +6,70 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | <a href="README.fr.md">Français</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.de.md">Deutsch</a>
+  <b>Ein Canvas für alle deine Coding-Agents.</b><br />
+  Claude Code, Codex und andere Agents nebeneinander, jeder in seinem eigenen Git-Worktree.
 </p>
 
-> **Hinweis:** Diese Übersetzung wurde automatisch erstellt und kann Ungenauigkeiten enthalten.
-
 <p align="center">
-  Eine IDE auf unendlicher Arbeitsfläche für parallele Coding-Agenten.
+  <a href="https://github.com/0-AI-UG/cate/releases/latest"><b>Download</b></a> ·
+  <a href="https://cate.cero-ai.com">Website</a> ·
+  <a href="https://cate.cero-ai.com/blog">Blog</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/0-AI-UG/cate?style=flat-square" alt="MIT License" /></a>
-  <a href="https://github.com/0-AI-UG/cate/actions"><img src="https://img.shields.io/github/actions/workflow/status/0-AI-UG/cate/ci.yml?style=flat-square" alt="CI" /></a>
   <a href="https://github.com/0-AI-UG/cate/releases"><img src="https://img.shields.io/github/downloads/0-AI-UG/cate/total?style=flat-square" alt="Downloads" /></a>
-</p>
-
----
-
-<p align="center">
-  <img src="assets/demo-canvas.gif" alt="Cate demo" width="900" />
-</p>
-
-Cate ist eine Desktop-IDE auf einer unendlichen Arbeitsfläche, gebaut für viele Terminals und Coding-Agenten gleichzeitig. Starten Sie Claude Code, Codex oder einen beliebigen Agenten-CLI in einem Cate-Terminal, und die Arbeitsfläche wird zur Missionskontrolle: Jedes Terminal zeigt, ob sein Agent arbeitet, fertig ist oder auf Sie wartet, und Cate benachrichtigt Sie in dem Moment, in dem einer Ihre Eingabe braucht. Erstellen Sie parallele Git-Worktrees mit einem Klick: Jeder bekommt sein eigenes farbiges Territorium auf der Fläche, sodass fünf Agenten auf fünf Branches fünf klar getrennte Arbeitsstränge bleiben statt eines Stapels von Tabs.
-
-Um diesen Kern herum steht eine vollständige IDE: Monaco-Editoren, eingebettete Browser, Dokumentanzeigen, Git-Werkzeuge und ein integrierter Agent-Chat. Lassen Sie Panels frei auf der Fläche schweben, docken Sie sie als Tabs und Splits an oder lösen Sie sie in eigene Fenster. Cate stellt das gesamte Layout wieder her, wenn Sie den Ordner erneut öffnen.
-
-**Erste Schritte:** Öffnen Sie einen Ordner und er wird zum Arbeitsbereich. Rechtsklick fügt Panels hinzu, `Cmd+K` öffnet die Befehlspalette, Panels aufs Dock ziehen erzeugt Tabs und Splits. Keine Konfigurationsdateien.
-
-<p align="center">
-  <em>Pssst. Hey, du, werde einer unserer Stargazer :)</em>
+  <a href="https://github.com/0-AI-UG/cate/stargazers"><img src="https://img.shields.io/github/stars/0-AI-UG/cate?style=flat-square" alt="Stars" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/0-AI-UG/cate"><img src="https://img.shields.io/github/stars/0-AI-UG/cate?style=social" alt="Star Cate on GitHub" /></a>
+  <img src="assets/cate-canvas.gif" alt="Agents, Terminals, Editoren und Browser auf einem Cate-Canvas" width="900" />
 </p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a>
+</p>
+
+## Warum Cate
+
+Fünf Agents in fünf Terminal-Tabs werden schnell unübersichtlich: Welcher arbeitet, welcher ist fertig, welcher wartet auf dich? Cate legt alle Agents, Terminals, Editoren und Browser eines Projekts auf einen zoombaren Canvas. Jeder Agent bekommt seinen eigenen Worktree, seinen eigenen Bereich und einen Status, den du auf einen Blick siehst.
 
 ## Installation
 
-Laden Sie eine vorgefertigte Version herunter. Bauen Sie für den täglichen Gebrauch nicht aus dem Quellcode.
-
-| Plattform | Formate | Link |
-|----------|---------|------|
-| macOS | DMG, ZIP (`arm64`, `x64`) | [Neueste Version](https://github.com/0-AI-UG/cate/releases/latest) |
-| Windows | NSIS-Installer, ZIP (`x64`) | [Neueste Version](https://github.com/0-AI-UG/cate/releases/latest) |
-| Linux | AppImage, DEB, `tar.gz` (`x64`) | [Neueste Version](https://github.com/0-AI-UG/cate/releases/latest) |
-
-Unter macOS geht auch Homebrew:
+Lade die neueste Version für macOS, Windows oder Linux von der [Releases-Seite](https://github.com/0-AI-UG/cate/releases/latest), oder auf macOS:
 
 ```sh
 brew install --cask cate
 ```
 
-## Was drinsteckt
+Öffne einen Ordner und er wird zum Workspace. Konfiguration ist nicht nötig.
 
-- **Agenten-bewusste Terminals:** Unterstützte Agenten-CLIs melden Turn-Beginn, Turn-Ende und Berechtigungsabfragen. Das steuert den Panel-Zustand (läuft, wartet, fertig) und die Benachrichtigung, wenn einer eine Antwort braucht. Ein Agent, der keine Hooks sendet, zeigt keinen Status.
-- **Agenten-Sitzungen überstehen Neustarts:** Der Hook-Strom trägt die Sitzungs-ID jeder CLI. Öffnen Sie das Projekt erneut, kommen die Terminals mit ihrem Verlauf zurück und der Agent wird mit seinem eigenen Resume-Befehl wieder angehängt. Eine veraltete ID fällt auf eine einfache Shell zurück, statt die falsche Unterhaltung fortzusetzen.
-- **Worktrees für parallele Branches:** Beschreiben Sie, woran Sie arbeiten, und Cate legt Worktree und Branch an, ausgehend von einem lokalen oder entfernten Branch oder einer offenen PR. Jeder bekommt eine Farbe, die ihn durch Seitenleiste und Dock-Tabs begleitet, samt Territorium hinter seinen Panels auf der Arbeitsfläche.
-- **Panels auf der Fläche oder im Dock:** Terminals, Monaco-Editoren, Browser, PDF-/Bild-/DOCX-Anzeigen, Erweiterungs-Webviews, verschachtelte Flächen. Lassen Sie sie schweben, docken Sie sie als Tabs und Splits an oder ziehen Sie sie in ein eigenes Fenster. Das Layout bleibt pro Projekt erhalten.
-- **Git und Suche:** Versionsverwaltungs-Seitenleiste für Staging, Commits, Branches, Stash und Verlauf über mehrere Repos; Git-Markierungen im Dateibaum; Diffs nebeneinander. Ripgrep-Suche über den Arbeitsbereich, und `Cmd+K` für Befehle, Panels und Dateien.
-- **Eine CLI, die Agenten aufrufen können:** In einem Cate-Terminal steuert `cate` ein Browser-Panel (`open`, `screenshot`, `snapshot`, `click`, `type`), liest ein anderes Terminal, öffnet Dateien, verwaltet Panels. Einstellungen → CLI gibt jede Fläche getrennt für Lesen und Steuern frei.
-- **Lokal und remote gehen denselben Weg:** Ein einziger Runtime-Daemon bedient jeden Arbeitsbereich. Zeigen Sie Cate per SSH oder WSL auf einen Host: Terminals, Git, Suche und Agenten laufen dort; Editoren, Browser und Fläche bleiben lokal.
+## Funktionen
 
-## Tastenkürzel
+- **Agents nebeneinander.** Starte Claude Code, Codex, OpenCode oder Pi in einem beliebigen Terminal. Cate zeigt, ob jeder gerade arbeitet, fertig ist oder wartet, und meldet sich, wenn einer eine Antwort braucht.
+- **Ein Worktree pro Aufgabe.** Gib der Aufgabe einen Namen und Cate legt Branch und Worktree an, aus einem lokalen Branch, einem Remote-Branch oder einem offenen Pull Request. Panels tragen die Farbe ihres Worktrees.
+- **Braucht Aufmerksamkeit.** Die Seitenleiste listet alle Agents, die auf dich warten, über alle Workspaces hinweg. Ein Klick bringt dich hin.
+- **Alles auf dem Canvas.** Terminals, Monaco-Editoren, Browser, Reviews der Agent-Änderungen sowie PDF-, Bild- und Markdown-Viewer. Frei schwebend, als Tabs und Splits angedockt oder in einem eigenen Fenster.
+- **Verbundene Panels.** Zieh eine Verbindung von einem Agent zu einem Browser oder Editor und der Agent bekommt dieses Panel als Kontext.
+- **Live geteilte Workspaces.** Kopple einen anderen Computer oder dein iPhone per QR-Code. Alle sehen dieselben Terminals, Agents und Layouts, live und Ende-zu-Ende verschlüsselt.
+- **Lokal oder remote.** Öffne einen lokalen Ordner, einen SSH-Host oder eine WSL-Distribution. Terminals, Git und Agents laufen dort, wo die Dateien liegen.
+- **Sessions überstehen Neustarts.** Terminals kommen mit ihrem Verlauf zurück und jeder Agent setzt sein Gespräch fort.
+- **Eine CLI für Agents.** In einem Cate-Terminal kann ein Agent mit `cate` ein Browser-Panel steuern, ein anderes Terminal lesen, Dateien öffnen und andere Agents starten oder anweisen.
 
-Unten macOS; unter Windows/Linux `Ctrl` statt `Cmd`.
+Alles andere findest du unter `Cmd+K`. Tastenkürzel lassen sich in den Einstellungen ändern.
 
-| Panels & Dateien | | Ansicht & Navigation | |
-|---|---|---|---|
-| Neues Terminal | `Cmd+T` | Befehlspalette | `Cmd+K` |
-| Neuer Editor | `Cmd+Shift+E` | Alles durchsuchen | `Cmd+Shift+F` |
-| Neuer Browser | `Cmd+Shift+B` | Seitenleiste umschalten | `Cmd+B` |
-| Neuer Agent | `Cmd+Shift+A` | Datei-Explorer umschalten | `Cmd+Shift+X` |
-| Neue Arbeitsfläche | `Cmd+Shift+C` | Minimap umschalten | `Cmd+Shift+M` |
-| Neue Datei | `Cmd+N` | Nächstes / vorheriges Panel | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Datei speichern | `Cmd+S` | Zwischen Panels wechseln | `Cmd+←↑↓→` |
-| Panel schließen | `Cmd+W` | Fokussiertes Panel löschen | `Cmd+Backspace` |
+## Teilen und Remote-Workspaces
 
-| Arbeitsfläche | |
-|---|---|
-| Hineinzoomen / herauszoomen | `Cmd+=` / `Cmd+-` |
-| Zoom zurücksetzen | `Cmd+0` |
-| Auf alles / Auswahl zoomen | `Cmd+1` / `Cmd+2` |
-| Automatisches Layout | `Cmd+Shift+L` |
-| Fläche verschieben | `Shift+←↑↓→` |
-| Auswahl-/Hand-Werkzeug umschalten | `Shift+Space` |
-| Rückgängig / Wiederholen | `Cmd+Z` / `Cmd+Shift+Z` |
+Jeder Workspace hat eine kleine Hintergrund-Runtime auf dem Rechner, auf dem seine Dateien liegen. Klick auf **Teilen**, um ein anderes Gerät zu koppeln, im selben Netzwerk oder von überall über Cate Connect. Gekoppelte Geräte haben vollen Zugriff, und ein entferntes Gerät wird sofort getrennt.
 
-Jedes Tastenkürzel ist in den Einstellungen neu belegbar.
+Workspace-Einstellungen → Verfügbarkeit legt fest, was beim Beenden von Cate passiert: laufende Arbeit abschließen und stoppen, verfügbar bleiben oder sofort stoppen. Clients und Runtimes werden gemeinsam aktualisiert; ältere Runtimes aktualisiert Cate für dich.
 
-## Aus dem Quellcode bauen
+## Mitmachen
 
-Für Mitwirkende. Andernfalls die Version oben nutzen.
+Issues und Pull Requests sind willkommen. [CONTRIBUTING.md](CONTRIBUTING.md) beschreibt den Build aus dem Quellcode, [docs/architecture.md](docs/architecture.md) den Aufbau von Cate.
 
-**Voraussetzungen:**
-- [Bun](https://bun.sh): Paketmanager und Skript-Runner.
-- [Node.js](https://nodejs.org/) 22.16 oder neuer (siehe `.nvmrc`) im PATH. Die Build-Skripte laufen darunter; der Runtime-Daemon bündelt sein eigenes Node 22.
-- **Nur Linux:** `node-pty` liefert vorgebaute Binärdateien für macOS und Windows, aber nicht für Linux, dort wird also aus dem Quellcode kompiliert. Installieren Sie Python 3 und eine C++-Toolchain:
-  - Debian/Ubuntu: `sudo apt install build-essential python3`
-  - Fedora/RHEL: `sudo dnf install @development-tools gcc-c++ make python3`
-  - Arch: `sudo pacman -S base-devel python`
-
-Frischer Klon, ein Befehl richtet alles ein (installiert Abhängigkeiten und baut den lokalen Runtime-Daemon):
-
-```bash
-git clone https://github.com/0-AI-UG/cate.git
-cd cate
-bun run setup
-```
-
-Danach:
-
-```bash
-bun run dev          # Dev-Server mit Hot Reload
-bun run typecheck
-bun run test         # Unit-Tests (vitest)
-bun run test:e2e     # Playwright-Integrationstests
-bun run build        # Produktions-Build
-bun run package      # Paketierung für Distribution (:mac, :win, :linux)
-```
-
-Die paketierten Binärdateien landen in `release/`. Der Runtime-Daemon wird mit `bun run runtime:tarball` neu gebaut (nach Änderungen unter `src/runtime/` erneut ausführen).
-
-## Architektur
-
-```text
-src/
-├── cli/        # Die `cate`-CLI in Cate-Terminals (Browser-Steuerung, Panels, Editor)
-├── main/       # Electron-Hauptprozess: IPC, Arbeitsbereiche, Fenster, Updater, Sicherheit
-├── preload/    # Kontextisolierte IPC-Brücke
-├── renderer/   # React-18-App: Arbeitsfläche, Docking, Panels, Seitenleiste, Stores, Hooks
-├── runtime/    # Runtime-Daemon für Remote-Arbeitsbereiche (SSH): Terminals, Agenten, Suche
-└── shared/     # IPC-Kanäle und gemeinsame Typen
-```
-
-Cate leitet sämtliches IPC über eine kontextisolierte Preload-Brücke. Der Dateisystemzugriff ist auf registrierte Arbeitsbereichs-Wurzeln beschränkt, Browser-Panels deaktivieren die Node-Integration, und Terminals können nicht außerhalb genehmigter Verzeichnisse starten.
-
-**Stack:** Electron 41, React 18, Zustand 5, Monaco 0.52, xterm.js 5.5 + node-pty 1.1, Tailwind 3.4, electron-vite, electron-builder, electron-updater, Sentry. PDFs und DOCX über pdf.js und mammoth, Git über simple-git, Dateiüberwachung über `@parcel/watcher` und chokidar.
-
-## Mitwirken
-
-Siehe [CONTRIBUTING.md](CONTRIBUTING.md). Die Historie Version für Version steht im [CHANGELOG](CHANGELOG.md).
-
-## Star-Verlauf
-
-<a href="https://www.star-history.com/?repos=0-AI-UG%2Fcate&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=0-AI-UG/cate&type=date&theme=dark&legend=top-left&sealed_token=LE-sv5TdJtUmugufglkRue9ZJ6mVXcScJNurvXl9qwGAOHy-taiZA7-UfpBCAHbsxUZESm-1aSxX55u3DTth--kCTUty5gqe7XMhmI-dHz2IOkizZgAk26fW8iovuRbeMSyla3c2T9w9fAj6x2_SZZEGbmvonWJvvLcI-X35nHZFkQQIn_ueBO07uQZM" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=0-AI-UG/cate&type=date&legend=top-left&sealed_token=LE-sv5TdJtUmugufglkRue9ZJ6mVXcScJNurvXl9qwGAOHy-taiZA7-UfpBCAHbsxUZESm-1aSxX55u3DTth--kCTUty5gqe7XMhmI-dHz2IOkizZgAk26fW8iovuRbeMSyla3c2T9w9fAj6x2_SZZEGbmvonWJvvLcI-X35nHZFkQQIn_ueBO07uQZM" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=0-AI-UG/cate&type=date&legend=top-left&sealed_token=LE-sv5TdJtUmugufglkRue9ZJ6mVXcScJNurvXl9qwGAOHy-taiZA7-UfpBCAHbsxUZESm-1aSxX55u3DTth--kCTUty5gqe7XMhmI-dHz2IOkizZgAk26fW8iovuRbeMSyla3c2T9w9fAj6x2_SZZEGbmvonWJvvLcI-X35nHZFkQQIn_ueBO07uQZM" />
- </picture>
-</a>
+Wenn dir Cate hilft, hilft ein Stern anderen, es zu finden.
 
 ## Lizenz
 
