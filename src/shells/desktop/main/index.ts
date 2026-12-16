@@ -19,7 +19,7 @@ import { createMachineProvisioner, listLocalRuntimes, listSshHosts, listWslDistr
 import { isRuntimeInstalled } from '@runtime/daemon/node'
 import { KNOWN_RUNTIMES_DOCUMENT } from '@runtime/pairing/client'
 import { createBrowserDesktop, flushPersistentSessions, installPersistentSessionTracking } from '@services/browser/desktop'
-import { DESKTOP_CHANNELS as C, desktopClientFeatures, PRIVATE_DEVICE_FILES, type UpdateStatus } from '../contract'
+import { CANVAS_BACKGROUNDS_DIR, DESKTOP_CHANNELS as C, desktopClientFeatures, PRIVATE_DEVICE_FILES, type UpdateStatus } from '../contract'
 import { ANALYTICS_ENDPOINT, createAnalytics, type CommonContext } from './analytics/analytics'
 import { registerAppIpc } from './appIpc'
 import { registerCapture } from './capture'
@@ -29,6 +29,7 @@ import { configureUserData, featureFlags, IS_E2E, revealWindow } from './env'
 import { createQuitController } from './lifecycle'
 import { createAppMenu } from './menu'
 import { registerNatives } from './natives'
+import { createCanvasBackgrounds } from './canvasBackgrounds'
 import { createOpenRequests } from './openRequests'
 import { startPerfMonitor } from './perf'
 import { captureException, captureMessage, flushSentry, initSentry } from './sentry'
@@ -221,6 +222,7 @@ void ensureRuntime().catch(() => {})
 // absent (`wx`); the device store writes it from then on.
 const settingsFile = path.join(userData, 'settings.json')
 try { fs.writeFileSync(settingsFile, '{}\n', { flag: 'wx' }) } catch { /* exists */ }
+const backgrounds = createCanvasBackgrounds(path.join(userData, CANVAS_BACKGROUNDS_DIR))
 const partitions = createWebPartitions({
   session: (partition) => session.fromPartition(partition),
   upstream: () => settings().browserProxyUrl || undefined,
@@ -381,7 +383,7 @@ app.whenReady().then(() => {
   if (lastRoot) localRuntimes.prestart(lastRoot)
 
   registerDeviceIpc(device, registry)
-  registerNatives({ registry, settingsFile, focusWindow })
+  registerNatives({ registry, settingsFile, backgrounds, focusWindow })
   registerCapture(registry)
   registerTransportIpc({ transports, listLocal: () => listLocalRuntimes(), partitions })
   registerMachineIpc(machines, installs)
@@ -408,6 +410,7 @@ app.whenReady().then(() => {
 
   installThemeBootCache(device, nativeTheme)
   let previous = settings()
+  backgrounds.prune(previous.canvasBackgroundImagePath)
   device.subscribe((name) => {
     if (name !== 'settings') return
     const next = settings()
@@ -415,6 +418,7 @@ app.whenReady().then(() => {
       void partitions.refresh().catch((error: unknown) => log.warn('could not update browser proxy settings: %s', error))
     }
     if (next.betaUpdatesEnabled !== previous.betaUpdatesEnabled) updater.setBetaUpdates(next.betaUpdatesEnabled)
+    if (next.canvasBackgroundImagePath !== previous.canvasBackgroundImagePath) backgrounds.prune(next.canvasBackgroundImagePath)
     previous = next
   })
 

@@ -31,6 +31,8 @@ export const DESKTOP_CHANNELS = {
   browserShortcut: 'cate-desktop:menu:browser-shortcut',
 
   dialogOpen: 'cate-desktop:dialog:open',
+  canvasBackgroundPick: 'cate-desktop:canvas-background:pick',
+  canvasBackgroundRead: 'cate-desktop:canvas-background:read',
 
   osOpenExternal: 'cate-desktop:os:open-external',
   osOpenSettingsFile: 'cate-desktop:os:open-settings-file',
