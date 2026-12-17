@@ -2,9 +2,9 @@
 // and what an area holds. Membership comes from position (`workspace/canvas`
 // areas), never from a stored list.
 
-import { areaContents, areaOfRect, parentArea } from '@workspace/canvas/contract'
+import { areaContents, areaOfRect, parentArea, type Rect } from '@workspace/canvas/contract'
 import { dockPanels } from './dock'
-import type { PlaceTarget } from './ops'
+import type { DocChange, PlaceTarget } from './ops'
 import type { AreaId, CanvasArea, CanvasId, CanvasModel, CanvasNode, CanvasNote, NodeId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
 
 type Doc = WorkspaceDocument
@@ -79,3 +79,31 @@ export function areaContextNotes(doc: Doc, canvasId: CanvasId, areaId: AreaId): 
   return out
 }
 
+
+const shifted = (r: Rect, dx: number, dy: number): Rect => ({ origin: { x: r.origin.x + dx, y: r.origin.y + dy }, size: r.size })
+
+/** The changes that move an area by (dx, dy) with what it holds (nested
+ *  areas, nodes, notes), as one batch. `canMoveNode` leaves pinned nodes
+ *  where they are. Empty for an unknown area or no movement. */
+export function moveAreaChanges(
+  doc: Doc,
+  canvasId: CanvasId,
+  areaId: AreaId,
+  delta: { x: number; y: number },
+  canMoveNode: (nodeId: NodeId) => boolean = () => true,
+): DocChange[] {
+  const canvas = doc.canvases[canvasId]
+  const area = canvas?.areas[areaId]
+  if (!area || (delta.x === 0 && delta.y === 0)) return []
+  const held = areaHoldings(doc, canvasId, areaId)
+  const changes: DocChange[] = [{ kind: 'updateArea', canvasId, id: areaId, patch: { rect: shifted(area.rect, delta.x, delta.y) } }]
+  for (const id of held.areas) {
+    changes.push({ kind: 'updateArea', canvasId, id, patch: { rect: shifted(canvas.areas[id].rect, delta.x, delta.y) } })
+  }
+  const rects = held.nodes.filter(canMoveNode).map((nodeId) => ({ nodeId, rect: shifted(canvas.nodes[nodeId].rect, delta.x, delta.y) }))
+  if (rects.length) changes.push({ kind: 'setNodeRects', canvasId, rects })
+  for (const note of held.notes) {
+    changes.push({ kind: 'updateNote', canvasId, id: note.id, patch: { rect: shifted(note.rect, delta.x, delta.y) } })
+  }
+  return changes
+}

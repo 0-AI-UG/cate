@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { applyOp } from './apply'
-import { areaContextNotes, areaHoldings, areaOfPanel, areaWorktree } from './areas'
+import { areaContextNotes, areaHoldings, areaOfPanel, areaWorktree, moveAreaChanges } from './areas'
 import { applicable, invertOp } from './invert'
 import type { DocChange, OpErrorCode } from './ops'
 import { createDocument, MAIN_WINDOW, type CanvasArea, type CanvasNote, type WorkspaceDocument } from './schema'
@@ -149,5 +149,24 @@ describe('area membership', () => {
     expect(areaWorktree(doc, doc.canvases[C].areas.a)).toBe('w1')
     const gone = ok(doc, { kind: 'removeWorktree', id: 'w1' })
     expect(areaWorktree(gone, gone.canvases[C].areas.a)).toBeUndefined()
+  })
+})
+
+describe('moving an area', () => {
+  it('moves it with nested areas, unpinned nodes and notes, as one batch', () => {
+    const doc = ok(canvasDoc(),
+      { kind: 'addArea', canvasId: C, area: area('outer', 0, 0, 2000, 1000) },
+      { kind: 'addArea', canvasId: C, area: area('inner', 50, 50, 400, 300) },
+      { kind: 'addNote', canvasId: C, note: note('n', 1500, 500) },
+      { kind: 'addNote', canvasId: C, note: note('far', 5000, 500) })
+    const changes = moveAreaChanges(doc, C, 'outer', { x: 10, y: 20 }, (nodeId) => nodeId !== 'n2')
+    const moved = ok(doc, { kind: 'batch', changes })
+    expect(moved.canvases[C].areas.outer.rect).toEqual(rect(10, 20, 2000, 1000))
+    expect(moved.canvases[C].areas.inner.rect).toEqual(rect(60, 70, 400, 300))
+    expect(moved.canvases[C].nodes.n1.rect).toEqual(rect(110, 120, 200, 100))
+    expect(moved.canvases[C].nodes.n2.rect).toEqual(doc.canvases[C].nodes.n2.rect)
+    expect(moved.canvases[C].notes.n.rect).toEqual(rect(1510, 520, 100, 100))
+    expect(moved.canvases[C].notes.far.rect).toEqual(doc.canvases[C].notes.far.rect)
+    expect(moveAreaChanges(doc, C, 'outer', { x: 0, y: 0 })).toEqual([])
   })
 })

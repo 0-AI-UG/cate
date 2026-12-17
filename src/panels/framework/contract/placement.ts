@@ -22,7 +22,7 @@ export function settleNewPanel<O extends PanelPlacementOptions & { worktreeId?: 
   definition: AnyPanelDefinition,
   options: O,
   makeId: () => string,
-): O & { at: PlaceTarget } {
+): O & { at: PlaceTarget; worktreeId?: string } {
   const at = placeTargetFor(doc, definition, options, makeId)
   const worktreeId = options.worktreeId === undefined && options.cwd === undefined ? areaWorktreeAt(doc, at) : undefined
   return { ...options, at, ...(worktreeId ? { worktreeId } : {}) }
