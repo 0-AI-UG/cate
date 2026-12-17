@@ -1,7 +1,7 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAIN_WINDOW, dockOf, dockPanels, findSplit } from '@workspace/document/contract'
+import { MAIN_WINDOW, dockPanels, findSplit, type DockNode } from '@workspace/document/contract'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { setRuntimeResolver } from '@kernel/rpc/client'
 import { installMockClientUi } from '../../../../../../test/clientUi'
@@ -24,15 +24,21 @@ let root: Root
 
 function fixture() {
   return buildDocument([
-    add('p1', { to: 'stack', dock: main, stackId: 's1' }),
-    add('p2', { to: 'stack', dock: main, stackId: 's1' }),
-    add('p3', { to: 'split', dock: main, beside: 's1', side: 'right', stackId: 's2', splitId: 'sp' }),
+    add('p1', { to: 'window', ...main }),
+    add('p2', { to: 'window', ...main }),
+    add('p3', { to: 'window', ...main }),
   ])
+}
+
+/** This client's layout of the main window: s1(p1, p2) | s2(p3). */
+const LAYOUT: DockNode = {
+  kind: 'split', id: 'sp', direction: 'horizontal', ratios: [0.5, 0.5],
+  children: [{ kind: 'stack', id: 's1', panels: ['p1', 'p2'] }, { kind: 'stack', id: 's2', panels: ['p3'] }],
 }
 
 beforeEach(() => {
   installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: [] }))
-  ws = attachTestWorkspace('w', fixture())
+  ws = attachTestWorkspace('w', fixture(), undefined, { layouts: { [MAIN_WINDOW]: LAYOUT } })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -68,7 +74,7 @@ describe('DockView', () => {
       expect(tab('p1').style.backgroundColor).toMatch(/#123456|rgb\(18, 52, 86\)/)
       expect(ws.confirmed().panels.p1.worktreeId).toBeUndefined()
 
-      act(() => ws.remote(add('new-primary', { to: 'stack', dock: main, stackId: 's1' }, 'terminal', { worktreeId: primary.id })))
+      act(() => ws.remote(add('new-primary', { to: 'window', ...main }, 'terminal', { worktreeId: primary.id })))
       expect(tab('new-primary').style.backgroundColor).toMatch(/#123456|rgb\(18, 52, 86\)/)
       act(() => ws.remote({ kind: 'updatePanel', id: 'p2', patch: { worktreeId: second.id } }))
       expect(tab('p2').style.backgroundColor).toMatch(/#abcdef|rgb\(171, 205, 239\)/)
@@ -107,8 +113,9 @@ describe('DockView', () => {
     renderDock()
     const bar = stack('s2').querySelector<HTMLElement>('.dock-tab-bar')!
     await act(async () => { bar.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
-    const created = dockPanels(dockOf(ws.confirmed(), main)).filter((id) => ws.confirmed().panels[id].type === 'editor')
+    const created = ws.confirmed().windows.main.panels.filter((id) => ws.confirmed().panels[id].type === 'editor')
     expect(created).toHaveLength(1)
+    expect(dockPanels(findSplit(ws.layouts.layoutOf(MAIN_WINDOW), 'sp')!.children[1])).toEqual(['p3', created[0]])
     expect(ws.state.getSnapshot().activeTabs.s2).toBe(created[0])
   })
 
@@ -128,7 +135,7 @@ describe('DockView', () => {
       await act(async () => { tab('p2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
       expect(ids()).toContain('moveIntoNewWindow')
       const detached = Object.values(ws.confirmed().windows).find((w) => w.kind === 'detached')
-      expect(dockPanels(detached?.dock)).toEqual(['p2'])
+      expect(detached?.panels).toEqual(['p2'])
     } finally {
       for (const stop of stops) stop()
     }
@@ -138,7 +145,7 @@ describe('DockView', () => {
     const stop = registerDockActions()
     const confirm = vi.fn().mockResolvedValue(false)
     installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue('closeOtherTabs'), confirm })
-    act(() => ws.remote({ kind: 'addPanel', record: { id: 'p4', type: 'terminal', title: '', fields: {} }, at: { to: 'stack', dock: main, stackId: 's1' } }))
+    act(() => ws.remote({ kind: 'addPanel', record: { id: 'p4', type: 'terminal', title: '', fields: {} }, at: { to: 'window', ...main } }))
     renderDock()
     await act(async () => { tab('p2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
     expect(confirm).toHaveBeenCalledWith('Close 2 panels?')
@@ -182,7 +189,7 @@ describe('DockView', () => {
     expect(container.querySelectorAll('[aria-label="Restore"]')).toHaveLength(0)
   })
 
-  it('a divider drag redraws locally and commits one setSplitRatio at the end', () => {
+  it('a divider drag redraws locally and sets this client\'s layout ratios at the end, no document op', () => {
     renderDock()
     const handle = container.querySelector<HTMLElement>('[role="separator"][aria-orientation="vertical"]')!
     const panes = Array.from(container.querySelectorAll<HTMLElement>('[data-dock-pane]')).filter((p) => p.dataset.dockPane === 's1' || p.dataset.dockPane === 's2')
@@ -195,8 +202,8 @@ describe('DockView', () => {
     expect(ws.document.seq).toBe(seq)
     expect(panes[0].style.width).toContain('0.4')
     act(() => { document.dispatchEvent(new PointerEvent('pointerup')) })
-    expect(ws.document.seq).toBe(seq + 1)
-    const ratios = findSplit(dockOf(ws.confirmed(), main), 'sp')!.ratios
+    expect(ws.document.seq).toBe(seq)
+    const ratios = findSplit(ws.layouts.layoutOf(MAIN_WINDOW), 'sp')!.ratios
     expect(ratios[0]).toBeCloseTo(0.4, 2)
     expect(ratios[0] + ratios[1]).toBeCloseTo(1, 5)
   })

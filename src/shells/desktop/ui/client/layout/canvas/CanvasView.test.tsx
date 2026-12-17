@@ -6,7 +6,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { rect } from '@workspace/canvas/contract'
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { clientStateFor, documentStoreFor, windowLayoutsFor } from '@client/document'
 import { canvasViewFor, resetCanvasViews, setCanvasAnimations } from './registry'
 import { canvasDocument } from './testing.canvas'
 import { openTestDocument, testRelationHost } from './testing'
@@ -99,12 +99,16 @@ describe('CanvasView', () => {
   it('a node offers Move into Dock instead of maximize: its tab goes after the canvas panel', async () => {
     act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
     await frames()
+    // This client draws the main window.
+    const layouts = windowLayoutsFor('ws')!
+    layouts.arrange('main')
     const node = container.querySelector('[data-node-id="n1"]')!
     expect(node.querySelector('[aria-label="Maximize"]')).toBeNull()
     act(() => node.querySelector<HTMLButtonElement>('[aria-label="Move into Dock"]')!.click())
     await frames()
     const doc = documentStoreFor('ws')!.getSnapshot()
-    expect(doc.windows.main.dock).toMatchObject({ kind: 'stack', id: 'main-stack', panels: ['canvas-panel', 'p1'] })
+    expect(doc.windows.main.panels).toEqual(['canvas-panel', 'p1'])
+    expect(layouts.layoutOf('main')).toMatchObject({ kind: 'stack', panels: ['canvas-panel', 'p1'] })
     expect(doc.canvases.c1.nodes.n1).toBeUndefined()
     expect(clientStateFor('ws')!.getSnapshot().focusedPanelId).toBe('p1')
   })

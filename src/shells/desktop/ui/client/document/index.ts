@@ -1,7 +1,7 @@
-import { useCallback, useRef, useSyncExternalStore } from 'react'
-import { createDocument, type PresenceClient, type WorkspaceDocument } from '@workspace/document/contract'
-import type { ClientState } from '@client/document'
-import { clientStateFor, documentStoreFor, documentStoresVersion, otherClientsOf, subscribeDocumentStores } from '@client/document'
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { createDocument, type DockNode, type PresenceClient, type WindowId, type WorkspaceDocument } from '@workspace/document/contract'
+import type { ClientState, WindowLayouts } from '@client/document'
+import { clientStateFor, documentStoreFor, documentStoresVersion, otherClientsOf, subscribeDocumentStores, windowLayoutsFor } from '@client/document'
 
 const EMPTY_DOCUMENT = createDocument()
 const noop = () => () => {}
@@ -63,6 +63,20 @@ export function useClientState<T>(
   useStores()
   const store = workspaceId ? clientStateFor(workspaceId) : null
   return useSelected(store, EMPTY_CLIENT_STATE, selector, isEqual)
+}
+
+const NO_LAYOUTS: WindowLayouts = {}
+
+/** This client's layout of a window, which it draws: from the first render
+ *  on, the client keeps the window's layout in step with the document and
+ *  remembers it on this device. Null for an empty window, or without
+ *  `windowId`. */
+export function useWindowLayout(workspaceId: string | null | undefined, windowId: WindowId | null): DockNode | null {
+  useStores()
+  const store = workspaceId ? windowLayoutsFor(workspaceId) : null
+  useLayoutEffect(() => { if (windowId) store?.arrange(windowId) }, [store, windowId])
+  const selector = useCallback((layouts: WindowLayouts) => (windowId ? layouts[windowId] ?? null : null), [windowId])
+  return useSelected(store, NO_LAYOUTS, selector, Object.is)
 }
 
 /** One named piece of what this client shows of a panel (client state, never

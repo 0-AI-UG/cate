@@ -48,7 +48,7 @@ describe('usePanelConnections', () => {
     detach = openTestDocument('ws', {
       ...createDocument(),
       panels: { source, docs, review },
-      windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: { kind: 'stack', id: 'main', panels: ['source', 'docs', 'review'] } } },
+      windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['source', 'docs', 'review'] } },
       relations: {
         relation: { id: 'relation', fromPanelId: 'source', toPanelId: 'docs' },
         onward: { id: 'onward', fromPanelId: 'docs', toPanelId: 'review' },

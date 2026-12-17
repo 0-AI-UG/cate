@@ -1,15 +1,16 @@
 // The drag dispatcher: DOM and shell events in, runtime steps, effects out.
 // While the pointer moves only the ghost and the target change (client
-// state); the release sends one document op (13.5).
+// state); the release sends at most one document op (13.5), and a drop into
+// a window also edits this client's window layout.
 
 import type React from 'react'
 import { useCallback } from 'react'
 import { viewToCanvas, type Point, type Size } from '@workspace/canvas/contract'
-import { isCanvasDock, placementOf, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
-import { documentStoreFor } from '@client/document'
+import { isCanvasDock, placementOf, type Placement, type WorkspaceDocument } from '@workspace/document/contract'
+import { documentStoreFor, windowLayoutsFor } from '@client/document'
 import { activatePanel, newId, panelDefaultSize, panelDropSize } from '@client/host'
 import { canOpenWindow, moveIntoNewWindow } from '../windows/detach'
-import { detachBounds, dropChanges } from './commit'
+import { detachBounds, dropChanges, type DropContext, type DropResult } from './commit'
 import { acquireBodyClass, releaseBodyClass } from './dom'
 import { dockTabGrabOffset } from './geometry'
 import { dragShell, type CrossWindowDrag } from './ports'
@@ -150,13 +151,22 @@ function crossWindowDragFor(dispatch: ActiveDispatch): CrossWindowDrag {
 
 // --- Effects ------------------------------------------------------------------------
 
-/** Proposes a drop's changes as one op, then shows the moved tab. */
-export function proposeDrop(workspaceId: string, changes: DocChange[], panelId: string, activate: boolean): boolean {
+/** The context a drop resolves against in this client: new ids and its
+ *  window layouts. */
+export function dropContext(workspaceId: string): DropContext {
+  return { newId, layoutOf: (windowId) => windowLayoutsFor(workspaceId)?.layoutOf(windowId) ?? null }
+}
+
+/** Applies a drop: its spot in this client's window layout, then its
+ *  changes as one op; then shows the moved tab. */
+export function proposeDrop(workspaceId: string, drop: DropResult, panelId: string, activate: boolean): boolean {
   const store = documentStoreFor(workspaceId)
-  if (!store || changes.length === 0) return false
-  const result = store.propose(changes.length === 1 ? changes[0] : { kind: 'batch', changes })
-  if (result.ok && activate) activatePanel(workspaceId, panelId)
-  return result.ok
+  if (!store) return false
+  if (drop.layout) windowLayoutsFor(workspaceId)?.place(drop.layout.windowId, panelId, drop.layout.spot)
+  const { changes } = drop
+  const ok = changes.length === 0 || store.propose(changes.length === 1 ? changes[0] : { kind: 'batch', changes }).ok
+  if (ok && activate) activatePanel(workspaceId, panelId)
+  return ok
 }
 
 /** Commits a local drop. A detach first asks the shell whether another
@@ -171,8 +181,8 @@ export async function commitDrop(
   const workspaceId = source.workspaceId
   if (target.kind !== 'detach') {
     const doc = documentOf(workspaceId)
-    const changes = doc && dropChanges(doc, source, target, panel, { newId })
-    if (changes) proposeDrop(workspaceId, changes, panel.id, target.kind !== 'canvas-reposition')
+    const drop = doc && dropChanges(doc, source, target, panel, dropContext(workspaceId))
+    if (drop) proposeDrop(workspaceId, drop, panel.id, target.kind !== 'canvas-reposition')
     return
   }
   const { beginPendingDetach, endPendingDetach } = useDragStore.getState()
@@ -194,6 +204,9 @@ export async function commitDrop(
   }
 }
 
+const placeKey = (placement: Placement): string =>
+  placement.kind === 'window' ? `window:${placement.windowId}` : `stack:${placement.stackId}`
+
 /** Waits until the receiving window's op moved the panel, so the source does
  *  not flash back in between. */
 function movedOrTimeout(workspaceId: string, before: WorkspaceDocument | null, panelId: string, timeoutMs = 1500): Promise<void> {
@@ -204,7 +217,7 @@ function movedOrTimeout(workspaceId: string, before: WorkspaceDocument | null, p
     const done = () => { clearTimeout(timer); stop(); resolve() }
     const check = () => {
       const now = placementOf(store.getSnapshot(), panelId)
-      if (!now || !was || now.stackId !== was.stackId) done()
+      if (!now || !was || placeKey(now) !== placeKey(was)) done()
     }
     const timer = setTimeout(done, timeoutMs)
     const stop = store.subscribe(check)
