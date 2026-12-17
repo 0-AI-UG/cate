@@ -115,6 +115,25 @@ cate editor active                       # which file the target editor shows
 open next to the calling terminal. Only pass `--discard` when the person
 agreed to lose that work.
 
+## Canvas areas and notes
+
+A canvas can be divided into areas: titled regions, each optionally bound to a
+worktree. Notes are short texts on the canvas. The notes of the area your
+terminal sits in (and of the areas around it) reach you as context with your
+prompts, so people use them for instructions, decisions and open questions.
+
+```bash
+cate canvas area list                    # * marks the area you are in
+cate canvas note list                    # the notes you are given; --all for every note
+cate canvas note add "Auth now goes through middleware/auth.ts"
+cate canvas note edit <id> "New text"    # ids from note list, unique prefixes work
+cate canvas note remove <id>
+```
+
+A note you add lands next to your terminal, in your area, and is signed with
+your panel's title. Add one for a decision or finding the people and agents in
+your area should keep in mind; do not narrate routine progress in notes.
+
 ## Reading terminals
 
 ```bash
