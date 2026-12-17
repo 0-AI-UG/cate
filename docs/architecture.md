@@ -77,7 +77,7 @@ to add.
 | **Cate Connect** | A coordination service we host: it passes connection setup messages and runs a TURN relay. It never sees workspace traffic in the clear and is never trusted with it. |
 | **Pairing** | Connecting a device to a workspace for the first time with a QR code or pairing code. Afterwards both sides know each other's key. |
 | **Capability** | A typed group of runtime methods and streams (`file`, `vcs`, `process`, ...), declared once with `defineCapability`. |
-| **Document** | The shared structure of a workspace: panel records, windows and dock trees, canvases, relations, worktree metadata. The runtime holds it and orders every change. |
+| **Document** | The shared structure of a workspace: panel records, windows and the panels in them, canvases (nodes, areas, notes), relations, worktree metadata. The runtime holds it and orders every change. |
 | **Op** | One change: a document op (9.1), or a session op sent to one panel session (11.2). |
 | **Panel session** | A panel's live state and behaviour, in the runtime. |
 | **Client** | One running Cate app: the client core plus its shell's UI. |
@@ -224,11 +224,11 @@ Every piece of state belongs to exactly one class.
 
 | Class | Owner | Examples | Shared with |
 |---|---|---|---|
-| **Document** | the runtime | panel records, windows and dock trees, canvases and nodes, relations, worktree metadata | every client |
+| **Document** | the runtime | panel records, windows and the panels in them, canvases with their nodes, areas and notes, relations, worktree metadata | every client |
 | **Session** | a panel session | terminal screen, editor buffer, browser tabs and URLs, a review's source filters, agent status and queued prompts | every client viewing the panel |
 | **Resource** | runtime capabilities | PTYs, files, git, agent processes, agent changes | through the runtime |
 | **Workspace data** | the runtime | workspace settings, secrets, browser history and bookmarks, skill sources, trust, grants, devices | every client |
-| **Device** | one client device | client settings, workspace list, known runtimes, device key, window bounds, canvas viewports, browser cookies | never |
+| **Device** | one client device | client settings, workspace list, known runtimes, device key, window bounds, window layouts, canvas viewports, browser cookies | never |
 | **Client** | one running client, in memory | active tab, maximize, focus, selection, undo, per-panel view state (a browser's shown tab and zoom, an editor's source or preview, a review's filter, expansions and display options), one-shot intents | never |
 
 Rules:
@@ -236,8 +236,12 @@ Rules:
 - Document changes are ops (9.1). **Records are state, never commands**: a
   record change may make a client follow it but never kills, restarts or
   discards a resource. Resource work is an explicit operation.
-- Placement is shared: a panel docked, detached or moved moves for everyone.
-  Where a window sits on screen, which tab is active and maximize are not.
+- Placement is shared: which window or canvas node a panel is in, and where
+  a node sits on its canvas, is the same for everyone. How a client arranges
+  a window's panels (stacks, splits, ratios, tab order) is its own device
+  state, the window layout (9.1). The canvas is the shared table; a window
+  is each person's own desk. Where a window sits on screen, which tab is
+  active and maximize are not shared either.
 - How a client looks at a panel is its own; what the panel is stays shared. A
   request to show something (reveal a line) is a one-shot `reveal` in the
   snapshot that each view applies once.
@@ -583,20 +587,33 @@ setting.
 holds, orders, persists and broadcasts it. The pure reducer `applyOp` runs in
 the runtime and in every client's mirror.
 
-- The document holds panels, windows (`main` always exists) with dock trees,
-  canvases (nodes with a rect and a mini dock), relations and worktrees.
-- Every panel has exactly one placement: a tab in a dock stack of a window or
-  of a canvas node. The placement index is derived, never stored twice.
+- The document holds panels, windows (`main` always exists) with the panels
+  in them, canvases (nodes with a rect and a mini dock, areas and notes, 9.3),
+  relations and worktrees.
+- Every panel has exactly one placement: in a window, or a tab in the dock
+  stack of a canvas node. The placement index is derived, never stored twice.
+- **A window holds a list of panels, not a dock tree.** Each client arranges
+  them in its own window layout (`client/document`): a dock tree per workspace
+  and window, kept as device state. One rule reconciles it with the
+  document: a panel in the window but not in the layout joins the layout's
+  active stack (or where this client's own drop put it); a panel in the
+  layout but no longer in the window leaves it, and emptied stacks and
+  splits go. A device with no layout starts with one stack. Splitting,
+  reordering and resizing in a window are therefore never document ops, and
+  every kind of client (the desktop dock, the iOS panel switcher) draws the
+  same list its own way.
+- Canvas node mini docks stay in the document: the canvas is shared space.
 - A canvas is created and removed with its canvas panel and cannot be placed
   on a canvas.
 - Viewport, zoom, active tab, maximize and selection are client state
-  (`docs/dock-rules.md`). A detached window is shared; its bounds are device
-  state.
+  (`docs/dock-rules.md`). A detached window is shared; its bounds and layout
+  are device state.
 
 **Ops** cover records (add, replace, update, remove), placement (into a
-stack, a split, a new canvas node or a new window; placing a placed panel
-moves it), containers (split ratios, node rects, closing a window), relations
-and worktree metadata. Several ops go as one atomic `batch`.
+window, a canvas node's stack or split, a new canvas node or a new window;
+placing a placed panel moves it), containers (canvas split ratios, node
+rects, closing a window), canvas areas and notes, relations and worktree
+metadata. Several ops go as one atomic `batch`.
 
 - Ops name what they change by id, never by position.
 - The runtime applies ops one at a time in arrival order. A missing id fails
@@ -643,6 +660,31 @@ only; culling disposes views, never sessions. The device's wallpaper (a
 bundled image or an upload the shell copies into `canvas-backgrounds/`) sits
 behind the grid as one composited layer that pan and zoom move by transform
 only, drifting a little like a distant backdrop.
+
+**Areas** give a position meaning. An area (`CanvasArea`) is a titled
+rectangle of a canvas with an optional color and worktree, kept in the
+document with the canvas and removed with it. What is in an area is derived
+from position, never stored: a node or note belongs to the smallest area
+that contains its center (`areaAt`, `areaOfNode`). Areas may nest.
+
+- Moving an area moves the nodes, notes and areas inside it, as one batch.
+- A panel created inside an area bound to a worktree starts in that worktree
+  (its inherited checkout, 9.5). A panel moved in keeps its own: records are
+  state, never commands (5), and its tint shows the difference. The area
+  draws in its worktree's color; removing the worktree unbinds the area.
+- An area's header shows its title, the agents in it and the lines their
+  agents changed, and opens a review scoped to the area: the recorded edits
+  of the panels in it and, with a worktree, every edit recorded in that
+  checkout.
+- The notes inside an area are context for every agent in it (10.3).
+
+**Notes** (`CanvasNote`) are short texts on a canvas: a rect, the text, an
+optional color and the name of the person or agent who wrote it. Fields are
+last write wins. A note can be sent to an agent as its prompt. Agents read
+and write notes with `cate canvas note`.
+
+Areas and notes are not panels: they have no session, sit in no dock and take
+no relations.
 
 On the desktop canvas each question has one home, and every gesture, menu and
 layer asks it (12.6):
@@ -849,7 +891,8 @@ All agent logic runs in the runtime.
     take it; otherwise the runtime owns it from then on (`queued`, `sending`,
     `failed`), and its outcome is state every caller observes. A queued or
     failed prompt can be withdrawn.
-  - prompt context from relations, one delivery policy for every CLI that
+  - prompt context from relations and from the notes of the panel's area
+    (9.3), one delivery policy for every CLI that
     supports injection.
   - notification events.
   - **usage**: what the agent CLIs used in this workspace, read from each
@@ -1143,6 +1186,8 @@ shown, has one home; callers ask it and never re-derive it.
 | Rule | Home |
 |---|---|
 | A canvas node may move or resize | `canMoveNode` (9.3) |
+| Which area a node or note is in; what moves with an area | `areaAt`, `areaOfNode`, `areaContents` (`workspace/canvas`, 9.3) |
+| How a window's panels are arranged on this client | the window layout (`client/document`, 9.1) |
 | A connection may start or end at a panel | `canConnectFrom`, `canConnectTo`, `connectTargets` (9.3) |
 | How a canvas node is emphasised; which node and panel have focus | `canvas/emphasis.ts`, `canvas/focus.ts` (9.3) |
 | What a panel's menu offers; where a new panel goes; moves and bulk close | `client/host` (12.4) |
