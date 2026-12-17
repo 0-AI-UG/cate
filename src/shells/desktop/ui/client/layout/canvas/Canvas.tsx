@@ -21,6 +21,7 @@ import { CanvasTopOverlayContext, useCanvasView, useCanvasViewStore } from './co
 import { canvasSlots } from './slots'
 import { useCanvasUi } from './uiState'
 import CanvasGrid from './background/CanvasGrid'
+import CanvasWallpaper from './background/CanvasWallpaper'
 import SnapGuides from './SnapGuides'
 import PanelTargetLayer, { PlacementHint } from './PanelTargetLayer'
 
@@ -412,6 +413,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         onDragOver={handleDragOver}
         onDrop={handleDrop}
       >
+        <CanvasWallpaper />
         {/* Screen space, so grid lines land on whole device pixels. */}
         <CanvasGrid containerWidth={containerSize.width} containerHeight={containerSize.height} />
         <div ref={worldRef} data-canvas-world style={WORLD_STYLE} onClick={handleWorldClick}>

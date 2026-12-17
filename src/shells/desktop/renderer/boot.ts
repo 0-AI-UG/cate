@@ -20,6 +20,7 @@ import { installLinkSettings } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import {
   createCanvasE2E,
+  installCanvasBackgroundPort,
   installCanvasRelationHost,
   installCanvasSettings,
   installScreenshotPort,
@@ -198,6 +199,10 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   // Canvas.
   installCanvasSettings({ client: settings, workspace: workspaceSettingsFor })
   stops.push(installCanvasRelationHost())
+  installCanvasBackgroundPort({
+    pickImage: () => api.dialogs.pickCanvasBackground(),
+    readImage: (path) => api.dialogs.readCanvasBackground(path),
+  })
   if (identity.features.has('screenCapture')) installScreenshotPort(createScreenshotPort(api))
 
   // Drags across windows, and detached windows.

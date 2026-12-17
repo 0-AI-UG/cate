@@ -1,5 +1,6 @@
 // Appearance page (kernel/interaction's appearance slice): theme catalog, system
-// light/dark mapping, custom theme import/export and UI scale. Editor fonts
+// light/dark mapping, custom theme import/export, UI scale and the canvas
+// wallpaper. Editor fonts
 // moved to the Editor page, GPU rasterization to the desktop shell's page.
 
 import { useState, type ReactNode } from 'react'
@@ -16,6 +17,7 @@ import {
   type Theme,
 } from '@kernel/interaction/contract'
 import { setClientSetting, useClientSetting } from '../../../kernel/settings'
+import { WallpaperSetting } from './WallpaperSetting'
 
 const SKILL_GUIDE_URL = 'https://github.com/0-AI-UG/cate/blob/main/skills/cate-theme/SKILL.md'
 
@@ -173,6 +175,7 @@ export function AppearancePage(): JSX.Element {
       <SettingRow label="UI scale" description="Zooms Cate's interface; doesn't affect browser-panel pages">
         <Select value={String(uiScale)} onChange={(v) => setClientSetting('uiScale', parseFloat(v))} options={UI_SCALE_OPTIONS} />
       </SettingRow>
+      <WallpaperSetting />
       <SettingRow label="Tint panels with worktree color" description="With two or more worktrees, tint each terminal (and any panel that can switch worktrees) with its worktree's color. The worktree menu previews it too.">
         <Toggle checked={worktreeTint} onChange={(v) => setClientSetting('worktreeTint', v)} />
       </SettingRow>

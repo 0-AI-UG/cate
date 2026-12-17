@@ -16,6 +16,9 @@ export const PRIVATE_DEVICE_FILES = {
   installId: 'install-id',
 } as const
 
+/** Folder of the managed canvas wallpaper copy (`canvasBackgroundImagePath`). */
+export const CANVAS_BACKGROUNDS_DIR = 'canvas-backgrounds'
+
 /** The canonical document name, or null when the renderer may not use it. */
 export function sharedDeviceDocument(name: unknown): SharedDeviceDocument | null {
   return typeof name === 'string' && (SHARED_DEVICE_DOCUMENTS as readonly string[]).includes(name) ? (name as SharedDeviceDocument) : null

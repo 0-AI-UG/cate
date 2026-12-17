@@ -61,38 +61,54 @@ for (const style of ['lines', 'dots'] as const) {
   })
 }
 
-test('panning reuses grid pixels instead of painting the viewport again', async () => {
+test('pan and zoom reuse grid and wallpaper pixels instead of painting the viewport again', async () => {
   const home = makeHome(), userDataDir = path.join(home, 'ud')
   mkdirSync(userDataDir)
-  writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ canvasGridStyle: 'dots' }))
+  writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ canvasGridStyle: 'dots', canvasBackgroundImagePath: 'builtin:hillside' }))
   const { electronApp: app, mainWindow: page } = await launchApp({ home, userDataDir })
   try {
-    await expect(page.locator('[data-canvas-grid]')).toBeVisible()
+    await expect(page.locator('[data-canvas-wallpaper]')).toBeVisible()
     const cdp = await page.context().newCDPSession(page)
     let layers: { layerId: string; backendNodeId?: number }[] = []
     cdp.on('LayerTree.layerTreeDidChange', event => { layers = event.layers ?? [] })
     await cdp.send('LayerTree.enable')
     const { root } = await cdp.send('DOM.getDocument')
     const backgrounds: number[] = []
-    for (const selector of ['[data-canvas-grid]']) {
+    for (const selector of ['[data-canvas-grid]', '[data-canvas-wallpaper]']) {
       const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
       const { node } = await cdp.send('DOM.describeNode', { nodeId })
       backgrounds.push(node.backendNodeId)
     }
     const backgroundLayers = () => layers.filter(layer => backgrounds.includes(layer.backendNodeId!)).map(layer => layer.layerId).sort()
-    await expect.poll(() => backgroundLayers().length).toBe(1)
+    await expect.poll(() => backgroundLayers().length).toBe(2)
     const cachedLayers = backgroundLayers()
     await page.screenshot() // Finish the initial image decode and raster.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const paints: string[] = []
     cdp.on('LayerTree.layerPainted', event => { if (cachedLayers.includes(event.layerId)) paints.push(event.layerId) })
-    await page.evaluate(async () => {
+    const frames = await page.evaluate(async () => {
+      const times: number[] = []
+      const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve))
+      let last = await frame()
+      const step = async () => { const now = await frame(); times.push(now - last); last = now }
       for (let i = 1; i <= 30; i++) {
         window.__cateE2E!.setViewportOffset({ x: i * 12.25, y: -i * 5.5 })
-        await new Promise(resolve => requestAnimationFrame(resolve))
+        await step()
       }
+      for (let i = 1; i <= 30; i++) {
+        window.__cateE2E!.setZoom(1 + Math.sin((i / 30) * Math.PI) * 0.8)
+        await step()
+      }
+      return times
     })
+    const sorted = [...frames].sort((a, b) => a - b)
+    console.log('WALLPAPER_FRAMES', JSON.stringify({
+      frames: frames.length,
+      medianMs: +sorted[Math.floor(sorted.length / 2)].toFixed(2),
+      p95Ms: +sorted[Math.floor(sorted.length * 0.95)].toFixed(2),
+      maxMs: +sorted[sorted.length - 1].toFixed(2),
+    }))
     expect(backgroundLayers()).toEqual(cachedLayers)
-    expect(paints, 'background rasterization during a pan').toEqual([])
+    expect(paints, 'background rasterization during pan and zoom').toEqual([])
   } finally { await closeApp(app, { home }) }
 })

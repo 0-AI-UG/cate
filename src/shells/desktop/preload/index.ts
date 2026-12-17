@@ -177,6 +177,8 @@ const api: DesktopApi = {
   },
   dialogs: {
     open: (request) => invoke(C.dialogOpen, request),
+    pickCanvasBackground: () => invoke(C.canvasBackgroundPick),
+    readCanvasBackground: (path) => invoke(C.canvasBackgroundRead, path),
   },
   os: {
     openExternal: (url) => invoke(C.osOpenExternal, url),

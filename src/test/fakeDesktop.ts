@@ -93,6 +93,8 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
     },
     dialogs: {
       open: async () => null,
+      pickCanvasBackground: async () => null,
+      readCanvasBackground: async () => null,
     },
     os: {
       openExternal: vi.fn(async () => {}),
