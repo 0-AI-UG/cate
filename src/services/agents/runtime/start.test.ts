@@ -36,7 +36,7 @@ beforeEach(() => {
     document: {
       panel: (id) => panels.find((panel) => panel.id === id),
       panels: () => panels,
-      relations: () => [],
+      relations: () => [], areaNotes: () => [],
       worktreePath: (id) => worktrees[id],
       setRelationContextMode: () => {},
       setTitleFromAgent: () => {},

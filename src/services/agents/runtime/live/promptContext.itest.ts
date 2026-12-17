@@ -30,7 +30,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       const document: AgentsDocument = {
         panel: (id) => [source, resource].find((panel) => panel.id === id),
         panels: () => [source, resource],
-        relations: () => [{ id: 'relation', fromPanelId: source.id, toPanelId: resource.id }],
+        relations: () => [{ id: 'relation', fromPanelId: source.id, toPanelId: resource.id }], areaNotes: () => [],
         worktreePath: () => undefined,
         setRelationContextMode: (_id, mode) => { source.fields.relationContextMode = mode },
         setTitleFromAgent: () => {},

@@ -86,6 +86,7 @@ function fakeDocument(panels: PanelRecord[], relations: PanelRelation[] = []) {
     panel: (id) => panels.find((panel) => panel.id === id),
     panels: () => panels,
     relations: () => relations,
+    areaNotes: () => [],
     worktreePath: () => undefined,
     setRelationContextMode: (id, mode) => {
       modes.set(id, mode)

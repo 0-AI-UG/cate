@@ -95,7 +95,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           document: {
             panel: (id) => panels.find((panel) => panel.id === id),
             panels: () => panels,
-            relations: () => [],
+            relations: () => [], areaNotes: () => [],
             worktreePath: () => undefined,
             setRelationContextMode: () => {},
             setTitleFromAgent: () => {},

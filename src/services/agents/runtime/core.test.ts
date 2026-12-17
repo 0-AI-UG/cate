@@ -24,7 +24,7 @@ it('keeps the latest source title after rename, close and restart, including con
     trust: { isTrusted: () => true, requireTrusted() {} },
     settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
     document: {
-      panel: (id) => panels.find((panel) => panel.id === id), panels: () => panels, relations: () => [],
+      panel: (id) => panels.find((panel) => panel.id === id), panels: () => panels, relations: () => [], areaNotes: () => [],
       worktreePath: () => undefined, setRelationContextMode() {}, setTitleFromAgent() {},
       onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     },

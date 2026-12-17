@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
 import { panelDefinition } from '@panels/definitions'
-import { createPromptContext, type AgentsDocument, type PromptContext } from './promptContext'
+import { createPromptContext, type AgentsDocument, type AreaNotes, type PromptContext } from './promptContext'
 import type { RelationContextMode } from '@workspace/relations/contract'
 
 const relationRole = (type: string) => panelDefinition(type)?.relation
+
+let areaNotes: AreaNotes[] = []
 
 function fakeDocument(panels: PanelRecord[], relations: PanelRelation[]) {
   const modes = new Map<string, RelationContextMode>()
@@ -12,6 +14,7 @@ function fakeDocument(panels: PanelRecord[], relations: PanelRelation[]) {
     panel: (id) => panels.find((panel) => panel.id === id),
     panels: () => panels,
     relations: () => relations,
+    areaNotes: (id) => id === 'source' ? areaNotes : [],
     worktreePath: () => undefined,
     setRelationContextMode: (id, mode) => {
       modes.set(id, mode)
@@ -31,6 +34,7 @@ let context: PromptContext
 
 beforeEach(() => {
   enabled = true
+  areaNotes = []
   const fake = fakeDocument([
     { id: 'source', type: 'terminal', title: 'Agent', fields: {} },
     { id: 'browser', type: 'browser', title: 'Browser', fields: {} },
@@ -197,5 +201,34 @@ describe('automatic relation context', () => {
     expect(context.peek('source')).toBeNull()
     document.setRelationContextMode('source', 'auto')
     expect(context.peek('source')).toContain('Changed')
+  })
+})
+
+describe('area notes', () => {
+  beforeEach(() => { setMode('source', 'auto') })
+
+  it('sends the notes of the panel areas with the connected panels', () => {
+    areaNotes = [{ title: 'API', notes: [{ text: 'Use pnpm\nnot npm', author: 'Anna' }, { text: 'Keep the v1 routes' }] }]
+    const text = context.consume('source')!
+    expect(text).toContain('<cate-connected-panels>')
+    expect(text).toContain('<cate-area-notes>')
+    expect(text).toContain('Area "API":\n- (Anna) Use pnpm\n  not npm\n- Keep the v1 routes')
+    expect(context.peek('source')).toBeNull()
+    areaNotes = [{ title: 'API', notes: [{ text: 'Keep the v2 routes' }] }]
+    expect(context.peek('source')).toContain('Keep the v2 routes')
+  })
+
+  it('sends area notes when relations are off or there are none', () => {
+    enabled = false
+    areaNotes = [{ title: '', notes: [{ text: 'Ship it' }] }]
+    const text = context.consume('source')!
+    expect(text).not.toContain('<cate-connected-panels>')
+    expect(text).toContain('Area "Untitled":\n- Ship it')
+  })
+
+  it('stays silent when the agent has context turned off', () => {
+    setMode('source', 'off')
+    areaNotes = [{ title: 'API', notes: [{ text: 'x' }] }]
+    expect(context.peek('source')).toBeNull()
   })
 })
