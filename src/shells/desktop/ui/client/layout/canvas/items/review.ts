@@ -13,7 +13,7 @@ export async function openAreaReview(workspaceId: string, canvasId: CanvasId, ar
   const repoPath = worktreeId ? doc.worktrees[worktreeId].path : ''
   return createPanel(workspaceId, 'review', {
     repoPath,
-    request: { agentChanges: {} },
+    request: { agentChanges: { areaId } },
     title: `${area.title || 'Area'} changes`,
     near: canvasPanelOf(doc, canvasId)?.id,
   })

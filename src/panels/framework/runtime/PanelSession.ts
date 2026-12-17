@@ -33,7 +33,7 @@ export interface SurfaceCallOptions {
  *  own session file, a log, and its type's page operations. */
 export interface SessionKit {
   readonly panelId: PanelId
-  readonly document: Pick<DocumentService, 'get' | 'apply'>
+  readonly document: Pick<DocumentService, 'get' | 'apply' | 'subscribe'>
   readonly store: SessionStore
   readonly log: Logger
   /** Runs a page operation on the driving client (10.2). */

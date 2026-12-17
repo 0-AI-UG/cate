@@ -99,7 +99,10 @@ export interface ReviewSnapshot {
 
 export interface ReviewAgentChoice { agentId: AgentId; ready: boolean }
 
-export type ReviewScope = Pick<AgentChangesFilter, 'panelId' | 'sessionId' | 'turnId'>
+/** Which recorded edits a review shows. `areaId`: the edits of the panels in
+ *  that canvas area and, when the area is bound to the reviewed checkout's
+ *  worktree, every edit in it (architecture 9.3). */
+export type ReviewScope = Pick<AgentChangesFilter, 'panelId' | 'sessionId' | 'turnId'> & { areaId?: string }
 
 /** Null clears a scope field over JSON. */
 export type ReviewScopePatch = { [K in keyof ReviewScope]?: ReviewScope[K] | null }
@@ -130,8 +133,8 @@ export function defaultReviewState(repoPath: string, request?: Partial<ReviewOpe
 
 /** Read only the scope fields understood by Review, including from saved sessions. */
 export function reviewScope(scope?: ReviewScope): ReviewScope {
-  const { panelId, sessionId, turnId } = scope ?? {}
-  return { ...(panelId ? { panelId } : {}), ...(sessionId ? { sessionId } : {}), ...(turnId ? { turnId } : {}) }
+  const { panelId, sessionId, turnId, areaId } = scope ?? {}
+  return { ...(panelId ? { panelId } : {}), ...(sessionId ? { sessionId } : {}), ...(turnId ? { turnId } : {}), ...(areaId ? { areaId } : {}) }
 }
 
 /** The record's `repoPath`; empty means the workspace root. */

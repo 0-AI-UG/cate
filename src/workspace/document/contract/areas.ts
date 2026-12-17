@@ -26,6 +26,15 @@ export function areaOfPanel(doc: Doc, panelId: PanelId): { canvasId: CanvasId; a
   return at && area ? { canvasId: at.canvas.id, area } : null
 }
 
+/** An area by id, on whichever canvas holds it. */
+export function findArea(doc: Doc, areaId: AreaId): { canvasId: CanvasId; area: CanvasArea } | null {
+  for (const canvas of Object.values(doc.canvases)) {
+    const area = canvas.areas[areaId]
+    if (area) return { canvasId: canvas.id, area }
+  }
+  return null
+}
+
 /** The worktree an area is bound to, while that worktree exists. */
 export function areaWorktree(doc: Doc, area: CanvasArea): WorktreeId | undefined {
   return area.worktreeId && doc.worktrees[area.worktreeId] ? area.worktreeId : undefined

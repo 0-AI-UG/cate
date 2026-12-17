@@ -179,6 +179,28 @@ it('shows all agents by default and scopes by terminal, conversation, or turn', 
   expect(snap().recorded.files).toHaveLength(6)
 })
 
+it('scopes to a canvas area: the edits of its panels, following them as they move', async () => {
+  const canvas = { canvasId: 'cv', stackId: 'k' }
+  document.apply({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: 'cv', fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+  const at = (nodeId: string, x: number) => ({ to: 'canvas' as const, ...canvas, nodeId, stackId: `k-${nodeId}`, rect: { origin: { x, y: 0 }, size: { width: 100, height: 100 } } })
+  document.apply({ kind: 'addPanel', record: { id: 'inside', type: 'terminal', title: 'In', fields: {} }, at: at('n1', 0) })
+  document.apply({ kind: 'addPanel', record: { id: 'outside', type: 'terminal', title: 'Out', fields: {} }, at: at('n2', 5000) })
+  document.apply({ kind: 'addArea', canvasId: 'cv', area: { id: 'api', rect: { origin: { x: -50, y: -50 }, size: { width: 1000, height: 1000 } }, title: 'API' } })
+  const record = (id: string, panel: string): AgentChangeRecord => ({
+    id, agentId: 'codex', sessionId: id, turnId: 't', panelIds: [panel], cwd: '/repo', createdAt: id,
+    files: [{ path: `${panel}.ts`, uncommitted: true, hunks: diff.hunks, additions: 1, deletions: 0, coverage: 'patch' }],
+  })
+  records = [record('1', 'inside'), record('2', 'outside')]
+  for (const listener of changeListeners) listener('/repo')
+  await vi.waitFor(() => expect(snap().recorded.files).toHaveLength(2))
+  await op({ kind: 'updateFilter', patch: { areaId: 'api' } })
+  expect(snap().recorded.files.map((file) => file.path)).toEqual(['inside.ts'])
+  document.apply({ kind: 'setNodeRects', canvasId: 'cv', rects: [{ nodeId: 'n2', rect: { origin: { x: 200, y: 0 }, size: { width: 100, height: 100 } } }] })
+  await vi.waitFor(() => expect(snap().recorded.files).toHaveLength(2))
+  await op({ kind: 'updateFilter', patch: { areaId: null } })
+  expect(snap().review.agentChanges).toEqual({})
+})
+
 it('does not accept the old Git panel operations', async () => {
   for (const kind of ['stage', 'unstage', 'discard', 'commit', 'createPullRequest', 'applyCommand', 'diff', 'images', 'selectComparison', 'setSpec', 'update']) {
     await expect(op({ kind } as ReviewOp)).rejects.toThrow()
