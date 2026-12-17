@@ -3,9 +3,11 @@
 // and resizes show here every frame and reach the document as one op at the
 // end (architecture 13.5).
 
+import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { snapScalar, CANVAS_GRID_SIZE, type Rect } from '@workspace/canvas/contract'
 import { pinDocumentCursor } from '../../drag'
+import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
 
 export type CanvasItemKind = 'area' | 'note'
 
@@ -80,4 +82,27 @@ export function resizedRect(rect: Rect, dx: number, dy: number, min: { width: nu
     origin: rect.origin,
     size: { width: Math.max(min.width, rect.size.width + dx), height: Math.max(min.height, rect.size.height + dy) },
   }
+}
+
+/** Ends editing `id`; false when it was no longer being edited (Escape
+ *  already ended it), so a blur that follows commits nothing. */
+export function endEditing(kind: CanvasItemKind, id: string): boolean {
+  const { editing, setEditing } = useItemGesture.getState()
+  if (editing?.kind !== kind || editing.id !== id) return false
+  setEditing(null)
+  return true
+}
+
+/** A ref for an item's element that opens `show` when the canvas reports a
+ *  right click on it (CANVAS_ITEM_MENU). */
+export function useItemMenu<T extends HTMLElement>(show: () => void | Promise<void>): React.RefObject<T> {
+  const ref = useRef<T>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const onMenu = () => { void show() }
+    el.addEventListener(CANVAS_ITEM_MENU, onMenu)
+    return () => el.removeEventListener(CANVAS_ITEM_MENU, onMenu)
+  }, [show])
+  return ref
 }

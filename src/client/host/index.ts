@@ -34,7 +34,7 @@ export { demandSurface, isSurfaceDemanded, demandedSurfaces, subscribeDemandedSu
 export { registerSurface, runSurfaceRequest, serveSurfaces, type SurfaceHandler } from './surfaces'
 export { keepMountedPanelIds, setEqual } from './keepMounted'
 export { createPanel, clientPanelKit, inheritedCheckout, newId } from './createPanel'
-export { AREA_DEFAULT_SIZE, NOTE_DEFAULT_SIZE, createArea, createNote, nodeRects, notePanels, sendNoteToAgent } from './areas'
+export { createArea, createNote, moveArea, notePanels, removeArea, removeNote, sendNoteToAgent, updateArea, updateNote } from './areas'
 export { freshRecord, pickSurface, surfaceChoices, surfaceReplacement } from './surfacePick'
 export { openLink, openClickedLink, installLinkSettings, type LinkSettings, type LinkTarget, type OpenLinkOptions, type OpenedLink } from './links'
 export { markdownLinkTarget, markdownPath } from './markdownLinks'

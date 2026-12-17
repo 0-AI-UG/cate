@@ -9,6 +9,7 @@ import type { ApiRouter } from '@kernel/api/runtime'
 import { RpcError } from '@kernel/rpc/contract'
 import {
   areaOfPanel,
+  NOTE_SIZE,
   canvasNodeOf,
   removalSet,
   renamePanelChange,
@@ -43,9 +44,6 @@ export interface DocumentApiDeps {
   /** Extra columns of `cate panel list` for one record. */
   listInfo?(record: PanelRecord): { filePath?: string; url?: string } | undefined
 }
-
-/** A new note's size, as clients make them. */
-const NOTE_SIZE = { width: 240, height: 160 }
 
 export interface NoteListRow {
   noteId: string

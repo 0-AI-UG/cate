@@ -2,12 +2,37 @@
 // and what an area holds. Membership comes from position (`workspace/canvas`
 // areas), never from a stored list.
 
-import { areaContents, areaOfRect, parentArea, type Rect } from '@workspace/canvas/contract'
+import { areaContents, areaOfRect, boundingRect, inflateRect, parentArea, snapToGrid, type Point, type Rect } from '@workspace/canvas/contract'
 import { dockPanels } from './dock'
 import type { DocChange, PlaceTarget } from './ops'
 import type { AreaId, CanvasArea, CanvasId, CanvasModel, CanvasNode, CanvasNote, NodeId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
 
 type Doc = WorkspaceDocument
+
+/** A new area's size, and a new note's, in canvas units. */
+export const AREA_SIZE = { width: 1200, height: 800 }
+export const NOTE_SIZE = { width: 240, height: 160 }
+/** Room an area made around nodes leaves on each side. */
+const AREA_PADDING = 40
+
+/** Where a new area goes: around `around` (canvas rects) when given, else
+ *  with its top-left at `point`. */
+export function newAreaRect(point: Point, around: readonly Rect[] = []): Rect {
+  const box = boundingRect(around)
+  return box ? inflateRect(box, AREA_PADDING) : { origin: snapToGrid(point), size: AREA_SIZE }
+}
+
+/** Where a new note goes: its top-left at `point`. */
+export function newNoteRect(point: Point): Rect {
+  return { origin: snapToGrid(point), size: NOTE_SIZE }
+}
+
+/** The palette key an area draws in: its bound worktree's color, else its
+ *  own (9.3). Every shell resolves it with `worktreeColor`. */
+export function areaColorKey(doc: Doc, area: CanvasArea): string | undefined {
+  const worktreeId = areaWorktree(doc, area)
+  return (worktreeId ? doc.worktrees[worktreeId].color : undefined) ?? area.color
+}
 
 /** The canvas node a panel is a tab of, or null for a panel not on a canvas. */
 export function canvasNodeOf(doc: Doc, panelId: PanelId): { canvas: CanvasModel; node: CanvasNode } | null {

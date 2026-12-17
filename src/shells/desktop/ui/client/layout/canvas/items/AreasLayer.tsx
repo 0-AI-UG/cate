@@ -3,13 +3,13 @@
 // the corner resizes it; the header's menu names, binds, colors and removes
 // it. What an area holds is derived from position, so nothing here stores it.
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useMemo } from 'react'
 import { clientUi } from '@kernel/interaction'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
-import { worktreeChoices } from '@client/host'
+import { moveArea, removeArea, updateArea, worktreeChoices } from '@client/host'
 import { agentPhase, type AgentPanelStates } from '@services/agents/contract'
-import { areaHoldings, areaWorktree, moveAreaChanges, type CanvasArea } from '@workspace/document/contract'
+import { areaColorKey, areaHoldings, areaWorktree, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
 import { worktreeColor, worktreePalette } from '@workspace/repository/contract'
 import { useWorkspaceRoot } from '../../../connections'
 import { useDocument } from '../../../document'
@@ -17,9 +17,8 @@ import { useTheme } from '../../../../workspace/repository/colors'
 import { useAgentPanels } from '../../../../services/agents/useAgentPanels'
 import { useCanvasViewStore } from '../context'
 import { canMoveNode } from '../rules'
-import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
-import { resizedRect, trackDrag, useItemGesture, useMoveOffset } from './gesture'
-import { openAreaReview } from './review'
+import { endEditing, resizedRect, trackDrag, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
+import { openAreaChanges } from '@panels/review/client'
 
 export const AREA_HEADER_HEIGHT = 32
 const AREA_MIN = { width: 240, height: 160 }
@@ -78,14 +77,12 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
   const x = rect.origin.x + (offset?.dx ?? 0)
   const y = rect.origin.y + (offset?.dy ?? 0)
 
-  const bound = boundId ? worktrees[boundId] : undefined
-  const color = worktreeColor(bound?.color ?? area.color, theme) ?? 'var(--text-muted)'
+  const colorKey = useDocument(workspaceId, (d) => areaColorKey(d, area))
+  const color = worktreeColor(colorKey, theme) ?? 'var(--text-muted)'
   const choices = useMemo(() => worktreeChoices(worktrees, root), [worktrees, root])
   const boundLabel = boundId ? choices.find((c) => c.id === boundId)?.label : undefined
 
-  const propose = useCallback((change: Parameters<NonNullable<ReturnType<typeof documentStoreFor>>['propose']>[0]) => {
-    documentStoreFor(workspaceId)?.propose(change)
-  }, [workspaceId])
+  const patch = useCallback((next: AreaPatch) => { updateArea(workspaceId, canvasId, area.id, next) }, [workspaceId, canvasId, area.id])
 
   const startMove = useCallback((e: React.PointerEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
@@ -102,15 +99,11 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
         return { nodeId: id, rect: { origin: { x: r.origin.x + dx, y: r.origin.y + dy }, size: r.size } }
       }))
     }, (dx, dy, moved) => {
-      if (moved) {
-        const now = documentStoreFor(workspaceId)?.getSnapshot()
-        const changes = now ? moveAreaChanges(now, canvasId, area.id, { x: dx, y: dy }, (id) => canMoveNode(store.getState().nodes[id])) : []
-        if (changes.length) propose({ kind: 'batch', changes })
-      }
+      if (moved) moveArea(workspaceId, canvasId, area.id, { x: dx, y: dy }, (id) => canMoveNode(store.getState().nodes[id]))
       store.getState().clearPreview()
       useItemGesture.setState({ moving: null })
     })
-  }, [workspaceId, canvasId, area.id, store, propose])
+  }, [workspaceId, canvasId, area.id, store])
 
   const startResize = useCallback((e: React.PointerEvent) => {
     if (e.button !== 0) return
@@ -118,19 +111,19 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
     trackDrag(e, store.getState().zoomLevel, 'nwse-resize', (dx, dy) => {
       useItemGesture.setState({ resizing: { canvasId, kind: 'area', id: area.id, rect: resizedRect(area.rect, dx, dy, AREA_MIN) } })
     }, (dx, dy, moved) => {
-      if (moved) propose({ kind: 'updateArea', canvasId, id: area.id, patch: { rect: resizedRect(area.rect, dx, dy, AREA_MIN) } })
+      if (moved) patch({ rect: resizedRect(area.rect, dx, dy, AREA_MIN) })
       useItemGesture.setState({ resizing: null })
     })
-  }, [store, canvasId, area.id, area.rect, propose])
+  }, [store, canvasId, area.id, area.rect, patch])
 
   const rename = useCallback((title: string) => {
-    useItemGesture.getState().setEditing(null)
+    if (!endEditing('area', area.id)) return
     const next = title.trim()
-    if (next && next !== area.title) propose({ kind: 'updateArea', canvasId, id: area.id, patch: { title: next } })
-  }, [area.title, area.id, canvasId, propose])
+    if (next && next !== area.title) patch({ title: next })
+  }, [area.title, area.id, patch])
 
   // The header's menu: shown on a right click (the canvas sends
-  // CANVAS_ITEM_MENU) and from its "⋯" button.
+  // `useItemMenu`) and from its "⋯" button.
   const showMenu = useCallback(async () => {
     const items: ContextMenuItem[] = [
       { id: 'rename', label: 'Rename' },
@@ -157,20 +150,13 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
     const picked = await clientUi().showContextMenu(items)
     if (!picked) return
     if (picked === 'rename') useItemGesture.getState().setEditing({ kind: 'area', id: area.id })
-    else if (picked === 'review') void openAreaReview(workspaceId, canvasId, area.id)
-    else if (picked === 'remove') propose({ kind: 'removeArea', canvasId, id: area.id })
-    else if (picked.startsWith('worktree:')) propose({ kind: 'updateArea', canvasId, id: area.id, patch: { worktreeId: picked.slice(9) || null } })
-    else if (picked.startsWith('color:')) propose({ kind: 'updateArea', canvasId, id: area.id, patch: { color: picked.slice(6) || null } })
-  }, [panels.length, boundId, choices, theme, area.color, area.id, workspaceId, canvasId, propose])
+    else if (picked === 'review') openAreaChanges(workspaceId, area.id)
+    else if (picked === 'remove') removeArea(workspaceId, canvasId, area.id)
+    else if (picked.startsWith('worktree:')) patch({ worktreeId: picked.slice(9) || null })
+    else if (picked.startsWith('color:')) patch({ color: picked.slice(6) || null })
+  }, [panels.length, boundId, choices, theme, area.color, area.id, workspaceId, canvasId, patch])
 
-  const headerRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = headerRef.current
-    if (!el) return
-    const onMenu = () => { void showMenu() }
-    el.addEventListener(CANVAS_ITEM_MENU, onMenu)
-    return () => el.removeEventListener(CANVAS_ITEM_MENU, onMenu)
-  }, [showMenu])
+  const headerRef = useItemMenu<HTMLDivElement>(showMenu)
 
   const tint = (percent: number) => `color-mix(in srgb, ${color} ${percent}%, transparent)`
   return (
@@ -208,7 +194,7 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
             onBlur={(e) => rename(e.currentTarget.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur()
-              if (e.key === 'Escape') useItemGesture.getState().setEditing(null)
+              if (e.key === 'Escape') endEditing('area', area.id)
               e.stopPropagation()
             }}
             className="bg-surface-2 rounded px-1 outline-none font-semibold min-w-0"
@@ -223,7 +209,7 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
           <button
             type="button"
             title="Review the changes in this area"
-            onClick={() => { void openAreaReview(workspaceId, canvasId, area.id) }}
+            onClick={() => { openAreaChanges(workspaceId, area.id) }}
             className="shrink-0 tabular-nums hover:underline"
           >
             <span className="text-git-added">+{stats.additions}</span> <span className="text-git-deleted">−{stats.deletions}</span>

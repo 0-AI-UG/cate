@@ -11,7 +11,7 @@ import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { accent } from '../../../kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
 import { useDocument } from '../../document'
-import { canRunAction, createArea, createNote, creationMenuItems, creationPick, nodeRects, runAction, worktreeChoices } from '@client/host'
+import { canRunAction, creationMenuItems, creationPick, runAction, worktreeChoices } from '@client/host'
 import { RelationCanvasProvider } from '../../../workspace/relations'
 import { registerCanvasDropSurface, useDockFileDrop } from '../drag'
 import { canvasHost } from './ports'
@@ -24,7 +24,6 @@ import CanvasGrid from './background/CanvasGrid'
 import CanvasWallpaper from './background/CanvasWallpaper'
 import SnapGuides from './SnapGuides'
 import PanelTargetLayer, { PlacementHint } from './PanelTargetLayer'
-import { useItemGesture } from './items/gesture'
 
 // Shared by every canvas, injected once.
 let styleInjected = false
@@ -372,14 +371,10 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     if (!canvasContextMenu) return
     let cancelled = false
     const point = canvasContextMenu.canvasPoint
-    const context = { workspaceId, canvasId }
+    const context = { workspaceId, canvasId, point }
     const actions = declaredActions().filter(({ id, spec }) => spec.contextMenus?.includes('canvas') && canRunAction(id, context))
-    const selection = store.getState().selection
     const items: ContextMenuItem[] = [
       ...creationMenuItems(canvasHost().creatable(), worktreeList),
-      { type: 'separator' },
-      { id: 'canvas:note', label: 'New Note' },
-      { id: 'canvas:area', label: selection.length > 0 ? 'New Area Around Selection' : 'New Area' },
       ...(actions.length > 0 ? [{ type: 'separator' as const }] : []),
       ...actions.map(({ id, spec }) => ({ id: `action:${id}`, label: spec.title, action: id })),
     ]
@@ -390,18 +385,11 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         void runAction(id.slice('action:'.length), context)
         return
       }
-      if (id === 'canvas:note' || id === 'canvas:area') {
-        const made = id === 'canvas:note'
-          ? createNote(workspaceId, canvasId, point)
-          : createArea(workspaceId, canvasId, point, nodeRects(workspaceId, canvasId, selection))
-        if (made) useItemGesture.getState().setEditing({ kind: id === 'canvas:note' ? 'note' : 'area', id: made })
-        return
-      }
       const pick = creationPick(id, worktreeList)
       if (pick) createPanelOnCanvas(workspaceId, canvasId, pick.type, { position: point, ...pick.options })
     })
     return () => { cancelled = true }
-  }, [canvasContextMenu, closeCanvasContextMenu, workspaceId, canvasId, worktreeList, store])
+  }, [canvasContextMenu, closeCanvasContextMenu, workspaceId, canvasId, worktreeList])
 
   return (
     <CanvasTopOverlayContext.Provider value={topOverlayWorld}>

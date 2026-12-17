@@ -2,19 +2,18 @@
 // nodes. A double click edits one; dragging moves it; the corner resizes it.
 // Its menu sends it to an agent of its area, recolors or removes it.
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useMemo } from 'react'
 import { clientUi } from '@kernel/interaction'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
-import { notePanels, sendNoteToAgent } from '@client/host'
+import { notePanels, removeNote, sendNoteToAgent, updateNote } from '@client/host'
 import { agentPanelTitle, peekAgentPanels } from '@services/agents/client'
-import type { CanvasNote } from '@workspace/document/contract'
+import type { CanvasNote, NotePatch } from '@workspace/document/contract'
 import { worktreeColor, worktreePalette } from '@workspace/repository/contract'
 import { useDocument } from '../../../document'
 import { useTheme } from '../../../../workspace/repository/colors'
 import { useCanvasViewStore } from '../context'
-import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
-import { resizedRect, trackDrag, useItemGesture, useMoveOffset } from './gesture'
+import { endEditing, resizedRect, trackDrag, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
 
 const NOTE_MIN = { width: 120, height: 60 }
 
@@ -39,9 +38,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
   const rect = resizing ?? note.rect
   const color = worktreeColor(note.color, theme) ?? 'var(--activity-orange)'
 
-  const propose = useCallback((change: Parameters<NonNullable<ReturnType<typeof documentStoreFor>>['propose']>[0]) => {
-    documentStoreFor(workspaceId)?.propose(change)
-  }, [workspaceId])
+  const patch = useCallback((next: NotePatch) => { updateNote(workspaceId, canvasId, note.id, next) }, [workspaceId, canvasId, note.id])
 
   const startMove = useCallback((e: React.PointerEvent) => {
     if (e.button !== 0 || editing) return
@@ -49,13 +46,10 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
     trackDrag(e, store.getState().zoomLevel, 'grabbing', (dx, dy) => {
       useItemGesture.setState({ moving: { canvasId, areas: new Set(), notes: new Set([note.id]), dx, dy } })
     }, (dx, dy, moved) => {
-      if (moved) {
-        const origin = { x: note.rect.origin.x + dx, y: note.rect.origin.y + dy }
-        propose({ kind: 'updateNote', canvasId, id: note.id, patch: { rect: { origin, size: note.rect.size } } })
-      }
+      if (moved) patch({ rect: { origin: { x: note.rect.origin.x + dx, y: note.rect.origin.y + dy }, size: note.rect.size } })
       useItemGesture.setState({ moving: null })
     })
-  }, [editing, store, canvasId, note.id, note.rect, propose])
+  }, [editing, store, canvasId, note.id, note.rect, patch])
 
   const startResize = useCallback((e: React.PointerEvent) => {
     if (e.button !== 0) return
@@ -63,15 +57,14 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
     trackDrag(e, store.getState().zoomLevel, 'nwse-resize', (dx, dy) => {
       useItemGesture.setState({ resizing: { canvasId, kind: 'note', id: note.id, rect: resizedRect(note.rect, dx, dy, NOTE_MIN) } })
     }, (dx, dy, moved) => {
-      if (moved) propose({ kind: 'updateNote', canvasId, id: note.id, patch: { rect: resizedRect(note.rect, dx, dy, NOTE_MIN) } })
+      if (moved) patch({ rect: resizedRect(note.rect, dx, dy, NOTE_MIN) })
       useItemGesture.setState({ resizing: null })
     })
-  }, [store, canvasId, note.id, note.rect, propose])
+  }, [store, canvasId, note.id, note.rect, patch])
 
   const commitText = useCallback((text: string) => {
-    useItemGesture.getState().setEditing(null)
-    if (text !== note.text) propose({ kind: 'updateNote', canvasId, id: note.id, patch: { text } })
-  }, [note.text, note.id, canvasId, propose])
+    if (endEditing('note', note.id) && text !== note.text) patch({ text })
+  }, [note.text, note.id, patch])
 
   const showMenu = useCallback(async () => {
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
@@ -97,19 +90,12 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
     const picked = await clientUi().showContextMenu(items)
     if (!picked) return
     if (picked === 'edit') useItemGesture.getState().setEditing({ kind: 'note', id: note.id })
-    else if (picked === 'remove') propose({ kind: 'removeNote', canvasId, id: note.id })
+    else if (picked === 'remove') removeNote(workspaceId, canvasId, note.id)
     else if (picked.startsWith('send:')) void sendNoteToAgent(workspaceId, canvasId, note.id, picked.slice(5))
-    else if (picked.startsWith('color:')) propose({ kind: 'updateNote', canvasId, id: note.id, patch: { color: picked.slice(6) || null } })
-  }, [workspaceId, canvasId, note.id, note.text, note.color, theme, propose])
+    else if (picked.startsWith('color:')) patch({ color: picked.slice(6) || null })
+  }, [workspaceId, canvasId, note.id, note.text, note.color, theme, patch])
 
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const onMenu = () => { void showMenu() }
-    el.addEventListener(CANVAS_ITEM_MENU, onMenu)
-    return () => el.removeEventListener(CANVAS_ITEM_MENU, onMenu)
-  }, [showMenu])
+  const ref = useItemMenu<HTMLDivElement>(showMenu)
 
   return (
     <div
@@ -142,7 +128,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
           onPointerDown={(e) => e.stopPropagation()}
           onBlur={(e) => commitText(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') useItemGesture.getState().setEditing(null)
+            if (e.key === 'Escape') endEditing('note', note.id)
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.blur()
             e.stopPropagation()
           }}

@@ -10,6 +10,8 @@ import { clientStateFor, documentStoreFor } from '@client/document'
 import { closePanel, dockLeaf, focusPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
 import {
   activeCanvasId,
+  addCanvasArea,
+  addCanvasNote,
   canvasViewFor,
   focusedNodeId,
   requestCanvasToolbarAction,
@@ -36,6 +38,8 @@ export const CANVAS_ACTIONS = defineActions({
   zoomReset: { title: 'Reset Zoom', key: key('0', { command: true }), menu: { bar: 'view', group: 'zoom', order: 2 }, keys: { fromGuests: true } },
   zoomToFit: { title: 'Zoom to Fit', key: key('1', { command: true }), menu: { bar: 'view', group: 'zoom', order: 3 }, contextMenus: ['canvas'] },
   zoomToSelection: { title: 'Zoom to Selection', key: key('2', { command: true }) },
+  newNote: { title: 'New Note', contextMenus: ['canvas'] },
+  newArea: { title: 'New Area (Around Selected Panels)', contextMenus: ['canvas'] },
   focusNext: { title: 'Next Panel', key: key('\t', { control: true }), menu: { bar: 'go', group: 'panels', order: 0 } },
   focusPrevious: { title: 'Previous Panel', key: key('\t', { shift: true, control: true }), menu: { bar: 'go', group: 'panels', order: 1 } },
   autoLayout: { title: 'Auto Layout Canvas', key: key('l', { command: true, shift: true }), contextMenus: ['canvas'], keys: { yieldToText: true } },
@@ -137,6 +141,8 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     zoomReset: onCanvas(({ store }) => store.getState().animateZoomTo(1)),
     zoomToFit: onCanvas(({ store }) => store.getState().zoomToFit()),
     zoomToSelection: onCanvas(({ store }) => store.getState().zoomToSelection()),
+    newNote: { run: (context) => { const c = activeCanvas(context); if (c) addCanvasNote(c.workspaceId, c.canvasId, c.store, context.point) }, enabled: (context) => !!activeCanvas(context) },
+    newArea: { run: (context) => { const c = activeCanvas(context); if (c) addCanvasArea(c.workspaceId, c.canvasId, c.store, context.point) }, enabled: (context) => !!activeCanvas(context) },
     focusNext: onCanvas(({ store }) => { const s = store.getState(); const next = s.nextNode(); if (next) s.focusNode(next) }),
     focusPrevious: onCanvas(({ store }) => { const s = store.getState(); const prev = s.previousNode(); if (prev) s.focusNode(prev) }),
     autoLayout: onCanvas(({ store }) => store.getState().autoLayout()),
