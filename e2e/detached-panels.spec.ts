@@ -34,7 +34,7 @@ async function detach(panelId: string): Promise<{ page: Page; windowId: string }
     const ok = window.__cateE2E!.propose({
       kind: 'placePanel',
       id,
-      at: { to: 'window', windowId, stackId: crypto.randomUUID() },
+      at: { to: 'window', windowId },
     } as never).ok
     return ok ? windowId : null
   }, panelId)
@@ -65,12 +65,9 @@ for (const type of ['terminal', 'browser', 'editor', 'canvas', 'review', 'surfac
     await expect(detached.getByRole('dialog')).toHaveCount(0)
 
     // Moving the last panel back to main closes the detached window.
-    const mainStack = (await layout(main)).windows.find((w) => w.kind === 'main')!.dock!
-    const stackId = mainStack.kind === 'stack' ? mainStack.id : null
-    test.skip(!stackId, 'main window dock is split')
-    await main.evaluate(({ id, stackId }) => window.__cateE2E!.propose({
-      kind: 'placePanel', id, at: { to: 'stack', dock: { windowId: 'main' }, stackId },
-    } as never), { id, stackId })
+    await main.evaluate((id) => window.__cateE2E!.propose({
+      kind: 'placePanel', id, at: { to: 'window', windowId: 'main' },
+    } as never), id)
     await expect(main.locator(`[data-tab-panel-id="${id}"]`)).toBeVisible({ timeout: 15_000 })
     await expect.poll(() => detached.isClosed(), { timeout: 15_000 }).toBe(true)
     expect((await layout(main)).windows.map((w) => w.id)).toEqual(['main'])
