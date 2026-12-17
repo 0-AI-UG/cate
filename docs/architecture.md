@@ -833,8 +833,16 @@ All agent logic runs in the runtime.
     its prompt once it has been up for three seconds with hooks it is known to
     run and shows the cursor, which a TUI hides while it starts. While that is not known nothing is typed into it, and its panel says
     why (`agentHooksIssue`). There is no screen scraping.
-  - recorded edits per checkout in `agents/changes/`, matched against git to
-    attribute commits; missing evidence never deletes a record.
+  - recorded edits per checkout in `agents/changes/`. Hooks give each agent
+    spans: a tool call from its start to its end, or the whole turn for a
+    CLI that announces no tool start. When a span ends or a call completes,
+    the repository snapshots the checkout into a private Git index (its own
+    objects, the repository's as alternates), and each changed file goes to
+    the spans whose time holds its ctime, so a shell command's writes count
+    like an edit tool's. A file written while several agents' spans were open
+    goes to each of them, marked ambiguous; one written outside every span is
+    not an agent's. Records are matched against git to attribute commits;
+    missing evidence never deletes a record.
   - session store readers and conversation reads. Identity comes from hooks,
     or from the transcript the exact agent process holds open; it is never
     guessed from cwd or recency. A watched Codex or Claude Code

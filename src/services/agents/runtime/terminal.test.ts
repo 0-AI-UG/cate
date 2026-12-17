@@ -117,6 +117,8 @@ let doc: ReturnType<typeof fakeDocument>
 let agents: AgentsCore
 let agentTerminals: TerminalAgents
 let notifications: NotificationEvent[]
+/** Patches the stand-in Git returns, one per snapshot. */
+let snapshots: string[]
 let root: string
 let stampsFile: string
 let hookConfig: Partial<Record<AgentId, 'auto' | 'on' | 'off'>>
@@ -131,6 +133,7 @@ async function post(env: Record<string, string>, agentId: string, payload: Recor
 }
 
 beforeEach(() => {
+  snapshots = []
   notifications = []
   procTree = { nameByPid: new Map(), childrenByPid: new Map() }
   hookConfig = {}
@@ -150,6 +153,7 @@ beforeEach(() => {
     hostsAgent: (type) => panelDefinition(type)?.hostsAgent === true,
     document: doc.document,
     resolveCheckout: async (cwd) => cwd ?? root,
+    patchHistory: { snapshot: async () => snapshots.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() },
     snapshot: async () => procTree,
     notify: (event) => { notifications.push(event) },
     homeDir: tmp('home'),
@@ -798,19 +802,23 @@ describe('terminal agents', () => {
   })
 })
 
-/** Native hook payloads for a turn start, file edit, and shell completion. */
+/** Native hook payloads for a turn start, file edit (announced first by the
+ *  CLIs that announce tool calls), and shell completion. */
 const TOOL_POSTS: Record<AgentId, {
   start: Record<string, unknown>
+  editStart?: Record<string, unknown>
   edit: (file: string) => Record<string, unknown>
   shell: (command: string) => Record<string, unknown>
 }> = {
   'claude-code': {
     start: { hook_event_name: 'UserPromptSubmit', session_id: 's' },
+    editStart: { hook_event_name: 'PreToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'Edit', tool_input: {} },
     edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'Edit', tool_input: { file_path: file, old_string: 'before', new_string: 'after' }, tool_response: {} }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'b', tool_name: 'Bash', tool_input: { command, description: 'Run it' }, tool_response: { stdout: '', stderr: '' } }),
   },
   codex: {
     start: { hook_event_name: 'UserPromptSubmit', session_id: 's', turn_id: 't' },
+    editStart: { hook_event_name: 'PreToolUse', session_id: 's', turn_id: 't', tool_use_id: 'e', tool_name: 'apply_patch', tool_input: {} },
     edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'e', tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-before\n+after\n*** End Patch` }, tool_response: 'Success.' }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'b', tool_name: 'Bash', tool_input: { command }, tool_response: '' }),
   },
@@ -837,6 +845,9 @@ describe('terminal agents steps', () => {
     try {
       await post(env, agentId, { ...TOOL_POSTS[agentId].start, cwd: root })
       expect(agents.panels.state('term')?.status).toBe('running')
+      const editStart = TOOL_POSTS[agentId].editStart
+      if (editStart) await post(env, agentId, editStart)
+      snapshots.push('diff --git a/target.txt b/target.txt\n--- a/target.txt\n+++ b/target.txt\n@@ -1 +1 @@\n-before\n+after\n')
       await post(env, agentId, TOOL_POSTS[agentId].edit(path.join(fs.realpathSync.native(root), 'target.txt')))
       await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith({
         term: expect.objectContaining({ status: 'running', changedLines: { additions: 1, deletions: 1 } }),
@@ -858,7 +869,7 @@ describe('terminal agents steps', () => {
     expect(steps.every(([, step]) => step.tool && !Number.isNaN(Date.parse(step.at)))).toBe(true)
   })
 
-  it('a call the CLI says failed is still a step, but never a recorded edit', async () => {
+  it('a call the CLI says failed is still a step', async () => {
     const steps: AgentStep[] = []
     agentTerminals.onStep((_panelId, step) => steps.push(step))
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
@@ -866,7 +877,6 @@ describe('terminal agents steps', () => {
     // Each CLI's own failure spelling, where it has one.
     await post(env, 'claude-code', { ...TOOL_POSTS['claude-code'].edit(file), hook_event_name: 'PostToolUseFailure', error: 'denied by the file system' })
     expect(steps.map((step) => step.subject)).toEqual(['failed.txt'])
-    await expect(agents.changes(root)).resolves.toMatchObject({ records: [] })
   })
 
   it('a post for another terminal, or without a valid token, is no step', async () => {

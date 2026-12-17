@@ -8,9 +8,15 @@ import { createAgentChangesStore } from './changes/store'
 
 it('keeps the latest source title after rename, close and restart, including conditional reads', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'cate-source-titles-'))
-  const store = createAgentChangesStore(path.join(directory, 'changes'), () => 'Original title')
+  const patches: string[] = []
+  const store = createAgentChangesStore(path.join(directory, 'changes'), () => 'Original title',
+    { snapshot: async () => patches.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() })
   store.registerTerminal('pty', { cwd: '/repo', panelId: 'source' })
-  await store.ingestHook('pty', 'codex', null, { sessionId: 's', name: 'Edit', input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' }, output: null, callId: 'edit' })
+  const edit = { sessionId: 's', name: 'Edit', input: {}, output: null, callId: 'edit' }
+  store.ingestHook('pty', 'codex', null, null, edit)
+  patches.push('diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n')
+  store.ingestHook('pty', 'codex', null, edit, null)
+  await store.list('/repo')
   let panels: PanelRecord[] = [{ id: 'source', type: 'terminal', title: 'Original title', fields: {} }]
   const listeners = new Set<() => void>()
   const terminals: AgentTerminals = {

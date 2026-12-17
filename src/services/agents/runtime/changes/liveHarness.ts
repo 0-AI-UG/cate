@@ -10,6 +10,7 @@ import { stripVTControlCharacters } from 'node:util'
 import type { AgentId } from '../../contract'
 import { createAgentHooks } from '../hooks/agentHooks'
 import { createAgentChangesStore } from './store'
+import { createGitHost } from '@workspace/repository/runtime'
 
 export const LIVE_AGENT_CHANGES = process.env.CATE_LIVE_AGENT_CLIS === '1'
 
@@ -150,7 +151,8 @@ export async function createLiveChangeFixture(agentId: AgentId, baseEnv: Record<
   const cwd = path.join(directory, 'repo')
   const historyDir = path.join(directory, 'history')
   await mkdir(cwd)
-  const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: historyDir })
+  const { patchHistory } = createGitHost({ env: () => baseEnv, resolveDir: (dir) => dir ?? cwd, addCheckout: () => undefined, removeCheckout: () => undefined })
+  const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: historyDir, patchHistory })
   const terminalId = `live-${agentId}-${randomUUID()}`
   const panelId = `panel-${terminalId}`
   const posts: Array<{ route: string; body: unknown }> = []

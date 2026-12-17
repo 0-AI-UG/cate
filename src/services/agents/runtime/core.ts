@@ -166,7 +166,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     ...deps.hookOptions,
     onPost: ({ terminalId, agentId, pid }) =>
       presence.notePost(terminalId, agentId, pid),
-    onChangeError: (error) => deps.log?.warn('could not save a reported agent edit', error),
+    onChangeError: (error) => deps.log?.warn('could not capture agent edits', error),
   })
   const notifications = { publish: (event: NotificationEvent) => deps.notify(event) }
   const promptContext = createPromptContext({

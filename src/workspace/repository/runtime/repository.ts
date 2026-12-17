@@ -387,7 +387,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
   return {
     root,
     git,
-    patchHistory: { capture: gated((cwd, files) => raw.patchHistory.capture(cwd, files)), reconcile: gated((cwd, patches) => raw.patchHistory.reconcile(cwd, patches)) },
+    patchHistory: { snapshot: gated((cwd, dir) => raw.patchHistory.snapshot(cwd, dir)), capture: gated((cwd, files) => raw.patchHistory.capture(cwd, files)), reconcile: gated((cwd, patches) => raw.patchHistory.reconcile(cwd, patches)) },
     github,
     monitors,
     trustChanged: () => monitors.kick(),

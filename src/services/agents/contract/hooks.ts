@@ -1,7 +1,8 @@
 // Agent hook declarations: the per-CLI specs that turn each agent CLI's
 // hook, extension or plugin surface into one normalized event stream. Each
 // entry says how hooks are injected (workspace files plus PTY env), how a raw payload normalizes into an AgentHookEvent, which
-// completed tool call it reports for edit capture, and how a user interrupt
+// tool call it reports starting and completing (the spans change capture
+// attributes writes to), and how a user interrupt
 // ends a turn. Raw payloads are read here and nowhere else.
 //
 // The injection and payload contracts are pinned live against the installed
@@ -83,9 +84,9 @@ export interface AgentHookEvent {
   raw: Record<string, unknown>
 }
 
-/** One tool call that ran, as a hook payload reports it: the input edit
- *  capture consumes (successful calls only) and the step an agent chat shows
- *  (every call). Each agent's spec maps its own payload spelling onto this,
+/** One tool call, as a hook payload reports it starting or having run: the
+ *  span change capture attributes writes to, and the step an agent chat
+ *  shows. Each agent's spec maps its own payload spelling onto this,
  *  so nothing downstream reads raw CLI payloads. */
 export interface AgentToolCall {
   sessionId: string | null
@@ -97,8 +98,6 @@ export interface AgentToolCall {
   callId?: string
   /** Where the tool ran, when the payload says and no lifecycle event does. */
   cwd?: string
-  /** The spawning session, when the call ran in a subagent session. */
-  parentSessionId?: string
   /** The CLI said it failed (not every CLI can tell a failed command). */
   failed?: true
 }
@@ -205,6 +204,9 @@ export interface AgentHookSpec {
   /** The tool call that ran which this payload reports (`failed` when the
    *  CLI said so), or null. */
   toolCall(payload: Record<string, unknown>): AgentToolCall | null
+  /** The tool call this payload says is about to run, or null. Change
+   *  capture gives a CLI that announces none its whole turn as one span. */
+  toolStart?(payload: Record<string, unknown>): AgentToolCall | null
   /** The CLI re-announces turn-start while a turn is already running (so a
    *  repeated turn-start without a turn id is the same turn, not a new one). */
   repeatsTurnStart?: boolean
@@ -443,6 +445,7 @@ const claudeSpec: AgentHookSpec = {
   toolCall: (p) => p.hook_event_name === 'PostToolUse' || p.hook_event_name === 'PostToolUseFailure'
     ? snakeCaseToolCall(p, str(p.session_id), p.hook_event_name === 'PostToolUseFailure')
     : null,
+  toolStart: (p) => p.hook_event_name === 'PreToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
 }
 
 // ---------------------------------------------------------------------------
@@ -525,6 +528,7 @@ const codexSpec: AgentHookSpec = {
     }
   },
   toolCall: (p) => p.hook_event_name === 'PostToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
+  toolStart: (p) => p.hook_event_name === 'PreToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
 }
 
 // ---------------------------------------------------------------------------
@@ -552,7 +556,6 @@ const ENDPOINT = process.env.${CATE_HOOK_ENDPOINT_ENV}
 const TOKEN = process.env.${CATE_HOOK_TOKEN_ENV}
 const TRACKED = new Set(["session.created", "session.status", "permission.asked", "permission.replied", "message.part.updated"])
 const SUBAGENT_SESSIONS = new Set()
-const PARENT_SESSIONS = new Map()
 async function promptContext(sessionId) {
   try {
     const response = await fetch(ENDPOINT + "/prompt-context", {
@@ -577,7 +580,6 @@ export const CateHookBridge = async () => {
       const sessionID = props.sessionID ?? props.part?.sessionID ?? props.info?.id ?? null
       if (sessionID && event.type === "session.created" && props.info?.parentID) {
         SUBAGENT_SESSIONS.add(sessionID)
-        PARENT_SESSIONS.set(sessionID, props.info.parentID)
       }
       // A tool call that ran. An errored part is also a refused one, so only
       // completed parts count (a failing command still completes).
@@ -598,7 +600,7 @@ export const CateHookBridge = async () => {
             directory: props.info?.directory ?? null,
             permission: props.permission ?? null,
             metadata: props.metadata ?? null,
-            ...(toolDone ? { part: props.part, parentSessionId: PARENT_SESSIONS.get(sessionID) } : {}),
+            ...(toolDone ? { part: props.part } : {}),
           },
         }),
       }).catch(() => {})
@@ -653,7 +655,6 @@ const opencodeSpec: AgentHookSpec = {
       output: state.metadata,
       callId: str(part.callID) ?? undefined,
       cwd: str(p.directory) ?? undefined,
-      parentSessionId: str(p.parentSessionId) ?? undefined,
     })
   },
 }

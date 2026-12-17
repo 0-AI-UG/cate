@@ -55,22 +55,19 @@ describe.skipIf(!LIVE_AGENT_CHANGES)('real CLI recorded changes', () => {
       expect(new Set(records.map((record) => record.sessionId)).size).toBe(1)
       expect(new Set(records.map((record) => record.turnId)).size).toBe(1)
       const files = records.flatMap((record) => record.files)
-      expect(files.map((file) => file.path).sort()).toEqual(['created.txt', 'nested/é.txt', 'obsolete.txt', 'rename-after.txt'])
-      expect(files.find((file) => file.path === 'nested/é.txt')).toMatchObject({ additions: 1, deletions: 1, coverage: 'fragment' })
-      expect(files.find((file) => file.path === 'created.txt')).toMatchObject({ additions: 1, deletions: 0, coverage: 'fragment' })
-      expect(files.find((file) => file.path === 'rename-after.txt')).toMatchObject({ oldPath: 'rename-before.txt', additions: 1, deletions: 1, coverage: 'fragment' })
+      // The checkout is snapshotted, so a rename is a deletion and a creation,
+      // each with its real before image.
+      expect(files.map((file) => file.path).sort()).toEqual(['created.txt', 'nested/é.txt', 'obsolete.txt', 'rename-after.txt', 'rename-before.txt'])
+      expect(files.every((file) => file.coverage === 'patch')).toBe(true)
       const changedLines = (name: string, kind: 'add' | 'delete') => files.find((file) => file.path === name)!.hunks.flatMap((hunk) => hunk.lines)
         .filter((line) => line.kind === kind).map((line) => line.text)
       expect(changedLines('nested/é.txt', 'delete')).toEqual(['before'])
       expect(changedLines('nested/é.txt', 'add')).toEqual(['after'])
       expect(changedLines('created.txt', 'add')).toEqual(['created'])
       expect(changedLines('created.txt', 'delete')).toEqual([])
-      expect(changedLines('rename-after.txt', 'delete')).toEqual(['old-name'])
+      expect(changedLines('rename-before.txt', 'delete')).toEqual(['old-name'])
       expect(changedLines('rename-after.txt', 'add')).toEqual(['new-name'])
-      // Native Delete File reports the path but no deleted text. Do not invent
-      // a before image from the checkout or count it as a captured deletion.
-      expect(files.find((file) => file.path === 'obsolete.txt')).toMatchObject({ additions: 0, deletions: 0, coverage: 'unavailable' })
-      expect(files.find((file) => file.path === 'obsolete.txt')!.hunks.flatMap((hunk) => hunk.lines)).toEqual([])
+      expect(changedLines('obsolete.txt', 'delete')).toEqual(['deleted-before-image'])
       expect(await createAgentChangesStore(fixture.historyDir).list(fixture.cwd)).toEqual(records)
     } finally { await fixture.close() }
   })

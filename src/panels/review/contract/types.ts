@@ -58,6 +58,8 @@ export interface RecordedFileSummary {
   sessionId?: string
   prNumber?: number
   agentId: AgentId
+  /** The tool call the edit was made in (`AgentChangeRecord.tool`). */
+  tool?: string
   /** Panels that showed the edit's agent session. */
   panelIds: string[]
   /** Last known titles, retained when a source panel closes. */
@@ -69,6 +71,7 @@ export interface RecordedFileSummary {
   commit?: AgentChangedFile['commit']
   uncommitted?: boolean
   coverage: AgentChangedFile['coverage']
+  ambiguous?: true
   lineCount: number
 }
 

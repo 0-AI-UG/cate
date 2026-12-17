@@ -175,7 +175,7 @@ export interface AgentHooksDeps {
   isTrusted?: () => boolean
   /** Tests shorten the bounded post-hook metadata retry window. */
   titleRetryDelaysMs?: readonly number[]
-  /** A reported edit could not be saved. */
+  /** Agent edits could not be captured or saved. */
   onChangeError?: (error: unknown) => void
   /** Readers of each config-detected CLI's approval config (tests replace them). */
   approvalConfigReaders?: Partial<Record<AgentId, ApprovalConfigReader>>
@@ -302,7 +302,7 @@ setTimeout(() => process.exit(0), 10000)
 `
 
 export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
-  const changes = createAgentChangesStore(deps.changesDir, deps.panelTitle, deps.patchHistory, deps.pullRequestNumber)
+  const changes = createAgentChangesStore(deps.changesDir, deps.panelTitle, deps.patchHistory, deps.pullRequestNumber, deps.onChangeError)
   const homeDir = deps.homeDir ?? os.homedir()
   const listeners = new Set<(event: AgentHookEvent) => void>()
   const toolCallListeners = new Set<(terminalId: string, call: AgentToolCall) => void>()
@@ -447,7 +447,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       // tracker re-stamps the same (correct) session; the raw marker lets a
       // consumer tell this apart from a real hook turn-end.
       interruptWatches.delete(terminalId)
-      emit({
+      const ended: AgentHookEvent = {
         terminalId,
         agentId: w.agentId,
         kind: 'turn-end',
@@ -456,7 +456,10 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         transcriptPath: w.transcriptPath,
         interrupted: true,
         raw: {},
-      })
+      }
+      // The interrupted turn's spans end with it.
+      changes.ingestHook(terminalId, w.agentId, ended, null)
+      emit(ended)
     }
     stopInterruptTimerIfIdle()
   }
@@ -584,7 +587,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               const spec = AGENT_HOOK_SPECS[agentId as AgentId]
               const call = spec ? spec.toolCall(body.payload as Record<string, unknown>) : null
               if (spec) {
-                try { await changes.ingestHook(terminalId, agentId as AgentId, event, call) }
+                try { changes.ingestHook(terminalId, agentId as AgentId, event, call, spec.toolStart?.(body.payload as Record<string, unknown>) ?? null) }
                 catch (error) { deps.onChangeError?.(error) }
               }
               if (call) {

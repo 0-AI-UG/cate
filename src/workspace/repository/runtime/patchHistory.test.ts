@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -159,4 +159,31 @@ it('prunes edits rolled back with reset, but preserves commits still referenced 
   expect((await history.reconcile(cwd, [file])).get(file.key)?.reverted).not.toBe(true)
   await git('branch', '-D', 'keep-feature')
   expect((await history.reconcile(cwd, [file])).get(file.key)?.reverted).toBe(true)
+})
+
+it('snapshots the checkout into its own index, so every change since the last snapshot is one patch', async () => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'cate-snapshot-'))
+  const history = createPatchHistory({ read: async (_cwd, args, env) => (await exec('git', args, { cwd, env: { ...process.env, ...env } })).stdout })
+  try {
+    await writeFile(path.join(cwd, 'dirty.txt'), 'before the baseline\n')
+    expect(await history.snapshot(cwd, state)).toBe('')
+    await writeFile(path.join(cwd, 'file.txt'), 'after\n')
+    await mkdir(path.join(cwd, '.github'))
+    await writeFile(path.join(cwd, '.github', 'ci.yml'), 'on: push\n')
+    await rm(path.join(cwd, 'dirty.txt'))
+    const patch = await history.snapshot(cwd, state)
+    expect(patch.match(/^diff --git .*$/gm)).toEqual(['diff --git a/.github/ci.yml b/.github/ci.yml', 'diff --git a/dirty.txt b/dirty.txt', 'diff --git a/file.txt b/file.txt'])
+    expect(patch.match(/^[+-](?![+-]).*$/gm)).toEqual(['+on: push', '-before the baseline', '-before', '+after'])
+    expect(await history.snapshot(cwd, state)).toBe('')
+    // The checkout's own index and objects are untouched.
+    expect(await git('status', '--porcelain')).toBe(' M file.txt\n?? .github/\n')
+    await expect(git('cat-file', '-e', 'HEAD:file.txt')).resolves.toBe('')
+    expect((await exec('git', ['count-objects'], { cwd })).stdout).toMatch(/^3 objects/)
+  } finally { await rm(state, { recursive: true, force: true }) }
+})
+
+it('has nothing to snapshot outside a Git checkout', async () => {
+  const plain = await mkdtemp(path.join(os.tmpdir(), 'cate-plain-'))
+  const history = createPatchHistory({ read: async (dir, args, env) => (await exec('git', args, { cwd: plain, env: { ...process.env, ...env, GIT_CEILING_DIRECTORIES: path.dirname(plain) } })).stdout })
+  try { expect(await history.snapshot(plain, path.join(plain, 'state'))).toBe('') } finally { await rm(plain, { recursive: true, force: true }) }
 })
