@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PanelId } from '@workspace/document/contract'
 import type { DocumentService } from '@workspace/document/runtime'
-import { buildPanel, createPanelKit, placeTargetFor, type AnyPanelDefinition, type PanelCreateOptions, type PanelKit } from '../contract'
+import { buildPanel, createPanelKit, placeTargetFor, settleNewPanel, type AnyPanelDefinition, type PanelCreateOptions, type PanelKit } from '../contract'
 import type { PanelRegistry } from './registry'
 
 export interface PanelFactoryDeps {
@@ -48,7 +48,7 @@ export function createPanelFactory(deps: PanelFactoryDeps): PanelFactory {
     kit,
     createPanel(type, options = {}) {
       const definition = deps.registry.get(type)?.definition
-      return definition ? buildPanel(definition, options, kit) : null
+      return definition ? buildPanel(definition, settleNewPanel(deps.document.get(), definition, options, newId), kit) : null
     },
   }
 }

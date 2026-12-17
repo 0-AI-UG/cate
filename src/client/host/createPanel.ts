@@ -4,7 +4,7 @@
 // when the runtime confirms.
 
 import { createDocument, type PanelId, type PanelType } from '@workspace/document/contract'
-import { buildPanel, createPanelKit, placeTargetFor, type PanelCreateOptions, type PanelKit } from '@panels/framework/contract'
+import { buildPanel, createPanelKit, placeTargetFor, settleNewPanel, type PanelCreateOptions, type PanelKit } from '@panels/framework/contract'
 import { inheritWorktree, type InheritedWorktree } from '@workspace/repository/contract'
 import { documentStoreFor } from '@client/document'
 import { panelCheckoutHooks, panelDefinition } from './definitions'
@@ -35,9 +35,10 @@ export function clientPanelKit(workspaceId: string): PanelKit {
 }
 
 /** Creates a panel of `type` in the workspace and returns its id, or null
- *  when the type is unknown or the placement failed. A new panel inherits the
- *  worktree of `near` unless the options name one. It becomes the focused
- *  panel and the active tab of its stack. */
+ *  when the type is unknown or the placement failed. A new panel starts in
+ *  the worktree the options name, else the one of the bound area it lands
+ *  in, else the one of `near`. It becomes the focused panel and the active
+ *  tab of its stack. */
 export function createPanel(
   workspaceId: string,
   type: PanelType | string,
@@ -46,9 +47,10 @@ export function createPanel(
   const definition = panelDefinition(type)
   if (!definition) return null
   const kit = clientPanelKit(workspaceId)
+  const settled = settleNewPanel(kit.document(), definition, options, newId)
   const nearRecord = options.near ? kit.document().panels[options.near] : undefined
-  const worktreeId = options.worktreeId ?? nearRecord?.worktreeId
-  const withWorktree = worktreeId ? { ...options, worktreeId } : options
+  const worktreeId = settled.worktreeId ?? nearRecord?.worktreeId
+  const withWorktree = worktreeId ? { ...settled, worktreeId } : settled
   const id = buildPanel(definition, withWorktree, kit)
   if (id) activatePanel(workspaceId, id)
   return id

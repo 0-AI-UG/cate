@@ -4,6 +4,7 @@
 import { findFreePosition, nudgeToFree } from '@workspace/canvas/contract'
 import {
   MAIN_WINDOW,
+  areaWorktreeAt,
   canvasPanelOf,
   isCanvasDock,
   placementOf,
@@ -12,6 +13,20 @@ import {
   type WorkspaceDocument,
 } from '@workspace/document/contract'
 import type { AnyPanelDefinition, PanelPlacementOptions } from './definition'
+
+/** A new panel's options with its target settled (`placeTargetFor`) and,
+ *  when it names no checkout of its own and lands in an area bound to a
+ *  worktree, that worktree (architecture 9.3). */
+export function settleNewPanel<O extends PanelPlacementOptions & { worktreeId?: string; cwd?: unknown }>(
+  doc: WorkspaceDocument,
+  definition: AnyPanelDefinition,
+  options: O,
+  makeId: () => string,
+): O & { at: PlaceTarget } {
+  const at = placeTargetFor(doc, definition, options, makeId)
+  const worktreeId = options.worktreeId === undefined && options.cwd === undefined ? areaWorktreeAt(doc, at) : undefined
+  return { ...options, at, ...(worktreeId ? { worktreeId } : {}) }
+}
 
 /** Next to `near` (on its canvas, onto the canvas it shows, or after it in
  *  its stack), else the first stack of the main window. */

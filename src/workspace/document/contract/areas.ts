@@ -4,6 +4,7 @@
 
 import { areaContents, areaOfRect, parentArea } from '@workspace/canvas/contract'
 import { dockPanels } from './dock'
+import type { PlaceTarget } from './ops'
 import type { AreaId, CanvasArea, CanvasId, CanvasModel, CanvasNode, CanvasNote, NodeId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
 
 type Doc = WorkspaceDocument
@@ -28,6 +29,13 @@ export function areaOfPanel(doc: Doc, panelId: PanelId): { canvasId: CanvasId; a
 /** The worktree an area is bound to, while that worktree exists. */
 export function areaWorktree(doc: Doc, area: CanvasArea): WorktreeId | undefined {
   return area.worktreeId && doc.worktrees[area.worktreeId] ? area.worktreeId : undefined
+}
+
+/** The worktree of the bound area a new canvas node at `at` lands in. */
+export function areaWorktreeAt(doc: Doc, at: PlaceTarget): WorktreeId | undefined {
+  if (at.to !== 'canvas') return undefined
+  const area = areaOfRect(Object.values(doc.canvases[at.canvasId]?.areas ?? {}), at.rect)
+  return area ? areaWorktree(doc, area) : undefined
 }
 
 export interface AreaHoldings {
