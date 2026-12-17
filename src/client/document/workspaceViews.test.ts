@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { createClientStateStore } from './clientState'
-import { loadWorkspaceViews, WORKSPACE_VIEWS_DOCUMENT } from './workspaceViews'
+import { loadWorkspaceViews, WINDOW_LAYOUTS_DOCUMENT, WORKSPACE_VIEWS_DOCUMENT } from './workspaceViews'
+import type { WindowLayouts, WindowLayoutStore } from './windowLayout'
 
 describe('remembered workspace views', () => {
   it('restores separate workspaces and canvases across client restarts', async () => {
@@ -86,6 +87,59 @@ describe('remembered workspace views', () => {
     stop()
     state.setViewport('c', { x: 3, y: 4, zoom: 1 })
     expect(write).toHaveBeenCalledTimes(1)
+    views.dispose()
+  })
+})
+
+/** The part of a window layout store the persistence reads. */
+function fakeLayouts(): WindowLayoutStore & { set(next: WindowLayouts): void } {
+  let layouts: WindowLayouts = {}
+  const listeners = new Set<() => void>()
+  return {
+    getSnapshot: () => layouts,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(next) {
+      layouts = next
+      for (const listener of listeners) listener()
+    },
+  } as WindowLayoutStore & { set(next: WindowLayouts): void }
+}
+
+describe('remembered window layouts', () => {
+  const stack = (id: string, ...panels: string[]) => ({ kind: 'stack' as const, id, panels })
+
+  it('saves the windows this client arranges and keeps those saved elsewhere', async () => {
+    const device = createMemoryDeviceStore({ [WINDOW_LAYOUTS_DOCUMENT]: { ws: { w1: stack('d', 'x') } } })
+    const views = await loadWorkspaceViews(device)
+    expect(views.layouts('ws')).toEqual({ w1: stack('d', 'x') })
+    const layouts = fakeLayouts()
+    const stop = views.rememberLayouts('ws', layouts)
+    device.change(WINDOW_LAYOUTS_DOCUMENT, { ws: { w1: stack('d', 'x', 'y') } })
+    layouts.set({ main: stack('s1', 'a') })
+    expect(await device.get(WINDOW_LAYOUTS_DOCUMENT)).toEqual({ ws: { w1: stack('d', 'x', 'y'), main: stack('s1', 'a') } })
+    layouts.set({ main: null })
+    expect(await device.get(WINDOW_LAYOUTS_DOCUMENT)).toEqual({ ws: { w1: stack('d', 'x', 'y') } })
+    stop()
+    views.dispose()
+  })
+
+  it('drops malformed layouts', async () => {
+    const device = createMemoryDeviceStore({ [WINDOW_LAYOUTS_DOCUMENT]: {
+      ws: {
+        ok: stack('s', 'a'),
+        empty: stack('s'),
+        twice: stack('s', 'a', 'a'),
+        ids: { kind: 'split', id: 'h', direction: 'horizontal', ratios: [0.5, 0.5], children: [stack('s', 'a'), stack('s', 'b')] },
+        text: 'bad',
+      },
+      broken: 'bad',
+    } })
+    const views = await loadWorkspaceViews(device)
+    expect(views.layouts('ws')).toEqual({ ok: stack('s', 'a') })
+    expect(views.layouts('broken')).toEqual({})
     views.dispose()
   })
 })
