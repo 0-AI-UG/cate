@@ -24,7 +24,7 @@ afterEach(async () => {
 const add = (id: string, type: PanelType, fields: Record<string, string> = {}): DocChange => ({
   kind: 'addPanel',
   record: { id, type, title: id, fields },
-  at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+  at: { to: 'window', windowId: MAIN_WINDOW },
 })
 const relate = (id: string, from: string, to: string): DocChange =>
   ({ kind: 'addRelation', relation: { id, fromPanelId: from, toPanelId: to } })

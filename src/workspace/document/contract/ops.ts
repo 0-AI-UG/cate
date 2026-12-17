@@ -28,23 +28,32 @@ export interface OpId {
   counter: number
 }
 
-/** A dock: a window's, or a canvas node's mini dock. */
-export type DockRef = { windowId: WindowId } | { canvasId: CanvasId; nodeId: NodeId }
+/** A canvas node's mini dock, the one kind of dock tree the document holds. */
+export interface CanvasDockRef {
+  canvasId: CanvasId
+  nodeId: NodeId
+}
+
+/** A dock a client draws: a window's (its window layout, client state) or a
+ *  canvas node's mini dock (in the document). */
+export type DockRef = { windowId: WindowId } | CanvasDockRef
 
 /** Where a panel goes. New ids (`stackId` and `splitId` of a split, the
  *  node of a canvas target, the window of a window target) are the sender's. */
 export type PlaceTarget =
-  /** A tab in an existing stack: after `after`, first when null, last when
-   *  absent or when `after` is not in the stack. In an empty main window
-   *  `stackId` names the stack to create. */
-  | { to: 'stack'; dock: DockRef; stackId: StackId; after?: PanelId | null }
-  /** A new stack `stackId` beside the stack or split `beside`. `splitId` is
-   *  used only when a new split node is needed. */
-  | { to: 'split'; dock: DockRef; beside: DockNodeId; side: SplitSide; stackId: StackId; splitId: SplitId }
+  /** A tab in an existing stack of a canvas node: after `after`, first when
+   *  null, last when absent or when `after` is not in the stack. */
+  | { to: 'stack'; dock: CanvasDockRef; stackId: StackId; after?: PanelId | null }
+  /** A new stack `stackId` beside the stack or split `beside` of a canvas
+   *  node. `splitId` is used only when a new split node is needed. */
+  | { to: 'split'; dock: CanvasDockRef; beside: DockNodeId; side: SplitSide; stackId: StackId; splitId: SplitId }
   /** A new canvas node. */
   | { to: 'canvas'; canvasId: CanvasId; nodeId: NodeId; stackId: StackId; rect: Rect }
-  /** A new detached window. */
-  | { to: 'window'; windowId: WindowId; stackId: StackId }
+  /** Into a window's panel list: after `after`, first when null, last when
+   *  absent or when `after` is not in the list. A new id makes a new
+   *  detached window. Where the panel shows in the window is each client's
+   *  window layout. */
+  | { to: 'window'; windowId: WindowId; after?: PanelId | null }
 
 export interface PanelPatch {
   title?: string
@@ -80,6 +89,7 @@ export type DocChange =
    *  6). Without it, a removal that would lose work is refused `dirty`. */
   | { kind: 'removePanels'; ids: PanelId[]; discard?: PanelId[] }
   | { kind: 'placePanel'; id: PanelId; at: PlaceTarget }
+  /** A split of a canvas node's mini dock. */
   | { kind: 'setSplitRatio'; splitId: SplitId; ratios: number[] }
   | { kind: 'setNodeRects'; canvasId: CanvasId; rects: { nodeId: NodeId; rect: Rect }[] }
   /** Removes the window's panels; `discard` as for `removePanels`. */

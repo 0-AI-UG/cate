@@ -7,7 +7,6 @@
 import { rect, type Rect } from '@workspace/canvas/contract'
 import {
   allStacks,
-  MAIN_WINDOW,
   PANEL_TYPES,
   visitDock,
   type DocChange,
@@ -50,7 +49,7 @@ function randomRect(rng: Rng): Rect {
 }
 
 function randomTarget(doc: WorkspaceDocument, rng: Rng, newId: () => string, canvasPanel: boolean): PlaceTarget {
-  const stacks = allStacks(doc).filter(({ dock }) => !canvasPanel || !('canvasId' in dock))
+  const stacks = canvasPanel ? [] : allStacks(doc)
   const canvases = Object.keys(doc.canvases)
   const roll = rng.int(10)
   if (roll < 4 && stacks.length) {
@@ -60,20 +59,15 @@ function randomTarget(doc: WorkspaceDocument, rng: Rng, newId: () => string, can
   }
   if (roll < 6 && stacks.length) {
     const { dock } = rng.pick(stacks)
-    const tree = 'canvasId' in dock
-      ? doc.canvases[dock.canvasId].nodes[dock.nodeId].dock
-      : doc.windows[dock.windowId].dock
     const ids: string[] = []
-    visitDock(tree, (n) => { ids.push(n.id) })
+    visitDock(doc.canvases[dock.canvasId].nodes[dock.nodeId].dock, (n) => { ids.push(n.id) })
     return { to: 'split', dock, beside: rng.pick(ids), side: rng.pick(SIDES), stackId: newId(), splitId: newId() }
   }
   if (roll < 8 && canvases.length && !canvasPanel) {
     return { to: 'canvas', canvasId: rng.pick(canvases), nodeId: newId(), stackId: newId(), rect: randomRect(rng) }
   }
-  if (!doc.windows[MAIN_WINDOW].dock && rng.chance(0.7)) {
-    return { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: newId() }
-  }
-  return { to: 'window', windowId: newId(), stackId: newId() }
+  const windows = Object.keys(doc.windows)
+  return { to: 'window', windowId: rng.chance(0.6) ? rng.pick(windows) : newId() }
 }
 
 function randomRecord(rng: Rng, newId: () => string, type: PanelType): PanelRecord {
@@ -89,7 +83,6 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
   const panelIds = panels.map((p) => p.id)
   const someId = () => (panelIds.length && !rng.chance(0.05) ? rng.pick(panelIds) : 'no-such-panel')
   const splits: string[] = []
-  for (const w of Object.values(doc.windows)) visitDock(w.dock, (n) => { if (n.kind === 'split') splits.push(n.id) })
   for (const c of Object.values(doc.canvases)) {
     for (const n of Object.values(c.nodes)) visitDock(n.dock, (d) => { if (d.kind === 'split') splits.push(d.id) })
   }

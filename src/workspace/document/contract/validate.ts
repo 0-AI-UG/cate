@@ -110,8 +110,7 @@ export function checkDock(v: unknown, depth = 0, parentDirection?: string): Prob
 
 function checkDockRef(v: unknown): Problem {
   if (!isObject(v)) return 'dock is not an object'
-  if ('canvasId' in v) return isId(v.canvasId) && isId(v.nodeId) ? null : 'dock names no node'
-  return isId(v.windowId) ? null : 'dock names no window'
+  return isId(v.canvasId) && isId(v.nodeId) ? null : 'dock names no node'
 }
 
 const SIDES = ['left', 'right', 'top', 'bottom']
@@ -129,7 +128,7 @@ export function checkTarget(v: unknown): Problem {
     case 'canvas':
       return isId(t.canvasId) && isId(t.nodeId) && isId(t.stackId) && isRect(t.rect) ? null : 'bad canvas target'
     case 'window':
-      return isId(t.windowId) && isId(t.stackId) ? null : 'bad window target'
+      return isId(t.windowId) && (t.after === undefined || t.after === null || isId(t.after)) ? null : 'bad window target'
     default:
       return 'unknown target'
   }

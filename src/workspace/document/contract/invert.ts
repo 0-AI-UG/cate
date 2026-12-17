@@ -8,7 +8,6 @@ import { jsonEqual } from '@kernel/state/contract'
 import { applyOp } from './apply'
 import { removalSet } from './apply'
 import {
-  dockPanels,
   dockStacks,
   findDockNode,
   findSplit,
@@ -21,7 +20,7 @@ import {
   type SplitSide,
 } from './dock'
 import { opChanges, type DocBatch, type DocChange, type DocOp, type PanelPatch, type PlaceTarget, type RelationPatch } from './ops'
-import { docIndex, dockOf, isCanvasDock, placementOf } from './placement'
+import { docIndex, dockOf, placementOf } from './placement'
 import { documentOrder } from './selectors'
 import type { PanelId, WorkspaceDocument } from './schema'
 
@@ -135,7 +134,7 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
     case 'removePanels':
       return restore(before, after, removalSet(before, change.ids), 'add', newId)
     case 'closeWindow':
-      return restore(before, after, removalSet(before, dockPanels(before.windows[change.windowId].dock)), 'add', newId)
+      return restore(before, after, removalSet(before, before.windows[change.windowId].panels), 'add', newId)
     case 'placePanel':
       return restore(before, after, new Set([change.id]), 'move', newId)
     case 'setSplitRatio': {
@@ -199,10 +198,7 @@ function restore(before: Doc, after: Doc, panels: Set<PanelId>, mode: 'add' | 'm
  *  set back. Inserting and removing a child equalises or rescales them. */
 function restoreRatios(before: Doc, doc: Doc): DocChange[] {
   const changes: DocChange[] = []
-  const trees = [
-    ...Object.values(before.windows).map((w) => w.dock),
-    ...Object.values(before.canvases).flatMap((c) => Object.values(c.nodes).map((n) => n.dock)),
-  ]
+  const trees = Object.values(before.canvases).flatMap((c) => Object.values(c.nodes).map((n) => n.dock))
   for (const tree of trees) {
     visitDock(tree, (node) => {
       if (node.kind !== 'split') return
@@ -220,36 +216,26 @@ function restoreRatios(before: Doc, doc: Doc): DocChange[] {
 function targetLike(before: Doc, sim: Doc, panelId: PanelId, newId: () => string): PlaceTarget | null {
   const placement = placementOf(before, panelId)
   if (!placement) return null
+  if (placement.kind === 'window') {
+    const list = before.windows[placement.windowId].panels
+    const now = sim.windows[placement.windowId]?.panels ?? []
+    return { to: 'window', windowId: placement.windowId, after: previousIn(list, placement.index, panelId, now) }
+  }
   const dock = placement.dock
   const beforeTree = dockOf(before, dock)!
   const stack = findStack(beforeTree, placement.stackId)!
   const free = (id: string) => docIndex(sim).stacks.has(id) || docIndex(sim).splits.has(id) ? newId() : id
   const simTree = dockOf(sim, dock)
 
-  if (simTree === undefined) {
-    if (isCanvasDock(dock)) {
-      if (!sim.canvases[dock.canvasId]) return null
-      const node = before.canvases[dock.canvasId].nodes[dock.nodeId]
-      const nodeId = docIndex(sim).nodes.has(node.id) ? newId() : node.id
-      return { to: 'canvas', canvasId: dock.canvasId, nodeId, stackId: free(stack.id), rect: node.rect }
-    }
-    const window = before.windows[dock.windowId]
-    return { to: 'window', windowId: window.id, stackId: free(stack.id) }
+  if (!simTree) {
+    if (!sim.canvases[dock.canvasId]) return null
+    const node = before.canvases[dock.canvasId].nodes[dock.nodeId]
+    const nodeId = docIndex(sim).nodes.has(node.id) ? newId() : node.id
+    return { to: 'canvas', canvasId: dock.canvasId, nodeId, stackId: free(stack.id), rect: node.rect }
   }
-  if (simTree === null) return { to: 'stack', dock, stackId: free(stack.id) }
 
   const simStack = findStack(simTree, stack.id)
-  if (simStack) {
-    let after: PanelId | null = null
-    for (let i = placement.index - 1; i >= 0; i--) {
-      const candidate = stack.panels[i]
-      if (candidate !== panelId && simStack.panels.includes(candidate)) {
-        after = candidate
-        break
-      }
-    }
-    return { to: 'stack', dock, stackId: stack.id, after }
-  }
+  if (simStack) return { to: 'stack', dock, stackId: stack.id, after: previousIn(stack.panels, placement.index, panelId, simStack.panels) }
 
   // The stack is gone: recreate it beside its nearest surviving neighbour,
   // climbing the old tree until one side still exists.
@@ -280,6 +266,15 @@ function targetLike(before: Doc, sim: Doc, panelId: PanelId, newId: () => string
     node = split
   }
   return { to: 'stack', dock, stackId: dockStacks(simTree)[0].id }
+}
+
+/** The nearest panel before `index` in the old list that `now` still has:
+ *  what a panel goes back after; null for first. */
+function previousIn(list: readonly PanelId[], index: number, panelId: PanelId, now: readonly PanelId[]): PanelId | null {
+  for (let i = index - 1; i >= 0; i--) {
+    if (list[i] !== panelId && now.includes(list[i])) return list[i]
+  }
+  return null
 }
 
 /** The node standing in `tree` for an old node: itself, or for a split that

@@ -38,7 +38,7 @@ function fakeDocument() {
 const addPanel = (record: PanelRecord): DocChange => ({
   kind: 'addPanel',
   record,
-  at: { to: 'stack', dock: { windowId: 'main' }, stackId: 'stack-1' },
+  at: { to: 'window', windowId: 'main' },
 })
 
 const terminal = (id: string, worktreeId?: string): PanelRecord =>

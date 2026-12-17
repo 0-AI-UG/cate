@@ -13,14 +13,13 @@ import {
   setSplitRatios,
   splitBeside,
   splitNeedsNode,
-  visitDock,
   type DockNode,
   type DockNodeId,
   type DockStack,
 } from './dock'
-import type { DocBatch, DocChange, DockRef, DocOp, OpErrorCode, OpResult, PlaceTarget } from './ops'
+import type { CanvasDockRef, DocBatch, DocChange, DocOp, OpErrorCode, OpResult, PlaceTarget } from './ops'
 import { opChanges } from './ops'
-import { docIndex, dockOf, isCanvasDock, placementOf, sameDockRef } from './placement'
+import { docIndex, dockOf, placementOf, sameDockRef } from './placement'
 import { canvasPanelOf } from './selectors'
 import {
   MAIN_WINDOW,
@@ -84,41 +83,42 @@ function applyOne(doc: Doc, change: DocChange): Doc {
   }
 }
 
-// --- Docks ---------------------------------------------------------------------
+// --- Docks and windows ------------------------------------------------------------
 
-/** Write a dock tree back. An emptied node or detached window goes with it. */
-function setDock(doc: Doc, ref: DockRef, dock: DockNode | null): Doc {
-  if (isCanvasDock(ref)) {
-    const canvas = doc.canvases[ref.canvasId]
-    const node = canvas.nodes[ref.nodeId]
-    if (node.dock === dock) return doc
-    let nodes: CanvasModel['nodes']
-    if (dock) nodes = { ...canvas.nodes, [ref.nodeId]: { ...node, dock } }
-    else {
-      const { [ref.nodeId]: _removed, ...rest } = canvas.nodes
-      nodes = rest
-    }
-    return { ...doc, canvases: { ...doc.canvases, [canvas.id]: { ...canvas, nodes } } }
+/** Write a canvas node's mini dock back. An emptied node goes with it. */
+function setDock(doc: Doc, ref: CanvasDockRef, dock: DockNode | null): Doc {
+  const canvas = doc.canvases[ref.canvasId]
+  const node = canvas.nodes[ref.nodeId]
+  if (node.dock === dock) return doc
+  let nodes: CanvasModel['nodes']
+  if (dock) nodes = { ...canvas.nodes, [ref.nodeId]: { ...node, dock } }
+  else {
+    const { [ref.nodeId]: _removed, ...rest } = canvas.nodes
+    nodes = rest
   }
-  const window = doc.windows[ref.windowId]
-  if (window.dock === dock) return doc
-  if (!dock && window.kind === 'detached') {
-    const { [window.id]: _removed, ...windows } = doc.windows
+  return { ...doc, canvases: { ...doc.canvases, [canvas.id]: { ...canvas, nodes } } }
+}
+
+/** Write a window's panel list back. An emptied detached window goes. */
+function setWindowPanels(doc: Doc, windowId: WindowId, panels: PanelId[]): Doc {
+  const window = doc.windows[windowId]
+  if (panels.length === 0 && window.kind === 'detached') {
+    const { [windowId]: _removed, ...windows } = doc.windows
     return { ...doc, windows }
   }
-  return setWindow(doc, { ...window, dock })
+  return { ...doc, windows: { ...doc.windows, [windowId]: { ...window, panels } } }
 }
 
-function setWindow(doc: Doc, window: DocWindow): Doc {
-  return { ...doc, windows: { ...doc.windows, [window.id]: window } }
-}
-
-/** Take a placed panel out of its dock, removing whatever that empties. */
+/** Take a placed panel out of its window or dock, removing whatever that
+ *  empties. */
 function unplace(doc: Doc, panelId: PanelId): { doc: Doc; collapsed: Map<SplitId, DockNodeId> } {
   const placement = placementOf(doc, panelId)
   if (!placement) return { doc, collapsed: new Map() }
-  const tree = dockOf(doc, placement.dock)!
-  const removal = removeFromDock(tree, panelId)
+  if (placement.kind === 'window') {
+    const panels = doc.windows[placement.windowId].panels.filter((id) => id !== panelId)
+    return { doc: setWindowPanels(doc, placement.windowId, panels), collapsed: new Map() }
+  }
+  const removal = removeFromDock(dockOf(doc, placement.dock)!, panelId)
   return { doc: setDock(doc, placement.dock, removal.dock), collapsed: removal.collapsed }
 }
 
@@ -128,19 +128,18 @@ function idInUse(doc: Doc, id: string): boolean {
 }
 
 function targetsCanvas(target: PlaceTarget): boolean {
-  return target.to === 'canvas' || ((target.to === 'stack' || target.to === 'split') && isCanvasDock(target.dock))
+  return target.to !== 'window'
 }
 
-/** Check that a target exists and its new ids are free. Throws otherwise. */
+/** Check that a target exists and its new ids are free. Throws otherwise. A
+ *  window target needs no check: an unknown id is a new window. */
 function checkTargetIn(doc: Doc, record: PanelRecord, target: PlaceTarget): void {
   if (record.canvasId !== undefined && targetsCanvas(target)) rejected('a canvas panel cannot be placed on a canvas')
   switch (target.to) {
     case 'stack': {
       const tree = dockOf(doc, target.dock)
-      if (tree === undefined) gone('dock')
-      if (tree === null) {
-        if (idInUse(doc, target.stackId)) rejected(`stack id ${target.stackId} is in use`)
-      } else if (!findStack(tree, target.stackId)) gone(`stack ${target.stackId}`)
+      if (!tree) gone('dock')
+      if (!findStack(tree, target.stackId)) gone(`stack ${target.stackId}`)
       return
     }
     case 'split': {
@@ -156,11 +155,8 @@ function checkTargetIn(doc: Doc, record: PanelRecord, target: PlaceTarget): void
       if (idInUse(doc, target.stackId)) rejected(`stack id ${target.stackId} is in use`)
       return
     }
-    case 'window': {
-      if (doc.windows[target.windowId]) rejected(`window id ${target.windowId} is in use`)
-      if (idInUse(doc, target.stackId)) rejected(`stack id ${target.stackId} is in use`)
+    case 'window':
       return
-    }
   }
 }
 
@@ -168,10 +164,8 @@ function checkTargetIn(doc: Doc, record: PanelRecord, target: PlaceTarget): void
 function placeAt(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
   const stack = (id: string): DockStack => ({ kind: 'stack', id, panels: [panelId] })
   switch (target.to) {
-    case 'stack': {
-      const tree = dockOf(doc, target.dock)!
-      return setDock(doc, target.dock, tree ? insertTab(tree, target.stackId, panelId, target.after) : stack(target.stackId))
-    }
+    case 'stack':
+      return setDock(doc, target.dock, insertTab(dockOf(doc, target.dock)!, target.stackId, panelId, target.after))
     case 'split': {
       const tree = dockOf(doc, target.dock)!
       if (splitNeedsNode(tree, target.beside, target.side) && idInUse(doc, target.splitId)) {
@@ -187,15 +181,22 @@ function placeAt(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
         canvases: { ...doc.canvases, [canvas.id]: { ...canvas, nodes: { ...canvas.nodes, [node.id]: node } } },
       }
     }
-    case 'window':
-      return {
-        ...doc,
-        windows: {
-          ...doc.windows,
-          [target.windowId]: { id: target.windowId, kind: 'detached', dock: stack(target.stackId) },
-        },
-      }
+    case 'window': {
+      const window: DocWindow = doc.windows[target.windowId]
+        ?? { id: target.windowId, kind: 'detached', panels: [] }
+      return { ...doc, windows: { ...doc.windows, [window.id]: { ...window, panels: insertAfter(window.panels, panelId, target.after) } } }
+    }
   }
+}
+
+/** `list` with `id` after `after`: first when null, last when undefined or
+ *  not in the list. */
+function insertAfter(list: readonly PanelId[], id: PanelId, after: PanelId | null | undefined): PanelId[] {
+  const out = list.filter((x) => x !== id)
+  const at = after === null ? 0 : after === undefined ? -1 : out.indexOf(after) + 1
+  if (at <= 0 && after !== null) out.push(id)
+  else out.splice(at, 0, id)
+  return out
 }
 
 // --- Records ---------------------------------------------------------------------
@@ -230,7 +231,7 @@ function replacePanel(doc: Doc, record: PanelRecord): Doc {
     const canvasId = record.canvasId
     if (next.canvases[canvasId]) rejected(`canvas id ${canvasId} is in use`)
     const placement = placementOf(doc, record.id)
-    if (placement && isCanvasDock(placement.dock)) rejected('a canvas panel cannot be placed on a canvas')
+    if (placement?.kind === 'node') rejected('a canvas panel cannot be placed on a canvas')
     next = { ...next, canvases: { ...next.canvases, [canvasId]: { id: canvasId, nodes: {} } } }
   }
   return next
@@ -300,8 +301,12 @@ function placePanel(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
   checkTargetIn(doc, record, target)
   const current = placementOf(doc, panelId)
 
+  // Already in that window and not moved in its list: where it shows there
+  // is each client's layout.
+  if (current?.kind === 'window' && target.to === 'window' && current.windowId === target.windowId
+    && (target.after === undefined || target.after === panelId)) return doc
   // Reordering inside its own stack never empties anything.
-  if (current && target.to === 'stack' && current.stackId === target.stackId && sameDockRef(current.dock, target.dock)) {
+  if (current?.kind === 'node' && target.to === 'stack' && current.stackId === target.stackId && sameDockRef(current.dock, target.dock)) {
     if (target.after === panelId) return doc
     return setDock(doc, target.dock, insertTab(dockOf(doc, target.dock)!, target.stackId, panelId, target.after))
   }
@@ -312,12 +317,12 @@ function placePanel(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
   // the panel stays where it was.
   if (target.to === 'stack' || target.to === 'split') {
     const tree = dockOf(next, target.dock)
-    if (tree === undefined) return doc
-    if (target.to === 'stack' && tree && !findStack(tree, target.stackId)) return doc
+    if (!tree) return doc
+    if (target.to === 'stack' && !findStack(tree, target.stackId)) return doc
     if (target.to === 'split') {
       let beside: DockNodeId = target.beside
       while (collapsed.has(beside)) beside = collapsed.get(beside)!
-      if (!tree || !findDockNode(tree, beside)) return doc
+      if (!findDockNode(tree, beside)) return doc
       return placeAt(next, panelId, { ...target, beside })
     }
   }
@@ -352,7 +357,7 @@ function closeWindow(doc: Doc, windowId: string): Doc {
   const window = doc.windows[windowId]
   if (!window) gone(`window ${windowId}`)
   if (windowId === MAIN_WINDOW) rejected('the main window cannot be closed')
-  return removePanels(doc, dockPanels(window.dock))
+  return removePanels(doc, window.panels)
 }
 
 // --- Relations -------------------------------------------------------------------
