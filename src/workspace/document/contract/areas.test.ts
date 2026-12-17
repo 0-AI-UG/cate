@@ -160,7 +160,7 @@ describe('moving an area', () => {
       { kind: 'addNote', canvasId: C, note: note('n', 1500, 500) },
       { kind: 'addNote', canvasId: C, note: note('far', 5000, 500) })
     const changes = moveAreaChanges(doc, C, 'outer', { x: 10, y: 20 }, (nodeId) => nodeId !== 'n2')
-    const moved = ok(doc, { kind: 'batch', changes })
+    const moved = ok(doc, ...changes)
     expect(moved.canvases[C].areas.outer.rect).toEqual(rect(10, 20, 2000, 1000))
     expect(moved.canvases[C].areas.inner.rect).toEqual(rect(60, 70, 400, 300))
     expect(moved.canvases[C].nodes.n1.rect).toEqual(rect(110, 120, 200, 100))
