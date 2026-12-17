@@ -17,6 +17,8 @@ import CanvasNode from './CanvasNode'
 import CanvasToolbar from './CanvasToolbar'
 import { NodeErrorBoundary } from './NodeErrorBoundary'
 import { PanelConnectionLayer } from './PanelConnectionLayer'
+import { AreasLayer } from './items/AreasLayer'
+import { NotesLayer } from './items/NotesLayer'
 
 export interface CanvasViewProps {
   workspaceId: string
@@ -50,6 +52,8 @@ function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'ca
   const mounted = useMountedNodeIds(store, keepMounted)
   return (
     <>
+      <AreasLayer workspaceId={workspaceId} canvasId={canvasId} />
+      <NotesLayer workspaceId={workspaceId} canvasId={canvasId} />
       <PanelConnectionLayer workspaceId={workspaceId} />
       {mounted.map((nodeId) => (
         <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} />

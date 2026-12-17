@@ -46,6 +46,10 @@ interface CanvasInteractionHandlers {
   closeCanvasContextMenu: () => void
 }
 
+/** Sent to a `[data-canvas-item]` element (an area header, a note) that was
+ *  right-clicked without dragging; `detail` is the click's window point. */
+export const CANVAS_ITEM_MENU = 'cate:canvas-item-menu'
+
 export function useCanvasInteraction(
   canvasRef: React.RefObject<HTMLDivElement | null>,
   canvasStoreApi: CanvasViewStore,
@@ -697,7 +701,10 @@ export function useCanvasInteraction(
         //: but only if the click landed on empty canvas (not on a node).
         if (!rightClickDidDrag.current && rightClickStart.current) {
           const target = e.target as HTMLElement
-          const isOnInteractive = target.closest('[data-node-id]') !== null
+          // An area header or a note shows its own menu (CANVAS_ITEM_MENU).
+          const item = target.closest('[data-canvas-item]')
+          if (item) item.dispatchEvent(new CustomEvent(CANVAS_ITEM_MENU, { detail: { x: e.clientX, y: e.clientY } }))
+          const isOnInteractive = target.closest('[data-node-id]') !== null || item !== null
           if (!isOnInteractive) {
             const rect = canvasRef.current?.getBoundingClientRect()
             if (rect) {
