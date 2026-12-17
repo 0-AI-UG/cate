@@ -61,6 +61,26 @@ function panelList(value: unknown): string {
   }))
 }
 
+const firstLine = (value: unknown): string => text(value).trim().split('\n')[0] ?? ''
+
+function noteList(value: unknown): string {
+  if (!Array.isArray(value)) return generic(value)
+  if (value.length === 0) return '(no notes)'
+  return table(['ID', 'AREA', 'AUTHOR', 'TEXT'], value.map((item) => {
+    const note = asObject(item) ?? {}
+    return [shortId(text(note.noteId)), text(note.area), text(note.author), firstLine(note.text)]
+  }))
+}
+
+function areaList(value: unknown): string {
+  if (!Array.isArray(value)) return generic(value)
+  if (value.length === 0) return '(no areas)'
+  return table(['', 'ID', 'WORKTREE', 'TITLE'], value.map((item) => {
+    const area = asObject(item) ?? {}
+    return [area.here ? '*' : '', shortId(text(area.areaId)), text(area.worktreeId), text(area.title)]
+  }))
+}
+
 /** An agent panel's prompts on their way, by state (`1 queued, 1 failed`). */
 function promptCounts(prompts: unknown): string {
   if (!Array.isArray(prompts)) return ''
@@ -156,6 +176,8 @@ function browserLog<T>(describe: (entries: T[]) => string) {
 
 const FORMATTERS: Record<string, (value: unknown) => string> = {
   panelList,
+  noteList,
+  areaList,
   agentRuns,
   agentWait: (value) => {
     const result = asObject(value)

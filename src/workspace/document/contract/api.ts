@@ -74,5 +74,40 @@ export const canvasApi = defineCateApi(
       format: 'createdPanel',
       cli: { command: ['panel', 'create'] },
     },
+    'note.add': {
+      access: 'control',
+      handler: 'service',
+      summary: "Add a note next to the calling panel, in its canvas area; the area's agents read it",
+      args: { text: str.nonEmpty().rest('text').help('The note') },
+    },
+    'note.list': {
+      access: 'read',
+      handler: 'service',
+      summary: "List the notes of the calling panel's area and the areas around it",
+      args: { all: opt(bool, false).help('Every note on the canvas') },
+      format: 'noteList',
+    },
+    'note.edit': {
+      access: 'control',
+      handler: 'service',
+      summary: 'Replace the text of a note',
+      args: {
+        noteId: str.nonEmpty().pos('id').help('Note id or unique prefix, from cate canvas note list'),
+        text: str.nonEmpty().rest('text').help('The new text'),
+      },
+    },
+    'note.remove': {
+      access: 'control',
+      handler: 'service',
+      summary: 'Remove a note',
+      args: { noteId: str.nonEmpty().pos('id').help('Note id or unique prefix, from cate canvas note list') },
+    },
+    'area.list': {
+      access: 'read',
+      handler: 'service',
+      summary: "List the canvas's areas; * marks the calling panel's",
+      format: 'areaList',
+    },
   },
+  { summary: 'Create panels; read and write canvas notes and areas' },
 )
