@@ -102,7 +102,7 @@ describe('addPanel', () => {
 
   it('creates a canvas with its canvas panel', () => {
     const doc = ok(createDocument(), add('cv', tab('s1'), 'canvas'))
-    expect(doc.canvases['canvas-cv']).toEqual({ id: 'canvas-cv', nodes: {} })
+    expect(doc.canvases['canvas-cv']).toEqual({ id: 'canvas-cv', nodes: {}, areas: {}, notes: {} })
     fails(doc, { kind: 'addPanel', record: { ...record('cv2', 'canvas'), canvasId: 'canvas-cv' }, at: tab('s1') }, 'rejected')
   })
 
@@ -225,7 +225,7 @@ describe('replacePanel', () => {
   it('turns a docked surface into a canvas, never one on a canvas', () => {
     let doc = ok(withCanvas(), add('s', tab('s1'), 'surface'), add('t', tab('stack-n1', undefined, { canvasId: 'canvas-cv', nodeId: 'n1' }), 'surface'))
     doc = ok(doc, { kind: 'replacePanel', record: record('s', 'canvas') })
-    expect(doc.canvases['canvas-s']).toEqual({ id: 'canvas-s', nodes: {} })
+    expect(doc.canvases['canvas-s']).toEqual({ id: 'canvas-s', nodes: {}, areas: {}, notes: {} })
     fails(doc, { kind: 'replacePanel', record: record('t', 'canvas') }, 'rejected')
     fails(doc, { kind: 'replacePanel', record: { ...record('t', 'canvas'), canvasId: 'canvas-cv' } }, 'rejected')
   })

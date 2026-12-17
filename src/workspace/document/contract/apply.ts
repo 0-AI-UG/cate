@@ -2,7 +2,7 @@
 // are shared with the input, and a failed op returns the input unchanged.
 // The runtime and every client mirror run this same function.
 
-import type { CanvasModel, CanvasNode } from './schema'
+import type { CanvasId, CanvasModel, CanvasNode } from './schema'
 import {
   dockPanels,
   findDockNode,
@@ -74,6 +74,12 @@ function applyOne(doc: Doc, change: DocChange): Doc {
     case 'addRelation': return addRelation(doc, change)
     case 'updateRelation': return updateRelation(doc, change)
     case 'removeRelation': return removeRelation(doc, change.id)
+    case 'addArea': return addItem(doc, change.canvasId, 'areas', change.area)
+    case 'updateArea': return patchItem(doc, change.canvasId, 'areas', change.id, change.patch)
+    case 'removeArea': return removeItem(doc, change.canvasId, 'areas', change.id)
+    case 'addNote': return addItem(doc, change.canvasId, 'notes', change.note)
+    case 'updateNote': return patchItem(doc, change.canvasId, 'notes', change.id, change.patch)
+    case 'removeNote': return removeItem(doc, change.canvasId, 'notes', change.id)
     case 'setWorktree':
       return { ...doc, worktrees: { ...doc.worktrees, [change.worktree.id]: { ...change.worktree } } }
     case 'removeWorktree': {
@@ -209,7 +215,7 @@ function addPanel(doc: Doc, record: PanelRecord, at: PlaceTarget): Doc {
   if (record.canvasId !== undefined) {
     const canvasId = record.canvasId
     if (doc.canvases[canvasId]) rejected(`canvas id ${canvasId} is in use`)
-    next = { ...next, canvases: { ...next.canvases, [canvasId]: { id: canvasId, nodes: {} } } }
+    next = { ...next, canvases: { ...next.canvases, [canvasId]: emptyCanvas(canvasId) } }
   }
   checkTargetIn(next, record, at)
   return placeAt(next, record.id, at)
@@ -231,7 +237,7 @@ function replacePanel(doc: Doc, record: PanelRecord): Doc {
     if (next.canvases[canvasId]) rejected(`canvas id ${canvasId} is in use`)
     const placement = placementOf(doc, record.id)
     if (placement && isCanvasDock(placement.dock)) rejected('a canvas panel cannot be placed on a canvas')
-    next = { ...next, canvases: { ...next.canvases, [canvasId]: { id: canvasId, nodes: {} } } }
+    next = { ...next, canvases: { ...next.canvases, [canvasId]: emptyCanvas(canvasId) } }
   }
   return next
 }
@@ -386,4 +392,49 @@ function removeRelation(doc: Doc, id: string): Doc {
   if (!doc.relations[id]) gone(`relation ${id}`)
   const { [id]: _removed, ...relations } = doc.relations
   return { ...doc, relations }
+}
+
+// --- Areas and notes ---------------------------------------------------------------
+
+function emptyCanvas(id: CanvasId): CanvasModel {
+  return { id, nodes: {}, areas: {}, notes: {} }
+}
+
+type ItemKey = 'areas' | 'notes'
+type Item = { id: string }
+
+function canvasNamed(doc: Doc, canvasId: CanvasId): CanvasModel {
+  const canvas = doc.canvases[canvasId]
+  if (!canvas) gone(`canvas ${canvasId}`)
+  return canvas
+}
+
+function withItems(doc: Doc, canvas: CanvasModel, key: ItemKey, items: Record<string, Item>): Doc {
+  return { ...doc, canvases: { ...doc.canvases, [canvas.id]: { ...canvas, [key]: items } } }
+}
+
+function addItem(doc: Doc, canvasId: CanvasId, key: ItemKey, item: Item): Doc {
+  const canvas = canvasNamed(doc, canvasId)
+  if (canvas[key][item.id]) rejected(`${key === 'areas' ? 'area' : 'note'} id ${item.id} is in use`)
+  return withItems(doc, canvas, key, { ...canvas[key], [item.id]: { ...item } })
+}
+
+/** Patch keys merge one by one; null removes an optional field. */
+function patchItem(doc: Doc, canvasId: CanvasId, key: ItemKey, id: string, patch: object): Doc {
+  const canvas = canvasNamed(doc, canvasId)
+  const old = canvas[key][id]
+  if (!old) gone(`${key === 'areas' ? 'area' : 'note'} ${id}`)
+  const next: Record<string, unknown> = { ...old }
+  for (const [field, value] of Object.entries(patch)) {
+    if (value === null) delete next[field]
+    else if (value !== undefined) next[field] = value
+  }
+  return withItems(doc, canvas, key, { ...canvas[key], [id]: next as unknown as Item })
+}
+
+function removeItem(doc: Doc, canvasId: CanvasId, key: ItemKey, id: string): Doc {
+  const canvas = canvasNamed(doc, canvasId)
+  if (!canvas[key][id]) gone(`${key === 'areas' ? 'area' : 'note'} ${id}`)
+  const { [id]: _removed, ...items } = canvas[key]
+  return withItems(doc, canvas, key, items)
 }

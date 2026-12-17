@@ -3,7 +3,7 @@
 
 import { isFiniteRect, type Point, type Rect } from '@workspace/canvas/contract'
 import type { DockNode } from './dock'
-import type { DocChange, PanelPatch, PlaceTarget, RelationPatch } from './ops'
+import type { AreaPatch, DocChange, NotePatch, PanelPatch, PlaceTarget, RelationPatch } from './ops'
 import {
   isPanelType,
   RELATION_SIDES,
@@ -77,6 +77,56 @@ export function checkWorktree(v: unknown): Problem {
   if (!optional(v.label, (x) => typeof x === 'string')) return 'worktree label is not a string'
   if (!optional(v.prNumber, Number.isInteger)) return 'worktree prNumber is not an integer'
   if (!(WORKTREE_STATUSES as readonly unknown[]).includes(v.status)) return 'unknown worktree status'
+  return null
+}
+
+/** Longest area title and note text a document keeps. */
+export const MAX_AREA_TITLE = 200
+export const MAX_NOTE_TEXT = 20_000
+
+const isText = (max: number) => (x: unknown) => typeof x === 'string' && x.length <= max
+const isColor = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 64
+
+export function checkArea(v: unknown): Problem {
+  if (!isObject(v)) return 'area is not an object'
+  if (!isId(v.id)) return 'area id is missing'
+  if (!isRect(v.rect)) return 'area rect is not a rect'
+  if (!isText(MAX_AREA_TITLE)(v.title)) return 'area title is not a short string'
+  if (!optional(v.color, isColor)) return 'area color is not a color'
+  if (!optional(v.worktreeId, isId)) return 'area worktreeId is not an id'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area has unknown keys'
+  return null
+}
+
+export function checkNote(v: unknown): Problem {
+  if (!isObject(v)) return 'note is not an object'
+  if (!isId(v.id)) return 'note id is missing'
+  if (!isRect(v.rect)) return 'note rect is not a rect'
+  if (!isText(MAX_NOTE_TEXT)(v.text)) return 'note text is not a string or too long'
+  if (!optional(v.color, isColor)) return 'note color is not a color'
+  if (!optional(v.author, isText(MAX_AREA_TITLE))) return 'note author is not a short string'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'text', 'color', 'author'].includes(key))) return 'note has unknown keys'
+  return null
+}
+
+function checkAreaPatch(v: unknown): Problem {
+  if (!isObject(v)) return 'patch is not an object'
+  const p = v as AreaPatch
+  if (Object.keys(p).some((key) => !['rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area patch has unknown keys'
+  if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
+  if (!optional(p.title, isText(MAX_AREA_TITLE))) return 'patch title is not a short string'
+  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
+  if (!optional(p.worktreeId, (x) => x === null || isId(x))) return 'patch worktreeId is not an id'
+  return null
+}
+
+function checkNotePatch(v: unknown): Problem {
+  if (!isObject(v)) return 'patch is not an object'
+  const p = v as NotePatch
+  if (Object.keys(p).some((key) => !['rect', 'text', 'color'].includes(key))) return 'note patch has unknown keys'
+  if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
+  if (!optional(p.text, isText(MAX_NOTE_TEXT))) return 'patch text is not a string or too long'
+  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   return null
 }
 
@@ -179,6 +229,12 @@ export function checkChange(v: unknown): Problem {
     case 'addRelation': return checkRelation(c.relation)
     case 'updateRelation': return isId(c.id) ? checkRelationPatch(c.patch) : 'no relation id'
     case 'removeRelation': return isId(c.id) ? null : 'no relation id'
+    case 'addArea': return isId(c.canvasId) ? checkArea(c.area) : 'no canvas id'
+    case 'updateArea': return isId(c.canvasId) && isId(c.id) ? checkAreaPatch(c.patch) : 'no area id'
+    case 'removeArea': return isId(c.canvasId) && isId(c.id) ? null : 'no area id'
+    case 'addNote': return isId(c.canvasId) ? checkNote(c.note) : 'no canvas id'
+    case 'updateNote': return isId(c.canvasId) && isId(c.id) ? checkNotePatch(c.patch) : 'no note id'
+    case 'removeNote': return isId(c.canvasId) && isId(c.id) ? null : 'no note id'
     case 'setWorktree': return checkWorktree(c.worktree)
     case 'removeWorktree': return isId(c.id) ? null : 'no worktree id'
     default: return `unknown change ${String((c as { kind?: unknown }).kind)}`

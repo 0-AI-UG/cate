@@ -5,10 +5,14 @@
 import type { Point, Rect } from '@workspace/canvas/contract'
 import type { DockNodeId, SplitSide } from './dock'
 import type {
+  AreaId,
+  CanvasArea,
   CanvasId,
+  CanvasNote,
   ClientId,
   Json,
   NodeId,
+  NoteId,
   PanelId,
   PanelRecord,
   PanelRelation,
@@ -69,6 +73,21 @@ export interface RelationPatch {
   waypoint?: Point | null
 }
 
+/** null clears an optional field. */
+export interface AreaPatch {
+  rect?: Rect
+  title?: string
+  color?: string | null
+  worktreeId?: WorktreeId | null
+}
+
+/** null clears an optional field. */
+export interface NotePatch {
+  rect?: Rect
+  text?: string
+  color?: string | null
+}
+
 export type DocChange =
   | { kind: 'addPanel'; record: PanelRecord; at: PlaceTarget }
   /** Same id and placement, new type and fields (a surface becoming the
@@ -87,6 +106,12 @@ export type DocChange =
   | { kind: 'addRelation'; relation: PanelRelation }
   | { kind: 'updateRelation'; id: RelationId; patch: RelationPatch }
   | { kind: 'removeRelation'; id: RelationId }
+  | { kind: 'addArea'; canvasId: CanvasId; area: CanvasArea }
+  | { kind: 'updateArea'; canvasId: CanvasId; id: AreaId; patch: AreaPatch }
+  | { kind: 'removeArea'; canvasId: CanvasId; id: AreaId }
+  | { kind: 'addNote'; canvasId: CanvasId; note: CanvasNote }
+  | { kind: 'updateNote'; canvasId: CanvasId; id: NoteId; patch: NotePatch }
+  | { kind: 'removeNote'; canvasId: CanvasId; id: NoteId }
   | { kind: 'setWorktree'; worktree: WorktreeMeta }
   | { kind: 'removeWorktree'; id: WorktreeId }
 

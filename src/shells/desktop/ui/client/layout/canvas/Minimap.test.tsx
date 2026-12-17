@@ -26,7 +26,7 @@ function documentWithNodes(): WorkspaceDocument {
     rect: { origin: { x, y: 0 }, size: { width: 600, height: 400 } },
     dock: { kind: 'stack' as const, id: `stack-${id}`, panels: [panel] },
   })
-  doc.canvases.c = { id: 'c', nodes: { one: node('one', 0, 'editor'), two: node('two', 700, 'review') } }
+  doc.canvases.c = { id: 'c', nodes: { one: node('one', 0, 'editor'), two: node('two', 700, 'review') }, areas: {}, notes: {} }
   return doc
 }
 

@@ -3,7 +3,7 @@
 
 import { dockPanels, findStack, visitDock, type DockNode } from './dock'
 import { MAIN_WINDOW, type WorkspaceDocument } from './schema'
-import { checkDock, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect } from './validate'
+import { checkArea, checkDock, checkNote, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect } from './validate'
 
 export const DOCUMENT_FILE_VERSION = 1
 
@@ -88,7 +88,18 @@ export function validateDocument(value: unknown): string | null {
   }
   const seenNodes = new Set<string>()
   for (const [id, canvas] of Object.entries(doc.canvases)) {
-    if (!isObject(canvas) || canvas.id !== id || !isObject(canvas.nodes)) return `canvas ${id} is malformed`
+    if (!isObject(canvas) || canvas.id !== id || !isObject(canvas.nodes) || !isObject(canvas.areas) || !isObject(canvas.notes)
+      || Object.keys(canvas).length !== 4) return `canvas ${id} is malformed`
+    for (const [itemId, area] of Object.entries(canvas.areas)) {
+      const problem = checkArea(area)
+      if (problem) return `area ${itemId}: ${problem}`
+      if (area.id !== itemId) return `area ${itemId} is filed under the wrong key`
+    }
+    for (const [itemId, note] of Object.entries(canvas.notes)) {
+      const problem = checkNote(note)
+      if (problem) return `note ${itemId}: ${problem}`
+      if (note.id !== itemId) return `note ${itemId} is filed under the wrong key`
+    }
     if (!canvasPanels.has(id)) return `canvas ${id} has no canvas panel`
     for (const [nodeId, node] of Object.entries(canvas.nodes)) {
       if (!isObject(node) || node.id !== nodeId || !isRect(node.rect) || !node.dock) return `node ${nodeId} is malformed`

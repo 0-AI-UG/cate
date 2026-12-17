@@ -15,6 +15,8 @@ export type SplitId = string
 export type RelationId = string
 export type WorktreeId = string
 export type ClientId = string
+export type AreaId = string
+export type NoteId = string
 
 /** The id of the one main window every document has. */
 export const MAIN_WINDOW: WindowId = 'main'
@@ -57,12 +59,38 @@ export interface CanvasNode {
   dock: DockNode
 }
 
-/** A canvas: its nodes, placed with `workspace/canvas` geometry. */
+/** A titled region of a canvas. What is in it is derived from position
+ *  (`areaAt`, `workspace/canvas`), never stored. */
+export interface CanvasArea {
+  id: AreaId
+  rect: Rect
+  title: string
+  /** A worktree palette color; absent draws the worktree's or a neutral one. */
+  color?: string
+  /** New panels created inside start in this worktree. */
+  worktreeId?: WorktreeId
+}
+
+/** A short text on a canvas. */
+export interface CanvasNote {
+  id: NoteId
+  rect: Rect
+  text: string
+  /** A worktree palette color; absent draws the default note color. */
+  color?: string
+  /** Who wrote it: a person's device name or an agent's panel title. */
+  author?: string
+}
+
+/** A canvas: its nodes, placed with `workspace/canvas` geometry, its areas
+ *  and its notes. */
 export interface CanvasModel {
   id: CanvasId
   /** In creation order: the last node is the newest. Stacking order is
    *  client state. */
   nodes: Record<NodeId, CanvasNode>
+  areas: Record<AreaId, CanvasArea>
+  notes: Record<NoteId, CanvasNote>
 }
 
 export type RelationSide = 'top' | 'right' | 'bottom' | 'left'

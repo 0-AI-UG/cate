@@ -21,6 +21,7 @@ import {
   type SplitSide,
 } from './dock'
 import { opChanges, type DocBatch, type DocChange, type DocOp, type PanelPatch, type PlaceTarget, type RelationPatch } from './ops'
+import type { CanvasModel } from './schema'
 import { docIndex, dockOf, isCanvasDock, placementOf } from './placement'
 import { documentOrder } from './selectors'
 import type { PanelId, WorkspaceDocument } from './schema'
@@ -106,6 +107,15 @@ function unchangedPart(now: Doc, after: Doc, change: DocChange): DocChange | nul
       const id = change.kind === 'setWorktree' ? change.worktree.id : change.id
       return jsonEqual(now.worktrees[id], after.worktrees[id]) ? change : null
     }
+    case 'updateArea':
+    case 'updateNote': {
+      const key = change.kind === 'updateArea' ? 'areas' : 'notes'
+      const a = after.canvases[change.canvasId]?.[key][change.id] as unknown as Record<string, unknown> | undefined
+      const n = now.canvases[change.canvasId]?.[key][change.id] as unknown as Record<string, unknown> | undefined
+      if (!a || !n) return change
+      const patch = Object.fromEntries(Object.entries(change.patch).filter(([field]) => jsonEqual(n[field] ?? null, a[field] ?? null)))
+      return Object.keys(patch).length ? { ...change, patch } as DocChange : null
+    }
     default:
       return change
   }
@@ -159,6 +169,18 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
     }
     case 'removeRelation':
       return [{ kind: 'addRelation', relation: before.relations[change.id] }]
+    case 'addArea':
+      return [{ kind: 'removeArea', canvasId: change.canvasId, id: change.area.id }]
+    case 'removeArea':
+      return [{ kind: 'addArea', canvasId: change.canvasId, area: before.canvases[change.canvasId].areas[change.id] }]
+    case 'updateArea':
+      return [{ kind: 'updateArea', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'areas', change.id, change.patch) }]
+    case 'addNote':
+      return [{ kind: 'removeNote', canvasId: change.canvasId, id: change.note.id }]
+    case 'removeNote':
+      return [{ kind: 'addNote', canvasId: change.canvasId, note: before.canvases[change.canvasId].notes[change.id] }]
+    case 'updateNote':
+      return [{ kind: 'updateNote', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'notes', change.id, change.patch) }]
     case 'setWorktree': {
       const old = before.worktrees[change.worktree.id]
       return [old ? { kind: 'setWorktree', worktree: old } : { kind: 'removeWorktree', id: change.worktree.id }]
@@ -166,6 +188,13 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
     case 'removeWorktree':
       return [{ kind: 'setWorktree', worktree: before.worktrees[change.id] }]
   }
+}
+
+/** The values `patch` overwrote in an area or note, null for fields it lacked. */
+function oldValues(canvas: CanvasModel, key: 'areas' | 'notes', id: string, patch: object): Record<string, never> {
+  const old = canvas[key][id] as unknown as Record<string, unknown>
+  return Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)
+    .map(([field]) => [field, old[field] ?? null])) as Record<string, never>
 }
 
 /** Put `panels` back where they were in `before`: re-add them (`add`) or move
