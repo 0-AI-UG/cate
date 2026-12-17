@@ -89,7 +89,7 @@ describe.runIf(process.platform === 'win32')('runtime child processes on Windows
       { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/).filter(Boolean)
     // The keep-awake helper and the usage probe.
     expect(consoles).toHaveLength(2)
-    expect(consoles.filter((line) => line.endsWith('visible'))).toEqual([])
-    expect(existsSync(marker)).toBe(false)
+    expect({ visible: consoles.filter((line) => line.endsWith('visible')), watchmanProbed: existsSync(marker) })
+      .toEqual({ visible: [], watchmanProbed: false })
   }, 60_000)
 })
