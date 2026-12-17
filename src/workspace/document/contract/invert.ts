@@ -220,6 +220,13 @@ function restore(before: Doc, after: Doc, panels: Set<PanelId>, mode: 'add' | 'm
     for (const relation of Object.values(before.relations)) {
       if (panels.has(relation.fromPanelId) || panels.has(relation.toPanelId)) push({ kind: 'addRelation', relation })
     }
+    // A canvas panel brought back gets its areas and notes back.
+    for (const id of panels) {
+      const canvas = before.panels[id].canvasId !== undefined ? before.canvases[before.panels[id].canvasId!] : undefined
+      if (!canvas) continue
+      for (const area of Object.values(canvas.areas)) push({ kind: 'addArea', canvasId: canvas.id, area })
+      for (const note of Object.values(canvas.notes)) push({ kind: 'addNote', canvasId: canvas.id, note })
+    }
   }
   return changes
 }

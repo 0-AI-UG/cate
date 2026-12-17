@@ -228,7 +228,8 @@ function replacePanel(doc: Doc, record: PanelRecord): Doc {
   if (old.canvasId !== undefined) {
     const canvasId = old.canvasId
     if (record.canvasId === canvasId) return next
-    if (Object.keys(doc.canvases[canvasId].nodes).length > 0) rejected('only an empty canvas panel can be replaced')
+    const canvas = doc.canvases[canvasId]
+    if ([canvas.nodes, canvas.areas, canvas.notes].some((items) => Object.keys(items).length > 0)) rejected('only an empty canvas panel can be replaced')
     const { [canvasId]: _removed, ...canvases } = next.canvases
     next = { ...next, canvases }
   }

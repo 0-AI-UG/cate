@@ -52,6 +52,25 @@ describe('areas and notes in the document', () => {
     expect(doc.canvases[C]).toMatchObject({ areas: {}, notes: {} })
   })
 
+  it('brings a removed canvas back with its areas and notes on undo', () => {
+    const doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600) }, { kind: 'addNote', canvasId: C, note: note('n', 10, 10) })
+    const change: DocChange = { kind: 'removePanels', ids: ['cv'] }
+    const removed = ok(doc, change)
+    expect(removed.canvases[C]).toBeUndefined()
+    let id = 0
+    const restored = ok(removed, ...invertOp(doc, change, () => `new-${id++}`))
+    expect(restored.canvases[C].areas).toEqual(doc.canvases[C].areas)
+    expect(restored.canvases[C].notes).toEqual(doc.canvases[C].notes)
+  })
+
+  it('replaces a canvas panel only while it holds no nodes, areas or notes', () => {
+    const empty = ok(createDocument(), { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+    const withNote = ok(empty, { kind: 'addNote', canvasId: C, note: note('n', 0, 0) })
+    const record = { id: 'cv', type: 'terminal' as const, title: 't', fields: {} }
+    fails(withNote, { kind: 'replacePanel', record }, 'rejected')
+    ok(empty, { kind: 'replacePanel', record })
+  })
+
   it('refuses unknown canvases and ids, reused ids and bad shapes', () => {
     const doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600) })
     fails(doc, { kind: 'addArea', canvasId: 'nope', area: area('b', 0, 0, 10, 10) }, 'gone')

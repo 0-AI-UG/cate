@@ -140,6 +140,22 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
   if (roll < 83 && detached.length) {
     return { kind: 'closeWindow', windowId: rng.pick(detached).id }
   }
+  const allCanvases = Object.values(doc.canvases)
+  if (roll < 86 && allCanvases.length) {
+    const canvas = rng.pick(allCanvases)
+    const areas = Object.keys(canvas.areas)
+    const notes = Object.keys(canvas.notes)
+    const pick = rng.int(6)
+    if (pick === 0) return { kind: 'addArea', canvasId: canvas.id, area: { id: newId(), rect: randomRect(rng), title: `a${rng.int(9)}`, ...(worktrees.length && rng.chance(0.5) ? { worktreeId: rng.pick(worktrees).id } : {}) } }
+    if (pick === 1) return { kind: 'addNote', canvasId: canvas.id, note: { id: newId(), rect: randomRect(rng), text: `n${rng.int(9)}`, ...(rng.chance(0.5) ? { author: 'x' } : {}) } }
+    if (pick === 2 && areas.length) return { kind: 'updateArea', canvasId: canvas.id, id: rng.pick(areas), patch: rng.pick([{ rect: randomRect(rng) }, { title: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }, { worktreeId: null }]) }
+    if (pick === 3 && notes.length) return { kind: 'updateNote', canvasId: canvas.id, id: rng.pick(notes), patch: rng.pick([{ rect: randomRect(rng) }, { text: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }]) }
+    if (pick === 4) return { kind: 'removeArea', canvasId: canvas.id, id: areas.length ? rng.pick(areas) : 'no-such-area' }
+    return { kind: 'removeNote', canvasId: canvas.id, id: notes.length ? rng.pick(notes) : 'no-such-note' }
+  }
+  if (roll < 87 && detached.length) {
+    return { kind: 'closeWindow', windowId: rng.pick(detached).id }
+  }
   if (roll < 88) {
     return {
       kind: 'addRelation',
