@@ -62,18 +62,18 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
     const { worldMinX, worldMinY, scale } = layoutRef.current
     const rect = minimapRef.current.getBoundingClientRect()
 
-    const navigate = (clientX: number, clientY: number) => {
-      const state = canvasApi.getState()
-      const canvasX = (clientX - rect.left - MINIMAP_PADDING) / scale + worldMinX
-      const canvasY = (clientY - rect.top - MINIMAP_PADDING) / scale + worldMinY
-      state.setViewportOffset({
-        x: state.containerSize.width / 2 - canvasX * state.zoomLevel,
-        y: state.containerSize.height / 2 - canvasY * state.zoomLevel,
-      })
+    // A click glides there like any camera move; a drag then follows the
+    // pointer directly.
+    const navigate = (clientX: number, clientY: number, instant: boolean) => {
+      const center = {
+        x: (clientX - rect.left - MINIMAP_PADDING) / scale + worldMinX,
+        y: (clientY - rect.top - MINIMAP_PADDING) / scale + worldMinY,
+      }
+      canvasApi.getState().moveCamera({ center }, { instant })
     }
 
-    navigate(e.clientX, e.clientY)
-    const handleMove = (ev: MouseEvent) => navigate(ev.clientX, ev.clientY)
+    navigate(e.clientX, e.clientY, false)
+    const handleMove = (ev: MouseEvent) => navigate(ev.clientX, ev.clientY, true)
     const handleUp = () => {
       window.removeEventListener('mousemove', handleMove)
       window.removeEventListener('mouseup', handleUp)

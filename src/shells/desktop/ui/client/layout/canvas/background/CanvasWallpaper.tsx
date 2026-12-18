@@ -86,7 +86,11 @@ function CanvasWallpaper() {
     shift = fitShift(shift, initial.zoomLevel, initial.containerSize)
     apply(initial.zoomLevel)
     return store.subscribe((state, prev) => {
-      if (state.zoomLevel !== prev.zoomLevel || state.viewportOffset !== prev.viewportOffset) {
+      // Off screen nothing moves; a camera that lands as the canvas shows
+      // did not move on screen either.
+      if (!(state.containerSize.width > 0 && state.containerSize.height > 0)) return
+      const wasShown = prev.containerSize.width > 0 && prev.containerSize.height > 0
+      if (wasShown && (state.zoomLevel !== prev.zoomLevel || state.viewportOffset !== prev.viewportOffset)) {
         shift = followView(
           shift,
           { zoom: prev.zoomLevel, offset: prev.viewportOffset },

@@ -32,7 +32,7 @@ export {
 } from './store'
 export { canvasViewFor, setCanvasAnimations, resetCanvasViews } from './registry'
 export { focusedNodeId, isGroupDragMember, isSelected, withLead } from './selection'
-export { ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT, PAN_STEP, NODE_CORNER_RADIUS, clampZoom } from './constants'
+export { ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT, ZOOM_STEP, PAN_STEP, NODE_CORNER_RADIUS, clampZoom } from './constants'
 export {
   canvasHost,
   panelDefinition,

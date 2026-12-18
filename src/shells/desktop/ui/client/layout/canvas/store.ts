@@ -50,8 +50,7 @@ import { focusedNodeId, withLead } from './selection'
 import { canMoveNode } from './rules'
 import { releaseCanvasFocus } from './focus'
 import type { LayeredEmphasis, NodeEmphasis } from './emphasis'
-import { zoomEaseForElapsed } from './parts/zoomAnimation'
-import { glideSettled, stepGlide } from './parts/viewportGlide'
+import { cameraOf, cameraSettled, shotOf, stepCamera, STILL, type Camera, type CameraMotion, type Shot } from './parts/camera'
 import { dockLeaf } from '@client/host'
 
 // --- State ---------------------------------------------------------------------
@@ -109,6 +108,10 @@ export interface PanelTargetRequest {
   pick?: boolean
 }
 
+/** A camera position to come back to: the target of a move under way, or,
+ *  with none, the camera exactly as it is (which needs no view size). */
+export type CameraPlace = { shot: Shot } | { camera: Camera }
+
 export interface PendingPanelTarget {
   panelId?: PanelId
   place?: PanelTargetRequest['place']
@@ -120,8 +123,8 @@ export interface PendingPanelTarget {
   freeArmed: boolean
   freeGhost: { point: Point; size: Size } | null
   size: Size
-  prevZoom: number
-  prevOffset: Point
+  /** Where the camera was heading when the request began. */
+  prev: CameraPlace
   onSelected?: (choice: CanvasPanelTargetChoice) => void
   onCancelled: () => void
 }
@@ -153,15 +156,23 @@ export interface CanvasViewState {
 }
 
 export interface CanvasViewActions {
-  // Viewport
-  cancelZoomAnimation(): void
+  // Viewport. Every automatic camera move (reveal, peek, focus, keyboard
+  // navigation, zoom buttons, fit, a panel target) is a `moveCamera`; the
+  // person's own gestures set the camera directly, which ends any move.
+  /** Moves the camera to `to` (a missing field keeps where the camera is
+   *  heading). A move under way bends towards the new target; a view with
+   *  no size yet lands it at once when it gets one. */
+  moveCamera(to: { center?: Point; zoom?: number }, options?: { instant?: boolean }): void
+  /** Where the camera is heading: the target of a move under way, else
+   *  where it is. */
+  cameraHeading(): Shot
+  /** Ends a move under way where it is. */
+  stopCamera(): void
   setZoom(level: number): void
   setViewportOffset(offset: Point): void
   setZoomAndOffset(zoom: number, offset: Point): void
+  /** The view's size; zero while the canvas is not on screen. */
   setContainerSize(size: Size): void
-  zoomAroundCenter(zoom: number): void
-  animateZoomTo(zoom: number): void
-  animateViewportTo(target: Point): void
   canvasToView(point: Point): Point
   viewToCanvas(point: Point): Point
   viewFrame(nodeId: NodeId): Rect | null
@@ -333,12 +344,16 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
   let lastCanvas: CanvasModel | undefined
   let lastPanels: WorkspaceDocument['panels'] | undefined
   let synced = false
-  let zoomRaf = 0
-  let offsetRaf = 0
-  let offsetTarget: Point | null = null
-  let offsetVelocity: Point = { x: 0, y: 0 }
-  /** Where the viewport was before a peek moved it. */
-  let peekOrigin: Point | null = null
+  // The camera move under way (parts/camera.ts): its target and velocity.
+  let cameraRaf = 0
+  let cameraTarget: Shot | null = null
+  let cameraVelocity: CameraMotion['velocity'] = { ...STILL }
+  /** A move asked for while the view had no size: it lands when it has one. */
+  let parkedShot: Shot | null = null
+  /** The view's last size on screen, for a heading while it is hidden. */
+  let lastSize: Size = { width: 0, height: 0 }
+  /** Where the camera was heading before a peek moved it. */
+  let peekOrigin: CameraPlace | null = null
   let pointer: Point | null = null
   let syncDocument: () => void = () => {}
 
@@ -361,16 +376,15 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     return selectionFields(readSelection())
   }
 
-  const cancelZoomAnim = () => {
-    if (zoomRaf) cancelAnimationFrame(zoomRaf)
-    zoomRaf = 0
+  const stopCamera = () => {
+    if (cameraRaf) cancelAnimationFrame(cameraRaf)
+    cameraRaf = 0
+    cameraTarget = null
+    cameraVelocity = { ...STILL }
+    parkedShot = null
   }
-  const cancelOffsetAnim = () => {
-    if (offsetRaf) cancelAnimationFrame(offsetRaf)
-    offsetRaf = 0
-    offsetTarget = null
-    offsetVelocity = { x: 0, y: 0 }
-  }
+  const cameraFields = (camera: Camera): Pick<CanvasViewState, 'zoomLevel' | 'viewportOffset'> =>
+    ({ zoomLevel: camera.zoom, viewportOffset: camera.offset })
 
   const initialViewport = clientState?.getSnapshot().viewports[canvasId]
 
@@ -472,21 +486,73 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       return { nodes: { ...get().nodes, [nodeId]: { ...node, zOrder: z } } }
     }
 
-    const centerOn = (node: ViewNode): Point | null => {
-      const { containerSize: cs, zoomLevel: zoom } = get()
-      if (cs.width <= 0 || cs.height <= 0) return null
-      return {
-        x: cs.width / 2 - (node.origin.x + node.size.width / 2) * zoom,
-        y: cs.height / 2 - (node.origin.y + node.size.height / 2) * zoom,
-      }
+    // --- Camera ---
+    const onScreen = (): boolean => get().containerSize.width > 0 && get().containerSize.height > 0
+    const shotNow = (): Shot => {
+      const s = get()
+      return shotOf({ zoom: s.zoomLevel, offset: s.viewportOffset }, onScreen() ? s.containerSize : lastSize)
     }
-
-    /** Every instant camera move goes through here: a glide or zoom still
-     *  running would otherwise overwrite it on its next frame. */
+    const heading = (): Shot => cameraTarget ?? parkedShot ?? shotNow()
+    const here = (): CameraPlace => {
+      const target = cameraTarget ?? parkedShot
+      if (target) return { shot: target }
+      const s = get()
+      return { camera: { zoom: s.zoomLevel, offset: s.viewportOffset } }
+    }
+    /** The person's own gesture: it sets the camera and ends any move. */
     const jumpCamera = (fields: Partial<CanvasViewState>) => {
-      cancelZoomAnim()
-      cancelOffsetAnim()
+      stopCamera()
       set(fields)
+    }
+    const moveCamera = (to: { center?: Point; zoom?: number }, options?: { instant?: boolean }): void => {
+      const from = heading()
+      const target: Shot = { center: to.center ?? from.center, zoom: clampZoom(to.zoom ?? from.zoom) }
+      if (!onScreen()) {
+        stopCamera()
+        parkedShot = target
+        return
+      }
+      if (options?.instant || typeof requestAnimationFrame !== 'function') {
+        stopCamera()
+        set(cameraFields(cameraOf(target, get().containerSize)))
+        return
+      }
+      parkedShot = null
+      cameraTarget = target
+      if (cameraRaf) return
+      let lastFrameAt = performance.now()
+      const tick = (now: number) => {
+        cameraRaf = 0
+        const t = cameraTarget
+        if (!t) return
+        const size = get().containerSize
+        const next = stepCamera({ shot: shotNow(), velocity: cameraVelocity }, t, now - lastFrameAt)
+        lastFrameAt = now
+        if (cameraSettled(next, t, size)) {
+          stopCamera()
+          set(cameraFields(cameraOf(t, size)))
+          return
+        }
+        cameraVelocity = next.velocity
+        set(cameraFields(cameraOf(next.shot, size)))
+        cameraRaf = requestAnimationFrame(tick)
+      }
+      cameraRaf = requestAnimationFrame(tick)
+    }
+    /** Back to `place`: an exact camera is set as it is when nothing on
+     *  screen would show the move. */
+    const goBack = (place: CameraPlace, options?: { instant?: boolean }): void => {
+      if ('shot' in place) return moveCamera(place.shot, options)
+      if (options?.instant || !onScreen()) return jumpCamera(cameraFields(place.camera))
+      moveCamera(shotOf(place.camera, get().containerSize))
+    }
+    const zoomOfPlace = (place: CameraPlace): number => ('shot' in place ? place.shot.zoom : place.camera.zoom)
+    const centerOf = (r: Rect): Point => ({ x: r.origin.x + r.size.width / 2, y: r.origin.y + r.size.height / 2 })
+    /** Moves the camera to frame `rects`, at most at `maxZoom`. */
+    const frame = (rects: readonly Rect[], padding: number, maxZoom: number): void => {
+      const size = get().containerSize
+      const fit = fitRects(rects, size, padding, maxZoom)
+      if (fit) moveCamera(shotOf(fit, size))
     }
 
     const liveNodes = (): ViewNode[] => Object.values(get().nodes).filter((n) => n.animationState !== 'exiting')
@@ -503,47 +569,43 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     // --- Panel target helpers ---
     const planFor = (size: Size, pick?: boolean): PlacementPlan => {
       const s = get()
-      const viewport = { offset: s.viewportOffset, zoom: s.zoomLevel, containerSize: s.containerSize }
+      // Where the person will be looking: a move under way counts as done.
+      const camera = cameraOf(heading(), s.containerSize)
+      const viewport = { offset: camera.offset, zoom: camera.zoom, containerSize: s.containerSize }
       return planPlacement(liveBoxes(), size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, pick })
     }
     const existingRects = (pending: PendingPanelTarget): Rect[] => {
       const { nodes } = get()
       return [...new Set(pending.existing.map((c) => c.nodeId))].flatMap((id) => (nodes[id] ? [nodes[id].rect] : []))
     }
-    const fitCamera = (candidates: PlacementCandidate[], existing: Rect[]): { zoom: number; offset: Point } => {
+    /** The shot that shows every choice of a target request (never zooming in). */
+    const fitShot = (candidates: PlacementCandidate[], existing: Rect[]): Shot => {
       const s = get()
       const rects: Rect[] = [...candidates.map((c) => ({ origin: c.point, size: c.size })), ...existing]
       if (candidates.length > 0) {
         const focused = focusedNodeId(s)
         if (focused && s.nodes[focused]) rects.push(s.nodes[focused].rect)
       }
-      const fit = fitRects(rects, s.containerSize, 80, ZOOM_MAX, s.zoomLevel)
-      return fit ?? { zoom: s.zoomLevel, offset: s.viewportOffset }
+      const from = heading()
+      const fit = fitRects(rects, s.containerSize, 80, ZOOM_MAX, from.zoom)
+      return fit ? shotOf(fit, s.containerSize) : from
     }
-    /** Ends a target request: the camera goes back to where it was, or, at
-     *  that zoom, centres `spot` (a new node the creator places). */
+    /** Ends a target request: the camera goes back to where it was heading,
+     *  or, at that zoom, centres `spot` (where a new node goes). */
     const endTarget = (pending: PendingPanelTarget, spot?: Rect) => {
-      const zoom = pending.prevZoom
-      const { containerSize: cs } = get()
-      const offset = spot && cs.width > 0 && cs.height > 0
-        ? {
-            x: cs.width / 2 - (spot.origin.x + spot.size.width / 2) * zoom,
-            y: cs.height / 2 - (spot.origin.y + spot.size.height / 2) * zoom,
-          }
-        : pending.prevOffset
-      jumpCamera({ pendingPanelTarget: null, zoomLevel: zoom, viewportOffset: offset })
+      set({ pendingPanelTarget: null })
+      if (spot) moveCamera({ center: centerOf(spot), zoom: zoomOfPlace(pending.prev) })
+      else goBack(pending.prev)
     }
+    // A new spot ends centred on it, whoever creates the panel: the camera
+    // heads straight to where the creator (or the caller's reveal) centres it.
     const finishNewTarget = (pending: PendingPanelTarget, point: Point, size: Size): NodeId | null => {
-      if (pending.place) {
-        endTarget(pending, { origin: point, size })
-        return pending.place(point, size)
-      }
-      endTarget(pending)
+      endTarget(pending, { origin: point, size })
+      if (pending.place) return pending.place(point, size)
       pending.onSelected?.({ kind: 'new', point, size })
       return null
     }
     const beginTarget = (request: PanelTargetRequest & { size: Size }, candidates: PlacementCandidate[]): boolean => {
-      const s = get()
       const nodes = liveNodes()
       const existing = request.availability !== 'new'
         ? request.existing.flatMap((c) => {
@@ -563,17 +625,17 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         freeArmed: false,
         freeGhost: null,
         size: request.size,
-        prevZoom: s.zoomLevel,
-        // Back to where a glide in progress was heading, not where it was.
-        prevOffset: offsetTarget ?? s.viewportOffset,
+        // Back to where a move under way was heading, not where it was.
+        prev: here(),
         onSelected: request.onSelected,
         onCancelled: request.onCancelled,
       }
-      const camera = fitCamera(candidates, existingRects(pending))
+      const shot = fitShot(candidates, existingRects(pending))
       // The request owns the camera until it ends: a peek in progress does
       // not glide back over it.
       peekOrigin = null
-      jumpCamera({ pendingPanelTarget: pending, zoomLevel: camera.zoom, viewportOffset: camera.offset })
+      set({ pendingPanelTarget: pending })
+      moveCamera(shot)
       return true
     }
 
@@ -606,16 +668,22 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       emphasis: {},
 
       // --- Viewport ---
-      cancelZoomAnimation: cancelZoomAnim,
+      moveCamera(to, moveOptions) {
+        // A move from outside (zoom, the minimap) ends keyboard-navigation
+        // mode, as a pan does; keyboard navigation moves the camera itself.
+        if (get().suppressAutoFocus) set({ suppressAutoFocus: false })
+        moveCamera(to, moveOptions)
+      },
+      cameraHeading: heading,
+      stopCamera,
 
       setZoom(level) {
-        set({ zoomLevel: clampZoom(level) })
+        jumpCamera({ zoomLevel: clampZoom(level) })
       },
 
       setViewportOffset(offset) {
         // A manual pan interrupts a keyboard glide and resumes auto-focus.
-        cancelOffsetAnim()
-        set(get().suppressAutoFocus ? { viewportOffset: offset, suppressAutoFocus: false } : { viewportOffset: offset })
+        jumpCamera(get().suppressAutoFocus ? { viewportOffset: offset, suppressAutoFocus: false } : { viewportOffset: offset })
       },
 
       setZoomAndOffset(zoom, offset) {
@@ -625,84 +693,24 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       setContainerSize(size) {
         const previous = get().containerSize
         if (previous.width === size.width && previous.height === size.height) return
-        set({ containerSize: size })
+        const shown = size.width > 0 && size.height > 0
+        if (!shown && cameraTarget) {
+          const target = cameraTarget
+          stopCamera()
+          parkedShot = target
+        }
+        if (shown) lastSize = size
+        // A move asked for while hidden lands as the view shows: there is
+        // nothing on screen to move from.
+        const parked = shown ? parkedShot : null
+        if (parked) {
+          parkedShot = null
+          set({ containerSize: size, ...cameraFields(cameraOf(parked, size)) })
+        } else {
+          set({ containerSize: size })
+        }
         // A canvas revealed after a target request refits once it has a size.
-        if (size.width > 0 && size.height > 0) get().refreshPlacement()
-      },
-
-      zoomAroundCenter(zoom) {
-        const s = get()
-        const clamped = clampZoom(zoom)
-        if (clamped === s.zoomLevel) return
-        const cs = s.containerSize
-        if (cs.width === 0 || cs.height === 0) {
-          set({ zoomLevel: clamped })
-          return
-        }
-        const center = { x: cs.width / 2, y: cs.height / 2 }
-        const anchor = viewToCanvasPoint(center, s.zoomLevel, s.viewportOffset)
-        set({
-          zoomLevel: clamped,
-          suppressAutoFocus: false,
-          viewportOffset: { x: center.x - anchor.x * clamped, y: center.y - anchor.y * clamped },
-        })
-      },
-
-      animateZoomTo(targetZoom) {
-        cancelZoomAnim()
-        cancelOffsetAnim()
-        if (get().suppressAutoFocus) set({ suppressAutoFocus: false })
-        const target = clampZoom(targetZoom)
-        let lastFrameAt = performance.now()
-        const step = (zoom: number) => {
-          const s = get()
-          const cx = (s.containerSize.width || window.innerWidth) / 2
-          const cy = (s.containerSize.height || window.innerHeight) / 2
-          const anchor = viewToCanvasPoint({ x: cx, y: cy }, s.zoomLevel, s.viewportOffset)
-          set({ zoomLevel: zoom, viewportOffset: { x: cx - anchor.x * zoom, y: cy - anchor.y * zoom } })
-        }
-        const tick = (now: number) => {
-          const diff = target - get().zoomLevel
-          if (Math.abs(diff) < 0.001) {
-            step(target)
-            zoomRaf = 0
-            return
-          }
-          const ease = zoomEaseForElapsed(now - lastFrameAt)
-          lastFrameAt = now
-          step(get().zoomLevel + diff * ease)
-          zoomRaf = requestAnimationFrame(tick)
-        }
-        zoomRaf = requestAnimationFrame(tick)
-      },
-
-      animateViewportTo(target) {
-        // A pan and a zoom recentre must not both drive the offset.
-        cancelZoomAnim()
-        offsetTarget = target
-        if (typeof requestAnimationFrame !== 'function') {
-          offsetRaf = 0
-          offsetTarget = null
-          set({ viewportOffset: target })
-          return
-        }
-        if (offsetRaf) return
-        let lastFrameAt = performance.now()
-        const tick = (now: number) => {
-          const t = offsetTarget
-          if (!t) { offsetRaf = 0; return }
-          const next = stepGlide({ position: get().viewportOffset, velocity: offsetVelocity }, t, now - lastFrameAt)
-          lastFrameAt = now
-          if (glideSettled(next, t)) {
-            set({ viewportOffset: { x: t.x, y: t.y } })
-            cancelOffsetAnim()
-            return
-          }
-          offsetVelocity = next.velocity
-          set({ viewportOffset: next.position })
-          offsetRaf = requestAnimationFrame(tick)
-        }
-        offsetRaf = requestAnimationFrame(tick)
+        if (shown) get().refreshPlacement()
       },
 
       canvasToView(point) {
@@ -726,8 +734,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       zoomToFit() {
-        const fit = fitRects(liveNodes().map((n) => n.rect), get().containerSize, 60, ZOOM_MAX)
-        if (fit) jumpCamera({ zoomLevel: fit.zoom, viewportOffset: fit.offset })
+        frame(liveNodes().map((n) => n.rect), 60, ZOOM_MAX)
       },
 
       zoomToSelection() {
@@ -743,8 +750,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         }
         // Cap a single node so a small panel is not blown up.
         const maxZoom = target.length === 1 ? Math.min(ZOOM_MAX, 1.5) : ZOOM_MAX
-        const fit = fitRects(target.map((n) => n.rect), s.containerSize, 60, maxZoom)
-        if (fit) jumpCamera({ zoomLevel: fit.zoom, viewportOffset: fit.offset })
+        frame(target.map((n) => n.rect), 60, maxZoom)
       },
 
       // --- Geometry ---
@@ -817,26 +823,22 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         // source panel the request came from) must not glide away from it.
         if (get().pendingPanelTarget) return
         peekOrigin = null
-        const offset = centerOn(get().nodes[nodeId])
-        if (offset) get().animateViewportTo(offset)
+        moveCamera({ center: centerOf(get().nodes[nodeId].rect) })
       },
 
       peek(nodeId, options) {
         const node = nodeId ? get().nodes[nodeId] : undefined
         if (node) {
           // Moving from one peeked node to the next keeps the first origin.
-          peekOrigin ??= offsetTarget ?? get().viewportOffset
+          peekOrigin ??= here()
           get().setNodeEmphasis('peek', 'peek', [node.id])
-          const offset = centerOn(node)
-          if (offset) get().animateViewportTo(offset)
+          moveCamera({ center: centerOf(node.rect) })
           return
         }
         get().setNodeEmphasis('peek', 'peek', [])
         const origin = peekOrigin
         peekOrigin = null
-        if (!origin) return
-        if (options?.instant) get().setViewportOffset(origin)
-        else get().animateViewportTo(origin)
+        if (origin) goBack(origin, options)
       },
 
       moveToFront(nodeId) {
@@ -980,21 +982,20 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         // arrow keeps navigating; the viewport glides to centre it.
         const raised = raise(best.id)
         set({ ...(raised ?? {}), ...writeSelection([best.id], false), suppressAutoFocus: true })
-        const offset = centerOn(get().nodes[best.id])
-        if (offset) get().animateViewportTo(offset)
+        moveCamera({ center: centerOf(get().nodes[best.id].rect) })
       },
 
       panViewport(dir) {
         if (!get().suppressAutoFocus) set({ suppressAutoFocus: true })
-        // Stack from the glide target so repeated presses do not chase it.
-        const o = offsetTarget ?? get().viewportOffset
-        // The camera moves in the arrow's direction, so content moves the other way.
-        const target =
-          dir === 'up' ? { x: o.x, y: o.y + PAN_STEP }
-          : dir === 'down' ? { x: o.x, y: o.y - PAN_STEP }
-          : dir === 'left' ? { x: o.x + PAN_STEP, y: o.y }
-          : { x: o.x - PAN_STEP, y: o.y }
-        get().animateViewportTo(target)
+        // Stack from the heading so repeated presses do not chase it.
+        const { center: c, zoom } = heading()
+        const step = PAN_STEP / zoom
+        const center =
+          dir === 'up' ? { x: c.x, y: c.y - step }
+          : dir === 'down' ? { x: c.x, y: c.y + step }
+          : dir === 'left' ? { x: c.x - step, y: c.y }
+          : { x: c.x + step, y: c.y }
+        moveCamera({ center })
       },
 
       // --- Arrangement ---
@@ -1050,8 +1051,8 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const plan = pending.availability === 'existing' ? null : planFor(pending.size)
         const candidates = plan?.kind === 'pick' ? plan.candidates : []
         if (candidates.length === 0 && pending.existing.length === 0) return
-        const camera = fitCamera(candidates, existingRects(pending))
-        jumpCamera({ pendingPanelTarget: { ...pending, candidates, hoveredIndex: null }, zoomLevel: camera.zoom, viewportOffset: camera.offset })
+        set({ pendingPanelTarget: { ...pending, candidates, hoveredIndex: null } })
+        moveCamera(fitShot(candidates, existingRects(pending)))
       },
 
       setFreeArmed(armed) {
@@ -1122,8 +1123,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       dispose() {
-        cancelZoomAnim()
-        cancelOffsetAnim()
+        stopCamera()
         stopDocument()
         flushViewport()
         if (typeof window !== 'undefined') window.removeEventListener('pagehide', flushViewport)
