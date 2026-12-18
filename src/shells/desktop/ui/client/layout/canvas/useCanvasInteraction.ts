@@ -106,7 +106,7 @@ export function useCanvasInteraction(
   // Helper: fully stop any in-flight zoom/pan animations and reset interaction
   // refs. Called on unmount AND when a dock-drag begins, so canvas state can't
   // continue mutating while the user is repositioning a panel via docking.
-  const cancelAllAnimations = useCallback(() => {
+  const cancelGestures = useCallback(() => {
     if (cancelInertia.current) {
       cancelInertia.current()
       cancelInertia.current = null
@@ -137,19 +137,15 @@ export function useCanvasInteraction(
     if (dragPanRaf.current) cancelAnimationFrame(dragPanRaf.current)
     dragPanRaf.current = 0
     dragPanDelta.current = { x: 0, y: 0 }
-    // Also stop the canvas store's own animateZoomTo rAF: it lives in a
-    // module-level variable inside the canvas view store (not in this hook's refs),
-    // so cancelling our local zoom rAF doesn't reach it. If a toolbar zoom or
-    // keyboard shortcut kicked it off and a dock-drag begins mid-flight,
-    // the world transform would keep scaling and the dimmed source would
-    // appear to "scale with movement" even though nothing's resizing it.
-    canvasStoreApi.getState().cancelZoomAnimation()
-  }, [canvasStoreApi])
+  }, [])
 
-  // Cancel animations on unmount to avoid memory leaks
-  useEffect(() => {
-    return cancelAllAnimations
-  }, [cancelAllAnimations])
+  // Unmounting hides the canvas. Its store keeps any camera destination.
+  useEffect(() => cancelGestures, [cancelGestures])
+
+  const cancelAllAnimations = useCallback(() => {
+    cancelGestures()
+    canvasStoreApi.getState().stopCamera()
+  }, [cancelGestures, canvasStoreApi])
 
   // When a dock-aware drag begins, immediately stop any zoom/pan momentum so
   // the canvas isn't simultaneously moving + the user is dragging a tab.
@@ -222,12 +218,12 @@ export function useCanvasInteraction(
       e.preventDefault()
       e.stopPropagation()
 
-      // Cancel any inertia / toolbar zoom animation when a zoom starts
+      // A zoom gesture ends any inertia and camera move
       if (cancelInertia.current) {
         cancelInertia.current()
         cancelInertia.current = null
       }
-      canvasStoreApi.getState().cancelZoomAnimation()
+      canvasStoreApi.getState().stopCamera()
 
       const rect = canvasRef.current?.getBoundingClientRect()
       if (!rect) return
