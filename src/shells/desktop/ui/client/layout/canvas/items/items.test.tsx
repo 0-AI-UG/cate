@@ -158,3 +158,17 @@ it('adds a note at a point and an area around the selection, then edits them', (
 vi.mock('../../../../services/agents/useAgentPanels', () => ({
   useAgentPanels: <T,>(_ws: string, select: (states: Record<string, never>) => T) => select({}),
 }))
+
+it('takes focus off the focused panel while an item is edited, so a terminal cannot take it back', () => {
+  mount(seed({ kind: 'addNote', canvasId: C, note }))
+  act(() => view.getState().focusNode('n1'))
+  expect(clientStateFor(WS)!.getSnapshot().focusedPanelId).toBe('agent')
+  act(() => useItemGesture.getState().setEditing({ kind: 'note', id: 'n' }))
+  expect(clientStateFor(WS)!.getSnapshot().focusedPanelId).toBe('canvas-panel')
+  expect(document.activeElement?.tagName).toBe('TEXTAREA')
+  // Focused by the client alone (a new terminal), with no lead node.
+  act(() => useItemGesture.getState().setEditing(null))
+  act(() => clientStateFor(WS)!.focus('agent'))
+  act(() => useItemGesture.getState().setEditing({ kind: 'note', id: 'n' }))
+  expect(clientStateFor(WS)!.getSnapshot().focusedPanelId).toBe('canvas-panel')
+})

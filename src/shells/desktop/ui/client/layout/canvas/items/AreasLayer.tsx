@@ -18,7 +18,7 @@ import { useAgentPanels } from '../../../../services/agents/useAgentPanels'
 import { Tooltip } from '../../../../kernel/interaction'
 import { useCanvasViewStore } from '../context'
 import { canMoveNode } from '../rules'
-import { endEditing, resizedRect, trackDrag, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
+import { endEditing, resizedRect, trackDrag, useItemEditing, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
 import { openAreaChanges } from '@panels/review/client'
 
 export const AREA_HEADER_HEIGHT = 32
@@ -73,7 +73,7 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
 
   const offset = useMoveOffset(canvasId, 'area', area.id)
   const resizing = useItemGesture((s) => s.resizing?.kind === 'area' && s.resizing.id === area.id ? s.resizing.rect : null)
-  const editing = useItemGesture((s) => s.editing?.kind === 'area' && s.editing.id === area.id)
+  const editing = useItemEditing('area', area.id)
   const rect = resizing ?? area.rect
   const x = rect.origin.x + (offset?.dx ?? 0)
   const y = rect.origin.y + (offset?.dy ?? 0)

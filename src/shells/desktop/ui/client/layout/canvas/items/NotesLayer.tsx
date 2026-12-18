@@ -13,7 +13,7 @@ import { worktreeColor, worktreePalette } from '@workspace/repository/contract'
 import { useDocument } from '../../../document'
 import { useTheme } from '../../../../workspace/repository/colors'
 import { useCanvasViewStore } from '../context'
-import { endEditing, resizedRect, trackDrag, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
+import { endEditing, resizedRect, trackDrag, useItemEditing, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
 
 const NOTE_MIN = { width: 120, height: 60 }
 
@@ -34,7 +34,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
   const theme = useTheme()
   const offset = useMoveOffset(canvasId, 'note', note.id)
   const resizing = useItemGesture((s) => s.resizing?.kind === 'note' && s.resizing.id === note.id ? s.resizing.rect : null)
-  const editing = useItemGesture((s) => s.editing?.kind === 'note' && s.editing.id === note.id)
+  const editing = useItemEditing('note', note.id)
   const rect = resizing ?? note.rect
   const color = worktreeColor(note.color, theme) ?? 'var(--activity-orange)'
 

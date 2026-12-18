@@ -8,6 +8,9 @@ import { create } from 'zustand'
 import { snapScalar, CANVAS_GRID_SIZE, type Rect } from '@workspace/canvas/contract'
 import { pinDocumentCursor } from '../../drag'
 import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
+import { clientStateFor, documentStoreFor } from '@client/document'
+import { useCanvasViewStore } from '../context'
+import { releaseCanvasFocus } from '../focus'
 
 export type CanvasItemKind = 'area' | 'note'
 
@@ -82,6 +85,23 @@ export function resizedRect(rect: Rect, dx: number, dy: number, min: { width: nu
     origin: rect.origin,
     size: { width: Math.max(min.width, rect.size.width + dx), height: Math.max(min.height, rect.size.height + dy) },
   }
+}
+
+/** Whether `id` is being edited. While it is, no node of the canvas is
+ *  focused (9.3 focus flows canvas to client), so a focused terminal does not
+ *  take keys, or DOM focus, back from the text field. */
+export function useItemEditing(kind: CanvasItemKind, id: string): boolean {
+  const store = useCanvasViewStore()
+  const editing = useItemGesture((s) => s.editing?.kind === kind && s.editing.id === id)
+  useEffect(() => {
+    if (!editing) return
+    const { workspaceId, canvasId, unfocus } = store.getState()
+    unfocus()
+    const doc = documentStoreFor(workspaceId)?.getSnapshot()
+    const clientState = clientStateFor(workspaceId)
+    if (doc && clientState) releaseCanvasFocus(doc, canvasId, clientState)
+  }, [editing, store])
+  return editing
 }
 
 /** Ends editing `id`; false when it was no longer being edited (Escape
