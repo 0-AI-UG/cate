@@ -1033,7 +1033,9 @@ Electron, Node, React or DOM. Each shell draws it with its own UI.
   (13.5), its client state store, presence and attention.
 - **`client/host`**: `createPanel`, placement, `openLink`, session handles,
   closing, focus and reveal, inherited checkouts, page operation handlers,
-  the action registry and creation menus.
+  the action registry and creation menus, and the edits of canvas areas and
+  notes (`createArea`, `createNote`, `moveArea`, `updateNote`, ...,
+  `sendNoteToAgent`) that the desktop canvas and the mobile core both call.
 
 Logic every shell's view would need sits in its module's `client/` side,
 never in a view.
@@ -1120,7 +1122,10 @@ panel type in a menu by hand.
   always `Tooltip`, never a native `title`. A command a stack, view or file
   offers (split, close others, copy path, fit terminal) is a declared action
   with `contextMenus: ['panel']`, run on the panel the menu names, so it
-  gets a key, a palette entry and a native menu place like any other.
+  gets a key, a palette entry and a native menu place like any other. One
+  the empty canvas offers (New Note, New Area, Zoom to Fit) has
+  `contextMenus: ['canvas']` and runs at the point the menu opened
+  (`ActionContext.point`), else the middle of the view.
 - **Lists and menus have one keyboard** (`useListNavigation`, `MenuList`):
   arrows, Home/End, Enter and digits; Escape closes the topmost layer.
 - **Floating layers are one stack** (`dialogLayers`). Every dialog, menu
@@ -1190,6 +1195,8 @@ shown, has one home; callers ask it and never re-derive it.
 |---|---|
 | A canvas node may move or resize | `canMoveNode` (9.3) |
 | Which area a node or note is in; what moves with an area | `areaAt`, `areaOfNode`, `areaContents` (`workspace/canvas`, 9.3) |
+| What an area holds, its color, where a new area or note goes, whom a note goes to | `areaHoldings`, `areaColorKey`, `newAreaRect`, `newNoteRect`, `notePanels` (`workspace/document` contract, 9.3) |
+| The edits a client makes to areas and notes | `client/host` areas (12.4); `cate canvas note` for agents |
 | How a window's panels are arranged on this client | the window layout (`client/document`, 9.1) |
 | A connection may start or end at a panel | `canConnectFrom`, `canConnectTo`, `connectTargets` (9.3) |
 | How a canvas node is emphasised; which node and panel have focus | `canvas/emphasis.ts`, `canvas/focus.ts` (9.3) |
@@ -1333,7 +1340,9 @@ name; there is no page evaluation.
   app calls. The core dials with the web view's WebSocket and WebRTC. The app
   uses one navigation stack rooted in a list of threads followed by
   workspaces, including workspaces closed on this device. It shows a workspace one place at a time
-  (a dock panel or a canvas map) and has a native view for every panel type.
+  (a dock panel or a canvas map, with the canvas's areas and notes drawn
+  behind its panels and edited through the core's `canvas.*` methods) and has
+  a native view for every panel type.
   Agent chats open from threads, agent panels and notifications and use the
   same prompt path as every client. The mobile core projects the requested
   message window before passing rows to Swift. The app consumes notifications
