@@ -105,7 +105,9 @@ export function createWatchPool(
   // main's loadPty side effect, reversing the required macOS addon order.
   const subscribe: NonNullable<WatchPoolDeps['subscribe']> = deps.subscribe ?? (async (dir, fn, opts) => {
     const { default: watcher } = await import('@parcel/watcher')
-    return watcher.subscribe(dir, fn, opts)
+    // Parcel's default backend on Windows first probes for watchman through
+    // cmd.exe, which flashes a console window (#882).
+    return watcher.subscribe(dir, fn, process.platform === 'win32' ? { ...opts, backend: 'windows' } : opts)
   })
   const pool = new Map<string, SharedTree>()
   const firstRetryMs = deps.retryMs ?? 1_000
