@@ -7,6 +7,8 @@ export {
 } from './gitStatusStore'
 export {
   checkoutPullRequest,
+  openBranchWorktree,
+  pullBase,
   createWorktree,
   createWorktreePr,
   deleteMergedBranches,
@@ -22,5 +24,15 @@ export {
   updateWorktreeFromBase,
 } from './flows'
 export type { RepositoryHost, ReviewRequest, WorktreeLaunchType } from './host'
-export { fetchWorktreePrs, fetchWorktreeStatuses, type WorktreeStatusClient } from './worktrees'
+export {
+  fetchWorktreePrs,
+  fetchWorktreeStatuses,
+  localBranchOf,
+  onBaseBranch,
+  worktreeState,
+  type WorktreePr,
+  type WorktreeStage,
+  type WorktreeState,
+  type WorktreeStatusClient,
+} from './worktrees'
 export { createRepositoryReadCache, type RepositoryReadCache } from './readCache'

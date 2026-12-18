@@ -1,7 +1,9 @@
-// The shared "do something with a worktree" layer: create, launch a panel in,
-// publish, open or create a PR, update from the base, merge, rename, recolor,
-// discard and clean up. The canvas worktree menu and any other
-// worktree surface bind their buttons to these.
+// The shared "do something with a worktree" layer: create (new branch,
+// existing branch or pull request), launch a panel in, publish or push, open
+// or create a PR, review, update from the base, merge, pull, rename, recolor,
+// discard and clean up. The canvas worktree menu and any other worktree
+// surface bind their buttons to these; `worktreeMenuItems` decides which a
+// row's menu offers for where its work stands.
 
 import { useCallback } from 'react'
 import {
@@ -10,17 +12,19 @@ import {
   createWorktreePr,
   discardWorktree,
   discardWorktrees,
+  localBranchOf,
   mergeWorktree,
+  openBranchWorktree,
   publishWorktree,
   pruneWorktrees,
+  pullBase,
   removeOrphanWorktree,
   updateWorktreeFromBase,
+  type WorktreeState,
 } from '@workspace/repository/client'
 import { useRuntime } from '../../kernel/rpc'
 import { clientUi } from '@kernel/interaction'
 import type { WorktreeMeta } from '@workspace/document/contract'
-// Brings the `file` capability into the runtime proxy's type.
-
 import { pickWorktreeColor, samePath, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
 import { useRepositoryUi } from './context'
 import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
@@ -28,93 +32,172 @@ import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
 /** The per-worktree action set a row binds its buttons and menu to. */
 export interface CardCallbacks {
   onLaunch: (type: string) => void
+  /** Publishes the branch, or pushes it when it has an upstream. */
   onPublish: () => void
   onCreatePR: () => void
-  onUpdateFromMain: () => void
+  onReview: () => void
+  onUpdateFromBase: () => void
   onMerge: () => void
+  onPull: () => void
   onDelete: () => void
   onRename: (label: string | undefined) => void
   onRecolor: (color: string) => void
   onOpenPr: (url?: string) => void
+  onCopyPath: () => void
+  /** Reads status and PR again. */
+  onRefresh: () => void
   onError: (message: string) => void
 }
 
-/** Opens a worktree row's menu: at the pointer for a right click, under
- *  `anchor` for its "⋯". Rename and recolor are local to the row, so the
- *  caller says how to begin them. */
-export async function runWorktreeContextMenu(opts: {
+/** What a row's menu is built from. */
+export interface WorktreeMenuContext {
   isPrimary: boolean
-  hasPr: boolean
-  prUrl?: string
-  primaryLabel: string
-  cb: CardCallbacks
-  beginRename?: () => void
-  beginRecolor?: () => void
+  state: WorktreeState
+  /** The base ref (`origin/main`); null when the repository has none. */
+  baseRef: string | null
+  /** The branch's upstream, for "Pull". */
+  upstream: string | null
+  /** Rows a "Discard" would remove (a multi-selection), when more than one. */
   deleteCount?: number
-  anchor?: MenuAnchor
-}): Promise<void> {
-  const items: ContextMenuItem[] = [
-    { id: 'publish', label: 'Publish branch' },
-    { id: 'pr', label: opts.hasPr ? 'Open pull request' : 'Create pull request' },
-  ]
-  if (!opts.isPrimary && opts.primaryLabel) {
-    items.push({ id: 'update', label: `Update from ${opts.primaryLabel}` })
-    items.push({ id: 'merge', label: `Merge into ${opts.primaryLabel}` })
+  canCopy: boolean
+  /** Commits on the base the branch does not have. */
+  behindBase?: number
+  /** The checkout is on a branch a new one can start from. */
+  canBranch?: boolean
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** A row's menu: only what does something for where its work stands. Once a
+ *  PR exists, landing goes through it, so the local merge leaves the menu. */
+export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
+  const { state, baseRef, isPrimary } = ctx
+  const { stage, pr, toPush } = state
+  const items: ContextMenuItem[] = []
+  const add = (id: string, label: string) => items.push({ id, label })
+  const push = () => { if (toPush > 0) add('publish', `Push ${plural(toPush, 'commit')}`) }
+  const update = () => { if (baseRef) add('update', `Update from ${baseRef}${ctx.behindBase ? ` · ${ctx.behindBase} behind` : ''}`) }
+  const merge = () => { if (baseRef && !isPrimary) add('merge', `Merge into ${localBranchOf(baseRef)} locally…`) }
+  if (pr) {
+    const checks = pr.state !== 'OPEN' ? '' : pr.checks === 'fail' ? ' · checks failing' : pr.checks === 'pending' ? ' · checks running' : pr.checks === 'pass' ? ' · checks pass' : ''
+    const what = pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : pr.isDraft ? 'draft' : 'open'
+    items.push({ label: `#${pr.number} · ${what}${checks}`, enabled: false })
+  }
+  switch (stage) {
+    case 'base':
+      add('pull', `Pull ${ctx.upstream ?? baseRef ?? ''}`.trim())
+      break
+    case 'unpublished':
+      add('publish', 'Publish branch')
+      add('pr', 'Publish and create pull request')
+      update(); merge()
+      break
+    case 'published':
+      add('pr', 'Create pull request')
+      push(); update(); merge()
+      break
+    case 'pr-unknown':
+      push()
+      add('refresh', 'Check pull request again')
+      update()
+      break
+    case 'pr-open':
+      push()
+      add('review', 'Review changes in Cate')
+      add('openPr', `Open #${pr!.number} on GitHub`)
+      update()
+      break
+    case 'pr-merged':
+      if (!isPrimary) add('delete', 'Remove worktree and branch…')
+      add('openPr', `Open #${pr!.number} on GitHub`)
+      break
+    case 'pr-closed':
+      add('openPr', `Open #${pr!.number} on GitHub`)
+      add('pr', 'Create a new pull request')
+      break
   }
   items.push({ type: 'separator' })
-  if (opts.beginRename) items.push({ id: 'rename', label: 'Rename…' })
-  if (opts.beginRecolor) items.push({ id: 'color', label: 'Change color…' })
-  if (!opts.isPrimary) {
+  if (ctx.canBranch && stage !== 'base') add('branch', 'New worktree from this branch…')
+  add('rename', 'Rename…')
+  add('color', 'Change color…')
+  if (ctx.canCopy) add('copyPath', 'Copy path')
+  if (!isPrimary && stage !== 'pr-merged') {
     items.push({ type: 'separator' })
-    items.push({ id: 'delete', label: (opts.deleteCount ?? 0) > 1 ? `Discard selected work (${opts.deleteCount})…` : 'Discard this work…' })
+    add('delete', (ctx.deleteCount ?? 0) > 1 ? `Discard selected work (${ctx.deleteCount})…` : 'Discard this work…')
   }
-  const choice = await clientUi().showContextMenu(items, { anchor: opts.anchor })
+  return items
+}
+
+/** Opens a worktree row's menu: at the pointer for a right click, under
+ *  `anchor` for its "⋯". Rename, recolor and naming a new branch happen in
+ *  the menu itself, so the caller says how to begin them. */
+export async function runWorktreeContextMenu(opts: {
+  ctx: WorktreeMenuContext
+  cb: CardCallbacks
+  beginRename: () => void
+  beginRecolor: () => void
+  beginBranch: () => void
+  anchor?: MenuAnchor
+}): Promise<void> {
+  const { cb } = opts
+  const choice = await clientUi().showContextMenu(worktreeMenuItems(opts.ctx), { anchor: opts.anchor })
   switch (choice) {
-    case 'publish': opts.cb.onPublish(); break
-    case 'pr': if (opts.hasPr) opts.cb.onOpenPr(opts.prUrl); else opts.cb.onCreatePR(); break
-    case 'update': opts.cb.onUpdateFromMain(); break
-    case 'merge': opts.cb.onMerge(); break
-    case 'rename': opts.beginRename?.(); break
-    case 'color': opts.beginRecolor?.(); break
-    case 'delete': opts.cb.onDelete(); break
+    case 'publish': cb.onPublish(); break
+    case 'pr': cb.onCreatePR(); break
+    case 'review': cb.onReview(); break
+    case 'openPr': cb.onOpenPr(opts.ctx.state.pr?.url); break
+    case 'update': cb.onUpdateFromBase(); break
+    case 'merge': cb.onMerge(); break
+    case 'pull': cb.onPull(); break
+    case 'refresh': cb.onRefresh(); break
+    case 'branch': opts.beginBranch(); break
+    case 'rename': opts.beginRename(); break
+    case 'color': opts.beginRecolor(); break
+    case 'copyPath': cb.onCopyPath(); break
+    case 'delete': cb.onDelete(); break
   }
 }
 
 export interface ParallelWork {
   createWorktree: (rawName: string, baseRef?: string) => Promise<WorktreeMeta | null>
+  /** A worktree on an existing branch (local, or `origin/x`). */
+  openBranch: (branch: string) => Promise<WorktreeMeta | null>
   checkoutPr: (pr: PrSummary) => Promise<WorktreeMeta | null>
   /** Opens a terminal or chat bound to a worktree; `canvasPanelId` pins it to
    *  that canvas. */
   launchInWorktree: (wt: JoinedWorktree, type: string, canvasPanelId?: string) => Promise<boolean>
-  handlePublish: (wt: JoinedWorktree) => Promise<void>
-  handleCreatePR: (wt: JoinedWorktree) => Promise<void>
-  handleUpdateFromMain: (wt: JoinedWorktree) => Promise<void>
-  handleMerge: (wt: JoinedWorktree) => Promise<void>
-  handleDelete: (wt: JoinedWorktree) => Promise<void>
   handleDeleteSelected: (worktrees: JoinedWorktree[]) => Promise<string[]>
   /** Drops metadata whose checkout is gone (asks about their panels first). */
   handlePrune: (orphans: JoinedWorktree[]) => Promise<void>
   /** Drops one orphan's metadata and bound panels. */
   removeOrphan: (worktreeId: string) => Promise<void>
-  makeCallbacks: (wt: JoinedWorktree) => CardCallbacks
+  /** `baseRef` is what update, merge and review measure against. */
+  makeCallbacks: (wt: JoinedWorktree, baseRef: string | null) => CardCallbacks
 }
 
-export function useParallelWork(
-  primaryLabel: string,
-  opts: {
-    setError: (v: string | null) => void
-    onPrCreated?: () => void
-    /** A worktree id while a slow op runs on it, then null. */
-    setBusy?: (id: string | null) => void
-  },
-): ParallelWork {
+export function useParallelWork(opts: {
+  setError: (v: string | null) => void
+  /** After any action that changed the checkout or its PR. */
+  onChanged?: () => void
+  /** A worktree id while a slow op runs on it, then null. */
+  setBusy?: (id: string | null) => void
+}): ParallelWork {
   const host = useRepositoryUi()
   const runtime = useRuntime(host.workspaceId)
-  const { setError, onPrCreated, setBusy } = opts
+  const { setError, onChanged } = opts
+  const setBusy = useCallback((id: string | null) => {
+    opts.setBusy?.(id)
+    if (id === null) onChanged?.()
+  }, [opts.setBusy, onChanged]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const createWorktree = useCallback(async (rawName: string, baseRef?: string) => {
     if (!runtime) return null
     return createWorktreeIn(runtime, rawName, baseRef)
+  }, [runtime])
+
+  const openBranch = useCallback(async (branch: string) => {
+    if (!runtime) return null
+    return openBranchWorktree(runtime, branch)
   }, [runtime])
 
   const checkoutPr = useCallback(async (pr: PrSummary) => {
@@ -127,26 +210,6 @@ export function useParallelWork(
       host.launchInWorktree(wt, type, canvasPanelId ? { canvasPanelId } : undefined),
     [host],
   )
-
-  const handlePublish = useCallback(async (wt: JoinedWorktree) => {
-    if (runtime) await publishWorktree(wt, { runtime, setError, setBusy })
-  }, [runtime, setBusy, setError])
-
-  const handleCreatePR = useCallback(async (wt: JoinedWorktree) => {
-    if (runtime) await createWorktreePr(wt, { runtime, setError, setBusy, onPrCreated })
-  }, [runtime, onPrCreated, setBusy, setError])
-
-  const handleUpdateFromMain = useCallback(async (wt: JoinedWorktree) => {
-    if (runtime) await updateWorktreeFromBase(wt, primaryLabel, { runtime, setError, setBusy })
-  }, [runtime, primaryLabel, setBusy, setError])
-
-  const handleMerge = useCallback(async (wt: JoinedWorktree) => {
-    if (runtime) await mergeWorktree(wt, primaryLabel, { host, runtime, setError, setBusy })
-  }, [host, runtime, primaryLabel, setBusy, setError])
-
-  const handleDelete = useCallback(async (wt: JoinedWorktree) => {
-    if (runtime) await discardWorktree(wt, { host, runtime, setError, setBusy })
-  }, [host, runtime, setBusy, setError])
 
   const handleDeleteSelected = useCallback(async (worktrees: JoinedWorktree[]) => {
     if (!runtime) return []
@@ -178,40 +241,32 @@ export function useParallelWork(
     host.setWorktree(next)
   }, [host])
 
-  const makeCallbacks = useCallback((wt: JoinedWorktree): CardCallbacks => {
+  const makeCallbacks = useCallback((wt: JoinedWorktree, baseRef: string | null): CardCallbacks => {
     const ui = clientUi()
+    const deps = runtime ? { runtime, setError, setBusy } : null
+    const label = wt.label || wt.branch || wt.path
     return {
       onLaunch: (type) => { void launchInWorktree(wt, type) },
-      onPublish: () => void handlePublish(wt),
-      onCreatePR: () => void handleCreatePR(wt),
-      onUpdateFromMain: () => void handleUpdateFromMain(wt),
-      onMerge: () => void handleMerge(wt),
-      onDelete: () => void handleDelete(wt),
-      onRename: (label) => updateMeta(wt, { label: label?.trim() || undefined }),
+      onPublish: () => { if (deps) void publishWorktree(wt, deps) },
+      onCreatePR: () => { if (deps) void createWorktreePr(wt, deps) },
+      onReview: () => {
+        if (baseRef) void host.openReview({ repoPath: wt.path, spec: { kind: 'branch', base: baseRef, target: 'HEAD' }, title: label })
+      },
+      onUpdateFromBase: () => { if (deps && baseRef) void updateWorktreeFromBase(wt, baseRef, deps) },
+      onMerge: () => { if (deps && baseRef) void mergeWorktree(wt, localBranchOf(baseRef), { ...deps, host }) },
+      onPull: () => { if (deps) void pullBase(wt, deps) },
+      onDelete: () => { if (runtime) void discardWorktree(wt, { host, runtime, setError, setBusy }) },
+      onRename: (next) => updateMeta(wt, { label: next?.trim() || undefined }),
       onRecolor: (color) => updateMeta(wt, { color }),
       onOpenPr: (url) => {
         if (url) ui.openExternal(url)
-        else {
-          const prLabel = wt.prNumber ? `PR #${wt.prNumber}` : 'the pull request'
-          setError(`Couldn’t load ${prLabel}. Check your GitHub connection and try again.`)
-        }
+        else setError(`Couldn’t load ${wt.prNumber ? `PR #${wt.prNumber}` : 'the pull request'}. Check your GitHub connection and try again.`)
       },
+      onCopyPath: () => { void ui.writeClipboard?.(wt.path) },
+      onRefresh: () => onChanged?.(),
       onError: setError,
     }
-  }, [launchInWorktree, handlePublish, handleCreatePR, handleUpdateFromMain, handleMerge, handleDelete, updateMeta, setError])
+  }, [host, runtime, launchInWorktree, updateMeta, setBusy, setError, onChanged])
 
-  return {
-    createWorktree,
-    checkoutPr,
-    launchInWorktree,
-    handlePublish,
-    handleCreatePR,
-    handleUpdateFromMain,
-    handleMerge,
-    handleDelete,
-    handleDeleteSelected,
-    handlePrune,
-    removeOrphan,
-    makeCallbacks,
-  }
+  return { createWorktree, openBranch, checkoutPr, launchInWorktree, handleDeleteSelected, handlePrune, removeOrphan, makeCallbacks }
 }
