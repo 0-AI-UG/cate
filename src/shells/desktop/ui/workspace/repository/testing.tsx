@@ -60,6 +60,7 @@ export function fakeVcs(statusFor: (cwd: string) => Partial<RepoStatus> | null |
     worktreeRemove: resolved({}),
     worktreePrune: resolved({ output: '', removed: [] }),
     worktreeStatus: resolved(null),
+    defaultBase: resolved('origin/main'),
     worktreeUpdateFrom: resolved({ ok: true, result: null }),
     worktreeMergeTo: resolved({ ok: true, result: null }),
     createPr: resolved({ ok: true, created: true, url: 'https://github.com/o/r/pull/1' }),
@@ -75,7 +76,9 @@ export type FakeVcs = ReturnType<typeof fakeVcs>
 
 /** Installs a runtime for every workspace id; returns it and the uninstall. */
 export function installFakeRuntime(vcs: FakeVcs = fakeVcs(), file: Record<string, Fn> = { stat: vi.fn().mockResolvedValue({}) }) {
-  const runtime = { vcs, file } as unknown as RuntimeProxy
+  // Agent panel states: a stream that never reports (no agents running).
+  const agents = { panels: vi.fn(() => ({ onEvent: () => () => {}, done: new Promise(() => {}), cancel: vi.fn() })) }
+  const runtime = { vcs, file, agents } as unknown as RuntimeProxy
   const uninstall = setRuntimeResolver(() => runtime)
   return { runtime, vcs, file, uninstall }
 }

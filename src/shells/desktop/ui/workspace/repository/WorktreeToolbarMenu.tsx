@@ -1,32 +1,34 @@
 // The canvas toolbar's parallel worktrees menu, the home of worktree tooling.
-// Per worktree: focus its canvas lens (click the row), see its git status, PR
-// state and open panels, open a terminal or chat bound to it (click = here,
-// drag = drop anywhere on the canvas), recolor and rename inline, and reach
-// publish / PR / update / merge / discard through the row menu. Plus starting
-// a new worktree, cleaning up missing ones, and git init when the folder is
-// not a repository. The heavy subscriptions live in the popover body, mounted
+// Per worktree: focus its canvas lens (click the row), see where its work
+// stands (local work, distance from the base, the PR and its checks), agents
+// at work and open panels, take its one next step (publish, push, create PR),
+// open a terminal or chat bound to it (click = here, drag = drop anywhere on
+// the canvas), recolor and rename inline, and reach the rest through a row
+// menu that follows its state. Plus starting a new worktree (new branch,
+// existing branch or PR), cleaning up merged and missing ones, and git init
+// when the folder is not a repository. The heavy subscriptions live in the popover body, mounted
 // only while the menu is open.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Plus, Check, X, GitPullRequest } from 'lucide-react'
+import { Plus, Check, X, GitPullRequest, RefreshCw } from 'lucide-react'
 import { TriangleAlert as Warning } from 'lucide-react'
 import { Split as ArrowsSplit } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
-import { errorMessage } from '@kernel/interaction'
+import { clientUi, errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { FloatingLayer, Icon, MoreButton, Spinner, Tooltip, anchorScale, useDismissableLayer } from '../../kernel/interaction'
-import { isLiveWorktree, worktreeColor, worktreePalette, type JoinedWorktree, type PrStatusResult } from '@workspace/repository/contract'
-import type { WorktreeLaunchType } from '@workspace/repository/client'
+import { isLiveWorktree, worktreeColor, worktreePalette, type JoinedWorktree } from '@workspace/repository/contract'
+import { nextWorktreeStep, worktreeState, type WorktreeLaunchType, type WorktreeStep } from '@workspace/repository/client'
+import { agentPhase, type AgentPanelStates } from '@services/agents/contract'
+import { useAgentPanels } from '../../services/agents/useAgentPanels'
 import { AttachedFlyout, isTextEntry, useHoverIntent } from '../../kernel/interaction'
 import { useRepositoryUi } from './context'
 import { CreateWorktreeForm } from './CreateWorktreeForm'
 import { useGitStatus } from './gitStatus'
 import { useWorktrees } from './worktrees'
-import { useParallelWork, runWorktreeContextMenu, type CardCallbacks } from './parallelWork'
-import { useWorktreeStatuses, humanStatus } from './worktreeStatuses'
+import { useParallelWork, runWorktreeContextMenu, type CardCallbacks, type WorktreeMenuContext } from './parallelWork'
+import { fetchedLabel, useWorktreeStatuses, worktreeFacts, type WorktreeFact } from './worktreeStatuses'
 import { useTheme } from './colors'
-
-type PrStatus = PrStatusResult
 
 export interface WorktreeMenuTriggerProps {
   ref: RefObject<HTMLButtonElement>
@@ -145,9 +147,10 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   const [selected, setSelected] = useState<Set<string>>(() => new Set(host.focusedWorktreeId ? [host.focusedWorktreeId] : []))
   const selectionAnchor = useRef<string | null>(host.focusedWorktreeId)
   const [deleting, setDeleting] = useState(false)
+  const [showMerged, setShowMerged] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Worktree id with a slow git op (publish / PR / update / merge / discard) in
-  // flight — drives that row's inline spinner so the work is visible.
+  // flight: drives that row's inline spinner so the work is visible.
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const snapshot = useGitStatus(workspaceId, rootPath)
@@ -159,10 +162,6 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
     () => snapshot.worktrees.find((w) => w.isCurrent)?.branch ?? '',
     [snapshot.worktrees],
   )
-  const primaryLabel = useMemo(() => {
-    const primary = joined.find((w) => w.isPrimary)
-    return primaryBranch || primary?.branch || 'main'
-  }, [joined, primaryBranch])
 
   const { focusWorktree, focusedWorktreeId, setHoveredWorktree, panels } = host
   // What's already open, per worktree and panel type.
@@ -175,12 +174,29 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
     }
     return counts
   }, [panels])
+  const agents = useAgentPanels(workspaceId, useCallback((states: AgentPanelStates) => {
+    const out: Record<string, { working: number; waiting: number }> = {}
+    for (const p of panels) {
+      if (!p.worktreeId) continue
+      const phase = agentPhase(states[p.id])
+      if (phase !== 'running' && phase !== 'attention' && phase !== 'blocked') continue
+      const entry = out[p.worktreeId] ??= { working: 0, waiting: 0 }
+      if (phase === 'running') entry.working++
+      else entry.waiting++
+    }
+    return out
+  }, [panels]), sameAgentCounts)
 
-  const { statusByPath, prByPath, refreshPr } = useWorktreeStatuses(workspaceId, live)
-  const { createWorktree, checkoutPr, launchInWorktree, handlePrune, removeOrphan, makeCallbacks, handleDeleteSelected } = useParallelWork(
-    primaryLabel,
-    { setError, onPrCreated: refreshPr, setBusy: setBusyId },
+  const { statusByPath, prByPath, fetchedAt, fetching, fetchFailed, refresh } = useWorktreeStatuses(workspaceId, rootPath, live)
+  const onChanged = useCallback(() => refresh(), [refresh])
+  const { createWorktree, openBranch, checkoutPr, launchInWorktree, handlePrune, removeOrphan, makeCallbacks, handleDeleteSelected } = useParallelWork(
+    { setError, onChanged, setBusy: setBusyId },
   )
+  const baseRef = useMemo(() => Object.values(statusByPath).find((s) => s.base)?.base?.ref ?? null, [statusByPath])
+  const states = useMemo(() => Object.fromEntries(live.map((wt) => [wt.id, worktreeState(wt, statusByPath[wt.path], prByPath[wt.path])])), [live, statusByPath, prByPath])
+  const merged = live.filter((wt) => !wt.isPrimary && states[wt.id].stage === 'pr-merged')
+  const shown = showMerged ? live : live.filter((wt) => !merged.includes(wt))
+  const now = useNow(60_000)
 
   useDismissableLayer({ open: !deleting, contentRef: rootRef, triggerRefs: [triggerRef], onDismiss: onClose })
 
@@ -213,11 +229,11 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
     }
   }
   const selectedWorktrees = live.filter((wt) => !wt.isPrimary && selected.has(wt.id))
-  const deleteSelected = async () => {
-    if (deleting || selectedWorktrees.length === 0) return
+  const deleteWorktrees = async (targets: JoinedWorktree[]) => {
+    if (deleting || targets.length === 0) return
     setDeleting(true)
     try {
-      const removed = await handleDeleteSelected(selectedWorktrees)
+      const removed = await handleDeleteSelected(targets)
       setSelected((current) => new Set([...current].filter((id) => !removed.includes(id))))
       if (focusedWorktreeId && removed.includes(focusedWorktreeId)) focusWorktree(null)
     } finally {
@@ -240,7 +256,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
       ref={rootRef}
       data-worktree-menu=""
       className={pos
-        ? 'fixed z-[1000] w-[256px] overflow-y-auto overscroll-contain rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)] py-1 text-xs'
+        ? 'fixed z-[1000] w-[272px] overflow-y-auto overscroll-contain rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)] py-1 text-xs'
         : 'cate-rise w-full overflow-y-auto overscroll-contain py-2 text-xs'}
       style={pos
         ? {
@@ -248,15 +264,15 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
           bottom: pos.bottom,
           transform: pos.scale ? `scale(${pos.scale})` : undefined,
           transformOrigin: 'bottom left',
-          maxHeight: `min(480px, calc(100dvh - ${pos.bottom + 12}px))`,
+          maxHeight: `min(520px, calc(100dvh - ${pos.bottom + 12}px))`,
         }
-        : { maxHeight: 'min(480px, 60vh)' }}
+        : { maxHeight: 'min(520px, 60vh)' }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {error && (
         <div className="mx-2.5 mb-1 flex items-start gap-1.5 text-[11px] text-danger">
-          <span className="flex-1">{error}</span>
-          <button onClick={() => setError(null)} className="opacity-60 hover:opacity-100">
+          <span className="flex-1 whitespace-pre-line">{error}</span>
+          <button onClick={() => setError(null)} aria-label="Dismiss" className="opacity-60 hover:opacity-100">
             <X size={11} />
           </button>
         </div>
@@ -286,39 +302,84 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
       ) : creating ? (
         <div className="cate-fade-in">
           <CreateWorktreeForm
-            defaultBaseBranch={primaryBranch}
+            defaultBaseBranch={baseRef ?? primaryBranch}
             workspaceId={workspaceId}
             rootPath={rootPath}
-            onSubmit={async (name, baseRef) => { await createWorktree(name, baseRef); setCreating(false) }}
+            worktrees={live}
+            onSubmit={async (name, base) => { await createWorktree(name, base); setCreating(false) }}
+            onOpenBranch={async (branch) => { await openBranch(branch); setCreating(false) }}
             onCheckoutPr={async (pr) => { await checkoutPr(pr); setCreating(false) }}
             onCancel={() => setCreating(false)}
           />
         </div>
       ) : (
         <>
-          <div className="px-2.5 pt-0.5 pb-1 text-[11px] font-medium text-muted select-none">
-            Parallel work
+          <div className="flex items-center gap-1.5 pl-2.5 pr-1.5 pt-0.5 pb-1 select-none">
+            <span className="flex-1 text-[11px] font-medium text-muted">Parallel work</span>
+            <span className="text-[10px] text-muted">{fetchFailed ? 'couldn’t fetch' : fetching ? 'fetching…' : fetchedLabel(fetchedAt, now)}</span>
+            <Tooltip label="Fetch and refresh">
+              <button
+                onClick={() => refresh({ fetch: true })}
+                disabled={fetching}
+                aria-label="Fetch and refresh"
+                className="w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-hover disabled:opacity-40 transition-colors"
+              >
+                {fetching ? <Spinner size={11} /> : <RefreshCw size={11} />}
+              </button>
+            </Tooltip>
           </div>
-          {live.map((wt) => (
-            <WorktreeRow
-              workspaceId={workspaceId}
-              key={wt.id}
-              wt={wt}
-              primaryLabel={primaryLabel}
-              focused={selected.has(wt.id)}
-              status={humanStatus(statusByPath[wt.path], primaryLabel)}
-              pr={prByPath[wt.path]}
-              panels={panelCounts[wt.id]}
-              busy={busyId === wt.id}
-              cb={{ ...makeCallbacks(wt), ...(selected.has(wt.id) && selectedWorktrees.length > 0 ? { onDelete: () => void deleteSelected() } : {}) }}
-              deleteCount={selected.has(wt.id) ? selectedWorktrees.length : 0}
-              disabled={deleting}
-              onFocus={(extend) => selectWorktree(wt.id, extend)}
-              onHover={(on) => setHoveredWorktree(on ? wt.id : null)}
-              launchTypes={host.launchTypes}
-              onLaunch={(type) => launch(wt, type)}
-            />
-          ))}
+          {shown.map((wt) => {
+            const state = states[wt.id]
+            const status = statusByPath[wt.path]
+            const cb = makeCallbacks(wt, baseRef)
+            return (
+              <WorktreeRow
+                workspaceId={workspaceId}
+                key={wt.id}
+                wt={wt}
+                focused={selected.has(wt.id)}
+                facts={worktreeFacts(status, state)}
+                step={nextWorktreeStep(state, prByPath[wt.path] !== undefined)}
+                toPush={state.toPush}
+                menu={{
+                  isPrimary: !!wt.isPrimary,
+                  state,
+                  baseRef,
+                  upstream: status?.upstream ?? null,
+                  deleteCount: selected.has(wt.id) ? selectedWorktrees.length : 0,
+                  canCopy: !!clientUi().writeClipboard,
+                }}
+                agents={agents[wt.id]}
+                panels={panelCounts[wt.id]}
+                busy={busyId === wt.id}
+                cb={{ ...cb, ...(selected.has(wt.id) && selectedWorktrees.length > 0 ? { onDelete: () => void deleteWorktrees(selectedWorktrees) } : {}) }}
+                disabled={deleting}
+                onFocus={(extend) => selectWorktree(wt.id, extend)}
+                onHover={(on) => setHoveredWorktree(on ? wt.id : null)}
+                launchTypes={host.launchTypes}
+                onLaunch={(type) => launch(wt, type)}
+              />
+            )
+          })}
+          {merged.length > 0 && (
+            <div className="mx-1 mt-1 flex items-center gap-1.5 h-7 pl-1.5 pr-1 rounded-md bg-hover">
+              <Check size={11} className="flex-shrink-0 text-success" />
+              <button
+                onClick={() => setShowMerged((v) => !v)}
+                aria-expanded={showMerged}
+                className="flex-1 min-w-0 truncate text-left text-[11px] text-secondary hover:text-primary"
+              >
+                {merged.length} merged ({merged.map((wt) => `#${states[wt.id].pr?.number}`).join(', ')})
+              </button>
+              <button
+                onClick={() => void deleteWorktrees(merged)}
+                disabled={deleting}
+                className="h-5 px-1.5 rounded-md bg-surface-4 hover:bg-surface-5 text-[11px] text-secondary hover:text-primary disabled:opacity-40 transition-colors"
+              >
+                Clean up
+              </button>
+            </div>
+          )}
           <div className="my-1 h-px bg-surface-5 mx-2.5" />
           <button
             onClick={() => setCreating(true)}
@@ -326,7 +387,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
             className="mx-1 w-[calc(100%-0.5rem)] flex items-center gap-2 h-7 px-1.5 rounded-md text-[13px] text-secondary hover:text-primary hover:bg-hover transition-colors"
           >
             <Plus size={13} className="flex-shrink-0" />
-            <span>Create new worktree…</span>
+            <span>New worktree…</span>
           </button>
 
           {orphans.length > 0 && (
@@ -371,30 +432,17 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   )
 }
 
-// ---------------------------------------------------------------------------
-// PR chip
-// ---------------------------------------------------------------------------
+const sameAgentCounts = (a: Record<string, { working: number; waiting: number }>, b: Record<string, { working: number; waiting: number }>) =>
+  JSON.stringify(a) === JSON.stringify(b)
 
-const PrPill: React.FC<{ pr: PrStatus; onClick: () => void }> = ({ pr, onClick }) => {
-  const label = pr.isDraft ? 'draft' : pr.state.toLowerCase()
-  const tone =
-    pr.state === 'MERGED'
-      ? 'text-git-renamed'
-      : pr.state === 'CLOSED'
-        ? 'text-danger'
-        : 'text-success'
-  return (
-    <Tooltip label="Open pull request on GitHub">
-      <button
-        onClick={(e) => { e.stopPropagation(); onClick() }}
-        className={`inline-flex items-center gap-1 text-[10px] leading-none ${tone} hover:underline`}
-      >
-        <GitPullRequest size={10} />
-        <span className="tabular-nums">#{pr.number}</span>
-        <span>{label}</span>
-      </button>
-    </Tooltip>
-  )
+/** The time, ticking every `ms` while mounted. */
+function useNow(ms: number): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), ms)
+    return () => clearInterval(timer)
+  }, [ms])
+  return now
 }
 
 // ---------------------------------------------------------------------------
@@ -430,29 +478,38 @@ const SpawnButton: React.FC<{
   </Tooltip>
 )
 
+const STEP_LABEL: Record<WorktreeStep, (toPush: number) => string> = {
+  publish: () => 'Publish',
+  push: (n) => `Push ${n}`,
+  createPr: () => 'Create PR',
+}
+
 // ---------------------------------------------------------------------------
-// A single worktree row: two lines — name + actions, then status + PR + what's
-// open on the canvas. Click focuses the lens; inline rename + recolor.
+// A single worktree row: two lines. Name and actions; then where its work
+// stands (local work, distance from the base, the PR), agents at work in it,
+// what's open on the canvas and its one next step. Click focuses the lens; inline
+// rename + recolor.
 // ---------------------------------------------------------------------------
 
 const WorktreeRow: React.FC<{
   workspaceId: string
   wt: JoinedWorktree
-  primaryLabel: string
   focused: boolean
-  status: { text: string; tone: string } | null
-  pr?: PrStatus
+  facts: WorktreeFact[]
+  step: WorktreeStep | null
+  toPush: number
+  menu: WorktreeMenuContext
+  agents?: { working: number; waiting: number }
   /** Open panels bound to the worktree, by type. */
   panels?: Partial<Record<string, number>>
   busy?: boolean
   cb: CardCallbacks
-  deleteCount: number
   disabled: boolean
   onFocus: (extend: boolean) => void
   onHover: (on: boolean) => void
   launchTypes: readonly WorktreeLaunchType[]
   onLaunch: (type: string) => void
-}> = ({ workspaceId, wt, primaryLabel, focused, status, pr, panels, busy, cb, launchTypes, deleteCount, disabled, onFocus, onHover, onLaunch }) => {
+}> = ({ workspaceId, wt, focused, facts, step, toPush, menu, agents, panels, busy, cb, launchTypes, disabled, onFocus, onHover, onLaunch }) => {
   const isPrimary = !!wt.isPrimary
   const label = wt.label || wt.branch || (isPrimary ? 'main' : '(detached)')
   const theme = useTheme()
@@ -461,6 +518,7 @@ const WorktreeRow: React.FC<{
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(label)
   const [recoloring, setRecoloring] = useState(false)
+  const pr = menu.state.pr
 
   const commitRename = useCallback(() => {
     setRenaming(false)
@@ -473,19 +531,15 @@ const WorktreeRow: React.FC<{
     async (anchor?: MenuAnchor) => {
       setMenuOpen(true)
       await runWorktreeContextMenu({
-        isPrimary,
-        hasPr: !!pr || !!wt.prNumber,
-        prUrl: pr?.url,
-        primaryLabel,
+        ctx: menu,
         cb,
         beginRename: () => { setRenameValue(label); setRenaming(true) },
         beginRecolor: () => setRecoloring((v) => !v),
-        deleteCount,
         anchor,
       })
       setMenuOpen(false)
     },
-    [isPrimary, pr, primaryLabel, cb, label, wt.prNumber, deleteCount],
+    [menu, cb, label],
   )
 
   return (
@@ -498,15 +552,15 @@ const WorktreeRow: React.FC<{
         onFocus(e.shiftKey)
       }}
       onContextMenu={(e) => { e.preventDefault(); if (!busy && !disabled) void openMenu() }}
-      title={busy ? 'Discarding' : wt.path}
+      title={busy ? 'Working…' : wt.path}
       aria-busy={busy || undefined}
       aria-selected={focused}
-      className={`mx-1 px-1.5 py-1 rounded-md select-none transition-colors ${
+      className={`group mx-1 px-1.5 py-1 rounded-md select-none transition-colors ${
         busy ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:bg-hover'
       }`}
       style={focused ? { backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` } : undefined}
     >
-      {/* Line 1 — name + actions */}
+      {/* Line 1: name, next step, actions */}
       <div className="flex items-center gap-1.5">
         <Tooltip label="Change color">
           <button
@@ -552,6 +606,7 @@ const WorktreeRow: React.FC<{
           <Spinner size={13} className="text-muted" />
         )}
 
+
         {!renaming && !busy && (
           <div className="flex items-center gap-0.5 flex-shrink-0">
             {launchTypes.map(({ type, label: title, icon }) => (
@@ -578,11 +633,30 @@ const WorktreeRow: React.FC<{
         )}
       </div>
 
-      {/* Line 2 — status · PR · what's open */}
-      {!renaming && (status || pr || open.length > 0) && (
-        <div className="flex items-center gap-2 mt-0.5 pl-5 text-[10px] leading-none">
-          {status && <span className={status.tone}>{status.text}</span>}
-          {pr && <PrPill pr={pr} onClick={() => cb.onOpenPr(pr.url)} />}
+      {/* Line 2: where the work stands, agents, what's open */}
+      {!renaming && (facts.length > 0 || agents || open.length > 0 || step) && (
+        <div className="flex items-center gap-x-2 gap-y-1 flex-wrap mt-1 pl-5 text-[10px] leading-none">
+          {facts.map((fact) => {
+            if (pr && fact.kind === 'pr') {
+              return (
+                <Tooltip key={fact.text} label="Open pull request on GitHub">
+                  <button onClick={(e) => { e.stopPropagation(); cb.onOpenPr(pr.url) }} className={`inline-flex items-center gap-1 ${fact.tone} hover:underline`}>
+                    <GitPullRequest size={10} />{fact.text}
+                  </button>
+                </Tooltip>
+              )
+            }
+            if (fact.kind === 'pr-unknown') {
+              return (
+                <Tooltip key={fact.text} label="GitHub couldn’t be asked. Check again">
+                  <button onClick={(e) => { e.stopPropagation(); cb.onRefresh() }} className={`${fact.tone} hover:underline`}>{fact.text}</button>
+                </Tooltip>
+              )
+            }
+            return <span key={fact.text} className={fact.tone}>{fact.text}</span>
+          })}
+          {agents && agents.working > 0 && <span className="text-accent">{agents.working} working</span>}
+          {agents && agents.waiting > 0 && <span className="text-warning">{agents.waiting} waiting</span>}
           <div className="flex-1" />
           {open.length > 0 && (
             <span className="flex items-center gap-2 text-muted" title="Open on this canvas">
@@ -593,6 +667,15 @@ const WorktreeRow: React.FC<{
                 </span>
               ))}
             </span>
+          )}
+          {!busy && step && (
+            <button
+              onClick={(e) => { e.stopPropagation(); if (step === 'createPr') cb.onCreatePR(); else cb.onPublish() }}
+              disabled={disabled}
+              className="flex-shrink-0 -my-1 h-5 px-1.5 rounded-md bg-surface-4 hover:bg-surface-5 text-[10px] text-secondary hover:text-primary disabled:opacity-40 transition-colors"
+            >
+              {STEP_LABEL[step](toPush)}
+            </button>
           )}
         </div>
       )}
@@ -619,4 +702,3 @@ const WorktreeRow: React.FC<{
     </div>
   )
 }
-

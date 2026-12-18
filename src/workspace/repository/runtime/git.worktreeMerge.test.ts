@@ -47,6 +47,12 @@ describe('vcs.worktreeMergeTo', () => {
     expect((await simpleGit(root).status()).files).toHaveLength(1)
   })
 
+  test('a merge that fails without conflicts is not reported as one', async () => {
+    const result = await vcs().worktreeMergeTo({ cwd: root, from: 'no-such-branch', to: primaryBranch })
+
+    expect(result).toMatchObject({ ok: false, conflict: false })
+  })
+
   test('reviews committed and uncommitted work before integration', async () => {
     const git = simpleGit(root)
     await git.checkout('feature')

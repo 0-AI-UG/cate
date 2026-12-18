@@ -130,6 +130,14 @@ describe('worktree lifecycle', () => {
     await expect(fs.stat(leftover)).rejects.toThrow()
   })
 
+  test('an existing branch is checked out as it is, keeping its name', async () => {
+    await simpleGit(root).branch(['review/write-capture'])
+    const meta = await repo.createWorktree({ branch: 'review/write-capture', existing: true })
+    expect(meta.label).toBeUndefined()
+    expect((await simpleGit(meta.path).branchLocal()).current).toBe('review/write-capture')
+    await expect(repo.createWorktree({ branch: '--force', existing: true })).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
+  })
+
   test('a second identical create joins the running one', async () => {
     const [a, b] = await Promise.all([
       repo.createWorktree({ branch: 'feature' }),

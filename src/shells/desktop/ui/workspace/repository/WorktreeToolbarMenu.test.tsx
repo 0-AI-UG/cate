@@ -2,7 +2,12 @@ import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { WorktreeToolbarMenu } from './WorktreeToolbarMenu'
+import type { PrStatusResult, WorktreeStatusResult } from '@workspace/repository/contract'
 import { fakeHost, fakeVcs, installFakeRuntime, mount, type Mounted } from './testing'
+
+const clean: WorktreeStatusResult = { branch: 'a', dirty: false, ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, upstream: 'origin/a', unpublished: 0, base: { ref: 'origin/main', ahead: 0, behind: 0 } }
+const pr = (number: number, state: string, extra: Partial<PrStatusResult> = {}): PrStatusResult => ({ number, state, url: `https://github.com/o/r/pull/${number}`, isDraft: false, checks: 'pass', ...extra })
+const settle = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve() })
 
 let m: Mounted
 let rt: ReturnType<typeof installFakeRuntime>
@@ -67,7 +72,7 @@ it('extends existing row selection with Shift and keeps all normal controls', as
   expect(host.focusWorktree).toHaveBeenCalledTimes(1)
   expect(document.body.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
   expect(document.body.querySelectorAll('[aria-label="More actions"]')).toHaveLength(2)
-  expect(document.body.textContent).toContain('Create new worktree…')
+  expect(document.body.textContent).toContain('New worktree…')
   expect(document.body.textContent).not.toContain('Cancel')
   await clickRow('Feature A')
   expect(worktreeRow('main').getAttribute('aria-selected')).toBe('false')
@@ -88,7 +93,7 @@ it('Shift-selects a range and applies the existing discard action to the selecti
   const menu = vi.fn().mockResolvedValue('delete')
   const ui = installMockClientUi({ showContextMenu: menu })
   ui.confirm.mockResolvedValue(true)
-  rt.vcs.worktreeStatus.mockResolvedValue({ branch: 'a', dirty: false, ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0 })
+  rt.vcs.worktreeStatus.mockResolvedValue({ ...clean, branch: 'a' })
   rt.vcs.worktreeRemove.mockRejectedValueOnce(new Error('locked')).mockResolvedValue({})
   const host = fakeHost({ worktrees: ['a', 'b', 'c'].map((id) => ({ id, path: `/repo/.cate/worktrees/${id}`, color: 'cyan', status: 'ready' })) })
   await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, host)
@@ -130,7 +135,7 @@ it('shows only a centered spinner until Git confirms whether this is a repositor
   await act(async () => m.button('Parallel worktrees').click())
   expect(document.body.querySelector('[aria-label="Loading worktrees"]')).not.toBeNull()
   expect(document.body.textContent).not.toContain('Initialize git repository')
-  expect(document.body.textContent).not.toContain('Create new worktree')
+  expect(document.body.textContent).not.toContain('New worktree')
   await act(async () => finish(null))
   expect(document.body.querySelector('[aria-label="Loading worktrees"]')).toBeNull()
   expect(document.body.textContent).toContain('Initialize git repository')
@@ -140,7 +145,7 @@ it('shows only a centered spinner until Git confirms whether this is a repositor
 it('blocks panel launches and metadata edits while deletion is pending', async () => {
   const ui = installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue('delete') })
   ui.confirm.mockResolvedValue(true)
-  rt.vcs.worktreeStatus.mockResolvedValue({ branch: 'a', dirty: false, ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0 })
+  rt.vcs.worktreeStatus.mockResolvedValue({ ...clean, branch: 'a' })
   let finish!: (allowed: boolean) => void
   const host = fakeHost({ prepareWorktreeClose: vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve })), worktrees: [{ id: 'a', path: '/repo/.cate/worktrees/a', color: 'cyan', label: 'Feature A', status: 'ready' }] })
   await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, host)
@@ -159,4 +164,101 @@ it('blocks panel launches and metadata edits while deletion is pending', async (
   expect(row.querySelector('input')).toBeNull()
   await act(async () => finish(true))
   expect(row.querySelector('[aria-label="Terminal"]')!.getAttribute('aria-disabled')).toBe('false')
+})
+
+
+const featureA = { id: 'a', path: '/repo/.cate/worktrees/a', color: 'cyan', label: 'Feature A', status: 'ready' as const }
+
+it('says where the work stands and offers its one next step', async () => {
+  const ui = installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue(null) })
+  rt.vcs.worktreeStatus.mockImplementation(async ({ path }: { path: string }) => path === '/repo'
+    ? { ...clean, branch: 'main', upstream: 'origin/main' }
+    : { ...clean, dirty: true, unstaged: 2, upstream: null, unpublished: 3, base: { ref: 'origin/main', ahead: 3, behind: 12 } })
+  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
+  await act(async () => m.button('Parallel worktrees').click())
+  await settle()
+  const row = worktreeRow('Feature A')
+  expect(row.textContent).toContain('2 uncommitted')
+  expect(row.textContent).toContain('not published · 3 commits')
+  expect(row.textContent).toContain('12 behind origin/main')
+  expect(worktreeRow('main').textContent).toContain('up to date')
+  // The base checkout on the base branch is never asked about a PR.
+  expect(rt.vcs.prStatus).toHaveBeenCalledTimes(1)
+  const publish = [...row.querySelectorAll('button')].find((b) => b.textContent === 'Publish')!
+  await act(async () => publish.click())
+  await settle()
+  expect(rt.vcs.push).toHaveBeenCalledWith({ cwd: '/repo/.cate/worktrees/a', remote: 'origin', branch: 'a' })
+  // The row is read again after the action.
+  expect(rt.vcs.worktreeStatus.mock.calls.length).toBeGreaterThan(2)
+  expect(ui.showContextMenu).not.toHaveBeenCalled()
+})
+
+it('shows the PR with its checks, also for the base checkout on a feature branch', async () => {
+  rt.uninstall()
+  rt = installFakeRuntime(fakeVcs(() => ({
+    branch: 'camera',
+    worktrees: [
+      { path: '/repo', branch: 'camera', isBare: false, isCurrent: true },
+      { path: '/repo/.cate/worktrees/a', branch: 'a', isBare: false, isCurrent: false },
+    ],
+  })))
+  rt.vcs.worktreeStatus.mockImplementation(async ({ path }: { path: string }) => ({ ...clean, branch: path === '/repo' ? 'camera' : 'a', ahead: path === '/repo' ? 0 : 2 }))
+  rt.vcs.prStatus.mockImplementation(async ({ path }: { path: string }) => path === '/repo' ? pr(891, 'OPEN') : pr(889, 'OPEN', { checks: 'fail' }))
+  installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue(null) })
+  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
+  await act(async () => m.button('Parallel worktrees').click())
+  await settle()
+  expect(worktreeRow('camera').textContent).toContain('#891 open · checks pass')
+  expect(worktreeRow('Feature A').textContent).toContain('#889 open · checks failing')
+  expect([...worktreeRow('Feature A').querySelectorAll('button')].some((b) => b.textContent === 'Push 2')).toBe(true)
+})
+
+it('says when GitHub could not be asked, and asks again on click', async () => {
+  rt.vcs.worktreeStatus.mockResolvedValue(clean)
+  rt.vcs.prStatus.mockRejectedValue(new Error('offline'))
+  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
+  await act(async () => m.button('Parallel worktrees').click())
+  await settle()
+  const unknown = [...worktreeRow('Feature A').querySelectorAll('button')].find((b) => b.textContent === 'PR unknown')!
+  const before = rt.vcs.prStatus.mock.calls.length
+  await act(async () => unknown.click())
+  await settle()
+  expect(rt.vcs.prStatus.mock.calls.length).toBeGreaterThan(before)
+})
+
+it('collapses merged worktrees into one line that cleans them up', async () => {
+  rt.uninstall()
+  rt = installFakeRuntime(fakeVcs(() => ({
+    branch: 'main',
+    worktrees: [
+      { path: '/repo', branch: 'main', isBare: false, isCurrent: true },
+      ...['a', 'b', 'c'].map((b) => ({ path: `/repo/.cate/worktrees/${b}`, branch: b, isBare: false, isCurrent: false })),
+    ],
+  })))
+  rt.vcs.worktreeStatus.mockImplementation(async ({ path }: { path: string }) => ({ ...clean, branch: path === '/repo' ? 'main' : path.slice(-1), upstream: path === '/repo' ? 'origin/main' : 'origin/x' }))
+  rt.vcs.prStatus.mockImplementation(async ({ path }: { path: string }) => path.endsWith('/c') ? pr(5, 'OPEN') : pr(path.endsWith('/a') ? 3 : 4, 'MERGED'))
+  const ui = installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue(null) })
+  ui.confirm.mockResolvedValue(true)
+  const host = fakeHost({ worktrees: ['a', 'b', 'c'].map((id) => ({ id, path: `/repo/.cate/worktrees/${id}`, color: 'cyan', status: 'ready' as const })) })
+  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, host)
+  await act(async () => m.button('Parallel worktrees').click())
+  await settle()
+  expect(worktreeRow('a')).toBeUndefined()
+  expect(worktreeRow('c')).toBeDefined()
+  expect(document.body.textContent).toContain('2 merged (#3, #4)')
+  const cleanUp = [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Clean up')!
+  await act(async () => cleanUp.click())
+  await settle()
+  expect(ui.confirm).toHaveBeenCalledTimes(1)
+  expect(rt.vcs.worktreeRemove.mock.calls.map(([args]) => args.worktreeId)).toEqual(['a', 'b'])
+})
+
+it('fetches from the header and says when it last did', async () => {
+  rt.vcs.worktreeStatus.mockResolvedValue(clean)
+  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
+  await act(async () => m.button('Parallel worktrees').click())
+  await act(async () => document.body.querySelector<HTMLButtonElement>('[aria-label="Fetch and refresh"]')!.click())
+  await settle()
+  expect(rt.vcs.fetch).toHaveBeenCalledWith({ cwd: '/repo' })
+  expect(document.body.textContent).toContain('fetched just now')
 })
