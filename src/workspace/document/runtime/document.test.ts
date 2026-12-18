@@ -169,6 +169,11 @@ describe('document service', () => {
     expect(files.some((name) => name.startsWith('document.json.corrupt-'))).toBe(true)
     doc.dispose()
   })
+
+  it('does not start empty when document.json is there but cannot be read', async () => {
+    await fs.mkdir(file)
+    expect(() => createDocumentService({ file })).toThrow(/EISDIR/)
+  })
 })
 
 function connectClient(server: RpcServer, clientId: string, features: ClientFeature[] = []) {

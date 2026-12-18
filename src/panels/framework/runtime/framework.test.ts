@@ -376,6 +376,25 @@ describe('session host lifecycle', () => {
     await vi.waitFor(async () => expect(JSON.parse(await fs.readFile(sessionFile('t1'), 'utf8'))).toEqual({ count: 4 }))
     w.dispose()
   })
+
+  it('keeps a removed panel\'s state for a day from its removal, however old its last write', async () => {
+    const first = world()
+    first.document.apply(addTo('t1'))
+    await first.host.op('t1', { kind: 'bump', by: 3 }, { clientId: null, connectionId: null })
+    await vi.waitFor(() => fs.access(sessionFile('t1')))
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60_000)
+    await fs.utimes(sessionFile('t1'), old, old)
+    first.document.apply({ kind: 'removePanels', ids: ['t1'] })
+    await vi.waitFor(() => fs.access(path.join(dir, 'sessions', 'removed', 't1.json')))
+    first.dispose()
+
+    const second = world()
+    await second.host.restore()
+    second.document.apply(addTo('t1'))
+    await second.host.started('t1')
+    expect(second.host.session('t1')?.snapshot()).toEqual({ count: 3, dirty: false })
+    second.dispose()
+  })
 })
 
 describe('session channel over rpc', () => {

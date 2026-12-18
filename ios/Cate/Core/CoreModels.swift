@@ -284,7 +284,7 @@ struct Agent: Decodable, Equatable {
 
 /// Why an agent's status does not reach Cate (`MobileAgent.hooks`).
 struct AgentHooks: Decodable, Equatable, Hashable {
-    /// `off`, `needsApproval` or `unconfirmed`.
+    /// `off`, `outside`, `needsApproval` or `unconfirmed`.
     let issue: String
     /// The status line's short label: `Hooks off`, `Hooks need approval`.
     let label: String
