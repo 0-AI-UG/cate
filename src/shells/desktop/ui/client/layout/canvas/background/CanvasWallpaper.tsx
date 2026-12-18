@@ -1,16 +1,10 @@
 // The wallpaper behind the grid and panels (`canvasBackgroundImagePath`). It
-// stays still: the canvas pans and zooms in front of it, and zooming in only
-// thickens the haze over it (haze.ts). Image and haze are composited layers,
-// so pan and zoom never repaint or re-decode the image. The image is decoded
+// stays still while the canvas pans and zooms in front of it, on its own
+// composited layer, so neither repaints or re-decodes it. The image is decoded
 // before it shows, and an oversized upload is scaled down once.
-//
-// The haze is the theme's canvas colour, dimming on dark themes and
-// lightening on light ones, so titles over it stay readable.
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useCanvasViewStore } from '../context'
+import React, { useEffect, useState } from 'react'
 import { useCanvasSetting } from '../settingsHooks'
-import { wallpaperHaze } from './haze'
 import { builtinWallpaper, canvasBackgroundPort } from './wallpapers'
 
 /** Longest edge kept from an upload: enough for a 4K viewport. */
@@ -70,50 +64,24 @@ function useWallpaperUrl(path: string): string | null {
 function CanvasWallpaper() {
   const path = useCanvasSetting('canvasBackgroundImagePath')
   const url = useWallpaperUrl(path)
-  const store = useCanvasViewStore()
-  const hazeRef = useRef<HTMLDivElement>(null)
-
-  // Before the first paint, so the haze starts in place without easing.
-  useLayoutEffect(() => {
-    if (!url) return
-    const apply = (zoom: number) => {
-      if (hazeRef.current) hazeRef.current.style.opacity = wallpaperHaze(zoom).toFixed(3)
-    }
-    apply(store.getState().zoomLevel)
-    return store.subscribe((state, prev) => {
-      if (state.zoomLevel !== prev.zoomLevel) apply(state.zoomLevel)
-    })
-  }, [store, url])
-
   if (!url) return null
   return (
-    <div aria-hidden style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', overflow: 'hidden' }}>
-      <img
-        data-canvas-wallpaper
-        src={url}
-        alt=""
-        draggable={false}
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          willChange: 'transform',
-        }}
-      />
-      <div
-        ref={hazeRef}
-        data-canvas-wallpaper-haze
-        style={{
-          position: 'absolute',
-          inset: 0,
-          backgroundColor: 'var(--canvas-bg)',
-          transition: 'opacity 300ms ease-out',
-          willChange: 'opacity',
-        }}
-      />
-    </div>
+    <img
+      data-canvas-wallpaper
+      src={url}
+      alt=""
+      draggable={false}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+        zIndex: 0,
+        pointerEvents: 'none',
+        willChange: 'transform',
+      }}
+    />
   )
 }
 
