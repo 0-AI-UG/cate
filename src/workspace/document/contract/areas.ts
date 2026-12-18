@@ -40,7 +40,7 @@ export function notePanels(doc: Doc, canvasId: CanvasId, noteId: NoteId): PanelI
 
 /** The palette key an area draws in: its bound worktree's color, else its
  *  own (9.3). Every shell resolves it with `worktreeColor`. */
-export function areaColorKey(doc: Doc, area: CanvasArea): string | undefined {
+export function areaColorKey(doc: Pick<Doc, 'worktrees'>, area: CanvasArea): string | undefined {
   const worktreeId = areaWorktree(doc, area)
   return (worktreeId ? doc.worktrees[worktreeId].color : undefined) ?? area.color
 }
@@ -72,7 +72,7 @@ export function findArea(doc: Doc, areaId: AreaId): { canvasId: CanvasId; area: 
 }
 
 /** The worktree an area is bound to, while that worktree exists. */
-export function areaWorktree(doc: Doc, area: CanvasArea): WorktreeId | undefined {
+export function areaWorktree(doc: Pick<Doc, 'worktrees'>, area: CanvasArea): WorktreeId | undefined {
   return area.worktreeId && doc.worktrees[area.worktreeId] ? area.worktreeId : undefined
 }
 

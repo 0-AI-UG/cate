@@ -23,6 +23,15 @@ function setup(options: { animate?: boolean } = {}) {
 afterEach(() => vi.useRealTimers())
 
 describe('canvas view store', () => {
+  it('zooms to fit areas and notes along with the nodes', () => {
+    const { store, document } = setup()
+    store.getState().zoomToFit()
+    const nodesOnly = store.getState().zoomLevel
+    document.propose({ kind: 'addNote', canvasId: 'c1', note: { id: 'far', rect: rect(6000, 4000, 200, 100), text: '' } })
+    store.getState().zoomToFit()
+    expect(store.getState().zoomLevel).toBeLessThan(nodesOnly)
+  })
+
   it('derives nodes from the document in creation order', () => {
     const { store } = setup()
     const s = store.getState()

@@ -707,7 +707,10 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       zoomToFit() {
-        const fit = fitRects(liveNodes().map((n) => n.rect), get().containerSize, 60, ZOOM_MAX)
+        // Areas and notes count too: a canvas of notes alone still fits.
+        const canvas = document.getSnapshot().canvases[canvasId]
+        const items = [...Object.values(canvas?.areas ?? {}), ...Object.values(canvas?.notes ?? {})].map((item) => item.rect)
+        const fit = fitRects([...liveNodes().map((n) => n.rect), ...items], get().containerSize, 60, ZOOM_MAX)
         if (fit) set({ zoomLevel: fit.zoom, viewportOffset: fit.offset })
       },
 

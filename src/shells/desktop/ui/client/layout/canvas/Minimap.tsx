@@ -3,7 +3,9 @@
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useClientState, useDocument } from '../../document'
-import type { WorkspaceDocument } from '@workspace/document/contract'
+import { areaColorKey, type WorkspaceDocument } from '@workspace/document/contract'
+import { worktreeColor } from '@workspace/repository/contract'
+import { useTheme } from '../../../workspace/repository/colors'
 import { shallowArrayEqual, useCanvasView, useCanvasViewStore } from './context'
 import { useWorktreeMembership } from './worktree'
 import { usePanelDecorations } from '../../host'
@@ -34,6 +36,16 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
     (a, b) => a.width === b.width && a.height === b.height,
   )
   const panels = useDocument(workspaceId, selectPanels)
+  const canvasId = useCanvasView((s) => s.canvasId)
+  // Areas as outlines in their colors, behind the nodes (9.3).
+  const theme = useTheme()
+  const areaDoc = useDocument(workspaceId, (d) => d.canvases[canvasId]?.areas)
+  const worktreesDoc = useDocument(workspaceId, (d) => d.worktrees)
+  const areas = useMemo(() => Object.values(areaDoc ?? {}).map((area) => ({
+    id: area.id,
+    rect: area.rect,
+    color: worktreeColor(areaColorKey({ worktrees: worktreesDoc }, area), theme) ?? 'var(--text-muted)',
+  })), [areaDoc, worktreesDoc, theme])
   const activeTabs = useClientState(workspaceId, (s) => s.activeTabs)
   const decorations = usePanelDecorations(workspaceId)
   // The same membership the tab and node tints use, so they never disagree.
@@ -99,13 +111,14 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
   }, [canvasApi])
 
   const contentBounds = useMemo(() => {
-    if (nodeList.length === 0) return null
-    const minX = Math.min(...nodeList.map(n => n.origin.x))
-    const minY = Math.min(...nodeList.map(n => n.origin.y))
-    const maxX = Math.max(...nodeList.map(n => n.origin.x + n.size.width))
-    const maxY = Math.max(...nodeList.map(n => n.origin.y + n.size.height))
+    const boxes = [...nodeList.map((n) => ({ origin: n.origin, size: n.size })), ...areas.map((a) => a.rect)]
+    if (boxes.length === 0) return null
+    const minX = Math.min(...boxes.map(n => n.origin.x))
+    const minY = Math.min(...boxes.map(n => n.origin.y))
+    const maxX = Math.max(...boxes.map(n => n.origin.x + n.size.width))
+    const maxY = Math.max(...boxes.map(n => n.origin.y + n.size.height))
     return { minX, minY, maxX, maxY }
-  }, [nodeList])
+  }, [nodeList, areas])
 
   if (!contentBounds) return null
 
@@ -170,6 +183,18 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
           ...(fade ? { maskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.3) 100%)`, WebkitMaskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.3) 100%)` } : {}),
         }}
       >
+      {areas.map((area) => (
+        <div
+          key={area.id}
+          data-minimap-area={area.id}
+          style={{
+            position: 'absolute', left: toMiniX(area.rect.origin.x), top: toMiniY(area.rect.origin.y),
+            width: area.rect.size.width * scale, height: area.rect.size.height * scale,
+            border: `1px solid color-mix(in srgb, ${area.color} 60%, transparent)`,
+            background: `color-mix(in srgb, ${area.color} 8%, transparent)`, borderRadius: 2,
+          }}
+        />
+      ))}
       {nodeList.map((node) => {
         const panelId = dockLeaf(node.dock, activeTabs)
         const panel = panelId ? panels[panelId] : undefined
