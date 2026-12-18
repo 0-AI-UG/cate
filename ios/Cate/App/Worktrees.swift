@@ -1,9 +1,11 @@
 // A workspace's parallel checkouts on this phone: a panel that runs in one
 // can move to another (`WorktreePicker`, in its screen's toolbar and its
 // card's menu). A canvas map marks a tile's checkout on the tile itself
-// (`PanelTile`).
+// (`PanelTile`). Areas and notes are colored with the same palette keys
+// (`PaletteColorPicker`).
 
 import SwiftUI
+import UIKit
 
 // MARK: Switching
 
@@ -83,5 +85,72 @@ struct WorktreeMenu: View {
             }
             .accessibilityLabel("Worktree: \(current?.label ?? "none")")
         }
+    }
+}
+
+// MARK: Colors
+
+/// The palette keys a worktree, an area or a note is colored with
+/// (`WORKTREE_COLORS`), each a color of the theme's terminal palette.
+enum PaletteKeys {
+    static let worktree = [
+        "green", "cyan", "magenta", "yellow",
+        "brightGreen", "brightCyan", "brightMagenta", "brightYellow",
+        "blue", "brightBlue",
+        "red", "brightRed",
+    ]
+    /// `TERMINAL_ANSI_KEYS`, the order of `Palette.ansi`.
+    static let ansi = [
+        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+        "brightBlack", "brightRed", "brightGreen", "brightYellow",
+        "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+    ]
+
+    /// The recolor choices (`worktreePalette`): each key with its color,
+    /// dropping keys the theme renders the same as an earlier one.
+    static func choices(_ palette: Palette) -> [(key: String, color: Color)] {
+        var out: [(key: String, color: Color)] = []
+        for key in worktree {
+            guard let index = ansi.firstIndex(of: key), index < palette.ansi.count else { continue }
+            let color = palette.ansi[index]
+            if !out.contains(where: { $0.color == color }) { out.append((key, color)) }
+        }
+        return out
+    }
+
+    /// `brightGreen` as `Bright Green`.
+    static func name(_ key: String) -> String {
+        key.reduce(into: "") { name, character in
+            if character.isUppercase { name.append(" ") }
+            name.append(character)
+        }.capitalized
+    }
+}
+
+/// Picks the palette key of an area or a note, or Default (nil). In a menu.
+struct PaletteColorPicker: View {
+    @Environment(\.palette) private var palette
+    let selection: String?
+    let pick: (String?) -> Void
+
+    var body: some View {
+        Picker(selection: Binding(get: { selection ?? "" }, set: { key in if key != (selection ?? "") { pick(key.isEmpty ? nil : key) } })) {
+            Text("Default").tag("")
+            ForEach(PaletteKeys.choices(palette), id: \.key) { choice in
+                Label {
+                    Text(PaletteKeys.name(choice.key))
+                } icon: {
+                    // A menu draws its images as templates unless they are
+                    // their own colors.
+                    if let swatch = UIImage(systemName: "circle.fill")?.withTintColor(UIColor(choice.color), renderingMode: .alwaysOriginal) {
+                        Image(uiImage: swatch)
+                    }
+                }
+                .tag(choice.key)
+            }
+        } label: {
+            Label("Color", systemImage: "paintpalette")
+        }
+        .pickerStyle(.menu)
     }
 }

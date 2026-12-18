@@ -268,6 +268,8 @@ struct Agent: Decodable, Equatable {
     /// Blocked on the person: a permission or a question.
     var needsYou: Bool { phase == "blocked" }
     var working: Bool { phase == "running" }
+    /// Its turn is over or it is blocked: waiting on the person.
+    var waiting: Bool { phase == "attention" || phase == "blocked" }
     var name: String { agentName ?? "Agent" }
 }
 
@@ -421,23 +423,6 @@ struct CanvasPoint: Decodable, Equatable, Hashable {
 }
 
 
-struct CanvasModel: Decodable, Equatable, Hashable {
-    struct Node: Decodable, Equatable, Hashable, Identifiable {
-        struct Rect: Decodable, Equatable, Hashable {
-            let x: Double
-            let y: Double
-            let width: Double
-            let height: Double
-        }
-        let id: String
-        let rect: Rect
-        /// The node's panels, in tree order.
-        let panels: [String]
-    }
-    let id: String
-    let nodes: [Node]
-}
-
 /// A panel type people can pick (`MobilePanelChoice`).
 struct PanelChoice: Decodable, Identifiable, Hashable {
     let type: String
@@ -470,23 +455,6 @@ struct Placement: Hashable {
 struct PlacementPlan: Decodable {
     let place: CanvasRect?
     let pick: [CanvasRect]?
-}
-
-/// A rect in canvas coordinates (`MobileCanvasRect`).
-struct CanvasRect: Codable, Hashable {
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-
-    init(_ rect: CGRect) {
-        x = rect.minX
-        y = rect.minY
-        width = rect.width
-        height = rect.height
-    }
-
-    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
 /// A file or folder on the runtime's machine (`MobileFileEntry`).
