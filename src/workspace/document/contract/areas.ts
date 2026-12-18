@@ -5,7 +5,7 @@
 import { areaContents, areaOfRect, boundingRect, inflateRect, parentArea, snapToGrid, type Point, type Rect } from '@workspace/canvas/contract'
 import { dockPanels } from './dock'
 import type { DocChange, PlaceTarget } from './ops'
-import type { AreaId, CanvasArea, CanvasId, CanvasModel, CanvasNode, CanvasNote, NodeId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
+import type { AreaId, CanvasArea, CanvasId, CanvasModel, CanvasNode, CanvasNote, NodeId, NoteId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
 
 type Doc = WorkspaceDocument
 
@@ -25,6 +25,17 @@ export function newAreaRect(point: Point, around: readonly Rect[] = []): Rect {
 /** Where a new note goes: its top-left at `point`. */
 export function newNoteRect(point: Point): Rect {
   return { origin: snapToGrid(point), size: NOTE_SIZE }
+}
+
+/** The panels of the area a note is in, else of its whole canvas: whom the
+ *  note can be sent to. */
+export function notePanels(doc: Doc, canvasId: CanvasId, noteId: NoteId): PanelId[] {
+  const canvas = doc.canvases[canvasId]
+  const note = canvas?.notes[noteId]
+  if (!note) return []
+  const area = areaOfRect(Object.values(canvas.areas), note.rect)
+  if (area) return areaHoldings(doc, canvasId, area.id).panels
+  return Object.values(canvas.nodes).flatMap((node) => dockPanels(node.dock))
 }
 
 /** The palette key an area draws in: its bound worktree's color, else its

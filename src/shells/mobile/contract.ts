@@ -247,6 +247,39 @@ export interface MobileCanvas {
   id: string
   /** In creation order. */
   nodes: MobileCanvasNode[]
+  /** Largest first, so a nested area draws over the one around it. */
+  areas: MobileCanvasArea[]
+  notes: MobileCanvasNote[]
+}
+
+/** A canvas area (9.3): a titled region, drawn behind the tiles. */
+export interface MobileCanvasArea {
+  id: string
+  title: string
+  rect: MobileCanvasRect
+  /** `areaColorKey` in the active theme as `#rrggbbaa`; null: the plain
+   *  outline color. */
+  color: string | null
+  /** Its own palette key, null when it has none (the menu's check mark). */
+  colorKey: string | null
+  /** The worktree it is bound to, while that worktree exists. */
+  worktreeId: string | null
+  /** The panels in it (ids of `panels`), what its header counts. */
+  panels: string[]
+}
+
+/** A note on a canvas, drawn under the tiles. */
+export interface MobileCanvasNote {
+  id: string
+  text: string
+  rect: MobileCanvasRect
+  /** Its palette key in the active theme as `#rrggbbaa`; null: the default
+   *  note color. */
+  color: string | null
+  colorKey: string | null
+  author: string | null
+  /** The panels it can be sent to (`notePanels`). */
+  sendTo: string[]
 }
 
 /** An agent a panel hosts, as the agents home and the session show it. */
@@ -699,6 +732,26 @@ export interface MobileCoreMethods {
     params: { workspaceId: string; canvasPanelId: string; type: string; visible: MobileCanvasRect }
     result: MobilePlacementPlan | null
   }
+  /** Adds a note with its top-left at `point`, written by this device's
+   *  person; its id, or null. */
+  'canvas.addNote': { params: { workspaceId: string; canvasId: string; point: Point; text: string }; result: string | null }
+  /** Changes a note: its text, its color (null clears it) or, with
+   *  `origin`, where it sits. False when the op failed. */
+  'canvas.updateNote': { params: { workspaceId: string; canvasId: string; noteId: string; text?: string; color?: string | null; origin?: Point }; result: boolean }
+  'canvas.removeNote': { params: { workspaceId: string; canvasId: string; noteId: string }; result: boolean }
+  /** Sends a note's text to an agent of `sendTo` as its prompt. */
+  'canvas.sendNote': { params: { workspaceId: string; canvasId: string; noteId: string; panelId: string }; result: boolean }
+  /** Adds an area with its top-left at `point`, or around the nodes
+   *  `around`; its id, or null. */
+  'canvas.addArea': { params: { workspaceId: string; canvasId: string; point: Point; around?: string[] }; result: string | null }
+  /** Renames, recolors (null clears) or binds (null unbinds) an area. */
+  'canvas.updateArea': { params: { workspaceId: string; canvasId: string; areaId: string; title?: string; color?: string | null; worktreeId?: string | null }; result: boolean }
+  /** Moves an area to `origin` with what it holds, as one undo step. */
+  'canvas.moveArea': { params: { workspaceId: string; canvasId: string; areaId: string; origin: Point }; result: boolean }
+  'canvas.removeArea': { params: { workspaceId: string; canvasId: string; areaId: string }; result: boolean }
+  /** Opens the area's recorded edits in a new review (`openAreaChanges`);
+   *  its panel id, or null. */
+  'canvas.reviewArea': { params: { workspaceId: string; areaId: string }; result: string | null }
 
   /** Sets what happens when the person closes Cate (`keepRunningWhile`);
    *  `commands` counts with `finish` only. */

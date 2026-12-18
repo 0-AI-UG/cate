@@ -2,11 +2,10 @@
 // shell makes to them, and sending a note to an agent. Views only draw and
 // ask these.
 
-import { areaOfRect, type Point, type Rect } from '@workspace/canvas/contract'
+import type { Point, Rect } from '@workspace/canvas/contract'
 import {
-  areaHoldings,
-  dockPanels,
   moveAreaChanges,
+  notePanels as panelsOfNote,
   newAreaRect,
   newNoteRect,
   type AreaId,
@@ -73,16 +72,10 @@ export function moveArea(
   return changes.length > 0 && propose(workspaceId, { kind: 'batch', changes })
 }
 
-/** The panels of the area a note is in, else of the whole canvas: whom a
- *  note can be sent to. */
+/** Whom a note can be sent to (`notePanels` of the document). */
 export function notePanels(workspaceId: string, canvasId: CanvasId, noteId: NoteId): PanelId[] {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
-  const canvas = doc?.canvases[canvasId]
-  const note = canvas?.notes[noteId]
-  if (!doc || !canvas || !note) return []
-  const area = areaOfRect(Object.values(canvas.areas), note.rect)
-  if (area) return areaHoldings(doc, canvasId, area.id).panels
-  return Object.values(canvas.nodes).flatMap((node) => dockPanels(node.dock))
+  return doc ? panelsOfNote(doc, canvasId, noteId) : []
 }
 
 /** Sends a note's text to an agent as its prompt, through the runtime's one
