@@ -449,17 +449,20 @@ class BufferServiceImpl implements BufferService {
     for (const name of names) {
       if (!name.endsWith('.bin')) continue
       const file = path.join(this.deps.dir, name)
-      const bytes = await readBytesOrNull(file)
-      const persisted = bytes ? decodePersisted(bytes) : null
-      if (!persisted) continue
       try {
+        const bytes = await readBytesOrNull(file)
+        const persisted = bytes ? decodePersisted(bytes) : null
+        if (!persisted) {
+          this.deps.log?.warn('unsaved buffer is not readable', file)
+          continue
+        }
         const safe = await this.deps.paths.strict(persisted.meta.path)
         if (this.fileFor(safe) !== file) continue
         const buffer = await this.acquire(safe, safe)
         restored.push(buffer.path)
         this.maybeDrop(buffer)
       } catch (err) {
-        this.deps.log?.warn('could not restore buffer', persisted.meta.path, err)
+        this.deps.log?.warn('could not restore buffer', file, err)
       }
     }
     return restored
