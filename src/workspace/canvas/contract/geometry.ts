@@ -32,6 +32,12 @@ export function rect(x: number, y: number, width: number, height: number): Rect 
   return { origin: { x, y }, size: { width, height } }
 }
 
+/** Whether a point is in `r`, its edges included. */
+export function rectHolds(r: Rect, p: Point): boolean {
+  return p.x >= r.origin.x && p.x <= r.origin.x + r.size.width
+    && p.y >= r.origin.y && p.y <= r.origin.y + r.size.height
+}
+
 export function rectCenter(r: Rect): Point {
   return { x: r.origin.x + r.size.width / 2, y: r.origin.y + r.size.height / 2 }
 }

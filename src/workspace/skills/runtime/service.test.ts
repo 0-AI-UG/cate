@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isRpcError, RpcError } from '@kernel/rpc/contract'
 import type { SkillEntry } from '../contract'
 import { createSkillsRuntime, type SkillsRuntime } from './service'
-import { TEST_TARGETS } from './testSupport'
 
 const BUNDLED = path.join(process.cwd(), 'skills')
 
@@ -14,10 +13,13 @@ let root: string
 let dataDir: string
 let trusted: boolean
 let checkouts: string[]
+let cliSkill: boolean
+let online: boolean
 let service: SkillsRuntime
 
 // A GitHub stand-in serving one repo with one skill.
 const fakeFetch = async (url: string): Promise<Response> => {
+  if (!online) throw new Error('offline')
   if (url.endsWith('skills-index.json')) return new Response('{"skills":[]}', { status: 200 })
   if (url.includes('/git/trees/')) {
     return Response.json({ tree: [{ path: 'skills/demo/SKILL.md', type: 'blob' }, { path: 'skills/demo/refs/guide.md', type: 'blob' }], truncated: false })
@@ -43,121 +45,193 @@ beforeEach(async () => {
   await fs.mkdir(root)
   trusted = true
   checkouts = []
-  service = createSkillsRuntime({
+  cliSkill = true
+  online = true
+  service = createService()
+})
+
+function createService(): SkillsRuntime {
+  return createSkillsRuntime({
     root,
     dataPaths: { skillSources: path.join(dataDir, 'skills/sources.json') },
     trust: {
       isTrusted: () => trusted,
       requireTrusted: () => { if (!trusted) throw new RpcError('untrusted') },
     },
-    targets: TEST_TARGETS,
+    cliSkillEnabled: () => cliSkill,
     bundledSkillsDir: BUNDLED,
     fetch: fakeFetch,
-    listCheckouts: async () => checkouts,
+    listCheckouts: () => checkouts,
   })
-})
+}
 
 afterEach(async () => {
   await service.dispose()
   await fs.rm(tmp, { recursive: true, force: true })
 })
 
-describe('skills runtime', () => {
-  it('installs into the workspace agent dirs and records the manifest', async () => {
-    const result = await service.install(demoEntry, 'claude-code')
-    await service.install(demoEntry, 'codex')
+const MANIFEST = { skills: [{ name: 'demo', description: 'A demo', id: 'owner-repo/demo', source: demoEntry.source }] }
+const skills = () => service.state().skills.map(({ name, state }) => `${name} ${state}`)
+const put = async (rel: string, text: string) => {
+  await fs.mkdir(path.dirname(path.join(root, rel)), { recursive: true })
+  await fs.writeFile(path.join(root, rel), text)
+}
+const worktree = async (name: string) => {
+  const checkout = path.join(root, '.cate/worktrees', name)
+  await fs.mkdir(checkout, { recursive: true })
+  checkouts.push(checkout)
+  return checkout
+}
 
-    expect(await read('.claude/skills/demo/SKILL.md')).toContain('body')
-    expect(await read('.claude/skills/demo/refs/guide.md')).toBe('guide')
-    expect(await read('.codex/skills/demo/SKILL.md')).toContain('name: demo')
-    expect(result.installed.path).toBe(path.join(root, '.claude/skills/demo/SKILL.md'))
-    const manifest = JSON.parse(await read('.cate/skills.json'))
-    expect(manifest.skills.map((s: { skillId: string; targetId: string }) => `${s.skillId}:${s.targetId}`))
-      .toEqual(['owner-repo/demo:claude-code', 'owner-repo/demo:codex'])
-    expect(await service.listInstalled()).toHaveLength(2)
-
-    await service.uninstall('owner-repo/demo', 'codex')
-    expect(await exists('.codex/skills/demo')).toBe(false)
-    expect((await service.listInstalled()).map((s) => s.targetId)).toEqual(['claude-code'])
+describe('installing', () => {
+  it('puts a skill into .cate/skills once, tells the clients and takes it away again', async () => {
+    const seen: string[][] = []
+    service.subscribe(() => { seen.push(skills()) })
+    expect(await service.install(demoEntry)).toEqual({ name: 'demo' })
+    expect(await read('.cate/skills/demo/SKILL.md')).toContain('body')
+    expect(await read('.cate/skills/demo/refs/guide.md')).toBe('guide')
+    expect(JSON.parse(await read('.cate/skills.json'))).toEqual(MANIFEST)
+    expect((await fs.readdir(root))).toEqual(['.cate'])
+    expect(service.state().skills[0]).toEqual({
+      name: 'demo', title: 'demo', description: 'A demo', state: 'installed', path: path.join(root, '.cate/skills/demo/SKILL.md'),
+      id: 'owner-repo/demo', source: demoEntry.source,
+    })
+    await service.uninstall('demo')
+    expect(await exists('.cate/skills/demo')).toBe(false)
+    expect(seen).toEqual([['demo installing'], ['demo installed'], []])
   })
 
-  it('falls back to another agent install when the source is unreachable', async () => {
-    await service.install(demoEntry, 'claude-code')
-    const offline = { ...demoEntry, source: { ...demoEntry.source, repo: 'gone/repo', path: 'nope' } }
-    const result = await service.install(offline, 'opencode')
-    expect(await read('.opencode/skills/demo/SKILL.md')).toContain('body')
-    expect(result.warnings).toContain('Latest source unavailable; installed the existing offline copy.')
+  it('reports a failed install until it works or is dismissed, and an update that failed not at all', async () => {
+    online = false
+    await expect(service.install(demoEntry)).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
+    expect(service.state().skills[0]).toMatchObject({ name: 'demo', state: 'failed', error: 'offline', id: 'owner-repo/demo' })
+    await service.uninstall('demo')
+    expect(skills()).toEqual([])
+    online = true
+    await service.install(demoEntry)
+    online = false
+    await expect(service.install(demoEntry)).rejects.toThrow('offline')
+    expect(skills()).toEqual(['demo installed'])
   })
 
-  it('refuses an unknown target', async () => {
-    await expect(service.install(demoEntry, 'antigravity')).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
+  it('installs a skill asked for twice at once only once', async () => {
+    await Promise.all([service.install(demoEntry), service.install(demoEntry)])
+    expect(skills()).toEqual(['demo installed'])
   })
 
-  it('lists the bundled skills as a source and installs them from the runtime dir', async () => {
+  it('offers the theme skill like any other and keeps cate-cli to itself', async () => {
     const index = await service.index()
-    const bundled = index.filter((e) => e.provenance === 'bundled')
-    expect(bundled.map((e) => e.id)).toEqual(['cate/cate-cli', 'cate/cate-theme'])
-    expect(index.filter((e) => e.id === 'cate/cate-cli')).toHaveLength(1)
-
-    const theme = bundled.find((e) => e.id === 'cate/cate-theme')!
-    await service.install(theme, 'claude-code')
-    expect(await read('.claude/skills/cate-theme/theme.schema.json')).toBe(
-      await fs.readFile(path.join(BUNDLED, 'cate-theme/theme.schema.json'), 'utf8'),
-    )
-    expect(await read('.claude/skills/cate-theme/SKILL.md')).toContain('name: cate-theme')
+    expect(index.filter((e) => e.provenance === 'bundled').map((e) => e.id)).toEqual(['cate/cate-theme'])
+    expect(index.some((e) => e.name === 'cate-cli')).toBe(false)
+    await service.install(index.find((e) => e.id === 'cate/cate-theme')!)
+    expect(await read('.cate/skills/cate-theme/theme.schema.json')).toBe(await fs.readFile(path.join(BUNDLED, 'cate-theme/theme.schema.json'), 'utf8'))
+    await expect(service.install({ ...demoEntry, name: 'cate-cli' })).rejects.toThrow(/comes with Cate/)
   })
 
-  it('seeds bundled skills into targets whose tool dir exists', async () => {
-    await fs.mkdir(path.join(root, '.codex'))
-    await service.seedBundled()
-    expect(await read('.codex/skills/cate-cli/SKILL.md')).toContain('name: cate-cli')
-    expect(await read('.codex/skills/cate-theme/SKILL.md')).toContain('name: cate-theme')
-    expect(await exists('.claude')).toBe(false)
-    const manifest = JSON.parse(await read('.cate/skills.json'))
-    expect(manifest.seeded).toHaveLength(2)
+  it('lists a folder a person put there, by its frontmatter', async () => {
+    await put('.cate/skills/house-rules/SKILL.md', '---\nname: House rules\ndescription: How we work\n---\n')
+    await put('.cate/skills/empty/readme.md', 'no skill')
+    await service.rescan()
+    expect(service.state().skills).toEqual([expect.objectContaining({ name: 'house-rules', title: 'House rules', description: 'How we work', state: 'installed' })])
+    expect(service.state().skills[0].source).toBeUndefined()
+  })
+})
 
-    await fs.writeFile(path.join(root, '.codex/skills/cate-cli/SKILL.md'), 'edited')
-    expect(await service.reinstallBundled('cate-cli')).toEqual({ installedTargets: 1, warnings: [] })
-    expect(await read('.codex/skills/cate-cli/SKILL.md')).toContain('name: cate-cli')
+describe('opening a workspace', () => {
+  it('fetches listed skills whose files are missing', async () => {
+    await put('.cate/skills.json', JSON.stringify(MANIFEST))
+    await service.rescan()
+    expect(skills()).toEqual(['demo missing'])
+    await service.restore()
+    expect(skills()).toEqual(['demo installed'])
+    expect(await read('.cate/skills/demo/SKILL.md')).toContain('body')
+    expect(JSON.parse(await read('.cate/skills.json'))).toEqual(MANIFEST)
   })
 
-  it('mirrors installs into known worktree checkouts only', async () => {
-    const checkout = path.join(root, '.cate/worktrees/feature')
-    await fs.mkdir(checkout, { recursive: true })
-    checkouts = [checkout]
-    await service.install(demoEntry, 'codex')
-    expect(await fs.readFile(path.join(checkout, '.codex/skills/demo/SKILL.md'), 'utf8')).toContain('body')
-    expect(await fs.readFile(path.join(checkout, '.cate/skills-mirror.json'), 'utf8')).toContain('owner-repo/demo')
-    await expect(service.syncCheckout(path.join(tmp, 'elsewhere'))).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
+  it('a skill it cannot fetch is a warning, and stays listed for next time', async () => {
+    await put('.cate/skills.json', JSON.stringify(MANIFEST))
+    online = false
+    await service.restore()
+    expect(skills()).toEqual(['demo failed'])
+    expect(JSON.parse(await read('.cate/skills.json'))).toEqual(MANIFEST)
   })
 
-  it('reports a missing unrelated skill once across worktrees without failing installs', async () => {
-    await service.install(demoEntry, 'codex')
-    await fs.rm(path.join(root, '.codex/skills/demo'), { recursive: true })
-    checkouts = ['one', 'two'].map(name => path.join(root, '.cate/worktrees', name))
-    for (const checkout of checkouts) await fs.mkdir(checkout, { recursive: true })
+  it('ignores the old manifest and leaves agent folders alone', async () => {
+    await put('.claude/skills/demo/SKILL.md', 'old')
+    await put('.cate/skills.json', JSON.stringify({ skills: [{ skillId: 'owner-repo/demo', name: 'demo', targetId: 'claude-code', path: path.join(root, '.claude/skills/demo/SKILL.md'), origin: 'local' }] }))
+    await service.restore()
+    expect(skills()).toEqual([])
+    expect(await read('.claude/skills/demo/SKILL.md')).toBe('old')
+  })
+})
 
-    const result = await service.install(demoEntry, 'claude-code')
-
-    expect(result.warnings).toEqual([
-      'Workspace skill files are missing for owner-repo/demo:codex. Reinstall this skill in the workspace to restore worktree syncing.',
-    ])
-    for (const checkout of checkouts) {
-      expect(await fs.readFile(path.join(checkout, '.claude/skills/demo/SKILL.md'), 'utf8')).toContain('body')
-    }
+describe('what an agent is told', () => {
+  it('the file in its own directory, in the root and in a worktree', async () => {
+    const checkout = await worktree('feature')
+    await service.install(demoEntry)
+    const reference = { description: 'A demo', path: '.cate/skills/demo/SKILL.md' }
+    expect(await service.reference('demo')).toEqual(reference)
+    expect(await service.reference('demo', checkout)).toEqual(reference)
+    expect(await fs.readFile(path.join(checkout, '.cate/skills/demo/SKILL.md'), 'utf8')).toContain('body')
+    // An edit in the root reaches the copy before the agent is told.
+    await put('.cate/skills/demo/SKILL.md', 'edited')
+    await service.reference('demo', checkout)
+    expect(await fs.readFile(path.join(checkout, '.cate/skills/demo/SKILL.md'), 'utf8')).toBe('edited')
   })
 
-  it('refuses to apply anything while the workspace is untrusted', async () => {
+  it('the absolute file when its directory has none, and nothing when there is none', async () => {
+    await service.install(demoEntry)
+    const file = path.join(root, '.cate/skills/demo/SKILL.md')
+    expect((await service.reference('demo', path.join(root, 'packages/app'))).path).toBe(file)
+    expect((await service.reference('nope')).path).toBeNull()
+    expect(service.mark('demo')).not.toBe(service.mark('nope'))
+  })
+
+  it('cate-cli, unless the person turned it off; an edited copy stays', async () => {
+    const checkout = await worktree('feature')
+    expect(service.automatic()).toEqual(['cate-cli'])
+    await service.restore()
+    expect((await service.reference('cate-cli', checkout)).path).toBe('.cate/skills/cate-cli/SKILL.md')
+    expect(await fs.readdir(path.join(checkout, '.cate/skills/cate-cli'))).toContain('references')
+    expect(skills()).toEqual([])
+    expect(await exists('.cate/skills.json')).toBe(false)
+    cliSkill = false
+    expect(service.automatic()).toEqual([])
+    await service.sync()
+    expect(await exists('.cate/skills/cate-cli')).toBe(false)
+    expect(await fs.readdir(path.join(checkout, '.cate/skills'))).toEqual([])
+    cliSkill = true
+    await service.sync()
+    await put('.cate/skills/cate-cli/SKILL.md', 'mine')
+    cliSkill = false
+    await service.sync()
+    expect(await read('.cate/skills/cate-cli/SKILL.md')).toBe('mine')
+  })
+
+  it('copies go into new worktrees and leave uninstalled skills behind nowhere', async () => {
+    await service.install(demoEntry)
+    const checkout = await worktree('feature')
+    await service.syncCheckout(checkout)
+    const copy = path.join(checkout, '.cate/skills/demo/SKILL.md')
+    expect(await fs.readFile(copy, 'utf8')).toContain('body')
+    await service.uninstall('demo')
+    await expect(fs.stat(copy)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
+describe('the rest', () => {
+  it('reads and applies nothing while the workspace is untrusted', async () => {
     trusted = false
-    await fs.mkdir(path.join(root, '.claude'))
+    await put('.cate/skills.json', JSON.stringify(MANIFEST))
+    await put('.cate/skills/hand/SKILL.md', 'x')
     const untrusted = (e: unknown) => isRpcError(e, 'untrusted')
-    await expect(service.install(demoEntry, 'claude-code')).rejects.toSatisfy(untrusted)
-    await expect(service.uninstall('owner-repo/demo', 'claude-code')).rejects.toSatisfy(untrusted)
-    await expect(service.reinstallBundled('cate-cli')).rejects.toSatisfy(untrusted)
-    await expect(service.syncCheckout(root)).rejects.toSatisfy(untrusted)
-    await service.seedBundled()
-    expect(await fs.readdir(path.join(root, '.claude'))).toEqual([])
-    expect(await exists('.cate')).toBe(false)
+    await expect(service.install(demoEntry)).rejects.toSatisfy(untrusted)
+    await expect(service.uninstall('hand')).rejects.toSatisfy(untrusted)
+    await service.restore()
+    expect(skills()).toEqual([])
+    expect(service.automatic()).toEqual([])
+    expect((await service.reference('hand')).path).toBeNull()
+    expect((await fs.readdir(path.join(root, '.cate/skills')))).toEqual(['hand'])
   })
 
   it('keeps workspace skill sources in the data dir', async () => {

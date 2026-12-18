@@ -1,11 +1,11 @@
 // A drag that started in another window of this client. The shell relays the
 // pointer; this window runs its own runtime over it so hit testing and the
 // ghost work as for a local drag. On release it claims the drop through the
-// shell and, if the claim is accepted, sends the placement op itself. The
+// shell and, if the claim is accepted, sends the placement op itself and
+// puts the panel where it landed in its own window layout. The
 // panel's session never moves: both windows mirror the same document.
 
 import type { Point } from '@workspace/canvas/contract'
-import { newId } from '@client/host'
 import { documentStoreFor } from '@client/document'
 import { dropChanges } from './commit'
 import type { CrossWindowDrag, CrossWindowPort } from './ports'
@@ -13,7 +13,7 @@ import { dragShell } from './ports'
 import { resolveDrop, type DropEnvironment } from './resolve'
 import { reduce, initial as runtimeInitial } from './runtime'
 import { useDragStore } from './store'
-import { applyBodyClassEffect, proposeDrop } from './useDragOp'
+import { applyBodyClassEffect, dropContext, proposeDrop } from './useDragOp'
 import type { DragEvent, DragSource, RuntimeState } from './types'
 
 interface ActiveRemote {
@@ -42,12 +42,12 @@ export function setupCrossWindowDrops(port: CrossWindowPort, env: () => DropEnvi
         const { drag } = effect.source.origin
         const target = effect.target
         const doc = documentStoreFor(drag.workspaceId)?.getSnapshot()
-        const changes = doc && dropChanges(doc, effect.source, target, effect.panel, { newId })
-        if (!changes) continue
+        const drop = doc && dropChanges(doc, effect.source, target, effect.panel, dropContext(drag.workspaceId))
+        if (!drop) continue
         // The shell arbitrates: only an accepted claim sends the op, so a
         // drop the source already resolved as a detach is not doubled.
         port.claim(drag.dragId).then(
-          (accepted) => { if (accepted) proposeDrop(drag.workspaceId, changes, effect.panel.id, true) },
+          (accepted) => { if (accepted) proposeDrop(drag.workspaceId, drop, effect.panel.id, true) },
           () => { /* the source keeps the panel */ },
         )
       }

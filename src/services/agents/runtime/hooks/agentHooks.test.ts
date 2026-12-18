@@ -516,7 +516,7 @@ describe('agentHooks capability', () => {
     // 'auto' (the default) injects only where the agent's config folder already
     // exists — seed every folder so this covers every file writer.
     for (const id of ['claude-code', 'codex', 'opencode'] as const) {
-      mkdirSync(path.join(cwd, agentHookFolder(id)!))
+      mkdirSync(path.join(cwd, agentHookFolder(id)))
     }
 
     await cap.prepareWorkspace(cwd)

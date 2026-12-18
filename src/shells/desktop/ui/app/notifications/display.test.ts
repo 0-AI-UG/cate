@@ -18,6 +18,8 @@ vi.mock('@client/document', async (importOriginal) => {
     ...actual,
     documentStoreFor: (id: string) => (id === 'ws' && h.doc ? { getSnapshot: () => h.doc } : null),
     clientStateFor: (id: string) => (id === 'ws' ? h.state : null),
+    // This client draws p1 in its stack s1.
+    windowLayoutsFor: (id: string) => (id === 'ws' ? { stackOf: (panelId: string) => (panelId === 'p1' ? 's1' : null) } : null),
   }
 })
 
@@ -29,7 +31,7 @@ beforeEach(() => {
   const { doc } = applyOp(createDocument(), {
     kind: 'addPanel',
     record: { id: 'p1', type: 'terminal', title: 'Terminal', fields: {} },
-    at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+    at: { to: 'window', windowId: MAIN_WINDOW },
   })
   h.doc = doc
   h.state = createClientStateStore()

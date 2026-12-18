@@ -82,7 +82,7 @@ export async function startCliDaemon({ root, install }: { root: string; install:
     await createCapabilityProxy(client, documentCapability).apply({ op: {
       kind: 'addPanel',
       record: { id, type: 'terminal', title: id, fields: {} },
-      at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+      at: { to: 'window', windowId: MAIN_WINDOW },
       opId: { clientId: 'c1', counter: ++counter },
     } as DocOp })
     await type(id, `printf '%s%s\\n' TOK= "$CATE_TOKEN"`)

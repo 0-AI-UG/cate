@@ -1,19 +1,15 @@
 import type { Point } from '@workspace/canvas/contract'
-import type { RelationSide } from '@workspace/document/contract'
+import type { RelationEnd, RelationSide } from '@workspace/document/contract'
 import type { RelationContextMode } from '@workspace/relations/contract'
 import * as edits from '@workspace/relations/client'
 import { relationRoleOf, relationUiHost } from './host'
 
-export function addRelation(workspaceId: string, fromPanelId: string, toPanelId: string, fromSide?: RelationSide, toSide?: RelationSide): string | null {
-  const store = relationUiHost().document(workspaceId)
-  return store ? edits.addRelation(store, relationRoleOf, fromPanelId, toPanelId, fromSide, toSide) : null
-}
-
-export function addPlaceholderRelation(workspaceId: string, fromPanelId: string, placeholderId: string, fromSide: RelationSide, toSide: RelationSide): void {
+/** Connects two ends the way context flows between them; the placeholder may
+ *  be one of them. */
+export function connect(workspaceId: string, a: RelationEnd, b: RelationEnd, sides?: { a: RelationSide; b: RelationSide }): string | null {
   const host = relationUiHost()
   const store = host.document(workspaceId)
-  if (store) edits.addRelation(store, relationRoleOf, fromPanelId, placeholderId, fromSide, toSide,
-    (type) => type === host.placeholder()?.type)
+  return store ? edits.connect(store, relationRoleOf, a, b, sides, (type) => type === host.placeholder()?.type) : null
 }
 
 export function moveRelation(workspaceId: string, relationId: string, waypoint: Point): void {
@@ -26,9 +22,9 @@ export function removeRelation(workspaceId: string, relationId: string): void {
   if (store) edits.removeRelation(store, relationId)
 }
 
-export function disconnectPanels(workspaceId: string, panelId: string, otherId: string): void {
+export function disconnectSource(workspaceId: string, panelId: string, source: RelationEnd): void {
   const store = relationUiHost().document(workspaceId)
-  if (store) edits.disconnectPanels(store, panelId, otherId)
+  if (store) edits.disconnectSource(store, panelId, source)
 }
 
 export function setRelationContextMode(workspaceId: string, panelId: string, mode: RelationContextMode): void {

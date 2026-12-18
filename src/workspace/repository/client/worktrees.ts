@@ -20,16 +20,62 @@ export async function fetchWorktreeStatuses(
   return Object.fromEntries(entries.filter((e) => e !== null))
 }
 
-/** PR state by checkout path, for non-primary checkouts on a branch (or
- *  created from a PR). */
+/** A checkout's pull request as a view knows it: the PR, null when the
+ *  branch has none, 'unknown' when GitHub could not be asked. */
+export type WorktreePr = PrStatusResult | null | 'unknown'
+
+/** PR state by checkout path, for checkouts on a branch (or created from a
+ *  PR). The base checkout is asked only when it is not on the base branch. */
 export async function fetchWorktreePrs(
   vcs: WorktreeStatusClient,
   worktrees: readonly JoinedWorktree[],
-): Promise<Record<string, PrStatusResult>> {
-  const targets = worktrees.filter((w) => !w.isPrimary && isLiveWorktree(w) && (w.branch || w.prNumber))
+  statuses: Readonly<Record<string, WorktreeStatusResult>>,
+): Promise<Record<string, WorktreePr>> {
+  const targets = worktrees.filter((w) => isLiveWorktree(w) && (w.branch || w.prNumber) && !(w.isPrimary && onBaseBranch(statuses[w.path])))
   const entries = await Promise.all(targets.map(async (w) => {
-    const pr = await vcs.prStatus({ path: w.path, branch: w.prNumber ? String(w.prNumber) : w.branch }).catch(() => null)
-    return pr ? [w.path, pr] as const : null
+    const pr: WorktreePr = await vcs.prStatus({ path: w.path, branch: w.prNumber ? String(w.prNumber) : w.branch })
+      .catch(() => 'unknown' as const)
+    return [w.path, pr] as const
   }))
-  return Object.fromEntries(entries.filter((e) => e !== null))
+  return Object.fromEntries(entries)
+}
+
+/** `origin/main` → `main`: the local branch of a `defaultBase` ref. */
+export function localBranchOf(ref: string): string {
+  return ref.replace(/^origin\//, '')
+}
+
+/** True for a checkout on the base branch itself, or one not read yet. */
+export function onBaseBranch(status: WorktreeStatusResult | undefined): boolean {
+  return !status?.base || status.branch === localBranchOf(status.base.ref)
+}
+
+/** Where a checkout's work stands. `base`: the base checkout on the base
+ *  branch, which has nothing to land. */
+export type WorktreeStage = 'base' | 'unpublished' | 'published' | 'pr-open' | 'pr-merged' | 'pr-closed' | 'pr-unknown'
+
+export interface WorktreeState {
+  stage: WorktreeStage
+  /** Commits a push would send: ahead of the upstream, or all unpublished ones. */
+  toPush: number
+  /** The open, merged or closed PR, when known. */
+  pr: PrStatusResult | null
+}
+
+export function worktreeState(
+  wt: Pick<JoinedWorktree, 'isPrimary' | 'prNumber'>,
+  status: WorktreeStatusResult | undefined,
+  pr: WorktreePr | undefined,
+): WorktreeState {
+  const toPush = !status ? 0 : status.upstream ? status.ahead : status.unpublished
+  const known = pr && pr !== 'unknown' ? pr : null
+  const stage: WorktreeStage =
+    wt.isPrimary && onBaseBranch(status) ? 'base'
+      : known?.state === 'MERGED' ? 'pr-merged'
+        : known?.state === 'CLOSED' ? 'pr-closed'
+          : known ? 'pr-open'
+            : status && !status.upstream && !wt.prNumber ? 'unpublished'
+              : pr === 'unknown' ? 'pr-unknown'
+                : 'published'
+  return { stage, toPush, pr: known }
 }

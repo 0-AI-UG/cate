@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileText, Search as MagnifyingGlass } from 'lucide-react'
-import { ActionKeys, Icon, LoadingState, Modal, ModalCard, PaletteTextInput, useListNavigation } from '../../kernel/interaction'
+import { ActionKeys, Icon, LoadingState, MENU_HEADING, Modal, ModalCard, PaletteTextInput, useListNavigation } from '../../kernel/interaction'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
@@ -140,7 +140,7 @@ function OpenPalette({ preview = false }: { preview?: boolean }): JSX.Element {
           return (
             <React.Fragment key={section.label}>
               {showSeparator && <div className="mx-3 my-0.5 border-t border-subtle" />}
-              <div className="px-3 pt-1.5 pb-0.5 text-[11px] font-semibold text-muted">{section.label}</div>
+              <div className={`mx-1 ${MENU_HEADING}`}>{section.label}</div>
               {section.items.map((item) => {
                 const i = index++
                 const selected = i === selectedIndex

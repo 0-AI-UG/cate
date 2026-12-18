@@ -5,7 +5,7 @@ import { documentStoreFor } from '@client/document'
 import { createPanel, revealPanel } from '@client/host'
 import { runtimeFor } from '@kernel/rpc/client'
 import { peekAgentPanels } from '@services/agents/client'
-import type { PanelId, PlaceTarget } from '@workspace/document/contract'
+import { areaHoldings, areaWorktree, canvasPanelOf, findArea, type AreaId, type PanelId, type PlaceTarget } from '@workspace/document/contract'
 import type { ReviewCreateOptions, ReviewOp, ReviewOpenRequest, ReviewScope } from '../contract'
 
 function sendReviewOp(workspaceId: string, panelId: PanelId, op: ReviewOp): Promise<unknown> {
@@ -69,4 +69,20 @@ export async function openAgentChanges(options: OpenAgentChangesOptions): Promis
     return target.id
   }
   return addReview(workspaceId, { repoPath: cwd ?? '', request, title: 'Agent changes', near: panelId, ...(options.at ? { at: options.at } : {}) })
+}
+
+/** Shows the recorded edits of a canvas area (9.3) in a new review: in the
+ *  area's worktree, else the workspace root, next to a panel of the area. */
+export function openAreaChanges(workspaceId: string, areaId: AreaId): PanelId | null {
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  const found = doc ? findArea(doc, areaId) : null
+  if (!doc || !found) return null
+  const worktreeId = areaWorktree(doc, found.area)
+  const near = areaHoldings(doc, found.canvasId, areaId).panels[0] ?? canvasPanelOf(doc, found.canvasId)?.id
+  return addReview(workspaceId, {
+    repoPath: worktreeId ? doc.worktrees[worktreeId].path : '',
+    request: { agentChanges: { areaId } },
+    title: `${found.area.title || 'Area'} changes`,
+    ...(near ? { near } : {}),
+  })
 }

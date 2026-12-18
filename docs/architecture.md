@@ -77,7 +77,7 @@ to add.
 | **Cate Connect** | A coordination service we host: it passes connection setup messages and runs a TURN relay. It never sees workspace traffic in the clear and is never trusted with it. |
 | **Pairing** | Connecting a device to a workspace for the first time with a QR code or pairing code. Afterwards both sides know each other's key. |
 | **Capability** | A typed group of runtime methods and streams (`file`, `vcs`, `process`, ...), declared once with `defineCapability`. |
-| **Document** | The shared structure of a workspace: panel records, windows and dock trees, canvases, relations, worktree metadata. The runtime holds it and orders every change. |
+| **Document** | The shared structure of a workspace: panel records, windows and the panels in them, canvases (nodes, areas, notes, skills), relations, worktree metadata. The runtime holds it and orders every change. |
 | **Op** | One change: a document op (9.1), or a session op sent to one panel session (11.2). |
 | **Panel session** | A panel's live state and behaviour, in the runtime. |
 | **Client** | One running Cate app: the client core plus its shell's UI. |
@@ -216,7 +216,8 @@ Connect registration; the workspace data directory.
   workspace work.
 - No client served differently for how it arrived (7.5).
 - No state shared by the workspaces of a machine.
-- No skill installed into a user-global agent directory.
+- No skill installed into an agent's own directories, in the project or
+  user-global (9.6).
 
 ## 5. State classes
 
@@ -224,11 +225,11 @@ Every piece of state belongs to exactly one class.
 
 | Class | Owner | Examples | Shared with |
 |---|---|---|---|
-| **Document** | the runtime | panel records, windows and dock trees, canvases and nodes, relations, worktree metadata | every client |
+| **Document** | the runtime | panel records, windows and the panels in them, canvases with their nodes, areas, notes and skills, relations, worktree metadata | every client |
 | **Session** | a panel session | terminal screen, editor buffer, browser tabs and URLs, a review's source filters, agent status and queued prompts | every client viewing the panel |
 | **Resource** | runtime capabilities | PTYs, files, git, agent processes, agent changes | through the runtime |
 | **Workspace data** | the runtime | workspace settings, secrets, browser history and bookmarks, skill sources, trust, grants, devices | every client |
-| **Device** | one client device | client settings, workspace list, known runtimes, device key, window bounds, canvas viewports, browser cookies | never |
+| **Device** | one client device | client settings, workspace list, known runtimes, device key, window bounds, window layouts, canvas viewports, browser cookies | never |
 | **Client** | one running client, in memory | active tab, maximize, focus, selection, undo, per-panel view state (a browser's shown tab and zoom, an editor's source or preview, a review's filter, expansions and display options), one-shot intents | never |
 
 Rules:
@@ -236,8 +237,12 @@ Rules:
 - Document changes are ops (9.1). **Records are state, never commands**: a
   record change may make a client follow it but never kills, restarts or
   discards a resource. Resource work is an explicit operation.
-- Placement is shared: a panel docked, detached or moved moves for everyone.
-  Where a window sits on screen, which tab is active and maximize are not.
+- Placement is shared: which window or canvas node a panel is in, and where
+  a node sits on its canvas, is the same for everyone. How a client arranges
+  a window's panels (stacks, splits, ratios, tab order) is its own device
+  state, the window layout (9.1). The canvas is the shared table; a window
+  is each person's own desk. Where a window sits on screen, which tab is
+  active and maximize are not shared either.
 - How a client looks at a panel is its own; what the panel is stays shared. A
   request to show something (reveal a line) is a one-shot `reveal` in the
   snapshot that each view applies once.
@@ -248,8 +253,7 @@ Rules:
 - A developer adding a feature declares which class its state is in and never
   writes sync code.
 - Agent CLIs keep their own logins in their own files. Cate never writes
-  user-global agent files; it writes only repo-local agent files (hooks,
-  skills). Explicit setup may invoke a CLI's own login or installer.
+  user-global agent files; it writes only repo-local agent files (hooks). Explicit setup may invoke a CLI's own login or installer.
 
 ## 6. Kernel
 
@@ -332,8 +336,8 @@ caches), terminal logs and CLI launchers, screenshots and logs.
 - **Outside the repository.** A repository controls everything it commits: a
   cloned repo must not ship trust, layout that runs commands, or credentials,
   and `git clean` must not delete them.
-- `<project>/.cate/` holds only `skills.json`, `tmp/`, `worktrees/` and its
-  `.gitignore`.
+- `<project>/.cate/` holds only `skills.json`, `skills/`, `tmp/`, `worktrees/`
+  and its `.gitignore`, which shares `skills.json` alone through git.
 - **Secrets.** `secrets.json` (`0600`) is the only file with secret material
   Cate owns. There is no OS keychain dependency, so a headless Linux machine
   runs the same code.
@@ -572,7 +576,7 @@ setting.
 | Shortcuts (`kernel/interaction`) | `customShortcuts` | |
 | Repository (`workspace/repository`) | `worktreeTint` | `closeWorktreePanelsOnDelete` |
 | Runtime (`runtime/daemon`) | | `keepRunningWhile`, `runtimeNetwork` |
-| `cate` API (`kernel/api`) | | `cliEnabled`, `cliControlEnabled`, `cliBrowserPasswordsEnabled`, `cliSkillInstallEnabled` |
+| `cate` API (`kernel/api`) | | `cliEnabled`, `cliControlEnabled`, `cliBrowserPasswordsEnabled`, `cliSkillEnabled` |
 | Agents (`services/agents`) | | `agentHookInjection` |
 
 ## 9. Workspace
@@ -583,25 +587,41 @@ setting.
 holds, orders, persists and broadcasts it. The pure reducer `applyOp` runs in
 the runtime and in every client's mirror.
 
-- The document holds panels, windows (`main` always exists) with dock trees,
-  canvases (nodes with a rect and a mini dock), relations and worktrees.
-- Every panel has exactly one placement: a tab in a dock stack of a window or
-  of a canvas node. The placement index is derived, never stored twice.
+- The document holds panels, windows (`main` always exists) with the panels
+  in them, canvases (nodes with a rect and a mini dock, areas, notes and skills, 9.3),
+  relations and worktrees.
+- Every panel has exactly one placement: in a window, or a tab in the dock
+  stack of a canvas node. The placement index is derived, never stored twice.
+- **A window holds a list of panels, not a dock tree.** Each client arranges
+  them in its own window layout (`client/document`): a dock tree per workspace
+  and window, kept as device state. One rule reconciles it with the
+  document: a panel in the window but not in the layout joins the layout's
+  active stack (or where this client's own drop put it); a panel in the
+  layout but no longer in the window leaves it, and emptied stacks and
+  splits go. A device with no layout starts with one stack. A client
+  reconciles and saves only the layouts of the windows it draws. Splitting,
+  reordering and resizing in a window are therefore never document ops, and
+  every kind of client (the desktop dock, the iOS panel switcher) draws the
+  same list its own way. A placement into a window names the window and,
+  optionally, the panel it goes after in the list; stack ids of windows exist
+  only in client layouts.
+- Canvas node mini docks stay in the document: the canvas is shared space.
 - A canvas is created and removed with its canvas panel and cannot be placed
   on a canvas.
 - Viewport, zoom, active tab, maximize and selection are client state
-  (`docs/dock-rules.md`). A detached window is shared; its bounds are device
-  state.
+  (`docs/dock-rules.md`). A detached window is shared; its bounds and layout
+  are device state.
 
 **Ops** cover records (add, replace, update, remove), placement (into a
-stack, a split, a new canvas node or a new window; placing a placed panel
-moves it), containers (split ratios, node rects, closing a window), relations
-and worktree metadata. Several ops go as one atomic `batch`.
+window, a canvas node's stack or split, a new canvas node or a new window;
+placing a placed panel moves it), containers (canvas split ratios, node
+rects, closing a window), canvas areas, notes and skills, relations and
+worktree metadata. Several ops go as one atomic `batch`.
 
 - Ops name what they change by id, never by position.
 - The runtime applies ops one at a time in arrival order. A missing id fails
-  with `gone`. Empty stacks, splits, nodes and windows are removed by the op
-  that emptied them.
+  with `gone`. Empty canvas stacks and splits, nodes and detached windows are
+  removed by the op that emptied them.
 - A removal or replacement that would lose unsaved work fails with `dirty`
   unless `discard` names the panel.
 - Container values and record fields are last write wins.
@@ -643,12 +663,57 @@ only; culling disposes views, never sessions. The device's wallpaper (a
 bundled image or an upload the shell copies into `canvas-backgrounds/`) sits
 behind the grid and stays still while the canvas pans and zooms.
 
+**Areas** give a position meaning. An area (`CanvasArea`) is a titled
+rectangle of a canvas with an optional color and worktree, kept in the
+document with the canvas and removed with it. What is in an area is derived
+from position, never stored: a node, note or skill belongs to the smallest area
+that contains its center (`areaAt`, `areaOfRect`). Areas may nest.
+
+- Moving an area moves the nodes, notes, skills and areas inside it, as one batch.
+- A panel created inside an area bound to a worktree starts in that worktree
+  (its inherited checkout, 9.5). A panel moved in keeps its own: records are
+  state, never commands (5), and its tint shows the difference. The area
+  draws in its worktree's color; removing the worktree unbinds the area.
+- An area is drawn as a floor, not a panel: a raised, lightly tinted surface
+  with a hairline border. A note is a card with a panel's frame, a skill a
+  one-line label with the same frame. All are
+  plain until they have a color. An area's header switches its worktree with
+  the control of a terminal's tab (`WorktreeSwitch`).
+- An area's header shows its title, the agents in it and the lines their
+  agents changed, and opens a review scoped to the area: the recorded edits
+  of the panels in it and, with a worktree, every edit recorded in that
+  checkout.
+- An area has two ports, `in` on its left edge and `out` on its right, where
+  context lines meet (9.7). Being inside an area connects nothing.
+
+**Notes** (`CanvasNote`) are short texts on a canvas: a rect, the text, an
+optional color and the name of the person or agent who wrote it. Fields are
+last write wins. A note reaches agents as context through the lines drawn from
+it (9.7), wherever it sits, or is sent to one as its prompt. Agents read and
+write notes with `cate canvas note`.
+
+**Skills** (`CanvasSkill`) put a skill of the workspace (9.6) on a canvas: a
+rect, an optional color and the skill's name, nothing else. Its files are
+looked up when a prompt goes, so the item outlives an uninstall and then says
+it is not installed. The same skill may be placed more than once; removing an
+item never uninstalls it. Like a note it gives context along its lines and
+receives none. Agents place them with `cate canvas skill`.
+
+Areas, notes and skills are not panels: they have no session and sit in no
+dock. They are the three kinds of **canvas item** (`CanvasItems`): a record with an id and a
+rect, kept on its canvas. What treats every kind alike (adding, patching,
+removing, undo, validation, zoom to fit, moving with an area, a line's place)
+takes the kind as a value and goes through the document contract's `items`.
+What differs per kind (ops, commands, how it is drawn, what it gives as
+context) stays code of its own, as a table or a switch over every kind, so the
+compiler names what a new kind lacks.
+
 On the desktop canvas each question has one home, and every gesture, menu and
 layer asks it (12.6):
 
 - **May a node move or resize**: `canMoveNode` (false while locked).
-- **May a connection start or end at a panel**: `canConnectFrom`,
-  `canConnectTo`, `connectTargets`.
+- **May a connection start at a panel, or join two ends**:
+  `useCanConnectFrom`, `canConnect`, `connectTargets`.
 - **Emphasis**: one vocabulary (`dropTarget`, `eligible`, `worktree`, `peek`,
   `focused`, `selected`, `connected`) in that priority, drawn only by the
   node's frame. Other layers mark nodes through the canvas view store and
@@ -705,9 +770,22 @@ layer asks it (12.6):
 - **Which checkouts count**: `isLiveWorktree` (listed by git or still being
   created) and `isReadyWorktree` (the only ones panels are created in or moved
   between). No other test.
+- **The base** of a repository is `defaultBase`: origin's default branch
+  (`origin/main`), else a local main or master. New work starts from it,
+  "behind" is counted against it, and updates come from it.
 - **client**: the status store and repository flows. A new panel inherits the
-  checkout of the panel it is made from (`inheritedCheckout`).
-- **Desktop UI**: the source control and PR overviews and worktree menus. Git
+  checkout of the panel it is made from (`inheritedCheckout`). Where a
+  checkout's work stands is `worktreeState` (base, unpublished, published, PR
+  open, merged, closed or unknown); every surface that shows worktrees derives its facts and actions from them.
+  A PR lookup GitHub could not answer is `unknown`, never "no PR".
+- **Desktop UI**: the source control and PR overviews and worktree menus. The
+  canvas worktree menu is the place to manage checkouts: one list, where a
+  row shows one fact on where its work stands and, pointed at, buttons that
+  open a panel in it and a menu of only what applies; merged ones collapse into one cleanup line. A new
+  worktree starts in one field over the PRs, local and remote branches, which
+  open as they are: the text names a new branch from the base and searches them; a name that is
+  already a branch is never created again. A branch from another one starts
+  in that worktree's menu. Once started, leaving the menu does not close it. Git
   comparisons (working changes, commits, branches) open in the repository
   overlay, not as Review panels.
 - Removal never treats an I/O or permission error as proof that a checkout is
@@ -715,43 +793,74 @@ layer asks it (12.6):
 
 ### 9.6 Skills
 
-**`workspace/skills`**: installs into the workspace's agent directories
-(derived from the agent registry), the manifest `.cate/skills.json`, the
-per-worktree mirror, skill sources, the curated registry, and bundled skills
-(`cate-cli`, `cate-theme`), installed like any other once trusted and with
-`cliSkillInstallEnabled`, never over an edited copy. The desktop has a skills
-dialog and settings.
+**`workspace/skills`**: a skill is a folder with a `SKILL.md` (the open Agent
+Skills format). It is installed once, into `<root>/.cate/skills/<name>/`, the
+same for every agent; no agent's own skill folder is read or written. An agent
+learns of a skill only through a line from a skill on a canvas (9.3, 9.7).
+
+- **State** (`WorkspaceSkills`, one stream): every skill of the workspace with
+  its name, description and whether it is installed, installing, failed or
+  missing. A folder a person put into `.cate/skills/` counts like an installed
+  one, read from its frontmatter.
+- **Manifest** `.cate/skills.json`, shared through git: name, description,
+  catalog id and source (repo, ref, path) of each installed skill, no paths of
+  this machine. When a trusted workspace opens, a listed skill without files is
+  installed from its source in the background; a failure is a warning.
+- **Checkouts**: an agent reads files inside its own directory, so the skills
+  are mirrored to `<checkout>/.cate/skills/`. The mirror changes only copies it
+  wrote and nobody edited (`.cate/skills-mirror.json`).
+- **Catalog**: the curated index, the bundled `cate-theme` and the workspace's
+  sources.
+- **`cate-cli`**, Cate's own skill about the `cate` command, reaches every
+  agent with its first prompt without an item or a line, while `cliEnabled` and
+  `cliSkillEnabled` are on (10.3). It is in no list.
+- Nothing is read, installed or delivered before the workspace is trusted.
+- **client**: the mirror of the state, and what a person picked to use
+  (`ensureSkill`, the drag out of the menu).
+- The desktop manages skills in a menu of the canvas toolbar, beside the
+  worktrees menu and built like it: picking a row puts the skill on the canvas,
+  dragging it puts it where it is dropped, connected to the agent or port it
+  falls on. Sources are in the settings.
 
 ### 9.7 Relations
 
-**`workspace/relations`**: a relation goes from one panel (its source,
-`fromPanelId`) to another (`toPanelId`); a pair of panels has at most one,
-and connecting them the other way round turns it around. The runtime and
-clients share one eligibility rule (a canvas is excluded); panel definitions
-supply what a panel contributes (an editor's path, a browser's URL) and which
-panels take prompts (`execution`).
+**`workspace/relations`**: a relation is a line a person drew, along which
+context flows from one end (`from`) to the other (`to`); its arrow points at
+the receiver. An end (`RelationEnd`) is a panel, a note, a skill, or one of
+an area's two ports. Only drawn lines carry context: no position, area or type connects
+anything by itself.
 
-- **The relation graph** of an execution panel (`relationGraph`, the one walk
-  every consumer uses): the panels its relations lead to, following their
-  direction, depth first in relation order. The walk passes through other
-  panels and stops at an execution panel: that panel is in the graph, the
-  relations leaving it belong to its own graph. A panel reached twice is
-  listed again as a repeat, without what it leads to. A panel that is only
-  the target of relations has no graph. Each graph node carries the relation
-  it was reached by.
-- **Connected editors**: the editors in an execution panel's graph share a
+- **Who gives and receives** (`newRelationProblem`): every panel type with a
+  `relation` role gives; only those that take prompts (`execution`) receive.
+  Notes and skills give and never receive. A port passes on everything that reaches it
+  to everything it leads to, so n sources reach n panels through one port,
+  and areas chain. A canvas and a surface take no part, except that a line
+  may be drawn to a surface while its type is being picked. The document itself
+  refuses a line into a kind of end that never receives (`relationProblem`),
+  so no mirror or saved file holds one; what depends on a panel's type needs
+  the panel types, which only this module sees (9.1), and is a change guard.
+- **Which way a line runs** (`relationBetween`) is the way it was drawn, or
+  the only way it can. At a port it runs from left to right: into `in` from
+  outside the area and on to what is inside, into `out` from inside and on to
+  what is outside. Two terminals may have a line each way.
+- **The context flow** (`contextFlow`, the one walk every consumer uses): all
+  ends whose context reaches a panel, or that its own context reaches. The
+  walk passes through ports only and stops at a panel, note or skill, so an
+  agent never hands on what flowed to it. An end reached twice is listed once.
+- **Connected editors**: the editors that flow to an execution panel share a
   working file with it, autosave, and flush before its agent prompt is sent
   (`docs/connected-editors.md`).
-- The agents service delivers the graph as prompt context, a nested list of
-  panel references, by the panel's delivery mode (auto, next, always, off).
-- The execution panel's own view lists its graph (shared chrome never draws
-  it) and disconnects the panels it connects to directly. The canvas draws
-  neutral curves with an arrowhead at the target and a midpoint handle to
-  bend or remove a connection. Selecting a node lights up the graph of each
-  panel it shows (`relationHighlight`: the same walk, started from any
-  panel, so a panel that takes no prompts lights up what lies downstream of
-  it): its relations, and its panels through the `connected` emphasis.
-  Hovering a curve lights up that curve and its ends.
+- The agents service delivers what flows to an execution panel as prompt
+  context (10.3), by the panel's delivery mode (auto, next, always, off).
+- The execution panel's own view lists what flows to it, notes, skills and what comes
+  through ports included, and where its context flows on (shared chrome never
+  draws it); it disconnects the sources connected to it directly. The canvas
+  draws neutral curves with an arrowhead at the receiver and a midpoint handle
+  to bend or remove a connection. Selecting a node lights up the flow of each
+  panel it shows, both ways (`relationHighlight`, the same walk): its lines,
+  and its panels through the `connected` emphasis. Hovering a curve lights up
+  that curve and its ends.
+- Removing a panel, note, skill or area removes its relations with it.
 
 ## 10. Services
 
@@ -824,8 +933,8 @@ navigation, viewport and downloads.
 All agent logic runs in the runtime.
 
 - **contract**: the `AGENTS` registry. Each `AgentDef` declares its CLI
-  (command, resume, session store, interrupt keys), skills
-  targets, process matching and hooks. Per-agent tables are total
+  (command, resume, session store, interrupt keys), config
+  folder, process matching and hooks. Per-agent tables are total
   `Record<AgentId, ...>`, so a new agent is a compile error until every table
   has it. `PanelAgentState` carries what views show, computed in the runtime.
 - **runtime**: one entry, `createAgentsRuntime`, the only owner of agent
@@ -844,8 +953,16 @@ All agent logic runs in the runtime.
     why (`agentHooksIssue`). Hooks count only in the checkout the terminal
     opened in, where Cate installs them: an agent run outside it is reported
     as outside the workspace. There is no screen scraping.
-  - recorded edits per checkout in `agents/changes/`, matched against git to
-    attribute commits; missing evidence never deletes a record.
+  - recorded edits per checkout in `agents/changes/`. Hooks give each agent
+    spans: a tool call from its start to its end, or the whole turn for a
+    CLI that announces no tool start. When a span ends or a call completes,
+    the repository snapshots the checkout into a private Git index (its own
+    objects, the repository's as alternates), and each changed file goes to
+    the spans whose time holds its ctime, so a shell command's writes count
+    like an edit tool's. A file written while several agents' spans were open
+    goes to each of them, marked ambiguous; one written outside every span is
+    not an agent's. Records are matched against git to attribute commits;
+    missing evidence never deletes a record.
   - session store readers and conversation reads. Identity comes from hooks,
     or from the transcript the exact agent process holds open; it is never
     guessed from cwd or recency. A watched Codex or Claude Code
@@ -860,8 +977,20 @@ All agent logic runs in the runtime.
     take it; otherwise the runtime owns it from then on (`queued`, `sending`,
     `failed`), and its outcome is state every caller observes. A queued or
     failed prompt can be withdrawn.
-  - prompt context from relations, one delivery policy for every CLI that
-    supports injection.
+  - prompt context: what flows to the panel (9.7), one delivery policy for
+    every CLI that supports injection. It is compiled when the prompt goes.
+    Each source gives its content: a note its text, a skill a
+    reference (its description and where its `SKILL.md` is in the agent's
+    checkout, to read before work it applies to), an agent its conversation, any other panel what its session's `flowContent` returns,
+    or else its reference. The sources share one size limit, under what a
+    hook may return; a cut one names the command that reads the rest. In
+    auto mode only what is new since the last prompt goes, per source.
+    Skills have a limit of their own, so they never crowd out the rest, and one
+    reached twice goes once. `cate-cli` goes once per conversation in every
+    mode, with or without lines; it is never shown as a connection and does not
+    count as context that went. An
+    agent whose own context flows on is told where, and the command that
+    hands work over there; nothing starts the other agent by itself.
   - notification events.
   - **usage**: what the agent CLIs used in this workspace, read from each
     CLI's own records with no per-agent code, priced by the CLI's recorded
@@ -966,10 +1095,10 @@ in each shell.
 
 | Panel | Built on | Session state | Notes |
 |---|---|---|---|
-| terminal | services/terminal, services/agents | PTY status, title, cwd, activity, exit; screen as a stream | hosts agent sessions |
-| browser | services/browser | tabs, URLs, titles, viewport preset, navigation, downloads | each client loads the page itself |
+| terminal | services/terminal, services/agents | PTY status, title, cwd, activity, exit; screen as a stream | hosts agent sessions; without one, gives the end of its screen as context |
+| browser | services/browser | tabs, URLs, titles, viewport preset, navigation, downloads | each client loads the page itself; gives its open tabs as context |
 | editor | workspace/files, workspace/relations | file, dirty, conflict, connected draft, reveal; buffer as Yjs | one buffer per file; source or preview is per client; the desktop view highlights syntax only (no language services) |
-| review | workspace/repository, services/agents | recorded agent edits, source scope, file list | per-terminal outline of edits; expansion and display are per client |
+| review | workspace/repository, services/agents | recorded agent edits, source scope, file list | per-terminal outline of edits; expansion and display are per client; gives the paths it lists as context, never the edits |
 | canvas | workspace/canvas | none; renders its canvas from the document | cannot sit on a canvas |
 | surface | framework | none | a picker that becomes the picked type through `replacePanel` |
 
@@ -998,7 +1127,9 @@ Electron, Node, React or DOM. Each shell draws it with its own UI.
   (13.5), its client state store, presence and attention.
 - **`client/host`**: `createPanel`, placement, `openLink`, session handles,
   closing, focus and reveal, inherited checkouts, page operation handlers,
-  the action registry and creation menus.
+  the action registry and creation menus, and the edits of canvas areas,
+  notes and skills (`createArea`, `createNote`, `createSkill`, `moveArea`,
+  ..., `sendNoteToAgent`) that the desktop canvas and the mobile core both call.
 
 Logic every shell's view would need sits in its module's `client/` side,
 never in a view.
@@ -1085,9 +1216,14 @@ panel type in a menu by hand.
   always `Tooltip`, never a native `title`. A command a stack, view or file
   offers (split, close others, copy path, fit terminal) is a declared action
   with `contextMenus: ['panel']`, run on the panel the menu names, so it
-  gets a key, a palette entry and a native menu place like any other.
+  gets a key, a palette entry and a native menu place like any other. One
+  the empty canvas offers (New Note, New Area, Zoom to Fit) has
+  `contextMenus: ['canvas']` and runs at the point the menu opened
+  (`ActionContext.point`), else the middle of the view.
 - **Lists and menus have one keyboard** (`useListNavigation`, `MenuList`):
-  arrows, Home/End, Enter and digits; Escape closes the topmost layer.
+  arrows, Home/End, Enter and digits; Escape closes the topmost layer. A list
+  that takes the focus keeps it when something in it is pressed
+  (`useFocusWhileShown`), so its keys go on working.
 - **Floating layers are one stack** (`dialogLayers`). Every dialog, menu
   and popover registers on it when it opens; the topmost gets Escape. A
   layer opened from inside another (a row's "⋯", a selector) is part of it
@@ -1154,12 +1290,20 @@ shown, has one home; callers ask it and never re-derive it.
 | Rule | Home |
 |---|---|
 | A canvas node may move or resize | `canMoveNode` (9.3) |
-| A connection may start or end at a panel | `canConnectFrom`, `canConnectTo`, `connectTargets` (9.3) |
+| Which area a node, note or skill is in; what moves with an area | `areaAt`, `areaOfRect`, `areaContents` (`workspace/canvas`, 9.3) |
+| The kinds of canvas item and what they share | `CanvasItems`, `canvasItems`, `itemsOf`, `findItem` (`workspace/document` contract, 9.3) |
+| What an area holds, its color, where a new area, note or skill goes, whom a note goes to | `areaHoldings`, `areaColorKey`, `newAreaRect`, `newNoteRect`, `newSkillRect`, `notePanels` (`workspace/document` contract, 9.3) |
+| The edits a client makes to areas, notes and skills | `client/host` areas (12.4); `cate canvas note` and `cate canvas skill` for agents |
+| Which skills the workspace has and their state; whether a picked one needs installing | `WorkspaceSkills`, `ensureSkill` (`workspace/skills`, 9.6) |
+| How a window's panels are arranged on this client | the window layout (`client/document`, 9.1) |
+| A connection may start at a panel, or join two ends, and which way it runs | `useCanConnectFrom`, `canConnect`, `connectTargets` (9.3), on `relationBetween` (9.7) |
+| What flows to a panel and where its own context goes | `contextFlow` (9.7) |
 | How a canvas node is emphasised; which node and panel have focus | `canvas/emphasis.ts`, `canvas/focus.ts` (9.3) |
 | What a panel's menu offers; where a new panel goes; moves and bulk close | `client/host` (12.4) |
 | The client has the person's attention | `client/document` (9.1) |
 | A text field has focus; the keyboard platform | `isTextEntry`, `isMacKeyboard` |
 | Which worktrees count | `isLiveWorktree`, `isReadyWorktree` (9.5) |
+| A repository's base, and where a checkout's work stands | `defaultBase` (`vcs`), `worktreeState` (`workspace/repository` client, 9.5) |
 | A worktree's color in the active theme | `worktreeColor`, `worktreePalette` (`workspace/repository` contract) |
 | Which panels get a worktree tint, in which color | `panelWorktreeTint` (`workspace/repository` contract): the checkout's color (`panelCheckout`, the primary included) while there are parallel worktrees and `worktreeTint` is on |
 | What a list search matches (threads, workspaces) | `matchesSearch` (`kernel/interaction` contract) |
@@ -1296,7 +1440,9 @@ name; there is no page evaluation.
   app calls. The core dials with the web view's WebSocket and WebRTC. The app
   uses one navigation stack rooted in a list of threads followed by
   workspaces, including workspaces closed on this device. It shows a workspace one place at a time
-  (a dock panel or a canvas map) and has a native view for every panel type.
+  (a dock panel or a canvas map, with the canvas's areas, notes and skills drawn
+  behind its panels and edited through the core's `canvas.*` methods) and has
+  a native view for every panel type.
   Agent chats open from threads, agent panels and notifications and use the
   same prompt path as every client. The mobile core projects the requested
   message window before passing rows to Swift. The app consumes notifications
@@ -1317,9 +1463,9 @@ name; there is no page evaluation.
 | Where | What |
 |---|---|
 | Workspace data, `~/.cate/workspaces/<runtimeId>/` | all workspace state (7.2) |
-| Project `<root>/.cate/` | `skills.json`, `tmp/`, `worktrees/`, `.gitignore`; a skills mirror in each checkout |
+| Project `<root>/.cate/` | `skills.json`, `skills/`, `tmp/`, `worktrees/`, `.gitignore`; a copy of `skills/` and `skills-mirror.json` in each checkout |
 | Machine, `~/.cate/` | runtime installs, the Windows pipe key, the ssh helper |
-| Client device (Electron `userData`, through `DeviceStore`) | `settings.json`, `ui-state.json`, `boot.json`, `workspaces.json`, `known-runtimes.json`, `workspace-views.json`, `device-key.json`, update and analytics state, Chromium partitions, logs |
+| Client device (Electron `userData`, through `DeviceStore`) | `settings.json`, `ui-state.json`, `boot.json`, `workspaces.json`, `known-runtimes.json`, `workspace-views.json`, `window-layouts.json`, `device-key.json`, update and analytics state, Chromium partitions, logs |
 
 Every JSON state file is hand-editable and written through `kernel/state`
 (atomic, fsynced for `0600` files), except the project skill manifests, which

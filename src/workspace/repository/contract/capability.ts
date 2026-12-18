@@ -88,7 +88,9 @@ export const vcsCapability = defineCapability('vcs', {
      *  (`creating`, then `ready`). With `fromPr`, checks out that pull request
      *  (`branch` is its head ref, used for the name) on a fresh local branch.
      *  A second identical create joins the running one. */
-    worktreeCreate: method<{ branch: string; base?: string; fromPr?: number; label?: string }, WorktreeMeta>({
+    /** With `existing`, checks out branch `branch` itself (a remote-only one
+     *  gets a local tracking branch) instead of a new branch from `base`. */
+    worktreeCreate: method<{ branch: string; base?: string; existing?: boolean; fromPr?: number; label?: string }, WorktreeMeta>({
       mutates: true,
       timeoutMs: 180_000,
     }),
@@ -103,12 +105,17 @@ export const vcsCapability = defineCapability('vcs', {
      *  lists (with its bound panels, as for remove). */
     worktreePrune: method<void, WorktreePruneResult>({ mutates: true }),
     worktreeStatus: method<{ path: string }, WorktreeStatusResult | null>(),
+    /** The ref new work starts from and lands on: origin's default branch
+     *  (`origin/main`), else a local main or master; null when none exists. */
+    defaultBase: method<AtCwd, string | null>(),
     worktreeReview: method<{ path: string; baseBranch: string }, WorktreeReviewResult>(),
     worktreeMergeTo: method<AtCwd & { from: string; to: string }, MergeResult>({ mutates: true, timeoutMs: NETWORK_MS }),
     worktreeUpdateFrom: method<{ path: string; from: string }, MergeResult>({ mutates: true, timeoutMs: NETWORK_MS }),
 
     // Pull requests
     createPr: method<{ path: string; branch: string }, CreatePrResult>({ mutates: true, timeoutMs: NETWORK_MS }),
+    /** The branch's pull request; null when it has none. Rejects when GitHub
+     *  can't be asked, so a client can tell "no PR" from "unknown". */
     prStatus: method<{ path: string; branch: string }, PrStatusResult | null>(),
     prList: method<AtCwd, PrSummary[]>(),
     /** Head ref and fetched base of a PR in the root's github.com repository;

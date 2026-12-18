@@ -197,13 +197,13 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   /** Every supported transport consumes through the same callback, only
    *  when the hook actually asks for its payload (not on turn-start). */
   const registerPromptContext = (terminalId: string): void => {
-    hooks.setPromptContext(terminalId, (agentId, sessionId) => {
+    hooks.setPromptContext(terminalId, async (agentId, sessionId) => {
       const panelId = panelOf(terminalId)
       if (!panelId) return null
       if (sessionId) resets.observe(terminalId, { agentId, sessionId })
-      const relations = promptContext.consume(panelId)
       const attachments = attachmentContext.get(terminalId)
       attachmentContext.delete(terminalId)
+      const relations = await promptContext.consume(panelId)
       return [relations, attachments].filter(Boolean).join('\n\n') || null
     })
   }
@@ -494,7 +494,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // The agent id outlives the process; the label goes once it exits so
       // the panel shows the terminal again, the status stays.
       label: agentName,
-      contextPending: present && !!def && !issue.hooksMissing && !issue.hooksOutside && promptContext.peek(panelId) !== null,
+      contextPending: present && !!def && !issue.hooksMissing && !issue.hooksOutside && promptContext.pending(panelId),
       // Starting with a prompt on its way: it works from the start, unless
       // its hooks hold the prompt back.
       status: current === 'notRunning' && present && promptsPending.has(panelId) && !Object.keys(issue).length ? 'running' : current,

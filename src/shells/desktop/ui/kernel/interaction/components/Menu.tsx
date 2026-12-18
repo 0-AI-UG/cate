@@ -45,6 +45,8 @@ export type MenuEntry = MenuRow | { type: 'separator' } | { type: 'custom'; key:
 const isRow = (entry: MenuEntry): entry is MenuRow => entry.type === undefined || entry.type === 'item'
 
 export const MENU_ROW = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] text-primary disabled:opacity-40'
+/** The small heading over a group of rows. */
+export const MENU_HEADING = 'px-2 pt-1.5 pb-0.5 text-[11px] font-semibold text-muted select-none'
 export const MENU_SEPARATOR = 'mx-2 my-1 border-t border-white/[0.07]'
 
 const MAC_SYMBOLS: Record<string, string> = { cmd: '⌘', command: '⌘', cmdorctrl: '⌘', ctrl: '⌃', control: '⌃', alt: '⌥', option: '⌥', shift: '⇧', backspace: '⌫', delete: '⌦', enter: '↩', return: '↩' }
@@ -82,6 +84,8 @@ export interface MenuListProps {
   /** The header's search field: focus stays on the list (its digits work)
    *  and typing goes there (`useListNavigation`'s `typeInto`). */
   typeInto?: RefObject<HTMLInputElement | null>
+  /** Last rows, drawn under the scrolling box so they stay in view (Back). */
+  tail?: readonly MenuEntry[]
   /** Shown when there are no entries. */
   empty?: ReactNode
   className?: string
@@ -91,11 +95,11 @@ export interface MenuListProps {
   id?: string
 }
 
-export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', autoFocus = true, initialId, onHighlight, onBack, header, typeInto, empty, className = '', rowsClassName = '', id: idProp }: MenuListProps): JSX.Element {
+export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', autoFocus = true, initialId, onHighlight, onBack, header, typeInto, tail = [], empty, className = '', rowsClassName = '', id: idProp }: MenuListProps): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const generatedId = useId()
   const id = idProp ?? generatedId
-  const rows = entries.filter(isRow)
+  const rows = [...entries, ...tail].filter(isRow)
   const [sub, setSub] = useState<{ row: number; rect: DOMRect; focus: boolean } | null>(null)
   const keyLabel = useActionKeyLabel()
 
@@ -128,6 +132,33 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
 
   const rowRole = role === 'listbox' ? 'option' : (row: MenuRow) => row.checked === undefined ? 'menuitem' : 'menuitemcheckbox'
   let rowIndex = -1
+  const renderEntry = (entry: MenuEntry, index: number): JSX.Element => {
+    if (entry.type === 'separator') return <div key={`sep-${index}`} role="separator" className={MENU_SEPARATOR} />
+    if (entry.type === 'custom') return <div key={entry.key} role="none">{entry.node}</div>
+    const row = ++rowIndex
+    const props = nav.rowProps(row)
+    const accelerator = entry.accelerator ? acceleratorLabel(entry.accelerator) : entry.action ? keyLabel(entry.action) : null
+    return (
+      <button
+        key={entry.id}
+        id={`${id}-${row}`}
+        type="button"
+        {...props}
+        role={typeof rowRole === 'string' ? rowRole : rowRole(entry)}
+        aria-checked={role === 'menu' && entry.checked !== undefined ? entry.checked : undefined}
+        aria-haspopup={entry.submenu?.length ? 'menu' : undefined}
+        aria-label={entry.ariaLabel}
+        onMouseEnter={() => { if (entry.enabled !== false) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
+        className={`${MENU_ROW} ${row === nav.active ? 'bg-row-selected' : ''} ${entry.danger ? 'text-danger' : ''}`}
+      >
+        {entry.icon}
+        <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+        {entry.checked && <Check size={13} className="shrink-0 text-secondary" />}
+        {accelerator && <span {...(entry.action && !entry.accelerator ? { [ACTION_KEYS_ATTRIBUTE]: entry.action } : {})} className="ml-3 shrink-0 text-[12px] text-muted">{accelerator}</span>}
+        {entry.submenu?.length ? <ChevronRight size={13} className="shrink-0 text-muted" /> : null}
+      </button>
+    )
+  }
   return (
     <>
       <div
@@ -144,35 +175,10 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
       >
         {header}
         <div className={rowsClassName}>
-          {entries.map((entry, index) => {
-            if (entry.type === 'separator') return <div key={`sep-${index}`} role="separator" className={MENU_SEPARATOR} />
-            if (entry.type === 'custom') return <div key={entry.key} role="none">{entry.node}</div>
-            const row = ++rowIndex
-            const props = nav.rowProps(row)
-            const accelerator = entry.accelerator ? acceleratorLabel(entry.accelerator) : entry.action ? keyLabel(entry.action) : null
-            return (
-              <button
-                key={entry.id}
-                id={`${id}-${row}`}
-                type="button"
-                {...props}
-                role={typeof rowRole === 'string' ? rowRole : rowRole(entry)}
-                aria-checked={role === 'menu' && entry.checked !== undefined ? entry.checked : undefined}
-                aria-haspopup={entry.submenu?.length ? 'menu' : undefined}
-                aria-label={entry.ariaLabel}
-                onMouseEnter={() => { if (entry.enabled !== false) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
-                className={`${MENU_ROW} ${row === nav.active ? 'bg-row-selected' : ''} ${entry.danger ? 'text-danger' : ''}`}
-              >
-                {entry.icon}
-                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-                {entry.checked && <Check size={13} className="shrink-0 text-secondary" />}
-                {accelerator && <span {...(entry.action && !entry.accelerator ? { [ACTION_KEYS_ATTRIBUTE]: entry.action } : {})} className="ml-3 shrink-0 text-[12px] text-muted">{accelerator}</span>}
-                {entry.submenu?.length ? <ChevronRight size={13} className="shrink-0 text-muted" /> : null}
-              </button>
-            )
-          })}
+          {entries.map(renderEntry)}
           {entries.length === 0 && empty}
         </div>
+        {tail.map(renderEntry)}
       </div>
       {sub && rows[sub.row]?.submenu && (
         <Submenu

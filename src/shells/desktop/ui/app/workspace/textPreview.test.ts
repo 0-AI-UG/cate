@@ -8,8 +8,8 @@ import { add, attachTestWorkspace, buildDocument, type TestWorkspace } from '../
 import { openTextPreview } from './textPreview'
 
 const dock = { windowId: MAIN_WINDOW }
-const canvas = add('canvas', { to: 'stack', dock, stackId: 'main' }, 'canvas', { canvasId: 'canvas-id' })
-const request = { workspaceId: 'ws', sourcePanelId: 'terminal', title: 'Connected panel context.md', content: '## Connected panels\n\n- Editor\n' }
+const canvas = add('canvas', { to: 'window', ...dock }, 'canvas', { canvasId: 'canvas-id' })
+const request = { workspaceId: 'ws', sourcePanelId: 'terminal', title: 'Context.md', content: '## Connected panels\n\n- Editor\n' }
 const sessionOp = vi.fn(async () => undefined)
 let workspace: TestWorkspace
 let uninstall: () => void
@@ -27,12 +27,13 @@ afterEach(() => {
 })
 
 it('opens an untitled editor beside the docked terminal and hands its session the exact context', async () => {
-  workspace = attachTestWorkspace('ws', buildDocument([add('terminal', { to: 'stack', dock, stackId: 'main' }, 'terminal')]))
+  workspace = attachTestWorkspace('ws', buildDocument([add('terminal', { to: 'window', ...dock }, 'terminal')]))
   const id = await openTextPreview(request)
   expect(id).toBeTruthy()
   const doc = workspace.confirmed()
   expect(doc.panels[id!]).toMatchObject({ type: 'editor', title: request.title, fields: {} })
-  expect(placementOf(doc, id!)).toMatchObject({ dock, stackId: 'main', index: 1 })
+  expect(placementOf(doc, id!)).toMatchObject({ kind: 'window', ...dock, index: 1 })
+  expect(workspace.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ kind: 'stack', panels: ['terminal', id] })
   expect(sessionOp).toHaveBeenCalledWith({ panelId: id, op: { kind: 'setText', text: request.content } })
 })
 
@@ -48,5 +49,5 @@ it('asks for placement on the terminal’s canvas and creates nothing when cance
   expect(sessionOp).not.toHaveBeenCalled()
   const id = await openTextPreview(request)
   expect(pick).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId: 'canvas-id', sourcePanelId: 'terminal', panelType: 'editor' }))
-  expect(placementOf(workspace.confirmed(), id!)?.dock).toMatchObject({ canvasId: 'canvas-id' })
+  expect(placementOf(workspace.confirmed(), id!)).toMatchObject({ kind: 'node', dock: { canvasId: 'canvas-id' } })
 })

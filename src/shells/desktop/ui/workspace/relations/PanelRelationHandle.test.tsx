@@ -5,7 +5,7 @@ import { clientStateFor, documentStoreFor } from '@client/document'
 import { createCanvasView, type CanvasViewStore } from '../../client/layout/canvas/store'
 import { openTestDocument, testRelationHost } from '../../client/layout/canvas/testing'
 import { panelConnectionAnchor } from '@workspace/canvas/contract'
-import { MAIN_WINDOW, createDocument, type PanelRecord, type PanelType, type WorkspaceDocument } from '@workspace/document/contract'
+import { MAIN_WINDOW, createDocument, panelEnd, type PanelRecord, type PanelType, type WorkspaceDocument } from '@workspace/document/contract'
 import { RelationCanvasProvider, type RelationPanelKind } from './host'
 import { PanelRelationHandle, nearestPort } from './PanelRelationHandle'
 import { installRelationUiHost } from './host'
@@ -37,8 +37,8 @@ function openDocument(panels: PanelRecord[], nodes: WorkspaceDocument['canvases'
   detach = openTestDocument('ws', {
     ...createDocument(),
     panels: Object.fromEntries([canvas, ...panels].map((p) => [p.id, p])),
-    windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: { kind: 'stack', id: 'main', panels: ['canvas'] } } },
-    canvases: { c: { id: 'c', nodes } },
+    windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['canvas'] } },
+    canvases: { c: { id: 'c', nodes, areas: {}, notes: {}, skills: {} } },
   })
 }
 
@@ -170,7 +170,8 @@ describe('PanelRelationHandle', () => {
 
     const relations = Object.values(documentStoreFor('ws')!.getSnapshot().relations)
     expect(relations).toEqual([
-      expect.objectContaining({ fromPanelId: 'source', toPanelId: 'browser', fromSide: 'right', toSide: 'left' }),
+      // Dragged from the terminal, but only it receives.
+      expect.objectContaining({ from: panelEnd('browser'), to: panelEnd('source'), fromSide: 'left', toSide: 'right' }),
     ])
     expect(showMenu).not.toHaveBeenCalled()
     sourceNode.remove()
@@ -195,10 +196,10 @@ describe('PanelRelationHandle', () => {
       document.body.querySelector<HTMLElement>('[data-panel-connection-drag]')!
         .dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 11, clientY: 10 }))
     })
-    expect(showMenu).toHaveBeenCalledWith([{ id: 'connect:browser', label: 'Browser' }], expect.objectContaining({ anchor: expect.any(Object) }))
+    expect(showMenu).toHaveBeenCalledWith([{ id: 'connect:{"kind":"panel","id":"browser"}', label: 'Browser' }], expect.objectContaining({ anchor: expect.any(Object) }))
   })
 
-  it('opens a linked surface where the drag stopped, whose link follows the picked type', async () => {
+  it('opens a linked surface where the drag stopped, focused', async () => {
     openDocument(
       [{ id: 'source', type: 'terminal', title: 'Terminal', fields: {} }],
       { sourceNode: { id: 'sourceNode', rect: { origin: { x: 0, y: 0 }, size: { width: 100, height: 100 } }, dock: { kind: 'stack', id: 's', panels: ['source'] } } },
@@ -233,19 +234,13 @@ describe('PanelRelationHandle', () => {
     const doc = documentStoreFor('ws')!.getSnapshot()
     const relations = Object.values(doc.relations)
     expect(relations).toEqual([
-      expect.objectContaining({ fromPanelId: 'source', toPanelId: 'surface-new', fromSide: 'right', toSide: 'left' }),
+      expect.objectContaining({ from: panelEnd('source'), to: panelEnd('surface-new'), fromSide: 'right', toSide: 'left' }),
     ])
     const surfaceNodeId = view.getState().nodeForPanel('surface-new')!
     const surfaceNode = view.getState().nodes[surfaceNodeId]!
     expect(surfaceNode.origin).toEqual({ x: 440, y: -120 })
     expect(panelConnectionAnchor(surfaceNode.rect, relations[0].toSide!)).toEqual({ x: 440, y: 130 })
     expect(view.getState().selection).toEqual([surfaceNodeId])
-
-    // Picking Browser in the surface replaces it in place; the same connection remains.
-    const store = documentStoreFor('ws')!
-    const before = store.getSnapshot().panels['surface-new']
-    expect(store.propose({ kind: 'replacePanel', record: { ...before, type: 'browser', title: 'Browser' } }).ok).toBe(true)
-    expect(Object.values(store.getSnapshot().relations)).toEqual(relations)
 
     canvas.remove()
   })

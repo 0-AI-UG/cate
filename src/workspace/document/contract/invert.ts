@@ -8,7 +8,6 @@ import { jsonEqual } from '@kernel/state/contract'
 import { applyOp } from './apply'
 import { removalSet } from './apply'
 import {
-  dockPanels,
   dockStacks,
   findDockNode,
   findSplit,
@@ -20,10 +19,11 @@ import {
   type DockNodeId,
   type SplitSide,
 } from './dock'
+import { addItemChange, canvasItems, itemsOf } from './items'
 import { opChanges, type DocBatch, type DocChange, type DocOp, type PanelPatch, type PlaceTarget, type RelationPatch } from './ops'
-import { docIndex, dockOf, isCanvasDock, placementOf } from './placement'
+import { docIndex, dockOf, placementOf } from './placement'
 import { documentOrder } from './selectors'
-import type { PanelId, WorkspaceDocument } from './schema'
+import type { CanvasItemKind, CanvasModel, PanelId, WorkspaceDocument } from './schema'
 
 type Doc = WorkspaceDocument
 
@@ -106,9 +106,38 @@ function unchangedPart(now: Doc, after: Doc, change: DocChange): DocChange | nul
       const id = change.kind === 'setWorktree' ? change.worktree.id : change.id
       return jsonEqual(now.worktrees[id], after.worktrees[id]) ? change : null
     }
-    default:
+    case 'updateArea':
+      return unchangedItemPart(now, after, 'area', change)
+    case 'updateNote':
+      return unchangedItemPart(now, after, 'note', change)
+    case 'updateSkill':
+      return unchangedItemPart(now, after, 'skill', change)
+    case 'addPanel':
+    case 'removePanels':
+    case 'placePanel':
+    case 'closeWindow':
+    case 'addRelation':
+    case 'removeRelation':
+    case 'addArea':
+    case 'removeArea':
+    case 'addNote':
+    case 'removeNote':
+    case 'addSkill':
+    case 'removeSkill':
       return change
   }
+}
+
+function unchangedItemPart(now: Doc, after: Doc, kind: CanvasItemKind, change: Extract<DocChange, { kind: 'updateArea' | 'updateNote' | 'updateSkill' }>): DocChange | null {
+  const fieldsIn = (doc: Doc) => {
+    const canvas = doc.canvases[change.canvasId]
+    return canvas && itemsOf(canvas, kind)[change.id] as unknown as Record<string, unknown> | undefined
+  }
+  const a = fieldsIn(after)
+  const n = fieldsIn(now)
+  if (!a || !n) return change
+  const patch = Object.fromEntries(Object.entries(change.patch).filter(([field]) => jsonEqual(n[field] ?? null, a[field] ?? null)))
+  return Object.keys(patch).length ? { ...change, patch } as DocChange : null
 }
 
 function splitRatios(doc: Doc, splitId: string): number[] | undefined {
@@ -135,7 +164,7 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
     case 'removePanels':
       return restore(before, after, removalSet(before, change.ids), 'add', newId)
     case 'closeWindow':
-      return restore(before, after, removalSet(before, dockPanels(before.windows[change.windowId].dock)), 'add', newId)
+      return restore(before, after, removalSet(before, before.windows[change.windowId].panels), 'add', newId)
     case 'placePanel':
       return restore(before, after, new Set([change.id]), 'move', newId)
     case 'setSplitRatio': {
@@ -159,6 +188,24 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
     }
     case 'removeRelation':
       return [{ kind: 'addRelation', relation: before.relations[change.id] }]
+    case 'addArea':
+      return [{ kind: 'removeArea', canvasId: change.canvasId, id: change.area.id }]
+    case 'removeArea':
+      return [{ kind: 'addArea', canvasId: change.canvasId, area: before.canvases[change.canvasId].areas[change.id] }, ...removedRelations(before, after)]
+    case 'updateArea':
+      return [{ kind: 'updateArea', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'area', change.id, change.patch) }]
+    case 'addNote':
+      return [{ kind: 'removeNote', canvasId: change.canvasId, id: change.note.id }]
+    case 'removeNote':
+      return [{ kind: 'addNote', canvasId: change.canvasId, note: before.canvases[change.canvasId].notes[change.id] }, ...removedRelations(before, after)]
+    case 'updateNote':
+      return [{ kind: 'updateNote', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'note', change.id, change.patch) }]
+    case 'addSkill':
+      return [{ kind: 'removeSkill', canvasId: change.canvasId, id: change.skill.id }]
+    case 'removeSkill':
+      return [{ kind: 'addSkill', canvasId: change.canvasId, skill: before.canvases[change.canvasId].skills[change.id] }, ...removedRelations(before, after)]
+    case 'updateSkill':
+      return [{ kind: 'updateSkill', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'skill', change.id, change.patch) }]
     case 'setWorktree': {
       const old = before.worktrees[change.worktree.id]
       return [old ? { kind: 'setWorktree', worktree: old } : { kind: 'removeWorktree', id: change.worktree.id }]
@@ -166,6 +213,19 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
     case 'removeWorktree':
       return [{ kind: 'setWorktree', worktree: before.worktrees[change.id] }]
   }
+}
+
+/** The values `patch` overwrote in an item, null for fields it lacked. */
+function oldValues(canvas: CanvasModel, kind: CanvasItemKind, id: string, patch: object): Record<string, never> {
+  const old = itemsOf(canvas, kind)[id] as unknown as Record<string, unknown>
+  return Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)
+    .map(([field]) => [field, old[field] ?? null])) as Record<string, never>
+}
+
+/** The relations that went with something removed, back. */
+function removedRelations(before: Doc, after: Doc): DocChange[] {
+  return Object.values(before.relations).flatMap((relation) =>
+    after.relations[relation.id] ? [] : [{ kind: 'addRelation' as const, relation }])
 }
 
 /** Put `panels` back where they were in `before`: re-add them (`add`) or move
@@ -188,9 +248,13 @@ function restore(before: Doc, after: Doc, panels: Set<PanelId>, mode: 'add' | 'm
     push(mode === 'add' ? { kind: 'addPanel', record: before.panels[id], at } : { kind: 'placePanel', id, at })
   }
   if (mode === 'add') {
-    for (const relation of Object.values(before.relations)) {
-      if (panels.has(relation.fromPanelId) || panels.has(relation.toPanelId)) push({ kind: 'addRelation', relation })
+    // A canvas panel brought back gets its items back.
+    for (const id of panels) {
+      const canvas = before.panels[id].canvasId !== undefined ? before.canvases[before.panels[id].canvasId!] : undefined
+      if (!canvas) continue
+      for (const item of canvasItems(canvas)) push(addItemChange(canvas.id, item))
     }
+    for (const change of removedRelations(before, after)) push(change)
   }
   return changes
 }
@@ -199,10 +263,7 @@ function restore(before: Doc, after: Doc, panels: Set<PanelId>, mode: 'add' | 'm
  *  set back. Inserting and removing a child equalises or rescales them. */
 function restoreRatios(before: Doc, doc: Doc): DocChange[] {
   const changes: DocChange[] = []
-  const trees = [
-    ...Object.values(before.windows).map((w) => w.dock),
-    ...Object.values(before.canvases).flatMap((c) => Object.values(c.nodes).map((n) => n.dock)),
-  ]
+  const trees = Object.values(before.canvases).flatMap((c) => Object.values(c.nodes).map((n) => n.dock))
   for (const tree of trees) {
     visitDock(tree, (node) => {
       if (node.kind !== 'split') return
@@ -220,36 +281,26 @@ function restoreRatios(before: Doc, doc: Doc): DocChange[] {
 function targetLike(before: Doc, sim: Doc, panelId: PanelId, newId: () => string): PlaceTarget | null {
   const placement = placementOf(before, panelId)
   if (!placement) return null
+  if (placement.kind === 'window') {
+    const list = before.windows[placement.windowId].panels
+    const now = sim.windows[placement.windowId]?.panels ?? []
+    return { to: 'window', windowId: placement.windowId, after: previousIn(list, placement.index, panelId, now) }
+  }
   const dock = placement.dock
   const beforeTree = dockOf(before, dock)!
   const stack = findStack(beforeTree, placement.stackId)!
   const free = (id: string) => docIndex(sim).stacks.has(id) || docIndex(sim).splits.has(id) ? newId() : id
   const simTree = dockOf(sim, dock)
 
-  if (simTree === undefined) {
-    if (isCanvasDock(dock)) {
-      if (!sim.canvases[dock.canvasId]) return null
-      const node = before.canvases[dock.canvasId].nodes[dock.nodeId]
-      const nodeId = docIndex(sim).nodes.has(node.id) ? newId() : node.id
-      return { to: 'canvas', canvasId: dock.canvasId, nodeId, stackId: free(stack.id), rect: node.rect }
-    }
-    const window = before.windows[dock.windowId]
-    return { to: 'window', windowId: window.id, stackId: free(stack.id) }
+  if (!simTree) {
+    if (!sim.canvases[dock.canvasId]) return null
+    const node = before.canvases[dock.canvasId].nodes[dock.nodeId]
+    const nodeId = docIndex(sim).nodes.has(node.id) ? newId() : node.id
+    return { to: 'canvas', canvasId: dock.canvasId, nodeId, stackId: free(stack.id), rect: node.rect }
   }
-  if (simTree === null) return { to: 'stack', dock, stackId: free(stack.id) }
 
   const simStack = findStack(simTree, stack.id)
-  if (simStack) {
-    let after: PanelId | null = null
-    for (let i = placement.index - 1; i >= 0; i--) {
-      const candidate = stack.panels[i]
-      if (candidate !== panelId && simStack.panels.includes(candidate)) {
-        after = candidate
-        break
-      }
-    }
-    return { to: 'stack', dock, stackId: stack.id, after }
-  }
+  if (simStack) return { to: 'stack', dock, stackId: stack.id, after: previousIn(stack.panels, placement.index, panelId, simStack.panels) }
 
   // The stack is gone: recreate it beside its nearest surviving neighbour,
   // climbing the old tree until one side still exists.
@@ -280,6 +331,15 @@ function targetLike(before: Doc, sim: Doc, panelId: PanelId, newId: () => string
     node = split
   }
   return { to: 'stack', dock, stackId: dockStacks(simTree)[0].id }
+}
+
+/** The nearest panel before `index` in the old list that `now` still has:
+ *  what a panel goes back after; null for first. */
+function previousIn(list: readonly PanelId[], index: number, panelId: PanelId, now: readonly PanelId[]): PanelId | null {
+  for (let i = index - 1; i >= 0; i--) {
+    if (list[i] !== panelId && now.includes(list[i])) return list[i]
+  }
+  return null
 }
 
 /** The node standing in `tree` for an old node: itself, or for a split that

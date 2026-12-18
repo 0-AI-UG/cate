@@ -1,5 +1,5 @@
 // Transient UI state of one client window: which workspace it shows, the
-// command palette, the application overlay (settings, skills, ...), the
+// command palette, the application overlay (settings, usage, ...), the
 // sidebar, and the dialogs that open, join and share workspaces. Canvas tools, the worktree lens and relation editing belong to
 // their own modules.
 

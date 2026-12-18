@@ -38,7 +38,7 @@ function fakeDocument() {
 const addPanel = (record: PanelRecord): DocChange => ({
   kind: 'addPanel',
   record,
-  at: { to: 'stack', dock: { windowId: 'main' }, stackId: 'stack-1' },
+  at: { to: 'window', windowId: 'main' },
 })
 
 const terminal = (id: string, worktreeId?: string): PanelRecord =>
@@ -128,6 +128,14 @@ describe('worktree lifecycle', () => {
     expect(left['wt-gone']).toBeUndefined()
     expect(Object.values(left).map((w) => w.path)).not.toContain(leftover)
     await expect(fs.stat(leftover)).rejects.toThrow()
+  })
+
+  test('an existing branch is checked out as it is, keeping its name', async () => {
+    await simpleGit(root).branch(['review/write-capture'])
+    const meta = await repo.createWorktree({ branch: 'review/write-capture', existing: true })
+    expect(meta.label).toBeUndefined()
+    expect((await simpleGit(meta.path).branchLocal()).current).toBe('review/write-capture')
+    await expect(repo.createWorktree({ branch: '--force', existing: true })).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
   })
 
   test('a second identical create joins the running one', async () => {

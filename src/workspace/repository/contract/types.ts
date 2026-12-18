@@ -123,11 +123,18 @@ export interface GitWorktree {
 export interface WorktreeStatusResult {
   branch: string
   dirty: boolean
+  /** Against `upstream`; 0/0 without one. */
   ahead: number
   behind: number
   staged: number
   unstaged: number
   untracked: number
+  /** The branch's upstream (`origin/x`); null when it was never published. */
+  upstream: string | null
+  /** Commits on no remote branch: what publishing would send. */
+  unpublished: number
+  /** Against the repository's base (`defaultBase`); null when there is none. */
+  base: { ref: string; ahead: number; behind: number } | null
 }
 
 export interface WorktreeReviewResult {
@@ -151,9 +158,12 @@ export type CreatePrResult =
 
 export interface PrStatusResult {
   number: number
+  /** OPEN, MERGED or CLOSED. */
   state: string
   url: string
   isDraft: boolean
+  /** The head commit's checks; null when it has none. */
+  checks: 'pass' | 'fail' | 'pending' | null
 }
 
 export interface PrSummary {

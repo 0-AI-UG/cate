@@ -34,6 +34,11 @@ struct Palette: Equatable {
     func terminal(_ name: String) -> Color? { terminalColors[name] }
     /// The terminal's 16 ANSI colors in order; empty when the theme has none.
     var ansi: [Color] { (theme?.ansi ?? []).compactMap(Color.init(hex:)) }
+    /// The recolor choices the core sends (`worktreePalette`): each palette
+    /// key with its color.
+    var choices: [(key: String, color: Color)] {
+        (theme?.palette ?? []).compactMap { swatch in Color(hex: swatch.color).map { (swatch.key, $0) } }
+    }
 
     private func token(_ name: String, _ fallback: UIColor) -> Color { colors[name] ?? Color(fallback) }
 

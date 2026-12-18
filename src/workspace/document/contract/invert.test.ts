@@ -2,16 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { applyOp } from './apply'
 import { applicable, invertOp } from './invert'
-import type { DocBatch, DocChange, DockRef, PlaceTarget } from './ops'
+import type { CanvasDockRef, DocBatch, DocChange, PlaceTarget } from './ops'
 import { createDocument, MAIN_WINDOW, type PanelRecord, type PanelType, type WorkspaceDocument } from './schema'
 
 type Doc = WorkspaceDocument
-const MAIN: DockRef = { windowId: MAIN_WINDOW }
+const N1: CanvasDockRef = { canvasId: 'canvas-cv', nodeId: 'n1' }
 const R = rect(0, 0, 400, 300)
 
 const record = (id: string, type: PanelType = 'terminal'): PanelRecord =>
   ({ id, type, title: id, fields: {}, ...(type === 'canvas' ? { canvasId: `canvas-${id}` } : {}) })
-const tab = (stackId: string, dock: DockRef = MAIN): PlaceTarget => ({ to: 'stack', dock, stackId })
+const tab = (stackId: string, dock: CanvasDockRef = N1): PlaceTarget => ({ to: 'stack', dock, stackId })
+const win = (windowId: string = MAIN_WINDOW, after?: string | null): PlaceTarget => ({ to: 'window', windowId, ...(after !== undefined ? { after } : {}) })
 const add = (id: string, at: PlaceTarget, type: PanelType = 'terminal'): DocChange => ({ kind: 'addPanel', record: record(id, type), at })
 
 function build(...changes: DocChange[]): Doc {
@@ -34,21 +35,21 @@ function roundTrip(before: Doc, change: DocChange): DocChange[] {
   return inverse
 }
 
-// main: H(p1)[s1(a, b), V(p2)[s2(c), s3(d)]] with ratios set; canvas panel cv
-// on a tab in s1 whose canvas has node n1(x, y) and n2(z); detached w1(w).
+// main: [a, b, cv]; canvas panel cv's canvas has node
+// n1: H(p1)[s1(x, y), V(p2)[s2(c), s3(d)]] with ratios set, and n2(z);
+// detached w1(w).
 function sample(): Doc {
   return build(
-    add('a', tab('s1')), add('b', tab('s1')),
-    add('c', { to: 'split', dock: MAIN, beside: 's1', side: 'right', stackId: 's2', splitId: 'p1' }),
-    add('d', { to: 'split', dock: MAIN, beside: 's2', side: 'bottom', stackId: 's3', splitId: 'p2' }),
+    add('a', win()), add('b', win()), add('cv', win(), 'canvas'),
+    add('x', { to: 'canvas', canvasId: 'canvas-cv', nodeId: 'n1', stackId: 's1', rect: R }),
+    add('y', tab('s1')),
+    add('c', { to: 'split', dock: N1, beside: 's1', side: 'right', stackId: 's2', splitId: 'p1' }),
+    add('d', { to: 'split', dock: N1, beside: 's2', side: 'bottom', stackId: 's3', splitId: 'p2' }),
     { kind: 'setSplitRatio', splitId: 'p1', ratios: [0.7, 0.3] },
     { kind: 'setSplitRatio', splitId: 'p2', ratios: [0.2, 0.8] },
-    add('cv', tab('s1'), 'canvas'),
-    add('x', { to: 'canvas', canvasId: 'canvas-cv', nodeId: 'n1', stackId: 'sn1', rect: R }),
-    add('y', tab('sn1', { canvasId: 'canvas-cv', nodeId: 'n1' })),
     add('z', { to: 'canvas', canvasId: 'canvas-cv', nodeId: 'n2', stackId: 'sn2', rect: rect(500, 0, 300, 200) }),
-    add('w', { to: 'window', windowId: 'w1', stackId: 'sw' }),
-    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x', fromSide: 'left' } },
+    add('w', win('w1')),
+    { kind: 'addRelation', relation: { id: 'r1', from: { kind: 'panel', id: 'a' }, to: { kind: 'panel', id: 'x' }, fromSide: 'left' } },
     { kind: 'setWorktree', worktree: { id: 'wt', path: '/r/wt', color: '#fff', status: 'ready' } },
   )
 }
@@ -69,14 +70,17 @@ describe('invertOp', () => {
     roundTrip(sample(), { kind: 'removePanels', ids: ['cv'] })
   })
 
-  it('undoes moves out of stacks, splits, nodes and windows', () => {
+  it('undoes moves out of stacks, splits, nodes, windows and window lists', () => {
     const doc = sample()
     roundTrip(doc, { kind: 'placePanel', id: 'c', at: tab('s1') })
-    roundTrip(doc, { kind: 'placePanel', id: 'b', at: { to: 'stack', dock: MAIN, stackId: 's1', after: null } })
+    roundTrip(doc, { kind: 'placePanel', id: 'y', at: { to: 'stack', dock: N1, stackId: 's1', after: null } })
     roundTrip(doc, { kind: 'placePanel', id: 'z', at: tab('s3') })
     roundTrip(doc, { kind: 'placePanel', id: 'w', at: tab('s2') })
-    roundTrip(doc, { kind: 'placePanel', id: 'd', at: { to: 'window', windowId: 'w2', stackId: 'sw2' } })
-    roundTrip(doc, { kind: 'placePanel', id: 'a', at: { to: 'split', dock: MAIN, beside: 'p1', side: 'bottom', stackId: 's9', splitId: 'p9' } })
+    roundTrip(doc, { kind: 'placePanel', id: 'd', at: win('w2') })
+    roundTrip(doc, { kind: 'placePanel', id: 'a', at: { to: 'split', dock: N1, beside: 'p1', side: 'bottom', stackId: 's9', splitId: 'p9' } })
+    roundTrip(doc, { kind: 'placePanel', id: 'a', at: win('w1') })
+    roundTrip(doc, { kind: 'placePanel', id: 'b', at: win(MAIN_WINDOW, null) })
+    roundTrip(doc, { kind: 'placePanel', id: 'x', at: win() })
   })
 
   it('undoes closeWindow and the container and record edits', () => {
@@ -90,12 +94,27 @@ describe('invertOp', () => {
 
   it('undoes relation and worktree ops', () => {
     const doc = sample()
-    roundTrip(doc, { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'b', toPanelId: 'c' } })
+    roundTrip(doc, { kind: 'addRelation', relation: { id: 'r2', from: { kind: 'panel', id: 'b' }, to: { kind: 'panel', id: 'c' } } })
     roundTrip(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: null, waypoint: { x: 1, y: 1 } } })
     roundTrip(doc, { kind: 'removeRelation', id: 'r1' })
     roundTrip(doc, { kind: 'setWorktree', worktree: { id: 'wt2', path: '/r/2', color: '#000', status: 'creating' } })
     roundTrip(doc, { kind: 'setWorktree', worktree: { id: 'wt', path: '/r/wt', color: '#000', status: 'removing' } })
     roundTrip(doc, { kind: 'removeWorktree', id: 'wt' })
+  })
+
+  it('undoes removing notes, skills and areas with their relations', () => {
+    const { doc } = applyOp(sample(), { kind: 'batch', changes: [
+      { kind: 'addArea', canvasId: 'canvas-cv', area: { id: 'ar', title: 'A', rect: R } },
+      { kind: 'addNote', canvasId: 'canvas-cv', note: { id: 'no', text: 'x', rect: R } },
+      { kind: 'addSkill', canvasId: 'canvas-cv', skill: { id: 'sk', name: 'pdf', rect: R } },
+      { kind: 'addRelation', relation: { id: 'r4', from: { kind: 'skill', id: 'sk' }, to: { kind: 'area', id: 'ar', port: 'in' } } },
+      { kind: 'addRelation', relation: { id: 'r2', from: { kind: 'note', id: 'no' }, to: { kind: 'area', id: 'ar', port: 'in' } } },
+      { kind: 'addRelation', relation: { id: 'r3', from: { kind: 'area', id: 'ar', port: 'in' }, to: { kind: 'panel', id: 'x' } } },
+    ] })
+    roundTrip(doc, { kind: 'removeNote', canvasId: 'canvas-cv', id: 'no' })
+    roundTrip(doc, { kind: 'removeSkill', canvasId: 'canvas-cv', id: 'sk' })
+    roundTrip(doc, { kind: 'removeArea', canvasId: 'canvas-cv', id: 'ar' })
+    roundTrip(doc, { kind: 'removePanels', ids: ['cv'] })
   })
 
   it('undoes a batch in reverse order', () => {

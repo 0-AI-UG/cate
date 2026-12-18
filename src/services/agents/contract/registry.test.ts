@@ -1,23 +1,19 @@
 // Registry coverage: the forget-proofing the compiler cannot express. Most
 // per-agent tables are total Record<AgentId, ...>, so a new agent is already
-// a compile error until each is filled in. The nullable skills target and the
-// persisted SkillTargetId values escape that, so they are asserted here.
+// a compile error until each is filled in. What the types cannot say is
+// asserted here.
 
 import { describe, expect, it, test } from 'vitest'
 import {
   AGENTS,
   agentDisplayName,
   agentForLaunchCommand,
+  agentHookFolder,
   matchAgentDef,
   resumeCommandForAgent,
   type AgentId,
 } from './registry'
 import { AGENT_HOOK_SPECS } from './hooks'
-import type { SkillTargetId } from '@workspace/skills/contract'
-
-/** Agents deliberately without a skills integration. Add an id here ONLY with a
- *  reason — the point of the failure is to force the decision, not to be muted. */
-const NO_SKILLS: ReadonlySet<AgentId> = new Set([])
 
 describe('agent registry coverage', () => {
   test('names an agent a stored record knows and the registry no longer does', () => {
@@ -34,37 +30,11 @@ describe('agent registry coverage', () => {
     })
   })
 
-  test('every agent declares a skills target, or is an explicit omission', () => {
-    for (const a of AGENTS) {
-      if (NO_SKILLS.has(a.id)) {
-        expect(a.skills, `${a.id} is listed as skill-less`).toBeNull()
-        continue
-      }
-      expect(a.skills, `${a.id} has no skills target — declare one or add it to NO_SKILLS`).toBeTruthy()
-      // A skills root that is not workspace-relative would escape the workspace.
-      expect(a.skills!.baseSegments.length).toBeGreaterThan(0)
-      for (const seg of a.skills!.baseSegments) {
-        expect(seg, `${a.id} skills segment`).not.toContain('/')
-        expect(seg).not.toBe('..')
-      }
+  test('hook files go into the folder that says the agent is used', () => {
+    for (const { id, configFolder } of AGENTS) {
+      expect(agentHookFolder(id)).toBe(configFolder)
+      for (const { relPath } of AGENT_HOOK_SPECS[id].projectFiles ?? []) expect(relPath.split('/')[0]).toBe(configFolder)
     }
-  })
-
-  test('target ids and skills roots are unique — no two agents share a dir', () => {
-    const ids = AGENTS.flatMap((a) => (a.skills ? [a.skills.targetId] : []))
-    expect(new Set(ids).size, 'duplicate targetId').toBe(ids.length)
-    const roots = AGENTS.flatMap((a) => (a.skills ? [a.skills.baseSegments.join('/')] : []))
-    expect(new Set(roots).size, 'two agents installing to the same dir').toBe(roots.length)
-  })
-
-  // The persisted ids in every workspace's .cate/skills.json. Renaming one
-  // orphans existing installs, so this is a deliberate tripwire, not a
-  // restatement of the type.
-  test('persisted SkillTargetId values never drift', () => {
-    const expected: SkillTargetId[] = [
-      'claude-code', 'opencode', 'codex', 'pi',
-    ]
-    expect(AGENTS.flatMap((a) => (a.skills ? [a.skills.targetId] : [])).sort()).toEqual([...expected].sort())
   })
 
   test('every agent has a hook spec', () => {

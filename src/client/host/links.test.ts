@@ -18,10 +18,10 @@ const rect = { origin: { x: 0, y: 0 }, size: { width: 400, height: 300 } }
 
 /** A terminal docked in the main window, and one on a docked canvas. */
 const fixture = () => buildDocument([
-  add('t1', { to: 'stack', dock: main, stackId: 's1' }, 'terminal'),
-  add('cv', { to: 'stack', dock: main, stackId: 's1' }, 'canvas', { canvasId: 'C' }),
+  add('t1', { to: 'window', ...main }, 'terminal'),
+  add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
   add('t2', { to: 'canvas', canvasId: 'C', nodeId: 'N1', stackId: 'ns1', rect }),
-  add('e1', { to: 'stack', dock: main, stackId: 's1' }, 'editor', { fields: { filePath: '/repo/open.ts' } }),
+  add('e1', { to: 'window', ...main }, 'editor', { fields: { filePath: '/repo/open.ts' } }),
 ])
 
 let ws: TestWorkspace | null = null
@@ -38,7 +38,7 @@ afterEach(() => {
 })
 
 function attach(): TestWorkspace {
-  ws = attachTestWorkspace('w', fixture())
+  ws = attachTestWorkspace('w', fixture(), undefined, { layouts: { [MAIN_WINDOW]: { kind: 'stack', id: 's1', panels: ['t1', 'cv', 'e1'] } } })
   setRuntimeResolver(() => ({ session: { op: ops }, file: { realPaths } }) as unknown as RuntimeProxy)
   return ws
 }
@@ -51,7 +51,7 @@ describe('openLink', () => {
     const opened = await openLink('w', { kind: 'url', url: 'https://example.com' }, { from: 't1' })
     const [browser] = newOf(w, 'browser')
     expect(opened).toBe(browser.id)
-    expect(placementOf(w.confirmed(), browser.id)).toMatchObject({ stackId: 's1' })
+    expect(w.layouts.stackOf(browser.id)).toBe('s1')
   })
 
   it('places from a source on a canvas through the canvas picker, on that canvas', async () => {
@@ -66,7 +66,7 @@ describe('openLink', () => {
     await openLink('w', { kind: 'url', url: 'https://example.com' }, { from: 't2' })
     expect(requests).toMatchObject([{ canvasId: 'C', sourcePanelId: 't2', panelType: 'browser' }])
     const [browser] = newOf(w, 'browser')
-    expect(placementOf(w.confirmed(), browser.id)?.dock).toMatchObject({ canvasId: 'C' })
+    expect(placementOf(w.confirmed(), browser.id)).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
   })
 
   it('sends a web URL to the system browser when asked, but never a loopback URL', async () => {
@@ -84,7 +84,7 @@ describe('openLink', () => {
     const w = attach()
     await openLink('w', { kind: 'file', path: '/repo/a.ts', line: 12, column: 5 }, { from: 't1' })
     const editor = newOf(w, 'editor').find((panel) => panel.fields.filePath === '/repo/a.ts')!
-    expect(placementOf(w.confirmed(), editor.id)).toMatchObject({ stackId: 's1' })
+    expect(w.layouts.stackOf(editor.id)).toBe('s1')
     expect(ops).toHaveBeenCalledWith({ panelId: editor.id, op: { kind: 'openFile', path: '/repo/a.ts', line: 12, column: 5 } })
   })
 

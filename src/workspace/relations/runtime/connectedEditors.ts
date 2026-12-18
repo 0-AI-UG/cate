@@ -1,12 +1,12 @@
-// Connected editors (9.7, docs/connected-editors.md): an editor in an
-// execution panel's relation graph shares a working file with the agent.
+// Connected editors (9.7, docs/connected-editors.md): an editor whose context
+// flows into an execution panel shares a working file with the agent.
 // This service decides which editors are shared, tells their
 // sessions, and flushes them before a prompt is submitted. Editor sessions
 // live in a higher layer; the composition root passes the lookup.
 
 import { RpcError } from '@kernel/rpc/contract'
-import type { PanelId, PanelRecord, WorkspaceDocument } from '@workspace/document/contract'
-import { relationGraph, relationGraphPanels, type RelationRoleOf } from '../contract'
+import { panelEnd, type PanelId, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
+import { contextFlow, flowPanels, type RelationRoleOf } from '../contract'
 
 /** What an editor session offers for sharing. */
 export interface SharedEditor {
@@ -31,22 +31,22 @@ export interface ConnectedEditorsDeps {
 }
 
 export interface ConnectedEditors {
-  /** The text editors in an execution panel's relation graph. */
-  connected(sourceId: PanelId): PanelRecord[]
+  /** The text editors whose context flows into an execution panel. */
+  connected(panelId: PanelId): PanelRecord[]
   /** Tells every editor whether it is shared now. Runs on document and
    *  setting changes; exposed for tests and for late editor sessions. */
   reconcile(): void
-  /** Flushes the editors connected to `sourceId` before its prompt is sent.
+  /** Flushes the editors connected to `panelId` before its prompt is sent.
    *  Throws `RpcError('conflict')` naming the first editor that could not
    *  sync. */
-  flush(sourceId: PanelId): Promise<void>
+  flush(panelId: PanelId): Promise<void>
   dispose(): void
 }
 
 export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEditors {
-  const connectedIn = (doc: WorkspaceDocument, sourceId: PanelId): PanelRecord[] => {
-    const graph = relationGraph(sourceId, Object.values(doc.relations), (id) => doc.panels[id], deps.relationRole)
-    return relationGraphPanels(graph).filter((panel) => deps.relationRole(panel.type)?.sharesFile?.(panel))
+  const connectedIn = (doc: WorkspaceDocument, panelId: PanelId): PanelRecord[] => {
+    const flow = contextFlow(panelEnd(panelId), Object.values(doc.relations), 'in')
+    return flowPanels(flow, doc.panels).filter((panel) => deps.relationRole(panel.type)?.sharesFile?.(panel))
   }
 
   let shared = new Set<PanelId>()
@@ -59,9 +59,9 @@ export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEdi
     const doc = deps.document.get()
     const next = new Set<PanelId>()
     if (deps.enabled()) {
-      for (const source of Object.values(doc.panels)) {
-        if (!deps.relationRole(source.type)?.execution) continue
-        for (const editor of connectedIn(doc, source.id)) next.add(editor.id)
+      for (const panel of Object.values(doc.panels)) {
+        if (!deps.relationRole(panel.type)?.execution) continue
+        for (const editor of connectedIn(doc, panel.id)) next.add(editor.id)
       }
     }
     for (const id of shared) if (!next.has(id)) deps.editor(id)?.setShared(false)
@@ -79,11 +79,11 @@ export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEdi
   const offSetting = deps.onEnabledChange?.(schedule)
 
   return {
-    connected: (sourceId) => connectedIn(deps.document.get(), sourceId),
+    connected: (panelId) => connectedIn(deps.document.get(), panelId),
     reconcile,
-    async flush(sourceId) {
+    async flush(panelId) {
       if (!deps.enabled()) return
-      for (const record of connectedIn(deps.document.get(), sourceId)) {
+      for (const record of connectedIn(deps.document.get(), panelId)) {
         const editor = deps.editor(record.id)
         if (editor && !(await editor.flushShared())) {
           throw new RpcError('conflict', `Could not sync "${record.title}". Resolve its editor conflict or save error, then send again.`, { panelId: record.id })

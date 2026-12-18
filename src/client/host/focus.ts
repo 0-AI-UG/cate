@@ -2,8 +2,8 @@
 // and which tab each stack shows. Placement for new panels and routing of
 // shortcuts derive from these.
 
-import { placementOf, dockOf, dockStacks, type DockNode, type DockStack, type PanelId, type WorkspaceDocument } from '@workspace/document/contract'
-import { clientStateFor, documentStoreFor, type ClientState } from '@client/document'
+import { dockOf, dockStacks, placementOf, type DockNode, type DockStack, type PanelId, type WorkspaceDocument } from '@workspace/document/contract'
+import { clientStateFor, documentStoreFor, windowLayoutsFor, type ClientState } from '@client/document'
 
 /** The tab a stack shows: the client's choice while it is still in the
  *  stack, else the first tab. */
@@ -33,9 +33,10 @@ export function focusedPanelId(workspaceId: string): PanelId | null {
 export function activatePanel(workspaceId: string, panelId: PanelId): boolean {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
   const state = clientStateFor(workspaceId)
-  const placement = doc ? placementOf(doc, panelId) : null
-  if (!state || !placement) return false
-  state.setActiveTab(placement.stackId, panelId)
+  if (!state || !doc || !placementOf(doc, panelId)) return false
+  // No stack here: the panel is in a window this client does not draw.
+  const stackId = windowLayoutsFor(workspaceId)?.stackOf(panelId)
+  if (stackId) state.setActiveTab(stackId, panelId)
   state.focus(panelId)
   return true
 }

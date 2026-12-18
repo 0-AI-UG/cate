@@ -16,7 +16,7 @@ import type { WorkspaceSettings } from '@panels/settings'
 import type { DataPaths, openSecretsFile } from '@runtime/data/runtime'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { createTrustGate, workspaceCapabilityImpl, workspaceInfo } from '@workspace/lifecycle/runtime'
-import { PANEL_TITLE_CHOSEN_FIELD, documentCapability, presenceCapability, type PanelRecord } from '@workspace/document/contract'
+import { PANEL_TITLE_CHOSEN_FIELD, documentCapability, findNote, findSkill, presenceCapability, type PanelRecord } from '@workspace/document/contract'
 import {
   createDocumentService,
   createPresence,
@@ -35,7 +35,7 @@ import {
 } from '@workspace/files/runtime'
 import { vcsCapability } from '@workspace/repository/contract'
 import { createRepositoryRuntime, vcsCapabilityImpl } from '@workspace/repository/runtime'
-import { skillsCapability, type SkillTarget } from '@workspace/skills/contract'
+import { skillsCapability } from '@workspace/skills/contract'
 import { createSkillsRuntime, skillsCapabilityImpl } from '@workspace/skills/runtime'
 import { createConnectedEditors, type SharedEditor } from '@workspace/relations/runtime'
 import { RELATION_CONTEXT_MODE_FIELD, relationChangeProblem, type RelationRoleOf } from '@workspace/relations/contract'
@@ -48,7 +48,7 @@ import {
 } from '@services/terminal/runtime'
 import { browserDataCapability } from '@services/browser/contract'
 import { browserDataCapabilityImpl, createBrowserDataRuntime } from '@services/browser/runtime'
-import { AGENTS, agentsCapability } from '@services/agents/contract'
+import { agentsCapability } from '@services/agents/contract'
 import { agentApi } from '@services/agents/contract/api'
 import { notificationsCapability } from '@workspace/notifications/contract'
 import { createNotifications, notificationsCapabilityImpl } from '@workspace/notifications/runtime'
@@ -66,6 +66,7 @@ import {
   createSessionHost,
   createSurfaceBroker,
   sessionCapabilityImpl,
+  type PanelSession,
 } from '@panels/framework/runtime'
 import { PANEL_RUNTIMES, type PanelPorts, type PanelRuntime, type PanelServices } from '@panels/runtime'
 import { installLayout } from '../contract'
@@ -143,32 +144,23 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     onWorktreeCreated: async (meta) => { await syncCheckout?.(meta.path) },
   })
 
-  const skillTargets: SkillTarget[] = AGENTS.flatMap((agent) => agent.skills
-    ? [{
-        id: agent.skills.targetId,
-        label: agent.skills.label ?? agent.displayName,
-        baseSegments: agent.skills.baseSegments,
-        ...(agent.skills.mirrorBaseSegments ? { mirrorBaseSegments: agent.skills.mirrorBaseSegments } : {}),
-        layout: agent.skills.layout,
-        bundledResources: agent.skills.bundledResources,
-        nameMatchesDir: agent.skills.nameMatchesDir,
-        ...(agent.skills.beta ? { beta: true } : {}),
-      }]
-    : [])
   const skills = createSkillsRuntime({
     root,
     dataPaths: paths,
     trust,
-    targets: skillTargets,
+    cliSkillEnabled: () => settings.get('cliEnabled') && settings.get('cliSkillEnabled'),
     bundledSkillsDir: layout.skills,
-    listCheckouts: async () => files.paths.checkouts(),
+    listCheckouts: () => files.paths.checkouts(),
     ensureCateGitignore: prepareCateDir,
     log: log.child('skills'),
   })
   syncCheckout = (checkout) => skills.syncCheckout(checkout)
+  offs.push(settings.subscribe((_values, patch) => {
+    if ('cliEnabled' in patch || 'cliSkillEnabled' in patch) void skills.sync()
+  }))
 
   // Sessions and panel types come later; both are looked up when needed.
-  let sessionOf: (panelId: string) => unknown = () => undefined
+  let sessionOf: (panelId: string) => PanelSession | undefined = () => undefined
   let relationRole: RelationRoleOf = () => undefined
   let placeholderType: (type: string) => boolean = () => false
   let hostsAgent: (type: string) => boolean = () => false
@@ -286,6 +278,8 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     snapshot: snapshotProcessTree,
     notify: (event) => notifications.publish(event),
     flushConnected: (panelId) => connectedEditors.flush(panelId),
+    panelContent: async (panelId) => (await sessionOf(panelId)?.flowContent()) ?? null,
+    skills,
     relationRole: (type) => relationRole(type),
     hostsAgent: (type) => hostsAgent(type),
     log: log.child('agents'),
@@ -366,6 +360,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     document,
     presence,
     checkRemoval: (removing, discard) => sessions.checkRemovalNow(removing, discard),
+    skillNames: () => skills.state().skills.map((skill) => skill.name),
     createPanel: (type, request) => factory.createPanel(type, { ...request }),
   }))
 
@@ -395,18 +390,18 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     await repository.reconcileWorktrees()
       .catch((err: Error) => log.warn('reconciling worktrees failed: %s', err.message))
   }
-  const seedSkills = async () => {
-    if (!trust.isTrusted() || !settings.get('cliSkillInstallEnabled')) return
-    await skills.seedBundled().catch((err: Error) => log.warn('seeding bundled skills failed: %s', err.message))
+  const restoreSkills = async () => {
+    await skills.restore().catch((err: Error) => log.warn('restoring skills failed: %s', err.message))
   }
   // Granting runs the trusted work; revoking ends every process the
   // workspace runs (terminals) and stops the git monitors.
   offs.push(trust.onChange((state) => {
     repository.trustChanged()
     if (state.trusted) {
-      void reconcileWorktrees().then(seedSkills)
+      void reconcileWorktrees().then(restoreSkills)
       return
     }
+    void skills.rescan()
     for (const term of terminal.list()) if (term.alive) terminal.kill(term.id)
     terminalCli.dispose()
   }))
@@ -429,13 +424,14 @@ export function composeWorkspace(deps: WorkspaceDeps) {
       acceptCallerHello(router, hello)
     },
     /** Restores unsaved buffers, worktree checkouts (sessions in a checkout
-     *  need it in the path scope) and panel sessions; seeds skills after. */
+     *  need it in the path scope) and panel sessions; skills missing here are
+     *  fetched after. */
     async start(): Promise<void> {
       await files.buffers.restore()
       await reconcileWorktrees()
       await sessions.restore()
       connectedEditors.reconcile()
-      void seedSkills()
+      void restoreSkills()
     },
     /** Disposes sessions, then modules, then flushes state files. The rpc
      *  server has stopped accepting by now. */
@@ -486,6 +482,8 @@ function agentsDocument(document: ReturnType<typeof createDocumentService>): Age
     panel: (panelId) => document.get().panels[panelId],
     panels: () => Object.values(document.get().panels),
     relations: () => Object.values(document.get().relations),
+    note: (noteId) => findNote(document.get(), noteId),
+    skill: (skillId) => findSkill(document.get(), skillId),
     worktreePath: (worktreeId) => document.get().worktrees[worktreeId]?.path,
     setRelationContextMode: (panelId, mode) => update(panelId, { fields: { [RELATION_CONTEXT_MODE_FIELD]: mode } }),
     setTitleFromAgent(panelId, title) {

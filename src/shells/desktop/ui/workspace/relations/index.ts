@@ -1,13 +1,14 @@
-// workspace/relations ui: the relation handle, the connected panels state an execution panel's view shows, and prompt references. Relation drawing is in ui/client/layout/canvas.
+// workspace/relations ui: the relation ports, the connected panels state an execution panel's view shows, and prompt references. Relation drawing is in ui/client/layout/canvas.
 
 export { PanelRelationHandle } from './PanelRelationHandle'
+export { RelationPort } from './RelationPort'
+export { relationEndAttribute, relationTargetAt } from './useConnectionDrag'
 export { PanelRelationSelector } from './PanelRelationSelector'
-export { usePanelConnections, type PanelConnectionsState } from './usePanelConnections'
-export { connectMenuItems, connectPanelToExisting, runConnectMenuItem } from './connectPanel'
-export { canConnectFrom, canConnectTo, connectTargets, useCanConnectFrom } from './rules'
+export { usePanelConnections, type ConnectedEnd, type PanelConnectionsState } from './usePanelConnections'
+export { connectMenuItems, runConnectMenuItem } from './connectPanel'
+export { useCanConnectFrom } from './rules'
 export {
-  addPlaceholderRelation,
-  addRelation,
+  connect,
   moveRelation,
   removeRelation,
   setRelationContextMode,

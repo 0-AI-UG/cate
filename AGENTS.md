@@ -216,7 +216,7 @@ corrupt-file quarantine); every file has one writer process.
   (`document.json`, `sessions/`, `buffers/`, `settings.json`, `secrets.json`,
   `pairings.json`, `trust.json`, `grants.json`, `skills/`, `browser/`,
   `agents/`, `terminal-logs/`, `screenshots/`, `logs/`).
-- Project `<root>/.cate/`: only `skills.json`, `drafts/`, `worktrees/` and its
+- Project `<root>/.cate/`: only `skills.json`, `skills/`, `drafts/`, `worktrees/` and its
   `.gitignore`.
 - Device (Electron `userData`): `settings.json`, `ui-state.json`, `boot.json`,
   `workspaces.json`, `known-runtimes.json`, `device-key.json`, ...

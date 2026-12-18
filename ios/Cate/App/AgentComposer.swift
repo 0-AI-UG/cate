@@ -181,7 +181,7 @@ struct AgentComposer: View {
                 .padding(.horizontal, 4)
             HStack(spacing: 10) {
                 plusMenu
-                if let panel, !panel.connected.isEmpty || hooks != nil {
+                if let panel, !panel.connected.isEmpty || !panel.flowsTo.isEmpty || hooks != nil {
                     AgentStatusLine(workspaceId: workspaceId, panel: panel, hooks: hooks)
                 }
                 if let worktree, worktree.wrappedValue {

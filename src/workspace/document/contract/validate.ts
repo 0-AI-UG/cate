@@ -3,12 +3,15 @@
 
 import { isFiniteRect, type Point, type Rect } from '@workspace/canvas/contract'
 import type { DockNode } from './dock'
-import type { DocChange, PanelPatch, PlaceTarget, RelationPatch } from './ops'
+import type { AreaPatch, DocChange, NotePatch, PanelPatch, PlaceTarget, RelationPatch, SkillPatch } from './ops'
 import {
+  AREA_PORTS,
   isPanelType,
   RELATION_SIDES,
   WORKTREE_STATUSES,
+  type CanvasItemKind,
   type Json,
+  type RelationEnd,
 } from './schema'
 
 type Problem = string | null
@@ -60,12 +63,27 @@ export function checkRecord(v: unknown): Problem {
 
 const isSide = (v: unknown) => (RELATION_SIDES as readonly unknown[]).includes(v)
 
+/** What an end of each kind must hold besides its kind and id. */
+const END_FIELDS: Record<RelationEnd['kind'], Record<string, (v: unknown) => boolean>> = {
+  panel: {},
+  note: {},
+  skill: {},
+  area: { port: (v) => (AREA_PORTS as readonly unknown[]).includes(v) },
+}
+
+function isRelationEnd(v: unknown): boolean {
+  if (!isObject(v) || !isId(v.id) || typeof v.kind !== 'string' || !Object.hasOwn(END_FIELDS, v.kind)) return false
+  const fields = Object.entries(END_FIELDS[v.kind as RelationEnd['kind']])
+  return Object.keys(v).length === 2 + fields.length && fields.every(([field, check]) => check(v[field]))
+}
+
 export function checkRelation(v: unknown): Problem {
   if (!isObject(v)) return 'relation is not an object'
-  if (!isId(v.id) || !isId(v.fromPanelId) || !isId(v.toPanelId)) return 'relation ids are missing'
+  if (!isId(v.id)) return 'relation id is missing'
+  if (!isRelationEnd(v.from) || !isRelationEnd(v.to)) return 'relation ends are malformed'
   if (!optional(v.fromSide, isSide) || !optional(v.toSide, isSide)) return 'unknown relation side'
   if (!optional(v.waypoint, isPoint)) return 'relation waypoint is not a point'
-  const known = ['id', 'fromPanelId', 'toPanelId', 'fromSide', 'toSide', 'waypoint']
+  const known = ['id', 'from', 'to', 'fromSide', 'toSide', 'waypoint']
   if (Object.keys(v).some((key) => !known.includes(key))) return 'relation has unknown keys'
   return null
 }
@@ -77,6 +95,79 @@ export function checkWorktree(v: unknown): Problem {
   if (!optional(v.label, (x) => typeof x === 'string')) return 'worktree label is not a string'
   if (!optional(v.prNumber, Number.isInteger)) return 'worktree prNumber is not an integer'
   if (!(WORKTREE_STATUSES as readonly unknown[]).includes(v.status)) return 'unknown worktree status'
+  return null
+}
+
+/** Longest name (an area's title, a note's author, a skill) and note text a document
+ *  keeps. */
+const MAX_NAME = 200
+const MAX_NOTE_TEXT = 20_000
+
+const isText = (max: number) => (x: unknown) => typeof x === 'string' && x.length <= max
+const isColor = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 64
+
+function checkArea(v: unknown): Problem {
+  if (!isObject(v)) return 'area is not an object'
+  if (!isId(v.id)) return 'area id is missing'
+  if (!isRect(v.rect)) return 'area rect is not a rect'
+  if (!isText(MAX_NAME)(v.title)) return 'area title is not a short string'
+  if (!optional(v.color, isColor)) return 'area color is not a color'
+  if (!optional(v.worktreeId, isId)) return 'area worktreeId is not an id'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area has unknown keys'
+  return null
+}
+
+function checkNote(v: unknown): Problem {
+  if (!isObject(v)) return 'note is not an object'
+  if (!isId(v.id)) return 'note id is missing'
+  if (!isRect(v.rect)) return 'note rect is not a rect'
+  if (!isText(MAX_NOTE_TEXT)(v.text)) return 'note text is not a string or too long'
+  if (!optional(v.color, isColor)) return 'note color is not a color'
+  if (!optional(v.author, isText(MAX_NAME))) return 'note author is not a short string'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'text', 'color', 'author'].includes(key))) return 'note has unknown keys'
+  return null
+}
+
+function checkSkill(v: unknown): Problem {
+  if (!isObject(v)) return 'skill is not an object'
+  if (!isId(v.id)) return 'skill id is missing'
+  if (!isRect(v.rect)) return 'skill rect is not a rect'
+  if (!isId(v.name) || !isText(MAX_NAME)(v.name)) return 'skill name is not a short string'
+  if (!optional(v.color, isColor)) return 'skill color is not a color'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'name', 'color'].includes(key))) return 'skill has unknown keys'
+  return null
+}
+
+/** The shape of each kind of canvas item. */
+export const ITEM_CHECKS: Record<CanvasItemKind, (v: unknown) => Problem> = { area: checkArea, note: checkNote, skill: checkSkill }
+
+function checkAreaPatch(v: unknown): Problem {
+  if (!isObject(v)) return 'patch is not an object'
+  const p = v as AreaPatch
+  if (Object.keys(p).some((key) => !['rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area patch has unknown keys'
+  if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
+  if (!optional(p.title, isText(MAX_NAME))) return 'patch title is not a short string'
+  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
+  if (!optional(p.worktreeId, (x) => x === null || isId(x))) return 'patch worktreeId is not an id'
+  return null
+}
+
+function checkNotePatch(v: unknown): Problem {
+  if (!isObject(v)) return 'patch is not an object'
+  const p = v as NotePatch
+  if (Object.keys(p).some((key) => !['rect', 'text', 'color'].includes(key))) return 'note patch has unknown keys'
+  if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
+  if (!optional(p.text, isText(MAX_NOTE_TEXT))) return 'patch text is not a string or too long'
+  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
+  return null
+}
+
+function checkSkillPatch(v: unknown): Problem {
+  if (!isObject(v)) return 'patch is not an object'
+  const p = v as SkillPatch
+  if (Object.keys(p).some((key) => !['rect', 'color'].includes(key))) return 'skill patch has unknown keys'
+  if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
+  if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   return null
 }
 
@@ -110,8 +201,7 @@ export function checkDock(v: unknown, depth = 0, parentDirection?: string): Prob
 
 function checkDockRef(v: unknown): Problem {
   if (!isObject(v)) return 'dock is not an object'
-  if ('canvasId' in v) return isId(v.canvasId) && isId(v.nodeId) ? null : 'dock names no node'
-  return isId(v.windowId) ? null : 'dock names no window'
+  return isId(v.canvasId) && isId(v.nodeId) ? null : 'dock names no node'
 }
 
 const SIDES = ['left', 'right', 'top', 'bottom']
@@ -129,7 +219,7 @@ export function checkTarget(v: unknown): Problem {
     case 'canvas':
       return isId(t.canvasId) && isId(t.nodeId) && isId(t.stackId) && isRect(t.rect) ? null : 'bad canvas target'
     case 'window':
-      return isId(t.windowId) && isId(t.stackId) ? null : 'bad window target'
+      return isId(t.windowId) && (t.after === undefined || t.after === null || isId(t.after)) ? null : 'bad window target'
     default:
       return 'unknown target'
   }
@@ -179,8 +269,20 @@ export function checkChange(v: unknown): Problem {
     case 'addRelation': return checkRelation(c.relation)
     case 'updateRelation': return isId(c.id) ? checkRelationPatch(c.patch) : 'no relation id'
     case 'removeRelation': return isId(c.id) ? null : 'no relation id'
+    case 'addArea': return isId(c.canvasId) ? checkArea(c.area) : 'no canvas id'
+    case 'updateArea': return isId(c.canvasId) && isId(c.id) ? checkAreaPatch(c.patch) : 'no area id'
+    case 'removeArea': return isId(c.canvasId) && isId(c.id) ? null : 'no area id'
+    case 'addNote': return isId(c.canvasId) ? checkNote(c.note) : 'no canvas id'
+    case 'updateNote': return isId(c.canvasId) && isId(c.id) ? checkNotePatch(c.patch) : 'no note id'
+    case 'removeNote': return isId(c.canvasId) && isId(c.id) ? null : 'no note id'
+    case 'addSkill': return isId(c.canvasId) ? checkSkill(c.skill) : 'no canvas id'
+    case 'updateSkill': return isId(c.canvasId) && isId(c.id) ? checkSkillPatch(c.patch) : 'no skill id'
+    case 'removeSkill': return isId(c.canvasId) && isId(c.id) ? null : 'no skill id'
     case 'setWorktree': return checkWorktree(c.worktree)
     case 'removeWorktree': return isId(c.id) ? null : 'no worktree id'
-    default: return `unknown change ${String((c as { kind?: unknown }).kind)}`
+    default: {
+      const unknown: never = c
+      return `unknown change ${String((unknown as { kind?: unknown }).kind)}`
+    }
   }
 }

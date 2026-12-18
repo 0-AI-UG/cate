@@ -578,7 +578,7 @@ test('keeps browser control bound after the panel moves into a detached window',
   const placed = await page.evaluate((panelId) => window.__cateE2E!.propose({
     kind: 'placePanel',
     id: panelId,
-    at: { to: 'window', windowId: crypto.randomUUID(), stackId: crypto.randomUUID() },
+    at: { to: 'window', windowId: crypto.randomUUID() },
   } as never), browser.panelId)
   expect(placed.ok).toBe(true)
   await page.waitForSelector(`[data-node-id="${browser.nodeId}"]`, { state: 'detached' })

@@ -1,72 +1,50 @@
-// The skills view's model: installed skills merged with the catalog, filtered
-// by a search and split into Cate's own, installed and the rest.
+// The skills view's model: the workspace's skills and the rest of the
+// catalog, filtered by a search. Pure.
 
-import type { InstalledSkill, SkillEntry } from './types'
+import { slugifySkillName, type SkillEntry, type SkillToInstall, type WorkspaceSkill } from './types'
 
 /** The lowercase words of a search; every one must match. */
 export function skillSearchTerms(query: string): string[] {
   return query.trim().toLowerCase().split(/\s+/).filter(Boolean)
 }
 
-function matches(entry: SkillEntry, terms: string[]): boolean {
-  if (terms.length === 0) return true
-  const hay = `${entry.name} ${entry.description} ${entry.source.repo}`.toLowerCase()
-  return terms.every((t) => hay.includes(t))
-}
-
-function stubEntry(m: InstalledSkill): SkillEntry {
-  return {
-    id: m.skillId,
-    name: m.name,
-    description: '',
-    tags: [],
-    format: 'skill-md',
-    source: { repo: '', ref: '', path: '' },
-    provenance: 'user',
-    sourceId: '',
-  }
+const matches = (terms: readonly string[], ...texts: (string | undefined)[]): boolean => {
+  if (!terms.length) return true
+  const text = texts.join(' ').toLowerCase()
+  return terms.every((term) => text.includes(term))
 }
 
 export interface SkillRows {
-  /** Cate's first-party skills not installed yet, by name. */
-  cate: SkillEntry[]
-  /** Installed skills, by name. */
-  installed: SkillEntry[]
-  /** Every other catalog skill not installed, most stars first. */
-  browse: SkillEntry[]
+  /** The workspace's skills, by title. */
+  workspace: WorkspaceSkill[]
+  /** Catalog skills not in the workspace: those whose name the search finds,
+   *  then Cate's own, then most stars first. */
+  catalog: SkillEntry[]
 }
 
 /** The rows matching `terms`, each skill shown once. */
-export function skillRows(index: readonly SkillEntry[], installed: readonly InstalledSkill[], terms: string[]): SkillRows {
-  // One metadata source per skill: the catalog, else a manifest stub for
-  // anything installed we know nothing else about.
-  const byId = new Map<string, SkillEntry>()
-  for (const e of index) if (!byId.has(e.id)) byId.set(e.id, e)
-  for (const inst of installed) if (!byId.has(inst.skillId)) byId.set(inst.skillId, stubEntry(inst))
-  const installedIds = new Set(installed.map((m) => m.skillId))
-  const available = (e: SkillEntry) => !installedIds.has(e.id) && matches(e, terms)
+export function skillRows(index: readonly SkillEntry[], skills: readonly WorkspaceSkill[], terms: readonly string[]): SkillRows {
+  const here = new Set(skills.map((skill) => skill.id))
+  const query = terms.join(' ')
+  // 0 for the name itself, 1 for a name with the words in it, 2 for the rest.
+  const rank = new Map(index.map((entry) => [entry, entry.name.toLowerCase() === query ? 0 : matches(terms, entry.name) ? 1 : 2]))
   return {
-    cate: index
-      .filter((e) => e.firstParty && available(e))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-    installed: [...installedIds]
-      .map((id) => byId.get(id))
-      .filter((e): e is SkillEntry => !!e && matches(e, terms))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-    browse: index
-      .filter((e) => !e.firstParty && available(e))
-      .sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0) || a.name.localeCompare(b.name)),
+    workspace: skills.filter((skill) => matches(terms, skill.title, skill.name, skill.description, skill.source?.repo)),
+    catalog: index
+      .filter((entry) => !here.has(entry.id) && matches(terms, entry.name, entry.description, entry.source.repo))
+      .sort((a, b) => rank.get(a)! - rank.get(b)! || Number(b.firstParty ?? false) - Number(a.firstParty ?? false) || (b.stars ?? 0) - (a.stars ?? 0) || a.name.localeCompare(b.name)),
   }
 }
 
-/** `entries` grouped by source repository (case-insensitive), in order. */
-export function groupSkillsByRepository(entries: readonly SkillEntry[]): { repo: string; entries: SkillEntry[] }[] {
-  const groups = new Map<string, { repo: string; entries: SkillEntry[] }>()
-  for (const entry of entries) {
-    const key = entry.source.repo.toLowerCase()
-    const group = groups.get(key)
-    if (group) group.entries.push(entry)
-    else groups.set(key, { repo: entry.source.repo, entries: [entry] })
-  }
-  return [...groups.values()]
+/** What installing a placed skill again takes: where it came from, else the
+ *  one catalog skill of that name. Null when nobody knows. */
+export function skillToReinstall(name: string, skill: WorkspaceSkill | undefined, index: readonly SkillEntry[]): SkillToInstall | null {
+  if (skill?.id && skill.source) return { id: skill.id, name, description: skill.description, source: skill.source }
+  const named = index.filter((entry) => slugifySkillName(entry.name) === name)
+  return named.length === 1 ? named[0] : null
+}
+
+/** Where a skill's files are on GitHub. */
+export function skillSourceUrl({ repo, ref, path }: SkillToInstall['source']): string {
+  return `https://github.com/${repo}${path || ref ? `/tree/${[ref || 'HEAD', ...path.split('/')].filter(Boolean).map(encodeURIComponent).join('/')}` : ''}`
 }

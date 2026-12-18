@@ -88,7 +88,7 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     await createCapabilityProxy(client, documentCapability).apply({ op: {
       kind: 'addPanel',
       record: { id: 'term-1', type: 'terminal', title: 'Terminal', fields: {} },
-      at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+      at: { to: 'window', windowId: MAIN_WINDOW },
       opId: { clientId: 'c1', counter: 1 },
     } as DocOp })
     const api = createCapabilityProxy(client, apiCapability)
@@ -143,7 +143,7 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     const op = {
       kind: 'addPanel',
       record: { id: 'term-1', type: 'terminal', title: 'Terminal 1', fields: {} },
-      at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+      at: { to: 'window', windowId: MAIN_WINDOW },
       opId: { clientId: 'c1', counter: 1 },
     } as DocOp
     await expect(document.apply({ op })).resolves.toMatchObject({ status: 'applied', seq: 1 })

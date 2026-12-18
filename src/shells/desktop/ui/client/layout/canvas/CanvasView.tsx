@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useMemo } from 'react'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
-import { isCanvasDock, placementOf, type NodeId } from '@workspace/document/contract'
+import { placementOf, type NodeId } from '@workspace/document/contract'
 import { CANVAS_REVEAL_INTENT } from '@client/host'
 import { useKeepMountedPanelIds } from '../../host/hooks'
 import { canvasViewFor } from './registry'
@@ -17,6 +17,9 @@ import CanvasNode from './CanvasNode'
 import CanvasToolbar from './CanvasToolbar'
 import { NodeErrorBoundary } from './NodeErrorBoundary'
 import { PanelConnectionLayer } from './PanelConnectionLayer'
+import { AreasLayer } from './items/AreasLayer'
+import { NotesLayer } from './items/NotesLayer'
+import { SkillsLayer } from './items/SkillsLayer'
 
 export interface CanvasViewProps {
   workspaceId: string
@@ -50,7 +53,10 @@ function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'ca
   const mounted = useMountedNodeIds(store, keepMounted)
   return (
     <>
-      <PanelConnectionLayer workspaceId={workspaceId} />
+      <AreasLayer workspaceId={workspaceId} canvasId={canvasId} />
+      <NotesLayer workspaceId={workspaceId} canvasId={canvasId} />
+      <SkillsLayer workspaceId={workspaceId} canvasId={canvasId} />
+      <PanelConnectionLayer workspaceId={workspaceId} canvasId={canvasId} />
       {mounted.map((nodeId) => (
         <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} />
       ))}
@@ -84,7 +90,7 @@ export function CanvasView({ workspaceId, canvasId, canvasPanelId }: CanvasViewP
   const peekedPanelId = useClientState(workspaceId, (s) => s.peekedPanelId)
   const peekedNodeId = useDocument(workspaceId, (doc) => {
     const placement = peekedPanelId ? placementOf(doc, peekedPanelId) : null
-    return placement && isCanvasDock(placement.dock) && placement.dock.canvasId === canvasId ? placement.dock.nodeId : null
+    return placement?.kind === 'node' && placement.dock.canvasId === canvasId ? placement.dock.nodeId : null
   })
   useEffect(() => { store?.getState().peek(peekedNodeId) }, [store, peekedNodeId])
   // The canvas can unmount while peeked (its tab is switched back): the

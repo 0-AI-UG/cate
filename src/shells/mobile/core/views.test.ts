@@ -24,7 +24,7 @@ installClientIdentity({ clientId: 'me', device: { name: 'phone', publicKey: 'k' 
 
 /** A session of panel p1, a `type` panel in workspace ws1. */
 function setup<S>(initial: S, type = 'editor', tagged = true) {
-  detachWorkspace = attachTestWorkspace('ws1', buildDocument([add('p1', { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' }, type)])).detach
+  detachWorkspace = attachTestWorkspace('ws1', buildDocument([add('p1', { to: 'window', windowId: MAIN_WINDOW }, type)])).detach
   let snapshot: S = initial
   const listeners = new Set<() => void>()
   const sent: unknown[] = []

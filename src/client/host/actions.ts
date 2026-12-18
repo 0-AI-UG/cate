@@ -20,6 +20,8 @@ export interface ActionContext {
   canvasId?: string
   /** The panel the request is about (its context menu), when one is. */
   panelId?: PanelId
+  /** Where on the canvas its context menu opened, in canvas units. */
+  point?: { x: number; y: number }
 }
 
 /** The panel an action about one panel acts on: the one its context names,

@@ -59,7 +59,7 @@ export async function writeSkillJson(files: SkillFiles, destination: string, val
 
 export type WithDirs = <T>(dirs: string[], action: () => Promise<T>) => Promise<T>
 
-/** Install, seed, uninstall and mirror hold the same lock for their whole
+/** Install, uninstall and mirror hold the same lock for their whole
  *  read/modify/write transaction. Nested helpers join the held locks. */
 export function createDirLocks(): WithDirs {
   const locks = new KeyedLock()

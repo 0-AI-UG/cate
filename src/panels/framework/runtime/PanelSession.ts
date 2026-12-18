@@ -8,6 +8,7 @@ import type { Logger } from '@kernel/log/contract'
 import { RpcError } from '@kernel/rpc/contract'
 import type { Json, JsonObject, PanelId, PanelRecord } from '@workspace/document/contract'
 import type { DocumentService } from '@workspace/document/runtime'
+import type { FlowContent } from '@workspace/relations/contract'
 import type { PrepareCloseOp } from '../contract'
 
 /** Where an op came from: a client connection, or the runtime itself (the
@@ -33,7 +34,7 @@ export interface SurfaceCallOptions {
  *  own session file, a log, and its type's page operations. */
 export interface SessionKit {
   readonly panelId: PanelId
-  readonly document: Pick<DocumentService, 'get' | 'apply'>
+  readonly document: Pick<DocumentService, 'get' | 'apply' | 'subscribe'>
   readonly store: SessionStore
   readonly log: Logger
   /** Runs a page operation on the driving client (10.2). */
@@ -98,6 +99,10 @@ export abstract class PanelSession<S extends JsonObject = JsonObject, Op = never
    *  behind. Awaited before the two places that can wait: `prepareClose` and
    *  `cate panel close`. */
   async refreshCloseBlocker(): Promise<void> {}
+
+  /** What the panel gives the agents its context flows to (9.7), beyond its
+   *  reference; null when the reference says it all. */
+  async flowContent(): Promise<FlowContent | null> { return null }
 
   async handleOp(op: unknown, ctx: OpContext): Promise<unknown> {
     if (this.disposed) throw new RpcError('gone', `panel ${this.panelId} is gone`)

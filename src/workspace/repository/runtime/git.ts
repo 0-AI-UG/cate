@@ -75,6 +75,7 @@ export interface GitHost {
   stashPop: Op<'stashPop'>
   worktreeList: Op<'worktreeList'>
   worktreeStatus: Op<'worktreeStatus'>
+  defaultBase: Op<'defaultBase'>
   worktreeReview: Op<'worktreeReview'>
   worktreeMergeTo: Op<'worktreeMergeTo'>
   worktreeUpdateFrom: Op<'worktreeUpdateFrom'>
@@ -458,7 +459,9 @@ export function createGitHost(deps: GitHostDeps): GitHost {
   }
 
   const host: GitHost = {
-    patchHistory: createPatchHistory({ read: async (cwd, args) => gitAt(await dir(cwd)).raw(args) }),
+    patchHistory: createPatchHistory({ read: async (cwd, args, extra) => extra
+      ? (await gitBuffer(await dir(cwd), args, { ...env(), ...extra })).toString('utf8')
+      : gitAt(await dir(cwd)).raw(args) }),
     async isRepo({ cwd }) {
       return isGitRepo(await dir(cwd))
     },
@@ -765,15 +768,20 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       const git = gitAt(validPath)
       if (!(await git.checkIsRepo())) return null
       const status = await git.status()
-      let ahead = 0, behind = 0
-      if (status.tracking) {
+      const counts = async (ref: string): Promise<{ ahead: number; behind: number }> => {
         try {
-          const counts = await git.raw(['rev-list', '--left-right', '--count', `${status.tracking}...HEAD`])
-          const [b, a] = counts.trim().split(/\s+/).map((x) => parseInt(x, 10) || 0)
-          behind = b ?? 0
-          ahead = a ?? 0
-        } catch { /* leave 0/0 */ }
+          const out = await git.raw(['rev-list', '--left-right', '--count', `${ref}...HEAD`])
+          const [behind, ahead] = out.trim().split(/\s+/).map((x) => parseInt(x, 10) || 0)
+          return { ahead: ahead ?? 0, behind: behind ?? 0 }
+        } catch {
+          return { ahead: 0, behind: 0 }
+        }
       }
+      const upstream = status.tracking || null
+      const { ahead, behind } = upstream ? await counts(upstream) : { ahead: 0, behind: 0 }
+      const unpublished = await git.raw(['rev-list', '--count', 'HEAD', '--not', '--remotes'])
+        .then((out) => parseInt(out.trim(), 10) || 0, () => 0)
+      const baseRef = await defaultBaseOf(git)
       return {
         branch: status.current ?? '',
         dirty: status.files.length > 0,
@@ -782,7 +790,13 @@ export function createGitHost(deps: GitHostDeps): GitHost {
         staged: status.staged.length,
         unstaged: status.modified.length + status.deleted.length,
         untracked: status.not_added.length,
+        upstream,
+        unpublished,
+        base: baseRef ? { ref: baseRef, ...(await counts(baseRef)) } : null,
       }
+    },
+    async defaultBase({ cwd }) {
+      return defaultBaseOf(gitAt(await dir(cwd)))
     },
     async worktreeReview({ path: worktreePath, baseBranch }) {
       const git = gitAt(await dir(worktreePath))
@@ -839,7 +853,8 @@ export function createGitHost(deps: GitHostDeps): GitHost {
         return { ok: true, result }
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error)
-        const mergeInProgress = await git.raw(['rev-parse', '-q', '--verify', 'MERGE_HEAD']).then(() => true, () => false)
+        // A quiet miss prints nothing, which simple-git does not report as an error.
+        const mergeInProgress = await git.raw(['rev-parse', '-q', '--verify', 'MERGE_HEAD']).then((out) => out.trim() !== '', () => false)
         if (/CONFLICT|conflict/.test(msg) || mergeInProgress) {
           const aborted = await git.raw(['merge', '--abort']).then(() => true, () => false)
           return {
@@ -897,14 +912,16 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       return { ok: false, message: 'Pushed, but could not determine the GitHub URL (no origin remote?).' }
     },
     async prStatus({ path: worktreePath, branch }) {
+      const cwd = await dir(worktreePath)
+      if (!(await ghAvailable(cwd))) throw new Error('GitHub CLI (gh) is not available.')
       try {
-        const cwd = await dir(worktreePath)
-        if (!(await ghAvailable(cwd))) return null
-        const { stdout } = await execTool('gh', ['pr', 'view', branch, '--json', 'number,state,url,isDraft'], { cwd, timeout: 10000, env: env() })
-        const data = JSON.parse(stdout) as { number: number; state: string; url: string; isDraft: boolean }
-        return { number: data.number, state: data.state, url: data.url, isDraft: data.isDraft }
-      } catch {
-        return null
+        const { stdout } = await execTool('gh', ['pr', 'view', branch, '--json', 'number,state,url,isDraft,statusCheckRollup'], { cwd, timeout: 10000, env: env() })
+        const data = JSON.parse(stdout) as { number: number; state: string; url: string; isDraft: boolean; statusCheckRollup?: CheckRollupEntry[] }
+        return { number: data.number, state: data.state, url: data.url, isDraft: data.isDraft, checks: checksOf(data.statusCheckRollup ?? []) }
+      } catch (err) {
+        // gh says so when the branch has no pull request; anything else is unknown.
+        if (/no (?:open )?pull requests? found/i.test(`${(err as { stderr?: string }).stderr ?? ''} ${String(err)}`)) return null
+        throw err
       }
     },
     async prList({ cwd: repoCwd }) {
@@ -1001,4 +1018,32 @@ export function createGitHost(deps: GitHostDeps): GitHost {
     },
   }
   return guardGitMissing(host, env)
+}
+
+/** origin's default branch (`origin/HEAD`, else origin/main or origin/master),
+ *  else a local main or master; null when the repository has none of them. */
+async function defaultBaseOf(git: SimpleGit): Promise<string | null> {
+  const head = await git.raw(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).then((out) => out.trim(), () => '')
+  if (head) return head
+  for (const ref of ['origin/main', 'origin/master', 'main', 'master']) {
+    // A quiet miss prints nothing, which simple-git does not report as an error.
+    const sha = await git.raw(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then((out) => out.trim(), () => '')
+    if (sha) return ref
+  }
+  return null
+}
+
+/** One entry of gh's `statusCheckRollup`: a check run or a commit status. */
+interface CheckRollupEntry { status?: string; conclusion?: string; state?: string }
+
+/** Failing beats pending beats passing; skipped and neutral runs count as passing. */
+export function checksOf(entries: readonly CheckRollupEntry[]): 'pass' | 'fail' | 'pending' | null {
+  if (entries.length === 0) return null
+  let pending = false
+  for (const entry of entries) {
+    const result = (entry.conclusion || entry.state || '').toUpperCase()
+    if (['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(result)) return 'fail'
+    if ((entry.status && entry.status.toUpperCase() !== 'COMPLETED') || result === 'PENDING' || result === 'EXPECTED' || result === '') pending = true
+  }
+  return pending ? 'pending' : 'pass'
 }

@@ -39,9 +39,9 @@ let root: Root
 beforeEach(() => {
   seen.length = 0
   ws = attachTestWorkspace('w', buildDocument([
-    add('t1', { to: 'stack', dock: main, stackId: 's1' }),
-    add('b1', { to: 'stack', dock: main, stackId: 's1' }, 'browser'),
-    add('odd', { to: 'stack', dock: main, stackId: 's1' }, 'review'),
+    add('t1', { to: 'window', ...main }),
+    add('b1', { to: 'window', ...main }, 'browser'),
+    add('odd', { to: 'window', ...main }, 'review'),
   ]))
   sessions = fakeSessions()
   detachSessions = attachSessions(sessions.connections)
@@ -81,7 +81,7 @@ describe('PanelHost', () => {
     // A surface picked as a terminal: the document says terminal at once,
     // the channel holds the surface session's snapshot until the runtime
     // restarts it with the terminal's.
-    act(() => ws.remote(add('p1', { to: 'stack', dock: main, stackId: 's1' }, 'surface')))
+    act(() => ws.remote(add('p1', { to: 'window', ...main }, 'surface')))
     await render(<PanelHost workspaceId="w" panelId="p1" />)
     act(() => sessions.publish('p1', { text: 'of the surface' }, 'surface'))
     await act(async () => { ws.document.propose({ kind: 'replacePanel', record: { ...ws.document.getSnapshot().panels.p1!, type: 'terminal', title: 'Terminal' } }) })

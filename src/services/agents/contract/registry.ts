@@ -9,42 +9,15 @@
 //     lives and how a started agent is launched. Its hook spec is
 //     AGENT_HOOK_SPECS (hooks.ts).
 //   - matchProcess: identity verification of a hook post's pid.
-//   - skills: where the agent reads project skills.
+//   - configFolder: its own folder in a project.
 //
 // The one table that cannot live here is the logo map (ui, it imports assets).
-
-import type { SkillTargetId } from '@workspace/skills/contract'
-import { AGENT_HOOK_SPECS } from './hooks'
 
 export type AgentId =
   | 'claude-code'
   | 'codex'
   | 'opencode'
   | 'pi'
-
-/** Where one agent reads project skills from, and how they are written.
- *  Cate follows the open Agent Skills standard (a `SKILL.md` folder), so an
- *  agent's whole skills integration is its base dir plus a layout flag. */
-export interface AgentSkillTarget {
-  /** Stable id, persisted in each workspace's `.cate/skills.json`. Renaming
-   *  one orphans every recorded install, so these never change. */
-  targetId: SkillTargetId
-  /** Workspace-relative segments of the skills root (e.g. ['.claude','skills']).
-   *  The first segment doubles as the agent's tool dir: its presence in a repo
-   *  is the "this agent is used here" signal. */
-  baseSegments: readonly string[]
-  /** Additional roots that consume the same installed bundle. */
-  mirrorBaseSegments?: readonly (readonly string[])[]
-  /** `folder` = `<base>/<name>/SKILL.md` (+ bundled files); `flat` = `<base>/<name>.md`. */
-  layout: 'folder' | 'flat'
-  bundledResources: boolean
-  /** The standard requires frontmatter `name` to equal the dir name. */
-  nameMatchesDir: boolean
-  /** Label in the skills UI, when it differs from the agent's displayName. */
-  label?: string
-  /** Path not yet fully verified against the tool's current docs. */
-  beta?: boolean
-}
 
 export type AgentInterruptKey = 'escape' | 'ctrl-c'
 
@@ -85,22 +58,10 @@ export interface AgentDef {
    *  `additionalContext`, or an in-process plugin that fetches it from the
    *  hook endpoint's /prompt-context. */
   promptContextHook: 'additional-context' | 'endpoint'
-  /** Project-skills integration, or null when Cate installs none. */
-  skills: AgentSkillTarget | null
+  /** The agent's own folder in a project: its presence says the agent is used
+   *  there. */
+  configFolder: string
 }
-
-const folderSkills = (
-  targetId: SkillTargetId,
-  baseSegments: readonly string[],
-  extra: Partial<AgentSkillTarget> = {},
-): AgentSkillTarget => ({
-  targetId,
-  baseSegments,
-  layout: 'folder',
-  bundledResources: true,
-  nameMatchesDir: false,
-  ...extra,
-})
 
 /** Declaration order is the canonical registry order (driver agent pick). */
 export const AGENT_DEFS: Record<AgentId, AgentDef> = {
@@ -115,8 +76,7 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'claude' || n === 'claude-code',
     promptContextHook: 'additional-context',
-    // claude is the standard's origin: it requires frontmatter name === dir name.
-    skills: folderSkills('claude-code', ['.claude', 'skills'], { nameMatchesDir: true }),
+    configFolder: '.claude',
   },
   codex: {
     id: 'codex',
@@ -128,7 +88,7 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['ctrl-c'],
     matchProcess: (n) => n === 'codex',
     promptContextHook: 'additional-context',
-    skills: folderSkills('codex', ['.codex', 'skills']),
+    configFolder: '.codex',
   },
   opencode: {
     id: 'opencode',
@@ -140,7 +100,7 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['escape', 'escape'],
     matchProcess: (n) => n === 'opencode',
     promptContextHook: 'endpoint',
-    skills: folderSkills('opencode', ['.opencode', 'skills']),
+    configFolder: '.opencode',
   },
   pi: {
     id: 'pi',
@@ -152,7 +112,7 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'pi',
     promptContextHook: 'endpoint',
-    skills: folderSkills('pi', ['.pi', 'skills']),
+    configFolder: '.pi',
   },
 }
 
@@ -171,13 +131,10 @@ export function agentDisplayName(id: AgentId): string {
   return agentDef(id)?.displayName ?? id
 }
 
-/** The repo-local config folder whose presence gates 'auto' injection for one
- *  agent (`.claude`, `.codex`, ...). Project-file hooks derive it from their
- *  first file; an external plugin uses the agent's skills dir. */
-export function agentHookFolder(agentId: AgentId): string | null {
-  const rel = AGENT_HOOK_SPECS[agentId].projectFiles?.[0]?.relPath
-  if (rel) return rel.split('/')[0]
-  return AGENT_DEFS[agentId].skills?.baseSegments[0] ?? null
+/** The project folder whose presence gates 'auto' injection for one agent
+ *  (`.claude`, `.codex`, ...). */
+export function agentHookFolder(agentId: AgentId): string {
+  return AGENT_DEFS[agentId].configFolder
 }
 
 /** Recognize the bare agent command at the start of a shell line. Paths are

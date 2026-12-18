@@ -14,6 +14,7 @@
 import { sessionApi } from '@kernel/api/contract'
 import { RpcError, isRpcError } from '@kernel/rpc/contract'
 import type { Json, PanelRecord } from '@workspace/document/contract'
+import type { FlowContent } from '@workspace/relations/contract'
 import { TERMINAL_RESTORE_LAUNCH, type LaunchIntent, type TerminalStatus } from '@services/terminal/contract'
 import type { TerminalService } from '@services/terminal/runtime'
 import { PanelSession, type OpHandlers, type SessionKit, type DisposeReason } from '@panels/framework/runtime'
@@ -39,6 +40,8 @@ export interface TerminalSessionDeps {
   takeLaunch?(panelId: string): LaunchIntent | undefined
 }
 
+/** The screen lines a terminal gives as context. */
+const FLOW_LINES = 40
 const INITIAL_COLS = 80
 const INITIAL_ROWS = 24
 
@@ -107,6 +110,13 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
     const id = this.state.ptyId
     if (!id) throw new RpcError('rejected', 'terminal-not-ready')
     return this.deps.terminal.read(id, lines)
+  }
+
+  /** The end of the screen (an agent gives its conversation instead). */
+  override async flowContent(): Promise<FlowContent | null> {
+    if (!this.state.ptyId) return null
+    const { text } = await this.read(FLOW_LINES)
+    return { shows: 'the end of its screen', text: text.trimEnd(), keep: 'end', rest: `cate terminal read --panel ${this.panelId}` }
   }
 
   terminate(): void {

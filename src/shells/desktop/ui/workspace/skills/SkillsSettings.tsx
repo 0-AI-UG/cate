@@ -1,5 +1,5 @@
 // Skills settings: the workspace's catalog sources (repos crawled on top of the
-// curated index). Browsing and installing happens in the skills view.
+// curated index). Browsing and installing happens in the canvas toolbar's skills menu.
 
 import { useCallback, useEffect, useState } from 'react'
 import { Github as GithubLogo, Plus, Trash } from 'lucide-react'

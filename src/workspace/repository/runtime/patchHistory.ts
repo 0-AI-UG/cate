@@ -1,6 +1,7 @@
 // Git evidence for recorded patches. The agents service owns the records and
-// their lifetime; the repository owns reading Git and matching commit evidence.
-import { lstat, readFile, readlink, stat } from 'node:fs/promises'
+// their lifetime; the repository owns reading Git, snapshotting the working
+// tree and matching commit evidence.
+import { access, copyFile, lstat, mkdir, readFile, readlink, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { parseReviewPatch, type GitDiffHunk, type GitCommitSummary } from '../contract'
 
@@ -20,6 +21,11 @@ export interface PatchEvidence {
   reverted?: boolean
 }
 export interface PatchHistory {
+  /** What changed in `cwd` since the last snapshot kept in `dir`, as one
+   *  unified patch relative to `cwd`. The first call only records the
+   *  baseline and returns '', as does a folder that is not a Git checkout. `dir` holds a private index and object store,
+   *  so the checkout's own index and objects are never written. */
+  snapshot(cwd: string, dir: string): Promise<string>
   capture(cwd: string, files: Omit<TrackedPatch, 'key' | 'createdAt'>[]): Promise<string | undefined>
   reconcile(cwd: string, patches: TrackedPatch[]): Promise<Map<string, PatchEvidence>>
 }
@@ -76,7 +82,7 @@ async function untrackedPatch(absolute: string): Promise<string> {
   } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error }
 }
 
-export function createPatchHistory(deps: { read(cwd: string, args: string[]): Promise<string> }): PatchHistory {
+export function createPatchHistory(deps: { read(cwd: string, args: string[], env?: Record<string, string>): Promise<string> }): PatchHistory {
   // One shared result per checkout. Idle polling stats the recorded paths but
   // does not reload patches or walk commit history. Concurrent callers coalesce.
   const caches = new Map<string, { key: string; result: Map<string, PatchEvidence> }>()
@@ -90,6 +96,26 @@ export function createPatchHistory(deps: { read(cwd: string, args: string[]): Pr
     return untrackedPatch(path.join(cwd, file.path))
   }
   return {
+    async snapshot(cwd, dir) {
+      const located = await deps.read(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-path', 'index']).catch(() => '')
+      if (!located) return '' // Not a Git checkout: nothing to compare.
+      const [commonDir, checkoutIndex] = located.trim().split('\n')
+      const index = path.join(dir, 'index')
+      const objects = path.join(dir, 'objects')
+      const env = { GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(commonDir, 'objects') }
+      const git = (args: string[]) => deps.read(cwd, args, env)
+      const fresh = await access(index).then(() => false, () => true)
+      if (fresh) {
+        await mkdir(objects, { recursive: true })
+        // Starting from the checkout's index reuses its stat cache.
+        await copyFile(checkoutIndex, index).catch(() => undefined)
+      }
+      const before = fresh ? '' : (await git(['write-tree'])).trim()
+      await git(['add', '-A'])
+      const after = (await git(['write-tree'])).trim()
+      if (!before || before === after) return ''
+      return git(['diff', ...DIFF_FLAGS, '--no-color', '--submodule=short', '--relative', before, after])
+    },
     async capture(cwd, files) {
       try {
         const base = await head(cwd)

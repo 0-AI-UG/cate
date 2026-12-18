@@ -1,9 +1,11 @@
 // A workspace's parallel checkouts on this phone: a panel that runs in one
 // can move to another (`WorktreePicker`, in its screen's toolbar and its
 // card's menu). A canvas map marks a tile's checkout on the tile itself
-// (`PanelTile`).
+// (`PanelTile`). Canvas items are colored with the same palette keys
+// (`PaletteColorPicker`).
 
 import SwiftUI
+import UIKit
 
 // MARK: Switching
 
@@ -83,5 +85,46 @@ struct WorktreeMenu: View {
             }
             .accessibilityLabel("Worktree: \(current?.label ?? "none")")
         }
+    }
+}
+
+// MARK: Colors
+
+/// How a palette key reads in a menu.
+enum PaletteKeys {
+    /// `brightGreen` as `Bright Green`.
+    static func name(_ key: String) -> String {
+        key.reduce(into: "") { name, character in
+            if character.isUppercase { name.append(" ") }
+            name.append(character)
+        }.capitalized
+    }
+}
+
+/// Picks the palette key of a canvas item, or Default (nil). In a menu.
+struct PaletteColorPicker: View {
+    @Environment(\.palette) private var palette
+    let selection: String?
+    let pick: (String?) -> Void
+
+    var body: some View {
+        Picker(selection: Binding(get: { selection ?? "" }, set: { key in if key != (selection ?? "") { pick(key.isEmpty ? nil : key) } })) {
+            Text("Default").tag("")
+            ForEach(palette.choices, id: \.key) { choice in
+                Label {
+                    Text(PaletteKeys.name(choice.key))
+                } icon: {
+                    // A menu draws its images as templates unless they are
+                    // their own colors.
+                    if let swatch = UIImage(systemName: "circle.fill")?.withTintColor(UIColor(choice.color), renderingMode: .alwaysOriginal) {
+                        Image(uiImage: swatch)
+                    }
+                }
+                .tag(choice.key)
+            }
+        } label: {
+            Label("Color", systemImage: "paintpalette")
+        }
+        .pickerStyle(.menu)
     }
 }

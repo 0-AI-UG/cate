@@ -140,7 +140,7 @@ export default tseslint.config(
       'src/shells/desktop/ui/client/layout/drag/Overlay.tsx',
       'src/shells/desktop/ui/client/layout/drag/fileDrop.tsx',
       'src/shells/desktop/ui/client/host/PersistentPanelHost.tsx',
-      'src/shells/desktop/ui/workspace/relations/PanelRelationHandle.tsx',
+      'src/shells/desktop/ui/workspace/relations/useConnectionDrag.tsx',
     ],
     rules: {
       'no-restricted-imports': ['error', {

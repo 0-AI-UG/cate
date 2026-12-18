@@ -4,7 +4,7 @@ import { LoadingState, MenuButton, MoreIcon, Tooltip } from '../../kernel/intera
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { useDocument } from '../../client/document'
 import type { AgentId } from '@services/agents/contract'
-import type { PanelRecord } from '@workspace/document/contract'
+import { findArea, type PanelRecord } from '@workspace/document/contract'
 import type { ReviewSnapshot } from '@panels/review/contract'
 import { agentHostType, hostsAgent, pickPanelPlace, revealPanel } from '@client/host'
 import { PanelTitle, usePanelTitles } from '../../client/host'
@@ -12,7 +12,7 @@ import { pickReviewTerminal } from './parts/pickTerminal'
 import { ReviewToolbar } from './ReviewToolbar'
 import { ReviewAgentButton, ReviewSearch, ToolbarButton } from './ReviewControls'
 import { ReviewTree } from './ReviewTree'
-import { sourcePanelId, terminalTitle, useAgentPicker, useReviewView, type ReviewSend, type ReviewTerminal } from './useReview'
+import { closedTerminalDecoration, sourcePanelId, terminalTitle, useAgentPicker, useReviewView, type ReviewSend, type ReviewTerminal } from './useReview'
 
 
 const sameRecords = (a: PanelRecord[], b: PanelRecord[]) => a.length === b.length && a.every((item, index) => item === b[index])
@@ -67,7 +67,7 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
   const [searchOpen, setSearchOpen] = useState(false)
   const setPanelScope = async (panelId: string | null) => {
     setPending(true)
-    try { await send({ kind: 'updateFilter', patch: { panelId, sessionId: null, turnId: null } }) }
+    try { await send({ kind: 'updateFilter', patch: { panelId, sessionId: null, turnId: null, areaId: null } }) }
     catch (cause) { clientUi().showError(errorMessage(cause, 'Could not update the review scope')) }
     finally { setPending(false) }
   }
@@ -90,12 +90,15 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     || file.oldPath?.toLowerCase().includes(query)
     || terminalTitle(file, sourcePanelId(file, scope.panelId), terminals).toLowerCase().includes(query)) : recorded.files,
   [recorded.files, query, scope.panelId, terminals])
+  const areaTitle = useDocument(workspaceId, (doc) => scope.areaId ? findArea(doc, scope.areaId)?.area.title ?? 'Removed area' : null)
   const scopeLabel = scope.turnId ? 'This turn' : scope.sessionId ? 'This conversation'
-    : scope.panelId ? terminals.get(scope.panelId)?.title ?? 'This terminal' : null
+    : scope.panelId ? terminals.get(scope.panelId)?.title ?? 'This terminal' : areaTitle ? `Area: ${areaTitle}` : null
   const panelScope = !scope.sessionId && !scope.turnId ? scope.panelId : undefined
   const scopedPanel = scope.panelId ? terminals.get(scope.panelId)?.panel : undefined
+  const scopedAgent = panelScope ? recorded.files.find((file) => file.panelIds.includes(panelScope))?.agentId : undefined
   const scopeTitle = panelScope && scopeLabel
-    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: agentHostType() ?? '', title: scopeLabel } })} iconSize={13} />
+    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: agentHostType() ?? '', title: scopeLabel },
+      decoration: scopedAgent ? closedTerminalDecoration(scopedAgent) : undefined })} iconSize={13} />
     : <span className="truncate">{scopeLabel}</span>
   const summary = useMemo(() => {
     const paths = new Set<string>()

@@ -1,6 +1,8 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
-import { registerPanelDefinitions } from '@client/host'
+import { registerPanelDefinitions, runAction } from '@client/host'
+import { declaredActions } from '@kernel/interaction'
+import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { canvasViewFor, resetCanvasViews, useCanvasUi } from '../../client/layout/canvas'
 import { canvasDocument } from '../../client/layout/canvas/testing.canvas'
 import { attachTestWorkspace, testPanelDefinitions, type TestWorkspace } from '../../../../../test/clientWorkspace'
@@ -115,5 +117,20 @@ describe('canvas keys', () => {
     } finally {
       host.remove()
     }
+  })
+})
+
+describe('areas and notes', () => {
+  it('New Note and New Area are in the canvas menu and run at its point or around the selection', async () => {
+    installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: [] }))
+    const { store } = setup()
+    const offered = declaredActions().filter(({ spec }) => spec.contextMenus?.includes('canvas')).map(({ id }) => id)
+    expect(offered).toEqual(expect.arrayContaining(['newNote', 'newArea']))
+    await runAction('newNote', { workspaceId: 'ws', canvasId: 'c1', point: { x: 2000, y: 0 } })
+    const doc = () => ws!.document.getSnapshot().canvases.c1
+    expect(Object.values(doc().notes).map((n) => n.rect.origin)).toEqual([{ x: 2000, y: 0 }])
+    store.getState().selectNodes(['a', 'b'], false)
+    await runAction('newArea', { workspaceId: 'ws' })
+    expect(Object.values(doc().areas).map((a) => a.rect)).toEqual([rect(-40, -40, 980, 380)])
   })
 })

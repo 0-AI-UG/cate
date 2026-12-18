@@ -21,6 +21,11 @@ export function createWorktree(runtime: Pick<RuntimeProxy, 'vcs'>, rawName: stri
   return runtime.vcs.worktreeCreate({ branch, ...(baseRef ? { base: baseRef } : {}), ...(label ? { label } : {}) })
 }
 
+/** A new worktree on existing branch `branch` (local, or `origin/x`). */
+export function openBranchWorktree(runtime: Pick<RuntimeProxy, 'vcs'>, branch: string) {
+  return runtime.vcs.worktreeCreate({ branch, existing: true })
+}
+
 /** A new worktree checking out pull request `pr`, labelled with its number. */
 export function checkoutPullRequest(runtime: Pick<RuntimeProxy, 'vcs'>, pr: { number: number; headRefName: string }) {
   return runtime.vcs.worktreeCreate({ branch: pr.headRefName, fromPr: pr.number, label: `#${pr.number} ${pr.headRefName}` })
@@ -91,13 +96,14 @@ export async function discardWorktrees(
     }
     const unknown = !status && !missing
     const dirty = !!status?.dirty
-    const branchAhead = (status?.ahead ?? 0) > 0
+    // Never published: every commit is only here.
+    const unpushed = status ? (status.upstream ? status.ahead : status.unpublished) : 0
     const panels = host.worktreePanelSummary(wt.id)
     const warning =
       (panels.count ? `\nIts ${panels.count} open ${panels.count === 1 ? 'panel' : 'panels'} will be closed.` : '') +
       (dirty ? '\nWARNING: uncommitted changes here will be lost.' : '') +
       (panels.hasDirtyEditor ? '\nWARNING: an editor has unsaved changes.' : '') +
-      (branchAhead ? `\nWARNING: ${status?.ahead} unpublished commit(s) will be lost.` : '') +
+      (unpushed > 0 ? `\nWARNING: ${unpushed} unpublished commit(s) will be lost.` : '') +
       (missing ? '\nThe worktree folder is missing. Its saved entry will be cleaned up.' : '') +
       (unknown ? '\nWARNING: Git status could not be read. Removing this worktree may lose uncommitted changes and unpublished commits. If Git no longer recognises it, Cate will remove its saved entry and keep any remaining files.' : '')
     checked.push({ wt, label, dirty, missing, unknown, panels, warning })
@@ -185,6 +191,20 @@ export async function createWorktreePr(wt: JoinedWorktree, deps: WorktreeFlowDep
     }
   } catch (err: unknown) {
     setError(`Couldn’t create pull request: ${errorMessage(err, 'The operation failed.')}`)
+  } finally {
+    setBusy?.(null)
+  }
+}
+
+/** Pulls the base checkout's branch from its upstream. */
+export async function pullBase(wt: JoinedWorktree, deps: WorktreeFlowDeps): Promise<void> {
+  const { runtime, setError, setBusy } = deps
+  setError(null)
+  setBusy?.(wt.id)
+  try {
+    await runtime.vcs.pull({ cwd: wt.path })
+  } catch (err: unknown) {
+    setError(`Pull failed: ${errorMessage(err, 'Couldn’t pull.')}`)
   } finally {
     setBusy?.(null)
   }

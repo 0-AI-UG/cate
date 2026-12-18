@@ -3,7 +3,7 @@ import { curateSkills } from './build-skills-index.mjs'
 
 // The registry curation applies two independent quality floors:
 //   - description floor: applies to EVERYONE (a descriptionless skill renders as
-//     a broken empty row in SkillsDialog, no matter who authored it).
+//     a broken empty row in the skills menu, no matter who authored it).
 //   - star floor: waived for first-party skills (Cate's own ship regardless of
 //     adoption), enforced for everyone else.
 describe('curateSkills', () => {

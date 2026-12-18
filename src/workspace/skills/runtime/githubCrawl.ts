@@ -75,7 +75,7 @@ async function rawFetch(repo: string, ref: string, filePath: string, gh: GithubA
   return res
 }
 
-export async function rawText(repo: string, ref: string, filePath: string, gh: GithubAccess): Promise<string> {
+async function rawText(repo: string, ref: string, filePath: string, gh: GithubAccess): Promise<string> {
   return (await rawFetch(repo, ref, filePath, gh)).text()
 }
 

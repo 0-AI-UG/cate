@@ -7,9 +7,11 @@ export { gitStatusStoreFor, useGitStatus } from './gitStatus'
 export { useJoinedWorktrees, useWorktrees } from './worktrees'
 export { usePanelWorktrees, useParallelWorktrees } from './panelWorktrees'
 export { useTheme, useWorktreeColor } from './colors'
-export { humanStatus, useWorktreeStatuses, type WorktreeStatuses } from './worktreeStatuses'
-export { useParallelWork, runWorktreeContextMenu, type CardCallbacks, type ParallelWork } from './parallelWork'
+export { ColorSwatches } from './ColorSwatches'
+export { useWorktreeStatuses, worktreeFact, type WorktreeFact, type WorktreeStatuses } from './worktreeStatuses'
+export { useParallelWork, runWorktreeContextMenu, worktreeMenuItems, type CardCallbacks, type ParallelWork, type WorktreeMenuContext } from './parallelWork'
 export { CreateWorktreeForm, type PrListItem } from './CreateWorktreeForm'
+export { WorktreeSwitch } from './WorktreeSwitch'
 export { WorktreeTabSwitch } from './WorktreeTabSwitch'
 export {
   WorktreeToolbarMenu,

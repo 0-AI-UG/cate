@@ -50,9 +50,8 @@ describe('workspace actions', () => {
     const uninstallRuntime = setRuntimeResolver((id) => id === 'ws' ? runtime as never : null)
     installClientIdentity(createClientIdentity({ device: { name: 'test', publicKey: 'test' }, features: ['clipboard'] }))
     installClientApp({ workspaces: { getSnapshot: () => ({ open: ['ws'] }) } } as unknown as ClientApp)
-    const dock = { windowId: MAIN_WINDOW }
     const ws = attachTestWorkspace('ws', buildDocument([
-      add('focused', { to: 'stack', dock, stackId: 's1' }),
+      add('focused', { to: 'window', windowId: MAIN_WINDOW }),
     ]))
     focusPanel('ws', 'focused')
     try {

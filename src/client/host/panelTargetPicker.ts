@@ -4,7 +4,7 @@
 // docked panels of the type. A panel another panel opens always gets its
 // place here (`createPanelFrom`).
 
-import { canvasOf, canvasPanelOf, documentOrder, placementOf, isCanvasDock, type PanelId, type PlaceTarget } from '@workspace/document/contract'
+import { canvasOf, canvasPanelOf, documentOrder, placementOf, type PanelId, type PlaceTarget } from '@workspace/document/contract'
 import type { Point, Size } from '@workspace/canvas/contract'
 import { placeTargetFor, type PanelCreateOptions, type PanelPlacementOptions } from '@panels/framework/contract'
 import { clientUi } from '@kernel/interaction'
@@ -112,8 +112,7 @@ export async function requestPanelTarget(request: PanelTargetRequest): Promise<P
   // A source in a dock keeps the choice in the dock; no source means the
   // first canvas docked in a window.
   const firstDockedCanvas = documentOrder(doc).map((id) => doc.panels[id]).find((panel) => {
-    const placement = panel?.canvasId ? placementOf(doc, panel.id) : null
-    return placement && !isCanvasDock(placement.dock)
+    return !!panel?.canvasId && placementOf(doc, panel.id)?.kind === 'window'
   })
   const canvasId = sourceCanvas ?? (sourcePlacement ? null : firstDockedCanvas?.canvasId ?? null)
   const canvasPanel = canvasId ? canvasPanelOf(doc, canvasId) : null
@@ -123,10 +122,7 @@ export async function requestPanelTarget(request: PanelTargetRequest): Promise<P
     if (request.availability === 'new' || (request.source === 'overlay' && request.availability === 'both')) {
       return { kind: 'new', placement: dockPlacement }
     }
-    const docked = existing.filter((panel) => {
-      const placement = placementOf(doc, panel.panelId)
-      return placement && !isCanvasDock(placement.dock)
-    })
+    const docked = existing.filter((panel) => placementOf(doc, panel.panelId)?.kind === 'window')
     if (docked.length === 0) return request.availability === 'both' ? { kind: 'new', placement: dockPlacement } : null
     const id = await clientUi().showContextMenu([
       ...(request.availability === 'both' ? [{ id: '__new', label: `New ${panelLabel(request.panelType)}` }] : []),

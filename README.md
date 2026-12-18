@@ -51,7 +51,7 @@ Open a folder and it becomes a workspace. There is nothing to configure.
 - **A worktree per task.** Name the task and Cate creates the branch and worktree, from a local branch, a remote branch or an open pull request. Panels carry the worktree's color.
 - **Needs attention.** The sidebar lists every agent waiting on you, across workspaces. Click one to jump to it.
 - **Everything on the canvas.** Terminals, Monaco editors, browsers, reviews of agent changes, and PDF, image and Markdown viewers. Float them, dock them into tabs and splits, or move them into their own window.
-- **Connected panels.** Draw a connection from an agent to a browser or editor and the agent gets that panel as context.
+- **Connected panels.** Draw a line from a browser, editor, note or another agent to an agent, and its context flows there with the next prompt.
 - **Share a live workspace.** Pair another computer or your iPhone with a QR code. Everyone sees the same terminals, agents and layout, live, end-to-end encrypted.
 - **Local or remote.** Open a folder on your machine, an SSH host or a WSL distro. Terminals, git and agents run where the files are.
 - **Sessions survive restarts.** Terminals come back with their scrollback and each agent resumes its conversation.

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { documentStoreFor } from '@client/document'
-import { MAIN_WINDOW, createDocument, type PanelRecord } from '@workspace/document/contract'
+import { MAIN_WINDOW, createDocument, panelEnd, type PanelRecord } from '@workspace/document/contract'
 import { usePanelConnections, type PanelConnectionsState } from './usePanelConnections'
 import { installRelationUiPort } from './port'
 import { openTestDocument, testRelationHost } from '../../client/layout/canvas/testing'
@@ -13,6 +13,10 @@ import { PANEL_DEFINITIONS } from '@panels/definitions'
 const source: PanelRecord = { id: 'source', type: 'terminal', title: 'Terminal', fields: {} }
 const docs: PanelRecord = { id: 'docs', type: 'browser', title: 'Docs', fields: {} }
 const review: PanelRecord = { id: 'review', type: 'review', title: 'Review', fields: {} }
+const worker: PanelRecord = { id: 'worker', type: 'terminal', title: 'Worker', fields: {} }
+const cv: PanelRecord = { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }
+const PORT = { kind: 'area' as const, id: 'ar', port: 'in' as const }
+const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
 
 describe('usePanelConnections', () => {
   let host: HTMLDivElement
@@ -47,12 +51,15 @@ describe('usePanelConnections', () => {
     })
     detach = openTestDocument('ws', {
       ...createDocument(),
-      panels: { source, docs, review },
-      windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: { kind: 'stack', id: 'main', panels: ['source', 'docs', 'review'] } } },
+      panels: { source, docs, review, worker, cv },
+      canvases: { c: { id: 'c', nodes: {}, areas: { ar: { id: 'ar', title: '', rect: R } }, skills: {}, notes: { n: { id: 'n', text: 'Use pnpm\nnot npm', rect: R } } } },
+      windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['source', 'docs', 'review', 'worker', 'cv'] } },
       relations: {
-        relation: { id: 'relation', fromPanelId: 'source', toPanelId: 'docs' },
-        onward: { id: 'onward', fromPanelId: 'docs', toPanelId: 'review' },
-        incoming: { id: 'incoming', fromPanelId: 'review', toPanelId: 'source' },
+        relation: { id: 'relation', from: panelEnd('docs'), to: panelEnd('source') },
+        note: { id: 'note', from: { kind: 'note', id: 'n' }, to: PORT },
+        review: { id: 'review', from: panelEnd('review'), to: PORT },
+        through: { id: 'through', from: PORT, to: panelEnd('source') },
+        onward: { id: 'onward', from: panelEnd('source'), to: panelEnd('worker') },
       },
     })
     host = document.createElement('div')
@@ -66,23 +73,41 @@ describe('usePanelConnections', () => {
     settings.uninstall()
   })
 
-  it('lists the graph from the panel and pastes a reference even without a running agent', async () => {
+  it('lists what flows to the panel and where it flows, and pastes either even without a running agent', async () => {
     supported = false
     await render()
     expect(state.transport).toBeNull()
-    expect(state.connected.map((panel) => panel.title)).toEqual(['Docs', 'Review'])
-    expect([...state.direct]).toEqual(['docs'])
-    state.insert(state.connected[1])
-    expect(pasteReference).toHaveBeenCalledExactlyOnceWith('ws', 'source', '"Review" (review, panel review) ')
+    expect(state.connected.map((source) => [source.key, source.direct])).toEqual([['panel:docs', true], ['note:n', false], ['panel:review', false]])
+    expect(state.receivers.map((panel) => panel.title)).toEqual(['Worker'])
+    state.insert(state.connected[2].content)
+    expect(pasteReference).toHaveBeenLastCalledWith('ws', 'source', '"Review" (review, panel review) ')
+    state.insert(state.connected[1].content)
+    expect(pasteReference).toHaveBeenLastCalledWith('ws', 'source', 'Use pnpm not npm ')
   })
 
-  it('has nothing while connections are disabled or on a panel that cannot take a prompt', async () => {
+  it('lists a skill reached twice once, by its own line, and pastes a reference to it', async () => {
+    const store = documentStoreFor('ws')!
+    for (const id of ['s1', 's2']) store.propose({ kind: 'addSkill', canvasId: 'c', skill: { id, name: 'pdf', rect: R } })
+    store.propose({ kind: 'addRelation', relation: { id: 'r1', from: { kind: 'skill', id: 's1' }, to: PORT } })
+    store.propose({ kind: 'addRelation', relation: { id: 'r2', from: { kind: 'skill', id: 's2' }, to: panelEnd('source') } })
+    await render()
+    const skills = state.connected.filter(({ content }) => 'skill' in content)
+    expect(skills).toMatchObject([{ key: 'skill:s2', direct: true }])
+    state.insert(skills[0].content)
+    expect(pasteReference).toHaveBeenLastCalledWith('ws', 'source', 'the skill "pdf" (.cate/skills/pdf/SKILL.md) ')
+  })
+
+  it('disconnects a direct source', async () => {
+    await render()
+    act(() => state.disconnect(state.connected[0]))
+    expect(documentStoreFor('ws')!.getSnapshot().relations.relation).toBeUndefined()
+  })
+
+  it('has nothing while connections are disabled', async () => {
     settings.setEnabled(false)
     await render()
     expect(state.connected).toEqual([])
-    settings.setEnabled(true)
-    await render(docs)
-    expect(state.connected).toEqual([])
+    expect(state.receivers).toEqual([])
   })
 
   it('is armed while context goes with the next prompt, and not once it was delivered', async () => {
@@ -125,7 +150,7 @@ describe('usePanelConnections', () => {
     expect(openTextPreview).toHaveBeenCalledWith({
       workspaceId: 'ws',
       sourcePanelId: 'source',
-      title: 'Connected panel context.md',
+      title: 'Context.md',
       content: 'what the runtime would send',
     })
   })

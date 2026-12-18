@@ -1,29 +1,33 @@
 // The placement index: where every panel, stack, split and node is. Derived
 // from the document and never stored, so it cannot disagree with it. Cached
 // per document object (documents are immutable).
+//
+// A panel in a window is placed in that window; which stack shows it there is
+// each client's window layout (`client/document`), never the document's.
 
 import { visitDock, type DockNode } from './dock'
-import type { DockRef } from './ops'
+import type { CanvasDockRef, DockRef } from './ops'
 import type {
   CanvasId,
   NodeId,
   PanelId,
   SplitId,
   StackId,
+  WindowId,
   WorkspaceDocument,
 } from './schema'
 
-export interface Placement {
-  dock: DockRef
-  stackId: StackId
-  /** Tab index in the stack. */
-  index: number
-}
+export type Placement =
+  /** In a window's panel list, at `index`. */
+  | { kind: 'window'; windowId: WindowId; index: number }
+  /** A tab of a canvas node's mini dock, at `index` in its stack. */
+  | { kind: 'node'; dock: CanvasDockRef; stackId: StackId; index: number }
 
 export interface DocIndex {
   placements: ReadonlyMap<PanelId, Placement>
-  stacks: ReadonlyMap<StackId, DockRef>
-  splits: ReadonlyMap<SplitId, DockRef>
+  /** Stacks and splits of canvas node mini docks. */
+  stacks: ReadonlyMap<StackId, CanvasDockRef>
+  splits: ReadonlyMap<SplitId, CanvasDockRef>
   nodes: ReadonlyMap<NodeId, CanvasId>
   /** The canvas panel showing each canvas. */
   canvasPanels: ReadonlyMap<CanvasId, PanelId>
@@ -42,22 +46,24 @@ export function docIndex(doc: WorkspaceDocument): DocIndex {
 
 function buildIndex(doc: WorkspaceDocument): DocIndex {
   const placements = new Map<PanelId, Placement>()
-  const stacks = new Map<StackId, DockRef>()
-  const splits = new Map<SplitId, DockRef>()
+  const stacks = new Map<StackId, CanvasDockRef>()
+  const splits = new Map<SplitId, CanvasDockRef>()
   const nodes = new Map<NodeId, CanvasId>()
   const canvasPanels = new Map<CanvasId, PanelId>()
 
-  const add = (root: DockNode | null, dock: DockRef) => {
+  const add = (root: DockNode, dock: CanvasDockRef) => {
     visitDock(root, (node) => {
       if (node.kind === 'split') {
         splits.set(node.id, dock)
         return
       }
       stacks.set(node.id, dock)
-      node.panels.forEach((panelId, index) => placements.set(panelId, { dock, stackId: node.id, index }))
+      node.panels.forEach((panelId, index) => placements.set(panelId, { kind: 'node', dock, stackId: node.id, index }))
     })
   }
-  for (const window of Object.values(doc.windows)) add(window.dock, { windowId: window.id })
+  for (const window of Object.values(doc.windows)) {
+    window.panels.forEach((panelId, index) => placements.set(panelId, { kind: 'window', windowId: window.id, index }))
+  }
   for (const canvas of Object.values(doc.canvases)) {
     for (const node of Object.values(canvas.nodes)) {
       nodes.set(node.id, canvas.id)
@@ -75,7 +81,7 @@ export function placementOf(doc: WorkspaceDocument, panelId: PanelId): Placement
   return docIndex(doc).placements.get(panelId) ?? null
 }
 
-export function isCanvasDock(dock: DockRef): dock is { canvasId: CanvasId; nodeId: NodeId } {
+export function isCanvasDock(dock: DockRef): dock is CanvasDockRef {
   return 'canvasId' in dock
 }
 
@@ -84,9 +90,7 @@ export function sameDockRef(a: DockRef, b: DockRef): boolean {
   return !isCanvasDock(b) && a.windowId === b.windowId
 }
 
-/** The tree of a dock; undefined when its window or node does not exist,
- *  null for an empty main window. */
-export function dockOf(doc: WorkspaceDocument, dock: DockRef): DockNode | null | undefined {
-  if (isCanvasDock(dock)) return doc.canvases[dock.canvasId]?.nodes[dock.nodeId]?.dock
-  return doc.windows[dock.windowId]?.dock
+/** The mini dock of a canvas node; undefined when the node does not exist. */
+export function dockOf(doc: WorkspaceDocument, dock: CanvasDockRef): DockNode | undefined {
+  return doc.canvases[dock.canvasId]?.nodes[dock.nodeId]?.dock
 }

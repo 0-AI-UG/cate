@@ -26,7 +26,7 @@ import { useCanvasNodeStyle } from './useCanvasNodeStyle'
 import { useNodeResize } from './useNodeResize'
 import { NodeResizeOverlay } from './NodeResizeOverlay'
 import { canvasSlots } from './slots'
-import { useCanvasUi } from './uiState'
+import { handToolPanShouldWin, useCanvasUi } from './uiState'
 import { usePanelWorktrees, useWorktreeColor } from '../../../workspace/repository'
 import type { ResizeEdge } from './parts/resizeEdge'
 import { dockLeaf } from '@client/host'
@@ -58,11 +58,6 @@ function ensureStyles(): void {
   style.textContent = NODE_STYLES
   document.head.appendChild(style)
   stylesInjected = true
-}
-
-// Under the hand tool a left press pans, so node handlers let it bubble.
-function handToolPanShouldWin(e: React.MouseEvent): boolean {
-  return e.button === 0 && useCanvasUi.getState().activeTool === 'hand'
 }
 
 function GrabButton({ label, action, onClick, color, children }: {

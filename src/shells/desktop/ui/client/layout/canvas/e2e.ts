@@ -9,12 +9,18 @@ import type { NodeId, WorktreeMeta } from '@workspace/document/contract'
 import { readyWorktrees } from '@workspace/repository/contract'
 import { canvasViewFor } from './registry'
 import { type CanvasViewStore } from './store'
-import { dockLeaf } from '@client/host'
+import { dockLeaf, runAction } from '@client/host'
 
 export interface CanvasE2E {
   /** The canvas mounted in this window, as [data-canvas-container] says. */
   activeCanvas(): { workspaceId: string; canvasId: string; canvasPanelId: string } | null
   nodes(): { id: NodeId; panelId: string; origin: Point; size: { width: number; height: number } }[]
+  /** Runs an action on the active canvas, as its context menu at `point`. */
+  runCanvasAction(actionId: string, point?: Point): Promise<void>
+  /** The active canvas's areas, notes and skills, from the document. */
+  canvasItems(): { areas: { id: string; title: string; origin: Point }[]; notes: { id: string; text: string; origin: Point }[]; skills: { id: string; name: string; origin: Point }[] }
+  /** Selects nodes on the active canvas. */
+  selectNodes(nodeIds: NodeId[]): void
   nodeForPanel(panelId: string): NodeId | null
   zoom(): number
   setZoom(zoom: number): void
@@ -57,6 +63,20 @@ export function createCanvasE2E(): CanvasE2E {
       }))
     },
     nodeForPanel: (panelId) => store()?.getState().nodeForPanel(panelId) ?? null,
+    async runCanvasAction(actionId, point) {
+      const active = activeCanvas()
+      if (active) await runAction(actionId, { workspaceId: active.workspaceId, canvasId: active.canvasId, ...(point ? { point } : {}) })
+    },
+    canvasItems() {
+      const active = activeCanvas()
+      const canvas = active ? documentStoreFor(active.workspaceId)?.getSnapshot().canvases[active.canvasId] : undefined
+      return {
+        areas: Object.values(canvas?.areas ?? {}).map((a) => ({ id: a.id, title: a.title, origin: a.rect.origin })),
+        notes: Object.values(canvas?.notes ?? {}).map((n) => ({ id: n.id, text: n.text, origin: n.rect.origin })),
+        skills: Object.values(canvas?.skills ?? {}).map((s) => ({ id: s.id, name: s.name, origin: s.rect.origin })),
+      }
+    },
+    selectNodes: (nodeIds) => { store()?.getState().selectNodes(nodeIds, false) },
     zoom: () => store()?.getState().zoomLevel ?? 1,
     setZoom: (zoom) => store()?.getState().setZoom(zoom),
     resetViewport: () => store()?.getState().setViewportOffset({ x: 0, y: 0 }),

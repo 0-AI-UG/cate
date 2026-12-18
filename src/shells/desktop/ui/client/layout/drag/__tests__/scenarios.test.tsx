@@ -3,12 +3,16 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
-import { MAIN_WINDOW, dockOf, dockPanels, placementOf, type DocChange } from '@workspace/document/contract'
+import { MAIN_WINDOW, dockOf, dockPanels, placementOf, type DocChange, type DockNode } from '@workspace/document/contract'
 import { add, buildDocument } from '../../../../../../../test/clientWorkspace'
 import type { CrossWindowPort, DragGhostPort } from '../ports'
 import { WS, renderScene, type Scene } from './harness'
 
 const main = { windowId: MAIN_WINDOW }
+const stack = (id: string, ...panels: string[]): DockNode => ({ kind: 'stack', id, panels })
+const row = (...children: DockNode[]): DockNode => ({ kind: 'split', id: 'sp', direction: 'horizontal', children, ratios: children.map(() => 1 / children.length) })
+/** This client's main window layout. */
+const layout = (tree: DockNode) => ({ [MAIN_WINDOW]: tree })
 const rect = (x: number, y: number, w = 200, h = 150) => ({ origin: { x, y }, size: { width: w, height: h } })
 
 let scene: Scene | null = null
@@ -20,7 +24,7 @@ afterEach(() => {
 
 function canvasDoc(extra: DocChange[] = []) {
   return buildDocument([
-    add('cv', { to: 'stack', dock: main, stackId: 's1' }, 'canvas', { canvasId: 'C' }),
+    add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
     add('n1', { to: 'canvas', canvasId: 'C', nodeId: 'N1', stackId: 'ns1', rect: rect(100, 100) }),
     ...extra,
   ])
@@ -76,7 +80,7 @@ describe('canvas node drags', () => {
 
   it('a drop on another canvas moves the panel there and removes the emptied node', () => {
     const doc = canvasDoc([
-      add('cv2', { to: 'split', dock: main, beside: 's1', side: 'right', stackId: 's2', splitId: 'sp' }, 'canvas', { canvasId: 'D' }),
+      add('cv2', { to: 'window', ...main }, 'canvas', { canvasId: 'D' }),
     ])
     scene = renderScene({ doc, canvases: [{ canvasId: 'C', rect: { x: 0, y: 0, w: 400, h: 800 } }, { canvasId: 'D', rect: { x: 500, y: 0, w: 400, h: 800 } }] })
     scene.mouse.downOnNode('N1')
@@ -84,7 +88,7 @@ describe('canvas node drags', () => {
     scene.mouse.moveBy({ x: 5, y: 5 })
     scene.mouse.up()
     expect(scene.doc().canvases.C.nodes.N1).toBeUndefined()
-    expect(placementOf(scene.doc(), 'n1')?.dock).toMatchObject({ canvasId: 'D' })
+    expect(placementOf(scene.doc(), 'n1')).toMatchObject({ kind: 'node', dock: { canvasId: 'D' } })
   })
 
   it('while dragging, the source is the node; blur cancels', () => {
@@ -135,7 +139,7 @@ describe('leaving the window', () => {
     scene.mouse.up()
     await vi.waitFor(() => expect(Object.values(scene!.doc().windows).some((w) => w.kind === 'detached')).toBe(true))
     const detached = Object.values(scene.doc().windows).find((w) => w.kind === 'detached')!
-    expect(dockPanels(detached.dock)).toEqual(['n1'])
+    expect(detached.panels).toEqual(['n1'])
     expect(scene.doc().canvases.C.nodes.N1).toBeUndefined()
     expect(scene.drag().pendingDetach).toEqual([])
   })
@@ -199,8 +203,8 @@ describe('dock tab drags', () => {
   const stacks = { s1: { x: 0, y: 0, w: 400, h: 600 }, s2: { x: 400, y: 0, w: 400, h: 600 } }
 
   it('a lone tab dropped on its own tab bar previews and changes nothing', () => {
-    const doc = buildDocument([add('p1', { to: 'stack', dock: main, stackId: 's1' })])
-    scene = renderScene({ doc, stacks })
+    const doc = buildDocument([add('p1', { to: 'window', ...main })])
+    scene = renderScene({ doc, stacks, layouts: layout(stack('s1', 'p1')) })
     const seq = scene.workspace.document.seq
     scene.mouse.downOnTab('p1')
     scene.mouse.dragBy({ x: 20, y: 5 })
@@ -212,54 +216,60 @@ describe('dock tab drags', () => {
 
   it('a tab dropped on another stack becomes a tab there', () => {
     const doc = buildDocument([
-      add('p1', { to: 'stack', dock: main, stackId: 's1' }),
-      add('p2', { to: 'stack', dock: main, stackId: 's1' }),
-      add('p3', { to: 'split', dock: main, beside: 's1', side: 'right', stackId: 's2', splitId: 'sp' }),
+      add('p1', { to: 'window', ...main }),
+      add('p2', { to: 'window', ...main }),
+      add('p3', { to: 'window', ...main }),
     ])
-    scene = renderScene({ doc, stacks })
+    scene = renderScene({ doc, stacks, layouts: layout(row(stack('s1', 'p1', 'p2'), stack('s2', 'p3'))) })
+    const seq = scene.workspace.document.seq
     scene.mouse.downOnTab('p1')
     scene.mouse.dragBy({ x: 20, y: 5 })
     scene.mouse.moveTo({ x: 600, y: 15 })
     scene.mouse.up()
-    expect(placementOf(scene.doc(), 'p1')?.stackId).toBe('s2')
+    expect(scene.layout()).toEqual(row(stack('s1', 'p2'), stack('s2', 'p3', 'p1')))
     expect(scene.workspace.state.getSnapshot().activeTabs.s2).toBe('p1')
+    // Arranging a window is this client's own: no document op.
+    expect(scene.workspace.document.seq).toBe(seq)
+    expect(scene.workspace.document.pending).toHaveLength(0)
   })
 
   it('a tab dropped on a stack edge splits there', () => {
     const doc = buildDocument([
-      add('p1', { to: 'stack', dock: main, stackId: 's1' }),
-      add('p2', { to: 'stack', dock: main, stackId: 's1' }),
+      add('p1', { to: 'window', ...main }),
+      add('p2', { to: 'window', ...main }),
     ])
-    scene = renderScene({ doc, stacks: { s1: { x: 0, y: 0, w: 800, h: 600 } } })
+    scene = renderScene({ doc, stacks: { s1: { x: 0, y: 0, w: 800, h: 600 } }, layouts: layout(stack('s1', 'p1', 'p2')) })
     scene.mouse.downOnTab('p2')
     scene.mouse.dragBy({ x: 20, y: 5 })
     scene.mouse.moveTo({ x: 795, y: 300 })
     expect(scene.drag().target).toMatchObject({ kind: 'dock-split', edge: 'right' })
     scene.mouse.up()
-    const tree = dockOf(scene.doc(), main)
+    const tree = scene.layout()
     expect(tree?.kind === 'split' && tree.children.map((c) => dockPanels(c))).toEqual([['p1'], ['p2']])
+    expect(scene.doc().windows.main.panels).toEqual(['p1', 'p2'])
   })
 
   it('a tab dragged out onto a canvas becomes a node there', () => {
     const doc = canvasDoc([
-      add('p1', { to: 'split', dock: main, beside: 's1', side: 'left', stackId: 's0', splitId: 'sp' }),
-      add('p2', { to: 'stack', dock: main, stackId: 's0' }),
+      add('p1', { to: 'window', ...main }),
+      add('p2', { to: 'window', ...main }),
     ])
-    scene = renderScene({ doc, stacks: { s0: { x: 0, y: 0, w: 260, h: 600 } }, canvases: [{ canvasId: 'C', rect: { x: 400, y: 0, w: 600, h: 600 } }] })
+    scene = renderScene({ doc, stacks: { s0: { x: 0, y: 0, w: 260, h: 600 } }, layouts: layout(row(stack('s0', 'p1'), stack('s1', 'cv', 'p2'))), canvases: [{ canvasId: 'C', rect: { x: 400, y: 0, w: 600, h: 600 } }] })
     scene.mouse.downOnTab('p2')
     scene.mouse.dragBy({ x: 30, y: 30 })
     scene.mouse.moveTo({ x: 700, y: 300 })
     expect(scene.drag().target?.kind).toBe('canvas-add')
     scene.mouse.up()
-    expect(dockPanels(dockOf(scene.doc(), main))).toEqual(['p1', 'cv'])
-    expect(placementOf(scene.doc(), 'p2')?.dock).toMatchObject({ canvasId: 'C' })
+    expect(dockPanels(scene.layout())).toEqual(['p1', 'cv'])
+    expect(placementOf(scene.doc(), 'p2')).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
   })
 
   it('a canvas tab refuses a canvas and a node mini dock', () => {
-    const doc = canvasDoc([add('p1', { to: 'split', dock: main, beside: 's1', side: 'left', stackId: 's0', splitId: 'sp' })])
+    const doc = canvasDoc([add('p1', { to: 'window', ...main })])
     scene = renderScene({
       doc,
       stacks: { s1: { x: 0, y: 0, w: 260, h: 600 } },
+      layouts: layout(row(stack('s0', 'p1'), stack('s1', 'cv'))),
       canvases: [{ canvasId: 'C', rect: { x: 400, y: 0, w: 600, h: 600 }, miniDocks: true }],
     })
     scene.mouse.downOnTab('cv')
@@ -269,17 +279,19 @@ describe('dock tab drags', () => {
     scene.mouse.moveTo({ x: 800, y: 500 })
     expect(scene.drag().target).toBeNull()
     scene.mouse.up()
-    expect(placementOf(scene.doc(), 'cv')?.stackId).toBe('s1')
+    expect(placementOf(scene.doc(), 'cv')).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW })
+    expect(scene.workspace.layouts.stackOf('cv')).toBe('s1')
   })
 
   it('a tab dropped on a node tab bar joins the node', () => {
     const doc = canvasDoc([
-      add('p1', { to: 'split', dock: main, beside: 's1', side: 'left', stackId: 's0', splitId: 'sp' }),
-      add('p2', { to: 'stack', dock: main, stackId: 's0' }),
+      add('p1', { to: 'window', ...main }),
+      add('p2', { to: 'window', ...main }),
     ])
     scene = renderScene({
       doc,
       stacks: { s0: { x: 0, y: 0, w: 260, h: 600 } },
+      layouts: layout(row(stack('s0', 'p1'), stack('s1', 'cv', 'p2'))),
       canvases: [{ canvasId: 'C', rect: { x: 400, y: 0, w: 600, h: 600 }, miniDocks: true }],
     })
     scene.mouse.downOnTab('p2')

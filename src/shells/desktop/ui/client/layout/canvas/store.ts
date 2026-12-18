@@ -34,6 +34,7 @@ import {
 } from '@workspace/canvas/contract'
 import type { CanvasModel } from '@workspace/document/contract'
 import {
+  canvasItems,
   dockPanels,
   type DocBatch,
   type DocChange,
@@ -734,7 +735,10 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       zoomToFit() {
-        frame(liveNodes().map((n) => n.rect), 60, ZOOM_MAX)
+        // Canvas items count too: a canvas of notes alone still fits.
+        const canvas = document.getSnapshot().canvases[canvasId]
+        const items = canvas ? canvasItems(canvas).map(({ item }) => item.rect) : []
+        frame([...liveNodes().map((n) => n.rect), ...items], 60, ZOOM_MAX)
       },
 
       zoomToSelection() {

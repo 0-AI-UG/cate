@@ -84,8 +84,8 @@ SwiftUI; the client core runs headless in a hidden `WKWebView`
   the desktop's rule and its `worktreeTint` setting) (`Worktrees` holds the
   worktree picker). Connections (relations) are neutral dashed
   lines; a small handle at a line's middle removes it. Tap a tile to zoom
-  into its panel, long-press it to move it, drag its `+` handle onto
-  another tile to connect them; a tile's `…` menu moves the panel to
+  into its panel, long-press it to move it, drag its `+` handle (a note's
+  too, or an area's port) onto another tile, note or port to connect them; a tile's `…` menu moves the panel to
   another worktree (as its screen's toolbar does) or sets when it sends
   context (the modes and their names come from the core,
   `MobileCoreState.contextModes`). Connections are made
@@ -101,7 +101,8 @@ SwiftUI; the client core runs headless in a hidden `WKWebView`
   names the workspace and worktree and opens the terminal. Its changed-line counts open the
   agent's review. A blocked agent's question shows as
   a card that opens its terminal, and `AgentStatusLine` on the composer's action row is the
-  desktop's status line: connected panels (each opens or disconnects;
+  desktop's status line: the panels and notes whose context flows here and the
+  panels it flows to (each opens or disconnects;
   the desktop's insert reference pastes into a terminal view, which the
   chat has none of), context mode and a hooks issue. The workspace's own
   screen (who else is here, keep-awake and alerts, closing or stopping it,

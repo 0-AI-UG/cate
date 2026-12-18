@@ -2,7 +2,7 @@
 // are shared with the input, and a failed op returns the input unchanged.
 // The runtime and every client mirror run this same function.
 
-import type { CanvasModel, CanvasNode } from './schema'
+import type { CanvasId, CanvasItemKind, CanvasItems, CanvasModel, CanvasNode } from './schema'
 import {
   dockPanels,
   findDockNode,
@@ -13,14 +13,15 @@ import {
   setSplitRatios,
   splitBeside,
   splitNeedsNode,
-  visitDock,
   type DockNode,
   type DockNodeId,
   type DockStack,
 } from './dock'
-import type { DocBatch, DocChange, DockRef, DocOp, OpErrorCode, OpResult, PlaceTarget } from './ops'
+import { CANVAS_ITEM_KEYS, canvasItems, itemsOf } from './items'
+import type { CanvasDockRef, DocBatch, DocChange, DocOp, OpErrorCode, OpResult, PlaceTarget } from './ops'
 import { opChanges } from './ops'
-import { docIndex, dockOf, isCanvasDock, placementOf, sameDockRef } from './placement'
+import { docIndex, dockOf, placementOf, sameDockRef } from './placement'
+import { liveRelations, relationPairKey, relationProblem } from './relations'
 import { canvasPanelOf } from './selectors'
 import {
   MAIN_WINDOW,
@@ -74,6 +75,15 @@ function applyOne(doc: Doc, change: DocChange): Doc {
     case 'addRelation': return addRelation(doc, change)
     case 'updateRelation': return updateRelation(doc, change)
     case 'removeRelation': return removeRelation(doc, change.id)
+    case 'addArea': return addItem(doc, change.canvasId, 'area', change.area)
+    case 'updateArea': return patchItem(doc, change.canvasId, 'area', change.id, change.patch)
+    case 'removeArea': return removeItem(doc, change.canvasId, 'area', change.id)
+    case 'addNote': return addItem(doc, change.canvasId, 'note', change.note)
+    case 'updateNote': return patchItem(doc, change.canvasId, 'note', change.id, change.patch)
+    case 'removeNote': return removeItem(doc, change.canvasId, 'note', change.id)
+    case 'addSkill': return addItem(doc, change.canvasId, 'skill', change.skill)
+    case 'updateSkill': return patchItem(doc, change.canvasId, 'skill', change.id, change.patch)
+    case 'removeSkill': return removeItem(doc, change.canvasId, 'skill', change.id)
     case 'setWorktree':
       return { ...doc, worktrees: { ...doc.worktrees, [change.worktree.id]: { ...change.worktree } } }
     case 'removeWorktree': {
@@ -84,41 +94,42 @@ function applyOne(doc: Doc, change: DocChange): Doc {
   }
 }
 
-// --- Docks ---------------------------------------------------------------------
+// --- Docks and windows ------------------------------------------------------------
 
-/** Write a dock tree back. An emptied node or detached window goes with it. */
-function setDock(doc: Doc, ref: DockRef, dock: DockNode | null): Doc {
-  if (isCanvasDock(ref)) {
-    const canvas = doc.canvases[ref.canvasId]
-    const node = canvas.nodes[ref.nodeId]
-    if (node.dock === dock) return doc
-    let nodes: CanvasModel['nodes']
-    if (dock) nodes = { ...canvas.nodes, [ref.nodeId]: { ...node, dock } }
-    else {
-      const { [ref.nodeId]: _removed, ...rest } = canvas.nodes
-      nodes = rest
-    }
-    return { ...doc, canvases: { ...doc.canvases, [canvas.id]: { ...canvas, nodes } } }
+/** Write a canvas node's mini dock back. An emptied node goes with it. */
+function setDock(doc: Doc, ref: CanvasDockRef, dock: DockNode | null): Doc {
+  const canvas = doc.canvases[ref.canvasId]
+  const node = canvas.nodes[ref.nodeId]
+  if (node.dock === dock) return doc
+  let nodes: CanvasModel['nodes']
+  if (dock) nodes = { ...canvas.nodes, [ref.nodeId]: { ...node, dock } }
+  else {
+    const { [ref.nodeId]: _removed, ...rest } = canvas.nodes
+    nodes = rest
   }
-  const window = doc.windows[ref.windowId]
-  if (window.dock === dock) return doc
-  if (!dock && window.kind === 'detached') {
-    const { [window.id]: _removed, ...windows } = doc.windows
+  return { ...doc, canvases: { ...doc.canvases, [canvas.id]: { ...canvas, nodes } } }
+}
+
+/** Write a window's panel list back. An emptied detached window goes. */
+function setWindowPanels(doc: Doc, windowId: WindowId, panels: PanelId[]): Doc {
+  const window = doc.windows[windowId]
+  if (panels.length === 0 && window.kind === 'detached') {
+    const { [windowId]: _removed, ...windows } = doc.windows
     return { ...doc, windows }
   }
-  return setWindow(doc, { ...window, dock })
+  return { ...doc, windows: { ...doc.windows, [windowId]: { ...window, panels } } }
 }
 
-function setWindow(doc: Doc, window: DocWindow): Doc {
-  return { ...doc, windows: { ...doc.windows, [window.id]: window } }
-}
-
-/** Take a placed panel out of its dock, removing whatever that empties. */
+/** Take a placed panel out of its window or dock, removing whatever that
+ *  empties. */
 function unplace(doc: Doc, panelId: PanelId): { doc: Doc; collapsed: Map<SplitId, DockNodeId> } {
   const placement = placementOf(doc, panelId)
   if (!placement) return { doc, collapsed: new Map() }
-  const tree = dockOf(doc, placement.dock)!
-  const removal = removeFromDock(tree, panelId)
+  if (placement.kind === 'window') {
+    const panels = doc.windows[placement.windowId].panels.filter((id) => id !== panelId)
+    return { doc: setWindowPanels(doc, placement.windowId, panels), collapsed: new Map() }
+  }
+  const removal = removeFromDock(dockOf(doc, placement.dock)!, panelId)
   return { doc: setDock(doc, placement.dock, removal.dock), collapsed: removal.collapsed }
 }
 
@@ -128,19 +139,18 @@ function idInUse(doc: Doc, id: string): boolean {
 }
 
 function targetsCanvas(target: PlaceTarget): boolean {
-  return target.to === 'canvas' || ((target.to === 'stack' || target.to === 'split') && isCanvasDock(target.dock))
+  return target.to !== 'window'
 }
 
-/** Check that a target exists and its new ids are free. Throws otherwise. */
+/** Check that a target exists and its new ids are free. Throws otherwise. A
+ *  window target needs no check: an unknown id is a new window. */
 function checkTargetIn(doc: Doc, record: PanelRecord, target: PlaceTarget): void {
   if (record.canvasId !== undefined && targetsCanvas(target)) rejected('a canvas panel cannot be placed on a canvas')
   switch (target.to) {
     case 'stack': {
       const tree = dockOf(doc, target.dock)
-      if (tree === undefined) gone('dock')
-      if (tree === null) {
-        if (idInUse(doc, target.stackId)) rejected(`stack id ${target.stackId} is in use`)
-      } else if (!findStack(tree, target.stackId)) gone(`stack ${target.stackId}`)
+      if (!tree) gone('dock')
+      if (!findStack(tree, target.stackId)) gone(`stack ${target.stackId}`)
       return
     }
     case 'split': {
@@ -156,11 +166,8 @@ function checkTargetIn(doc: Doc, record: PanelRecord, target: PlaceTarget): void
       if (idInUse(doc, target.stackId)) rejected(`stack id ${target.stackId} is in use`)
       return
     }
-    case 'window': {
-      if (doc.windows[target.windowId]) rejected(`window id ${target.windowId} is in use`)
-      if (idInUse(doc, target.stackId)) rejected(`stack id ${target.stackId} is in use`)
+    case 'window':
       return
-    }
   }
 }
 
@@ -168,10 +175,8 @@ function checkTargetIn(doc: Doc, record: PanelRecord, target: PlaceTarget): void
 function placeAt(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
   const stack = (id: string): DockStack => ({ kind: 'stack', id, panels: [panelId] })
   switch (target.to) {
-    case 'stack': {
-      const tree = dockOf(doc, target.dock)!
-      return setDock(doc, target.dock, tree ? insertTab(tree, target.stackId, panelId, target.after) : stack(target.stackId))
-    }
+    case 'stack':
+      return setDock(doc, target.dock, insertTab(dockOf(doc, target.dock)!, target.stackId, panelId, target.after))
     case 'split': {
       const tree = dockOf(doc, target.dock)!
       if (splitNeedsNode(tree, target.beside, target.side) && idInUse(doc, target.splitId)) {
@@ -187,15 +192,22 @@ function placeAt(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
         canvases: { ...doc.canvases, [canvas.id]: { ...canvas, nodes: { ...canvas.nodes, [node.id]: node } } },
       }
     }
-    case 'window':
-      return {
-        ...doc,
-        windows: {
-          ...doc.windows,
-          [target.windowId]: { id: target.windowId, kind: 'detached', dock: stack(target.stackId) },
-        },
-      }
+    case 'window': {
+      const window: DocWindow = doc.windows[target.windowId]
+        ?? { id: target.windowId, kind: 'detached', panels: [] }
+      return { ...doc, windows: { ...doc.windows, [window.id]: { ...window, panels: insertAfter(window.panels, panelId, target.after) } } }
+    }
   }
+}
+
+/** `list` with `id` after `after`: first when null, last when undefined or
+ *  not in the list. */
+function insertAfter(list: readonly PanelId[], id: PanelId, after: PanelId | null | undefined): PanelId[] {
+  const out = list.filter((x) => x !== id)
+  const at = after === null ? 0 : after === undefined ? -1 : out.indexOf(after) + 1
+  if (at <= 0 && after !== null) out.push(id)
+  else out.splice(at, 0, id)
+  return out
 }
 
 // --- Records ---------------------------------------------------------------------
@@ -209,7 +221,7 @@ function addPanel(doc: Doc, record: PanelRecord, at: PlaceTarget): Doc {
   if (record.canvasId !== undefined) {
     const canvasId = record.canvasId
     if (doc.canvases[canvasId]) rejected(`canvas id ${canvasId} is in use`)
-    next = { ...next, canvases: { ...next.canvases, [canvasId]: { id: canvasId, nodes: {} } } }
+    next = { ...next, canvases: { ...next.canvases, [canvasId]: emptyCanvas(canvasId) } }
   }
   checkTargetIn(next, record, at)
   return placeAt(next, record.id, at)
@@ -222,7 +234,8 @@ function replacePanel(doc: Doc, record: PanelRecord): Doc {
   if (old.canvasId !== undefined) {
     const canvasId = old.canvasId
     if (record.canvasId === canvasId) return next
-    if (Object.keys(doc.canvases[canvasId].nodes).length > 0) rejected('only an empty canvas panel can be replaced')
+    const canvas = doc.canvases[canvasId]
+    if (Object.keys(canvas.nodes).length > 0 || canvasItems(canvas).length > 0) rejected('only an empty canvas panel can be replaced')
     const { [canvasId]: _removed, ...canvases } = next.canvases
     next = { ...next, canvases }
   }
@@ -230,8 +243,8 @@ function replacePanel(doc: Doc, record: PanelRecord): Doc {
     const canvasId = record.canvasId
     if (next.canvases[canvasId]) rejected(`canvas id ${canvasId} is in use`)
     const placement = placementOf(doc, record.id)
-    if (placement && isCanvasDock(placement.dock)) rejected('a canvas panel cannot be placed on a canvas')
-    next = { ...next, canvases: { ...next.canvases, [canvasId]: { id: canvasId, nodes: {} } } }
+    if (placement?.kind === 'node') rejected('a canvas panel cannot be placed on a canvas')
+    next = { ...next, canvases: { ...next.canvases, [canvasId]: emptyCanvas(canvasId) } }
   }
   return next
 }
@@ -286,10 +299,8 @@ function removePanels(doc: Doc, ids: readonly PanelId[]): Doc {
   }
   const panels = { ...next.panels }
   for (const id of removed) delete panels[id]
-  const relations = Object.values(next.relations).some((r) => removed.has(r.fromPanelId) || removed.has(r.toPanelId))
-    ? Object.fromEntries(Object.entries(next.relations).filter(([, r]) => !removed.has(r.fromPanelId) && !removed.has(r.toPanelId)))
-    : next.relations
-  return { ...next, panels, relations }
+  next = { ...next, panels }
+  return { ...next, relations: liveRelations(next) }
 }
 
 // --- Placement -----------------------------------------------------------------
@@ -300,8 +311,12 @@ function placePanel(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
   checkTargetIn(doc, record, target)
   const current = placementOf(doc, panelId)
 
+  // Already in that window and not moved in its list: where it shows there
+  // is each client's layout.
+  if (current?.kind === 'window' && target.to === 'window' && current.windowId === target.windowId
+    && (target.after === undefined || target.after === panelId)) return doc
   // Reordering inside its own stack never empties anything.
-  if (current && target.to === 'stack' && current.stackId === target.stackId && sameDockRef(current.dock, target.dock)) {
+  if (current?.kind === 'node' && target.to === 'stack' && current.stackId === target.stackId && sameDockRef(current.dock, target.dock)) {
     if (target.after === panelId) return doc
     return setDock(doc, target.dock, insertTab(dockOf(doc, target.dock)!, target.stackId, panelId, target.after))
   }
@@ -312,12 +327,12 @@ function placePanel(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
   // the panel stays where it was.
   if (target.to === 'stack' || target.to === 'split') {
     const tree = dockOf(next, target.dock)
-    if (tree === undefined) return doc
-    if (target.to === 'stack' && tree && !findStack(tree, target.stackId)) return doc
+    if (!tree) return doc
+    if (target.to === 'stack' && !findStack(tree, target.stackId)) return doc
     if (target.to === 'split') {
       let beside: DockNodeId = target.beside
       while (collapsed.has(beside)) beside = collapsed.get(beside)!
-      if (!tree || !findDockNode(tree, beside)) return doc
+      if (!findDockNode(tree, beside)) return doc
       return placeAt(next, panelId, { ...target, beside })
     }
   }
@@ -352,7 +367,7 @@ function closeWindow(doc: Doc, windowId: string): Doc {
   const window = doc.windows[windowId]
   if (!window) gone(`window ${windowId}`)
   if (windowId === MAIN_WINDOW) rejected('the main window cannot be closed')
-  return removePanels(doc, dockPanels(window.dock))
+  return removePanels(doc, window.panels)
 }
 
 // --- Relations -------------------------------------------------------------------
@@ -360,13 +375,10 @@ function closeWindow(doc: Doc, windowId: string): Doc {
 function addRelation(doc: Doc, change: Extract<DocChange, { kind: 'addRelation' }>): Doc {
   const { relation } = change
   if (doc.relations[relation.id]) rejected(`relation id ${relation.id} is in use`)
-  if (!doc.panels[relation.fromPanelId]) gone(`panel ${relation.fromPanelId}`)
-  if (!doc.panels[relation.toPanelId]) gone(`panel ${relation.toPanelId}`)
-  if (relation.fromPanelId === relation.toPanelId) rejected('a panel cannot relate to itself')
-  if (Object.values(doc.relations).some((r) => (r.fromPanelId === relation.fromPanelId && r.toPanelId === relation.toPanelId)
-      || (r.fromPanelId === relation.toPanelId && r.toPanelId === relation.fromPanelId))) {
-    rejected('these panels are already related')
-  }
+  const problem = relationProblem(doc, relation)
+  if (problem) throw new Fail(problem.code, problem.message)
+  const pair = relationPairKey(relation)
+  if (Object.values(doc.relations).some((r) => relationPairKey(r) === pair)) rejected('these are already related')
   return { ...doc, relations: { ...doc.relations, [relation.id]: { ...relation } } }
 }
 
@@ -386,4 +398,49 @@ function removeRelation(doc: Doc, id: string): Doc {
   if (!doc.relations[id]) gone(`relation ${id}`)
   const { [id]: _removed, ...relations } = doc.relations
   return { ...doc, relations }
+}
+
+// --- Canvas items ------------------------------------------------------------------
+
+function emptyCanvas(id: CanvasId): CanvasModel {
+  return { id, nodes: {}, areas: {}, notes: {}, skills: {} }
+}
+
+function canvasNamed(doc: Doc, canvasId: CanvasId): CanvasModel {
+  const canvas = doc.canvases[canvasId]
+  if (!canvas) gone(`canvas ${canvasId}`)
+  return canvas
+}
+
+function withItems<K extends CanvasItemKind>(doc: Doc, canvas: CanvasModel, kind: K, items: Record<string, CanvasItems[K]>): Doc {
+  return { ...doc, canvases: { ...doc.canvases, [canvas.id]: { ...canvas, [CANVAS_ITEM_KEYS[kind]]: items } } }
+}
+
+function addItem<K extends CanvasItemKind>(doc: Doc, canvasId: CanvasId, kind: K, item: CanvasItems[K]): Doc {
+  const canvas = canvasNamed(doc, canvasId)
+  const items = itemsOf(canvas, kind)
+  if (items[item.id]) rejected(`${kind} id ${item.id} is in use`)
+  return withItems(doc, canvas, kind, { ...items, [item.id]: { ...item } })
+}
+
+/** Patch keys merge one by one; null removes an optional field. */
+function patchItem<K extends CanvasItemKind>(doc: Doc, canvasId: CanvasId, kind: K, id: string, patch: object): Doc {
+  const canvas = canvasNamed(doc, canvasId)
+  const items = itemsOf(canvas, kind)
+  if (!items[id]) gone(`${kind} ${id}`)
+  const next: Record<string, unknown> = { ...items[id] }
+  for (const [field, value] of Object.entries(patch)) {
+    if (value === null) delete next[field]
+    else if (value !== undefined) next[field] = value
+  }
+  return withItems(doc, canvas, kind, { ...items, [id]: next as unknown as CanvasItems[K] })
+}
+
+function removeItem(doc: Doc, canvasId: CanvasId, kind: CanvasItemKind, id: string): Doc {
+  const canvas = canvasNamed(doc, canvasId)
+  const items = itemsOf(canvas, kind)
+  if (!items[id]) gone(`${kind} ${id}`)
+  const { [id]: _removed, ...rest } = items
+  const next = withItems(doc, canvas, kind, rest)
+  return { ...next, relations: liveRelations(next) }
 }

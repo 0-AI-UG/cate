@@ -25,7 +25,7 @@ afterEach(() => {
 
 function setup(processName: string | null) {
   const workspace = attachTestWorkspace('ws', buildDocument([
-    add('canvas', { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 'dock' }, 'canvas', { canvasId: 'C' }),
+    add('canvas', { to: 'window', windowId: MAIN_WINDOW }, 'canvas', { canvasId: 'C' }),
     add('terminal', { to: 'canvas', canvasId: 'C', nodeId: 'node', stackId: 'stack', rect: { origin: { x: 0, y: 0 }, size: { width: 400, height: 300 } } }),
   ]))
   const sessions = fakeSessions()

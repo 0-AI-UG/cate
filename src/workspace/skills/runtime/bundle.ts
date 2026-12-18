@@ -5,9 +5,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { createLogger } from '@kernel/log/contract'
-import { ensureSkillName, skillPathSegments, slugifySkillName, type SkillFile, type SkillTargetId } from '../contract'
+import { ensureSkillName, skillPathSegments, type SkillFile } from '../contract'
 import { isMissingError, type SkillFiles } from './files'
-import type { TargetTable } from './targets'
 
 const log = createLogger('skills')
 
@@ -58,9 +57,8 @@ export async function retireBundle(files: SkillFiles, cwd: string, destination: 
   })
 }
 
-interface BundleFile { relPath: string; bytes: Buffer }
-interface InstalledBundle { files: BundleFile[]; path: string; contentHash: string }
-interface BundleTarget { name: string; targetId: SkillTargetId }
+export interface BundleFile { relPath: string; bytes: Buffer }
+export interface InstalledBundle { files: BundleFile[]; path: string; contentHash: string }
 
 /** mkdir each level under `cwd` (the host may not create parents). */
 export async function mkdirp(files: SkillFiles, cwd: string, targetDir: string): Promise<void> {
@@ -88,7 +86,7 @@ export async function readDirectory(files: SkillFiles, dir: string, base = ''): 
   return out
 }
 
-function hashBundle(files: BundleFile[]): string {
+export function hashBundle(files: readonly BundleFile[]): string {
   const hash = createHash('sha256')
   for (const file of [...files].sort((a, b) => a.relPath.localeCompare(b.relPath))) {
     hash.update(file.relPath)
@@ -101,89 +99,50 @@ function hashBundle(files: BundleFile[]): string {
   return hash.digest('hex')
 }
 
-function installedPath(targets: TargetTable, cwd: string, entry: BundleTarget, root = targets.rootDirs(entry.targetId, cwd)[0]): string {
-  const slug = slugifySkillName(entry.name)
-  return targets.get(entry.targetId).layout === 'folder' ? path.join(root, slug) : path.join(root, `${slug}.md`)
+/** A skill's folder in the workspace root or a checkout. */
+export function skillDir(cwd: string, name: string): string {
+  if (skillPathSegments(name).length !== 1) throw new Error(`Unsafe skill name: ${name}`)
+  return path.join(cwd, '.cate', 'skills', name)
 }
 
-export async function readInstalledBundle(
-  files: SkillFiles,
-  targets: TargetTable,
-  cwd: string,
-  entry: BundleTarget,
-  root?: string,
-): Promise<InstalledBundle | null> {
-  const at = installedPath(targets, cwd, entry, root)
-  let stat
+export async function readSkillBundle(files: SkillFiles, cwd: string, name: string): Promise<InstalledBundle | null> {
+  const at = skillDir(cwd, name)
   try {
-    stat = await files.stat(at)
+    if (!(await files.stat(at)).isDirectory) throw new Error(`Unexpected skill path type: ${at}`)
   } catch (error) {
     if (isMissingError(error)) return null
     throw error
   }
-  const layout = targets.get(entry.targetId).layout
-  if ((layout === 'folder' && !stat.isDirectory) || (layout === 'flat' && !stat.isFile)) {
-    throw new Error(`Unexpected skill path type: ${at}`)
-  }
-  const bundle = layout === 'folder'
-    ? await readDirectory(files, at)
-    : [{ relPath: 'SKILL.md', bytes: await files.readBinary(at) }]
+  const bundle = await readDirectory(files, at)
   return { files: bundle, path: at, contentHash: hashBundle(bundle) }
 }
 
-export async function materializeBundle(
-  files: SkillFiles,
-  targets: TargetTable,
-  cwd: string,
-  entry: BundleTarget,
-  bundle: BundleFile[],
-  replace: boolean,
-  root = targets.rootDirs(entry.targetId, cwd)[0],
-): Promise<boolean> {
-  return replaceBundle(files, cwd, installedPath(targets, cwd, entry, root), bundle, targets.get(entry.targetId).layout, replace, root)
-}
-
-async function replaceBundle(
-  files: SkillFiles, cwd: string, destination: string,
-  bundle: BundleFile[], layout: 'folder' | 'flat', replace: boolean, root: string,
-): Promise<boolean> {
-  if (!publications.getStore()) return withBundleTransaction(() => replaceBundle(files, cwd, destination, bundle, layout, replace, root))
+/** Puts a skill's files in place of what its folder holds. False when the
+ *  folder is there and `replace` is not set. */
+export async function writeSkillBundle(files: SkillFiles, cwd: string, name: string, bundle: readonly BundleFile[], replace: boolean): Promise<boolean> {
+  if (!publications.getStore()) return withBundleTransaction(() => writeSkillBundle(files, cwd, name, bundle, replace))
+  const destination = skillDir(cwd, name)
   // Reject the whole input before staging or replacing a healthy install.
   for (const file of bundle) skillPathSegments(file.relPath)
-  const slug = destination.split(/[/\\]/).pop() ?? 'skill'
   const transactionId = randomUUID()
   const cateDir = path.join(cwd, '.cate')
-  const staging = layout === 'folder'
-    ? path.join(cateDir, `.skills-mirror-stage-${slug}-${transactionId}`)
-    : path.join(cateDir, `.skills-mirror-stage-${slug}-${transactionId}.md`)
-  const backup = path.join(cateDir, `.skills-mirror-backup-${slug}-${transactionId}`)
+  const staging = path.join(cateDir, `.skills-stage-${name}-${transactionId}`)
+  const backup = path.join(cateDir, `.skills-backup-${name}-${transactionId}`)
   let backupHeld = false
   let published = false
 
-  await mkdirp(files, cwd, root)
-  await mkdirp(files, cwd, cateDir)
+  await mkdirp(files, cwd, path.dirname(destination))
   try {
-    if (layout === 'folder') {
-      await mkdirp(files, cwd, staging)
-      for (const file of bundle) {
-        const segments = skillPathSegments(file.relPath)
-        if (segments.length > 1) await mkdirp(files, cwd, path.join(staging, ...segments.slice(0, -1)))
-        await files.writeBinary(path.join(staging, ...segments), file.bytes)
-      }
-    } else {
-      const skillMd = bundle.find((file) => file.relPath === 'SKILL.md')
-      if (!skillMd) throw new Error('Skill is missing SKILL.md')
-      await files.writeBinary(staging, skillMd.bytes)
+    await mkdirp(files, cwd, staging)
+    for (const file of bundle) {
+      const segments = skillPathSegments(file.relPath)
+      if (segments.length > 1) await mkdirp(files, cwd, path.join(staging, ...segments.slice(0, -1)))
+      await files.writeBinary(path.join(staging, ...segments), file.bytes)
     }
-
-    if (!replace) {
-      try {
-        await files.stat(destination)
-        return false
-      } catch (error) {
-        if (!isMissingError(error)) throw error
-      }
-    } else {
+    let exists = true
+    try { await files.stat(destination) } catch (error) { if (!isMissingError(error)) throw error; exists = false }
+    if (exists && !replace) return false
+    if (exists) {
       await files.rename(destination, backup)
       backupHeld = true
     }
@@ -205,38 +164,19 @@ async function replaceBundle(
   }
 }
 
-export function prepareBundle(files: SkillFile[], slug?: string): BundleFile[] {
+/** A skill's files as they are written: its frontmatter name is its folder. */
+export function prepareBundle(files: readonly SkillFile[], name: string): BundleFile[] {
   return files.map(file => {
     skillPathSegments(file.relPath)
     if (file.text === undefined && file.base64 === undefined) throw new Error(`Skill file has no content: ${file.relPath}`)
-    const text = file.relPath === 'SKILL.md' && file.text !== undefined && slug ? ensureSkillName(file.text, slug) : file.text
+    const text = file.relPath === 'SKILL.md' && file.text !== undefined ? ensureSkillName(file.text, name) : file.text
     return { relPath: file.relPath, bytes: text !== undefined ? Buffer.from(text, 'utf8') : Buffer.from(file.base64!, 'base64') }
   })
 }
 
-export function skillFiles(files: BundleFile[]): SkillFile[] {
+export function skillFiles(files: readonly BundleFile[]): SkillFile[] {
   return files.map(file => {
     const text = file.bytes.toString('utf8')
     return Buffer.from(text, 'utf8').equals(file.bytes) ? { relPath: file.relPath, text } : { relPath: file.relPath, base64: file.bytes.toString('base64') }
   })
-}
-
-export function fileHashes(files: BundleFile[]): Record<string, string> {
-  return Object.fromEntries(files.map(file => [file.relPath, createHash('sha256').update(file.bytes).digest('hex')]))
-}
-
-/** Reconcile tracked bytes without claiming user-created or modified files.
- *  Interactive installs may replace incoming files; automatic updates replace
- *  only unchanged owned files. Both retire only proven-owned bytes. */
-export function reconcileManagedBundle(current: BundleFile[], incoming: BundleFile[], owned: Record<string, string> = {}, overwrite = false): { files: BundleFile[]; managedFiles: Record<string, string> } {
-  const currentHashes = fileHashes(current)
-  const next = new Map(current.filter(file => owned[file.relPath] !== currentHashes[file.relPath]).map(file => [file.relPath, file]))
-  const managedFiles: Record<string, string> = {}
-  for (const file of incoming) {
-    if (overwrite || !next.has(file.relPath)) {
-      next.set(file.relPath, file)
-      Object.assign(managedFiles, fileHashes([file]))
-    } else if (owned[file.relPath]) managedFiles[file.relPath] = owned[file.relPath]
-  }
-  return { files: [...next.values()], managedFiles }
 }

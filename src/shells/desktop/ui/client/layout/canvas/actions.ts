@@ -1,13 +1,13 @@
 // Creating panels on a canvas from the canvas UI (toolbar, context menu,
-// shortcuts, relation drags). A new panel inherits the selected node's
-// checkout; without an explicit spot it goes through the placement picker
-// when that setting is on.
+// shortcuts, relation drags). A new panel starts in the worktree of the bound
+// area it lands in, else inherits the selected node's checkout; without an
+// explicit spot it goes through the placement picker when that setting is on.
 
 import { documentStoreFor } from '@client/document'
 import type { Point, Size } from '@workspace/canvas/contract'
 import { inheritedCheckout as checkoutOfPanel, dockLeaf } from '@client/host'
 import type { CanvasId, NodeId, PanelId, PlaceTarget } from '@workspace/document/contract'
-import { canvasPanelOf } from '@workspace/document/contract'
+import { areaWorktreeAt, canvasPanelOf } from '@workspace/document/contract'
 import { canvasHost, panelDefinition } from './ports'
 import { canvasViewFor } from './registry'
 import { canvasSetting } from './settings'
@@ -48,17 +48,19 @@ export function createPanelOnCanvas(workspaceId: string, canvasId: CanvasId, typ
   const definition = panelDefinition(type)
   const { position, exact, size, focus, ...rest } = options
   if (!store || !doc || !definition) return null
-  const checkout = rest.worktreeId || rest.cwd ? {} : inheritedCheckout(workspaceId, store)
-  const createOptions = { ...checkout, ...rest }
+  const explicit = !!(rest.worktreeId || rest.cwd)
+  const inherited = () => explicit ? {} : inheritedCheckout(workspaceId, store)
 
   if (!definition.canLiveOnCanvas) {
     const near = canvasPanelOf(doc, canvasId)?.id
-    return host.createPanel(workspaceId, type, { ...createOptions, ...(near ? { near } : {}) })
+    return host.createPanel(workspaceId, type, { ...inherited(), ...rest, ...(near ? { near } : {}) })
   }
 
   let created: PanelId | null = null
   placeOnCanvas(workspaceId, canvasId, type, (at) => {
-    created = host.createPanel(workspaceId, type, { ...createOptions, at })
+    // The area's worktree, settled by createPanel, wins over the selection's.
+    const inArea = areaWorktreeAt(documentStoreFor(workspaceId)?.getSnapshot() ?? doc, at) !== undefined
+    created = host.createPanel(workspaceId, type, { ...(inArea ? {} : inherited()), ...rest, at })
     return created !== null
   }, { position, exact, size, focus })
   return created

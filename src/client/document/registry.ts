@@ -1,5 +1,6 @@
-// The document store and client state of each open workspace, looked up by
-// workspaceId. `attachDocuments` keeps them in step with the open connections.
+// The document store, client state and window layouts of each open
+// workspace, looked up by workspaceId. `attachDocuments` keeps them in step
+// with the open connections.
 
 import type { WorkspaceViewsStore } from './workspaceViews'
 import type { WorkspaceConnection, WorkspaceConnections } from '@client/connections'
@@ -7,11 +8,13 @@ import { createClientStateStore, type ClientStateStore } from './clientState'
 import type { PresenceClient } from '@workspace/document/contract'
 import { reportPresence, watchOtherClients } from './presence'
 import { createDocumentStore, type DocumentStore } from './store'
+import { createWindowLayoutStore, type WindowLayoutStore } from './windowLayout'
 
 interface Open {
   connection: WorkspaceConnection
   document: DocumentStore
   state: ClientStateStore
+  layouts: WindowLayoutStore
   /** The other clients in the workspace now. */
   others: readonly PresenceClient[]
   stop: () => void
@@ -34,6 +37,10 @@ export function documentStoreFor(workspaceId: string): DocumentStore | null {
 
 export function clientStateFor(workspaceId: string): ClientStateStore | null {
   return open.get(workspaceId)?.state ?? null
+}
+
+export function windowLayoutsFor(workspaceId: string): WindowLayoutStore | null {
+  return open.get(workspaceId)?.layouts ?? null
 }
 
 /** The other clients in an open workspace (presence, section 7.6); changes
@@ -70,6 +77,8 @@ export function attachDocument(connection: WorkspaceConnection, views?: Workspac
   })
   const state = createClientStateStore(views?.viewports(connection.workspaceId))
   const stopRemember = views?.remember(connection.workspaceId, state)
+  const layouts = createWindowLayoutStore({ document, state, saved: views?.layouts(connection.workspaceId) })
+  const stopRememberLayouts = views?.rememberLayouts(connection.workspaceId, layouts)
   let previousPanels = document.getSnapshot().panels
   const stopViewCleanup = document.subscribe(() => {
     const panels = document.getSnapshot().panels
@@ -82,9 +91,12 @@ export function attachDocument(connection: WorkspaceConnection, views?: Workspac
     connection,
     document,
     state,
+    layouts,
     others: NO_CLIENTS,
     stop: () => {
       stopRemember?.()
+      stopRememberLayouts?.()
+      layouts.dispose()
       stopViewCleanup()
       stopPresence()
       stopOthers()

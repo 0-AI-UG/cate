@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { dockStacks, type DockNode, type PanelId, type PanelRelation } from '@workspace/document/contract'
-import { panelConnectionCurve, panelConnectionCurvePath, panelConnectionMidpoint } from '@workspace/canvas/contract'
+import { dockStacks, itemsOf, pairedRelations, relationCurve, relationEndKey, type DockNode, type PanelId, type Relation, type RelationEnd, type RelationRects } from '@workspace/document/contract'
+import { panelConnectionCurvePath, type PanelConnectionCurve } from '@workspace/canvas/contract'
 import { relationHighlight } from '@workspace/relations/contract'
 import {
   PanelRelationSelector,
   RelationCanvasProvider,
-  relationRoleOf,
   useRelationUi,
   useRelationsEnabled,
 } from '../../../workspace/relations'
@@ -15,15 +14,14 @@ import type { CanvasDragState } from './ports'
 import type { ViewNode } from './store'
 import { useCanvasView, useCanvasViewStore } from './context'
 import { useCanvasDrag } from './dragState'
+import { liveItemRect, useItemGesture } from './items/gesture'
 
 interface RenderedConnection {
-  key: string
-  source: ViewNode
-  target: ViewNode
-  relation: PanelRelation
+  relation: Relation
+  curve: PanelConnectionCurve
 }
 
-const EMPTY_RELATIONS: PanelRelation[] = []
+const EMPTY_RELATIONS: Relation[] = []
 
 /** The panel each stack shows: its active tab, else its first. */
 function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, PanelId>>): PanelId[] {
@@ -33,13 +31,15 @@ function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, Pan
   })
 }
 
-export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
+export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: string; canvasId: string }) {
   const canvasStore = useCanvasViewStore()
   const nodes = useCanvasView((state) => state.nodes)
   const selection = useCanvasView((state) => state.selection)
   const activeTabs = useClientState(workspaceId, (state) => state.activeTabs)
   const relationMap = useDocument(workspaceId, (doc) => doc.relations)
-  const panels = useDocument(workspaceId, (doc) => doc.panels)
+  const canvas = useDocument(workspaceId, (doc) => doc.canvases[canvasId])
+  const moving = useItemGesture((state) => state.moving)
+  const resizing = useItemGesture((state) => state.resizing)
   const relations = useMemo(() => Object.values(relationMap), [relationMap])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
@@ -63,22 +63,33 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
       for (const panelId of visiblePanelIds(node.dock, activeTabs)) panelToNode.set(panelId, renderedNode)
     }
 
-    const byNodePair = new Map<string, RenderedConnection>()
-    for (const relation of enabledRelations) {
-      const preview = waypointPreview[relation.id]
-      const source = panelToNode.get(relation.fromPanelId)
-      const target = panelToNode.get(relation.toPanelId)
-      if (!source || !target || source.id === target.id) continue
-      const key = JSON.stringify([source.id, target.id].sort())
-      byNodePair.set(key, {
-        key, source, target,
-        relation: preview ? { ...relation, waypoint: preview } : relation,
-      })
+    const rects: RelationRects = {
+      panel: (id) => {
+        const node = panelToNode.get(id)
+        return node && { origin: node.origin, size: node.size }
+      },
+      // An item being moved or resized carries its lines along.
+      item: (kind, id) => {
+        const rect = canvas && itemsOf(canvas, kind)[id]?.rect
+        return rect && liveItemRect({ moving, resizing }, canvasId, kind, id, rect)
+      },
     }
-    return { connections: [...byNodePair.values()], panelToNode }
-  }, [activeTabs, ghosted, nodes, panelRelationsEnabled, relations, waypointPreview])
+    // Panels sharing a node share its lines.
+    const drawnEnd = (end: RelationEnd) => end.kind === 'panel' ? `node:${panelToNode.get(end.id)?.id}` : relationEndKey(end)
+    const paired = pairedRelations(enabledRelations)
+    const byEnds = new Map<string, RenderedConnection>()
+    for (const relation of enabledRelations) {
+      const from = drawnEnd(relation.from)
+      const to = drawnEnd(relation.to)
+      if (from === to) continue
+      const preview = waypointPreview[relation.id]
+      const curve = relationCurve(preview ? { ...relation, waypoint: preview } : relation, rects, paired.has(relation.id))
+      if (curve) byEnds.set(`${from} ${to}`, { relation, curve })
+    }
+    return { connections: [...byEnds.values()], panelToNode }
+  }, [activeTabs, canvas, canvasId, ghosted, moving, nodes, panelRelationsEnabled, relations, resizing, waypointPreview])
 
-  // A selected node lights up the relation graph of each panel it shows
+  // A selected node lights up what flows to and from each panel it shows
   // (relationHighlight, the walk every consumer uses); a hovered curve
   // lights up just itself.
   const highlight = useMemo(() => {
@@ -87,15 +98,15 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
       const node = nodes[nodeId]
       return node ? visiblePanelIds(node.dock, activeTabs) : []
     })
-    return relationHighlight(selected, relations, (id) => panels[id], relationRoleOf)
-  }, [activeTabs, nodes, panelRelationsEnabled, panels, relations, selection])
+    return relationHighlight(selected, relations)
+  }, [activeTabs, nodes, panelRelationsEnabled, relations, selection])
   const isEmphasized = (connection: RenderedConnection) =>
     hoveredId === connection.relation.id || !!highlight?.relationIds.has(connection.relation.id)
   // The lit panels and the hovered curve's ends are outlined by their nodes.
   const hovered = connections.find((connection) => connection.relation.id === hoveredId)
   const connectedIds = [...new Set([
     ...[...highlight?.panelIds ?? []].flatMap((id) => panelToNode.get(id)?.id ?? []),
-    ...(hovered ? [hovered.source.id, hovered.target.id] : []),
+    ...(hovered ? [hovered.relation.from, hovered.relation.to] : []).flatMap((end) => (end.kind === 'panel' ? panelToNode.get(end.id)?.id ?? [] : [])),
   ])].sort()
   const connectedKey = connectedIds.join('\n')
   useEffect(() => {
@@ -106,24 +117,9 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
 
   if (connections.length === 0) return null
 
-  const selectors = connections.map((connection) => {
-    const position = panelConnectionMidpoint(
-      { origin: connection.source.origin, size: connection.source.size },
-      { origin: connection.target.origin, size: connection.target.size },
-      connection.relation.fromSide,
-      connection.relation.toSide,
-      connection.relation.waypoint,
-    )
-    if (!position) return null
-    return (
-      <PanelRelationSelector
-        key={`${connection.key}-selector`}
-        workspaceId={workspaceId}
-        relationId={connection.relation.id}
-        position={position}
-      />
-    )
-  })
+  const selectors = connections.map(({ relation, curve }) => (
+    <PanelRelationSelector key={relation.id} workspaceId={workspaceId} relationId={relation.id} position={curve.midpoint} />
+  ))
 
   return (
     <>
@@ -135,19 +131,11 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
         style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 500 }}
       >
         {connections.map((connection) => {
-          const fullCurve = panelConnectionCurve(
-            { origin: connection.source.origin, size: connection.source.size },
-            { origin: connection.target.origin, size: connection.target.size },
-            connection.relation.fromSide,
-            connection.relation.toSide,
-            connection.relation.waypoint,
-          )
-          if (!fullCurve) return null
-          const path = panelConnectionCurvePath(fullCurve)
+          const path = panelConnectionCurvePath(connection.curve)
           const emphasized = isEmphasized(connection)
           const color = emphasized ? 'var(--focus-blue)' : 'var(--text-muted)'
           return (
-            <g key={connection.key}>
+            <g key={connection.relation.id}>
               <path
                 data-panel-connection-hit={connection.relation.id}
                 d={path}
@@ -172,7 +160,7 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
               />
               <polygon
                 data-panel-connection-arrow={connection.relation.id}
-                points={fullCurve.arrow.map((point) => `${point.x},${point.y}`).join(' ')}
+                points={connection.curve.arrow.map((point) => `${point.x},${point.y}`).join(' ')}
                 fill={color}
                 style={{ transition: 'fill 150ms ease', pointerEvents: 'none' }}
               />

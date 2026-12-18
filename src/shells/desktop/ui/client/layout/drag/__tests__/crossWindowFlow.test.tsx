@@ -10,7 +10,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi, type Mock } from 'vitest'
 import { act } from 'react'
 import type { Point } from '@workspace/canvas/contract'
-import { MAIN_WINDOW, dockOf, dockPanels, placementOf, type WorkspaceDocument } from '@workspace/document/contract'
+import { MAIN_WINDOW, dockPanels, placementOf, type DockNode, type WorkspaceDocument } from '@workspace/document/contract'
 import { add, buildDocument, createTestDocumentRuntime, type TestDocumentRuntime } from '../../../../../../../test/clientWorkspace'
 import { createCrossWindowDrag, type CrossWindowDrag as Arbiter, type DragGhost } from '../../../../../main/crossWindowDrag'
 import type { Bounds, DesktopApi, DragPayload, DragPointer } from '../../../../../contract'
@@ -222,16 +222,17 @@ const main = { windowId: MAIN_WINDOW }
 const W1 = { windowId: 'W1' }
 const rect = (x: number, y: number, w = 200, h = 150) => ({ origin: { x, y }, size: { width: w, height: h } })
 
-/** Main: tabs p1, p2 (stack s1) beside a canvas C holding node N1 (n1).
- *  Detached window W1: far (stack ws1), optionally a canvas panel cv2. */
+/** Main: tabs p1, p2 (stack s1 of its layout) beside a canvas C holding
+ *  node N1 (n1). Detached window W1: far (stack ws1 of its layout),
+ *  optionally a canvas panel cv2. */
 function workspaceDoc(opts: { canvasInDetached?: boolean } = {}): WorkspaceDocument {
   return buildDocument([
-    add('p1', { to: 'stack', dock: main, stackId: 's1' }),
-    add('p2', { to: 'stack', dock: main, stackId: 's1' }),
-    add('cv', { to: 'split', dock: main, beside: 's1', side: 'right', stackId: 's2', splitId: 'sp' }, 'canvas', { canvasId: 'C' }),
+    add('p1', { to: 'window', ...main }),
+    add('p2', { to: 'window', ...main }),
+    add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
     add('n1', { to: 'canvas', canvasId: 'C', nodeId: 'N1', stackId: 'ns1', rect: rect(100, 100) }),
-    add('far', { to: 'window', windowId: 'W1', stackId: 'ws1' }),
-    ...(opts.canvasInDetached ? [add('cv2', { to: 'stack', dock: W1, stackId: 'ws1' }, 'canvas', { canvasId: 'D' })] : []),
+    add('far', { to: 'window', ...W1 }),
+    ...(opts.canvasInDetached ? [add('cv2', { to: 'window', ...W1 }, 'canvas', { canvasId: 'D' })] : []),
   ])
 }
 
@@ -252,11 +253,13 @@ function setup(opts: { canvasInDetached?: boolean } = {}): World {
   const runtime = createTestDocumentRuntime(workspaceDoc(opts))
   const mainWindow = openWindow(os, renderers.main, 'main', MAIN_BOUNDS, runtime, {
     stacks: { s1: { x: 0, y: 0, w: 400, h: 768 } },
+    layouts: { [MAIN_WINDOW]: MAIN_LAYOUT },
     canvases: [{ canvasId: 'C', rect: { x: 500, y: 0, w: 524, h: 768 } }],
   }, true)
   const detachedWindow = openWindow(os, renderers.detached, 'detached', DETACHED_BOUNDS, runtime, {
     windowId: 'W1',
     stacks: { ws1: { x: 0, y: 0, w: 1024, h: 768 } },
+    layouts: { W1: { kind: 'stack', id: 'ws1', panels: opts.canvasInDetached ? ['far', 'cv2'] : ['far'] } },
   }, false)
   world = {
     os,
@@ -288,6 +291,12 @@ afterEach(() => {
  *  IPC hops, nothing more arrives. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, CLAIM_WAIT_MS * 3))
 
+/** Each client window's own layout of the window it shows. */
+const MAIN_LAYOUT: DockNode = {
+  kind: 'split', id: 'sp', direction: 'horizontal', ratios: [0.5, 0.5],
+  children: [{ kind: 'stack', id: 's1', panels: ['p1', 'p2'] }, { kind: 'stack', id: 's2', panels: ['cv'] }],
+}
+
 const detachedWindowsOf = (doc: WorkspaceDocument) => Object.values(doc.windows).filter((w) => w.kind === 'detached')
 
 // --- Scenarios ------------------------------------------------------------------------------
@@ -306,8 +315,8 @@ describe('a drag from one client window dropped on another', () => {
     expect(os.ghost.show).toHaveBeenCalledWith(expect.objectContaining({ panelId: 'far' }))
     await vi.waitFor(() => expect(os.ghost.setVisible).toHaveBeenLastCalledWith(false))
     h.up()
-    await vi.waitFor(() => expect(placementOf(doc(), 'far')?.stackId).toBe('s1'))
-    expect(dockPanels(dockOf(doc(), main))).toEqual(expect.arrayContaining(['p1', 'p2', 'far']))
+    await vi.waitFor(() => expect(placementOf(doc(), 'far')).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW }))
+    expect(m.scene.layout()).toMatchObject({ children: [{ panels: ['p1', 'p2', 'far'] }, { panels: ['cv'] }] })
     expect(doc().windows.W1).toBeUndefined()
     // The receiver sent the single placement op; the source sent nothing.
     expect(opsSince(mark)).toEqual([{ from: 'client-main', kind: 'placePanel' }])
@@ -329,8 +338,9 @@ describe('a drag from one client window dropped on another', () => {
     h.moveToScreen(inDetached({ x: 120, y: 15 }))
     await vi.waitFor(() => expect(d.scene.drag().target).toMatchObject({ kind: 'dock-tab', stackId: 'ws1' }))
     h.up()
-    await vi.waitFor(() => expect(placementOf(doc(), 'n1')?.stackId).toBe('ws1'))
-    expect(dockPanels(dockOf(doc(), W1))).toEqual(['far', 'n1'])
+    await vi.waitFor(() => expect(placementOf(doc(), 'n1')).toMatchObject({ kind: 'window', windowId: 'W1' }))
+    expect(doc().windows.W1.panels).toEqual(['far', 'n1'])
+    expect(d.scene.layout()).toEqual({ kind: 'stack', id: 'ws1', panels: ['far', 'n1'] })
     expect(doc().canvases.C.nodes.N1).toBeUndefined()
     expect(opsSince(mark)).toEqual([{ from: 'client-detached', kind: 'placePanel' }])
     await vi.waitFor(() => expect(world!.main.scene.drag().pendingDetach).toEqual([]))
@@ -345,10 +355,11 @@ describe('a drag from one client window dropped on another', () => {
     h.moveToScreen(inDetached({ x: 1020, y: 400 }))
     await vi.waitFor(() => expect(d.scene.drag().target).toMatchObject({ kind: 'dock-split', stackId: 'ws1', edge: 'right' }))
     h.up()
-    await vi.waitFor(() => expect(placementOf(doc(), 'p1')?.dock).toEqual(W1))
-    const tree = dockOf(doc(), W1)
+    await vi.waitFor(() => expect(placementOf(doc(), 'p1')).toMatchObject({ kind: 'window', windowId: 'W1' }))
+    const tree = d.scene.layout()
     expect(tree?.kind === 'split' && tree.children.map((c) => dockPanels(c))).toEqual([['far'], ['p1']])
-    expect(dockPanels(dockOf(doc(), main))).toEqual(['p2', 'cv'])
+    expect(doc().windows.main.panels).toEqual(['p2', 'cv'])
+    expect(dockPanels(world!.main.scene.layout())).toEqual(['p2', 'cv'])
     expect(opsSince(mark)).toEqual([{ from: 'client-detached', kind: 'placePanel' }])
   })
 
@@ -361,7 +372,7 @@ describe('a drag from one client window dropped on another', () => {
     h.moveToScreen(inMain({ x: 700, y: 400 }))
     await vi.waitFor(() => expect(m.scene.drag().target?.kind).toBe('canvas-add'))
     h.up()
-    await vi.waitFor(() => expect(placementOf(doc(), 'far')?.dock).toMatchObject({ canvasId: 'C' }))
+    await vi.waitFor(() => expect(placementOf(doc(), 'far')).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } }))
     expect(doc().windows.W1).toBeUndefined()
     expect(opsSince(mark)).toEqual([{ from: 'client-main', kind: 'placePanel' }])
   })
@@ -378,8 +389,8 @@ describe('a drop no other window takes', () => {
     await vi.waitFor(() => expect(os.ghost.setVisible).toHaveBeenLastCalledWith(true))
     expect(os.ghost.move).toHaveBeenLastCalledWith(6000, 1500)
     h.up()
-    await vi.waitFor(() => expect(detachedWindowsOf(doc()).some((w) => dockPanels(w.dock).includes('p1'))).toBe(true))
-    const opened = detachedWindowsOf(doc()).find((w) => dockPanels(w.dock).includes('p1'))!
+    await vi.waitFor(() => expect(detachedWindowsOf(doc()).some((w) => w.panels.includes('p1'))).toBe(true))
+    const opened = detachedWindowsOf(doc()).find((w) => w.panels.includes('p1'))!
     expect(opsSince(mark)).toEqual([{ from: 'client-main', kind: 'placePanel' }])
     // Main's window sync opens it where the drop was.
     await vi.waitFor(() => expect(os.opened.find((o) => o.windowId === opened.id)?.bounds).toMatchObject({ x: expect.any(Number), y: expect.any(Number) }))
@@ -402,7 +413,7 @@ describe('a drop no other window takes', () => {
     h.up()
     await vi.waitFor(() => expect(doc().windows.W1).toBeUndefined())
     const windows = detachedWindowsOf(doc())
-    expect(windows.map((w) => dockPanels(w.dock))).toEqual([['far']])
+    expect(windows.map((w) => w.panels)).toEqual([['far']])
     expect(opsSince(mark)).toEqual([{ from: 'client-detached', kind: 'placePanel' }])
   })
 
@@ -420,7 +431,7 @@ describe('a drop no other window takes', () => {
     h.up()
     await settle()
     expect(opsSince(mark)).toEqual([])
-    expect(placementOf(doc(), 'cv2')?.dock).toEqual(W1)
+    expect(placementOf(doc(), 'cv2')).toMatchObject({ kind: 'window', windowId: 'W1' })
   })
 
   it('a claim that arrives after the claim wait is refused: nobody sends anything and the panel stays', async () => {
@@ -436,7 +447,7 @@ describe('a drop no other window takes', () => {
     h.up()
     await new Promise((resolve) => setTimeout(resolve, CLAIM_WAIT_MS * 4))
     await settle()
-    expect(dockPanels(dockOf(doc(), W1))).toEqual(['far'])
+    expect(doc().windows.W1.panels).toEqual(['far'])
     expect(placementOf(doc(), 'p1')).toEqual(before)
     expect(opsSince(mark)).toEqual([])
   })
@@ -459,8 +470,8 @@ describe('a drag that does not finish across windows', () => {
     h.up()
     await settle()
     // The detached window's leftover target never became a claim that stuck.
-    expect(placementOf(doc(), 'p1')?.dock).toMatchObject({ canvasId: 'C' })
-    expect(dockPanels(dockOf(doc(), W1))).toEqual(['far'])
+    expect(placementOf(doc(), 'p1')).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
+    expect(doc().windows.W1.panels).toEqual(['far'])
     expect(opsSince(mark)).toEqual([{ from: 'client-main', kind: 'placePanel' }])
   })
 
@@ -500,6 +511,6 @@ describe('a drag that does not finish across windows', () => {
     h.up()
     await settle()
     expect(opsSince(mark)).toEqual([])
-    expect(placementOf(doc(), 'p1')?.stackId).toBe('s1')
+    expect(m.scene.workspace.layouts.stackOf('p1')).toBe('s1')
   })
 })

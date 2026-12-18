@@ -2,11 +2,25 @@
 // records. Creating a panel and asking sessions before a close belong to the
 // panel framework, a higher layer, so the composition root passes them in.
 
-import type { Point } from '@workspace/canvas/contract'
+import { areaOfRect, findFreePosition, type Box, type Point, type Size } from '@workspace/canvas/contract'
+import { randomUUID } from 'node:crypto'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { ApiRouter } from '@kernel/api/runtime'
 import { RpcError } from '@kernel/rpc/contract'
-import { removalSet, renamePanelChange, type PanelId, type PanelRecord } from '../contract'
+import {
+  areaOfPanel,
+  areaWorktree,
+  NOTE_SIZE,
+  SKILL_SIZE,
+  canvasNodeOf,
+  removalSet,
+  renamePanelChange,
+  type CanvasModel,
+  type CanvasNote,
+  type PanelId,
+  type PanelRecord,
+  type WorkspaceDocument,
+} from '../contract'
 import { canvasApi, panelApi } from '../contract/api'
 import type { DocumentService } from './documentService'
 import type { PresenceService } from './presence'
@@ -29,8 +43,58 @@ export interface DocumentApiDeps {
   checkRemoval(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): void | Promise<void>
   /** Returns the new panel's id, or null when it could not be created. */
   createPanel(type: string, request: CreatePanelRequest): PanelId | null | Promise<PanelId | null>
+  /** The skills of the workspace, which a canvas item can name. */
+  skillNames(): string[]
   /** Extra columns of `cate panel list` for one record. */
   listInfo?(record: PanelRecord): { filePath?: string; url?: string } | undefined
+}
+
+export interface NoteListRow {
+  noteId: string
+  text: string
+  author?: string
+  area?: string
+}
+
+export interface AreaListRow {
+  areaId: string
+  title: string
+  worktreeId?: string
+  /** The calling panel is in it. */
+  here: boolean
+}
+
+/** The canvas a caller works on: its panel's, else the only one. */
+function callerCanvas(doc: WorkspaceDocument, panelId: PanelId | undefined): CanvasModel {
+  const at = panelId ? canvasNodeOf(doc, panelId) : null
+  if (at) return at.canvas
+  const canvases = Object.values(doc.canvases)
+  if (canvases.length === 1) return canvases[0]
+  throw new RpcError('rejected', canvases.length ? 'the calling panel is not on a canvas' : 'the workspace has no canvas')
+}
+
+/** Where a new item goes: beside the calling panel, clear of nodes and other
+ *  items. */
+function besideCaller(doc: WorkspaceDocument, canvas: CanvasModel, panelId: PanelId | undefined, size: Size): Point {
+  const at = panelId ? canvasNodeOf(doc, panelId) : null
+  const boxes: Record<string, Box> = { ...canvas.nodes, ...canvas.notes, ...canvas.skills }
+  return findFreePosition(boxes, at?.node.id ?? null, size)
+}
+
+/** A note or a skill on the canvas by id or unique id prefix. */
+function itemNamed<T extends { id: string }>(items: Record<string, T>, what: string, id: string): T {
+  const exact = items[id]
+  if (exact) return exact
+  const matches = Object.values(items).filter((item) => item.id.startsWith(id))
+  if (matches.length === 1) return matches[0]
+  throw new RpcError(matches.length ? 'rejected' : 'gone', matches.length ? `${what} id ${id} is ambiguous` : `${what} ${id} is gone`)
+}
+
+export interface CanvasSkillListRow {
+  skillId: string
+  name: string
+  /** The title of the area it is in. */
+  area?: string
 }
 
 export interface PanelListRow {
@@ -122,6 +186,68 @@ export function createDocumentApiHandlers(deps: DocumentApiDeps): {
         })
         if (!panelId) throw new RpcError('rejected', `could not create a ${type} panel`)
         return { panelId }
+      },
+      'note.add': ({ text }, ctx) => {
+        const doc = document.get()
+        const canvas = callerCanvas(doc, ctx.caller.panelId)
+        const origin = besideCaller(doc, canvas, ctx.caller.panelId, NOTE_SIZE)
+        const author = ctx.caller.panelId ? doc.panels[ctx.caller.panelId]?.title : undefined
+        const note: CanvasNote = { id: randomUUID(), rect: { origin, size: NOTE_SIZE }, text, ...(author ? { author } : {}) }
+        document.apply({ kind: 'addNote', canvasId: canvas.id, note })
+        return { noteId: note.id }
+      },
+      'note.list': (_args, ctx): NoteListRow[] => {
+        const doc = document.get()
+        const canvas = callerCanvas(doc, ctx.caller.panelId)
+        const areas = Object.values(canvas.areas)
+        return Object.values(canvas.notes).map((note) => {
+          const area = areaOfRect(areas, note.rect)
+          return { noteId: note.id, text: note.text, ...(note.author ? { author: note.author } : {}), ...(area ? { area: area.title } : {}) }
+        })
+      },
+      'note.edit': ({ noteId, text }, ctx) => {
+        const canvas = callerCanvas(document.get(), ctx.caller.panelId)
+        const note = itemNamed(canvas.notes, 'note', noteId)
+        document.apply({ kind: 'updateNote', canvasId: canvas.id, id: note.id, patch: { text } })
+        return { noteId: note.id }
+      },
+      'note.remove': ({ noteId }, ctx) => {
+        const canvas = callerCanvas(document.get(), ctx.caller.panelId)
+        const note = itemNamed(canvas.notes, 'note', noteId)
+        document.apply({ kind: 'removeNote', canvasId: canvas.id, id: note.id })
+        return { noteId: note.id }
+      },
+      'skill.add': ({ name }, ctx) => {
+        const doc = document.get()
+        const canvas = callerCanvas(doc, ctx.caller.panelId)
+        const names = deps.skillNames()
+        if (!names.includes(name)) throw new RpcError('rejected', `no skill named ${name} in this workspace${names.length ? `; it has ${names.join(', ')}` : ''}`)
+        const id = randomUUID()
+        document.apply({ kind: 'addSkill', canvasId: canvas.id, skill: { id, name, rect: { origin: besideCaller(doc, canvas, ctx.caller.panelId, SKILL_SIZE), size: SKILL_SIZE } } })
+        return { skillId: id }
+      },
+      'skill.list': (_args, ctx): CanvasSkillListRow[] => {
+        const canvas = callerCanvas(document.get(), ctx.caller.panelId)
+        const areas = Object.values(canvas.areas)
+        return Object.values(canvas.skills).map(({ id, name, rect }) => {
+          const area = areaOfRect(areas, rect)
+          return { skillId: id, name, ...(area ? { area: area.title } : {}) }
+        })
+      },
+      'skill.remove': ({ skillId }, ctx) => {
+        const canvas = callerCanvas(document.get(), ctx.caller.panelId)
+        const { id } = itemNamed(canvas.skills, 'skill', skillId)
+        document.apply({ kind: 'removeSkill', canvasId: canvas.id, id })
+        return { skillId: id }
+      },
+      'area.list': (_args, ctx): AreaListRow[] => {
+        const doc = document.get()
+        const canvas = callerCanvas(doc, ctx.caller.panelId)
+        const here = ctx.caller.panelId ? areaOfPanel(doc, ctx.caller.panelId)?.area.id : undefined
+        return Object.values(canvas.areas).map((area) => {
+          const worktreeId = areaWorktree(doc, area)
+          return { areaId: area.id, title: area.title, ...(worktreeId ? { worktreeId } : {}), here: area.id === here }
+        })
       },
     },
   }

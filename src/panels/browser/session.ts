@@ -19,7 +19,8 @@ import {
 } from '@services/browser/contract'
 import type { BrowserSearchEngine } from '@services/browser/contract/settings'
 import { createPageControl, pageCall, type PageControl, type PageControlDeps } from '@services/browser/runtime'
-import { isCanvasDock, placementOf, type Json, type PanelRecord } from '@workspace/document/contract'
+import { placementOf, type Json, type PanelRecord } from '@workspace/document/contract'
+import type { FlowContent } from '@workspace/relations/contract'
 import { PanelSession, type OpContext, type OpHandlers, type PanelSessionClass, type SessionKit, type SurfaceCallOptions } from '@panels/framework/runtime'
 import {
   BROWSER_VIEWPORT_PRESETS,
@@ -360,6 +361,14 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
     this.save()
   }
 
+  /** Its open tabs, the active one marked. */
+  override async flowContent(): Promise<FlowContent | null> {
+    const tabs = this.state.tabs.filter((tab) => hasPage(tab.url))
+    if (!tabs.length) return null
+    const line = (tab: BrowserTab) => `${tab.id === this.state.activeTabId ? '*' : '-'} ${JSON.stringify(tab.title)} ${tab.url}`
+    return { shows: 'its open tabs (* is the active one)', text: tabs.map(line).join('\n'), keep: 'start', rest: `cate browser tab list --panel ${this.panelId}` }
+  }
+
   // ---- Ops ----------------------------------------------------------------
 
   protected override readonly ops: OpHandlers<BrowserOp> = {
@@ -522,7 +531,7 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
     const doc = this.kit.document.get()
     const placement = placementOf(doc, this.panelId)
     if (!placement) throw new RpcError('gone', 'panel-not-placed')
-    if (!isCanvasDock(placement.dock)) throw new RpcError('rejected', 'browser-panel-is-docked')
+    if (placement.kind !== 'node') throw new RpcError('rejected', 'browser-panel-is-docked')
     const { canvasId, nodeId } = placement.dock
     const node = doc.canvases[canvasId]?.nodes[nodeId]
     if (!node) throw new RpcError('gone', 'panel-not-placed')

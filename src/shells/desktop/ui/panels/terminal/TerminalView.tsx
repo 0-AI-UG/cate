@@ -22,7 +22,7 @@ import { type PanelViewProps } from '../../client/host/views'
 import { dropFilesInto } from '../../client/layout/drag'
 import { isFileDrag } from '../../workspace/files'
 import { focusPanel, onPanelShortcut, openClickedLink, panelCommandActionId } from '@client/host'
-import { isCanvasDock, placementOf } from '@workspace/document/contract'
+import { placementOf } from '@workspace/document/contract'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
 import { shouldAdjustTerminalCoords } from './parts/coordAdjust'
 import { formatTerminalPaste } from './parts/drop'
@@ -69,7 +69,7 @@ export default function TerminalView({
 
   const canvasId = useDocument(workspaceId, (doc) => {
     const placement = placementOf(doc, panelId)
-    return placement && isCanvasDock(placement.dock) ? placement.dock.canvasId : null
+    return placement?.kind === 'node' ? placement.dock.canvasId : null
   })
   const zoom = useClientState(workspaceId, (state) => (canvasId ? state.viewports[canvasId]?.zoom ?? 1 : 1))
   const record = useDocument(workspaceId, (doc) => doc.panels[panelId])

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import type { Point } from '@workspace/canvas/contract'
-import { MAIN_WINDOW, dockPanels, dockOf, placementOf } from '@workspace/document/contract'
+import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
 import { add, buildDocument } from '../../../../../../../test/clientWorkspace'
 import { setupCrossWindowDrops, shouldIgnoreDragEnd } from '../crossWindow'
 import type { CrossWindowDrag, CrossWindowPort } from '../ports'
@@ -35,9 +35,9 @@ function relay(claim = true) {
 // The panel lives in a detached window rendered by another client window.
 function fixture() {
   return buildDocument([
-    add('p1', { to: 'stack', dock: main, stackId: 's1' }),
-    add('cv', { to: 'split', dock: main, beside: 's1', side: 'right', stackId: 's2', splitId: 'sp' }, 'canvas', { canvasId: 'C' }),
-    add('far', { to: 'window', windowId: 'W1', stackId: 'ws1' }),
+    add('p1', { to: 'window', ...main }),
+    add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
+    add('far', { to: 'window', windowId: 'W1' }),
   ])
 }
 
@@ -58,6 +58,10 @@ function setup(claim = true) {
   scene = renderScene({
     doc: fixture(),
     stacks: { s1: { x: 0, y: 0, w: 400, h: 600 } },
+    layouts: { [MAIN_WINDOW]: {
+      kind: 'split', id: 'sp', direction: 'horizontal', ratios: [0.5, 0.5],
+      children: [{ kind: 'stack', id: 's1', panels: ['p1'] }, { kind: 'stack', id: 's2', panels: ['cv'] }],
+    } },
     canvases: [{ canvasId: 'C', rect: { x: 500, y: 0, w: 500, h: 600 } }],
   })
   const r = relay(claim)
@@ -79,7 +83,9 @@ describe('a relayed drag', () => {
     const r = setup()
     r.move(drag(), { x: 120, y: 15 })
     r.end('d1')
-    await vi.waitFor(() => expect(placementOf(scene!.doc(), 'far')?.stackId).toBe('s1'))
+    await vi.waitFor(() => expect(placementOf(scene!.doc(), 'far')).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW }))
+    // Where it landed is this window's own layout.
+    expect(scene!.workspace.layouts.stackOf('far')).toBe('s1')
     expect(r.port.claim).toHaveBeenCalledWith('d1')
     expect(scene!.doc().windows.W1).toBeUndefined()
   })
@@ -89,7 +95,7 @@ describe('a relayed drag', () => {
     r.move(drag(), { x: 700, y: 300 })
     expect(scene!.drag().target?.kind).toBe('canvas-add')
     r.end('d1')
-    await vi.waitFor(() => expect(placementOf(scene!.doc(), 'far')?.dock).toMatchObject({ canvasId: 'C' }))
+    await vi.waitFor(() => expect(placementOf(scene!.doc(), 'far')).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } }))
   })
 
   it('a refused claim sends nothing', async () => {
@@ -100,7 +106,7 @@ describe('a relayed drag', () => {
     await vi.waitFor(() => expect(r.port.claim).toHaveBeenCalled())
     await Promise.resolve()
     expect(scene!.workspace.document.seq).toBe(seq)
-    expect(dockPanels(dockOf(scene!.doc(), { windowId: 'W1' }))).toEqual(['far'])
+    expect(scene!.doc().windows.W1.panels).toEqual(['far'])
   })
 
   it('no target: no claim, state cleared', () => {

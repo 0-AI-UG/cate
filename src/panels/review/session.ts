@@ -9,7 +9,7 @@ import {
   type AgentChangesSnapshot,
   type AgentId,
 } from '@services/agents/contract'
-import type { Json, JsonObject, PanelRecord, PlaceTarget } from '@workspace/document/contract'
+import { areaHoldings, areaWorktree, findArea, type Json, type JsonObject, type PanelRecord, type PlaceTarget } from '@workspace/document/contract'
 import {
   diffPage,
   mainWorktree,
@@ -17,6 +17,7 @@ import {
   worktreeForPath,
   type RepoStatus,
 } from '@workspace/repository/contract'
+import type { FlowContent } from '@workspace/relations/contract'
 import { PanelSession, type OpHandlers, type SessionKit } from '@panels/framework/runtime'
 import {
   defaultReviewState,
@@ -106,6 +107,9 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
   private stopStatus: (() => void) | undefined
   private statusRoot: string | undefined
   private stopChanges: (() => void) | undefined
+  private stopDocument: (() => void) | undefined
+  /** What an area scope resolved to when last published. */
+  private areaKey = ''
   private records: AgentChangeRecord[] = []
   private recordsRevision: string | undefined
   private recordsFor: string | undefined
@@ -131,6 +135,10 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
     }
     this.stopChanges = this.deps.agents.onChanges((cwd) => {
       if (samePath(cwd, this.cwd)) void this.loadRecorded()
+    })
+    // An area scope follows the panels moving in and out of the area.
+    this.stopDocument = this.kit.document.subscribe(() => {
+      if (this.review.agentChanges?.areaId && this.areaScope().key !== this.areaKey) this.publishRecorded()
     })
     this.observe()
   }
@@ -273,10 +281,34 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
 
   /** All retained recorded edits matching the source filters. */
   recordedSelection(): AgentChangeRecord[] {
-    return filterAgentChanges(this.records, this.review.agentChanges ?? {})
+    const { areaId, ...filter } = this.review.agentChanges ?? {}
+    const records = filterAgentChanges(this.records, filter)
+    if (!areaId) return records
+    const { panels, wholeCheckout } = this.areaScope()
+    return wholeCheckout ? records : records.filter((record) => record.panelIds.some((id) => panels.has(id)))
+  }
+
+  /** The panels of the scope's area, and whether the area is bound to the
+   *  reviewed checkout (then every edit in it belongs to the area). */
+  private areaScope(): { panels: Set<string>; wholeCheckout: boolean; key: string } {
+    const areaId = this.review.agentChanges?.areaId
+    const doc = this.kit.document.get()
+    const found = areaId ? findArea(doc, areaId) : null
+    if (!found) return { panels: new Set(), wholeCheckout: false, key: '' }
+    const worktreeId = areaWorktree(doc, found.area)
+    const wholeCheckout = !!worktreeId && samePath(doc.worktrees[worktreeId].path, this.cwd)
+    const panels = areaHoldings(doc, found.canvasId, found.area.id).panels
+    return { panels: new Set(panels), wholeCheckout, key: `${wholeCheckout}:${panels.join(',')}` }
+  }
+
+  /** The files it lists under its source filters. */
+  override async flowContent(): Promise<FlowContent | null> {
+    const paths = new Set(this.s.recorded.files.map((file) => file.path))
+    return paths.size ? { shows: 'the changed files it lists', text: [...paths].join('\n'), keep: 'start' } : null
   }
 
   private publishRecorded(): void {
+    this.areaKey = this.areaScope().key
     const files: RecordedFileSummary[] = this.recordedSelection().flatMap((record) => {
       return record.files.map((file) => ({
         recordId: record.id,
@@ -284,6 +316,7 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
         sessionId: record.sessionId,
         ...(record.prNumber ? { prNumber: record.prNumber } : {}),
         agentId: record.agentId,
+        ...(record.tool ? { tool: record.tool } : {}),
         panelIds: record.panelIds,
         ...(record.panelTitles ? { panelTitles: record.panelTitles } : {}),
         path: file.path,
@@ -291,6 +324,7 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
         additions: file.additions,
         deletions: file.deletions,
         coverage: file.coverage,
+        ...(file.ambiguous ? { ambiguous: true as const } : {}),
         ...(file.commit ? { commit: file.commit } : {}),
         uncommitted: file.uncommitted ?? false,
         lineCount: file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0),
@@ -322,6 +356,7 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
       panelId: patch.panelId === null ? undefined : patch.panelId ?? scope?.panelId,
       sessionId: patch.sessionId === null ? undefined : patch.sessionId ?? scope?.sessionId,
       turnId: patch.turnId === null ? undefined : patch.turnId ?? scope?.turnId,
+      areaId: patch.areaId === null ? undefined : patch.areaId ?? scope?.areaId,
     }) })
   }
 
@@ -368,5 +403,6 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
   protected override release(): void {
     this.stopStatus?.()
     this.stopChanges?.()
+    this.stopDocument?.()
   }
 }

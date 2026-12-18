@@ -32,5 +32,5 @@ export function moveIntoNewWindow(workspaceId: string, panelId: PanelId, bounds?
   if (!store || !record || !canOpenWindow()) return false
   const windowId = newId()
   openWindowAt(workspaceId, windowId, bounds ?? besideThisWindow(record.type))
-  return store.propose({ kind: 'placePanel', id: panelId, at: { to: 'window', windowId, stackId: newId() } }).ok
+  return store.propose({ kind: 'placePanel', id: panelId, at: { to: 'window', windowId } }).ok
 }

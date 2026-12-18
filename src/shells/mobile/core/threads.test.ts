@@ -33,8 +33,8 @@ function setup() {
     connections: { getSnapshot: () => [connection], subscribe: () => () => {} },
   } as unknown as MobileClient
   const ws = attachTestWorkspace('ws', buildDocument([
-    add('a', { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' }),
-    add('b', { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' }),
+    add('a', { to: 'window', windowId: MAIN_WINDOW }),
+    add('b', { to: 'window', windowId: MAIN_WINDOW }),
   ]))
   const threads = createMobileThreads(client)
   const workspace = { id: 'ws', name: 'cate', panels: [], worktrees: [], agents: [] } as unknown as MobileWorkspace

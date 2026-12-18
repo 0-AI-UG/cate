@@ -14,6 +14,7 @@ import { AGENT_SESSION_STORES } from '../sessions'
 import { createConversationResets } from '../conversationResets'
 import { agentStepOf } from '../steps'
 import { createAgentHooks } from '../hooks/agentHooks'
+import { createGitHost } from '@workspace/repository/runtime'
 import { createAgentChangesStore } from '../changes/store'
 import { createAgentStatusMachine } from '../status'
 import { runLiveCli, runLiveTui } from '../changes/liveHarness'
@@ -69,7 +70,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
       test(`${agentId}: ${scenario}`, { timeout: 180_000 }, async () => {
         const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-lifecycle-${agentId}-`)))
         const cwd = path.join(directory, 'repo')
-        const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: path.join(directory, 'changes') })
+        // Edits are told from snapshots of the checkout.
+        const { patchHistory } = createGitHost({ env: () => process.env, resolveDir: (dir) => dir ?? cwd, addCheckout: () => undefined, removeCheckout: () => undefined })
+        const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: path.join(directory, 'changes'), patchHistory })
         const terminalId = `lifecycle-${agentId}-${randomUUID()}`
         const context = `CATE_PANEL_CONTEXT_${randomUUID()}`
         if (scenario === 'edit') hooks.setPromptContext(terminalId, context)
@@ -380,7 +383,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             expect(changes, 'native edit stored exactly once').toHaveLength(1)
             expect(changes[0]).toMatchObject({ agentId, terminalId, panelId: terminalId })
             expect(changes[0].files.map((file) => file.path)).toEqual(['created.txt'])
-            expect(await createAgentChangesStore(path.join(directory, 'changes')).list(cwd), 'edits survive a fresh store').toEqual(changes)
+            expect(await createAgentChangesStore(path.join(directory, 'changes'), undefined, patchHistory).list(cwd), 'edits survive a fresh store').toEqual(changes)
           }
           if (scenario === 'automatic-approval') {
             const check = trace.find(({ event }) => event.kind === 'permission-check')

@@ -115,6 +115,37 @@ cate editor active                       # which file the target editor shows
 open next to the calling terminal. Only pass `--discard` when the person
 agreed to lose that work.
 
+## Canvas areas, notes and skills
+
+A canvas can be divided into areas: titled regions, each optionally bound to a
+worktree. Notes are short texts on the canvas that people use for instructions,
+decisions and open questions. A skill on the canvas stands for a folder in
+`.cate/skills/`.
+
+People draw lines on the canvas along which context flows to you. With your
+prompts you then get a `<cate-context>` block: the notes, the skills
+with the SKILL.md to read, the conversations of other agents, the files a
+review lists, a browser's open tabs. A cut or short
+entry names the command that reads the rest. A note that has no line to you is
+not sent to you; read it with `note list`. When your own context flows to
+another terminal, the block names it and how to hand work to it; that is never
+done for you.
+
+```bash
+cate canvas area list                    # * marks the area you are in
+cate canvas note list                    # every note on your canvas
+cate canvas note add "Auth now goes through middleware/auth.ts"
+cate canvas note edit <id> "New text"    # ids from note list, unique prefixes work
+cate canvas note remove <id>
+cate canvas skill list                   # every skill on your canvas
+cate canvas skill add <name>             # one installed in this workspace
+cate canvas skill remove <id>            # off the canvas, still installed
+```
+
+A note or skill you add lands next to your terminal; a note is signed with your
+panel's title. It reaches other agents only once a person draws a line from it. Add a
+note for a decision or finding people should keep in mind; do not narrate routine progress in notes.
+
 ## Reading terminals
 
 ```bash

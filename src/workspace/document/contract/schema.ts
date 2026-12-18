@@ -1,4 +1,4 @@
-// The workspace document: panel records, windows and their dock trees,
+// The workspace document: panel records, windows and the panels in them,
 // canvases, relations and worktree metadata. The runtime holds it; every
 // client mirrors it. All ids are created by the sender of the op that
 // introduces them (crypto.randomUUID() on clients).
@@ -15,6 +15,9 @@ export type SplitId = string
 export type RelationId = string
 export type WorktreeId = string
 export type ClientId = string
+export type AreaId = string
+export type NoteId = string
+export type CanvasSkillId = string
 
 /** The id of the one main window every document has. */
 export const MAIN_WINDOW: WindowId = 'main'
@@ -41,12 +44,14 @@ export interface PanelRecord {
   fields: JsonObject
 }
 
+/** A window holds a list of panels; how they are arranged (stacks, splits,
+ *  tab order) is each client's own window layout (`client/document`). */
 export interface DocWindow {
   id: WindowId
   kind: 'main' | 'detached'
-  /** Null only for an empty main window; a detached window is removed when
-   *  its last panel leaves. */
-  dock: DockNode | null
+  /** Empty only for the main window; a detached window is removed when its
+   *  last panel leaves. */
+  panels: PanelId[]
 }
 
 /** One node on a canvas: a mini dock at a rect. */
@@ -57,21 +62,83 @@ export interface CanvasNode {
   dock: DockNode
 }
 
-/** A canvas: its nodes, placed with `workspace/canvas` geometry. */
+/** A titled region of a canvas. What is in it is derived from position
+ *  (`areaAt`, `workspace/canvas`), never stored. */
+export interface CanvasArea {
+  id: AreaId
+  rect: Rect
+  title: string
+  /** A worktree palette color; absent draws the worktree's or a neutral one. */
+  color?: string
+  /** New panels created inside start in this worktree. */
+  worktreeId?: WorktreeId
+}
+
+/** A short text on a canvas. */
+export interface CanvasNote {
+  id: NoteId
+  rect: Rect
+  text: string
+  /** A worktree palette color; absent draws the default note color. */
+  color?: string
+  /** Who wrote it: a person's device name or an agent's panel title. */
+  author?: string
+}
+
+/** A skill on a canvas, for the agents it is connected to. Only its name is
+ *  kept; its files are the workspace's (`workspace/skills`). */
+export interface CanvasSkill {
+  id: CanvasSkillId
+  rect: Rect
+  /** The skill's folder in `.cate/skills/`. */
+  name: string
+  /** A worktree palette color; absent draws the default one. */
+  color?: string
+}
+
+/** The kinds of canvas item and each one's record: what a canvas holds besides
+ *  its nodes (`items.ts` handles them alike). */
+export interface CanvasItems {
+  area: CanvasArea
+  note: CanvasNote
+  skill: CanvasSkill
+}
+export type CanvasItemKind = keyof CanvasItems
+export type CanvasItem = { [K in CanvasItemKind]: { kind: K; item: CanvasItems[K] } }[CanvasItemKind]
+
+/** A canvas: its nodes, placed with `workspace/canvas` geometry, its areas,
+ *  its notes and its skills. */
 export interface CanvasModel {
   id: CanvasId
   /** In creation order: the last node is the newest. Stacking order is
    *  client state. */
   nodes: Record<NodeId, CanvasNode>
+  areas: Record<AreaId, CanvasArea>
+  notes: Record<NoteId, CanvasNote>
+  skills: Record<CanvasSkillId, CanvasSkill>
 }
 
 export type RelationSide = 'top' | 'right' | 'bottom' | 'left'
 export const RELATION_SIDES: readonly RelationSide[] = ['top', 'right', 'bottom', 'left']
 
-export interface PanelRelation {
+/** An area's junctions: what flows into the area, and what flows out. */
+export type AreaPort = 'in' | 'out'
+export const AREA_PORTS: readonly AreaPort[] = ['in', 'out']
+
+/** What a relation can start or end at. */
+export type RelationEnd =
+  | { kind: 'panel'; id: PanelId }
+  | { kind: 'note'; id: NoteId }
+  | { kind: 'skill'; id: CanvasSkillId }
+  | { kind: 'area'; id: AreaId; port: AreaPort }
+
+/** Context flows from `from` to `to`. */
+export interface Relation {
   id: RelationId
-  fromPanelId: PanelId
-  toPanelId: PanelId
+  from: RelationEnd
+  to: RelationEnd
+  /** Sides of a panel, note or skill the curve leaves and enters by; a port has its
+   *  own. */
   fromSide?: RelationSide
   toSide?: RelationSide
   /** Canvas-space point the drawn curve passes through at its midpoint. */
@@ -98,7 +165,7 @@ export interface WorkspaceDocument {
   /** `MAIN_WINDOW` always exists. */
   windows: Record<WindowId, DocWindow>
   canvases: Record<CanvasId, CanvasModel>
-  relations: Record<RelationId, PanelRelation>
+  relations: Record<RelationId, Relation>
   worktrees: Record<WorktreeId, WorktreeMeta>
 }
 
@@ -106,7 +173,7 @@ export interface WorkspaceDocument {
 export function createDocument(): WorkspaceDocument {
   return {
     panels: {},
-    windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: null } },
+    windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: [] } },
     canvases: {},
     relations: {},
     worktrees: {},

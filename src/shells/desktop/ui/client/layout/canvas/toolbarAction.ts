@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'react'
 
-export type CanvasToolbarAction = 'openWorktreeMenu' | 'toggleCanvasToolbar'
+export type CanvasToolbarAction = 'openWorktreeMenu' | 'openSkillsMenu' | 'toggleCanvasToolbar'
 const EVENT = 'canvas-toolbar-action'
 interface ToolbarRequest { action: CanvasToolbarAction; canvasPanelId: string }
 

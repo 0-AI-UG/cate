@@ -5,11 +5,11 @@
 // (the canvas view's pan, zoom and node moves, a panel type's driver).
 
 import { clientIdentity } from '@client/connections'
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { clientStateFor, documentStoreFor, windowLayoutsFor } from '@client/document'
 import { createPanel, newId, panelDefinition } from '@client/host'
 import { applyTheme } from '../../kernel/interaction'
 import { BUILT_IN_THEMES } from '@kernel/interaction/contract'
-import { documentOrder, type DocChange, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
+import { documentOrder, type DocChange, type DockNode, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Point } from '@workspace/canvas/contract'
 import { clientApp } from '../app'
 import { openLocalFolder, selectWorkspace } from '../navigation'
@@ -44,6 +44,8 @@ export interface ClientE2E {
   /** Creates a panel as a new node on the active canvas at exactly `origin`. */
   createOnCanvas(type: string, origin?: Point, options?: Record<string, unknown>): { panelId: string; nodeId: string } | null
   document(workspaceId?: string): WorkspaceDocument | null
+  /** This client's layout of a window it draws (null for one it does not). */
+  windowLayout(windowId: string, workspaceId?: string): DockNode | null
   /** Proposes one document change through the client's mirror. */
   propose(change: DocChange, workspaceId?: string): { ok: boolean }
   /** One runtime capability method over the workspace's connection. */
@@ -149,6 +151,10 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
     document: (workspaceId) => {
       const id = workspaceId ?? selected()
       return (id && documentStoreFor(id)?.getSnapshot()) || null
+    },
+    windowLayout: (windowId, workspaceId) => {
+      const id = workspaceId ?? selected()
+      return (id && windowLayoutsFor(id)?.layoutOf(windowId)) || null
     },
     propose(change, workspaceId) {
       const id = workspaceId ?? selected()

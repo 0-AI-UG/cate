@@ -1,6 +1,7 @@
 // Document-derived views for canvas, dock and drag specs. They read the
 // client's document mirror (`__cateE2E.document()`), which is the state the
-// old `dockDebug` / `canvasDebug` hooks summarized.
+// old `dockDebug` / `canvasDebug` hooks summarized, and the page's own
+// layouts of the windows it draws (`__cateE2E.windowLayout()`).
 
 import type { Page } from 'playwright'
 
@@ -14,20 +15,24 @@ export interface Where {
   windowId?: string
   canvasId?: string
   nodeId?: string
-  stackId: string
+  /** Null for a panel of a window this page does not draw. */
+  stackId: string | null
 }
 
 export interface Layout {
-  windows: { id: string; kind: string; dock: DockTree | null }[]
+  /** `dock` is this page's layout of the window, null when it does not draw it. */
+  windows: { id: string; kind: string; panels: string[]; dock: DockTree | null }[]
   canvases: { id: string; nodes: { id: string; dock: DockTree; rect: { origin: { x: number; y: number }; size: { width: number; height: number } } }[] }[]
   places: Record<string, Where>
 }
 
-/** Every window dock, every canvas node, and where each panel sits. */
+/** Every window and its dock as this page draws it, every canvas node, and
+ *  where each panel sits. */
 export async function layout(page: Page, workspaceId?: string): Promise<Layout> {
   return page.evaluate((ws) => {
-    const doc = window.__cateE2E!.document(ws ?? undefined) as unknown as {
-      windows: Record<string, { id: string; kind: string; dock: DockTree | null }>
+    const e2e = window.__cateE2E!
+    const doc = e2e.document(ws ?? undefined) as unknown as {
+      windows: Record<string, { id: string; kind: string; panels: string[] }>
       canvases: Record<string, { id: string; nodes: Record<string, { id: string; dock: DockTree; rect: never }> }>
     } | null
     const places: Record<string, Where> = {}
@@ -37,12 +42,16 @@ export async function layout(page: Page, workspaceId?: string): Promise<Layout> 
       else for (const child of node.children) visit(child, at)
     }
     if (!doc) return { windows: [], canvases: [], places }
-    for (const w of Object.values(doc.windows)) visit(w.dock, { kind: 'window', windowId: w.id })
+    const windows = Object.values(doc.windows).map((w) => ({ ...w, dock: e2e.windowLayout(w.id, ws ?? undefined) as DockTree | null }))
+    for (const w of windows) {
+      for (const p of w.panels) places[p] = { kind: 'window', windowId: w.id, stackId: null }
+      visit(w.dock, { kind: 'window', windowId: w.id })
+    }
     for (const c of Object.values(doc.canvases)) {
       for (const n of Object.values(c.nodes)) visit(n.dock, { kind: 'canvas', canvasId: c.id, nodeId: n.id })
     }
     return {
-      windows: Object.values(doc.windows),
+      windows,
       canvases: Object.values(doc.canvases).map((c) => ({ id: c.id, nodes: Object.values(c.nodes) })),
       places,
     }
@@ -53,7 +62,7 @@ export async function whereIs(page: Page, panelId: string): Promise<Where | null
   return (await layout(page)).places[panelId] ?? null
 }
 
-/** Panels of every stack in the main window's dock, in tree order. */
+/** Panels of every stack in the page's layout of the main window, in tree order. */
 export async function mainWindowStacks(page: Page): Promise<string[][]> {
   const { windows } = await layout(page)
   const main = windows.find((w) => w.kind === 'main')

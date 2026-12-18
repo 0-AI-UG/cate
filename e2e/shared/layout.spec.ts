@@ -1,7 +1,8 @@
-// Shared workspace, layout: canvases, nodes, stacks, the dock, detached
-// windows, renames, relations, worktrees and undo all live in the document,
-// so a change from one client shows in the other. Presentation (zoom,
-// viewport, active tab) stays per client.
+// Shared workspace, layout: canvases, nodes, canvas node stacks, which
+// panels each window holds, detached windows, renames, relations, worktrees
+// and undo all live in the document, so a change from one client shows in
+// the other. Presentation (zoom, viewport, active tab, how a window's panels
+// are split) stays per client.
 
 import { test, expect } from '@playwright/test'
 import { layout, type DockTree } from '../fixtures/canvas-helpers'
@@ -64,29 +65,21 @@ describeShared('layout', (pair) => {
     await expect(a.page.locator(`[data-node-id="${first.nodeId}"] [data-tab-panel-id]`)).toHaveCount(2)
   })
 
-  test('a dock split made in A shows in B, and B\'s ratio change shows in A', async () => {
+  test('a panel A adds to the main window joins B\'s dock; splits and ratios stay per client', async () => {
     const { a, b } = pair()
     const root = await mainDock(a)
-    const splitId = crypto.randomUUID()
-    const panelId = await a.page.evaluate(({ beside, splitId }) => window.__cateE2E!.createPanel('terminal', {
-      at: { to: 'split', dock: { windowId: 'main' }, beside, side: 'right', stackId: crypto.randomUUID(), splitId },
-    }), { beside: root.id, splitId })
+    // A places it beside its whole dock: a split in A's own layout only.
+    const panelId = await a.page.evaluate(({ beside }) => window.__cateE2E!.createPanel('terminal', {
+      at: { to: 'window', windowId: 'main' }, spot: { to: 'split', beside, side: 'right' },
+    }), { beside: root.id })
     expect(panelId).toBeTruthy()
-    await expect.poll(async () => stacksOf(await mainDock(b)).length).toBe(2)
+    await expect.poll(async () => stacksOf(await mainDock(a)).length).toBe(2)
     await expect(b.page.locator(`[data-dock-window="main"] [data-tab-panel-id="${panelId}"]`)).toBeVisible({ timeout: 15_000 })
+    expect(stacksOf(await mainDock(b))).toHaveLength(1)
 
-    await propose(b, { kind: 'setSplitRatio', splitId, ratios: [0.7, 0.3] })
-    await expect.poll(async () => {
-      const dock = await mainDock(a)
-      return dock.kind === 'split' ? dock.ratios : null
-    }).toEqual([0.7, 0.3])
-
-    // Moving a canvas node into the dock from B.
+    // Moving a canvas node into the main window from B.
     const node = await seedShared(pair(), a, 'terminal', { x: 1400, y: 1500 })
-    const rightStack = stacksOf(await mainDock(b)).findIndex((s) => s.includes(panelId!))
-    const dock = await mainDock(b)
-    const stackId = dock.kind === 'split' ? (dock.children[rightStack] as { id: string }).id : dock.id
-    await propose(b, { kind: 'placePanel', id: node.panelId, at: { to: 'stack', dock: { windowId: 'main' }, stackId } })
+    await propose(b, { kind: 'placePanel', id: node.panelId, at: { to: 'window', windowId: 'main' } })
     await expect.poll(async () => (await place(a, node.panelId))?.kind).toBe('window')
     await expect(a.page.locator(`[data-node-id="${node.nodeId}"]`)).toHaveCount(0)
 
@@ -101,18 +94,20 @@ describeShared('layout', (pair) => {
     for (const side of ['right', 'bottom', 'right', 'bottom'] as const) {
       const root = await mainDock(a)
       const id = await a.page.evaluate(({ beside, side }) => window.__cateE2E!.createPanel('terminal', {
-        at: { to: 'split', dock: { windowId: 'main' }, beside, side, stackId: crypto.randomUUID(), splitId: crypto.randomUUID() },
+        at: { to: 'window', windowId: 'main' }, spot: { to: 'split', beside, side },
       }), { beside: root.id, side })
       added.push(id!)
     }
-    await expect.poll(async () => stacksOf(await mainDock(b)).length).toBe(5)
+    await expect.poll(async () => stacksOf(await mainDock(a)).length).toBe(5)
+    // B has them too, arranged its own way.
+    for (const id of added) await expect.poll(async () => (await place(b, id))?.stackId).toBeTruthy()
     for (const c of [a, b]) {
       const canvas = await c.page.evaluate(() => window.__cateE2E!.activeCanvasPanelId())
       const bar = c.page.locator(`[data-dock-stack-id]:has(> .dock-tab-bar [data-tab-panel-id="${canvas}"]) > .dock-tab-bar`)
       await expect(bar).toHaveClass(/dock-tab-bar-floating/, { timeout: 15_000 })
     }
     await propose(a, { kind: 'removePanels', ids: added })
-    await expect.poll(async () => stacksOf(await mainDock(b)).length).toBe(1)
+    await expect.poll(async () => stacksOf(await mainDock(a)).length).toBe(1)
   })
 
   test('a second canvas made in A appears in B\'s dock; removing it in B removes it in A', async () => {
@@ -140,7 +135,7 @@ describeShared('layout', (pair) => {
     const windowId = crypto.randomUUID()
     const beforeA = a.app.electronApp.windows().length
     const beforeB = b.app.electronApp.windows().length
-    await propose(a, { kind: 'placePanel', id: panelId, at: { to: 'window', windowId, stackId: crypto.randomUUID() } })
+    await propose(a, { kind: 'placePanel', id: panelId, at: { to: 'window', windowId } })
     for (const c of [a, b]) await expect.poll(async () => (await doc(c))?.windows[windowId]?.kind).toBe('detached')
     await expect.poll(() => a.app.electronApp.windows().length, { timeout: 15_000 }).toBe(beforeA + 1)
     await expect.poll(() => b.app.electronApp.windows().length, { timeout: 15_000 }).toBe(beforeB + 1)
@@ -159,8 +154,8 @@ describeShared('layout', (pair) => {
     const term = await seedShared(pair(), a, 'terminal', { x: 900, y: 2200 })
     const editor = await seedShared(pair(), b, 'editor', { x: 1700, y: 2200 })
     const id = crypto.randomUUID()
-    await propose(a, { kind: 'addRelation', relation: { id, fromPanelId: term.panelId, toPanelId: editor.panelId } })
-    await expect.poll(async () => (await doc(b))?.relations[id]?.toPanelId).toBe(editor.panelId)
+    await propose(a, { kind: 'addRelation', relation: { id, from: { kind: 'panel', id: editor.panelId }, to: { kind: 'panel', id: term.panelId } } })
+    await expect.poll(async () => (await doc(b))?.relations[id]?.from.id).toBe(editor.panelId)
     // The editor is now shared with the agent in the terminal, for both.
     await expect.poll(async () => !!(await snapshot<{ connectedDraft: unknown }>(b, editor.panelId))?.connectedDraft, { timeout: 15_000 }).toBe(true)
 

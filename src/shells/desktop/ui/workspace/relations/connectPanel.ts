@@ -1,43 +1,43 @@
-// "Connect to": the panels a panel can connect to, as a submenu of its panel
-// menu and as the menu a click on its port opens. The keyboard-friendly
-// alternative to dragging a connection. Offered only when there is a panel to
-// connect to.
+// "Connect to": the panels and skills a panel, item or area port can connect to, as a
+// submenu of a panel's menu and as the menu a click on a port opens. The
+// keyboard-friendly alternative to dragging a connection, and the way for a
+// docked panel. Offered only when there is something to connect to.
 
 import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
-import { addRelation } from './actions'
+import type { RelationEnd } from '@workspace/document/contract'
+import { connect } from './actions'
 import { relationUiPort } from './port'
-import { canConnectFrom, connectTargets } from './rules'
+import { connectTargets } from './rules'
 
 const TARGET = 'connect:'
 
-/** The panels `sourcePanelId` can connect to, as menu rows. */
-function targetItems(workspaceId: string, sourcePanelId: string): ContextMenuItem[] {
-  if (!canConnectFrom(workspaceId, sourcePanelId)) return []
-  return connectTargets(workspaceId, sourcePanelId).map((panel) => ({ id: `${TARGET}${panel.id}`, label: panel.title }))
+/** What `end` can connect to, as menu rows. */
+function targetItems(workspaceId: string, end: RelationEnd): ContextMenuItem[] {
+  return connectTargets(workspaceId, end).map((target) => ({ id: `${TARGET}${JSON.stringify(target.end)}`, label: target.label }))
 }
 
 /** "Connect to" with the targets as its submenu; none without targets. */
-export function connectMenuItems(workspaceId: string, sourcePanelId: string): ContextMenuItem[] {
-  const submenu = targetItems(workspaceId, sourcePanelId)
+export function connectMenuItems(workspaceId: string, end: RelationEnd): ContextMenuItem[] {
+  const submenu = targetItems(workspaceId, end)
   return submenu.length > 0 ? [{ label: 'Connect to', submenu }] : []
 }
 
 /** Connects to a picked row of `connectMenuItems`; false for any other id. */
-export function runConnectMenuItem(workspaceId: string, sourcePanelId: string, id: string): boolean {
+export function runConnectMenuItem(workspaceId: string, end: RelationEnd, id: string): boolean {
   if (!id.startsWith(TARGET)) return false
-  addRelation(workspaceId, sourcePanelId, id.slice(TARGET.length))
+  connect(workspaceId, end, JSON.parse(id.slice(TARGET.length)) as RelationEnd)
   return true
 }
 
 /** Whether a click on the port has anything to offer. */
-export function hasConnectTargets(workspaceId: string, sourcePanelId: string): boolean {
-  return targetItems(workspaceId, sourcePanelId).length > 0
+export function hasConnectTargets(workspaceId: string, end: RelationEnd): boolean {
+  return connectTargets(workspaceId, end).length > 0
 }
 
 /** The targets as a menu under `anchor` (the port); connects to the pick. */
-export async function connectPanelToExisting(workspaceId: string, sourcePanelId: string, anchor?: MenuAnchor): Promise<void> {
-  const items = targetItems(workspaceId, sourcePanelId)
+export async function connectToExisting(workspaceId: string, end: RelationEnd, anchor?: MenuAnchor): Promise<void> {
+  const items = targetItems(workspaceId, end)
   if (items.length === 0) return
   const id = await relationUiPort().showMenu(items, { anchor })
-  if (id) runConnectMenuItem(workspaceId, sourcePanelId, id)
+  if (id) runConnectMenuItem(workspaceId, end, id)
 }

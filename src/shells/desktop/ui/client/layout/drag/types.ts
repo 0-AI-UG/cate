@@ -1,7 +1,8 @@
 // Shapes of the drag system. The runtime reducer turns DragEvents into a new
 // DragState plus DragEffects; the dispatcher (useDragOp) runs the effects.
-// A drag names panels, stacks, nodes and canvases by id in one workspace; the
-// document is the only placement state, so a drop is one document op.
+// A drag names panels, stacks, nodes and canvases by id in one workspace. A
+// window's stacks are this client's window layout; a node's are the
+// document's.
 
 import type { Point, Size } from '@workspace/canvas/contract'
 import type { DockRef, PanelId, SplitSide, StackId } from '@workspace/document/contract'

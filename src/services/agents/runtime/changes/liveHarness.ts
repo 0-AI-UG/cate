@@ -10,6 +10,7 @@ import { stripVTControlCharacters } from 'node:util'
 import type { AgentId } from '../../contract'
 import { createAgentHooks } from '../hooks/agentHooks'
 import { createAgentChangesStore } from './store'
+import { createGitHost } from '@workspace/repository/runtime'
 
 export const LIVE_AGENT_CHANGES = process.env.CATE_LIVE_AGENT_CLIS === '1'
 
@@ -150,7 +151,8 @@ export async function createLiveChangeFixture(agentId: AgentId, baseEnv: Record<
   const cwd = path.join(directory, 'repo')
   const historyDir = path.join(directory, 'history')
   await mkdir(cwd)
-  const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: historyDir })
+  const { patchHistory } = createGitHost({ env: () => baseEnv, resolveDir: (dir) => dir ?? cwd, addCheckout: () => undefined, removeCheckout: () => undefined })
+  const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: historyDir, patchHistory })
   const terminalId = `live-${agentId}-${randomUUID()}`
   const panelId = `panel-${terminalId}`
   const posts: Array<{ route: string; body: unknown }> = []
@@ -195,14 +197,14 @@ export async function createLiveChangeFixture(agentId: AgentId, baseEnv: Record<
           await writeFile(path.join(directory, 'hook-posts.json'), JSON.stringify(posts, null, 2), { mode: 0o600 })
           console.info(`[live agent changes] fixture retained: ${directory}`)
         }
-        else await rm(directory, { recursive: true, force: true })
+        else await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       },
     }
   } catch (error) {
     proxy.closeAllConnections()
     proxy.close()
     hooks.dispose()
-    await rm(directory, { recursive: true, force: true })
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     throw error
   }
 }

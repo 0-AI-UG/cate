@@ -17,20 +17,35 @@ const shown = (records: StoredAgentChange[]) => records.map((record) => ({
   panelIds: record.panelId ? [record.panelId] : [],
 }))
 
+const patch = (file: string, after = 'new') => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-old\n+${after}\n`
 
 // Deliberately provider-shaped fixtures, not generated from our normalizer.
+// `start` is the payload announcing the call, for the CLIs that send one.
 const adapters = [
-  { id: 'claude-code', tool: 'Edit', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'Edit', tool_input: input, tool_response: output }) },
-  { id: 'codex', tool: 'apply_patch', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'apply_patch', tool_input: input, tool_response: output }) },
-  { id: 'opencode', tool: 'edit', wrap: (input: unknown, output: unknown, session: string, call: string) => ({ type: 'message.part.updated', sessionID: session, part: { type: 'tool', tool: 'edit', callID: call, state: { status: 'completed', input, metadata: output } } }) },
+  { id: 'claude-code', tool: 'Edit',
+    lifecycle: (start: boolean, session: string) => ({ hook_event_name: start ? 'UserPromptSubmit' : 'Stop', session_id: session }),
+    start: (input: unknown, session: string, call: string) => ({ hook_event_name: 'PreToolUse', session_id: session, tool_use_id: call, tool_name: 'Edit', tool_input: input }),
+    wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'Edit', tool_input: input, tool_response: output }) },
+  { id: 'codex', tool: 'apply_patch',
+    lifecycle: (start: boolean, session: string) => ({ hook_event_name: start ? 'UserPromptSubmit' : 'Stop', session_id: session }),
+    start: (input: unknown, session: string, call: string) => ({ hook_event_name: 'PreToolUse', session_id: session, tool_use_id: call, tool_name: 'apply_patch', tool_input: input }),
+    wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'apply_patch', tool_input: input, tool_response: output }) },
+  { id: 'opencode', tool: 'edit',
+    lifecycle: (start: boolean, session: string) => ({ type: 'session.status', sessionID: session, status: { type: start ? 'busy' : 'idle' } }),
+    start: undefined,
+    wrap: (input: unknown, output: unknown, session: string, call: string) => ({ type: 'message.part.updated', sessionID: session, part: { type: 'tool', tool: 'edit', callID: call, state: { status: 'completed', input, metadata: output } } }) },
 ] as const
 let directory: string
 let hooks: ReturnType<typeof createAgentHooks>
+let patches: string[]
 beforeEach(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), 'cate-capture-regression-'))
-  hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: path.join(directory, 'history') })
+  patches = []
+  const patchHistory = { snapshot: async () => patches.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() }
+  hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: path.join(directory, 'history'), patchHistory })
   hooks.registerChangeTerminal('one', { cwd: '/repo', panelId: 'panel-one' })
   hooks.registerChangeTerminal('two', { cwd: '/repo', panelId: 'panel-two' })
+  await hooks.listChanges('/repo')
 })
 afterEach(async () => { hooks.dispose(); await rm(directory, { recursive: true, force: true }) })
 async function post(agentId: AgentId, payload: unknown, terminalId = 'one') {
@@ -40,34 +55,36 @@ async function post(agentId: AgentId, payload: unknown, terminalId = 'one') {
 }
 
 describe.each(adapters)('$id capture contract', (adapter) => {
+  /** One turn of `session` in which a tool call changed the checkout by `written`. */
+  async function turn(session: string, written: string, { terminal = 'one', call = 'call', extra = {} as Record<string, unknown> } = {}) {
+    const input = { file_path: 'same.ts', old_string: 'old', new_string: 'new' }
+    await post(adapter.id, { ...adapter.lifecycle(true, session), ...extra }, terminal)
+    if (adapter.start) await post(adapter.id, { ...adapter.start(input, session, call), ...extra }, terminal)
+    patches.push(written)
+    await post(adapter.id, { ...adapter.wrap(input, { privateMetadata: 'DO_NOT_PERSIST' }, session, call), ...extra }, terminal)
+    await post(adapter.id, { ...adapter.lifecycle(false, session), ...extra }, terminal)
+    await hooks.listChanges('/repo')
+  }
+
   it('tracks successive turn boundaries without merging reused tool-call IDs', async () => {
-    const lifecycle = (start: boolean) => adapter.id === 'opencode'
-      ? { type: 'session.status', sessionID: 'session', status: { type: start ? 'busy' : 'idle' } }
-      : { hook_event_name: start ? 'UserPromptSubmit' : 'Stop', session_id: 'session' }
-    for (const text of ['first', 'second']) {
-      await post(adapter.id, lifecycle(true))
-      if (adapter.id === 'opencode') await post(adapter.id, lifecycle(true))
-      await post(adapter.id, adapter.wrap({ file_path: 'same.ts', old_string: 'old', new_string: text }, {}, 'session', 'same-call-id'))
-      await post(adapter.id, lifecycle(false))
-    }
+    await turn('session', patch('same.ts', 'first'))
+    await turn('session', patch('same.ts', 'second'))
     const records = await hooks.listChanges('/repo')
     expect(records).toHaveLength(2)
     expect(new Set(records.map((record) => record.turnId)).size).toBe(2)
     expect(records.every((record) => !record.turnId.startsWith('unscoped:'))).toBe(true)
+    expect(records.every((record) => adapter.start ? record.tool === adapter.tool : record.tool === undefined)).toBe(true)
   })
 
-  it('keeps successful edits isolated by session/panel/turn, deduplicates retries, and persists only change data', async () => {
-    const input = { file_path: 'shared.ts', old_string: 'before', new_string: 'after' }
-    const first = { ...adapter.wrap(input, { privateMetadata: 'DO_NOT_PERSIST' }, 'session-one', 'call'), turn_id: 'turn-one', prompt: 'DO_NOT_PERSIST' }
-    await Promise.all([post(adapter.id, first), post(adapter.id, { ...adapter.wrap({ ...input, new_string: 'other-agent' }, {}, 'session-two', 'call'), turn_id: 'turn-one' }, 'two')])
-    await post(adapter.id, first)
-    await post(adapter.id, { ...adapter.wrap({ ...input, new_string: 'next-turn' }, {}, 'session-one', 'call'), turn_id: 'turn-two' })
+  it('keeps changes isolated by session and panel, and persists only change data', async () => {
+    await turn('session-one', patch('shared.ts'), { extra: { prompt: 'DO_NOT_PERSIST' } })
+    await turn('session-two', patch('shared.ts', 'other-agent'), { terminal: 'two' })
     const records = await hooks.listChanges('/repo')
-    expect(records).toHaveLength(3)
-    const own = filterAgentChanges(shown(records), { agentId: adapter.id, panelId: 'panel-one', turnId: 'turn-one' })
+    expect(records).toHaveLength(2)
+    const own = filterAgentChanges(shown(records), { agentId: adapter.id, panelId: 'panel-one' })
     expect(own).toHaveLength(1)
-    expect(own[0]).toMatchObject({ sessionId: 'session-one', files: [{ path: 'shared.ts', coverage: 'fragment', additions: 1, deletions: 1 }] })
-    expect(own[0].files[0].hunks.flatMap((h) => h.lines.map((l) => l.text))).toEqual(['before', 'after'])
+    expect(own[0]).toMatchObject({ sessionId: 'session-one', files: [{ path: 'shared.ts', coverage: 'patch', additions: 1, deletions: 1 }] })
+    expect(own[0].files[0].hunks.flatMap((h) => h.lines.map((l) => l.text))).toEqual(['old', 'new'])
     expect(filterAgentChanges(shown(records), { panelId: 'panel-two' })).toHaveLength(1)
     expect(await createAgentChangesStore(path.join(directory, 'history')).list('/repo')).toEqual(records)
     expect(await hooks.listChanges('/other-repo')).toEqual([])
@@ -76,33 +93,24 @@ describe.each(adapters)('$id capture contract', (adapter) => {
     }
   })
 
-  it('rejects unsuccessful, out-of-workspace and sessionless changes', async () => {
-    const input = { file_path: 'a.ts', old_string: 'a', new_string: 'b' }
-    for (const output of [{ is_error: true }, { success: false }, { status: 'failed' }, { status: 'declined' }]) await post(adapter.id, adapter.wrap(input, output, 'session', JSON.stringify(output)))
-    await post(adapter.id, adapter.wrap({ ...input, file_path: '../outside.ts' }, {}, 'session', 'outside'))
-    await post(adapter.id, adapter.wrap(input, {}, '', 'sessionless'))
+  it('opens no span for sessionless posts', async () => {
+    await turn('', patch('a.ts'))
     expect(await hooks.listChanges('/repo')).toEqual([])
   })
 
-  it('captures structured before/after patches and marks missing before-images as unavailable', async () => {
-    await post(adapter.id, adapter.wrap({ file_path: 'unknown.ts', content: 'new contents' }, {}, 'session', 'write'))
-    await post(adapter.id, adapter.wrap({}, { content: [{ type: 'diff', path: 'exact.ts', oldText: 'old\nunchanged\n', newText: 'new\nunchanged\n' }] }, 'session', 'exact'))
-    const files = (await hooks.listChanges('/repo')).flatMap((r) => r.files)
-    expect(files.find((file) => file.path === 'unknown.ts')).toMatchObject({ coverage: 'unavailable', hunks: [], additions: 0, deletions: 0 })
-    const exact = files.find((file) => file.path === 'exact.ts')!
-    expect(exact).toMatchObject({ coverage: 'patch', additions: 1, deletions: 1 })
-    expect(exact.hunks.flatMap((h) => h.lines).filter((l) => l.kind === 'context').map((l) => l.text)).toContain('unchanged')
-  })
-
-  if (adapter.id !== 'opencode') it.skipIf(process.platform === 'win32')('runs the materialized stdin bridge through HTTP to durable capture', async () => {
+  if (adapter.start) it.skipIf(process.platform === 'win32')('runs the materialized stdin bridge through HTTP to durable capture', async () => {
     const calls: Array<[string, AgentToolCall]> = []
     hooks.onToolCall((terminalId, call) => calls.push([terminalId, call]))
     const env = await hooks.envForPty('one', { PATH: process.env.PATH ?? '' })
     const endpoint = await hooks.endpoint()
-    await new Promise<void>((resolve, reject) => {
+    const bridge = (payload: unknown) => new Promise<void>((resolve, reject) => {
       const child = execFile(path.join(endpoint.dir, `cate-hook-bridge-${adapter.id}`), [], { env, timeout: 10000 }, (error) => error ? reject(error) : resolve())
-      child.stdin!.end(JSON.stringify(adapter.wrap({ file_path: 'bridge.ts', old_string: 'a', new_string: 'b' }, {}, 'bridge-session', 'bridge-call')))
+      child.stdin!.end(JSON.stringify(payload))
     })
+    const input = { file_path: 'bridge.ts', old_string: 'a', new_string: 'b' }
+    await bridge(adapter.start(input, 'bridge-session', 'bridge-call'))
+    patches.push(patch('bridge.ts'))
+    await bridge(adapter.wrap(input, {}, 'bridge-session', 'bridge-call'))
     expect((await hooks.listChanges('/repo')).flatMap((record) => record.files)).toMatchObject([{ path: 'bridge.ts', additions: 1, deletions: 1 }])
     // The same call is the panel's chat step, named by the file.
     expect(calls.map(([terminalId, call]) => [terminalId, agentStepOf(call, '/repo', 't')])).toEqual([['one', { tool: adapter.tool, subject: 'bridge.ts', at: 't' }]])
@@ -116,22 +124,27 @@ it('preserves provider-specific multiline, multi-edit, create, delete and Codex 
   expect(filesFromTool('/repo', 'apply_patch', '*** Begin Patch\n*** Update File: a.ts\n@@\n-old\n+new\n*** Add File: b.ts\n+created\n*** End Patch')[1]).toMatchObject({ path: 'b.ts', additions: 1, coverage: 'fragment' })
 })
 
-it('executes the generated OpenCode plugin and retains child-session linkage', async () => {
+it('executes the generated OpenCode plugin and gives a subagent\'s writes to its parent\'s turn', async () => {
   await hooks.prepareWorkspace(directory, { opencode: 'on' })
   const env = await hooks.envForPty('one', { PATH: process.env.PATH ?? '' })
   const plugin = await readFile(path.join(directory, '.opencode/plugin/cate-hook.js'), 'utf8')
+  const status = (type: string) => `await bridge.event({ event: { type: 'session.status', properties: { sessionID: 'parent', status: { type: '${type}' } } } });`
   const script = `
     const { CateHookBridge } = await import(${JSON.stringify('data:text/javascript;base64,' + Buffer.from(plugin).toString('base64'))});
     const bridge = await CateHookBridge();
+    ${status('busy')}
     await bridge.event({ event: { type: 'session.created', properties: { info: { id: 'child', parentID: 'parent' } } } });
     await bridge.event({ event: { type: 'message.part.updated', properties: { part: { sessionID: 'child', type: 'tool', tool: 'edit', callID: 'edit', state: { status: 'completed', input: { filePath: 'plugin.ts', oldString: 'old', newString: 'new' } } } } } });
     await bridge.event({ event: { type: 'message.part.updated', properties: { part: { sessionID: 'child', type: 'tool', tool: 'bash', callID: 'running', state: { status: 'running', input: { command: 'npm test' } } } } } });
     await bridge.event({ event: { type: 'message.part.updated', properties: { part: { sessionID: 'child', type: 'tool', tool: 'bash', callID: 'refused', state: { status: 'error', input: { command: 'rm -rf build' }, error: 'The user rejected permission to use this specific tool call.' } } } } });
+    ${status('idle')}
   `
   const calls: AgentToolCall[] = []
   hooks.onToolCall((_terminalId, call) => calls.push(call))
+  patches.push(patch('plugin.ts'))
   await new Promise<void>((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', script], { env, timeout: 10000 }, (error) => error ? reject(error) : resolve()))
-  expect(filterAgentChanges(shown(await hooks.listChanges('/repo')), { sessionId: 'parent' })).toMatchObject([{ agentId: 'opencode', sessionId: 'child', parentSessionId: 'parent', files: [{ path: 'plugin.ts', additions: 1, deletions: 1 }] }])
+  await expect.poll(async () => filterAgentChanges(shown(await hooks.listChanges('/repo')), { sessionId: 'parent' }))
+    .toMatchObject([{ agentId: 'opencode', sessionId: 'parent', files: [{ path: 'plugin.ts', additions: 1, deletions: 1 }] }])
   // Steps are the calls that ran: not one still running, nor an errored one
   // (OpenCode's refused calls are errored parts).
   expect(calls.map((call) => agentStepOf(call, '/repo', 't').subject)).toEqual(['plugin.ts'])

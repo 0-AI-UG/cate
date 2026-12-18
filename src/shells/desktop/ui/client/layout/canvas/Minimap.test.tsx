@@ -10,9 +10,10 @@ const h = vi.hoisted(() => ({
     editor: { id: 'editor', type: 'editor', title: 'Files', fields: {} },
     review: { id: 'review', type: 'review', title: 'Review', fields: {} },
   },
+  canvases: {} as WorkspaceDocument['canvases'],
 }))
 vi.mock('../../document', () => ({
-  useDocument: (_ws: string, select: (doc: unknown) => unknown) => select({ panels: h.panels }),
+  useDocument: (_ws: string, select: (doc: unknown) => unknown) => select({ panels: h.panels, canvases: h.canvases, worktrees: {} }),
   useClientState: (_ws: string, select: (state: unknown) => unknown) => select({ activeTabs: {} }),
 }))
 vi.mock('./worktree', () => ({ useWorktreeMembership: () => ({ groups: [], colorById: {} }) }))
@@ -26,7 +27,13 @@ function documentWithNodes(): WorkspaceDocument {
     rect: { origin: { x, y: 0 }, size: { width: 600, height: 400 } },
     dock: { kind: 'stack' as const, id: `stack-${id}`, panels: [panel] },
   })
-  doc.canvases.c = { id: 'c', nodes: { one: node('one', 0, 'editor'), two: node('two', 700, 'review') } }
+  doc.canvases.c = {
+    id: 'c',
+    nodes: { one: node('one', 0, 'editor'), two: node('two', 700, 'review') },
+    areas: { api: { id: 'api', rect: { origin: { x: -100, y: -100 }, size: { width: 3000, height: 800 } }, title: 'API' } },
+    notes: {}, skills: {},
+  }
+  h.canvases = doc.canvases
   return doc
 }
 
@@ -48,6 +55,8 @@ it('colours each node by its active panel type', () => {
     for (const type of ['editor', 'review']) {
       expect(colors.some((style) => style.includes(`var(--panel-${type}, var(--surface-4))`))).toBe(true)
     }
+    // Areas show as outlines behind the nodes.
+    expect(host.querySelector('[data-minimap-area="api"]')).not.toBeNull()
   } finally {
     act(() => root.unmount())
     store.getState().dispose()
