@@ -20,7 +20,7 @@ function storeWith(...ids: string[]): RelationDocument & { doc: WorkspaceDocumen
     store.propose({
       kind: 'addPanel',
       record: { id, type: id.startsWith('surface') ? 'surface' : 'terminal', title: id, fields: {} },
-      at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+      at: { to: 'window', windowId: MAIN_WINDOW },
     })
   }
   return store

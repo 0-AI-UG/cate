@@ -1,7 +1,8 @@
-// The view of one dock of the document: a window's dock, or a canvas node's
-// mini dock (same tree shape). It draws the tree, commits divider moves as
-// `setSplitRatio`, and opens files dropped on it as tabs. A window's dock
-// shows only the stack this client maximized there, if any.
+// The view of one dock: a window's (this client's window layout) or a canvas
+// node's mini dock (in the document), the same tree shape. It draws the tree,
+// commits divider moves (a layout edit in a window, `setSplitRatio` on a
+// node), and opens files dropped on it as tabs. A window's dock shows only
+// the stack this client maximized there, if any.
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
@@ -14,8 +15,8 @@ import {
   type WorkspaceDocument,
 } from '@workspace/document/contract'
 import type { PanelPlacementOptions } from '@panels/framework/contract'
-import { documentStoreFor } from '@client/document'
-import { useClientState, useDocument } from '../../document'
+import { documentStoreFor, windowLayoutsFor } from '@client/document'
+import { useClientState, useDocument, useWindowLayout } from '../../document'
 import { PanelHost } from '../../host/PanelHost'
 import { registerDropZone } from '../drag/registry'
 import { useDockFileDrop } from '../drag/fileDrop'
@@ -66,16 +67,19 @@ export function DockView({
   const key = dockKey(dockProp)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const dock = useMemo(() => dockProp, [key])
-  const selector = useMemo(() => (doc: WorkspaceDocument) => dockOf(doc, dock) ?? null, [dock])
-  const tree = useDocument(workspaceId, selector, sameDockTree)
+  const selector = useMemo(() => (doc: WorkspaceDocument) => (isCanvasDock(dock) ? dockOf(doc, dock) ?? null : null), [dock])
+  const nodeTree = useDocument(workspaceId, selector, sameDockTree)
+  const windowTree = useWindowLayout(workspaceId, isCanvasDock(dock) ? null : dock.windowId)
   const onCanvas = isCanvasDock(dock)
+  const tree = onCanvas ? nodeTree : windowTree
   const soloStackId = useClientState(workspaceId, (s) => (isCanvasDock(dock) ? null : s.maximizedStacks[dock.windowId] ?? null))
   const rootRef = useRef<HTMLDivElement>(null)
 
   const typeOf = useCallback((panelId: string) => documentStoreFor(workspaceId)?.getSnapshot().panels[panelId]?.type, [workspaceId])
   const onRatios = useCallback((splitId: string, ratios: number[]) => {
-    documentStoreFor(workspaceId)?.propose({ kind: 'setSplitRatio', splitId, ratios })
-  }, [workspaceId])
+    if (isCanvasDock(dock)) documentStoreFor(workspaceId)?.propose({ kind: 'setSplitRatio', splitId, ratios })
+    else windowLayoutsFor(workspaceId)?.setRatios(dock.windowId, splitId, ratios)
+  }, [workspaceId, dock])
   const panelRenderer = useCallback(
     (panelId: string) => renderPanel ? renderPanel(panelId) : <PanelHost workspaceId={workspaceId} panelId={panelId} onCanvas={onCanvas} />,
     [renderPanel, workspaceId, onCanvas],
@@ -96,7 +100,9 @@ export function DockView({
 
   const firstStack = tree ? dockStacks(tree)[0] : undefined
   const filePlacement = useCallback((): PanelPlacementOptions => (
-    firstStack ? { at: { to: 'stack', dock, stackId: firstStack.id } } : {}
+    isCanvasDock(dock)
+      ? firstStack ? { at: { to: 'stack', dock, stackId: firstStack.id } } : {}
+      : { at: { to: 'window', windowId: dock.windowId } }
   ), [dock, firstStack])
   const fileDrop = useDockFileDrop(workspaceId, filePlacement)
 

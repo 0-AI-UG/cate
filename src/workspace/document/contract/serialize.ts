@@ -1,11 +1,11 @@
 // document.json: the persisted document. Parsing is strict: a malformed file
 // or any other format is rejected, never repaired or migrated.
 
-import { dockPanels, findStack, visitDock, type DockNode } from './dock'
+import { dockPanels, visitDock, type DockNode } from './dock'
 import { MAIN_WINDOW, type WorkspaceDocument } from './schema'
 import { checkArea, checkDock, checkNote, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect } from './validate'
 
-export const DOCUMENT_FILE_VERSION = 1
+export const DOCUMENT_FILE_VERSION = 2
 
 export interface DocumentFile {
   version: typeof DOCUMENT_FILE_VERSION
@@ -22,7 +22,7 @@ export function parseDocument(text: string): ParseResult {
   } catch (error) {
     return { ok: false, error: `not JSON: ${(error as Error).message}` }
   }
-  if (!isObject(value) || value.version !== DOCUMENT_FILE_VERSION) return { ok: false, error: 'not a version 1 document file' }
+  if (!isObject(value) || value.version !== DOCUMENT_FILE_VERSION) return { ok: false, error: `not a version ${DOCUMENT_FILE_VERSION} document file` }
   const error = validateDocument(value.document)
   if (error) return { ok: false, error }
   return { ok: true, doc: value.document as WorkspaceDocument }
@@ -44,9 +44,17 @@ export function validateDocument(value: unknown): string | null {
   }
 
   const placed = new Set<string>()
+  const placeOne = (panelId: unknown, where: string, onCanvas: boolean): string | null => {
+    if (!isId(panelId)) return `${where}: a panel id is missing`
+    const record = doc.panels[panelId]
+    if (!record) return `${where}: panel ${panelId} does not exist`
+    if (placed.has(panelId)) return `panel ${panelId} is placed twice`
+    if (onCanvas && record.canvasId !== undefined) return `canvas panel ${panelId} is on a canvas`
+    placed.add(panelId)
+    return null
+  }
   const nodeIds = new Set<string>()
-  const place = (tree: DockNode | null, where: string, onCanvas: boolean): string | null => {
-    if (tree === null) return null
+  const placeDock = (tree: DockNode, where: string): string | null => {
     const problem = checkDock(tree)
     if (problem) return `${where}: ${problem}`
     let error: string | null = null
@@ -57,11 +65,8 @@ export function validateDocument(value: unknown): string | null {
     })
     if (error) return error
     for (const panelId of dockPanels(tree)) {
-      const record = doc.panels[panelId]
-      if (!record) return `${where}: panel ${panelId} does not exist`
-      if (placed.has(panelId)) return `panel ${panelId} is placed twice`
-      if (onCanvas && record.canvasId !== undefined) return `canvas panel ${panelId} is on a canvas`
-      placed.add(panelId)
+      const problem = placeOne(panelId, where, true)
+      if (problem) return problem
     }
     return null
   }
@@ -69,15 +74,17 @@ export function validateDocument(value: unknown): string | null {
   const main = doc.windows[MAIN_WINDOW]
   if (!isObject(main) || main.kind !== 'main') return 'the main window is missing'
   for (const [id, window] of Object.entries(doc.windows)) {
-    if (!isObject(window) || window.id !== id) return `window ${id} is malformed`
+    if (!isObject(window) || window.id !== id || !Array.isArray(window.panels)) return `window ${id} is malformed`
     if (window.kind === 'main') {
       if (id !== MAIN_WINDOW) return `window ${id} is not the main window`
-    } else if (window.kind !== 'detached' || window.dock === null) {
-      return `detached window ${id} needs a dock`
+    } else if (window.kind !== 'detached' || window.panels.length === 0) {
+      return `detached window ${id} needs a panel`
     }
-    if (Object.keys(window).some((key) => !['id', 'kind', 'dock'].includes(key))) return `window ${id} has unknown keys`
-    const problem = place(window.dock, `window ${id}`, false)
-    if (problem) return problem
+    if (Object.keys(window).some((key) => !['id', 'kind', 'panels'].includes(key))) return `window ${id} has unknown keys`
+    for (const panelId of window.panels) {
+      const problem = placeOne(panelId, `window ${id}`, false)
+      if (problem) return problem
+    }
   }
 
   const canvasPanels = new Map<string, string>()
@@ -105,7 +112,7 @@ export function validateDocument(value: unknown): string | null {
       if (!isObject(node) || node.id !== nodeId || !isRect(node.rect) || !node.dock) return `node ${nodeId} is malformed`
       if (seenNodes.has(nodeId)) return `node id ${nodeId} is used twice`
       seenNodes.add(nodeId)
-      const problem = place(node.dock, `node ${nodeId}`, true)
+      const problem = placeDock(node.dock, `node ${nodeId}`)
       if (problem) return problem
     }
   }

@@ -598,10 +598,13 @@ the runtime and in every client's mirror.
   document: a panel in the window but not in the layout joins the layout's
   active stack (or where this client's own drop put it); a panel in the
   layout but no longer in the window leaves it, and emptied stacks and
-  splits go. A device with no layout starts with one stack. Splitting,
+  splits go. A device with no layout starts with one stack. A client
+  reconciles and saves only the layouts of the windows it draws. Splitting,
   reordering and resizing in a window are therefore never document ops, and
   every kind of client (the desktop dock, the iOS panel switcher) draws the
-  same list its own way.
+  same list its own way. A placement into a window names the window and,
+  optionally, the panel it goes after in the list; stack ids of windows exist
+  only in client layouts.
 - Canvas node mini docks stay in the document: the canvas is shared space.
 - A canvas is created and removed with its canvas panel and cannot be placed
   on a canvas.
@@ -617,8 +620,8 @@ metadata. Several ops go as one atomic `batch`.
 
 - Ops name what they change by id, never by position.
 - The runtime applies ops one at a time in arrival order. A missing id fails
-  with `gone`. Empty stacks, splits, nodes and windows are removed by the op
-  that emptied them.
+  with `gone`. Empty canvas stacks and splits, nodes and detached windows are
+  removed by the op that emptied them.
 - A removal or replacement that would lose unsaved work fails with `dirty`
   unless `discard` names the panel.
 - Container values and record fields are last write wins.
@@ -1353,7 +1356,7 @@ name; there is no page evaluation.
 | Workspace data, `~/.cate/workspaces/<runtimeId>/` | all workspace state (7.2) |
 | Project `<root>/.cate/` | `skills.json`, `tmp/`, `worktrees/`, `.gitignore`; a skills mirror in each checkout |
 | Machine, `~/.cate/` | runtime installs, the Windows pipe key, the ssh helper |
-| Client device (Electron `userData`, through `DeviceStore`) | `settings.json`, `ui-state.json`, `boot.json`, `workspaces.json`, `known-runtimes.json`, `workspace-views.json`, `device-key.json`, update and analytics state, Chromium partitions, logs |
+| Client device (Electron `userData`, through `DeviceStore`) | `settings.json`, `ui-state.json`, `boot.json`, `workspaces.json`, `known-runtimes.json`, `workspace-views.json`, `window-layouts.json`, `device-key.json`, update and analytics state, Chromium partitions, logs |
 
 Every JSON state file is hand-editable and written through `kernel/state`
 (atomic, fsynced for `0600` files), except the project skill manifests, which

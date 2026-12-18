@@ -47,7 +47,7 @@ function makeSession(record: PanelRecord): ReviewSession {
 async function start(fields: Record<string, Json> = { repoPath: '/repo' }): Promise<void> {
   const record: PanelRecord = { id: 'review', type: 'review', title: 'Review', fields }
   if (!document.get().panels.review) {
-    document.apply({ kind: 'addPanel', record, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+    document.apply({ kind: 'addPanel', record, at: { to: 'window', windowId: MAIN_WINDOW } })
   }
   session = makeSession(document.get().panels.review)
   await session.start()
@@ -181,7 +181,7 @@ it('shows all agents by default and scopes by terminal, conversation, or turn', 
 
 it('scopes to a canvas area: the edits of its panels, following them as they move', async () => {
   const canvas = { canvasId: 'cv', stackId: 'k' }
-  document.apply({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: 'cv', fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+  document.apply({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: 'cv', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
   const at = (nodeId: string, x: number) => ({ to: 'canvas' as const, ...canvas, nodeId, stackId: `k-${nodeId}`, rect: { origin: { x, y: 0 }, size: { width: 100, height: 100 } } })
   document.apply({ kind: 'addPanel', record: { id: 'inside', type: 'terminal', title: 'In', fields: {} }, at: at('n1', 0) })
   document.apply({ kind: 'addPanel', record: { id: 'outside', type: 'terminal', title: 'Out', fields: {} }, at: at('n2', 5000) })

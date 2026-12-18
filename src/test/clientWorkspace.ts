@@ -5,6 +5,7 @@
 import { RpcError, channel, type ChannelState, type Subscription } from '@kernel/rpc/contract'
 import { definePanel, type AnyPanelDefinition } from '@panels/framework/contract'
 import {
+  MAIN_WINDOW,
   applyOp,
   createDocument,
   createSequencer,
@@ -16,7 +17,17 @@ import {
 } from '@workspace/document/contract'
 import type { SessionHandle, WorkspaceConnection } from '@client/connections'
 import type { ConnectionLookup } from '@client/host'
-import { attachDocument, clientStateFor, documentStoreFor, type ClientStateStore, type DocumentStore } from '@client/document'
+import {
+  attachDocument,
+  clientStateFor,
+  documentStoreFor,
+  windowLayoutsFor,
+  type ClientStateStore,
+  type DocumentStore,
+  type WindowLayouts,
+  type WindowLayoutStore,
+  type WorkspaceViewsStore,
+} from '@client/document'
 
 function subscription<E>(onListen: (emit: (event: E) => void) => () => void): Subscription<E, void> {
   let stop: (() => void) | null = null
@@ -43,6 +54,8 @@ export interface TestWorkspace {
   workspaceId: string
   document: DocumentStore
   state: ClientStateStore
+  /** This client's window layouts; it arranges the main window. */
+  layouts: WindowLayoutStore
   /** The runtime's confirmed document. */
   confirmed(): WorkspaceDocument
   /** Applies a change as another client would (through the runtime). */
@@ -91,11 +104,14 @@ export function createTestDocumentRuntime(doc: WorkspaceDocument = createDocumen
 }
 
 /** Attaches this client to a workspace: over its own in-memory runtime made
- *  from `doc`, or over a shared `runtime` (give each client its `clientId`). */
+ *  from `doc`, or over a shared `runtime` (give each client its `clientId`).
+ *  The client arranges `arrange` (the main window by default) from the
+ *  window layouts `layouts`, as a desktop window does. */
 export function attachTestWorkspace(
   workspaceId: string,
   doc: WorkspaceDocument | TestDocumentRuntime = createDocument(),
   clientId = `test-${workspaceId}`,
+  options: { layouts?: WindowLayouts; arrange?: string[] } = {},
 ): TestWorkspace {
   const runtime = 'submit' in doc ? doc : createTestDocumentRuntime(doc)
   const connection = {
@@ -115,11 +131,21 @@ export function attachTestWorkspace(
       presence: { report: async () => {}, subscribe: () => ({ onEvent: () => () => {}, cancel: () => {} }) },
     },
   } as unknown as WorkspaceConnection
-  const detach = attachDocument(connection)
+  const views: WorkspaceViewsStore = {
+    viewports: () => ({}),
+    remember: () => () => {},
+    layouts: () => options.layouts ?? {},
+    rememberLayouts: () => () => {},
+    dispose: () => {},
+  }
+  const detach = attachDocument(connection, views)
+  const layouts = windowLayoutsFor(workspaceId)!
+  for (const windowId of options.arrange ?? [MAIN_WINDOW]) layouts.arrange(windowId)
   return {
     workspaceId,
     document: documentStoreFor(workspaceId)!,
     state: clientStateFor(workspaceId)!,
+    layouts,
     confirmed: () => runtime.doc,
     remote(change) {
       runtime.submit({ ...change, opId: { clientId: 'other', counter: ++remoteCounter } } as SubmittedOp)

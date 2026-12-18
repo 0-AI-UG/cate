@@ -6,9 +6,7 @@ import {
   MAIN_WINDOW,
   areaWorktreeAt,
   canvasPanelOf,
-  isCanvasDock,
   placementOf,
-  stacksIn,
   type PlaceTarget,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
@@ -28,8 +26,9 @@ export function settleNewPanel<O extends PanelPlacementOptions & { worktreeId?: 
   return { ...options, at, ...(worktreeId ? { worktreeId } : {}) }
 }
 
-/** Next to `near` (on its canvas, onto the canvas it shows, or after it in
- *  its stack), else the first stack of the main window. */
+/** Next to `near` (on its canvas, onto the canvas it shows, or into its
+ *  window), else the main window. Where it shows in a window is each
+ *  client's layout: the creating client puts it after `near`. */
 export function placeTargetFor(
   doc: WorkspaceDocument,
   definition: AnyPanelDefinition,
@@ -53,18 +52,15 @@ export function placeTargetFor(
     const target = onCanvas(nearRecord.canvasId, null)
     if (target) return target
   }
-  let near = nearId ? placementOf(doc, nearId) : null
-  let after = nearId
-  if (near && isCanvasDock(near.dock)) {
+  const near = nearId ? placementOf(doc, nearId) : null
+  if (near?.kind === 'node') {
     const target = onCanvas(near.dock.canvasId, near.dock.nodeId)
     if (target) return target
-    // A panel that cannot sit on a canvas goes next to the canvas panel.
+    // A panel that cannot sit on a canvas goes into the canvas panel's window.
     const host = canvasPanelOf(doc, near.dock.canvasId)
-    near = host ? placementOf(doc, host.id) : null
-    after = host?.id
+    const hostPlacement = host ? placementOf(doc, host.id) : null
+    if (hostPlacement?.kind === 'window') return { to: 'window', windowId: hostPlacement.windowId }
   }
-  if (near) return { to: 'stack', dock: near.dock, stackId: near.stackId, after }
-  const main = { windowId: MAIN_WINDOW }
-  const first = stacksIn(doc, main)[0]
-  return first ? { to: 'stack', dock: main, stackId: first.id } : { to: 'stack', dock: main, stackId: makeId() }
+  if (near?.kind === 'window') return { to: 'window', windowId: near.windowId }
+  return { to: 'window', windowId: MAIN_WINDOW }
 }

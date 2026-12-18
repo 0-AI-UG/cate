@@ -36,7 +36,7 @@ beforeEach(() => {
   h.send.mockClear()
   h.doc = createDocument()
   const add = (change: DocChange) => { h.doc = applyOp(h.doc, change).doc }
-  add({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+  add({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
   add({ kind: 'addPanel', record: { id: 'in', type: 'terminal', title: 'in', fields: {} }, at: { to: 'canvas', canvasId: C, nodeId: 'n1', stackId: 'k1', rect: rect(100, 100) } })
   add({ kind: 'addPanel', record: { id: 'out', type: 'terminal', title: 'out', fields: {} }, at: { to: 'canvas', canvasId: C, nodeId: 'n2', stackId: 'k2', rect: rect(3000, 100) } })
 })

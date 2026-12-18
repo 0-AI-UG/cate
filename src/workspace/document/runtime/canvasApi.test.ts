@@ -13,7 +13,7 @@ function world() {
     if (result.error) throw new Error(result.error.message)
     doc = result.doc
   }
-  apply({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+  apply({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
   apply({ kind: 'addPanel', record: { id: 'agent', type: 'terminal', title: 'Claude', fields: {} }, at: { to: 'canvas', canvasId: C, nodeId: 'n1', stackId: 'k1', rect: rect(100, 100, 400, 300) } })
   apply({ kind: 'addPanel', record: { id: 'other', type: 'terminal', title: 'Other', fields: {} }, at: { to: 'canvas', canvasId: C, nodeId: 'n2', stackId: 'k2', rect: rect(5000, 100, 400, 300) } })
   apply({ kind: 'addArea', canvasId: C, area: { id: 'outer', rect: rect(0, 0, 2000, 1000), title: 'Feature' } })

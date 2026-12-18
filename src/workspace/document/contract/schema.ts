@@ -1,4 +1,4 @@
-// The workspace document: panel records, windows and their dock trees,
+// The workspace document: panel records, windows and the panels in them,
 // canvases, relations and worktree metadata. The runtime holds it; every
 // client mirrors it. All ids are created by the sender of the op that
 // introduces them (crypto.randomUUID() on clients).
@@ -43,12 +43,14 @@ export interface PanelRecord {
   fields: JsonObject
 }
 
+/** A window holds a list of panels; how they are arranged (stacks, splits,
+ *  tab order) is each client's own window layout (`client/document`). */
 export interface DocWindow {
   id: WindowId
   kind: 'main' | 'detached'
-  /** Null only for an empty main window; a detached window is removed when
-   *  its last panel leaves. */
-  dock: DockNode | null
+  /** Empty only for the main window; a detached window is removed when its
+   *  last panel leaves. */
+  panels: PanelId[]
 }
 
 /** One node on a canvas: a mini dock at a rect. */
@@ -134,7 +136,7 @@ export interface WorkspaceDocument {
 export function createDocument(): WorkspaceDocument {
   return {
     panels: {},
-    windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: null } },
+    windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: [] } },
     canvases: {},
     relations: {},
     worktrees: {},

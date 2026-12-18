@@ -168,7 +168,7 @@ describe('canvas view store', () => {
     document.propose({
       kind: 'addPanel',
       record: { id: 'loose', type: 'terminal', title: 'loose', fields: {} },
-      at: { to: 'stack', dock: { windowId: 'main' }, stackId: 'main-stack' },
+      at: { to: 'window', windowId: 'main' },
     })
     const nodeId = store.getState().placePanel('loose', { size: { width: 400, height: 300 } })
     expect(nodeId).not.toBeNull()

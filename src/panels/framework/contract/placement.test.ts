@@ -8,7 +8,7 @@ const C = 'canvas-cv'
 
 function doc(...changes: DocChange[]): WorkspaceDocument {
   const result = applyOp(createDocument(), { kind: 'batch', changes: [
-    { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } },
+    { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
     { kind: 'setWorktree', worktree: { id: 'w1', path: '/repo/.cate/w1', color: 'blue', status: 'ready' } },
     { kind: 'addArea', canvasId: C, area: { id: 'a', rect: rect(0, 0, 1000, 1000), title: 'API', worktreeId: 'w1' } },
     ...changes,

@@ -15,6 +15,7 @@ import { useWorkspaceRoot } from '../../../connections'
 import { useDocument } from '../../../document'
 import { useTheme } from '../../../../workspace/repository/colors'
 import { useAgentPanels } from '../../../../services/agents/useAgentPanels'
+import { Tooltip } from '../../../../kernel/interaction'
 import { useCanvasViewStore } from '../context'
 import { canMoveNode } from '../rules'
 import { endEditing, resizedRect, trackDrag, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
@@ -206,16 +207,20 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
         {stats.running > 0 && <span className="shrink-0 text-muted">{stats.running} working</span>}
         {stats.waiting > 0 && <span className="shrink-0 text-warning">{stats.waiting} waiting</span>}
         {(stats.additions > 0 || stats.deletions > 0) && (
-          <button
-            type="button"
-            title="Review the changes in this area"
-            onClick={() => { openAreaChanges(workspaceId, area.id) }}
-            className="shrink-0 tabular-nums hover:underline"
-          >
-            <span className="text-git-added">+{stats.additions}</span> <span className="text-git-deleted">−{stats.deletions}</span>
-          </button>
+          <Tooltip label="Review the changes in this area">
+            <button
+              type="button"
+              aria-label="Review the changes in this area"
+              onClick={() => { openAreaChanges(workspaceId, area.id) }}
+              className="shrink-0 tabular-nums hover:underline"
+            >
+              <span className="text-git-added">+{stats.additions}</span> <span className="text-git-deleted">−{stats.deletions}</span>
+            </button>
+          </Tooltip>
         )}
-        <button type="button" title="Area menu" onClick={() => { void showMenu() }} className="shrink-0 px-1 text-muted opacity-70 hover:opacity-100">⋯</button>
+        <Tooltip label="Area menu">
+          <button type="button" aria-label="Area menu" onClick={() => { void showMenu() }} className="shrink-0 px-1 text-muted opacity-70 hover:opacity-100">⋯</button>
+        </Tooltip>
       </div>
     </>
   )

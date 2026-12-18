@@ -18,6 +18,7 @@ vi.mock('@client/document', () => ({
     },
   }),
   clientStateFor: () => ({ getSnapshot: () => ({ focusedPanelId: h.focused, activeTabs: {} }), focus: h.focus, setActiveTab: () => {} }),
+  windowLayoutsFor: () => null,
 }))
 vi.mock('@kernel/rpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@kernel/rpc/client')>()),
@@ -30,7 +31,7 @@ import { agentCheckout, openAgentChanges, openAreaChanges } from './openReview'
 
 registerPanelDefinitions([review])
 
-const at = { to: 'stack' as const, dock: { windowId: MAIN_WINDOW }, stackId: 's1' }
+const at = { to: 'window' as const, windowId: MAIN_WINDOW }
 const add = (id: string, type: 'review' | 'terminal', fields = {}) => {
   h.doc = applyOp(h.doc, { kind: 'addPanel', record: { id, type, title: id, fields }, at }).doc
 }
@@ -57,10 +58,10 @@ it('opens agent changes in a new panel, or moves a chosen review to the agent ch
 
 it('places a new agent changes review where the caller picked', async () => {
   add('agent', 'terminal')
-  const picked = { to: 'split' as const, dock: { windowId: MAIN_WINDOW }, beside: 's1', side: 'right' as const, stackId: 'picked', splitId: 'split' }
+  const picked = { to: 'window' as const, windowId: 'picked' }
   const id = await openAgentChanges({ workspaceId: 'ws', panelId: 'agent', cwd: '/wt', sessionId: 'session', focusedFile: 'a.ts', at: picked })
   expect(h.doc.panels[id!]).toMatchObject({ fields: { request: { focusedFile: 'a.ts', agentChanges: { panelId: 'agent', sessionId: 'session' } } } })
-  expect(placementOf(h.doc, id!)?.stackId).toBe('picked')
+  expect(placementOf(h.doc, id!)).toMatchObject({ kind: 'window', windowId: 'picked' })
 })
 
 it('finds an agent\'s checkout: its panel\'s worktree, else the workspace root', async () => {
@@ -80,6 +81,6 @@ it('opens the changes of a canvas area in its worktree, next to a panel of it', 
   h.doc = applyOp(h.doc, { kind: 'addArea', canvasId: 'c', area: { id: 'a', title: 'API', worktreeId: 'w', rect: { origin: { x: -50, y: -50 }, size: { width: 500, height: 500 } } } }).doc
   const id = openAreaChanges('ws', 'a')!
   expect(h.doc.panels[id]).toMatchObject({ type: 'review', title: 'API changes', fields: { repoPath: '/wt', request: { agentChanges: { areaId: 'a' } } } })
-  expect(placementOf(h.doc, id)?.dock).toMatchObject({ canvasId: 'c' })
+  expect(placementOf(h.doc, id)).toMatchObject({ kind: 'node', dock: { canvasId: 'c' } })
   expect(openAreaChanges('ws', 'gone')).toBeNull()
 })

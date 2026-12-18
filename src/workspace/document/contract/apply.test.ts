@@ -2,25 +2,26 @@ import { describe, expect, it } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { applyOp } from './apply'
 import type { DockNode } from './dock'
-import type { DocChange, DockRef, OpErrorCode, PlaceTarget } from './ops'
+import type { CanvasDockRef, DocChange, OpErrorCode, PlaceTarget } from './ops'
 import { placementOf } from './placement'
 import { createDocument, MAIN_WINDOW, type PanelRecord, type PanelType, type WorkspaceDocument } from './schema'
 import { validateDocument } from './serialize'
 
 type Doc = WorkspaceDocument
 
-const MAIN: DockRef = { windowId: MAIN_WINDOW }
+/** The mini dock the tree tests use: node `n` on the canvas of `cv`. */
+const NODE: CanvasDockRef = { canvasId: 'canvas-cv', nodeId: 'n' }
 const R = rect(0, 0, 400, 300)
 
 function record(id: string, type: PanelType = 'terminal', extra: Partial<PanelRecord> = {}): PanelRecord {
   return { id, type, title: id, fields: {}, ...(type === 'canvas' ? { canvasId: `canvas-${id}` } : {}), ...extra }
 }
 
-const tab = (stackId: string, after?: string | null, dock: DockRef = MAIN): PlaceTarget => ({ to: 'stack', dock, stackId, after })
-const split = (beside: string, side: 'left' | 'right' | 'top' | 'bottom', stackId: string, splitId = `split-${stackId}`, dock: DockRef = MAIN): PlaceTarget =>
+const tab = (stackId: string, after?: string | null, dock: CanvasDockRef = NODE): PlaceTarget => ({ to: 'stack', dock, stackId, after })
+const split = (beside: string, side: 'left' | 'right' | 'top' | 'bottom', stackId: string, splitId = `split-${stackId}`, dock: CanvasDockRef = NODE): PlaceTarget =>
   ({ to: 'split', dock, beside, side, stackId, splitId })
 const node = (canvasId: string, nodeId: string, stackId = `stack-${nodeId}`, r = R): PlaceTarget => ({ to: 'canvas', canvasId, nodeId, stackId, rect: r })
-const win = (windowId: string, stackId = `stack-${windowId}`): PlaceTarget => ({ to: 'window', windowId, stackId })
+const win = (windowId: string = MAIN_WINDOW): PlaceTarget => ({ to: 'window', windowId })
 
 function ok(doc: Doc, ...changes: DocChange[]): Doc {
   for (const change of changes) {
@@ -40,45 +41,46 @@ function fails(doc: Doc, change: DocChange, code: OpErrorCode): void {
 
 const add = (id: string, at: PlaceTarget, type: PanelType = 'terminal'): DocChange => ({ kind: 'addPanel', record: record(id, type), at })
 const place = (id: string, at: PlaceTarget): DocChange => ({ kind: 'placePanel', id, at })
-const mainDock = (doc: Doc) => doc.windows[MAIN_WINDOW].dock
+const nodeDock = (doc: Doc) => doc.canvases['canvas-cv'].nodes.n?.dock
 const stack = (id: string, ...panels: string[]): DockNode => ({ kind: 'stack', id, panels })
 
-/** main: stack s1 [a, b, c] */
+/** main: canvas panel `cv`; node n: stack s1 [a, b, c] */
 function threeTabs(): Doc {
-  return ok(createDocument(), add('a', tab('s1')), add('b', tab('s1')), add('c', tab('s1')))
+  return ok(createDocument(), add('cv', win(), 'canvas'), add('a', node('canvas-cv', 'n', 's1')), add('b', tab('s1')), add('c', tab('s1')))
 }
 
 /** main: canvas panel `cv` (canvas `canvas-cv`) with nodes n1 [x] and n2 [y] */
 function withCanvas(): Doc {
-  return ok(createDocument(), add('cv', tab('s1'), 'canvas'), add('x', node('canvas-cv', 'n1')), add('y', node('canvas-cv', 'n2')))
+  return ok(createDocument(), add('cv', win(), 'canvas'), add('x', node('canvas-cv', 'n1')), add('y', node('canvas-cv', 'n2')))
 }
 
 describe('createDocument', () => {
   it('has an empty main window and nothing else', () => {
     const doc = createDocument()
-    expect(doc).toEqual({ panels: {}, windows: { main: { id: 'main', kind: 'main', dock: null } }, canvases: {}, relations: {}, worktrees: {} })
+    expect(doc).toEqual({ panels: {}, windows: { main: { id: 'main', kind: 'main', panels: [] } }, canvases: {}, relations: {}, worktrees: {} })
     expect(validateDocument(doc)).toBeNull()
   })
 })
 
 describe('addPanel', () => {
-  it('creates the named stack in an empty main window, then appends to it', () => {
-    const doc = threeTabs()
-    expect(mainDock(doc)).toEqual(stack('s1', 'a', 'b', 'c'))
-    expect(placementOf(doc, 'b')).toEqual({ dock: MAIN, stackId: 's1', index: 1 })
+  it('appends to the list of a window', () => {
+    const doc = ok(createDocument(), add('a', win()), add('b', win()))
+    expect(doc.windows.main.panels).toEqual(['a', 'b'])
+    expect(placementOf(doc, 'b')).toEqual({ kind: 'window', windowId: MAIN_WINDOW, index: 1 })
+    expect(placementOf(threeTabs(), 'b')).toEqual({ kind: 'node', dock: NODE, stackId: 's1', index: 1 })
   })
 
   it('inserts after a tab, first for null, and appends when `after` is missing', () => {
     let doc = ok(threeTabs(), add('d', tab('s1', 'a')))
     doc = ok(doc, add('e', tab('s1', null)))
     doc = ok(doc, add('f', tab('s1', 'nope')))
-    expect(mainDock(doc)).toEqual(stack('s1', 'e', 'a', 'd', 'b', 'c', 'f'))
+    expect(nodeDock(doc)).toEqual(stack('s1', 'e', 'a', 'd', 'b', 'c', 'f'))
   })
 
-  it('fails with gone for a missing stack, window or canvas', () => {
+  it('fails with gone for a missing stack, node or canvas', () => {
     const doc = threeTabs()
     fails(doc, add('d', tab('nope')), 'gone')
-    fails(doc, add('d', tab('s1', undefined, { windowId: 'nope' })), 'gone')
+    fails(doc, add('d', tab('s1', undefined, { canvasId: 'canvas-cv', nodeId: 'nope' })), 'gone')
     fails(doc, add('d', node('nope', 'n1')), 'gone')
     fails(doc, add('d', split('nope', 'left', 's2')), 'gone')
   })
@@ -87,7 +89,6 @@ describe('addPanel', () => {
     const doc = threeTabs()
     fails(doc, add('a', tab('s1')), 'rejected')
     fails(doc, add('d', split('s1', 'left', 's1')), 'rejected')
-    fails(doc, add('d', win('main')), 'rejected')
     fails(doc, { kind: 'addPanel', record: { ...record('d'), type: 'agent' as PanelType }, at: tab('s1') }, 'rejected')
   })
 
@@ -101,9 +102,9 @@ describe('addPanel', () => {
   })
 
   it('creates a canvas with its canvas panel', () => {
-    const doc = ok(createDocument(), add('cv', tab('s1'), 'canvas'))
+    const doc = ok(createDocument(), add('cv', win(), 'canvas'))
     expect(doc.canvases['canvas-cv']).toEqual({ id: 'canvas-cv', nodes: {}, areas: {}, notes: {} })
-    fails(doc, { kind: 'addPanel', record: { ...record('cv2', 'canvas'), canvasId: 'canvas-cv' }, at: tab('s1') }, 'rejected')
+    fails(doc, { kind: 'addPanel', record: { ...record('cv2', 'canvas'), canvasId: 'canvas-cv' }, at: win() }, 'rejected')
   })
 
   it('never places a canvas panel on a canvas', () => {
@@ -113,50 +114,50 @@ describe('addPanel', () => {
     fails(doc, add('cv2', split('stack-n1', 'left', 'sx', 'px', { canvasId: 'canvas-cv', nodeId: 'n1' }), 'canvas'), 'rejected')
   })
 
-  it('adds canvas nodes with their rect and detached windows without a position', () => {
-    const doc = ok(withCanvas(), add('w', win('w1', 'ws')))
+  it('adds canvas nodes with their rect, and a detached window for a new window id', () => {
+    const doc = ok(withCanvas(), add('w', win('w1')), add('v', win('w1')))
     expect(doc.canvases['canvas-cv'].nodes.n1).toEqual({ id: 'n1', rect: R, dock: stack('stack-n1', 'x') })
     expect(Object.keys(doc.canvases['canvas-cv'].nodes)).toEqual(['n1', 'n2'])
-    expect(doc.windows.w1).toEqual({ id: 'w1', kind: 'detached', dock: stack('ws', 'w') })
+    expect(doc.windows.w1).toEqual({ id: 'w1', kind: 'detached', panels: ['w', 'v'] })
   })
 })
 
 describe('placePanel', () => {
   it('moves a placed panel: it is only ever in one place', () => {
     const doc = ok(threeTabs(), add('d', split('s1', 'right', 's2')), place('a', tab('s2')))
-    expect(mainDock(doc)).toMatchObject({ kind: 'split', children: [stack('s1', 'b', 'c'), stack('s2', 'd', 'a')] })
-    expect(placementOf(doc, 'a')).toEqual({ dock: MAIN, stackId: 's2', index: 1 })
+    expect(nodeDock(doc)).toMatchObject({ kind: 'split', children: [stack('s1', 'b', 'c'), stack('s2', 'd', 'a')] })
+    expect(placementOf(doc, 'a')).toEqual({ kind: 'node', dock: NODE, stackId: 's2', index: 1 })
   })
 
   it('reorders within its own stack', () => {
     let doc = ok(threeTabs(), place('a', tab('s1', 'c')))
-    expect(mainDock(doc)).toEqual(stack('s1', 'b', 'c', 'a'))
+    expect(nodeDock(doc)).toEqual(stack('s1', 'b', 'c', 'a'))
     doc = ok(doc, place('a', tab('s1', null)))
-    expect(mainDock(doc)).toEqual(stack('s1', 'a', 'b', 'c'))
+    expect(nodeDock(doc)).toEqual(stack('s1', 'a', 'b', 'c'))
     expect(applyOp(doc, place('a', tab('s1', 'a'))).doc).toBe(doc)
   })
 
   it('removes a stack it empties and collapses a split left with one child', () => {
     let doc = ok(threeTabs(), add('d', split('s1', 'right', 's2', 'p1')))
     doc = ok(doc, place('d', tab('s1')))
-    expect(mainDock(doc)).toEqual(stack('s1', 'a', 'b', 'c', 'd'))
+    expect(nodeDock(doc)).toEqual(stack('s1', 'a', 'b', 'c', 'd'))
   })
 
   it('keeps splits flat: a same-direction split gains an equal sibling', () => {
     let doc = ok(threeTabs(), add('d', split('s1', 'right', 's2', 'p1')), add('e', split('s2', 'right', 's3', 'p2')))
-    expect(mainDock(doc)).toEqual({
+    expect(nodeDock(doc)).toEqual({
       kind: 'split', id: 'p1', direction: 'horizontal',
       children: [stack('s1', 'a', 'b', 'c'), stack('s2', 'd'), stack('s3', 'e')],
       ratios: [1 / 3, 1 / 3, 1 / 3],
     })
     // Splitting beside the split itself joins it at that end.
     doc = ok(doc, add('f', split('p1', 'left', 's4', 'p3')))
-    expect((mainDock(doc) as { children: DockNode[] }).children.map((c) => c.id)).toEqual(['s4', 's1', 's2', 's3'])
+    expect((nodeDock(doc) as { children: DockNode[] }).children.map((c) => c.id)).toEqual(['s4', 's1', 's2', 's3'])
   })
 
   it('wraps in a new split for the other direction, before for left/top and after for right/bottom', () => {
     const doc = ok(threeTabs(), add('d', split('s1', 'top', 's2', 'p1')))
-    expect(mainDock(doc)).toEqual({
+    expect(nodeDock(doc)).toEqual({
       kind: 'split', id: 'p1', direction: 'vertical', children: [stack('s2', 'd'), stack('s1', 'a', 'b', 'c')], ratios: [0.5, 0.5],
     })
   })
@@ -167,7 +168,7 @@ describe('placePanel', () => {
     let doc = ok(threeTabs(), add('d', split('s1', 'right', 's2', 'h')), add('e', split('s2', 'bottom', 's3', 'v')), add('f', split('s3', 'right', 's4', 'h2')))
     expect(validateDocument(doc)).toBeNull()
     doc = ok(doc, place('d', tab('s1')))
-    expect(mainDock(doc)).toMatchObject({ id: 'h', children: [{ id: 's1' }, { id: 's3' }, { id: 's4' }] })
+    expect(nodeDock(doc)).toMatchObject({ id: 'h', children: [{ id: 's1' }, { id: 's3' }, { id: 's4' }] })
   })
 
   it('is a no-op when the target is only there because of the panel itself', () => {
@@ -180,16 +181,17 @@ describe('placePanel', () => {
   it('follows a split that collapsed while the panel moved out', () => {
     // main: H(p1)[s1(a,b,c), s2(d)]; split d below p1: p1 collapses into s1
     const doc = ok(threeTabs(), add('d', split('s1', 'right', 's2', 'p1')), place('d', split('p1', 'bottom', 's3', 'p2')))
-    expect(mainDock(doc)).toEqual({ kind: 'split', id: 'p2', direction: 'vertical', children: [stack('s1', 'a', 'b', 'c'), stack('s3', 'd')], ratios: [0.5, 0.5] })
+    expect(nodeDock(doc)).toEqual({ kind: 'split', id: 'p2', direction: 'vertical', children: [stack('s1', 'a', 'b', 'c'), stack('s3', 'd')], ratios: [0.5, 0.5] })
   })
 
   it('removes a canvas node or detached window it empties, never the main window', () => {
-    let doc = ok(withCanvas(), place('x', tab('s1')))
+    let doc = ok(withCanvas(), place('x', win()))
     expect(Object.keys(doc.canvases['canvas-cv'].nodes)).toEqual(['n2'])
-    doc = ok(doc, place('x', win('w1')), place('x', tab('s1')))
+    doc = ok(doc, place('x', win('w1')), place('x', win()))
     expect(doc.windows.w1).toBeUndefined()
-    doc = ok(createDocument(), add('a', tab('s1')), place('a', win('w1')))
-    expect(doc.windows.main).toEqual({ id: 'main', kind: 'main', dock: null })
+    doc = ok(createDocument(), add('a', win()), place('a', win('w1')))
+    expect(doc.windows.main).toEqual({ id: 'main', kind: 'main', panels: [] })
+    expect(doc.windows.w1.panels).toEqual(['a'])
   })
 
   it('moves between nodes and into new nodes', () => {
@@ -201,7 +203,7 @@ describe('placePanel', () => {
 
   it('fails with gone for a missing panel, rejected for a canvas panel onto a canvas', () => {
     const doc = withCanvas()
-    fails(doc, place('nope', tab('s1')), 'gone')
+    fails(doc, place('nope', win()), 'gone')
     fails(doc, place('cv', node('canvas-cv', 'n9')), 'rejected')
     fails(doc, place('x', tab('nope', undefined, { canvasId: 'canvas-cv', nodeId: 'n1' })), 'gone')
   })
@@ -210,6 +212,7 @@ describe('placePanel', () => {
     const doc = ok(withCanvas(), add('w', win('w1')))
     const next = ok(doc, place('x', tab('stack-n2', undefined, { canvasId: 'canvas-cv', nodeId: 'n2' })))
     expect(next.windows).toBe(doc.windows)
+    expect(applyOp(doc, place('w', win('w1'))).doc).toBe(doc)
     expect(next.panels).toBe(doc.panels)
     expect(next.relations).toBe(doc.relations)
   })
@@ -219,11 +222,11 @@ describe('replacePanel', () => {
   it('keeps the id and the placement', () => {
     const doc = ok(threeTabs(), { kind: 'replacePanel', record: { ...record('b', 'browser'), title: 'Browser', fields: { url: 'x' } } })
     expect(doc.panels.b).toEqual({ id: 'b', type: 'browser', title: 'Browser', fields: { url: 'x' } })
-    expect(placementOf(doc, 'b')).toEqual({ dock: MAIN, stackId: 's1', index: 1 })
+    expect(placementOf(doc, 'b')).toEqual({ kind: 'node', dock: NODE, stackId: 's1', index: 1 })
   })
 
   it('turns a docked surface into a canvas, never one on a canvas', () => {
-    let doc = ok(withCanvas(), add('s', tab('s1'), 'surface'), add('t', tab('stack-n1', undefined, { canvasId: 'canvas-cv', nodeId: 'n1' }), 'surface'))
+    let doc = ok(withCanvas(), add('s', win(), 'surface'), add('t', tab('stack-n1', undefined, { canvasId: 'canvas-cv', nodeId: 'n1' }), 'surface'))
     doc = ok(doc, { kind: 'replacePanel', record: record('s', 'canvas') })
     expect(doc.canvases['canvas-s']).toEqual({ id: 'canvas-s', nodes: {}, areas: {}, notes: {} })
     fails(doc, { kind: 'replacePanel', record: record('t', 'canvas') }, 'rejected')
@@ -232,7 +235,7 @@ describe('replacePanel', () => {
 
   it('replaces a canvas panel only while its canvas is empty, and drops the canvas', () => {
     fails(withCanvas(), { kind: 'replacePanel', record: record('cv') }, 'rejected')
-    const doc = ok(createDocument(), add('cv', tab('s1'), 'canvas'), { kind: 'replacePanel', record: record('cv') })
+    const doc = ok(createDocument(), add('cv', win(), 'canvas'), { kind: 'replacePanel', record: record('cv') })
     expect(doc.canvases).toEqual({})
   })
 
@@ -267,17 +270,17 @@ describe('removePanels', () => {
       { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'd' } },
       { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'a', toPanelId: 'b' } })
     doc = ok(doc, { kind: 'removePanels', ids: ['d', 'w'] })
-    expect(mainDock(doc)).toEqual(stack('s1', 'a', 'b', 'c'))
+    expect(nodeDock(doc)).toEqual(stack('s1', 'a', 'b', 'c'))
     expect(doc.windows.w1).toBeUndefined()
     expect(Object.keys(doc.relations)).toEqual(['r2'])
-    expect(Object.keys(doc.panels)).toEqual(['a', 'b', 'c'])
+    expect(Object.keys(doc.panels)).toEqual(['cv', 'a', 'b', 'c'])
   })
 
   it('removes a canvas panel with its canvas and the panels on it', () => {
-    const doc = ok(withCanvas(), add('z', tab('s1')), { kind: 'removePanels', ids: ['cv'] })
+    const doc = ok(withCanvas(), add('z', win()), { kind: 'removePanels', ids: ['cv'] })
     expect(Object.keys(doc.panels)).toEqual(['z'])
     expect(doc.canvases).toEqual({})
-    expect(mainDock(doc)).toEqual(stack('s1', 'z'))
+    expect(doc.windows.main.panels).toEqual(['z'])
   })
 
   it('fails with gone when any id is missing', () => {
@@ -289,9 +292,9 @@ describe('removePanels', () => {
 describe('containers', () => {
   const twoStacks = () => ok(threeTabs(), add('d', split('s1', 'right', 's2', 'p1')))
 
-  it('setSplitRatio normalises, in window and node docks', () => {
+  it('setSplitRatio normalises', () => {
     let doc = ok(twoStacks(), { kind: 'setSplitRatio', splitId: 'p1', ratios: [3, 1] })
-    expect(mainDock(doc)).toMatchObject({ ratios: [0.75, 0.25] })
+    expect(nodeDock(doc)).toMatchObject({ ratios: [0.75, 0.25] })
     const ref = { canvasId: 'canvas-cv', nodeId: 'n1' }
     doc = ok(withCanvas(), add('q', split('stack-n1', 'bottom', 'sq', 'pq', ref)), { kind: 'setSplitRatio', splitId: 'pq', ratios: [1, 4] })
     expect(doc.canvases['canvas-cv'].nodes.n1.dock).toMatchObject({ ratios: [0.2, 0.8] })
@@ -314,7 +317,7 @@ describe('containers', () => {
 
 
   it('closeWindow removes the window and its panels, canvases included', () => {
-    let doc = ok(withCanvas(), add('w', win('w1')), place('cv', tab('stack-w1', undefined, { windowId: 'w1' })))
+    let doc = ok(withCanvas(), add('w', win('w1')), place('cv', win('w1')))
     doc = ok(doc, { kind: 'closeWindow', windowId: 'w1' })
     expect(Object.keys(doc.panels)).toEqual([])
     expect(doc.canvases).toEqual({})
@@ -370,7 +373,7 @@ describe('batch', () => {
     const doc = threeTabs()
     const good = applyOp(doc, { kind: 'batch', changes: [add('d', tab('s1')), place('d', win('w1'))] })
     expect(good.error).toBeUndefined()
-    expect(placementOf(good.doc, 'd')?.dock).toEqual({ windowId: 'w1' })
+    expect(placementOf(good.doc, 'd')).toEqual({ kind: 'window', windowId: 'w1', index: 0 })
     const bad = applyOp(doc, { kind: 'batch', changes: [add('d', tab('s1')), place('nope', tab('s1'))] })
     expect(bad.error?.code).toBe('gone')
     expect(bad.doc).toBe(doc)

@@ -16,7 +16,7 @@ import {
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { actionSpec, clientUi } from '@kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { clientStateFor, documentStoreFor, type LayoutSpot } from '@client/document'
 import {
   activatePanel,
   canRunAction,
@@ -94,11 +94,18 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
   const createPanelOfType = useCallback((type: string, at: 'tab' | 'split', options: CreationPick['options'] = {}) => {
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
     if (!doc) return
-    const target: PlaceTarget = at === 'tab'
-      ? { to: 'stack', dock, stackId: stack.id }
-      : { to: 'split', dock, beside: stack.id, side: 'right', stackId: newId(), splitId: newId() }
     const origin = activePanelId ? doc.panels[activePanelId] : undefined
-    createPanel(workspaceId, type, { at: target, worktreeId: origin?.worktreeId, ...options })
+    const worktreeId = origin?.worktreeId
+    if (isCanvasDock(dock)) {
+      const target: PlaceTarget = at === 'tab'
+        ? { to: 'stack', dock, stackId: stack.id }
+        : { to: 'split', dock, beside: stack.id, side: 'right', stackId: newId(), splitId: newId() }
+      createPanel(workspaceId, type, { at: target, worktreeId, ...options })
+      return
+    }
+    // A window: the panel joins it, and this client's layout shows it here.
+    const spot: LayoutSpot = at === 'tab' ? { to: 'stack', stackId: stack.id } : { to: 'split', beside: stack.id, side: 'right' }
+    createPanel(workspaceId, type, { at: { to: 'window', windowId: dock.windowId }, spot, worktreeId, ...options })
   }, [workspaceId, dock, stack.id, activePanelId])
 
   /** A new tab: the placeholder, which becomes the type the user picks. */

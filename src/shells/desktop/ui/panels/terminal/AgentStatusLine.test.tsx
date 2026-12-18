@@ -41,7 +41,7 @@ beforeEach(() => {
     setAgentChangesOpener(openChanges),
     relations.uninstall,
     () => installRelationUiPort(null),
-    openTestDocument('ws', { ...createDocument(), panels: { term, docs }, windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: { kind: 'stack', id: 'main', panels: ['term', 'docs'] } } } }),
+    openTestDocument('ws', { ...createDocument(), panels: { term, docs }, windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['term', 'docs'] } } }),
   ]
   host = document.createElement('div')
   document.body.append(host)

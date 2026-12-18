@@ -111,7 +111,7 @@ test('a started agent keeps running when its panel moves to a detached window', 
   await page.evaluate((id) => window.__cateE2E!.propose({
     kind: 'placePanel',
     id,
-    at: { to: 'window', windowId: crypto.randomUUID(), stackId: crypto.randomUUID() },
+    at: { to: 'window', windowId: crypto.randomUUID() },
   }), started.panelId)
   await expect.poll(() => app.windows().length, { timeout: 15_000 }).toBeGreaterThan(windows)
   await page.evaluate((id) => window.__cateE2E!.writeTerminal(id, 'still-here\r'), started.panelId)

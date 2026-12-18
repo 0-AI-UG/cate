@@ -34,7 +34,7 @@ const note = (id: string, x: number, y: number, text = id): CanvasNote => ({ id,
  *  at (1100,100) on its canvas. */
 function canvasDoc(): Doc {
   return ok(createDocument(),
-    { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } },
+    { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
     { kind: 'addPanel', record: { id: 't1', type: 'terminal', title: 't1', fields: {} }, at: { to: 'canvas', canvasId: C, nodeId: 'n1', stackId: 'k1', rect: rect(100, 100, 200, 100) } },
     { kind: 'addPanel', record: { id: 't2', type: 'terminal', title: 't2', fields: {} }, at: { to: 'canvas', canvasId: C, nodeId: 'n2', stackId: 'k2', rect: rect(1100, 100, 200, 100) } },
   )
@@ -64,7 +64,7 @@ describe('areas and notes in the document', () => {
   })
 
   it('replaces a canvas panel only while it holds no nodes, areas or notes', () => {
-    const empty = ok(createDocument(), { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } })
+    const empty = ok(createDocument(), { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: C, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
     const withNote = ok(empty, { kind: 'addNote', canvasId: C, note: note('n', 0, 0) })
     const record = { id: 'cv', type: 'terminal' as const, title: 't', fields: {} }
     fails(withNote, { kind: 'replacePanel', record }, 'rejected')

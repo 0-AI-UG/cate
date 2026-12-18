@@ -9,8 +9,8 @@
 // the peek ends. Ending a peek puts the tabs and the workspace back; a reveal
 // while peeking keeps them.
 
-import { canvasPanelOf, isCanvasDock, placementOf, windowOf, type PanelId, type StackId } from '@workspace/document/contract'
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { canvasPanelOf, placementOf, windowOf, type PanelId, type StackId } from '@workspace/document/contract'
+import { clientStateFor, documentStoreFor, windowLayoutsFor } from '@client/document'
 
 /** Intent kind pushed on a canvas panel: `data` is `{ nodeId, panelId }`. */
 export const CANVAS_REVEAL_INTENT = 'canvas.reveal'
@@ -43,19 +43,21 @@ function show(workspaceId: string, panelId: PanelId, mode: ShowMode): (() => voi
   if (!doc || !state) return null
   const placement = placementOf(doc, panelId)
   if (!placement) return null
+  const layouts = windowLayoutsFor(workspaceId)
   const tabs = state.getSnapshot().activeTabs
   const changed: Array<[StackId, PanelId | undefined]> = []
-  const selectTab = (stackId: StackId, id: PanelId): void => {
-    if (tabs[stackId] === id) return
+  const selectTab = (id: PanelId): void => {
+    // No stack here: the panel is in a window this client does not draw.
+    const stackId = layouts?.stackOf(id)
+    if (!stackId || tabs[stackId] === id) return
     changed.push([stackId, tabs[stackId]])
     state.setActiveTab(stackId, id)
   }
-  selectTab(placement.stackId, panelId)
-  if (isCanvasDock(placement.dock)) {
+  selectTab(panelId)
+  if (placement.kind === 'node') {
     const { canvasId, nodeId } = placement.dock
     const host = canvasPanelOf(doc, canvasId)
-    const hostPlacement = host ? placementOf(doc, host.id) : null
-    if (host && hostPlacement) selectTab(hostPlacement.stackId, host.id)
+    if (host) selectTab(host.id)
     if (mode === 'reveal') {
       state.setSelection(canvasId, { nodes: [nodeId], active: nodeId })
       if (host) state.pushIntent({ panelId: host.id, kind: CANVAS_REVEAL_INTENT, data: { nodeId, panelId } })
