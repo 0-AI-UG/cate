@@ -20,6 +20,7 @@ import { CanvasToolbarButton } from './CanvasToolbarButton'
 import { canvasToolbarItems, spawnFlyoutFor, subscribeCanvasToolbarItems, subscribeSpawnFlyouts, type CanvasToolbarItem } from './toolbarItems'
 import { useCanvasToolbarAction } from './toolbarAction'
 import { useCanvasUi } from './uiState'
+import { ZOOM_STEP } from './constants'
 import Minimap from './Minimap'
 import { KeepAwakeButton } from './KeepAwakeButton'
 import { ScreenshotsButton } from './ScreenshotsButton'
@@ -435,13 +436,13 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
             </div>
           </div>
           <div className="relative z-10 flex items-center justify-between" style={{ [mmBottom ? 'marginTop' : 'marginBottom']: minimapOpen ? -MAP_OVERLAP : 0, transition: 'margin 220ms cubic-bezier(0.2, 0.8, 0.2, 1)' }}>
-            <CanvasToolbarButton onClick={() => store.getState().animateZoomTo(zoom - 0.1)} action="zoomOut" label="Zoom out">
+            <CanvasToolbarButton onClick={() => { const s = store.getState(); s.moveCamera({ zoom: s.cameraHeading().zoom - ZOOM_STEP }) }} action="zoomOut" label="Zoom out">
               <Minus size={16} />
             </CanvasToolbarButton>
             <Tooltip action="zoomReset" label="Reset zoom" placement="top">
               <button
                 type="button"
-                onClick={() => store.getState().animateZoomTo(1.0)}
+                onClick={() => store.getState().moveCamera({ zoom: 1 })}
                 aria-label="Reset zoom"
                 style={{ WebkitTapHighlightColor: 'transparent' }}
                 className="text-[11px] tabular-nums text-muted hover:text-primary min-w-[40px] text-center select-none rounded-lg bg-transparent hover:bg-hover-strong cursor-pointer h-7 px-1.5 focus:outline-none focus-visible:outline-none transition-colors duration-100"
@@ -449,7 +450,7 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
                 {zoomText}
               </button>
             </Tooltip>
-            <CanvasToolbarButton onClick={() => store.getState().animateZoomTo(zoom + 0.1)} action="zoomIn" label="Zoom in">
+            <CanvasToolbarButton onClick={() => { const s = store.getState(); s.moveCamera({ zoom: s.cameraHeading().zoom + ZOOM_STEP }) }} action="zoomIn" label="Zoom in">
               <Plus size={16} />
             </CanvasToolbarButton>
             <div className="w-px h-3 bg-surface-5 mx-0.5 shrink-0" />

@@ -657,6 +657,16 @@ layer asks it (12.6):
 - **Focus** flows one way, canvas to client, only through `focus.ts`. Code
   that wants a canvas panel focused activates its node, never sets
   `focusedPanelId` for it.
+- **Camera**: every automatic pan and zoom (a reveal from the sidebar, the
+  palette, a notification or a link; a peek; keyboard navigation; the zoom
+  buttons and shortcuts; fit; a panel target request opening and ending; a
+  minimap click) is one `moveCamera` towards a shot, a canvas centre and a zoom
+  (`parts/camera.ts`). A move under way bends towards a new target from where
+  it is, and calls stack on `cameraHeading`, never on where the camera is
+  mid-move. A canvas that is not on screen (its workspace or tab hidden) keeps
+  the move and lands it at once when it shows. The person's own gestures
+  (drag, wheel, pinch, a minimap drag, and their momentum) set the camera
+  directly and end any move.
 
 ### 9.4 Files
 
