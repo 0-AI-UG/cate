@@ -41,9 +41,12 @@ export interface PanelAgentState {
   /** Current relation context will go with the next supported submit. */
   contextPending?: boolean
   /** The agent runs without Cate's hooks: no hook came from it and its hook
-   *  files are not installed where it runs, so its status and connected
+   *  files are not installed in its checkout, so its status and connected
    *  panel context do not reach it. */
   hooksMissing?: true
+  /** The agent runs outside the checkout its terminal opened in, where Cate
+   *  installs its hooks, so its status does not reach Cate. */
+  hooksOutside?: true
   /** The agent's CLI has not approved Cate's hooks. */
   hooksNeedApproval?: true
   /** No hook came from it and its CLI does not say whether it runs Cate's
@@ -73,18 +76,19 @@ export function agentPhase(state: PanelAgentState | undefined): AgentPhase | nul
   return state.present ? 'attention' : null
 }
 
-/** Why a present agent's status does not reach Cate: its hooks are off,
- *  installed but not yet approved in the agent, or the agent does not say.
- *  Null when none. */
-export type AgentHooksIssue = 'off' | 'needsApproval' | 'unconfirmed'
+/** Why a present agent's status does not reach Cate: its hooks are off, it
+ *  runs outside the workspace's checkout, its hooks are installed but not
+ *  yet approved in the agent, or the agent does not say. Null when none. */
+export type AgentHooksIssue = 'off' | 'outside' | 'needsApproval' | 'unconfirmed'
 
 export function agentHooksIssue(state: PanelAgentState | undefined): AgentHooksIssue | null {
-  return state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : state?.hooksUnconfirmed ? 'unconfirmed' : null
+  return state?.hooksOutside ? 'outside' : state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : state?.hooksUnconfirmed ? 'unconfirmed' : null
 }
 
 /** A hooks issue in a few words, as every client labels it. */
 export const AGENT_HOOKS_LABELS: Record<AgentHooksIssue, string> = {
   off: 'Cate integration off',
+  outside: 'Outside the workspace',
   needsApproval: 'Cate integration needs approval',
   unconfirmed: 'Cate integration not confirmed',
 }
@@ -93,6 +97,7 @@ export const AGENT_HOOKS_LABELS: Record<AgentHooksIssue, string> = {
 export function agentHooksIssueText(issue: AgentHooksIssue, agentName: string): string {
   switch (issue) {
     case 'off': return `${agentName} runs without Cate integration, so its status and connected panels do not reach Cate.`
+    case 'outside': return `${agentName} runs outside the workspace, where Cate's integration is not installed, so its status and connected panels do not reach Cate.`
     case 'needsApproval': return `${agentName} has not approved Cate integration yet.`
     case 'unconfirmed': return `${agentName} has not confirmed Cate integration yet. It may be asking something in its terminal.`
   }
