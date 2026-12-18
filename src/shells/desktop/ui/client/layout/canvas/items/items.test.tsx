@@ -7,13 +7,18 @@ import { clientStateFor, documentStoreFor } from '@client/document'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { applyOp, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import { canvasDocument } from '../testing.canvas'
-import { openTestDocument } from '../testing'
+import { openTestDocument, testRelationHost } from '../testing'
 import { createCanvasView, type CanvasViewStore } from '../store'
 import { CanvasViewProvider } from '../context'
 import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
 import { AreasLayer } from './AreasLayer'
 import { NotesLayer } from './NotesLayer'
-import { addCanvasArea, addCanvasNote } from './create'
+import { SkillsLayer } from './SkillsLayer'
+import { useSkillDrop } from './skillDrop'
+import { SKILL_DRAG_TYPE, skillDragData } from '@workspace/skills/client'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
+import { entry, installFakeSkills, workspaceSkill } from '../../../../../../../test/skillsRuntime'
+import { addCanvasArea, addCanvasNote, addCanvasSkill } from './create'
 import { RepositoryUiProvider } from '../../../../workspace/repository'
 import { fakeHost, fakeVcs, installFakeRuntime } from '../../../../workspace/repository/testing'
 import { useItemGesture } from './gesture'
@@ -47,6 +52,7 @@ function mount(doc: WorkspaceDocument, repository = fakeHost()): void {
     <RepositoryUiProvider host={repository}><CanvasViewProvider store={view}>
       <AreasLayer workspaceId={WS} canvasId={C} />
       <NotesLayer workspaceId={WS} canvasId={C} />
+      <SkillsLayer workspaceId={WS} canvasId={C} />
       <ContextMenuHost />
     </CanvasViewProvider></RepositoryUiProvider>,
   ))
@@ -273,4 +279,87 @@ it('takes focus off the focused panel while an item is edited, so a terminal can
   act(() => clientStateFor(WS)!.focus('agent'))
   act(() => useItemGesture.getState().setEditing({ kind: 'note', id: 'n' }))
   expect(clientStateFor(WS)!.getSnapshot().focusedPanelId).toBe('canvas-panel')
+})
+
+const skill = { id: 's', rect: rect(300, 300, 200, 40), name: 'pdf' }
+const skillItem = () => q('[data-canvas-skill-id="s"]')!
+
+it('shows the state of a skill and installs a missing one again', async () => {
+  const fake = installFakeSkills(WS, { installed: [workspaceSkill('pdf')], index: [entry('cat/pdf', 'owner/repo', { name: 'PDF' })] })
+  try {
+    mount(seed({ kind: 'addSkill', canvasId: C, skill }))
+    await act(async () => {})
+    expect(skillItem().textContent).toBe('pdf')
+    expect(skillItem().title).toBe('pdf\n\nAbout pdf')
+    await openMenu('[data-canvas-skill-id="s"]')
+    expect(rows().map((row) => row.textContent)).toEqual(['Open SKILL.md', 'Remove from Canvas'])
+    await act(async () => fake.emit([workspaceSkill('pdf', { state: 'installing' })]))
+    expect(skillItem().dataset.skillState).toBe('installing')
+    await act(async () => fake.emit([workspaceSkill('pdf', { state: 'failed', error: 'offline' })]))
+    expect(skillItem().textContent).toBe('pdfFailed')
+    expect(skillItem().title).toBe('pdf\n\noffline')
+    // Uninstalled: the item stays and finds the skill in the catalog.
+    await act(async () => fake.emit([]))
+    expect(skillItem().textContent).toBe('pdfNot installed')
+    await click(q('button[aria-label="Install again"]')!)
+    expect(fake.skills.install).toHaveBeenCalledWith({ skill: expect.objectContaining({ id: 'cat/pdf' }) })
+  } finally { fake.remove() }
+})
+
+it('moves a skill with its area, and removing it leaves it installed', async () => {
+  const fake = installFakeSkills(WS, { installed: [workspaceSkill('pdf')] })
+  try {
+    mount(seed({ kind: 'addArea', canvasId: C, area }, { kind: 'addSkill', canvasId: C, skill }))
+    pointer('mousedown', q('[data-canvas-item="area"][class]')!, 0, 0)
+    pointer('mousemove', window, 100, 40)
+    pointer('mouseup', window, 100, 40)
+    expect(snapshot().skills.s.rect.origin).toEqual({ x: 400, y: 340 })
+    await openMenu('[data-canvas-skill-id="s"]')
+    await click(rows().at(-1)!)
+    expect(snapshot().skills).toEqual({})
+    expect(fake.skills.uninstall).not.toHaveBeenCalled()
+  } finally { fake.remove() }
+})
+
+it('puts skills in the view, clear of each other, and installs what is missing', () => {
+  const fake = installFakeSkills(WS)
+  try {
+    mount(seed())
+    const first = addCanvasSkill(WS, C, view, { name: 'pdf' })!
+    const second = addCanvasSkill(WS, C, view, { name: 'docx', install: { id: 'cat/docx', name: 'docx', description: '', source: { repo: 'o/r', ref: 'main', path: '' } } })!
+    expect(snapshot().skills[second].rect.origin.y).toBeGreaterThanOrEqual(snapshot().skills[first].rect.origin.y + 40)
+    expect(fake.skills.install).toHaveBeenCalledTimes(1)
+  } finally { fake.remove() }
+})
+
+it('drops a skill where it falls, or beside the agent it falls on, connected to it', () => {
+  const fake = installFakeSkills(WS)
+  const relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
+  const canvasRef = { current: container }
+  container.setAttribute('data-canvas-container', '')
+  let drop!: ReturnType<typeof useSkillDrop>
+  const Probe = () => { drop = useSkillDrop(WS, C, view, canvasRef); return <div data-node-id="n1" data-active-panel-id="agent" data-probe /> }
+  try {
+    mount(seed())
+    const probes = document.createElement('div')
+    container.append(probes)
+    const probeRoot = createRoot(probes)
+    act(() => probeRoot.render(<Probe />))
+    q('[data-probe]')!.getBoundingClientRect = () => new DOMRect(100, 100, 100, 100)
+    const event = (x: number, y: number, data = skillDragData(WS, { name: 'pdf' })) => ({
+      clientX: x, clientY: y, preventDefault: vi.fn(), stopPropagation: vi.fn(),
+      dataTransfer: { types: [SKILL_DRAG_TYPE], getData: () => data, dropEffect: '' },
+    }) as never
+    act(() => { drop.onDragOver(event(150, 150)) })
+    expect(view.getState().emphasis['skill-drop']).toBeDefined()
+    act(() => { drop.onDrop(event(800, 800), { x: 800, y: 800 }) })
+    expect(Object.values(snapshot().skills)).toMatchObject([{ name: 'pdf', rect: { origin: { x: 800, y: 800 } } }])
+    act(() => { drop.onDrop(event(150, 150), { x: 150, y: 150 }) })
+    const [line] = Object.values(documentStoreFor(WS)!.getSnapshot().relations)
+    expect(line).toMatchObject({ from: { kind: 'skill' }, to: { kind: 'panel', id: 'agent' } })
+    expect(snapshot().skills[line.from.id].rect.origin).toEqual({ x: -200, y: 100 })
+    act(() => { drop.onDrop(event(0, 0, skillDragData('other', { name: 'pdf' })), { x: 0, y: 0 }) })
+    expect(Object.keys(snapshot().skills)).toHaveLength(2)
+    act(() => probeRoot.unmount())
+  } finally { fake.remove(); relations.uninstall() }
 })

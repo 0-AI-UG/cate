@@ -26,7 +26,7 @@ vi.mock('@kernel/rpc/client', async (importOriginal) => ({
   runtimeFor: () => ({ agents: { send: h.send } }),
 }))
 
-import { createArea, createNote, moveArea, notePanels, removeArea, removeNote, sendNoteToAgent, updateArea, updateNote } from './areas'
+import { createArea, createNote, createSkill, moveArea, notePanels, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from './areas'
 
 const C = 'c'
 const rect = (x: number, y: number, w = 100, h = 100) => ({ origin: { x, y }, size: { width: w, height: h } })
@@ -89,4 +89,16 @@ it("offers a note to its area's panels, else the canvas's, and sends its text", 
   expect(await sendNoteToAgent('ws', C, loose, 'in')).toBe(true)
   expect(h.send).toHaveBeenCalledWith({ panelId: 'in', prompt: 'ship it' })
   expect(await sendNoteToAgent('ws', C, inside, 'in')).toBe(false)
+})
+
+it('creates a skill with its line as one batch, recolors and removes it with the line', () => {
+  const id = createSkill('ws', C, { x: 0, y: 0 }, 'pdf', { kind: 'panel', id: 'in' })!
+  expect(h.proposed).toHaveLength(1)
+  expect(h.doc.canvases[C].skills[id]).toMatchObject({ id, name: 'pdf' })
+  expect(Object.values(h.doc.relations)).toMatchObject([{ from: { kind: 'skill', id }, to: { kind: 'panel', id: 'in' } }])
+  expect(updateSkill('ws', C, id, { color: 'blue' })).toBe(true)
+  expect(h.doc.canvases[C].skills[id].color).toBe('blue')
+  expect(removeSkill('ws', C, id)).toBe(true)
+  expect(h.doc.relations).toEqual({})
+  expect(createSkill('ws', 'no-canvas', { x: 0, y: 0 }, 'pdf')).toBeNull()
 })

@@ -232,10 +232,10 @@ async function hooksEnabled(
   const mode = resolveAgentHookMode(config, agentId)
   if (mode !== 'auto') return agentHooksEnabled(mode, false)
   const folder = agentHookFolder(agentId)
-  const folderPresent = launchedAgentId !== agentId && !!(folder && (
+  const folderPresent = launchedAgentId !== agentId && !!(
     (cwd && await dirExists(path.join(cwd, folder))) ||
     (baseCwd && await dirExists(path.join(baseCwd, folder)))
-  ))
+  )
   return agentHooksEnabled(mode, agentHookInUse(agentId, { folderPresent, launchedAgentId }))
 }
 
@@ -857,8 +857,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         // Only touch the filesystem for a real repo cwd (never ~ or a relative
         // path — same policy as prepareWorkspace).
         if (repoLocal) {
-          const folder = agentHookFolder(agent.id)
-          folderPresent = folder ? await dirExists(path.join(cwd, folder)) : false
+          folderPresent = await dirExists(path.join(cwd, agentHookFolder(agent.id)))
           injected = await injectedIn(agent.id, cwd)
         }
         const approval = AGENT_APPROVAL_DETECTION[agent.id]
@@ -874,8 +873,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     async inspectFolders(cwd) {
       const repoLocal = isRepoLocalCwd(cwd, homeDir)
       return await Promise.all(AGENTS.map(async (agent) => {
-        const folder = agentHookFolder(agent.id)
-        return { agentId: agent.id, folderPresent: repoLocal && !!folder && await dirExists(path.join(cwd, folder)) }
+        return { agentId: agent.id, folderPresent: repoLocal && await dirExists(path.join(cwd, agentHookFolder(agent.id))) }
       }))
     },
 

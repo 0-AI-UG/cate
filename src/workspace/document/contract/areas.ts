@@ -1,4 +1,4 @@
-// Areas and notes read from the document: which area a panel or note is in,
+// Canvas items read from the document: which area a panel or item is in,
 // and what an area holds. Membership comes from position (`workspace/canvas`
 // areas), never from a stored list.
 
@@ -8,13 +8,14 @@ import { canvasItems, findItem, itemRectChange } from './items'
 import type { DocChange, PlaceTarget } from './ops'
 import { placementOf } from './placement'
 import { panelsOnCanvas } from './selectors'
-import type { AreaId, CanvasArea, CanvasId, CanvasItem, CanvasModel, CanvasNode, CanvasNote, NodeId, NoteId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
+import type { AreaId, CanvasArea, CanvasId, CanvasItem, CanvasModel, CanvasNode, CanvasNote, CanvasSkill, CanvasSkillId, NodeId, NoteId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
 
 type Doc = WorkspaceDocument
 
-/** A new area's size, and a new note's, in canvas units. */
+/** The size of a new area, a new note and a skill, in canvas units. */
 export const AREA_SIZE = { width: 1200, height: 800 }
 export const NOTE_SIZE = { width: 240, height: 160 }
+export const SKILL_SIZE = { width: 240, height: 40 }
 /** Room an area made around nodes leaves on each side. */
 const AREA_PADDING = 40
 
@@ -28,6 +29,11 @@ export function newAreaRect(point: Point, around: readonly Rect[] = []): Rect {
 /** Where a new note goes: its top-left at `point`. */
 export function newNoteRect(point: Point): Rect {
   return { origin: snapToGrid(point), size: NOTE_SIZE }
+}
+
+/** Where a new skill goes: its top-left at `point`. */
+export function newSkillRect(point: Point): Rect {
+  return { origin: snapToGrid(point), size: SKILL_SIZE }
 }
 
 /** The panels of the area a note is in, else of its whole canvas: whom the
@@ -71,6 +77,11 @@ export function findArea(doc: Pick<Doc, 'canvases'>, areaId: AreaId): { canvasId
 /** A note by id, on whichever canvas holds it. */
 export function findNote(doc: Pick<Doc, 'canvases'>, noteId: NoteId): CanvasNote | null {
   return findItem(doc, 'note', noteId)?.item ?? null
+}
+
+/** A skill by id, on whichever canvas holds it. */
+export function findSkill(doc: Pick<Doc, 'canvases'>, id: CanvasSkillId): CanvasSkill | null {
+  return findItem(doc, 'skill', id)?.item ?? null
 }
 
 /** The worktree an area is bound to, while that worktree exists. */

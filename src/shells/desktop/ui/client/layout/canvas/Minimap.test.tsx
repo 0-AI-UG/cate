@@ -31,7 +31,7 @@ function documentWithNodes(): WorkspaceDocument {
     id: 'c',
     nodes: { one: node('one', 0, 'editor'), two: node('two', 700, 'review') },
     areas: { api: { id: 'api', rect: { origin: { x: -100, y: -100 }, size: { width: 3000, height: 800 } }, title: 'API' } },
-    notes: {},
+    notes: {}, skills: {},
   }
   h.canvases = doc.canvases
   return doc

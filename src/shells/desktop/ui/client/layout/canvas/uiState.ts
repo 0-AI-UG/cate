@@ -41,7 +41,7 @@ export const useCanvasUi = create<CanvasUiState>((set) => ({
   setMinimapCorner: (minimapCorner) => set({ minimapCorner }),
 }))
 
-/** Under the hand tool a left press pans, so nodes, areas and notes let it
+/** Under the hand tool a left press pans, so nodes and canvas items let it
  *  bubble. */
 export function handToolPanShouldWin(e: { button: number }): boolean {
   return e.button === 0 && useCanvasUi.getState().activeTool === 'hand'

@@ -4,17 +4,17 @@
 // Draws nothing: the panel's own view shows it (the terminal's agent overlay).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { findNote, panelEnd, relationEndKey, type PanelRecord } from '@workspace/document/contract'
+import { findNote, findSkill, panelEnd, relationEndKey, type PanelRecord } from '@workspace/document/contract'
 import { contextFlow, flowPanels, panelReference, relationContextMode, type FlowEnd, type RelationContextMode } from '@workspace/relations/contract'
 import { disconnectSource, setRelationContextMode } from './actions'
 import { relationRoleOf, useRelationCanvases, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
 
-/** A panel or note whose context flows to the panel; `direct`: by a line of
+/** A panel, note or skill whose context flows to the panel; `direct`: by a line of
  *  its own, which can be removed here, not through an area. */
 export interface ConnectedEnd extends FlowEnd {
   key: string
-  content: { panel: PanelRecord } | { note: string }
+  content: { panel: PanelRecord } | { note: string } | { skill: string }
 }
 
 export interface PanelConnectionsState {
@@ -30,7 +30,8 @@ export interface PanelConnectionsState {
   armed: boolean
   /** Context went with a prompt a moment ago. */
   justSent: boolean
-  /** Pastes a panel's reference, or a note's text, into the panel. */
+  /** Pastes a reference to a panel or skill, or a note's text, into the
+   *  panel. */
   insert(content: ConnectedEnd['content']): void
   /** Removes the line a direct end flows to the panel by. */
   disconnect(source: ConnectedEnd): void
@@ -57,11 +58,22 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
           const text = findNote({ canvases }, end.id)?.text.trim()
           return text ? { note: text } : null
         }
+        case 'skill': {
+          const skill = findSkill({ canvases }, end.id)
+          return skill && { skill: skill.name }
+        }
       }
     }
-    return contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in').ends.flatMap((source): ConnectedEnd[] => {
+    const ends = contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in').ends.flatMap((source): ConnectedEnd[] => {
       const content = contentOf(source.end)
       return content ? [{ ...source, key: relationEndKey(source.end), content }] : []
+    })
+    // The same skill placed twice reaches the agent once: one chip, with a
+    // line of its own before one through an area.
+    const skillOf = ({ content }: ConnectedEnd) => ('skill' in content ? content.skill : null)
+    return ends.filter((end, i) => {
+      const name = skillOf(end)
+      return name === null || end === (ends.find((other) => other.direct && skillOf(other) === name) ?? ends.slice(0, i + 1).find((other) => skillOf(other) === name))
     })
   }, [canvases, enabled, panel.id, records, relationMap])
   const receivers = useMemo(() => (enabled
@@ -70,7 +82,9 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   const mode = relationContextMode(current.fields)
   const justSent = useJustSent(transport?.sentAt)
   const insert = useCallback((content: ConnectedEnd['content']) => {
-    const text = 'panel' in content ? panelReference(content.panel, relationRoleOf) : content.note.replace(/\s+/g, ' ')
+    const text = 'panel' in content ? panelReference(content.panel, relationRoleOf)
+      : 'skill' in content ? `the skill ${JSON.stringify(content.skill)} (.cate/skills/${content.skill}/SKILL.md)`
+        : content.note.replace(/\s+/g, ' ')
     relationUiPort().pasteReference(workspaceId, panel.id, `${text} `)
   }, [workspaceId, panel.id])
   const disconnect = useCallback((source: ConnectedEnd) => disconnectSource(workspaceId, panel.id, source.end), [workspaceId, panel.id])

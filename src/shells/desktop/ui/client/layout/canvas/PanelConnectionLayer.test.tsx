@@ -31,7 +31,7 @@ function docWith(panels: PanelRecord[], nodes: WorkspaceDocument['canvases'][str
     ...doc,
     panels: Object.fromEntries([canvas, ...panels].map((p) => [p.id, p])),
     windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['canvas'] } },
-    canvases: { c: { id: 'c', nodes, areas: {}, notes: {} } },
+    canvases: { c: { id: 'c', nodes, areas: {}, notes: {}, skills: {} } },
     relations,
   }
 }

@@ -168,3 +168,19 @@ it('shows a connected note, and after an arrow the panels its context flows to',
   expect(host.querySelector('[aria-label="Flows to"]')).not.toBeNull()
   expect(button('Insert reference to Worker')).not.toBeNull()
 })
+
+it('shows a connected skill and inserts a reference to it', () => {
+  emit(agent)
+  const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  act(() => {
+    documentStore().propose({ kind: 'batch', changes: [
+      { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addSkill', canvasId: 'c', skill: { id: 's', name: 'pdf', rect: R } },
+      { kind: 'addRelation', relation: { id: 'line', from: { kind: 'skill', id: 's' }, to: { kind: 'panel', id: 'term' } } },
+    ] })
+  })
+  const chip = button('Insert reference to skill pdf')!
+  expect(chip.textContent).toBe('pdf')
+  act(() => chip.click())
+  expect(pasteReference).toHaveBeenCalledWith('ws', 'term', 'the skill "pdf" (.cate/skills/pdf/SKILL.md) ')
+})

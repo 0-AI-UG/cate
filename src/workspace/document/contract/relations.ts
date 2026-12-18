@@ -30,7 +30,7 @@ export function relationPairKey({ from, to }: Pick<Relation, 'from' | 'to'>): st
 /** Whether context can flow into an end of each kind in any document. Which
  *  panels take it follows from their type, which the document does not know:
  *  `newRelationProblem` (`workspace/relations`) adds that. */
-const RECEIVES: Record<RelationEnd['kind'], boolean> = { panel: true, note: false, area: true }
+const RECEIVES: Record<RelationEnd['kind'], boolean> = { panel: true, note: false, skill: false, area: true }
 
 /** What is wrong with a relation's ends in `doc`: an end that does not exist
  *  (`gone`), or ends that cannot be related in any document. */

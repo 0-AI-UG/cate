@@ -5,7 +5,7 @@
 
 import { documentStoreFor } from '@client/document'
 import { panelDefinition } from '@client/host'
-import { canvasNodeOf, findNote, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
+import { canvasNodeOf, findNote, findSkill, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, contextFlow, flowPanels, relationContextMode, type FlowEnd, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
 import { connect, disconnectSource, removeRelation, setRelationContextMode } from '@workspace/relations/client'
 import type { MobileConnected, MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
@@ -36,6 +36,7 @@ function titleOf(doc: WorkspaceDocument, end: FlowEnd['end']): string | null {
   switch (end.kind) {
     case 'panel': return doc.panels[end.id]?.title ?? null
     case 'note': return findNote(doc, end.id)?.text.trim().split('\n')[0] || null
+    case 'skill': return findSkill(doc, end.id)?.name ?? null
   }
 }
 

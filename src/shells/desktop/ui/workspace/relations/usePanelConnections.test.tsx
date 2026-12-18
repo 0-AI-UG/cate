@@ -52,7 +52,7 @@ describe('usePanelConnections', () => {
     detach = openTestDocument('ws', {
       ...createDocument(),
       panels: { source, docs, review, worker, cv },
-      canvases: { c: { id: 'c', nodes: {}, areas: { ar: { id: 'ar', title: '', rect: R } }, notes: { n: { id: 'n', text: 'Use pnpm\nnot npm', rect: R } } } },
+      canvases: { c: { id: 'c', nodes: {}, areas: { ar: { id: 'ar', title: '', rect: R } }, skills: {}, notes: { n: { id: 'n', text: 'Use pnpm\nnot npm', rect: R } } } },
       windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['source', 'docs', 'review', 'worker', 'cv'] } },
       relations: {
         relation: { id: 'relation', from: panelEnd('docs'), to: panelEnd('source') },
@@ -83,6 +83,18 @@ describe('usePanelConnections', () => {
     expect(pasteReference).toHaveBeenLastCalledWith('ws', 'source', '"Review" (review, panel review) ')
     state.insert(state.connected[1].content)
     expect(pasteReference).toHaveBeenLastCalledWith('ws', 'source', 'Use pnpm not npm ')
+  })
+
+  it('lists a skill reached twice once, by its own line, and pastes a reference to it', async () => {
+    const store = documentStoreFor('ws')!
+    for (const id of ['s1', 's2']) store.propose({ kind: 'addSkill', canvasId: 'c', skill: { id, name: 'pdf', rect: R } })
+    store.propose({ kind: 'addRelation', relation: { id: 'r1', from: { kind: 'skill', id: 's1' }, to: PORT } })
+    store.propose({ kind: 'addRelation', relation: { id: 'r2', from: { kind: 'skill', id: 's2' }, to: panelEnd('source') } })
+    await render()
+    const skills = state.connected.filter(({ content }) => 'skill' in content)
+    expect(skills).toMatchObject([{ key: 'skill:s2', direct: true }])
+    state.insert(skills[0].content)
+    expect(pasteReference).toHaveBeenLastCalledWith('ws', 'source', 'the skill "pdf" (.cate/skills/pdf/SKILL.md) ')
   })
 
   it('disconnects a direct source', async () => {

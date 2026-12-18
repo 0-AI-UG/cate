@@ -141,11 +141,15 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
     const canvas = rng.pick(allCanvases)
     const areas = Object.keys(canvas.areas)
     const notes = Object.keys(canvas.notes)
-    const pick = rng.int(6)
+    const skills = Object.keys(canvas.skills)
+    const pick = rng.int(9)
     if (pick === 0) return { kind: 'addArea', canvasId: canvas.id, area: { id: newId(), rect: randomRect(rng), title: `a${rng.int(9)}`, ...(worktrees.length && rng.chance(0.5) ? { worktreeId: rng.pick(worktrees).id } : {}) } }
     if (pick === 1) return { kind: 'addNote', canvasId: canvas.id, note: { id: newId(), rect: randomRect(rng), text: `n${rng.int(9)}`, ...(rng.chance(0.5) ? { author: 'x' } : {}) } }
     if (pick === 2 && areas.length) return { kind: 'updateArea', canvasId: canvas.id, id: rng.pick(areas), patch: rng.pick([{ rect: randomRect(rng) }, { title: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }, { worktreeId: null }]) }
     if (pick === 3 && notes.length) return { kind: 'updateNote', canvasId: canvas.id, id: rng.pick(notes), patch: rng.pick([{ rect: randomRect(rng) }, { text: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }]) }
+    if (pick === 5) return { kind: 'addSkill', canvasId: canvas.id, skill: { id: newId(), rect: randomRect(rng), name: `s${rng.int(3)}` } }
+    if (pick === 6 && skills.length) return { kind: 'updateSkill', canvasId: canvas.id, id: rng.pick(skills), patch: rng.pick([{ rect: randomRect(rng) }, { color: rng.chance(0.5) ? null : 'blue' }]) }
+    if (pick === 7) return { kind: 'removeSkill', canvasId: canvas.id, id: skills.length ? rng.pick(skills) : 'no-such-skill' }
     if (pick === 4) return { kind: 'removeArea', canvasId: canvas.id, id: areas.length ? rng.pick(areas) : 'no-such-area' }
     return { kind: 'removeNote', canvasId: canvas.id, id: notes.length ? rng.pick(notes) : 'no-such-note' }
   }
@@ -154,9 +158,11 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
     const end = (): RelationEnd => {
       const areas = Object.keys(canvas?.areas ?? {})
       const notes = Object.keys(canvas?.notes ?? {})
-      const pick = rng.int(3)
+      const skills = Object.keys(canvas?.skills ?? {})
+      const pick = rng.int(4)
       if (pick === 0 && areas.length) return { kind: 'area', id: rng.pick(areas), port: rng.pick([...AREA_PORTS]) }
       if (pick === 1 && notes.length) return { kind: 'note', id: rng.pick(notes) }
+      if (pick === 2 && skills.length) return { kind: 'skill', id: rng.pick(skills) }
       return panelEnd(someId())
     }
     return { kind: 'addRelation', relation: { id: newId(), from: end(), to: end() } }

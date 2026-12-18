@@ -1,4 +1,4 @@
-// Drawing a connection from a panel, a note or an area's port: drag it onto
+// Drawing a connection from a panel, a note, a skill or an area's port: drag it onto
 // another end to connect the two, or onto empty canvas to open a surface
 // there, connected, that becomes the type picked in it; a click picks an
 // existing panel from a menu. Context flows the way the ends allow
@@ -91,9 +91,9 @@ function endOf(el: HTMLElement): RelationEnd | null {
   return relationEnd ? JSON.parse(relationEnd) as RelationEnd : null
 }
 
-/** What under the pointer on this canvas the connection may end on
- *  (`canConnect`): a port before anything else, else the topmost. */
-function targetAt(workspaceId: string, source: RelationEnd, x: number, y: number, canvasRoot: HTMLElement | null, zoom: number): DropTarget | null {
+/** What under the pointer on this canvas a connection may end on
+ *  (`accepts`): a port before anything else, else the topmost. */
+export function relationTargetAt(accepts: (end: RelationEnd) => boolean, x: number, y: number, canvasRoot: HTMLElement | null, zoom: number): DropTarget | null {
   const slop = TARGET_SLOP * zoom
   let best: (DropTarget & { z: number }) | null = null
   for (const el of document.querySelectorAll<HTMLElement>('[data-node-id][data-active-panel-id], [data-relation-end]')) {
@@ -102,7 +102,7 @@ function targetAt(workspaceId: string, source: RelationEnd, x: number, y: number
     if (!end) continue
     const rect = el.getBoundingClientRect()
     if (x < rect.left - slop || x > rect.right + slop || y < rect.top - slop || y > rect.bottom + slop) continue
-    if (!canConnect(workspaceId, source, end)) continue
+    if (!accepts(end)) continue
     const z = end.kind === 'area' ? Infinity : Number(el.style.zIndex) || 0
     if (!best || z >= best.z) best = { end, rect, z, nodeId: el.dataset.nodeId }
   }
@@ -113,9 +113,10 @@ function targetAt(workspaceId: string, source: RelationEnd, x: number, y: number
  *  `overlay` draws it and follows the pointer while it runs. */
 export function useConnectionDrag(workspaceId: string, source: RelationEnd, button: RefObject<HTMLButtonElement | null>) {
   const [drag, setDrag] = useState<DragState | null>(null)
+  const accepts = (end: RelationEnd) => canConnect(workspaceId, source, end)
   const canvasApi = useRelationCanvas()
   const dragging = drag !== null
-  // A panel a drop would connect to is outlined by its node; a note or a port
+  // A panel a drop would connect to is outlined by its node; an item or a port
   // draws it itself.
   const targetNodeId = drag?.target?.nodeId ?? null
   const targetKey = drag?.target && !targetNodeId ? relationEndKey(drag.target.end) : null
@@ -145,7 +146,7 @@ export function useConnectionDrag(workspaceId: string, source: RelationEnd, butt
     setDrag((current) => {
       if (!current) return null
       const moved = current.moved || Math.hypot(x - current.pressed.x, y - current.pressed.y) > DRAG_THRESHOLD
-      const target = moved ? targetAt(workspaceId, source, x, y, current.canvasRoot, current.zoom) : null
+      const target = moved ? relationTargetAt(accepts, x, y, current.canvasRoot, current.zoom) : null
       return { ...current, pointer: { x, y }, moved, target }
     })
   }
@@ -158,7 +159,7 @@ export function useConnectionDrag(workspaceId: string, source: RelationEnd, butt
       await connectToExisting(workspaceId, source, button.current ? menuAnchorOf(button.current) : undefined)
       return
     }
-    const target = targetAt(workspaceId, source, x, y, current.canvasRoot, current.zoom)
+    const target = relationTargetAt(accepts, x, y, current.canvasRoot, current.zoom)
     if (!target) {
       const rect = current.canvasRoot?.getBoundingClientRect()
       const canvasState = canvasApi?.getState()

@@ -1,5 +1,5 @@
 import type { Point } from '@workspace/canvas/contract'
-import { panelEnd, relationEndKey, relationPairKey, sameRelationEnd, type DocBatch, type DocChange, type PanelRecord, type Relation, type RelationEnd, type RelationSide, type WorkspaceDocument } from '@workspace/document/contract'
+import { panelEnd, relationEndKey, relationPairKey, sameRelationEnd, type DocBatch, type DocChange, type Relation, type RelationEnd, type RelationSide, type WorkspaceDocument } from '@workspace/document/contract'
 import { RELATION_CONTEXT_MODE_FIELD, relationBetween, type IsPlaceholderType, type RelationContextMode, type RelationRoleOf } from '../contract'
 
 /** The part of a document mirror the edits use (documentStoreFor fits). */
@@ -56,13 +56,29 @@ export function setRelationContextMode(store: RelationDocument, panelId: string,
   return store.propose({ kind: 'updatePanel', id: panelId, patch: { fields: { [RELATION_CONTEXT_MODE_FIELD]: mode } } }).ok
 }
 
-/** The panels `end` can still be connected to. */
-export function relationTargets(doc: WorkspaceDocument, end: RelationEnd, roleOf: RelationRoleOf): PanelRecord[] {
+/** What a menu can offer to connect `end` to: a panel, or a skill placed on
+ *  a canvas. */
+export interface RelationTarget {
+  end: RelationEnd
+  label: string
+}
+
+/** The panels and skills `end` can still be connected to. A skill placed more
+ *  than once is offered once, and not while `end` has it. */
+export function relationTargets(doc: WorkspaceDocument, end: RelationEnd, roleOf: RelationRoleOf): RelationTarget[] {
   const key = relationEndKey(end)
   const connected = new Set(Object.values(doc.relations).flatMap((r) =>
     relationEndKey(r.from) === key ? [relationEndKey(r.to)] : relationEndKey(r.to) === key ? [relationEndKey(r.from)] : []))
-  return Object.values(doc.panels).filter((panel) => {
-    const other = panelEnd(panel.id)
-    return !connected.has(relationEndKey(other)) && relationBetween(doc, roleOf, end, other) !== null
-  })
+  const free = (other: RelationEnd) => !connected.has(relationEndKey(other)) && relationBetween(doc, roleOf, end, other) !== null
+  const skills = Object.values(doc.canvases).flatMap((canvas) => Object.values(canvas.skills))
+  const offered = new Set(skills.filter(({ id }) => connected.has(relationEndKey({ kind: 'skill', id }))).map(({ name }) => name))
+  return [
+    ...Object.values(doc.panels).map(({ id, title }) => ({ end: panelEnd(id), label: title })).filter((target) => free(target.end)),
+    ...skills.flatMap(({ id, name }): RelationTarget[] => {
+      const other: RelationEnd = { kind: 'skill', id }
+      if (offered.has(name) || !free(other)) return []
+      offered.add(name)
+      return [{ end: other, label: `Skill ${name}` }]
+    }),
+  ]
 }

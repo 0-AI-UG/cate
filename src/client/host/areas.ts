@@ -1,4 +1,4 @@
-// Canvas areas and notes from a client (architecture 9.3): the edits every
+// Canvas areas, notes and skills from a client (architecture 9.3): the edits every
 // shell makes to them, and sending a note to an agent. Views only draw and
 // ask these.
 
@@ -8,15 +8,19 @@ import {
   notePanels as panelsOfNote,
   newAreaRect,
   newNoteRect,
+  newSkillRect,
   type AreaId,
   type AreaPatch,
   type CanvasId,
+  type CanvasSkillId,
   type DocBatch,
   type DocChange,
   type NodeId,
   type NotePatch,
   type NoteId,
   type PanelId,
+  type RelationEnd,
+  type SkillPatch,
 } from '@workspace/document/contract'
 import { documentStoreFor } from '@client/document'
 import { clientIdentity } from '@client/connections'
@@ -40,6 +44,26 @@ export function createNote(workspaceId: string, canvasId: CanvasId, point: Point
   const author = clientIdentity().device.name
   const note = { id, rect: newNoteRect(point), text, ...(author ? { author } : {}) }
   return propose(workspaceId, { kind: 'addNote', canvasId, note }) ? id : null
+}
+
+/** Puts a skill on a canvas at `point`, connected to `to` when given, as one
+ *  undo step. */
+export function createSkill(workspaceId: string, canvasId: CanvasId, point: Point, name: string, to?: RelationEnd): CanvasSkillId | null {
+  const id = newId()
+  const changes: DocChange[] = [
+    { kind: 'addSkill', canvasId, skill: { id, rect: newSkillRect(point), name } },
+    ...(to ? [{ kind: 'addRelation' as const, relation: { id: newId(), from: { kind: 'skill' as const, id }, to } }] : []),
+  ]
+  return propose(workspaceId, { kind: 'batch', changes }) ? id : null
+}
+
+export function updateSkill(workspaceId: string, canvasId: CanvasId, id: CanvasSkillId, patch: SkillPatch): boolean {
+  return propose(workspaceId, { kind: 'updateSkill', canvasId, id, patch })
+}
+
+/** Takes a skill off a canvas; it stays installed. */
+export function removeSkill(workspaceId: string, canvasId: CanvasId, id: CanvasSkillId): boolean {
+  return propose(workspaceId, { kind: 'removeSkill', canvasId, id })
 }
 
 export function updateArea(workspaceId: string, canvasId: CanvasId, id: AreaId, patch: AreaPatch): boolean {

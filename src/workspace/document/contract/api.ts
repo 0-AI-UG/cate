@@ -102,6 +102,25 @@ export const canvasApi = defineCateApi(
       summary: 'Remove a note',
       args: { noteId: str.nonEmpty().pos('id').help('Note id or unique prefix, from cate canvas note list') },
     },
+    'skill.add': {
+      access: 'control',
+      handler: 'service',
+      summary: 'Put a skill of the workspace next to the calling panel; it reaches the agents people connect it to',
+      args: { name: str.nonEmpty().pos('name').help('A skill in .cate/skills') },
+    },
+    'skill.list': {
+      access: 'read',
+      handler: 'service',
+      summary: 'List the skills on the canvas',
+      args: {},
+      format: 'canvasSkillList',
+    },
+    'skill.remove': {
+      access: 'control',
+      handler: 'service',
+      summary: 'Take a skill off the canvas; it stays installed',
+      args: { skillId: str.nonEmpty().pos('id').help('Skill id or unique prefix, from cate canvas skill list') },
+    },
     'area.list': {
       access: 'read',
       handler: 'service',
@@ -109,5 +128,5 @@ export const canvasApi = defineCateApi(
       format: 'areaList',
     },
   },
-  { summary: 'Create panels; read and write canvas notes and areas' },
+  { summary: 'Create panels; read and write canvas notes, skills and areas' },
 )

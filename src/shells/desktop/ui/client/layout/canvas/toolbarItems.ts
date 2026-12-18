@@ -1,5 +1,5 @@
 // Toolbar entries other modules add to every canvas toolbar (the worktree
-// menu), so the canvas never imports them.
+// and skills menus), so the canvas never imports them.
 
 import type React from 'react'
 

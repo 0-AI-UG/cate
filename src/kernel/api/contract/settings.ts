@@ -6,7 +6,8 @@ export const cateApiSettings = defineSettings({
   scope: 'workspace',
   keys: {
     cliEnabled: setting(true),
-    cliSkillInstallEnabled: setting(true),
+    /** Agents are told about the CLI: the `cate-cli` skill goes with their prompts. */
+    cliSkillEnabled: setting(true),
     /** `control` methods: acting on panels, terminals, editors, browsers and agents. */
     cliControlEnabled: setting(true),
     /** Agents using and saving browser passwords (`cate browser login / signup`) is a separate opt-in. */

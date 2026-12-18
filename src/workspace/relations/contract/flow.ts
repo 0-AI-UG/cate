@@ -47,7 +47,7 @@ export function takesPartInRelations(type: string, roleOf: RelationRoleOf): bool
 // --- The walk --------------------------------------------------------------------
 
 export interface FlowEnd {
-  /** A panel or a note. */
+  /** A panel, a note or a skill. */
   end: Exclude<RelationEnd, { kind: 'area' }>
   /** Its own line ends at the start of the walk, not only through a port. */
   direct: boolean
@@ -59,9 +59,9 @@ export interface ContextFlow {
   relationIds: string[]
 }
 
-/** What flows into `start`, or out of it: the panels and notes its lines
+/** What flows into `start`, or out of it: the panels and items its lines
  *  lead to, against or along the flow, in relation order. An area port
- *  passes everything on; panels and notes end the walk, so what reaches an
+ *  passes everything on; panels and items end the walk, so what reaches an
  *  agent is never handed on by it. */
 export function contextFlow(start: RelationEnd, relations: Iterable<Relation>, direction: 'in' | 'out'): ContextFlow {
   const all = [...relations]
@@ -111,7 +111,7 @@ export function relationHighlight(selectedIds: Iterable<PanelId>, relations: Ite
 
 // --- What can be related -------------------------------------------------------------
 
-/** What is wrong with a line `from` → `to`, or null. Notes, areas and panels
+/** What is wrong with a line `from` → `to`, or null. Notes, skills, areas and panels
  *  with a role give context; areas and panels agents run in receive it.
  *  `isPlaceholder`: a panel still to become the type the person picks. */
 export function newRelationProblem(

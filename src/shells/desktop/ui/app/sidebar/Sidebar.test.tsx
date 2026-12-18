@@ -194,24 +194,22 @@ describe('Sidebar', () => {
 
   it('shows buttons only for registered overlay views', () => {
     act(() => root.render(<Sidebar />))
-    expect(host.querySelector('[aria-label="Skills"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Usage"]')).toBeNull()
   })
 
-  it('opens Skills from the first sidebar footer button', () => {
-    const unregister = registerOverlay('skills', () => null)
+  it('opens Repository from the first sidebar footer button', () => {
     const unregisterRepository = registerOverlay('pullRequests', () => null)
     const unregisterUsage = registerOverlay('usage', () => null)
     try {
       act(() => root.render(<Sidebar />))
-      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Skills"], [aria-label="Repository"], [aria-label="Usage"], [aria-label="Settings"]')
-      expect([...buttons].map((button) => button.ariaLabel)).toEqual(['Skills', 'Repository', 'Usage', 'Settings'])
+      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository"], [aria-label="Usage"], [aria-label="Settings"]')
+      expect([...buttons].map((button) => button.ariaLabel)).toEqual(['Repository', 'Usage', 'Settings'])
       act(() => buttons[0].click())
-      expect(useUIStore.getState().overlay).toEqual({ view: 'skills' })
+      expect(useUIStore.getState().overlay).toEqual({ view: 'pullRequests' })
     } finally {
       act(() => {
         unregisterUsage()
         unregisterRepository()
-        unregister()
       })
     }
   })

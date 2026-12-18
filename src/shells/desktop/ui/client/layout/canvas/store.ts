@@ -735,7 +735,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       zoomToFit() {
-        // Areas and notes count too: a canvas of notes alone still fits.
+        // Canvas items count too: a canvas of notes alone still fits.
         const canvas = document.getSnapshot().canvases[canvasId]
         const items = canvas ? canvasItems(canvas).map(({ item }) => item.rect) : []
         frame([...liveNodes().map((n) => n.rect), ...items], 60, ZOOM_MAX)

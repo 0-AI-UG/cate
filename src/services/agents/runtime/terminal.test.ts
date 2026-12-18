@@ -86,7 +86,7 @@ function fakeDocument(panels: PanelRecord[], relations: Relation[] = []) {
     panel: (id) => panels.find((panel) => panel.id === id),
     panels: () => panels,
     relations: () => relations,
-    note: () => null,
+    note: () => null, skill: () => null,
     worktreePath: () => undefined,
     setRelationContextMode: (id, mode) => {
       modes.set(id, mode)
@@ -152,6 +152,7 @@ beforeEach(() => {
     settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true },
     relationRole: (type) => panelDefinition(type)?.relation,
     panelContent: async () => null,
+    skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) },
     hostsAgent: (type) => panelDefinition(type)?.hostsAgent === true,
     document: doc.document,
     resolveCheckout: async (cwd) => cwd ?? root,

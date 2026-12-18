@@ -1,5 +1,5 @@
 // A relation port with its own place: the two of an area, always shown, and a
-// note's, shown while the pointer is on the note (`className`).
+// note's or a skill's, shown while the pointer is on it (`className`).
 
 import { useRef } from 'react'
 import { relationEndKey, type RelationEnd } from '@workspace/document/contract'

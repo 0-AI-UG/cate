@@ -9,6 +9,8 @@ import type {
   CanvasArea,
   CanvasId,
   CanvasNote,
+  CanvasSkill,
+  CanvasSkillId,
   ClientId,
   Json,
   NodeId,
@@ -97,6 +99,12 @@ export interface NotePatch {
   color?: string | null
 }
 
+/** null clears an optional field. */
+export interface SkillPatch {
+  rect?: Rect
+  color?: string | null
+}
+
 export type DocChange =
   | { kind: 'addPanel'; record: PanelRecord; at: PlaceTarget }
   /** Same id and placement, new type and fields (a surface becoming the
@@ -122,6 +130,9 @@ export type DocChange =
   | { kind: 'addNote'; canvasId: CanvasId; note: CanvasNote }
   | { kind: 'updateNote'; canvasId: CanvasId; id: NoteId; patch: NotePatch }
   | { kind: 'removeNote'; canvasId: CanvasId; id: NoteId }
+  | { kind: 'addSkill'; canvasId: CanvasId; skill: CanvasSkill }
+  | { kind: 'updateSkill'; canvasId: CanvasId; id: CanvasSkillId; patch: SkillPatch }
+  | { kind: 'removeSkill'; canvasId: CanvasId; id: CanvasSkillId }
   | { kind: 'setWorktree'; worktree: WorktreeMeta }
   | { kind: 'removeWorktree'; id: WorktreeId }
 

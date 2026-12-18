@@ -1,7 +1,7 @@
 // A workspace's parallel checkouts on this phone: a panel that runs in one
 // can move to another (`WorktreePicker`, in its screen's toolbar and its
 // card's menu). A canvas map marks a tile's checkout on the tile itself
-// (`PanelTile`). Areas and notes are colored with the same palette keys
+// (`PanelTile`). Canvas items are colored with the same palette keys
 // (`PaletteColorPicker`).
 
 import SwiftUI
@@ -101,7 +101,7 @@ enum PaletteKeys {
     }
 }
 
-/// Picks the palette key of an area or a note, or Default (nil). In a menu.
+/// Picks the palette key of a canvas item, or Default (nil). In a menu.
 struct PaletteColorPicker: View {
     @Environment(\.palette) private var palette
     let selection: String?

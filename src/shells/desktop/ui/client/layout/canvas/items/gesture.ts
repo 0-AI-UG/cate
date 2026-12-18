@@ -1,4 +1,4 @@
-// Live state of a canvas item's gesture on this client (an area, a note): what moves and by how
+// Live state of a canvas item's gesture on this client (an area, a note, a skill): what moves and by how
 // much, a rect being resized, and the item whose text is being edited. Moves
 // and resizes show here every frame and reach the document as one op at the
 // end (architecture 13.5).

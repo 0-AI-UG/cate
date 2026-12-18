@@ -1,5 +1,5 @@
 // The agent's status line inside the composer, based on the desktop's terminal
-// status line (`AgentStatusLine.tsx`): the panels and notes whose context
+// status line (`AgentStatusLine.tsx`): the panels, notes and skills whose context
 // flows to the agent's panel and the panels its own flows to (a menu lists
 // them; a panel opens, and one with a line of its own disconnects), how that
 // context goes with its prompts, and why its status does not reach Cate (a tap
@@ -36,7 +36,7 @@ struct AgentStatusLine: View {
                                         }
                                     }
                                 } label: {
-                                    Label(source.title, systemImage: from.map { PanelIcon.symbol($0.icon) } ?? "note.text")
+                                    Label(source.title, systemImage: from.map { PanelIcon.symbol($0.icon) } ?? (source.end.kind == "skill" ? "puzzlepiece.extension" : "note.text"))
                                 }
                             }
                         }

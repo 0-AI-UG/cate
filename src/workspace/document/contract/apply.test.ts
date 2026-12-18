@@ -104,7 +104,7 @@ describe('addPanel', () => {
 
   it('creates a canvas with its canvas panel', () => {
     const doc = ok(createDocument(), add('cv', win(), 'canvas'))
-    expect(doc.canvases['canvas-cv']).toEqual({ id: 'canvas-cv', nodes: {}, areas: {}, notes: {} })
+    expect(doc.canvases['canvas-cv']).toEqual({ id: 'canvas-cv', nodes: {}, areas: {}, notes: {}, skills: {} })
     fails(doc, { kind: 'addPanel', record: { ...record('cv2', 'canvas'), canvasId: 'canvas-cv' }, at: win() }, 'rejected')
   })
 
@@ -229,7 +229,7 @@ describe('replacePanel', () => {
   it('turns a docked surface into a canvas, never one on a canvas', () => {
     let doc = ok(withCanvas(), add('s', win(), 'surface'), add('t', tab('stack-n1', undefined, { canvasId: 'canvas-cv', nodeId: 'n1' }), 'surface'))
     doc = ok(doc, { kind: 'replacePanel', record: record('s', 'canvas') })
-    expect(doc.canvases['canvas-s']).toEqual({ id: 'canvas-s', nodes: {}, areas: {}, notes: {} })
+    expect(doc.canvases['canvas-s']).toEqual({ id: 'canvas-s', nodes: {}, areas: {}, notes: {}, skills: {} })
     fails(doc, { kind: 'replacePanel', record: record('t', 'canvas') }, 'rejected')
     fails(doc, { kind: 'replacePanel', record: { ...record('t', 'canvas'), canvasId: 'canvas-cv' } }, 'rejected')
   })
@@ -354,18 +354,22 @@ describe('relations', () => {
     fails(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: 'bogus' as never } }, 'rejected')
   })
 
-  it('relates notes and area ports, and drops their relations with them', () => {
+  it('relates notes, skills and area ports, and drops their relations with them', () => {
     const size = { width: 100, height: 100 }
     const at = { origin: { x: 0, y: 0 }, size }
     const base = ok(threeTabs(),
       { kind: 'addPanel', record: { id: 'cv9', type: 'canvas', title: '', canvasId: 'c9', fields: {} }, at: { to: 'window', windowId: 'main' } },
       { kind: 'addArea', canvasId: 'c9', area: { id: 'ar', title: '', rect: at } },
-      { kind: 'addNote', canvasId: 'c9', note: { id: 'no', text: 'x', rect: at } })
+      { kind: 'addNote', canvasId: 'c9', note: { id: 'no', text: 'x', rect: at } },
+      { kind: 'addSkill', canvasId: 'c9', skill: { id: 'sk', name: 'pdf', rect: at } })
     const note = { kind: 'note' as const, id: 'no' }
     const port = (name: 'in' | 'out') => ({ kind: 'area' as const, id: 'ar', port: name })
     const add = (id: string, from: RelationEnd, to: RelationEnd) => ({ kind: 'addRelation' as const, relation: { id, from, to } })
     const doc = ok(base, add('1', note, port('in')), add('2', port('in'), panelEnd('a')), add('3', port('out'), panelEnd('a')), add('4', note, panelEnd('b')))
     fails(doc, add('5', panelEnd('a'), note), 'rejected')
+    fails(doc, add('5', panelEnd('a'), { kind: 'skill', id: 'sk' }), 'rejected')
+    const withSkill = ok(doc, add('6', { kind: 'skill', id: 'sk' }, panelEnd('a')))
+    expect(Object.keys(ok(withSkill, { kind: 'removeSkill', canvasId: 'c9', id: 'sk' }).relations)).toEqual(Object.keys(doc.relations))
     fails(doc, add('5', port('in'), port('out')), 'rejected')
     fails(doc, add('5', { kind: 'area', id: 'ar', port: 'top' as never }, panelEnd('a')), 'rejected')
     fails(doc, add('5', { kind: 'note', id: 'nope' }, panelEnd('a')), 'gone')

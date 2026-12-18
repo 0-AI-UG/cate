@@ -1,31 +1,33 @@
-// The `skills` capability: installs into the workspace's agent dirs, the
-// manifest `<root>/.cate/skills.json`, worktree mirrors, the workspace's skill
-// sources, the catalog (bundled, curated, crawled) and bundled-skill seeding.
+// The `skills` capability (architecture 9.6): the skills in `.cate/skills/`
+// and their manifest, their copies in worktree checkouts, the workspace's
+// skill sources and the catalog (bundled, curated, crawled). Prompt context
+// asks it for the reference an agent gets.
 
 import path from 'node:path'
 import { createLogger, type Logger } from '@kernel/log/contract'
-import { RpcError } from '@kernel/rpc/contract'
+import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
-import type {
-  InstalledSkill,
-  SkillEntry,
-  SkillFile,
-  SkillInstallResult,
-  SkillMirrorSyncResult,
-  SkillSource,
-  SkillTarget,
-  SkillTargetId,
-  skillsCapability,
+import {
+  CATE_CLI_SKILL,
+  parseFrontmatter,
+  slugifySkillName,
+  type SkillEntry,
+  type SkillFile,
+  type SkillReference,
+  type SkillSource,
+  type SkillToInstall,
+  type WorkspaceSkill,
+  type WorkspaceSkills,
+  type skillsCapability,
 } from '../contract'
+import { prepareBundle, readSkillBundle, skillDir, type BundleFile } from './bundle'
 import { listBundledSkills, readBundledSkill } from './bundled'
 import { createDirLocks, dirKey, nodeSkillFiles, type SkillFiles } from './files'
 import { fetchSkillFiles, type FetchLike } from './githubCrawl'
 import { createSkillInstaller } from './installer'
-import { createSkillMirror } from './mirror'
+import { createSkillMirror, type DesiredSkills } from './mirror'
 import { createSkillsRegistry } from './registry'
-import { createSkillSeeder } from './seed'
 import { openSkillSources } from './sources'
-import { createTargetTable } from './targets'
 
 export interface SkillsTrust {
   isTrusted(): boolean
@@ -38,15 +40,16 @@ export interface SkillsRuntimeDeps {
   root: string
   dataPaths: { skillSources: string }
   trust: SkillsTrust
-  /** Install targets, derived from the agent registry by the composition root. */
-  targets: readonly SkillTarget[]
+  /** Agents get the `cate-cli` skill: the CLI is on and the person kept its
+   *  instructions on. */
+  cliSkillEnabled: () => boolean
   /** The runtime tarball's `skills/` dir (`cate-cli/`, `cate-theme/`). */
   bundledSkillsDir?: string
   fetch?: FetchLike
   /** GitHub token for the crawl (lifts the rate limit, reaches private repos). */
   githubToken?: () => Promise<string | undefined>
-  /** Worktree checkouts that mirror the root's skills. */
-  listCheckouts?: () => Promise<string[]>
+  /** Worktree checkouts that get copies of the root's skills. */
+  listCheckouts?: () => string[]
   ensureCateGitignore?: (cateDir: string) => Promise<void>
   indexUrl?: string
   log?: Logger
@@ -56,17 +59,17 @@ export interface SkillsRuntimeDeps {
 
 export type SkillsRuntime = ReturnType<typeof createSkillsRuntime>
 
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
   const { root, trust } = deps
   const files = deps.files ?? nodeSkillFiles
   const log = deps.log ?? createLogger('skills')
   const fetchImpl: FetchLike = deps.fetch ?? ((url, init) => fetch(url, init))
   const githubToken = deps.githubToken ?? (async () => undefined)
-  const targets = createTargetTable(deps.targets)
   const withDirs = createDirLocks()
-  const installer = createSkillInstaller({ files, targets, withDirs })
-  const mirror = createSkillMirror({ files, targets, withDirs, log, ensureCateGitignore: deps.ensureCateGitignore })
-  const seeder = createSkillSeeder({ files, targets, installer, withDirs, bundledSkillsDir: deps.bundledSkillsDir, log })
+  const installer = createSkillInstaller({ files, withDirs, root })
+  const mirror = createSkillMirror({ files, withDirs, log, ensureCateGitignore: deps.ensureCateGitignore })
   const sources = openSkillSources(deps.dataPaths.skillSources)
   const bundled = () => listBundledSkills(files, deps.bundledSkillsDir)
   const registry = createSkillsRegistry({
@@ -78,107 +81,218 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
     log,
   })
 
-  function requireTarget(targetId: unknown): SkillTargetId {
-    if (!targets.isKnown(targetId)) throw new RpcError('rejected', `Unknown skill target: ${String(targetId)}`)
-    return targetId
+  // ---- The workspace's skills, live ---------------------------------------------
+
+  /** Installs running or failed, by name; the rest is read from disk. */
+  const installs = new Map<string, { skill: SkillToInstall; running?: Promise<void>; error?: string }>()
+  const listeners = new Set<(state: WorkspaceSkills) => void>()
+  let onDisk: WorkspaceSkill[] = []
+  let state: WorkspaceSkills = { trusted: trust.isTrusted(), skills: [] }
+
+  const skillPath = (name: string) => path.join(skillDir(root, name), 'SKILL.md')
+
+  function publish(): void {
+    const byName = new Map(onDisk.map((skill) => [skill.name, skill]))
+    for (const [name, { skill, running, error }] of installs) {
+      byName.set(name, {
+        ...(byName.get(name) ?? { name, title: skill.name, description: skill.description, path: skillPath(name) }),
+        id: skill.id,
+        source: skill.source,
+        ...(running ? { state: 'installing' } : { state: 'failed', error }),
+      })
+    }
+    const next = { trusted: trust.isTrusted(), skills: [...byName.values()].sort((a, b) => a.title.localeCompare(b.title)) }
+    if (JSON.stringify(next) === JSON.stringify(state)) return
+    state = next
+    for (const listener of [...listeners]) listener(state)
   }
 
-  async function syncCheckouts(): Promise<string[]> {
-    if (!deps.listCheckouts) return []
+  /** The skill folders of the root, Cate's own among them. */
+  async function folders(): Promise<string[]> {
+    const dir = path.join(root, '.cate', 'skills')
+    const entries = await files.readDir(dir).catch(() => [])
+    return entries.filter((entry) => entry.isDirectory && !entry.name.startsWith('.')).map((entry) => entry.name)
+  }
+
+  async function readSkill(name: string): Promise<{ title: string; description: string } | null> {
+    let text: string
+    try { text = await files.readFile(skillPath(name)) } catch { return null }
+    const { fm } = parseFrontmatter(text)
+    return { title: fm.name || name, description: (fm.description ?? '').replace(/\s+/g, ' ').trim() }
+  }
+
+  async function rescan(): Promise<void> {
+    if (!trust.isTrusted()) {
+      onDisk = []
+      publish()
+      return
+    }
+    const rows = new Map((await installer.readManifest()).map((row) => [row.name, row]))
+    const found: WorkspaceSkill[] = []
+    for (const name of new Set([...await folders(), ...rows.keys()])) {
+      if (name === CATE_CLI_SKILL) continue
+      const row = rows.get(name)
+      const skill = await readSkill(name)
+      if (!skill && !row) continue
+      found.push({
+        name,
+        title: skill?.title ?? name,
+        description: skill?.description || row?.description || '',
+        state: skill ? 'installed' : 'missing',
+        path: skillPath(name),
+        ...(row ? { id: row.id, source: row.source } : {}),
+      })
+    }
+    onDisk = found
+    publish()
+  }
+
+  // ---- Copies --------------------------------------------------------------------
+
+  /** Cate's own skill as the root should hold it. */
+  async function cateSkill(): Promise<DesiredSkills> {
+    if (!deps.bundledSkillsDir || !deps.cliSkillEnabled()) return new Map()
+    const own = await readBundledSkill(files, deps.bundledSkillsDir, CATE_CLI_SKILL).catch(() => null)
+    return new Map([[CATE_CLI_SKILL, own && prepareBundle(own, CATE_CLI_SKILL)]])
+  }
+
+  async function rootSkill(name: string): Promise<readonly BundleFile[] | null | undefined> {
+    if (name === CATE_CLI_SKILL && !deps.cliSkillEnabled()) return undefined
+    const bundle = await readSkillBundle(files, root, name)
+    if (bundle) return bundle.files
+    return (await installer.readManifest()).some((row) => row.name === name) ? null : undefined
+  }
+
+  async function copies(only?: string): Promise<DesiredSkills> {
+    const desired = new Map<string, readonly BundleFile[] | null>()
+    for (const name of only === undefined ? new Set([...await folders(), ...(await installer.readManifest()).map((row) => row.name)]) : [only]) {
+      const bundle = await rootSkill(name)
+      if (bundle !== undefined) desired.set(name, bundle)
+    }
+    return desired
+  }
+
+  const checkouts = (): string[] => (deps.listCheckouts?.() ?? []).filter((checkout) => dirKey(checkout) !== dirKey(root))
+
+  async function syncCheckouts(targets: readonly string[] = checkouts()): Promise<void> {
+    if (!targets.length) return
+    const desired = await copies()
+    for (const checkout of targets) await mirror.sync(checkout, desired)
+  }
+
+  /** Brings Cate's copies up to date. Untrusted, it does nothing. */
+  async function sync(): Promise<void> {
+    if (!trust.isTrusted()) return
+    await mirror.sync(root, await cateSkill())
+    await syncCheckouts()
+  }
+
+  // ---- Installing ------------------------------------------------------------------
+
+  /** The runtime's own copy of a bundled skill, else what its source holds. */
+  async function skillFilesOf(skill: SkillToInstall): Promise<SkillFile[]> {
+    const own = (await bundled()).find((entry) => entry.id === skill.id)
+    if (own && deps.bundledSkillsDir) return readBundledSkill(files, deps.bundledSkillsDir, path.posix.basename(own.source.path))
+    return fetchSkillFiles(skill.source, { fetch: fetchImpl, token: await githubToken() })
+  }
+
+  async function install(skill: SkillToInstall): Promise<{ name: string }> {
+    trust.requireTrusted()
+    const name = slugifySkillName(skill.name)
+    if (name === CATE_CLI_SKILL) throw new RpcError('rejected', `${name} comes with Cate and is always there`)
+    const already = installs.get(name)
+    if (already?.running && already.skill.id === skill.id) {
+      await already.running
+      return { name }
+    }
+    if (already?.running) throw new RpcError('rejected', `Another skill named ${name} is being installed`)
+    const running = (async () => {
+      const incoming = await skillFilesOf(skill)
+      trust.requireTrusted()
+      await deps.ensureCateGitignore?.(path.join(root, '.cate'))
+      await installer.install(skill, incoming)
+    })()
+    installs.set(name, { skill, running })
+    publish()
     try {
-      const checkouts = await deps.listCheckouts()
-      const results = await Promise.all(checkouts.map((checkout) => mirror.sync(root, checkout)))
-      return [...new Set(results.flatMap((result) => result.warnings))]
-    } catch (err) {
-      log.warn('worktree sync failed: %O', err)
-      return []
+      await running
+      installs.delete(name)
+    } catch (error) {
+      // An update that failed leaves the skill as it was.
+      if (await readSkill(name)) installs.delete(name)
+      else installs.set(name, { skill, error: errorText(error) })
+      throw error instanceof RpcError ? error : new RpcError('rejected', errorText(error))
+    } finally {
+      await rescan()
     }
-  }
-
-  /** The bundle for an entry: the runtime's own copy for a bundled skill,
-   *  else the source (authoritative), else another agent's install here. */
-  async function resolveFiles(entry: SkillEntry): Promise<{ files: SkillFile[]; offline: boolean }> {
-    const own = (await bundled()).find((b) => b.id === entry.id)
-    if (own && deps.bundledSkillsDir) {
-      return { files: await readBundledSkill(files, deps.bundledSkillsDir, path.posix.basename(own.source.path)), offline: false }
-    }
-    let fetchError: unknown
-    if (entry.source.repo) {
-      try {
-        const fetched = await fetchSkillFiles(entry.source, { fetch: fetchImpl, token: await githubToken() })
-        if (fetched.length) return { files: fetched, offline: false }
-        throw new Error('Source returned no skill files')
-      } catch (err) {
-        fetchError = err
-      }
-    }
-    const existing = (await installer.readManifest(root)).find((m) => m.skillId === entry.id)
-    const fallback = existing ? await installer.readWorkspaceSkillFiles(root, existing.targetId, existing.name) : []
-    if (fallback.length) return { files: fallback, offline: true }
-    if (fetchError instanceof Error) throw fetchError
-    throw new Error('Could not resolve skill files')
+    await syncCheckouts()
+    return { name }
   }
 
   return {
-    targets: (): SkillTarget[] => [...targets.list],
+    state: () => state,
+    subscribe(listener: (next: WorkspaceSkills) => void): () => void {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    rescan,
+    install,
+    sync,
+    /** The skills every agent gets, whatever it is connected to. */
+    automatic: (): readonly string[] => (trust.isTrusted() && deps.cliSkillEnabled() ? [CATE_CLI_SKILL] : []),
+    /** Changes when the skill is installed or removed. */
+    mark: (name: string): string => (state.skills.find((skill) => skill.name === name)?.state === 'installed' ? 'installed' : ''),
+    syncCheckout: async (checkout: string): Promise<void> => {
+      if (trust.isTrusted()) await syncCheckouts([checkout])
+    },
 
-    async index(refresh = false): Promise<SkillEntry[]> {
-      if (refresh) registry.refresh()
-      try {
-        return await registry.getMergedIndex()
-      } catch (err) {
-        log.warn('index failed: %O', err)
-        return []
+    /** Trusted work, at open and once trust is granted: Cate's copies, and
+     *  the files of listed skills this machine does not have. */
+    async restore(): Promise<void> {
+      await rescan()
+      await sync()
+      for (const { name, description, id, source } of state.skills.filter((skill) => skill.state === 'missing')) {
+        if (!id || !source) continue
+        await install({ id, name, description, source })
+          .catch((error) => log.warn('could not restore the skill %s: %s', name, errorText(error)))
       }
     },
 
-    preview: (entry: SkillEntry): Promise<string> => registry.getPreview(entry),
-
-    listInstalled: (): Promise<InstalledSkill[]> => installer.readManifest(root),
-
-    async install(entry: SkillEntry, targetId: SkillTargetId): Promise<SkillInstallResult> {
+    async uninstall(name: string): Promise<void> {
       trust.requireTrusted()
-      requireTarget(targetId)
-      const resolved = await resolveFiles(entry)
-      const result = await installer.writeSkill({ skillId: entry.id, name: entry.name, targetId, cwd: root, files: resolved.files })
-      if (resolved.offline) result.warnings.unshift('Latest source unavailable; installed the existing offline copy.')
-      result.warnings.push(...await syncCheckouts())
-      return result
-    },
-
-    async uninstall(skillId: string, targetId: SkillTargetId): Promise<{ warnings: string[] }> {
-      trust.requireTrusted()
-      requireTarget(targetId)
-      await installer.uninstall(skillId, targetId, root)
-      return { warnings: await syncCheckouts() }
-    },
-
-    async reinstallBundled(name: string): Promise<{ installedTargets: number; warnings: string[] }> {
-      trust.requireTrusted()
-      if (!(await bundled()).some((b) => path.posix.basename(b.source.path) === name)) {
-        throw new RpcError('rejected', `No bundled skill named ${name}`)
-      }
-      const installedTargets = await seeder.reinstall(root, name)
-      return { installedTargets, warnings: await syncCheckouts() }
-    },
-
-    /** Seeds the bundled skills into targets whose tool dir exists. The
-     *  composition root calls this at open (gated by `cliSkillInstallEnabled`)
-     *  and after trust is granted; untrusted, it does nothing. */
-    async seedBundled(names?: readonly string[]): Promise<void> {
-      if (!trust.isTrusted()) return
-      const all = (await bundled()).map((b) => path.posix.basename(b.source.path))
-      await seeder.seed(root, names ? all.filter((n) => names.includes(n)) : all)
+      if (name === CATE_CLI_SKILL) throw new RpcError('rejected', `${name} comes with Cate and is always there`)
+      if (installs.get(name)?.running) throw new RpcError('rejected', 'This skill is being installed')
+      const failed = installs.get(name)
+      const known = onDisk.some((skill) => skill.name === name)
+      // A failed install left nothing behind to remove.
+      if (known) await installer.uninstall(name)
+      else if (!failed) throw new RpcError('gone', `No skill named ${name}`)
+      installs.delete(name)
+      await rescan()
       await syncCheckouts()
     },
 
-    async syncCheckout(checkout: string): Promise<SkillMirrorSyncResult> {
-      trust.requireTrusted()
-      if (deps.listCheckouts) {
-        const known = (await deps.listCheckouts()).map(dirKey)
-        if (!known.includes(dirKey(checkout))) throw new RpcError('rejected', 'Not a worktree checkout of this workspace')
+    /** What an agent started in `cwd` (default the root) is told of a skill.
+     *  In a checkout it gets the copy there, brought up to date first. */
+    async reference(name: string, cwd = root): Promise<SkillReference> {
+      const gone: SkillReference = { description: '', path: null }
+      if (!trust.isTrusted()) return gone
+      if (name === CATE_CLI_SKILL) await mirror.sync(root, await cateSkill(), name)
+      const checkout = checkouts().find((dir) => dirKey(dir) === dirKey(cwd))
+      if (checkout) await mirror.sync(checkout, await copies(name), name)
+      const here = checkout || dirKey(cwd) === dirKey(root)
+        ? await files.stat(path.join(skillDir(cwd, name), 'SKILL.md')).then((stat) => stat.isFile, () => false)
+        : false
+      const skill = await readSkill(name)
+      return {
+        description: skill?.description ?? '',
+        path: here ? `.cate/skills/${name}/SKILL.md` : skill ? skillPath(name) : null,
       }
-      return mirror.sync(root, checkout)
+    },
+
+    async index(refresh = false): Promise<SkillEntry[]> {
+      if (refresh) registry.refresh()
+      return (await registry.getMergedIndex()).filter((entry) => slugifySkillName(entry.name) !== CATE_CLI_SKILL)
     },
 
     listSources: (): SkillSource[] => sources.list(),
@@ -188,7 +302,7 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       try {
         source = sources.add(repo, opts)
       } catch (err) {
-        throw new RpcError('rejected', err instanceof Error ? err.message : String(err))
+        throw new RpcError('rejected', errorText(err))
       }
       registry.refresh()
       return source
@@ -200,6 +314,7 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
     },
 
     async dispose(): Promise<void> {
+      listeners.clear()
       await sources.file.flush()
       sources.file.dispose()
     },
@@ -208,16 +323,18 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
 
 export function skillsCapabilityImpl(service: SkillsRuntime): CapabilityImpl<typeof skillsCapability> {
   return {
-    targets: () => service.targets(),
     index: (params) => service.index(params?.refresh === true),
-    preview: ({ entry }) => service.preview(entry),
-    listInstalled: () => service.listInstalled(),
-    install: ({ entry, targetId }) => service.install(entry, targetId),
-    uninstall: ({ skillId, targetId }) => service.uninstall(skillId, targetId),
-    reinstallBundled: ({ name }) => service.reinstallBundled(name),
-    syncCheckout: ({ checkout }) => service.syncCheckout(checkout),
+    rescan: () => service.rescan(),
+    install: ({ skill }) => service.install(skill),
+    uninstall: ({ name }) => service.uninstall(name),
     listSources: () => service.listSources(),
     addSource: ({ repo, ref, path: subdir }) => service.addSource(repo, { ref, path: subdir }),
     removeSource: ({ id }) => service.removeSource(id),
+    installed(_params, sink) {
+      let rev = 0
+      const emit = (event: ChannelEvent<WorkspaceSkills, Partial<WorkspaceSkills>>) => sink.emit(event)
+      emit({ kind: 'snapshot', rev, snapshot: service.state() })
+      return service.subscribe((next) => emit({ kind: 'change', rev: ++rev, change: next }))
+    },
   }
 }

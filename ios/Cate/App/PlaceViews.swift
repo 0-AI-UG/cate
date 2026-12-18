@@ -16,7 +16,7 @@
 // spots the core plans as on every client, and a tap on one puts the panel
 // there. Areas are raised floors behind the tiles, with a header above that
 // counts their agents; long-press the header to move the area with what it
-// holds. Notes are small cards between the areas and the tiles: a tap edits
+// holds. Notes and skills are small cards between the areas and the tiles: a tap edits
 // one, a long press moves it. Their `…` menus do the rest.
 
 import SwiftUI
@@ -87,9 +87,11 @@ enum TileMetrics {
     static let headerGap: CGFloat = 8
     /// A note's `…` button.
     static let noteMenu: CGFloat = 56
+    /// A skill's `…` button and, left of it, its handle; its card is low.
+    static let skillMenu: CGFloat = 36
 }
 
-/// The round `…` a tile, a note or an area header opens its menu with; the
+/// The round `…` a tile, a note, a skill or an area header opens its menu with; the
 /// caller sizes it.
 private struct MenuDots: View {
     @Environment(\.palette) private var palette
@@ -326,7 +328,7 @@ private struct AreaPorts: View {
     }
 }
 
-// MARK: Areas and notes
+// MARK: Areas, notes and skills
 
 extension CanvasModel.Area {
     /// `color` as a color; nil for the plain floor.
@@ -334,6 +336,11 @@ extension CanvasModel.Area {
 }
 
 extension CanvasModel.Note {
+    /// `color` as a color; nil for a plain card.
+    var tint: Color? { color.flatMap(Color.init(hex:)) }
+}
+
+extension CanvasModel.Skill {
     /// `color` as a color; nil for a plain card.
     var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
@@ -471,6 +478,54 @@ private struct MapNote<Actions: View>: View {
     }
 }
 
+/// A skill on the map, under the tiles: its name and its menu, in its color.
+/// The map's long press moves it (`MapScroll`).
+private struct MapSkill<Actions: View>: View {
+    @Environment(\.palette) private var palette
+    let skill: CanvasModel.Skill
+    let layout: MapLayout
+    let touch: MapTouch
+    let linkable: Bool
+    @ViewBuilder let menu: () -> Actions
+
+    var body: some View {
+        let s = layout.scale
+        let frame = layout.frame(canvas: skill.rect.rect)
+        let draw = max(s, 0.5)
+        let shrink = s / draw
+        let lifted = touch.moving == skill.id
+        let shape = RoundedRectangle(cornerRadius: TileMetrics.corner / 2 * draw)
+        HStack(spacing: 0) {
+            Label(skill.name, systemImage: "puzzlepiece.extension")
+                .font(.system(size: TileMetrics.text * draw))
+                .foregroundStyle(palette.textPrimary)
+                .lineLimit(1)
+                .padding(.leading, TileMetrics.padding / 2 * draw)
+            Spacer(minLength: 0)
+            if linkable { ConnectHandle(size: TileMetrics.skillMenu * draw) }
+            Menu(content: menu) {
+                MenuDots(glyph: TileMetrics.skillMenu * 0.4 * draw)
+            }
+            .frame(width: TileMetrics.skillMenu * draw, height: TileMetrics.skillMenu * draw)
+            .accessibilityLabel("Skill Actions")
+        }
+        .frame(width: frame.width / shrink, height: frame.height / shrink)
+        .background(palette.surface, in: shape)
+        .overlay { shape.fill(skill.tint?.opacity(0.09) ?? .clear).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(palette.border, lineWidth: 1) }
+        .scaleEffect(shrink, anchor: .topLeading)
+        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Skill")
+        .accessibilityValue(skill.name)
+        .scaleEffect(lifted ? 1.04 : 1)
+        .shadow(color: .black.opacity(lifted ? 0.22 : 0.1), radius: lifted ? 18 : 2, y: lifted ? 8 : 1)
+        .animation(.snappy(duration: 0.2), value: lifted)
+        .offset(touch.offset(of: skill.id))
+        .position(x: frame.midX, y: frame.midY)
+    }
+}
+
 /// A note's text, edited in a sheet.
 private struct NoteEditor: View {
     @Environment(\.dismiss) private var dismiss
@@ -548,13 +603,14 @@ struct CanvasPlace: View {
         let nodes = canvasPanel.canvas?.nodes ?? []
         let areas = canvasPanel.canvas?.areas ?? []
         let notes = canvasPanel.canvas?.notes ?? []
+        let skills = canvasPanel.canvas?.skills ?? []
         // The panels of the cards in view, which a tap opens.
         let inView = nodes
             .filter { node in visible.map { $0.intersects(CGRect(x: node.rect.x, y: node.rect.y, width: node.rect.width, height: node.rect.height)) } ?? true }
             .compactMap { $0.panels.first }
             .filter { panels[$0].map { $0.type != "canvas" } == true }
         Group {
-        if nodes.isEmpty, areas.isEmpty, notes.isEmpty {
+        if nodes.isEmpty, areas.isEmpty, notes.isEmpty, skills.isEmpty {
             ContentUnavailableView("Empty canvas", systemImage: "square.grid.3x3", description: Text("Add a panel with +, or start an agent here."))
         } else {
             let linkable = { (end: RelationEnd) -> Bool in
@@ -564,6 +620,7 @@ struct CanvasPlace: View {
                 nodes: nodes,
                 areas: areas,
                 notes: notes,
+                skills: skills,
                 grid: grid,
                 gridColor: UIColor(palette.gridDot),
                 spots: spots,
@@ -582,7 +639,7 @@ struct CanvasPlace: View {
                         switch layout.item(at: point) {
                         case .node(let node): if let panel = node.panels.first.flatMap({ panels[$0] }) { actions.open(panel) }
                         case .note(let note): editingNote = note.id
-                        case .area, nil: break
+                        case .skill, .area, nil: break
                         }
                     }
                 },
@@ -609,6 +666,9 @@ struct CanvasPlace: View {
                             MapNote(note: note, layout: layout, touch: touch, linkable: relationsEnabled, edit: { editingNote = note.id }) {
                                 noteMenu(note, panels: panels, agents: agents)
                             }
+                        }
+                        ForEach(skills) { skill in
+                            MapSkill(skill: skill, layout: layout, touch: touch, linkable: relationsEnabled) { skillMenu(skill) }
                         }
                     }
                     .allowsHitTesting(placing == nil)
@@ -672,7 +732,7 @@ struct CanvasPlace: View {
                 }
             }
             .animation(.snappy(duration: 0.25), value: placing)
-            // The moved node, note or area now sits where the document has
+            // The moved node, note, skill or area now sits where the document has
             // it.
             .onChange(of: canvasPanel.canvas) { old, new in
                 guard let id = touch.moving else { return }
@@ -735,6 +795,14 @@ struct CanvasPlace: View {
         Button("Delete", systemImage: "trash", role: .destructive) { item("canvas.removeNote", ["noteId": note.id]) }
     }
 
+    /// A skill's menu: color it or take it off the canvas.
+    @ViewBuilder private func skillMenu(_ skill: CanvasModel.Skill) -> some View {
+        PaletteColorPicker(selection: skill.colorKey) { key in
+            item("canvas.updateSkill", ["skillId": skill.id, "color": key.map { $0 as Any } ?? NSNull()])
+        }
+        Button("Remove from Canvas", systemImage: "trash", role: .destructive) { item("canvas.removeSkill", ["skillId": skill.id]) }
+    }
+
     /// An area's header menu: rename it, bind it to a worktree, color it
     /// while unbound, review its changes or remove it.
     @ViewBuilder private func areaMenu(_ area: CanvasModel.Area, worktrees: [Worktree]) -> some View {
@@ -773,11 +841,12 @@ struct CanvasPlace: View {
         }
     }
 
-    /// Where a node, note or area sits on `canvas`, in canvas units.
+    /// Where a node, note, skill or area sits on `canvas`, in canvas units.
     private static func rect(of id: String, in canvas: CanvasModel?) -> CGRect? {
         guard let canvas else { return nil }
         if let node = canvas.nodes.first(where: { $0.id == id }) { return node.rect.rect }
         if let note = canvas.notes.first(where: { $0.id == id }) { return note.rect.rect }
+        if let skill = canvas.skills.first(where: { $0.id == id }) { return skill.rect.rect }
         return canvas.areas.first { $0.id == id }?.rect.rect
     }
 
@@ -818,7 +887,7 @@ struct CanvasPlace: View {
         Task { _ = await core.createPanel(workspaceId, type: choice.type, at: placement) }
     }
 
-    /// Moves a node, a note or an area (with what it holds) by `translation`
+    /// Moves a node, a note, a skill or an area (with what it holds) by `translation`
     /// map points: one op when the drag ends.
     private func move(_ moved: MapItem, by translation: CGSize, scale: CGFloat) {
         guard let canvasId = canvasPanel.canvas?.id else { return touch.endMove() }
@@ -826,6 +895,7 @@ struct CanvasPlace: View {
         let (method, key) = switch moved {
         case .node: ("canvas.moveNode", "nodeId")
         case .note: ("canvas.updateNote", "noteId")
+        case .skill: ("canvas.updateSkill", "skillId")
         case .area: ("canvas.moveArea", "areaId")
         }
         Task {
@@ -840,7 +910,7 @@ struct CanvasPlace: View {
         Task { _ = try? await core.call(method, params, as: Bool.self) }
     }
 
-    /// An area or note op on this canvas.
+    /// An op of a canvas item on this canvas.
     private func item(_ method: String, _ params: [String: Any]) {
         guard let canvasId = canvasPanel.canvas?.id else { return }
         var params = params
@@ -926,9 +996,9 @@ private struct PlacingBar: View {
 @MainActor
 @Observable
 final class MapTouch {
-    /// The node, note or area being moved.
+    /// The node, note, skill or area being moved.
     private(set) var moving: String?
-    /// What moves with it: an area's nodes, notes and areas.
+    /// What moves with it: an area's nodes, notes, skills and areas.
     private(set) var carried: Set<String> = []
     /// How far, in map points.
     private(set) var movedBy = CGSize.zero
@@ -959,7 +1029,7 @@ final class MapTouch {
         movedBy = .zero
     }
 
-    /// How far a node, note or area is moved; asking about one not moving
+    /// How far a node, note, skill or area is moved; asking about one not moving
     /// does not follow the drag.
     func offset(of id: String) -> CGSize {
         moving == id || carried.contains(id) ? movedBy : .zero
@@ -994,6 +1064,7 @@ struct MapScroll<Content: View>: UIViewControllerRepresentable {
     let nodes: [CanvasModel.Node]
     let areas: [CanvasModel.Area]
     let notes: [CanvasModel.Note]
+    let skills: [CanvasModel.Skill]
     let grid: MapGrid
     /// The theme's grid color (`grid-dot`).
     let gridColor: UIColor
@@ -1008,7 +1079,7 @@ struct MapScroll<Content: View>: UIViewControllerRepresentable {
     let linkable: (RelationEnd) -> Bool
     /// A tap at a map point.
     let tapped: (CGPoint, MapLayout) -> Void
-    /// A node, note or area dropped `by` map points away.
+    /// A node, note, skill or area dropped `by` map points away.
     let moved: (MapItem, CGSize, MapLayout) -> Void
     /// A connection dragged from one end onto another.
     let linked: (RelationEnd, RelationEnd) -> Void
@@ -1024,6 +1095,7 @@ struct MapScroll<Content: View>: UIViewControllerRepresentable {
         controller.nodes = nodes
         controller.areas = areas
         controller.notes = notes
+        controller.skills = skills
         controller.grid = grid
         controller.gridColor = gridColor
         controller.spots = spots
@@ -1047,6 +1119,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     var nodes: [CanvasModel.Node] = []
     var areas: [CanvasModel.Area] = []
     var notes: [CanvasModel.Note] = []
+    var skills: [CanvasModel.Skill] = []
     var grid = MapGrid.lines {
         didSet { if grid != oldValue { drawGrid() } }
     }
@@ -1079,7 +1152,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     /// Map points per canvas unit; nil until fitted to the screen.
     private var scale: CGFloat?
     private var layout: MapLayout?
-    /// The node, note or area being moved and where the finger lifted it.
+    /// The node, note, skill or area being moved and where the finger lifted it.
     private var grabbed: (item: MapItem, start: CGPoint)?
     /// What a connection is dragged out of.
     private var linkFrom: RelationEnd?
@@ -1177,7 +1250,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         let scale = min(Self.maxScale, max(minScale(open), self.scale ?? fit(open)))
         self.scale = scale
         let previous = layout
-        let next = MapLayout(nodes: nodes, areas: areas, notes: notes, spots: spots, scale: scale, viewport: viewport, safe: safe)
+        let next = MapLayout(nodes: nodes, areas: areas, notes: notes, skills: skills, spots: spots, scale: scale, viewport: viewport, safe: safe)
         layout = next
         host.rootView = content(next)
         if host.view.frame.size != next.size {
@@ -1253,7 +1326,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     /// Zoomed out no further than the whole canvas (and the spots a new
     /// panel can take) on the open screen.
     private func minScale(_ viewport: CGSize) -> CGFloat {
-        let extent = MapLayout.extent(nodes, areas, notes, spots)
+        let extent = MapLayout.extent(nodes, areas, notes, skills, spots)
         let whole = min(
             (viewport.width - MapLayout.padding * 2) / max(extent.width, 1),
             (viewport.height - MapLayout.padding * 2) / max(extent.height, 1)
@@ -1262,7 +1335,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     }
 
     private func fit(_ viewport: CGSize) -> CGFloat {
-        let width = MapLayout.extent(nodes, areas, notes, spots).width
+        let width = MapLayout.extent(nodes, areas, notes, skills, spots).width
         return min(Self.maxScale, max(minScale(viewport), (viewport.width - MapLayout.padding * 2) / max(width, 1)))
     }
 
@@ -1370,7 +1443,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         if placing { return recognizer === tap }
         let onHandle = handle(at: point, in: layout) != nil
         if recognizer === link { return onHandle }
-        // Tap and press: a card, a note or an area's header, but not a
+        // Tap and press: a card, a canvas item or an area's header, but not a
         // handle or a menu.
         guard !onHandle, let item = layout.item(at: point) else { return false }
         return !layout.menu(item).contains(point)
@@ -1468,17 +1541,19 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     }
 }
 
-/// What a finger can take on the map: a tile, a note, or an area by its
+/// What a finger can take on the map: a tile, a note, a skill, or an area by its
 /// header.
 enum MapItem {
     case node(CanvasModel.Node)
     case note(CanvasModel.Note)
+    case skill(CanvasModel.Skill)
     case area(CanvasModel.Area)
 
     var id: String {
         switch self {
         case .node(let node): node.id
         case .note(let note): note.id
+        case .skill(let skill): skill.id
         case .area(let area): area.id
         }
     }
@@ -1488,6 +1563,7 @@ enum MapItem {
         switch self {
         case .node(let node): node.rect.rect
         case .note(let note): note.rect.rect
+        case .skill(let skill): skill.rect.rect
         case .area(let area): area.rect.rect
         }
     }
@@ -1501,6 +1577,7 @@ struct MapLayout {
     let nodes: [CanvasModel.Node]
     let areas: [CanvasModel.Area]
     let notes: [CanvasModel.Note]
+    let skills: [CanvasModel.Skill]
     let scale: CGFloat
     let viewport: CGSize
     /// The bars over the map's edges: the map runs under them, and its
@@ -1512,14 +1589,15 @@ struct MapLayout {
 
     /// The areas (their headers too), notes and `spots`, in canvas units,
     /// are reached by the map too.
-    init(nodes: [CanvasModel.Node], areas: [CanvasModel.Area] = [], notes: [CanvasModel.Note] = [], spots: [CGRect] = [], scale: CGFloat, viewport: CGSize, safe: UIEdgeInsets = .zero) {
+    init(nodes: [CanvasModel.Node], areas: [CanvasModel.Area] = [], notes: [CanvasModel.Note] = [], skills: [CanvasModel.Skill] = [], spots: [CGRect] = [], scale: CGFloat, viewport: CGSize, safe: UIEdgeInsets = .zero) {
         self.nodes = nodes
         self.areas = areas
         self.notes = notes
+        self.skills = skills
         self.scale = scale
         self.viewport = viewport
         self.safe = safe
-        bounds = Self.extent(nodes, areas, notes, spots)
+        bounds = Self.extent(nodes, areas, notes, skills, spots)
         let open = Self.open(viewport, safe)
         let padding = Self.padding
         let width = bounds.width * scale + padding * 2
@@ -1533,12 +1611,13 @@ struct MapLayout {
         CGSize(width: max(1, viewport.width - safe.left - safe.right), height: max(1, viewport.height - safe.top - safe.bottom))
     }
 
-    static func extent(_ nodes: [CanvasModel.Node], _ areas: [CanvasModel.Area] = [], _ notes: [CanvasModel.Note] = [], _ spots: [CGRect] = []) -> CGRect {
+    static func extent(_ nodes: [CanvasModel.Node], _ areas: [CanvasModel.Area] = [], _ notes: [CanvasModel.Note] = [], _ skills: [CanvasModel.Skill] = [], _ spots: [CGRect] = []) -> CGRect {
         let above = TileMetrics.header + TileMetrics.headerGap
         let rects = spots
             + nodes.map(\.rect.rect)
             + areas.map { $0.rect.rect.inset(by: UIEdgeInsets(top: -above, left: 0, bottom: 0, right: 0)) }
             + notes.map(\.rect.rect)
+            + skills.map(\.rect.rect)
         let union = rects.reduce(CGRect.null) { $0.union($1) }
         return union.isNull ? CGRect(x: 0, y: 0, width: 1, height: 1) : union
     }
@@ -1604,6 +1683,12 @@ struct MapLayout {
             return holds(frame(node), TileMetrics.handle) ? node.panels.first.map { .panel($0) } : nil
         }
         if let port = port(at: point) { return port }
+        // A skill's handle is left of its menu, over the height of its card.
+        if let skill = skills.last(where: { frame(canvas: $0.rect.rect).contains(point) }) {
+            let frame = frame(canvas: skill.rect.rect)
+            let side = TileMetrics.skillMenu * scale
+            return (frame.maxX - 2 * side..<frame.maxX - side).contains(point.x) ? .skill(skill.id) : nil
+        }
         return notes.last { holds(frame(canvas: $0.rect.rect), TileMetrics.noteMenu) }.map { .note($0.id) }
     }
 
@@ -1614,6 +1699,7 @@ struct MapLayout {
         return switch item(at: point) {
         case .node(let node): node.panels.first.map { .panel($0) }
         case .note(let note): .note(note.id)
+        case .skill(let skill): .skill(skill.id)
         case .area, nil: nil
         }
     }
@@ -1622,6 +1708,7 @@ struct MapLayout {
     func frame(_ end: RelationEnd) -> CGRect? {
         switch end.kind {
         case "note": return notes.first { $0.id == end.id }.map { frame(canvas: $0.rect.rect) }
+        case "skill": return skills.first { $0.id == end.id }.map { frame(canvas: $0.rect.rect) }
         case "area": return areas.first { $0.id == end.id }.map { CGRect(origin: port($0, end.port ?? ""), size: .zero) }
         default: return nodes.first { $0.panels.first == end.id }.map { frame($0) }
         }
@@ -1633,6 +1720,7 @@ struct MapLayout {
         let (frame, side): (CGRect, CGFloat) = switch item {
         case .node(let node): (frame(node), TileMetrics.menu + TileMetrics.padding)
         case .note(let note): (frame(canvas: note.rect.rect), TileMetrics.noteMenu + TileMetrics.padding)
+        case .skill(let skill): (frame(canvas: skill.rect.rect), TileMetrics.skillMenu)
         case .area(let area): (header(area), TileMetrics.header)
         }
         return CGRect(x: frame.maxX - side * scale, y: frame.minY, width: side * scale, height: side * scale)
@@ -1648,13 +1736,14 @@ struct MapLayout {
     func item(at point: CGPoint) -> MapItem? {
         if let node = node(at: point) { return .node(node) }
         if let note = notes.last(where: { frame(canvas: $0.rect.rect).contains(point) }) { return .note(note) }
+        if let skill = skills.last(where: { frame(canvas: $0.rect.rect).contains(point) }) { return .skill(skill) }
         return areas.last { header($0).contains(point) }.map { .area($0) }
     }
 
     /// What moving an area takes along, as the core decides it
-    /// (`areaHoldings`): its nodes, notes and nested areas.
+    /// (`areaHoldings`): its nodes, notes, skills and nested areas.
     func held(by area: CanvasModel.Area) -> Set<String> {
-        Set(area.holds.nodes + area.holds.notes + area.holds.areas)
+        Set(area.holds.nodes + area.holds.notes + area.holds.skills + area.holds.areas)
     }
 
     /// A relation's curve in map points, as the core sends it; an end being

@@ -1,5 +1,5 @@
-// A canvas as the core sends it (`MobileCanvas`): its nodes, its areas and
-// its notes (architecture 9.3). No UI framework, so a test can decode it on
+// A canvas as the core sends it (`MobileCanvas`): its nodes, areas, notes
+// and skills (architecture 9.3). No UI framework, so a test can decode it on
 // its own (`Tests/CanvasModelTests.swift`).
 
 import CoreGraphics
@@ -42,6 +42,7 @@ struct CanvasModel: Decodable, Equatable, Hashable {
         struct Holds: Decodable, Equatable, Hashable {
             let nodes: [String]
             let notes: [String]
+            let skills: [String]
             let areas: [String]
         }
     }
@@ -60,11 +61,22 @@ struct CanvasModel: Decodable, Equatable, Hashable {
         let sendTo: [String]
     }
 
+    /// A skill of the workspace on the canvas (`MobileCanvasSkill`).
+    struct Skill: Decodable, Equatable, Hashable, Identifiable {
+        let id: String
+        let name: String
+        let rect: CanvasRect
+        /// As a note's.
+        let color: String?
+        let colorKey: String?
+    }
+
     let id: String
     let nodes: [Node]
     /// Largest first, so a nested area draws over the one around it.
     let areas: [Area]
     let notes: [Note]
+    let skills: [Skill]
 }
 
 /// A rect in canvas coordinates (`MobileCanvasRect`).

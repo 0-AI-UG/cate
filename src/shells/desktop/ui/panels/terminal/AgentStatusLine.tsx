@@ -3,14 +3,14 @@
 // already names the agent). Everything is on the line itself, each piece its
 // own control: how the context that flows here goes (a click previews it, a
 // right click opens the modes), or without an agent a preview button; each
-// panel and note it comes from, through areas too, and after an arrow each
+// panel, note and skill it comes from, through areas too, and after an arrow each
 // terminal the panel's own context flows to (a click pastes its reference,
 // the menu reveals or disconnects it); a hooks warning (opens the agent settings); and the lines
 // the agent changed (opens the agent changes). It sits in the view's layout,
 // never over the output.
 
 import { useState } from 'react'
-import { AlertTriangle, ArrowRight, FileText, GitCompareArrows, StickyNote, Waypoints } from 'lucide-react'
+import { AlertTriangle, ArrowRight, FileText, GitCompareArrows, Puzzle, StickyNote, Waypoints } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
@@ -111,7 +111,7 @@ function PreviewButton({ connections }: { connections: PanelConnectionsState }) 
 }
 
 /** What flows to the panel, then where its own context goes. A panel reads as
- *  every panel label does, a note by its first line. More than fit scroll
+ *  every panel label does, a note by its first line, a skill by its name. More than fit scroll
  *  sideways, the faded edge showing where there are more. */
 function Connections({ workspaceId, connections }: { workspaceId: string; connections: PanelConnectionsState }) {
   const { connected, receivers } = connections
@@ -144,10 +144,12 @@ function ConnectedChip({ workspaceId, content, connections, onDisconnect }: {
 }) {
   const titles = usePanelTitles(workspaceId)
   const panel = 'panel' in content ? content.panel : null
-  const name = 'panel' in content ? content.panel.title : content.note.split('\n')[0]
+  const name = 'panel' in content ? content.panel.title : 'skill' in content ? content.skill : content.note.split('\n')[0]
+  const isNote = 'note' in content
+  const ItemIcon = isNote ? StickyNote : Puzzle
   const menu = async () => {
     const choice = await clientUi().showContextMenu([
-      { id: 'insert', label: panel ? 'Insert reference' : 'Insert text' },
+      { id: 'insert', label: isNote ? 'Insert text' : 'Insert reference' },
       ...(panel ? [{ id: 'reveal', label: 'Reveal panel' }] : []),
       ...(onDisconnect ? [{ type: 'separator' as const }, { id: 'disconnect', label: 'Disconnect' }] : []),
     ])
@@ -156,14 +158,14 @@ function ConnectedChip({ workspaceId, content, connections, onDisconnect }: {
     else if (choice === 'disconnect') onDisconnect?.()
   }
   return (
-    <Tooltip label={`Insert ${panel ? `a reference to ${name}` : 'the text of this note'} at the prompt. Right-click for more.`}>
-      <button type="button" aria-label={panel ? `Insert reference to ${name}` : `Insert note ${name}`}
+    <Tooltip label={`Insert ${isNote ? 'the text of this note' : `a reference to ${panel ? name : `the skill ${name}`}`} at the prompt. Right-click for more.`}>
+      <button type="button" aria-label={isNote ? `Insert note ${name}` : `Insert reference to ${panel ? name : `skill ${name}`}`}
         className={`${CONTROL} max-w-[160px] text-secondary hover:text-primary`}
         onClick={() => connections.insert(content)}
         onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); void menu() }}>
         {panel
           ? <PanelTitle {...titles.props(panel)} iconSize={12} className="min-w-0" iconClassName="text-muted" />
-          : <><StickyNote size={12} className="shrink-0 text-muted" /><span className="truncate">{name}</span></>}
+          : <><ItemIcon size={12} className="shrink-0 text-muted" /><span className="truncate">{name}</span></>}
       </button>
     </Tooltip>
   )

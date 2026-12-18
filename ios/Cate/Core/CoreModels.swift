@@ -96,7 +96,7 @@ struct CoreTheme: Codable, Equatable {
     let terminal: [String: String]
     /// The terminal's 16 ANSI colors in order; empty when the theme has none.
     let ansi: [String]
-    /// The colors a worktree, area or note can take (`worktreePalette`), in
+    /// The colors a worktree or canvas item can take (`worktreePalette`), in
     /// menu order.
     let palette: [Swatch]
 
@@ -360,7 +360,7 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     let contextMode: String
     /// `contextMode` as every client names it: Auto, Next, Always, Off.
     let contextModeLabel: String
-    /// The panels and notes whose context flows to it, through areas too.
+    /// The panels, notes and skills whose context flows to it, through areas too.
     let connected: [Connected]
     /// The panels (ids of its workspace's `panels`) its own context flows to.
     let flowsTo: [String]
@@ -393,8 +393,8 @@ struct Worktree: Decodable, Equatable, Hashable, Identifiable {
     var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
 
-/// Where a relation can start or end (`RelationEnd`): a panel, a note, or
-/// the `in` or `out` port of an area.
+/// Where a relation can start or end (`RelationEnd`): a panel, a note, a
+/// skill, or the `in` or `out` port of an area.
 struct RelationEnd: Decodable, Equatable, Hashable {
     let kind: String
     let id: String
@@ -402,6 +402,7 @@ struct RelationEnd: Decodable, Equatable, Hashable {
 
     static func panel(_ id: String) -> RelationEnd { RelationEnd(kind: "panel", id: id, port: nil) }
     static func note(_ id: String) -> RelationEnd { RelationEnd(kind: "note", id: id, port: nil) }
+    static func skill(_ id: String) -> RelationEnd { RelationEnd(kind: "skill", id: id, port: nil) }
     static func area(_ id: String, port: String) -> RelationEnd { RelationEnd(kind: "area", id: id, port: port) }
 
     /// As the core takes it.
@@ -415,7 +416,7 @@ struct RelationEnd: Decodable, Equatable, Hashable {
 /// Something whose context flows to a panel (`MobileConnected`).
 struct Connected: Decodable, Equatable, Hashable, Identifiable {
     let end: RelationEnd
-    /// The panel's title, or the note's first line.
+    /// The panel's title, the note's first line, or the skill's name.
     let title: String
     /// It has a line of its own to the panel, which can disconnect it.
     let direct: Bool
@@ -434,7 +435,7 @@ struct Relation: Decodable, Equatable, Hashable, Identifiable {
 /// `midpoint`, its direction by `arrow`.
 struct RelationCurve: Decodable, Equatable, Hashable {
     let canvasId: String
-    /// The node, note or area it starts and ends at.
+    /// The node, note, skill or area it starts and ends at.
     let fromId: String
     let toId: String
     let start: CanvasPoint

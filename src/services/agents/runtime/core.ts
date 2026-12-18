@@ -31,7 +31,7 @@ import type { NotificationEvent } from '@workspace/notifications/contract'
 import { createAgentConversations, type AgentConversations } from './conversations'
 import { createAgentPrompts, type AgentPrompts } from './prompts'
 import type { ConversationLog } from './sessions/conversationLog'
-import { createPromptContext, type AgentsDocument, type PromptContext } from './promptContext'
+import { createPromptContext, type AgentsDocument, type PromptContext, type PromptSkills } from './promptContext'
 
 export interface TrustGate {
   isTrusted(): boolean
@@ -66,6 +66,8 @@ export interface AgentsCoreDeps {
   flushConnected?(panelId: string): Promise<void>
   /** What a panel gives as context, from its session. */
   panelContent(panelId: string): Promise<FlowContent | null>
+  /** The workspace's skills, for prompt context. */
+  skills: PromptSkills
   /** Each panel type's relation role, for prompt context. */
   relationRole: RelationRoleOf
   /** Coding agents run in panels of the type (definition `hostsAgent`). */
@@ -175,6 +177,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     document: deps.document,
     relationsEnabled: () => deps.settings.panelRelationsEnabled(),
     relationRole: deps.relationRole,
+    skills: deps.skills,
     panelContent: deps.panelContent,
     agent: (panelId) => {
       const state = terminals.state(panelId)

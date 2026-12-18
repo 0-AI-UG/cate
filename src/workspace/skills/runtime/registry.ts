@@ -4,7 +4,7 @@
 
 import type { Logger } from '@kernel/log/contract'
 import type { SkillEntry, SkillSource } from '../contract'
-import { fetchWithTimeout, listSkillsInRepo, rawText, type FetchLike } from './githubCrawl'
+import { fetchWithTimeout, listSkillsInRepo, type FetchLike } from './githubCrawl'
 
 export const CURATED_INDEX_URL = 'https://raw.githubusercontent.com/0-AI-UG/cate/main/registry/skills-index.json'
 
@@ -98,12 +98,5 @@ export function createSkillsRegistry(deps: SkillsRegistryDeps) {
     userCache = null
   }
 
-  /** A skill's SKILL.md body for the detail preview. */
-  async function getPreview(entry: SkillEntry): Promise<string> {
-    const ref = entry.source.ref || 'main'
-    const filePath = entry.source.path ? `${entry.source.path.replace(/\/+$/, '')}/SKILL.md` : 'SKILL.md'
-    return rawText(entry.source.repo, ref, filePath, { fetch: deps.fetch, token: await deps.githubToken() })
-  }
-
-  return { getMergedIndex, refresh, getPreview }
+  return { getMergedIndex, refresh }
 }

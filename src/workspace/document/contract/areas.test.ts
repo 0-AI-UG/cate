@@ -4,7 +4,7 @@ import { applyOp } from './apply'
 import { areaHoldings, areaOfPanel, areaWorktree, moveAreaChanges } from './areas'
 import { applicable, invertOp } from './invert'
 import type { DocChange, OpErrorCode } from './ops'
-import { createDocument, MAIN_WINDOW, type CanvasArea, type CanvasNote, type WorkspaceDocument } from './schema'
+import { createDocument, MAIN_WINDOW, type CanvasArea, type CanvasNote, type CanvasSkill, type WorkspaceDocument } from './schema'
 import { validateDocument } from './serialize'
 
 type Doc = WorkspaceDocument
@@ -29,6 +29,7 @@ function fails(doc: Doc, change: DocChange, code: OpErrorCode): void {
 const area = (id: string, x: number, y: number, w: number, h: number, extra: Partial<CanvasArea> = {}): CanvasArea =>
   ({ id, rect: rect(x, y, w, h), title: id, ...extra })
 const note = (id: string, x: number, y: number, text = id): CanvasNote => ({ id, rect: rect(x, y, 100, 100), text })
+const skill = (id: string, x: number, y: number, name = 'pdf'): CanvasSkill => ({ id, rect: rect(x, y, 100, 100), name })
 
 /** A canvas panel `cv` in the main window; terminals t1 at (100,100) and t2
  *  at (1100,100) on its canvas. */
@@ -40,7 +41,7 @@ function canvasDoc(): Doc {
   )
 }
 
-describe('areas and notes in the document', () => {
+describe('canvas items in the document', () => {
   it('adds, patches and removes areas and notes', () => {
     let doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600, { color: 'blue' }) })
     doc = ok(doc, { kind: 'updateArea', canvasId: C, id: 'a', patch: { title: 'API', color: null, worktreeId: 'w1' } })
@@ -52,8 +53,18 @@ describe('areas and notes in the document', () => {
     expect(doc.canvases[C]).toMatchObject({ areas: {}, notes: {} })
   })
 
-  it('brings a removed canvas back with its areas and notes on undo', () => {
-    const doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600) }, { kind: 'addNote', canvasId: C, note: note('n', 10, 10) })
+  it('adds, patches and removes a skill, as often as it is placed', () => {
+    let doc = ok(canvasDoc(), { kind: 'addSkill', canvasId: C, skill: skill('s', 10, 10) }, { kind: 'addSkill', canvasId: C, skill: skill('again', 200, 10) })
+    doc = ok(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { color: 'blue', rect: rect(5, 5, 100, 100) } })
+    expect(doc.canvases[C].skills.s).toEqual({ id: 's', name: 'pdf', color: 'blue', rect: rect(5, 5, 100, 100) })
+    fails(doc, { kind: 'addSkill', canvasId: C, skill: skill('nameless', 0, 0, '') }, 'rejected')
+    fails(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { name: 'other' } as never }, 'rejected')
+    fails(doc, { kind: 'removeSkill', canvasId: C, id: 'nope' }, 'gone')
+    expect(Object.keys(ok(doc, { kind: 'removeSkill', canvasId: C, id: 's' }).canvases[C].skills)).toEqual(['again'])
+  })
+
+  it('brings a removed canvas back with its items on undo', () => {
+    const doc = ok(canvasDoc(), { kind: 'addSkill', canvasId: C, skill: skill('s', 10, 10) }, { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600) }, { kind: 'addNote', canvasId: C, note: note('n', 10, 10) })
     const change: DocChange = { kind: 'removePanels', ids: ['cv'] }
     const removed = ok(doc, change)
     expect(removed.canvases[C]).toBeUndefined()
@@ -61,6 +72,7 @@ describe('areas and notes in the document', () => {
     const restored = ok(removed, ...invertOp(doc, change, () => `new-${id++}`))
     expect(restored.canvases[C].areas).toEqual(doc.canvases[C].areas)
     expect(restored.canvases[C].notes).toEqual(doc.canvases[C].notes)
+    expect(restored.canvases[C].skills).toEqual(doc.canvases[C].skills)
   })
 
   it('replaces a canvas panel only while it holds no nodes, areas or notes', () => {
@@ -116,6 +128,10 @@ describe('undo of area and note changes', () => {
     roundTrip(doc, { kind: 'addNote', canvasId: C, note: note('m', 0, 0) })
     roundTrip(doc, { kind: 'updateNote', canvasId: C, id: 'n', patch: { text: 'x', color: 'green' } })
     roundTrip(doc, { kind: 'removeNote', canvasId: C, id: 'n' })
+    const placed = ok(doc, { kind: 'addSkill', canvasId: C, skill: skill('s', 0, 0) })
+    roundTrip(placed, { kind: 'addSkill', canvasId: C, skill: skill('t', 0, 0) })
+    roundTrip(placed, { kind: 'updateSkill', canvasId: C, id: 's', patch: { color: 'green', rect: rect(1, 1, 10, 10) } })
+    roundTrip(placed, { kind: 'removeSkill', canvasId: C, id: 's' })
   })
 
   it('leaves a field someone changed since', () => {
@@ -161,12 +177,13 @@ describe('area membership', () => {
 })
 
 describe('moving an area', () => {
-  it('moves it with nested areas, unpinned nodes and notes, as one batch', () => {
+  it('moves it with nested areas, unpinned nodes and items, as one batch', () => {
     const doc = ok(canvasDoc(),
       { kind: 'addArea', canvasId: C, area: area('outer', 0, 0, 2000, 1000) },
       { kind: 'addArea', canvasId: C, area: area('inner', 50, 50, 400, 300) },
       { kind: 'addNote', canvasId: C, note: note('n', 1500, 500) },
-      { kind: 'addNote', canvasId: C, note: note('far', 5000, 500) })
+      { kind: 'addNote', canvasId: C, note: note('far', 5000, 500) },
+      { kind: 'addSkill', canvasId: C, skill: skill('s', 1000, 600) })
     const changes = moveAreaChanges(doc, C, 'outer', { x: 10, y: 20 }, (nodeId) => nodeId !== 'n2')
     const moved = ok(doc, ...changes)
     expect(moved.canvases[C].areas.outer.rect).toEqual(rect(10, 20, 2000, 1000))
@@ -174,6 +191,7 @@ describe('moving an area', () => {
     expect(moved.canvases[C].nodes.n1.rect).toEqual(rect(110, 120, 200, 100))
     expect(moved.canvases[C].nodes.n2.rect).toEqual(doc.canvases[C].nodes.n2.rect)
     expect(moved.canvases[C].notes.n.rect).toEqual(rect(1510, 520, 100, 100))
+    expect(moved.canvases[C].skills.s.rect).toEqual(rect(1010, 620, 100, 100))
     expect(moved.canvases[C].notes.far.rect).toEqual(doc.canvases[C].notes.far.rect)
     expect(moveAreaChanges(doc, C, 'outer', { x: 0, y: 0 })).toEqual([])
   })

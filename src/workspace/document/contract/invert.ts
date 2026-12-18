@@ -110,6 +110,8 @@ function unchangedPart(now: Doc, after: Doc, change: DocChange): DocChange | nul
       return unchangedItemPart(now, after, 'area', change)
     case 'updateNote':
       return unchangedItemPart(now, after, 'note', change)
+    case 'updateSkill':
+      return unchangedItemPart(now, after, 'skill', change)
     case 'addPanel':
     case 'removePanels':
     case 'placePanel':
@@ -120,11 +122,13 @@ function unchangedPart(now: Doc, after: Doc, change: DocChange): DocChange | nul
     case 'removeArea':
     case 'addNote':
     case 'removeNote':
+    case 'addSkill':
+    case 'removeSkill':
       return change
   }
 }
 
-function unchangedItemPart(now: Doc, after: Doc, kind: CanvasItemKind, change: Extract<DocChange, { kind: 'updateArea' | 'updateNote' }>): DocChange | null {
+function unchangedItemPart(now: Doc, after: Doc, kind: CanvasItemKind, change: Extract<DocChange, { kind: 'updateArea' | 'updateNote' | 'updateSkill' }>): DocChange | null {
   const fieldsIn = (doc: Doc) => {
     const canvas = doc.canvases[change.canvasId]
     return canvas && itemsOf(canvas, kind)[change.id] as unknown as Record<string, unknown> | undefined
@@ -196,6 +200,12 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
       return [{ kind: 'addNote', canvasId: change.canvasId, note: before.canvases[change.canvasId].notes[change.id] }, ...removedRelations(before, after)]
     case 'updateNote':
       return [{ kind: 'updateNote', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'note', change.id, change.patch) }]
+    case 'addSkill':
+      return [{ kind: 'removeSkill', canvasId: change.canvasId, id: change.skill.id }]
+    case 'removeSkill':
+      return [{ kind: 'addSkill', canvasId: change.canvasId, skill: before.canvases[change.canvasId].skills[change.id] }, ...removedRelations(before, after)]
+    case 'updateSkill':
+      return [{ kind: 'updateSkill', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'skill', change.id, change.patch) }]
     case 'setWorktree': {
       const old = before.worktrees[change.worktree.id]
       return [old ? { kind: 'setWorktree', worktree: old } : { kind: 'removeWorktree', id: change.worktree.id }]

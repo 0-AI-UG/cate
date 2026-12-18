@@ -504,7 +504,7 @@ describe('panel and canvas API handlers', () => {
     registerDocumentApi(router, {
       document: w.document,
       presence: w.presence,
-      checkRemoval: (removing, discard) => w.host.checkRemoval(removing, discard),
+      skillNames: () => [], checkRemoval: (removing, discard) => w.host.checkRemoval(removing, discard),
       createPanel: (type, request) => w.factory.createPanel(type, request),
     })
     return { ...w, router, tokens }

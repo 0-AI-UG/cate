@@ -77,7 +77,7 @@ describe('relation edits', () => {
 
   it('offers panels that can be connected and are not yet', () => {
     const store = storeWith('a', 'b', 'editor', 'editor2', 'surface')
-    const offered = (id: string) => relationTargets(store.doc, panelEnd(id), roleOf).map((p) => p.id)
+    const offered = (id: string) => relationTargets(store.doc, panelEnd(id), roleOf).map((t) => t.end.id)
     expect(offered('a')).toEqual(['b', 'editor', 'editor2'])
     expect(offered('editor')).toEqual(['a', 'b'])
     expect(offered('surface')).toEqual([])
@@ -85,5 +85,18 @@ describe('relation edits', () => {
     expect(offered('a')).toEqual(['editor', 'editor2'])
     expect(connect(store, roleOf, a, panelEnd('surface'))).toBeNull()
     expect(connect(store, roleOf, a, panelEnd('surface'), undefined, (type) => type === 'surface')).not.toBeNull()
+  })
+
+  it('offers a skill on a canvas once, and no more once it is connected', () => {
+    const store = storeWith('a', 'editor')
+    const rect = { origin: { x: 0, y: 0 }, size: { width: 200, height: 40 } }
+    store.propose({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
+    for (const id of ['one', 'two']) store.propose({ kind: 'addSkill', canvasId: 'c', skill: { id, name: 'pdf', rect } })
+    const offered = (id: string) => relationTargets(store.doc, panelEnd(id), roleOf).filter((t) => t.end.kind === 'skill')
+    expect(offered('a')).toEqual([{ end: { kind: 'skill', id: 'one' }, label: 'Skill pdf' }])
+    expect(offered('editor')).toEqual([])
+    connect(store, roleOf, a, { kind: 'skill', id: 'one' })
+    expect(offered('a')).toEqual([])
+    expect(relationTargets(store.doc, { kind: 'skill', id: 'two' }, roleOf).map((t) => t.label)).toEqual(['a'])
   })
 })

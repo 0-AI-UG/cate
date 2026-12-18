@@ -3,22 +3,35 @@ import { panelEnd, type PanelRecord, type Relation, type RelationEnd } from '@wo
 import { panelDefinition } from '@panels/definitions'
 import type { FlowContent } from '@workspace/relations/contract'
 import type { AgentConversationMessage } from '../contract'
-import { createPromptContext, type AgentsDocument, type PromptContext } from './promptContext'
+import { createPromptContext, type AgentsDocument, type PromptContext, type PromptSkills } from './promptContext'
 
 let panels: Record<string, PanelRecord>
 let relations: Relation[]
 let notes: Record<string, { text: string; author?: string }>
+let placed: Record<string, string>
+let installed: Record<string, string>
+let automatic: string[]
+let references: string[]
 let contents: Record<string, FlowContent>
 let agents: Record<string, AgentConversationMessage[] | null>
 let enabled: boolean
 let context: PromptContext
 
 const note = (id: string): RelationEnd => ({ kind: 'note', id })
+const skill = (id: string): RelationEnd => ({ kind: 'skill', id })
 const port = (name: 'in' | 'out'): RelationEnd => ({ kind: 'area', id: 'area', port: name })
 const line = (from: RelationEnd, to: RelationEnd): Relation => ({ id: `r${relations.length}`, from, to })
 const connect = (from: RelationEnd, to: RelationEnd) => { relations.push(line(from, to)) }
 const me = panelEnd('me')
 const mode = () => panels.me.fields.relationContextMode
+const skills: PromptSkills = {
+  automatic: () => automatic,
+  mark: (name) => String(name in installed),
+  async reference(name, cwd) {
+    references.push(`${name} in ${cwd ?? 'root'}`)
+    return name in installed ? { description: installed[name], path: `.cate/skills/${name}/SKILL.md` } : { description: '', path: null }
+  },
+}
 const setMode = (value: string) => { panels.me = { ...panels.me, fields: { relationContextMode: value } } }
 
 beforeEach(() => {
@@ -31,6 +44,10 @@ beforeEach(() => {
   }
   relations = []
   notes = {}
+  placed = {}
+  installed = { pdf: 'Fill in PDF forms.', 'cate-cli': 'Drive Cate.' }
+  automatic = []
+  references = []
   contents = {}
   agents = {}
   enabled = true
@@ -39,7 +56,8 @@ beforeEach(() => {
     panels: () => Object.values(panels),
     relations: () => relations,
     note: (id) => notes[id] ?? null,
-    worktreePath: () => undefined,
+    skill: (id) => (id in placed ? { name: placed[id] } : null),
+    worktreePath: (id) => (id === 'wt' ? '/repo/.cate/worktrees/wt' : undefined),
     setRelationContextMode: (id, value) => { panels[id] = { ...panels[id], fields: { ...panels[id].fields, relationContextMode: value } } },
     setTitleFromAgent: () => {},
     onChange: () => () => {},
@@ -47,13 +65,14 @@ beforeEach(() => {
   context = createPromptContext({
     document,
     relationsEnabled: () => enabled,
+    skills,
     relationRole: (type) => panelDefinition(type)?.relation,
     panelContent: async (id) => contents[id] ?? null,
     agent: (id) => (id in agents ? { name: 'Claude Code', conversation: async () => agents[id] } : null),
   })
 })
 
-const INTRO = 'Context flowing to you from the canvas. Notes are instructions from the people working there; everything else is reference material.'
+const INTRO = 'Context flowing to you from the canvas. Notes are instructions from the people working there and skills are instructions for the work they apply to; everything else is reference material.'
 const block = (...parts: string[]) => ['<cate-context>', [INTRO, ...parts].join('\n\n'), '</cate-context>'].join('\n')
 
 describe('what each source gives', () => {
@@ -125,10 +144,10 @@ describe('size', () => {
       let content: Promise<FlowContent | null> = new Promise(() => {})
       const slow = createPromptContext({
         document: {
-          panel: (id) => panels[id], panels: () => [], relations: () => [line(panelEnd('web'), me)], note: () => null,
+          panel: (id) => panels[id], panels: () => [], relations: () => [line(panelEnd('web'), me)], note: () => null, skill: () => null,
           worktreePath: () => undefined, setRelationContextMode: () => {}, setTitleFromAgent: () => {}, onChange: () => () => {},
         },
-        relationsEnabled: () => true, relationRole: (type) => panelDefinition(type)?.relation, agent: () => null,
+        skills, relationsEnabled: () => true, relationRole: (type) => panelDefinition(type)?.relation, agent: () => null,
         panelContent: () => content,
       })
       const first = slow.consume('me')
@@ -200,6 +219,118 @@ describe('automatic delivery', () => {
     connect(panelEnd('web'), panelEnd('other'))
     await context.consume('me')
     expect(context.pending('other')).toBe(true)
+  })
+})
+
+const PDF = 'Skill "pdf" (.cate/skills/pdf/SKILL.md):\nBefore work it applies to, read that file and follow it. About: Fill in PDF forms.'
+
+describe('skills', () => {
+  beforeEach(() => {
+    placed = { one: 'pdf', two: 'pdf' }
+    connect(skill('one'), me)
+  })
+
+  it('gives the place of the file, not its text, from where the agent works', async () => {
+    expect(await context.consume('me')).toBe(block(PDF))
+    panels.me = { ...panels.me, worktreeId: 'wt' }
+    await context.preview('me')
+    panels.me = { ...panels.me, worktreeId: undefined, fields: { cwd: '/repo/app' } }
+    await context.preview('me')
+    expect(references).toEqual(['pdf in root', 'pdf in /repo/.cate/worktrees/wt', 'pdf in /repo/app'])
+  })
+
+  it('gives a skill reached twice, also through a port, once', async () => {
+    connect(skill('two'), port('in'))
+    connect(port('in'), me)
+    expect(await context.consume('me')).toBe(block(PDF))
+    relations = relations.slice(1)
+    expect(context.pending('me')).toBe(false)
+    expect(await context.consume('me')).toBeNull()
+  })
+
+  it('says plainly that the files are missing, and gives them once they are there', async () => {
+    const { pdf } = installed
+    delete installed.pdf
+    expect(await context.consume('me')).toBe(block('Skill "pdf":\nIts files are missing in this workspace, so it cannot be used.'))
+    expect(context.pending('me')).toBe(false)
+    installed.pdf = pdf
+    expect(context.pending('me')).toBe(true)
+    expect(await context.consume('me')).toBe(block(PDF))
+  })
+
+  it('sends it once in auto mode, says when it is gone, and starts over after a reset', async () => {
+    await context.consume('me')
+    expect(await context.consume('me')).toBeNull()
+    context.reset('me')
+    expect(await context.consume('me')).toBe(block(PDF))
+    relations = []
+    expect(context.pending('me')).toBe(true)
+    expect(await context.consume('me')).toBe(block('No longer connected: Skill "pdf" (.cate/skills/pdf/SKILL.md)'))
+  })
+
+  it('never takes room from the other context, however many there are', async () => {
+    contents.web = { shows: 'its open tabs', text: 'x'.repeat(20_000), keep: 'start' }
+    connect(panelEnd('web'), me)
+    const size = async () => (await context.preview('me'))!.match(/x{10,}/)![0].length
+    const alone = await size()
+    for (let i = 0; i < 12; i++) {
+      placed[`s${i}`] = `s${i}`
+      installed[`s${i}`] = 'y'.repeat(2_000)
+      connect(skill(`s${i}`), me)
+    }
+    expect(await size()).toBe(alone)
+    const text = (await context.preview('me'))!
+    expect(text.length).toBeLessThan(10_000)
+    expect(text.match(/read that file and follow it/g)).toHaveLength(13)
+  })
+})
+
+describe('the skill every agent gets', () => {
+  const CLI = 'Skill "cate-cli" (.cate/skills/cate-cli/SKILL.md):\nBefore work it applies to, read that file and follow it. About: Drive Cate.'
+  const alone = `<cate-context>\n${CLI}\n</cate-context>`
+  beforeEach(() => { automatic = ['cate-cli'] })
+
+  it('comes once per conversation without any connection, and shows nowhere', async () => {
+    const sent = vi.fn()
+    context.onSent(sent)
+    expect(context.pending('me')).toBe(false)
+    expect(await context.preview('me')).toBeNull()
+    expect(await context.consume('me')).toBe(alone)
+    expect(await context.consume('me')).toBeNull()
+    context.reset('me')
+    expect(await context.consume('me')).toBe(alone)
+    expect(sent).not.toHaveBeenCalled()
+    expect(context.sentAt('me')).toBeUndefined()
+  })
+
+  it('comes with relations disabled and with the mode off', async () => {
+    connect(panelEnd('web'), me)
+    enabled = false
+    expect(await context.consume('me')).toBe(alone)
+    enabled = true
+    context.reset('me')
+    setMode('off')
+    expect(await context.consume('me')).toBe(alone)
+  })
+
+  it('does not disarm once, and follows the person\'s own connections', async () => {
+    setMode('once')
+    expect(await context.consume('me')).toBe(alone)
+    expect(mode()).toBe('once')
+    context.reset('me')
+    connect(panelEnd('file'), me)
+    expect(await context.consume('me')).toBe(block('From "a.ts" (editor, panel file, "/repo/a.ts")', CLI))
+    expect(mode()).toBe('off')
+  })
+
+  it('is left out while it is turned off or its file is not there', async () => {
+    automatic = []
+    expect(await context.consume('me')).toBeNull()
+    automatic = ['cate-cli']
+    delete installed['cate-cli']
+    expect(await context.consume('me')).toBeNull()
+    installed['cate-cli'] = 'Drive Cate.'
+    expect(await context.consume('me')).toBe(alone)
   })
 })
 

@@ -167,7 +167,7 @@ export interface MobilePanel {
   /** `contextMode` as every client names it (`CONTEXT_MODE_LABELS`): Auto,
    *  Next, Always, Off. */
   contextModeLabel: string
-  /** The panels and notes whose context flows to it, through areas too, in
+  /** The panels, notes and skills whose context flows to it, through areas too, in
    *  walk order; empty when relations are off. The agent status line shows
    *  them and their count. */
   connected: MobileConnected[]
@@ -213,7 +213,7 @@ export interface MobileReviewAgent {
 /** Something whose context flows to a panel. */
 export interface MobileConnected {
   end: RelationEnd
-  /** The panel's title, or the note's first line. */
+  /** The panel's title, the note's first line, or the skill's name. */
   title: string
   /** It has a line of its own to the panel, which can disconnect it. */
   direct: boolean
@@ -234,7 +234,7 @@ export interface MobileRelation {
  *  with it until the document has its new place. */
 export interface MobileRelationCurve {
   canvasId: string
-  /** The node, note or area it starts and ends at. */
+  /** The node, note, skill or area it starts and ends at. */
   fromId: string
   toId: string
   start: Point
@@ -257,6 +257,7 @@ export interface MobileCanvas {
   /** Largest first, so a nested area draws over the one around it. */
   areas: MobileCanvasArea[]
   notes: MobileCanvasNote[]
+  skills: MobileCanvasSkill[]
 }
 
 /** A canvas area (9.3): a titled region, drawn behind the tiles. */
@@ -273,8 +274,8 @@ export interface MobileCanvasArea {
   worktreeId: string | null
   /** The panels in it (ids of `panels`), what its header counts. */
   panels: string[]
-  /** What moves with it (`areaHoldings`): node, note and nested area ids. */
-  holds: { nodes: string[]; notes: string[]; areas: string[] }
+  /** What moves with it (`areaHoldings`): node, note, skill and nested area ids. */
+  holds: { nodes: string[]; notes: string[]; skills: string[]; areas: string[] }
 }
 
 /** A note on a canvas, drawn under the tiles. */
@@ -289,6 +290,16 @@ export interface MobileCanvasNote {
   author: string | null
   /** The panels it can be sent to (`notePanels`). */
   sendTo: string[]
+}
+
+/** A skill of the workspace on a canvas, drawn under the tiles. */
+export interface MobileCanvasSkill {
+  id: string
+  name: string
+  rect: MobileCanvasRect
+  /** As a note's. */
+  color: string | null
+  colorKey: string | null
 }
 
 /** An agent a panel hosts, as the agents home and the session show it. */
@@ -432,7 +443,7 @@ export interface MobileTheme {
   /** The terminal palette's `background`, `foreground`, `cursor` and
    *  `selectionBackground`. */
   terminal: Record<string, string>
-  /** The colors a worktree, area or note can take (`worktreePalette`):
+  /** The colors a worktree or canvas item can take (`worktreePalette`):
    *  each palette key with its color as `#rrggbbaa`, in menu order. */
   palette: Array<{ key: string; color: string }>
   /** The terminal's 16 ANSI colors in order (`TERMINAL_ANSI_KEYS`: `black`
@@ -755,6 +766,11 @@ export interface MobileCoreMethods {
   'canvas.removeNote': { params: { workspaceId: string; canvasId: string; noteId: string }; result: boolean }
   /** Sends a note's text to an agent of `sendTo` as its prompt. */
   'canvas.sendNote': { params: { workspaceId: string; canvasId: string; noteId: string; panelId: string }; result: boolean }
+  /** Changes a skill on a canvas: its color (null clears it) or, with
+   *  `origin`, where it sits. False when the op failed. */
+  'canvas.updateSkill': { params: { workspaceId: string; canvasId: string; skillId: string; color?: string | null; origin?: Point }; result: boolean }
+  /** Takes a skill off the canvas; it stays installed. */
+  'canvas.removeSkill': { params: { workspaceId: string; canvasId: string; skillId: string }; result: boolean }
   /** Adds an area centred on `center`, or around the nodes `around`; its
    *  id, or null. */
   'canvas.addArea': { params: { workspaceId: string; canvasId: string; center: Point; around?: string[] }; result: string | null }

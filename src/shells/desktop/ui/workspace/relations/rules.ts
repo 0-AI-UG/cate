@@ -1,12 +1,12 @@
 // Who can connect to whom: the one place the relation UI asks. Every entry
-// point (the port beside a focused canvas panel, the ports of notes and areas,
+// point (the port beside a focused canvas panel, the ports of notes, skills and areas,
 // "Connect to" in the node and tab menus, and what a dragged connection can
 // drop on) goes through these, so a rule added to the contract
 // (`relationBetween`) reaches all of them.
 
-import type { PanelRecord, RelationEnd } from '@workspace/document/contract'
+import type { RelationEnd } from '@workspace/document/contract'
 import { relationBetween, takesPartInRelations } from '@workspace/relations/contract'
-import { relationTargets } from '@workspace/relations/client'
+import { relationTargets, type RelationTarget } from '@workspace/relations/client'
 import { relationRoleOf, relationUiHost, relationsEnabled, useRelationPanelType, useRelationsEnabled } from './host'
 
 const takesPart = (type: string | undefined): boolean => !!type && takesPartInRelations(type, relationRoleOf)
@@ -28,9 +28,9 @@ export function canConnect(workspaceId: string, a: RelationEnd, b: RelationEnd):
   return !!doc && relationBetween(doc, relationRoleOf, a, b) !== null
 }
 
-/** The panels "Connect to" offers for `end`: those it can be connected to
+/** What "Connect to" offers for `end`: those it can be connected to
  *  that are not connected yet. */
-export function connectTargets(workspaceId: string, end: RelationEnd): PanelRecord[] {
+export function connectTargets(workspaceId: string, end: RelationEnd): RelationTarget[] {
   const doc = relationUiHost().document(workspaceId)?.getSnapshot()
   return doc && relationsEnabled(workspaceId) ? relationTargets(doc, end, relationRoleOf) : []
 }

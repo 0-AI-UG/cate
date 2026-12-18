@@ -17,6 +17,7 @@ export type WorktreeId = string
 export type ClientId = string
 export type AreaId = string
 export type NoteId = string
+export type CanvasSkillId = string
 
 /** The id of the one main window every document has. */
 export const MAIN_WINDOW: WindowId = 'main'
@@ -84,17 +85,29 @@ export interface CanvasNote {
   author?: string
 }
 
+/** A skill on a canvas, for the agents it is connected to. Only its name is
+ *  kept; its files are the workspace's (`workspace/skills`). */
+export interface CanvasSkill {
+  id: CanvasSkillId
+  rect: Rect
+  /** The skill's folder in `.cate/skills/`. */
+  name: string
+  /** A worktree palette color; absent draws the default one. */
+  color?: string
+}
+
 /** The kinds of canvas item and each one's record: what a canvas holds besides
  *  its nodes (`items.ts` handles them alike). */
 export interface CanvasItems {
   area: CanvasArea
   note: CanvasNote
+  skill: CanvasSkill
 }
 export type CanvasItemKind = keyof CanvasItems
 export type CanvasItem = { [K in CanvasItemKind]: { kind: K; item: CanvasItems[K] } }[CanvasItemKind]
 
-/** A canvas: its nodes, placed with `workspace/canvas` geometry, its areas
- *  and its notes. */
+/** A canvas: its nodes, placed with `workspace/canvas` geometry, its areas,
+ *  its notes and its skills. */
 export interface CanvasModel {
   id: CanvasId
   /** In creation order: the last node is the newest. Stacking order is
@@ -102,6 +115,7 @@ export interface CanvasModel {
   nodes: Record<NodeId, CanvasNode>
   areas: Record<AreaId, CanvasArea>
   notes: Record<NoteId, CanvasNote>
+  skills: Record<CanvasSkillId, CanvasSkill>
 }
 
 export type RelationSide = 'top' | 'right' | 'bottom' | 'left'
@@ -115,6 +129,7 @@ export const AREA_PORTS: readonly AreaPort[] = ['in', 'out']
 export type RelationEnd =
   | { kind: 'panel'; id: PanelId }
   | { kind: 'note'; id: NoteId }
+  | { kind: 'skill'; id: CanvasSkillId }
   | { kind: 'area'; id: AreaId; port: AreaPort }
 
 /** Context flows from `from` to `to`. */
@@ -122,7 +137,7 @@ export interface Relation {
   id: RelationId
   from: RelationEnd
   to: RelationEnd
-  /** Sides of a panel or note the curve leaves and enters by; a port has its
+  /** Sides of a panel, note or skill the curve leaves and enters by; a port has its
    *  own. */
   fromSide?: RelationSide
   toSide?: RelationSide

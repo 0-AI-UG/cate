@@ -1,30 +1,11 @@
-// Skills: shared types. Cate installs skills (the open Agent Skills standard: a
-// `SKILL.md` folder with `name`/`description` frontmatter plus optional
-// scripts, references and assets) into the workspace's agent directories and
-// records each install in `<root>/.cate/skills.json`. Pure.
+// Skills: shared types (architecture 9.6). A skill is a folder with a
+// `SKILL.md` (the open Agent Skills standard: `name` and `description`
+// frontmatter plus optional scripts, references and assets). Cate installs it
+// once, into `<root>/.cate/skills/<name>/`. Pure.
 
-/** Stable, persisted target id (recorded per install in `.cate/skills.json`).
- *  The ids come from the agent registry; renaming one orphans its installs. */
-export type SkillTargetId = string
-
-/** One install target: where an agent reads project skills from. The
- *  composition root derives these from the agent registry and hands them to
- *  the runtime as data. */
-export interface SkillTarget {
-  id: SkillTargetId
-  label: string
-  /** Workspace-relative segments of the skills root (`['.claude', 'skills']`).
-   *  The first segment is the agent's tool dir: its presence says the agent is
-   *  used in this workspace. */
-  baseSegments: readonly string[]
-  /** More roots that consume the same bundle (not separate targets). */
-  mirrorBaseSegments?: readonly (readonly string[])[]
-  /** `folder` = `<base>/<name>/SKILL.md` (+ bundled files); `flat` = `<base>/<name>.md`. */
-  layout: 'folder' | 'flat'
-  bundledResources: boolean
-  nameMatchesDir: boolean
-  beta?: boolean
-}
+/** Cate's own skill about the `cate` command: every agent gets it, so it is
+ *  never listed, placed or installed by a person. */
+export const CATE_CLI_SKILL = 'cate-cli'
 
 /** Where a skill lives in a source repo: the directory that holds its SKILL.md
  *  (`path === ''` means the repo root). */
@@ -62,17 +43,41 @@ export interface SkillSource {
   path?: string
 }
 
-/** An install recorded in `<root>/.cate/skills.json`. */
-export interface InstalledSkill {
-  skillId: string
+/** A skill of the workspace: in `.cate/skills/`, listed in the manifest
+ *  `.cate/skills.json`, or on its way there. */
+export interface WorkspaceSkill {
+  /** Its folder, and what a canvas item or a line names it by. */
   name: string
-  targetId: SkillTargetId
-  /** Path of the installed SKILL.md (or flat .md) on the runtime's machine. */
+  /** The name its SKILL.md gives, else the folder's. */
+  title: string
+  description: string
+  /** `missing`: listed, but its files are not there. */
+  state: 'installed' | 'installing' | 'failed' | 'missing'
+  /** Why it failed. */
+  error?: string
+  /** SKILL.md on the runtime's machine. */
   path: string
-  origin: 'local'
-  /** Hashes of the files the last install supplied; used to retire unchanged
-   *  upstream removals without touching user edits. */
-  managedFiles?: Record<string, string>
+  /** Its catalog id and where it came from; absent for a folder a person put
+   *  there. */
+  id?: string
+  source?: SkillSourceRef
+}
+
+export interface WorkspaceSkills {
+  /** Skills are read and installed in a trusted workspace only. */
+  trusted: boolean
+  skills: WorkspaceSkill[]
+}
+
+/** What installing needs of a catalog entry, or of a skill known already. */
+export type SkillToInstall = Pick<SkillEntry, 'id' | 'name' | 'description' | 'source'>
+
+/** A skill as a prompt refers to it. */
+export interface SkillReference {
+  description: string
+  /** SKILL.md relative to the agent's directory, absolute when it is not in
+   *  there, or null when the skill's files are missing. */
+  path: string | null
 }
 
 /** A file of a skill bundle, relative to the skill dir with POSIX separators. */
@@ -84,21 +89,8 @@ export interface SkillFile {
   base64?: string
 }
 
-export interface SkillInstallResult {
-  installed: InstalledSkill
-  warnings: string[]
-}
-
-export interface SkillMirrorSyncResult {
-  copied: string[]
-  updated: string[]
-  removed: string[]
-  preserved: string[]
-  warnings: string[]
-}
-
-/** Lowercase and hyphenated, safe for every target (OpenCode is strictest:
- *  `^[a-z0-9]+(-[a-z0-9]+)*$`). Doubles as the dir name and frontmatter name. */
+/** Lowercase and hyphenated, as the standard names skills
+ *  (`^[a-z0-9]+(-[a-z0-9]+)*$`). Doubles as the dir name and frontmatter name. */
 export function slugifySkillName(name: string): string {
   const s = name
     .trim()

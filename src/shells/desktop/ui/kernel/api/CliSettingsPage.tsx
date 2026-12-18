@@ -1,12 +1,8 @@
 // CLI settings page (kernel/api's slice): the `cate` API master switch, the
 // control switch, the opt-ins the API declares (rendered from `CATE_API` so
-// the page and the runtime's gate cannot drift) and the bundled cate-cli
-// skill. Workspace settings: they apply for everyone in the workspace.
+// the page and the runtime's gate cannot drift) and telling agents about it. Workspace settings: they apply for everyone in the workspace.
 
-import { useState } from 'react'
-import { useRuntime } from '../rpc'
-import { SecondaryButton, SettingRow, Toggle, Tooltip } from '../interaction'
-import { errorMessage } from '@kernel/interaction'
+import { SettingRow, Toggle } from '../interaction'
 import { setWorkspaceSetting, useWorkspaceSettings } from '../settings'
 import { cliOptInsOf } from '@kernel/api/contract'
 import type { WorkspaceSettingKey } from '@panels/settings'
@@ -14,27 +10,10 @@ import { CATE_API } from '@panels/api'
 
 export function CliSettingsPage({ workspaceId }: { workspaceId: string | null }): JSX.Element | null {
   const settings = useWorkspaceSettings(workspaceId)
-  const runtime = useRuntime(workspaceId)
-  const [reinstalling, setReinstalling] = useState(false)
-  const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null)
   if (!workspaceId) return null
   const off = !settings.cliEnabled
   const set = (key: Parameters<typeof setWorkspaceSetting>[1], value: boolean) => {
     void setWorkspaceSetting(workspaceId, key, value as never).catch(() => {})
-  }
-
-  const reinstallSkill = async () => {
-    if (!runtime || reinstalling) return
-    setReinstalling(true)
-    setStatus(null)
-    try {
-      const result = await runtime.skills.reinstallBundled({ name: 'cate-cli' })
-      setStatus({ ok: true, message: `Reinstalled for ${result.installedTargets} agent target${result.installedTargets === 1 ? '' : 's'}.` })
-    } catch (err) {
-      setStatus({ ok: false, message: errorMessage(err, 'Could not reinstall the skill.') })
-    } finally {
-      setReinstalling(false)
-    }
   }
 
   const optIns = cliOptInsOf(CATE_API)
@@ -64,18 +43,11 @@ export function CliSettingsPage({ workspaceId }: { workspaceId: string | null })
         </SettingRow>
       ))}
       <SettingRow
-        label="Install cate CLI skill"
-        description="Install the cate-cli skill into this workspace so agents learn the `cate` command. Installs once, never overwrites edits; uninstalls stick."
-        hint={status && <span className={`text-xs ${status.ok ? 'text-success' : 'text-danger'}`}>{status.message}</span>}
+        label="Tell agents about the cate CLI"
+        keywords="cate-cli skill context prompt"
+        description="Every agent in this workspace gets the cate-cli skill with its first prompt, so it knows the `cate` command."
       >
-        <div className="flex items-center gap-2">
-          <Tooltip label="Replace installed copies with the bundled skill">
-            <SecondaryButton onClick={() => void reinstallSkill()} disabled={!runtime} loading={reinstalling}>
-              {reinstalling ? 'Reinstalling' : 'Reinstall skill'}
-            </SecondaryButton>
-          </Tooltip>
-          <Toggle checked={settings.cliSkillInstallEnabled} onChange={(v) => set('cliSkillInstallEnabled', v)} />
-        </div>
+        <Toggle checked={settings.cliSkillEnabled} onChange={(v) => set('cliSkillEnabled', v)} disabled={off} />
       </SettingRow>
     </div>
   )

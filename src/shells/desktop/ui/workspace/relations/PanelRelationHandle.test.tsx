@@ -38,7 +38,7 @@ function openDocument(panels: PanelRecord[], nodes: WorkspaceDocument['canvases'
     ...createDocument(),
     panels: Object.fromEntries([canvas, ...panels].map((p) => [p.id, p])),
     windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', panels: ['canvas'] } },
-    canvases: { c: { id: 'c', nodes, areas: {}, notes: {} } },
+    canvases: { c: { id: 'c', nodes, areas: {}, notes: {}, skills: {} } },
   })
 }
 
@@ -196,7 +196,7 @@ describe('PanelRelationHandle', () => {
       document.body.querySelector<HTMLElement>('[data-panel-connection-drag]')!
         .dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 11, clientY: 10 }))
     })
-    expect(showMenu).toHaveBeenCalledWith([{ id: 'connect:browser', label: 'Browser' }], expect.objectContaining({ anchor: expect.any(Object) }))
+    expect(showMenu).toHaveBeenCalledWith([{ id: 'connect:{"kind":"panel","id":"browser"}', label: 'Browser' }], expect.objectContaining({ anchor: expect.any(Object) }))
   })
 
   it('opens a linked surface where the drag stopped, focused', async () => {

@@ -6,12 +6,12 @@ import { contextFlow, newRelationProblem, panelReference, relationBetween, relat
 const roleOf = (type: string) => panelDefinition(type)?.relation
 const isPlaceholder = (type: string) => type === 'surface'
 const TYPES: Record<string, PanelRecord['type']> = { t: 'terminal', e: 'editor', b: 'browser', s: 'surface' }
-/** `t1` a terminal, `e1` an editor, `n1` a note, `a1.in` and `a1.out` area
+/** `t1` a terminal, `e1` an editor, `n1` a note, `k1` a skill, `a1.in` and `a1.out` area
  *  ports. */
 const end = (name: string): RelationEnd => {
   const [id, port] = name.split('.')
   if (id[0] === 'a') return { kind: 'area', id, port: port as 'in' | 'out' }
-  return id[0] === 'n' ? { kind: 'note', id } : panelEnd(id)
+  return id[0] === 'n' ? { kind: 'note', id } : id[0] === 'k' ? { kind: 'skill', id } : panelEnd(id)
 }
 const rel = (from: string, to: string) => ({ id: `${from}-${to}`, from: end(from), to: end(to) })
 const into = (id: string, relations: ReturnType<typeof rel>[]) => contextFlow(panelEnd(id), relations, 'in')
@@ -33,6 +33,7 @@ function world(): WorkspaceDocument {
         nodes: Object.fromEntries(ids.map((id) => [id, { id, rect: rect(...at[id]), dock: { kind: 'stack' as const, id: `s-${id}`, panels: [id] } }])),
         areas: { a1: { id: 'a1', title: 'Outer', rect: rect(0, 0, 1000, 1000) }, a2: { id: 'a2', title: 'Inner', rect: rect(600, 600, 300, 300) } },
         notes: { n1: { id: 'n1', text: 'x', rect: rect(100, 400) }, n2: { id: 'n2', text: 'y', rect: rect(3000, 0) } },
+        skills: { k1: { id: 'k1', name: 'pdf', rect: rect(100, 600) } },
       },
     },
   }
@@ -86,6 +87,9 @@ describe('what can be connected', () => {
     expect(problem('n1', 'a1.in')).toBeNull()
     expect(problem('t1', 'e1')).not.toBeNull()
     expect(problem('n1', 'e1')).not.toBeNull()
+    expect(problem('k1', 't1')).toBeNull()
+    expect(problem('k1', 'a1.in')).toBeNull()
+    expect(problem('t1', 'k1')).not.toBeNull()
     expect(problem('t1', 'n1')).not.toBeNull()
     expect(problem('t1', 't1')).not.toBeNull()
     expect(problem('t1', 's1')).not.toBeNull()
@@ -97,6 +101,7 @@ describe('what can be connected', () => {
     expect(between('e1', 't1')).toBe('e1 > t1')
     expect(between('t1', 'e1')).toBe('e1 > t1')
     expect(between('t1', 'n1')).toBe('n1 > t1')
+    expect(between('t1', 'k1')).toBe('k1 > t1')
     expect(between('e1', 'e2')).toBeNull()
     expect(between('n1', 'n2')).toBeNull()
   })

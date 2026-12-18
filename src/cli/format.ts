@@ -72,6 +72,15 @@ function noteList(value: unknown): string {
   }))
 }
 
+function canvasSkillList(value: unknown): string {
+  if (!Array.isArray(value)) return generic(value)
+  if (value.length === 0) return '(no skills on the canvas)'
+  return table(['ID', 'AREA', 'NAME'], value.map((item) => {
+    const skill = asObject(item) ?? {}
+    return [shortId(text(skill.skillId)), text(skill.area), text(skill.name)]
+  }))
+}
+
 function areaList(value: unknown): string {
   if (!Array.isArray(value)) return generic(value)
   if (value.length === 0) return '(no areas)'
@@ -177,6 +186,7 @@ function browserLog<T>(describe: (entries: T[]) => string) {
 const FORMATTERS: Record<string, (value: unknown) => string> = {
   panelList,
   noteList,
+  canvasSkillList,
   areaList,
   agentRuns,
   agentWait: (value) => {

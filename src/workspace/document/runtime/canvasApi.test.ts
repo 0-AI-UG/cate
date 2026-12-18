@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { applyOp, createDocument, MAIN_WINDOW, type DocChange, type WorkspaceDocument } from '../contract'
-import { createDocumentApiHandlers, type NoteListRow } from './api'
+import { createDocumentApiHandlers, type CanvasSkillListRow, type NoteListRow } from './api'
 import type { DocumentService } from './documentService'
 
 const C = 'canvas-cv'
@@ -26,6 +26,7 @@ function world() {
     presence: { activePanelId: () => undefined },
     checkRemoval: () => {},
     createPanel: () => null,
+    skillNames: () => ['pdf'],
   })
   const ctx = (panelId?: string) => ({ caller: { kind: 'cli' as const, id: 'c', panelId }, method: '', signal: new AbortController().signal, sticky: { get: () => undefined, set: () => {}, clear: () => {} } })
   return { handlers: handlers.canvas, ctx, doc: () => doc }
@@ -57,6 +58,16 @@ describe('cate canvas note and area', () => {
     await expect(Promise.resolve().then(() => w.handlers['note.remove']({ noteId: 'note-' }, w.ctx('agent')))).rejects.toMatchObject({ code: 'rejected' })
     await w.handlers['note.remove']({ noteId: 'note-far' }, w.ctx('agent'))
     expect(w.doc().canvases[C].notes['note-far']).toBeUndefined()
+  })
+
+  it('adds a skill of the workspace beside the caller, lists and removes it', async () => {
+    const w = world()
+    const { skillId } = await w.handlers['skill.add']({ name: 'pdf' }, w.ctx('agent')) as { skillId: string }
+    expect(w.doc().canvases[C].skills[skillId]).toMatchObject({ name: 'pdf' })
+    expect(await w.handlers['skill.list']({}, w.ctx('agent')) as CanvasSkillListRow[]).toMatchObject([{ skillId, name: 'pdf' }])
+    await expect(Promise.resolve().then(() => w.handlers['skill.add']({ name: 'nope' }, w.ctx('agent')))).rejects.toThrow('no skill named nope in this workspace; it has pdf')
+    await w.handlers['skill.remove']({ skillId: skillId.slice(0, 8) }, w.ctx('agent'))
+    expect(w.doc().canvases[C].skills).toEqual({})
   })
 
   it("lists areas and marks the caller's", async () => {

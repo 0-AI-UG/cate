@@ -1,19 +1,19 @@
-// "Connect to": the panels a panel, note or area port can connect to, as a
+// "Connect to": the panels and skills a panel, item or area port can connect to, as a
 // submenu of a panel's menu and as the menu a click on a port opens. The
-// keyboard-friendly alternative to dragging a connection. Offered only when
-// there is a panel to connect to.
+// keyboard-friendly alternative to dragging a connection, and the way for a
+// docked panel. Offered only when there is something to connect to.
 
 import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
-import { panelEnd, type RelationEnd } from '@workspace/document/contract'
+import type { RelationEnd } from '@workspace/document/contract'
 import { connect } from './actions'
 import { relationUiPort } from './port'
 import { connectTargets } from './rules'
 
 const TARGET = 'connect:'
 
-/** The panels `end` can connect to, as menu rows. */
+/** What `end` can connect to, as menu rows. */
 function targetItems(workspaceId: string, end: RelationEnd): ContextMenuItem[] {
-  return connectTargets(workspaceId, end).map((panel) => ({ id: `${TARGET}${panel.id}`, label: panel.title }))
+  return connectTargets(workspaceId, end).map((target) => ({ id: `${TARGET}${JSON.stringify(target.end)}`, label: target.label }))
 }
 
 /** "Connect to" with the targets as its submenu; none without targets. */
@@ -25,7 +25,7 @@ export function connectMenuItems(workspaceId: string, end: RelationEnd): Context
 /** Connects to a picked row of `connectMenuItems`; false for any other id. */
 export function runConnectMenuItem(workspaceId: string, end: RelationEnd, id: string): boolean {
   if (!id.startsWith(TARGET)) return false
-  connect(workspaceId, end, panelEnd(id.slice(TARGET.length)))
+  connect(workspaceId, end, JSON.parse(id.slice(TARGET.length)) as RelationEnd)
   return true
 }
 

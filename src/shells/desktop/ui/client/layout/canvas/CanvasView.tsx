@@ -19,6 +19,7 @@ import { NodeErrorBoundary } from './NodeErrorBoundary'
 import { PanelConnectionLayer } from './PanelConnectionLayer'
 import { AreasLayer } from './items/AreasLayer'
 import { NotesLayer } from './items/NotesLayer'
+import { SkillsLayer } from './items/SkillsLayer'
 
 export interface CanvasViewProps {
   workspaceId: string
@@ -54,6 +55,7 @@ function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'ca
     <>
       <AreasLayer workspaceId={workspaceId} canvasId={canvasId} />
       <NotesLayer workspaceId={workspaceId} canvasId={canvasId} />
+      <SkillsLayer workspaceId={workspaceId} canvasId={canvasId} />
       <PanelConnectionLayer workspaceId={workspaceId} canvasId={canvasId} />
       {mounted.map((nodeId) => (
         <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} />

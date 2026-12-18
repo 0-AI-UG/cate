@@ -102,14 +102,17 @@ describe('invertOp', () => {
     roundTrip(doc, { kind: 'removeWorktree', id: 'wt' })
   })
 
-  it('undoes removing notes and areas with their relations', () => {
+  it('undoes removing notes, skills and areas with their relations', () => {
     const { doc } = applyOp(sample(), { kind: 'batch', changes: [
       { kind: 'addArea', canvasId: 'canvas-cv', area: { id: 'ar', title: 'A', rect: R } },
       { kind: 'addNote', canvasId: 'canvas-cv', note: { id: 'no', text: 'x', rect: R } },
+      { kind: 'addSkill', canvasId: 'canvas-cv', skill: { id: 'sk', name: 'pdf', rect: R } },
+      { kind: 'addRelation', relation: { id: 'r4', from: { kind: 'skill', id: 'sk' }, to: { kind: 'area', id: 'ar', port: 'in' } } },
       { kind: 'addRelation', relation: { id: 'r2', from: { kind: 'note', id: 'no' }, to: { kind: 'area', id: 'ar', port: 'in' } } },
       { kind: 'addRelation', relation: { id: 'r3', from: { kind: 'area', id: 'ar', port: 'in' }, to: { kind: 'panel', id: 'x' } } },
     ] })
     roundTrip(doc, { kind: 'removeNote', canvasId: 'canvas-cv', id: 'no' })
+    roundTrip(doc, { kind: 'removeSkill', canvasId: 'canvas-cv', id: 'sk' })
     roundTrip(doc, { kind: 'removeArea', canvasId: 'canvas-cv', id: 'ar' })
     roundTrip(doc, { kind: 'removePanels', ids: ['cv'] })
   })

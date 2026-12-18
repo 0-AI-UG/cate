@@ -62,6 +62,7 @@ export const CANVAS_ACTIONS = defineActions({
   selectTool: { title: 'Select Tool', key: key('1', { command: true, option: true }) },
   handTool: { title: 'Hand Tool', key: key('2', { command: true, option: true }) },
   openWorktreeMenu: { title: 'Parallel Worktrees', key: key('w', { command: true, option: true }), keys: { noRepeat: true } },
+  openSkillsMenu: { title: 'Skills', icon: 'puzzle', key: key('s', { command: true, option: true }), keys: { noRepeat: true } },
   toggleCanvasToolbar: { title: 'Expand / Collapse Canvas Toolbar', key: key('b', { command: true, option: true }), keys: { noRepeat: true } },
   toggleKeepAwake: { title: 'Toggle Keep Awake', key: key('k', { command: true, option: true }), keys: { noRepeat: true } },
 })
@@ -169,6 +170,7 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     selectTool: { run: setTool('select') },
     handTool: { run: setTool('hand') },
     openWorktreeMenu: toolbar('openWorktreeMenu'),
+    openSkillsMenu: toolbar('openSkillsMenu'),
     toggleCanvasToolbar: toolbar('toggleCanvasToolbar'),
     toggleKeepAwake: {
       run: ({ workspaceId }) => toggleKeepAwake(workspaceId),

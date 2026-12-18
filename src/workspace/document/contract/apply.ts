@@ -81,6 +81,9 @@ function applyOne(doc: Doc, change: DocChange): Doc {
     case 'addNote': return addItem(doc, change.canvasId, 'note', change.note)
     case 'updateNote': return patchItem(doc, change.canvasId, 'note', change.id, change.patch)
     case 'removeNote': return removeItem(doc, change.canvasId, 'note', change.id)
+    case 'addSkill': return addItem(doc, change.canvasId, 'skill', change.skill)
+    case 'updateSkill': return patchItem(doc, change.canvasId, 'skill', change.id, change.patch)
+    case 'removeSkill': return removeItem(doc, change.canvasId, 'skill', change.id)
     case 'setWorktree':
       return { ...doc, worktrees: { ...doc.worktrees, [change.worktree.id]: { ...change.worktree } } }
     case 'removeWorktree': {
@@ -397,10 +400,10 @@ function removeRelation(doc: Doc, id: string): Doc {
   return { ...doc, relations }
 }
 
-// --- Areas and notes ---------------------------------------------------------------
+// --- Canvas items ------------------------------------------------------------------
 
 function emptyCanvas(id: CanvasId): CanvasModel {
-  return { id, nodes: {}, areas: {}, notes: {} }
+  return { id, nodes: {}, areas: {}, notes: {}, skills: {} }
 }
 
 function canvasNamed(doc: Doc, canvasId: CanvasId): CanvasModel {

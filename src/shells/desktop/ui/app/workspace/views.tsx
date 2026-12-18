@@ -1,5 +1,5 @@
 // The workspace views the client registers into the slots other modules own:
-// the application overlays (skills, repository, usage), panel title
+// the application overlays (repository, usage), panel title
 // decorations, the tab's worktree switch, the tab bar's relation grip, canvas
 // toolbar items and spawn flyouts, the canvas and relation slots.
 
@@ -11,6 +11,7 @@ import type { AgentId } from '@services/agents/contract'
 import { pasteIntoPanel, registerPanelDecorations } from '../../client/host'
 import { registerTabAccessory } from '../../client/layout/dock'
 import {
+  addCanvasSkill,
   CanvasToolbarButton,
   canvasViewFor,
   inheritedCheckout,
@@ -23,7 +24,7 @@ import {
   type SpawnFlyoutProps,
 } from '../../client/layout/canvas'
 import { AgentSpawnFlyout, UsageOverview, agentContextPreview, useAgentContextTransport, useAgentPanelDecorations } from '../../services/agents'
-import { SkillsDialog } from '../../workspace/skills'
+import { SkillsToolbarMenu } from '../../workspace/skills'
 import { useWorkspaceList } from '../../client/workspaces'
 import { clientApp } from '../app'
 import {
@@ -43,10 +44,6 @@ import { registerOverlay, type OverlayViewProps } from '../overlays'
 import { useUIStore } from '../state/uiStore'
 
 // --- Overlays --------------------------------------------------------------------
-
-function SkillsOverlay({ workspaceId, onClose }: OverlayViewProps) {
-  return <SkillsDialog workspaceId={workspaceId} onClose={onClose} />
-}
 
 function RepositoryOverlay({ workspaceId, section, onClose }: OverlayViewProps) {
   const [tab, setTab] = useState<RepositoryTab>('changes')
@@ -125,6 +122,28 @@ function WorktreeToolbarItem({ canvasPanelId, menuSide, tooltipPlacement, onOpen
   )
 }
 
+function SkillsToolbarItem({ workspaceId, canvasId, canvasPanelId, menuSide, tooltipPlacement, onOpenChange }: CanvasToolbarItemProps) {
+  const box = useShortcutTrigger('openSkillsMenu', canvasPanelId)
+  return (
+    <span ref={box} className="contents">
+    <SkillsToolbarMenu
+      workspaceId={workspaceId}
+      menuSide={menuSide}
+      onOpenChange={onOpenChange}
+      onPlace={(skill) => {
+        const store = canvasViewFor(workspaceId, canvasId)
+        if (store) addCanvasSkill(workspaceId, canvasId, store, skill)
+      }}
+      renderTrigger={({ ref, onClick, active, icon }) => (
+        <CanvasToolbarButton ref={ref} onClick={onClick} active={active} label="Skills" tooltipPlacement={tooltipPlacement}>
+          {icon}
+        </CanvasToolbarButton>
+      )}
+    />
+    </span>
+  )
+}
+
 /** The agents over the button that creates the agent host type (a
  *  terminal): a pick takes its placement flow, then starts the agent there. */
 function AgentTerminalFlyout({ workspaceId, canvasId, side, onClose, onShown }: SpawnFlyoutProps) {
@@ -160,12 +179,12 @@ export function registerWorkspaceViews(): () => void {
   })
   const agentHost = agentHostType()
   const stops = [
-    registerOverlay('skills', SkillsOverlay),
     registerOverlay('pullRequests', RepositoryOverlay),
     registerOverlay('usage', UsageOverlay),
     registerPanelDecorations(useAgentPanelDecorations),
     registerTabAccessory(WorktreeSwitch),
     registerCanvasToolbarItem({ id: 'worktrees', group: 'tools', order: 10, Component: WorktreeToolbarItem }),
+    registerCanvasToolbarItem({ id: 'skills', group: 'tools', order: 20, Component: SkillsToolbarItem }),
     ...(agentHost ? [registerSpawnFlyout({ panelType: agentHost, Component: AgentTerminalFlyout })] : []),
   ]
   return () => {

@@ -1,4 +1,4 @@
-// The menu of an area or a note: the window's menu (`showMenu`) with the
+// The menu of a canvas item: the window's menu (`showMenu`) with the
 // swatches that recolor the item as one of its entries.
 
 import type { MenuAnchor } from '@kernel/interaction/contract'

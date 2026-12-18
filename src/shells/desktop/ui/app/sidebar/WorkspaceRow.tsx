@@ -1,6 +1,6 @@
 // One workspace in the sidebar: its row (name, connection state, panel count,
 // menu) and, expanded, its panel tree from the document: canvases with their
-// panels, top-level panels, the panels of its other windows, and its skills.
+// panels, top-level panels and the panels of its other windows.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight as CaretRight, Folder, Globe, Server } from 'lucide-react'

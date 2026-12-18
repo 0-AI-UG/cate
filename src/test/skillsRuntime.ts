@@ -2,33 +2,55 @@
 
 import { vi } from 'vitest'
 import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
-import type { InstalledSkill, SkillEntry, SkillSource, SkillTarget } from '@workspace/skills/contract'
-
-export const TARGETS: SkillTarget[] = [
-  { id: 'claude-code', label: 'Claude Code', baseSegments: ['.claude', 'skills'], layout: 'folder', bundledResources: true, nameMatchesDir: true },
-  { id: 'codex', label: 'Codex', baseSegments: ['.codex', 'skills'], layout: 'folder', bundledResources: true, nameMatchesDir: true },
-]
+import type { ChannelEvent, RuntimeProxy } from '@kernel/rpc/contract'
+import type { SkillEntry, SkillSource, WorkspaceSkill, WorkspaceSkills } from '@workspace/skills/contract'
 
 export function entry(id: string, repo = 'owner/repo', extra: Partial<SkillEntry> = {}): SkillEntry {
   return { id, name: id, description: '', tags: [], format: 'skill-md', source: { repo, ref: 'main', path: id }, provenance: 'user', sourceId: '', ...extra }
 }
 
-export function installFakeSkills(workspaceId = 'ws', init: { index?: SkillEntry[]; installed?: InstalledSkill[]; sources?: SkillSource[] } = {}) {
+export function workspaceSkill(name: string, extra: Partial<WorkspaceSkill> = {}): WorkspaceSkill {
+  return { name, title: name, description: `About ${name}`, state: 'installed', path: `/w/.cate/skills/${name}/SKILL.md`, id: `cat/${name}`, source: { repo: 'owner/repo', ref: 'main', path: name }, ...extra }
+}
+
+export function installFakeSkills(workspaceId = 'ws', init: { index?: SkillEntry[]; installed?: WorkspaceSkill[]; trusted?: boolean; sources?: SkillSource[] } = {}) {
+  const listeners = new Set<(event: ChannelEvent<WorkspaceSkills, WorkspaceSkills>) => void>()
+  let rev = 1
+  let snapshot: WorkspaceSkills = { trusted: init.trusted ?? true, skills: init.installed ?? [] }
   const skills = {
-    targets: vi.fn(async () => TARGETS),
+    installed: vi.fn(() => {
+      const own = new Set<(event: ChannelEvent<WorkspaceSkills, WorkspaceSkills>) => void>()
+      return {
+        onEvent(listener: (event: ChannelEvent<WorkspaceSkills, WorkspaceSkills>) => void) {
+          own.add(listener); listeners.add(listener)
+          queueMicrotask(() => { if (listeners.has(listener)) listener({ kind: 'snapshot', rev, snapshot }) })
+          return () => { own.delete(listener); listeners.delete(listener) }
+        },
+        onBytes: () => () => {},
+        write() {},
+        ack() {},
+        done: new Promise<unknown>(() => {}),
+        cancel: () => { for (const listener of own) listeners.delete(listener) },
+      }
+    }),
     index: vi.fn(async () => init.index ?? []),
-    listInstalled: vi.fn(async () => init.installed ?? []),
-    install: vi.fn(async ({ entry: e, targetId }: { entry: SkillEntry; targetId: string }) => ({
-      installed: { skillId: e.id, name: e.name, targetId, path: `/w/${e.id}`, origin: 'local' as const },
-      warnings: [] as string[],
-    })),
-    uninstall: vi.fn(async () => ({ warnings: [] as string[] })),
+    rescan: vi.fn(async () => {}),
+    install: vi.fn(async ({ skill }: { skill: { name: string } }) => ({ name: skill.name })),
+    uninstall: vi.fn(async () => {}),
     listSources: vi.fn(async () => init.sources ?? []),
     addSource: vi.fn(async ({ repo }: { repo: string }) => ({ id: repo, repo })),
     removeSource: vi.fn(async () => {}),
   }
   const runtime = { skills } as unknown as RuntimeProxy
   const remove = setRuntimeResolver((id) => (id === workspaceId ? runtime : null))
-  return { skills, remove }
+  return {
+    skills,
+    remove,
+    /** The workspace's skills changed. */
+    emit(next: WorkspaceSkill[]) {
+      snapshot = { ...snapshot, skills: next }
+      rev++
+      for (const listener of [...listeners]) listener({ kind: 'snapshot', rev, snapshot })
+    },
+  }
 }

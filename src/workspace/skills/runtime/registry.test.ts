@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkillEntry, SkillSource } from '../contract'
 import type { Logger } from '@kernel/log/contract'
 
-const crawl = vi.hoisted(() => ({ listSkillsInRepo: vi.fn(), rawText: vi.fn(), fetchWithTimeout: vi.fn() }))
+const crawl = vi.hoisted(() => ({ listSkillsInRepo: vi.fn(), fetchWithTimeout: vi.fn() }))
 vi.mock('./githubCrawl', () => crawl)
 
 import { createSkillsRegistry } from './registry'
@@ -12,7 +12,6 @@ const logger = { info: vi.fn(), warn: vi.fn() }
 const fetchMock = vi.fn()
 let registry: ReturnType<typeof createSkillsRegistry>
 let getMergedIndex: () => Promise<SkillEntry[]>
-let getPreview: (entry: SkillEntry) => Promise<string>
 let refresh: () => void
 
 function skill(id: string, repo: string, path: string, provenance: 'curated' | 'user'): SkillEntry {
@@ -36,12 +35,11 @@ beforeEach(() => {
     bundled: async () => [],
     log: logger as unknown as Logger,
   })
-  ;({ getMergedIndex, getPreview, refresh } = registry)
+  ;({ getMergedIndex, refresh } = registry)
   crawl.fetchWithTimeout.mockReset().mockImplementation((f: typeof fetch, url: string) => f(url))
   sourceState.sources = [{ id: 'user-source', repo: 'user/repo' }]
   sourceState.token = 'github-token'
   crawl.listSkillsInRepo.mockReset().mockResolvedValue([])
-  crawl.rawText.mockReset()
   logger.info.mockReset()
   logger.warn.mockReset()
   fetchMock.mockReset()
@@ -114,15 +112,6 @@ it('refreshes user sources on sign-in, account switch, and sign-out', async () =
   }
   expect(crawl.listSkillsInRepo).toHaveBeenCalledTimes(4)
   expect(fetchMock).toHaveBeenCalledTimes(1)
-})
-
-it('uses current GitHub credentials for previews, including signed-out access', async () => {
-  const entry = skill('demo', 'owner/repo', 'skills/demo', 'user')
-  for (const token of ['account-token', undefined]) {
-    sourceState.token = token
-    await getPreview(entry)
-    expect(crawl.rawText).toHaveBeenLastCalledWith('owner/repo', 'main', 'skills/demo/SKILL.md', { fetch: fetchMock, token })
-  }
 })
 
 it('lists bundled skills first and drops the curated copy of the same skill', async () => {
