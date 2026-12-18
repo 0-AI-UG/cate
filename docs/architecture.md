@@ -841,7 +841,9 @@ All agent logic runs in the runtime.
     that sends no hook until its first prompt (`reportsAtLaunch`) counts as at
     its prompt once it has been up for three seconds with hooks it is known to
     run and shows the cursor, which a TUI hides while it starts. While that is not known nothing is typed into it, and its panel says
-    why (`agentHooksIssue`). There is no screen scraping.
+    why (`agentHooksIssue`). Hooks count only in the checkout the terminal
+    opened in, where Cate installs them: an agent run outside it is reported
+    as outside the workspace. There is no screen scraping.
   - recorded edits per checkout in `agents/changes/`, matched against git to
     attribute commits; missing evidence never deletes a record.
   - session store readers and conversation reads. Identity comes from hooks,

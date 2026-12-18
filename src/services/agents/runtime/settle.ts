@@ -3,7 +3,8 @@
 // only once it has waited AGENT_WAIT_SETTLE_MS without a break. A wait that a
 // turn ends within that time (a queued prompt, an agent that reports its
 // session before its first prompt's turn) never reaches a client, so threads
-// and titles do not flicker. Everything else passes at once: going to work,
+// and titles do not flicker. Nor does one while a prompt is being typed into
+// the agent: its turn follows, however slow the CLI. Everything else passes at once: going to work,
 // exiting, and changes to a panel that already waits. The runtime itself
 // (prompt delivery, the `cate` API) reads the unsettled states.
 
@@ -25,7 +26,12 @@ const waits = (state: PanelAgentState | null | undefined): boolean => {
   return phase === 'attention' || phase === 'blocked'
 }
 
-export function createSettledAgentPanels(panels: AgentPanels, settleMs = AGENT_WAIT_SETTLE_MS): SettledAgentPanels {
+export function createSettledAgentPanels(
+  panels: AgentPanels,
+  /** A prompt is being sent to the panel's agent. */
+  sending: (panelId: string) => boolean,
+  settleMs = AGENT_WAIT_SETTLE_MS,
+): SettledAgentPanels {
   const shown = new Map<string, PanelAgentState>()
   const held = new Map<string, ReturnType<typeof setTimeout>>()
   const listeners = new Set<(change: AgentPanelStatesChange) => void>()
@@ -41,15 +47,19 @@ export function createSettledAgentPanels(panels: AgentPanels, settleMs = AGENT_W
     }
   }
 
+  const hold = (panelId: string): void => {
+    held.set(panelId, setTimeout(() => {
+      // Its turn, or the send's failure, is still to come.
+      if (sending(panelId)) { hold(panelId); return }
+      held.delete(panelId)
+      show(panelId, panels.state(panelId))
+    }, settleMs))
+  }
+
   const take = (panelId: string, next: PanelAgentState | null): void => {
     if (waits(next) && !waits(shown.get(panelId))) {
       // Held: the latest state shows when the wait has lasted.
-      if (!held.has(panelId)) {
-        held.set(panelId, setTimeout(() => {
-          held.delete(panelId)
-          show(panelId, panels.state(panelId))
-        }, settleMs))
-      }
+      if (!held.has(panelId)) hold(panelId)
       return
     }
     clearTimeout(held.get(panelId))

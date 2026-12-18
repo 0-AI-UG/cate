@@ -38,7 +38,14 @@ const say = (text) => process.stdout.write(`${text}\r\n`)
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const CODEX_HOOKS = path.join(cwd, '.codex', 'hooks.json')
+/** Codex reads the project's `.codex` from the folder it runs in up to the
+ *  project root (the repository's top), and nowhere else. */
+const CODEX_HOOKS = (() => {
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    const file = path.join(dir, '.codex', 'hooks.json')
+    if (fs.existsSync(file) || fs.existsSync(path.join(dir, '.git')) || dir === path.dirname(dir)) return file
+  }
+})()
 const codexTrusted = () => fs.existsSync(at('codex-trusted'))
 
 // ---- The CLI's other commands -------------------------------------------------

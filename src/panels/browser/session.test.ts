@@ -64,7 +64,10 @@ interface World {
   dispose(): void
 }
 
-function world(surface?: Surface): World {
+function world(
+  surface?: Surface,
+  serveUrl = async (p: string) => `http://127.0.0.1:4000/token/${p.replace(/^\//, '')}`,
+): World {
   const document = createDocumentService({ file: path.join(dir, 'document.json'), debounceMs: 60_000 })
   const visits: Array<[string, string]> = []
   const downloads = new Map<string, (entries: BrowserDownloadEntry[]) => void>()
@@ -93,7 +96,7 @@ function world(surface?: Surface): World {
       },
     },
     settings: { get: (key) => settings[key] },
-    files: { serveUrl: async (p) => `http://127.0.0.1:4000/token/${p.replace(/^\//, '')}`, servedPath: () => null },
+    files: { serveUrl, servedPath: () => null },
   }
   const entry = browserPanel(deps)
   const registry = createPanelRegistry([entry, { definition: canvasDef }])
@@ -163,6 +166,27 @@ describe('browser session', () => {
     await w.op(id, { kind: 'navigate', input: 'file:///work/a%20b.html' })
     expect(w.snapshot(id).tabs[0].url).toBe('http://127.0.0.1:4000/token/work/a b.html')
     w.dispose()
+  })
+
+  it('keeps the file of a tab that could not be served at one start', async () => {
+    const first = world()
+    const id = first.create({ url: 'https://example.com/' })
+    await first.host.restore()
+    first.dispose()
+    const file = path.join(dir, 'sessions', `${id}.json`)
+    const tab = { id: 't1', url: 'http://127.0.0.1:1/old/a.html', title: 'a', favicon: null, pinned: false, file: '/work/a.html' }
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, JSON.stringify({ tabs: [tab], activeTabId: 't1', viewport: { preset: 'compact' } }))
+
+    const second = world(undefined, async () => { throw new Error('ENOENT') })
+    await second.host.restore()
+    await second.op(id, { kind: 'pin', tabId: 't1', pinned: true })
+    second.dispose()
+
+    const third = world()
+    await third.host.restore()
+    expect(third.snapshot(id).tabs[0]).toMatchObject({ pinned: true, url: 'http://127.0.0.1:4000/token/work/a.html' })
+    third.dispose()
   })
 
   it('serves a file URL a panel is created on or a new tab opens', async () => {

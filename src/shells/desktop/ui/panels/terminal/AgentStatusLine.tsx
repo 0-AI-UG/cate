@@ -15,7 +15,7 @@ import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relations/contract'
-import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText } from '@services/agents/contract'
+import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText, type AgentHooksIssue } from '@services/agents/contract'
 import { MenuButton, Spinner, Tooltip } from '../../kernel/interaction'
 import { usePanelConnections, type PanelConnectionsState } from '../../workspace/relations'
 import { showAgentChanges, useAgentPanelState } from '../../services/agents'
@@ -25,6 +25,13 @@ const MODES: readonly RelationContextMode[] = ['auto', 'once', 'always', 'off']
 const WARNING_TEXT = 'color-mix(in srgb, var(--activity-orange) 70%, var(--text-primary))'
 const CONTROL = 'flex h-[var(--ctl-h)] min-w-0 shrink-0 items-center gap-1.5 rounded-[var(--node-tab-radius,6px)] px-2 transition-colors hover:bg-hover disabled:opacity-60'
 
+const HOOKS_FIX: Record<AgentHooksIssue, string> = {
+  off: 'Click to fix.',
+  outside: 'Start it inside the workspace.',
+  needsApproval: 'Approve them in the agent, or click for settings.',
+  unconfirmed: 'Approve them in the agent, or click for settings.',
+}
+
 export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; panel: PanelRecord }) {
   const agent = useAgentPanelState(workspaceId, panel.id)
   const connections = usePanelConnections(workspaceId, panel)
@@ -33,7 +40,7 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
   const issue = agentHooksIssue(agent)
   const hooks = issue && {
     label: AGENT_HOOKS_LABELS[issue],
-    title: `${agentHooksIssueText(issue, name)} ${issue === 'off' ? 'Click to fix.' : 'Approve them in the agent, or click for settings.'}`,
+    title: `${agentHooksIssueText(issue, name)} ${HOOKS_FIX[issue]}`,
   }
   const count = connections.connected.length
   const lines = agent?.changedLines

@@ -28,6 +28,8 @@ function fakeTerminal() {
   const writes: Array<{ id: string; data: string }> = []
   /** The program draws what is typed, as an agent TUI does. */
   const program = { echo: true }
+  /** Each terminal's working directory now: where it started, until `cd`. */
+  const cwds = new Map<string, string>()
   const add = <T>(set: Set<T>, value: T) => { set.add(value); return () => { set.delete(value) } }
   const service: AgentTerminalService = {
     registerEnvContributor: (c) => add(contributors, c),
@@ -41,7 +43,7 @@ function fakeTerminal() {
       for (const o of inputs) o(id, data)
       if (program.echo) queueMicrotask(() => { for (const o of outputs) o(id, data) })
     },
-    cwd: async () => '/fallback-cwd',
+    cwd: async (id) => cwds.get(id) ?? null,
     read: async () => ({ alt: false, text: '' }),
     statuses: () => ({}),
   }
@@ -53,7 +55,12 @@ function fakeTerminal() {
       for (const o of outputs) o(id, data)
     },
     intents,
+    /** The shell in `terminalId` changed directory. */
+    cd(terminalId: string, dir: string): void {
+      cwds.set(terminalId, dir)
+    },
     async spawn(info: Partial<SpawnInfo> & { terminalId: string; panelId: string; cwd: string }): Promise<Record<string, string>> {
+      cwds.set(info.terminalId, info.cwd)
       let env: Record<string, string> = { PATH: '/usr/bin' }
       for (const contribute of contributors) {
         const extra = await contribute({ launch: null, executable: '/bin/zsh', args: [], env, ...info })
@@ -1022,5 +1029,250 @@ describe('terminal agentTerminals input and hook ordering', () => {
     const before = terminal.writes.length
     await expect(agentTerminals.interrupt('term')).resolves.toEqual({ ok: true })
     expect(terminal.writes.slice(before)).toEqual([{ id: 'pty-1', data: '\x1b' }, { id: 'pty-1', data: '\x1b' }])
+  })
+})
+
+// `cate agent send` as the terminal agents carry it out: a prompt is typed
+// once the agent can take one, and taken when its turn starts.
+describe('terminal agents: a prompt on its way', () => {
+  const fixtures = [
+    { agentId: 'codex', start: { hook_event_name: 'UserPromptSubmit' }, end: { hook_event_name: 'Stop' } },
+    { agentId: 'claude-code', start: { hook_event_name: 'UserPromptSubmit' }, end: { hook_event_name: 'Stop' } },
+    { agentId: 'opencode', start: { type: 'session.status', status: { type: 'busy' } }, end: { type: 'session.status', status: { type: 'idle' } } },
+    { agentId: 'pi', start: { type: 'before_agent_start' }, end: { type: 'agent_settled' } },
+  ] as const
+  type Fixture = typeof fixtures[number]
+  const ids = { session_id: 'session', sessionId: 'session', sessionID: 'session' }
+  const AGENT_PID = 4242
+  const SUBMIT_CONFIRM_MS = 10_000
+  const prompts = () => agents.prompts.of('term').map((prompt) => `${prompt.text}:${prompt.state}`)
+  /** What was typed: each prompt's paste, without its Enter. */
+  const typed = () => terminal.writes.filter((write) => write.data !== '\r').map((write) => write.data.replace(/^\x1b\[200~|\x1b\[201~$/g, ''))
+
+  /** An agent at its prompt after one turn of its own: its hooks proved
+   *  themselves. Returns its hook poster. */
+  async function idleAgent({ agentId, start, end }: Fixture) {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    const hook = async (payload: Record<string, unknown>) => {
+      procTree.nameByPid.set(AGENT_PID, AGENT_DEFS[agentId].command)
+      await post(env, agentId, { ...ids, ...payload }, AGENT_PID)
+      terminal.scan('pty-1', 'term', 'node')
+    }
+    await hook(start)
+    await hook(end)
+    expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+    terminal.writes.length = 0
+    return { start: () => hook(start), end: () => hook(end) }
+  }
+
+  it.each(fixtures)('$agentId: a prompt is taken when its turn starts', async (fixture) => {
+    const agent = await idleAgent(fixture)
+    expect(agents.send('term', 'do it')).toMatchObject({ state: 'sending' })
+    await vi.waitFor(() => expect(terminal.writes.map((write) => write.data)).toEqual(['\x1b[200~do it\x1b[201~', '\r']))
+    await agent.start()
+    await vi.waitFor(() => expect(prompts()).toEqual([]))
+  })
+
+  it.each(fixtures)('$agentId: a prompt that starts no turn is failed, and holds the prompts after it', async (fixture) => {
+    await idleAgent(fixture)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      agents.send('term', 'lost')
+      agents.send('term', 'next')
+      await vi.waitFor(() => expect(typed()).toEqual(['lost']))
+      await vi.advanceTimersByTimeAsync(SUBMIT_CONFIRM_MS)
+      await vi.waitFor(() => expect(agents.prompts.of('term')).toMatchObject([
+        { text: 'lost', state: 'failed', error: expect.stringMatching(/^agent-prompt-not-taken/) },
+        { text: 'next', state: 'queued' },
+      ]))
+      // Its text may still be in the input: nothing is typed over it.
+      await vi.advanceTimersByTimeAsync(SUBMIT_CONFIRM_MS)
+      expect(typed()).toEqual(['lost'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(fixtures)('$agentId: a turn that starts after the timeout takes the failed prompt, and the queue goes on in order', async (fixture) => {
+    const agent = await idleAgent(fixture)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      agents.send('term', 'late')
+      agents.send('term', 'two')
+      agents.send('term', 'three')
+      await vi.waitFor(() => expect(typed()).toEqual(['late']))
+      await vi.advanceTimersByTimeAsync(SUBMIT_CONFIRM_MS)
+      await vi.waitFor(() => expect(prompts()).toEqual(['late:failed', 'two:queued', 'three:queued']))
+    } finally {
+      vi.useRealTimers()
+    }
+    await agent.start()
+    expect(prompts()).toEqual(['two:queued', 'three:queued'])
+    await agent.end()
+    await vi.waitFor(() => expect(typed()).toEqual(['late', 'two']))
+    await agent.start()
+    await vi.waitFor(() => expect(prompts()).toEqual(['three:queued']))
+    await agent.end()
+    await vi.waitFor(() => expect(typed()).toEqual(['late', 'two', 'three']))
+    await agent.start()
+    await vi.waitFor(() => expect(prompts()).toEqual([]))
+  })
+
+  it.each(fixtures)('$agentId: prompts sent while it works wait, in order, and go one per turn', async (fixture) => {
+    const agent = await idleAgent(fixture)
+    await agent.start()
+    for (const text of ['one', 'two', 'three']) agents.send('term', text)
+    expect(prompts()).toEqual(['one:queued', 'two:queued', 'three:queued'])
+    expect(typed()).toEqual([])
+    for (const [index, text] of ['one', 'two', 'three'].entries()) {
+      await agent.end()
+      await vi.waitFor(() => expect(typed()).toEqual(['one', 'two', 'three'].slice(0, index + 1)))
+      expect(prompts()[0]).toBe(`${text}:sending`)
+      await agent.start()
+      await vi.waitFor(() => expect(prompts()[0]).not.toBe(`${text}:sending`))
+    }
+    expect(prompts()).toEqual([])
+  })
+
+  it('a failed prompt withdrawn, and sent again, goes out', async () => {
+    const agent = await idleAgent(fixtures[0])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let failed: string
+    try {
+      failed = agents.send('term', 'retry me').id
+      agents.send('term', 'after')
+      await vi.waitFor(() => expect(typed()).toEqual(['retry me']))
+      await vi.advanceTimersByTimeAsync(SUBMIT_CONFIRM_MS)
+      await vi.waitFor(() => expect(prompts()).toEqual(['retry me:failed', 'after:queued']))
+    } finally {
+      vi.useRealTimers()
+    }
+    // Withdrawn: the next one goes, and the retry waits behind it.
+    expect(agents.withdraw('term', failed)).toEqual({ prompt: 'retry me', attachments: [] })
+    await vi.waitFor(() => expect(typed()).toEqual(['retry me', 'after']))
+    agents.send('term', 'retry me')
+    expect(prompts()).toEqual(['after:sending', 'retry me:queued'])
+    await agent.start()
+    await agent.end()
+    await vi.waitFor(() => expect(typed()).toEqual(['retry me', 'after', 'retry me']))
+    await agent.start()
+    await vi.waitFor(() => expect(prompts()).toEqual([]))
+  })
+
+  it('an interrupt while a prompt is on its way leaves it failed until withdrawn', async () => {
+    await idleAgent(fixtures[0])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { id } = agents.send('term', 'stop me')
+      agents.send('term', 'then this')
+      await vi.waitFor(() => expect(typed()).toEqual(['stop me']))
+      await expect(agentTerminals.interrupt('term')).resolves.toEqual({ ok: true })
+      expect(terminal.writes.at(-1)?.data).toBe('\x03')
+      // A prompt on its way cannot be taken back.
+      expect(agents.withdraw('term', id)).toBeNull()
+      await vi.advanceTimersByTimeAsync(SUBMIT_CONFIRM_MS)
+      await vi.waitFor(() => expect(prompts()).toEqual(['stop me:failed', 'then this:queued']))
+      expect(agents.withdraw('term', id)).toEqual({ prompt: 'stop me', attachments: [] })
+      await vi.waitFor(() => expect(typed()).toEqual(['stop me', '\x03', 'then this']))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('an agent that exits drops its prompts, failed ones too', async () => {
+    await idleAgent(fixtures[0])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      agents.send('term', 'lost')
+      agents.send('term', 'never')
+      await vi.waitFor(() => expect(typed()).toEqual(['lost']))
+      await vi.advanceTimersByTimeAsync(SUBMIT_CONFIRM_MS)
+      await vi.waitFor(() => expect(prompts()).toEqual(['lost:failed', 'never:queued']))
+    } finally {
+      vi.useRealTimers()
+    }
+    terminal.exit('pty-1', 0)
+    expect(agents.prompts.of('term')).toEqual([])
+    await expect(agentTerminals.send('term', 'too late')).resolves.toEqual({ ok: false, error: 'agent-not-running' })
+  })
+
+  it('refuses to type into an agent at work, without typing', async () => {
+    const agent = await idleAgent(fixtures[0])
+    await agent.start()
+    await expect(agentTerminals.send('term', 'now')).resolves.toEqual({ ok: false, error: 'agent-busy' })
+    expect(terminal.writes).toEqual([])
+  })
+
+  // Started by hand in its terminal: `cd elsewhere && codex`. Cate installs
+  // hooks only in the checkout the terminal opened in, so an agent outside
+  // it reports no turn of the prompts it takes.
+  it.each(['codex', 'opencode'] as const)('%s run outside the terminal\'s checkout is never typed into', async (agentId) => {
+    const elsewhere = tmp('elsewhere')
+    // Hooks there would not count: Cate looks only in the checkout.
+    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('trusted')
+    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.cd('pty-1', elsewhere)
+    procTree.nameByPid.set(1, AGENT_DEFS[agentId].command)
+    terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + AGENT_BOOT_MS)
+    try {
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
+        expect(agents.panels.state('term')).toMatchObject({ present: true, hooksOutside: true })
+      })
+      expect(agents.panels.state('term')?.canReceivePrompt).toBe(false)
+      expect(installed).not.toHaveBeenCalled()
+      agents.send('term', 'task')
+      terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(terminal.writes).toEqual([])
+      expect(prompts()).toEqual(['task:queued'])
+    } finally { clock.mockRestore() }
+  })
+
+  it('an agent run in a folder inside the terminal\'s checkout uses the checkout\'s hooks', async () => {
+    const sub = path.join(root, 'packages', 'app')
+    fs.mkdirSync(sub, { recursive: true })
+    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockImplementation(async (cwd) => cwd === root)
+    vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('trusted')
+    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.cd('pty-1', sub)
+    procTree.nameByPid.set(1, 'codex')
+    terminal.scan('pty-1', 'term', 'codex')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + AGENT_BOOT_MS)
+    try {
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', 'codex')
+        expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+      })
+    } finally { clock.mockRestore() }
+    expect(installed).toHaveBeenCalledWith(root, 'codex')
+    expect(agents.panels.state('term')).not.toHaveProperty('hooksMissing')
+  })
+
+  it('an agent back in the terminal\'s checkout after running outside it takes prompts', async () => {
+    const elsewhere = tmp('elsewhere')
+    vi.spyOn(agents.hooks, 'hooksInstalled').mockImplementation(async (cwd) => cwd === root)
+    vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('trusted')
+    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.cd('pty-1', elsewhere)
+    procTree.nameByPid.set(1, 'codex')
+    terminal.scan('pty-1', 'term', 'codex')
+    let now = Date.now() + AGENT_BOOT_MS
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', 'codex')
+        expect(agents.panels.state('term')).toMatchObject({ hooksOutside: true })
+      })
+      terminal.cd('pty-1', root)
+      now += 60_000
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', 'codex')
+        expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+      })
+    } finally { clock.mockRestore() }
+    expect(agents.panels.state('term')).not.toHaveProperty('hooksOutside')
   })
 })
