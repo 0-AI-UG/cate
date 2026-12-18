@@ -169,6 +169,20 @@ describe('open buffers', () => {
     }
   })
 
+  it('restores the other buffers when one cannot be read', async () => {
+    const handle = await ws.files.buffers.open(file)
+    handle.text.insert(0, 'unsaved ')
+    await ws.files.buffers.flush()
+    await fs.mkdir(path.join(ws.data, 'buffers', '0.bin'))
+    const next = createFilesRuntime({ ...ws.deps })
+    try {
+      expect(await next.buffers.restore()).toEqual([file])
+    } finally {
+      await next.dispose()
+      handle.close()
+    }
+  })
+
   it('a restored buffer whose file changed meanwhile comes back conflicting', async () => {
     const handle = await ws.files.buffers.open(file)
     handle.text.insert(0, 'unsaved ')

@@ -55,6 +55,9 @@ export function createSessionFileStore(file: string, log: Logger, debounceMs = 2
           return
         }
         await fs.mkdir(path.dirname(to), { recursive: true })
+        // It is kept for a time counted from the removal, not the last write.
+        const now = new Date()
+        await fs.utimes(file, now, now)
         await fs.rename(file, to)
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log.warn('retiring %s failed: %s', file, (err as Error).message)

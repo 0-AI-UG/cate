@@ -110,8 +110,10 @@ function load(file: string, log: Logger): Loaded {
   let text: string
   try {
     text = fs.readFileSync(file, 'utf8')
-  } catch {
-    return fresh
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return fresh
+    // Starting empty would write over a layout that is still there.
+    throw err
   }
   const parsed = parseDocument(text)
   if (!parsed.ok) {
