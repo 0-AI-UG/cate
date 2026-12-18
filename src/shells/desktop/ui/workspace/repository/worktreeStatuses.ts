@@ -7,56 +7,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import type { JoinedWorktree, WorktreeStatusResult } from '@workspace/repository/contract'
-import { fetchWorktreePrs, fetchWorktreeStatuses, onBaseBranch, type WorktreePr, type WorktreeState } from '@workspace/repository/client'
+import { fetchWorktreePrs, fetchWorktreeStatuses, type WorktreePr, type WorktreeState } from '@workspace/repository/client'
 
 /** One short fact on a worktree row, with its tone class. */
 export interface WorktreeFact {
   text: string
   tone: string
-  /** `pr` opens the pull request; `pr-unknown` asks GitHub again. */
-  kind?: 'pr' | 'pr-unknown'
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-
-/** A row's facts: local work, distance from the base, and the PR. */
-export function worktreeFacts(status: WorktreeStatusResult | undefined, state: WorktreeState): WorktreeFact[] {
-  const facts: WorktreeFact[] = []
-  if (status) {
-    const files = status.staged + status.unstaged + status.untracked
-    if (status.dirty) facts.push({ text: files > 0 ? `${files} uncommitted` : 'uncommitted changes', tone: 'text-git-modified' })
-    if (!status.upstream && state.stage !== 'base') {
-      facts.push({ text: status.unpublished > 0 ? `not published · ${plural(status.unpublished, 'commit')}` : 'not published', tone: 'text-git-modified' })
-    } else {
-      if (status.ahead > 0) facts.push({ text: `${status.ahead} to push`, tone: 'text-success' })
-      if (status.behind > 0) facts.push({ text: `${status.behind} to pull`, tone: 'text-accent' })
-    }
-    if (status.base && !onBaseBranch(status) && status.base.behind > 0) {
-      facts.push({ text: `${status.base.behind} behind ${status.base.ref}`, tone: 'text-muted' })
-    }
-  }
-  const pr = state.pr
+/** The one fact a row shows: its PR when there is one, else uncommitted
+ *  files, else commits to pull, push or publish. The rest is in its menu. */
+export function worktreeFact(status: WorktreeStatusResult | undefined, state: WorktreeState): WorktreeFact | null {
+  const { pr } = state
   if (pr) {
-    const what = pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : pr.isDraft ? 'draft' : 'open'
-    const checks = pr.state !== 'OPEN' ? '' : pr.checks === 'fail' ? ' · checks failing' : pr.checks === 'pending' ? ' · checks running' : pr.checks === 'pass' ? ' · checks pass' : ''
-    facts.push({
-      kind: 'pr',
-      text: `#${pr.number} ${what}${checks}`,
-      tone: pr.state === 'MERGED' ? 'text-git-renamed' : pr.state === 'CLOSED' ? 'text-danger' : pr.checks === 'fail' ? 'text-danger' : 'text-success',
-    })
-  } else if (state.stage === 'pr-unknown') {
-    facts.push({ kind: 'pr-unknown', text: 'PR unknown', tone: 'text-muted' })
+    const open = pr.checks === 'fail' ? 'checks failing' : pr.checks === 'pending' ? 'checks running' : pr.isDraft ? 'draft' : 'open'
+    return {
+      text: `#${pr.number} ${pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : open}`,
+      tone: pr.state === 'MERGED' ? 'text-git-renamed' : pr.state === 'CLOSED' || pr.checks === 'fail' ? 'text-danger' : 'text-success',
+    }
   }
-  if (status && facts.length === 0) facts.push({ text: 'up to date', tone: 'text-muted' })
-  return facts
+  if (status?.dirty) {
+    const files = status.staged + status.unstaged + status.untracked
+    return { text: files > 0 ? `${files} uncommitted` : 'uncommitted changes', tone: 'text-git-modified' }
+  }
+  if (status && status.behind > 0) return { text: `${status.behind} to pull`, tone: 'text-accent' }
+  if (state.stage === 'unpublished') return { text: 'not published', tone: 'text-muted' }
+  if (state.toPush > 0) return { text: `${state.toPush} to push`, tone: 'text-success' }
+  if (state.stage === 'pr-unknown') return { text: 'PR unknown', tone: 'text-muted' }
+  return null
 }
 
 export interface WorktreeStatuses {
   statusByPath: Record<string, WorktreeStatusResult>
   /** Missing until loaded. */
   prByPath: Record<string, WorktreePr>
-  /** When the last `git fetch` finished; null before the first. */
-  fetchedAt: number | null
   fetching: boolean
   /** The last `git fetch` failed (offline, no remote). */
   fetchFailed: boolean
@@ -72,7 +56,6 @@ export function useWorktreeStatuses(workspaceId: string, root: string, live: Joi
   const runtime = useRuntime(workspaceId)
   const [statusByPath, setStatusByPath] = useState<Record<string, WorktreeStatusResult>>({})
   const [prByPath, setPrByPath] = useState<Record<string, WorktreePr>>({})
-  const [fetchedAt, setFetchedAt] = useState<number | null>(() => lastFetch.get(root) ?? null)
   const [fetchFailed, setFetchFailed] = useState(false)
   const [fetching, setFetching] = useState(false)
   const liveRef = useRef(live)
@@ -96,7 +79,7 @@ export function useWorktreeStatuses(workspaceId: string, root: string, live: Joi
     if (!opts?.fetch) { void read(); return }
     setFetching(true)
     void runtime.vcs.fetch({ cwd: root })
-      .then(() => { const at = Date.now(); lastFetch.set(root, at); setFetchedAt(at); setFetchFailed(false) }, () => setFetchFailed(true))
+      .then(() => { lastFetch.set(root, Date.now()); setFetchFailed(false) }, () => setFetchFailed(true))
       .then(() => read())
       .finally(() => setFetching(false))
   }, [read, root, runtime])
@@ -116,14 +99,5 @@ export function useWorktreeStatuses(workspaceId: string, root: string, live: Joi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runtime, root])
 
-  return { statusByPath, prByPath, fetchedAt, fetching, fetchFailed, refresh }
-}
-
-/** "just now", "3 min ago", "2 h ago". */
-export function fetchedLabel(at: number | null, now: number): string {
-  if (at === null) return ''
-  const minutes = Math.floor((now - at) / 60_000)
-  if (minutes < 1) return 'fetched just now'
-  if (minutes < 60) return `fetched ${minutes} min ago`
-  return `fetched ${Math.floor(minutes / 60)} h ago`
+  return { statusByPath, prByPath, fetching, fetchFailed, refresh }
 }

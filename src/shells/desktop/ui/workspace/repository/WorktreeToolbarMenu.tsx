@@ -1,33 +1,30 @@
-// The canvas toolbar's parallel worktrees menu, the home of worktree tooling.
-// Per worktree: focus its canvas lens (click the row), see where its work
-// stands (local work, distance from the base, the PR and its checks), agents
-// at work and open panels, take its one next step (publish, push, create PR),
-// open a terminal or chat bound to it (click = here, drag = drop anywhere on
-// the canvas), recolor and rename inline, and reach the rest through a row
-// menu that follows its state. Plus starting a new worktree (new branch,
-// existing branch or PR), cleaning up merged and missing ones, and git init
-// when the folder is not a repository. The heavy subscriptions live in the popover body, mounted
-// only while the menu is open.
+// The canvas toolbar's parallel worktrees menu, the home of worktree tooling:
+// one list, a line per worktree. Picking a row focuses its canvas lens; the
+// row says the one thing that matters about where its work stands. Pointing at
+// it shows buttons that open a terminal or chat bound to it (click = here,
+// drag = drop anywhere on the canvas) and its menu, which has everything that
+// applies to its state, its next step first. Below: a new
+// worktree (new branch, existing branch or PR), cleaning up merged and
+// missing ones, and git init when the folder is not a repository. The heavy
+// subscriptions live in the popover body, mounted only while the menu is open.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Plus, Check, X, GitPullRequest, RefreshCw } from 'lucide-react'
+import { Plus, Check, X } from 'lucide-react'
 import { TriangleAlert as Warning } from 'lucide-react'
 import { Split as ArrowsSplit } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
-import { FloatingLayer, Icon, MoreButton, Spinner, Tooltip, anchorScale, useDismissableLayer } from '../../kernel/interaction'
+import { Button, FloatingLayer, Icon, IconButton, MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MoreButton, POPOVER_SURFACE, Spinner, Tooltip, anchorScale, useDismissableLayer, useFocusWhileShown, useListNavigation, type ListNavigation, type ListRowNavProps } from '../../kernel/interaction'
 import { isLiveWorktree, worktreeColor, worktreePalette, type JoinedWorktree } from '@workspace/repository/contract'
-import { nextWorktreeStep, worktreeState, type WorktreeLaunchType, type WorktreeStep } from '@workspace/repository/client'
-import { agentPhase, type AgentPanelStates } from '@services/agents/contract'
-import { useAgentPanels } from '../../services/agents/useAgentPanels'
+import { worktreeState, type WorktreeLaunchType } from '@workspace/repository/client'
 import { AttachedFlyout, isTextEntry, useHoverIntent } from '../../kernel/interaction'
 import { useRepositoryUi } from './context'
 import { CreateWorktreeForm } from './CreateWorktreeForm'
 import { useGitStatus } from './gitStatus'
 import { useWorktrees } from './worktrees'
 import { useParallelWork, runWorktreeContextMenu, type CardCallbacks, type WorktreeMenuContext } from './parallelWork'
-import { fetchedLabel, useWorktreeStatuses, worktreeFacts, type WorktreeFact } from './worktreeStatuses'
+import { useWorktreeStatuses, worktreeFact, type WorktreeFact } from './worktreeStatuses'
 import { useTheme } from './colors'
 
 export interface WorktreeMenuTriggerProps {
@@ -80,24 +77,33 @@ export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({
   }, [open])
 
   const close = useCallback(() => setOpen(false), [])
+  // Starting a new worktree pins the menu: leaving it no longer closes it.
+  const pinned = useRef(false)
+  const pin = useCallback(() => { pinned.current = true }, [])
+  useEffect(() => {
+    if (!open) pinned.current = false
+  }, [open])
 
   const show = useCallback(() => {
     // Horizontal bar: the menu hangs from the toolbar card and slides out of it.
     // Compact vertical bar: it flies out to the card's right.
-    const cardEl = btnRef.current?.closest('[data-toolbar-card]') as HTMLElement | null
-    setBar(cardEl ?? btnRef.current)
-    const r = (cardEl ?? btnRef.current)?.getBoundingClientRect()
-    if (r && menuSide === 'right') setPos({ left: r.right + 8, bottom: window.innerHeight - r.bottom, scale: (cardEl ?? btnRef.current) ? anchorScale((cardEl ?? btnRef.current)!, r) : undefined })
+    const card = btnRef.current?.closest<HTMLElement>('[data-toolbar-card]') ?? btnRef.current
+    setBar(card)
+    if (card && menuSide === 'right') {
+      const r = card.getBoundingClientRect()
+      setPos({ left: r.right + 8, bottom: window.innerHeight - r.bottom, scale: anchorScale(card, r) })
+    }
     setOpen(true)
   }, [menuSide])
   const toggle = useCallback(() => (open ? setOpen(false) : show()), [open, show])
   useEffect(() => bindToggle?.(toggle) ?? undefined, [bindToggle, toggle])
 
   // Resting the pointer on the button opens the menu and leaving it (and the
-  // menu) closes it. A form being typed in keeps the menu until it is done.
+  // menu) closes it, unless it is pinned or a name is being typed in it.
   const hover = useHoverIntent({
     open: show,
     close: () => {
+      if (pinned.current) return
       const active = document.activeElement
       if (active instanceof HTMLElement && active.closest('[data-worktree-menu]') && isTextEntry(active)) return
       setOpen(false)
@@ -106,18 +112,19 @@ export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({
 
   return (
     <>
-      <span className="flex" onMouseEnter={hover.enter} onMouseLeave={hover.leave}>
+      {/* Pressing the button keeps the focus, and so the digits, in the open list. */}
+      <span className="flex" onMouseEnter={hover.enter} onMouseLeave={hover.leave} onMouseDown={(e) => { if (open) e.preventDefault() }}>
         {renderTrigger({ ref: btnRef, onClick: show, active, icon: <ArrowsSplit size={16} /> })}
       </span>
       {menuSide === 'right'
         ? open && pos && (
           <FloatingLayer zIndex={1000} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
-            <WorktreeMenuPopover pos={pos} triggerRef={btnRef} canvasPanelId={canvasPanelId} onClose={close} />
+            <WorktreeMenuPopover pos={pos} triggerRef={btnRef} canvasPanelId={canvasPanelId} onPin={pin} onClose={close} />
           </FloatingLayer>
         )
         : (
           <AttachedFlyout bar={bar} open={open} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
-            <WorktreeMenuPopover triggerRef={btnRef} canvasPanelId={canvasPanelId} onClose={close} />
+            <WorktreeMenuPopover triggerRef={btnRef} canvasPanelId={canvasPanelId} onPin={pin} onClose={close} />
           </AttachedFlyout>
         )}
     </>
@@ -129,6 +136,8 @@ export interface WorktreeMenuPopoverProps {
   pos?: PopoverPos
   triggerRef: React.RefObject<HTMLButtonElement>
   canvasPanelId: string
+  /** The menu should stay open until it is dismissed. */
+  onPin?: () => void
   onClose: () => void
 }
 
@@ -136,6 +145,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   pos,
   triggerRef,
   canvasPanelId,
+  onPin,
   onClose,
 }) => {
   const host = useRepositoryUi()
@@ -143,7 +153,9 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   const theme = useTheme()
   const runtime = useRuntime(workspaceId)
   const rootRef = useRef<HTMLDivElement>(null)
-  const [creating, setCreating] = useState(false)
+  // The "new worktree" view; `from` is the branch it was started from.
+  const [creating, setCreating] = useState<{ from?: string } | null>(null)
+  const beginCreate = (from?: string) => { onPin?.(); setCreating({ from }) }
   const [selected, setSelected] = useState<Set<string>>(() => new Set(host.focusedWorktreeId ? [host.focusedWorktreeId] : []))
   const selectionAnchor = useRef<string | null>(host.focusedWorktreeId)
   const [deleting, setDeleting] = useState(false)
@@ -163,31 +175,8 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
     [snapshot.worktrees],
   )
 
-  const { focusWorktree, focusedWorktreeId, setHoveredWorktree, panels } = host
-  // What's already open, per worktree and panel type.
-  const panelCounts = useMemo(() => {
-    const counts: Record<string, Partial<Record<string, number>>> = {}
-    for (const p of panels) {
-      if (!p.worktreeId) continue
-      const c = counts[p.worktreeId] ??= {}
-      c[p.type] = (c[p.type] ?? 0) + 1
-    }
-    return counts
-  }, [panels])
-  const agents = useAgentPanels(workspaceId, useCallback((states: AgentPanelStates) => {
-    const out: Record<string, { working: number; waiting: number }> = {}
-    for (const p of panels) {
-      if (!p.worktreeId) continue
-      const phase = agentPhase(states[p.id])
-      if (phase !== 'running' && phase !== 'attention' && phase !== 'blocked') continue
-      const entry = out[p.worktreeId] ??= { working: 0, waiting: 0 }
-      if (phase === 'running') entry.working++
-      else entry.waiting++
-    }
-    return out
-  }, [panels]), sameAgentCounts)
-
-  const { statusByPath, prByPath, fetchedAt, fetching, fetchFailed, refresh } = useWorktreeStatuses(workspaceId, rootPath, live)
+  const { focusWorktree, focusedWorktreeId, setHoveredWorktree } = host
+  const { statusByPath, prByPath, fetching, fetchFailed, refresh } = useWorktreeStatuses(workspaceId, rootPath, live)
   const onChanged = useCallback(() => refresh(), [refresh])
   const { createWorktree, openBranch, checkoutPr, launchInWorktree, handlePrune, removeOrphan, makeCallbacks, handleDeleteSelected } = useParallelWork(
     { setError, onChanged, setBusy: setBusyId },
@@ -196,7 +185,6 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   const states = useMemo(() => Object.fromEntries(live.map((wt) => [wt.id, worktreeState(wt, statusByPath[wt.path], prByPath[wt.path])])), [live, statusByPath, prByPath])
   const merged = live.filter((wt) => !wt.isPrimary && states[wt.id].stage === 'pr-merged')
   const shown = showMerged ? live : live.filter((wt) => !merged.includes(wt))
-  const now = useNow(60_000)
 
   useDismissableLayer({ open: !deleting, contentRef: rootRef, triggerRefs: [triggerRef], onDismiss: onClose })
 
@@ -256,8 +244,8 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
       ref={rootRef}
       data-worktree-menu=""
       className={pos
-        ? 'fixed z-[1000] w-[272px] overflow-y-auto overscroll-contain rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)] py-1 text-xs'
-        : 'cate-rise w-full overflow-y-auto overscroll-contain py-2 text-xs'}
+        ? `fixed w-[236px] no-scrollbar overflow-y-auto overscroll-contain ${POPOVER_SURFACE}`
+        : 'w-full no-scrollbar overflow-y-auto overscroll-contain'}
       style={pos
         ? {
           left: pos.left,
@@ -270,7 +258,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
       onMouseDown={(e) => e.stopPropagation()}
     >
       {error && (
-        <div className="mx-2.5 mb-1 flex items-start gap-1.5 text-[11px] text-danger">
+        <div className="px-3 pt-2 flex items-start gap-1.5 text-[11px] text-danger">
           <span className="flex-1 whitespace-pre-line">{error}</span>
           <button onClick={() => setError(null)} aria-label="Dismiss" className="opacity-60 hover:opacity-100">
             <X size={11} />
@@ -300,149 +288,145 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
           </button>
         </div>
       ) : creating ? (
-        <div className="cate-fade-in">
-          <CreateWorktreeForm
-            defaultBaseBranch={baseRef ?? primaryBranch}
-            workspaceId={workspaceId}
-            rootPath={rootPath}
-            worktrees={live}
-            onSubmit={async (name, base) => { await createWorktree(name, base); setCreating(false) }}
-            onOpenBranch={async (branch) => { await openBranch(branch); setCreating(false) }}
-            onCheckoutPr={async (pr) => { await checkoutPr(pr); setCreating(false) }}
-            onCancel={() => setCreating(false)}
-          />
-        </div>
+        <CreateWorktreeForm
+          defaultBaseBranch={baseRef ?? primaryBranch}
+          workspaceId={workspaceId}
+          rootPath={rootPath}
+          worktrees={live}
+          from={creating.from}
+          onSubmit={async (name, base) => { await createWorktree(name, base); setCreating(null) }}
+          onOpenBranch={async (branch) => { await openBranch(branch); setCreating(null) }}
+          onCheckoutPr={async (pr) => { await checkoutPr(pr); setCreating(null) }}
+          onFocusWorktree={(wt) => {
+            setSelected(new Set([wt.id]))
+            selectionAnchor.current = wt.id
+            focusWorktree(wt.id)
+            setCreating(null)
+          }}
+          onCancel={() => setCreating(null)}
+        />
       ) : (
-        <>
-          <div className="flex items-center gap-1.5 pl-2.5 pr-1.5 pt-0.5 pb-1 select-none">
-            <span className="flex-1 text-[11px] font-medium text-muted">Parallel work</span>
-            <span className="text-[10px] text-muted">{fetchFailed ? 'couldn’t fetch' : fetching ? 'fetching…' : fetchedLabel(fetchedAt, now)}</span>
-            <Tooltip label="Fetch and refresh">
-              <button
-                onClick={() => refresh({ fetch: true })}
-                disabled={fetching}
-                aria-label="Fetch and refresh"
-                className="w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-hover disabled:opacity-40 transition-colors"
-              >
-                {fetching ? <Spinner size={11} /> : <RefreshCw size={11} />}
-              </button>
-            </Tooltip>
-          </div>
-          {shown.map((wt) => {
-            const state = states[wt.id]
-            const status = statusByPath[wt.path]
-            const cb = makeCallbacks(wt, baseRef)
-            return (
-              <WorktreeRow
-                workspaceId={workspaceId}
-                key={wt.id}
-                wt={wt}
-                focused={selected.has(wt.id)}
-                facts={worktreeFacts(status, state)}
-                step={nextWorktreeStep(state, prByPath[wt.path] !== undefined)}
-                toPush={state.toPush}
-                menu={{
-                  isPrimary: !!wt.isPrimary,
-                  state,
-                  baseRef,
-                  upstream: status?.upstream ?? null,
-                  deleteCount: selected.has(wt.id) ? selectedWorktrees.length : 0,
-                  canCopy: !!clientUi().writeClipboard,
-                }}
-                agents={agents[wt.id]}
-                panels={panelCounts[wt.id]}
-                busy={busyId === wt.id}
-                cb={{ ...cb, ...(selected.has(wt.id) && selectedWorktrees.length > 0 ? { onDelete: () => void deleteWorktrees(selectedWorktrees) } : {}) }}
-                disabled={deleting}
-                onFocus={(extend) => selectWorktree(wt.id, extend)}
-                onHover={(on) => setHoveredWorktree(on ? wt.id : null)}
-                launchTypes={host.launchTypes}
-                onLaunch={(type) => launch(wt, type)}
-              />
-            )
-          })}
-          {merged.length > 0 && (
-            <div className="mx-1 mt-1 flex items-center gap-1.5 h-7 pl-1.5 pr-1 rounded-md bg-hover">
-              <Check size={11} className="flex-shrink-0 text-success" />
-              <button
-                onClick={() => setShowMerged((v) => !v)}
-                aria-expanded={showMerged}
-                className="flex-1 min-w-0 truncate text-left text-[11px] text-secondary hover:text-primary"
-              >
-                {merged.length} merged ({merged.map((wt) => `#${states[wt.id].pr?.number}`).join(', ')})
-              </button>
-              <button
-                onClick={() => void deleteWorktrees(merged)}
-                disabled={deleting}
-                className="h-5 px-1.5 rounded-md bg-surface-4 hover:bg-surface-5 text-[11px] text-secondary hover:text-primary disabled:opacity-40 transition-colors"
-              >
-                Clean up
-              </button>
-            </div>
-          )}
-          <div className="my-1 h-px bg-surface-5 mx-2.5" />
-          <button
-            onClick={() => setCreating(true)}
-            disabled={deleting}
-            className="mx-1 w-[calc(100%-0.5rem)] flex items-center gap-2 h-7 px-1.5 rounded-md text-[13px] text-secondary hover:text-primary hover:bg-hover transition-colors"
-          >
-            <Plus size={13} className="flex-shrink-0" />
-            <span>New worktree…</span>
-          </button>
-
-          {orphans.length > 0 && (
-            <div className="mt-1 pt-1 border-t border-subtle">
-              <div className="flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] text-muted">
-                <Warning size={11} className="flex-shrink-0" />
-                <span className="flex-1">
-                  Couldn’t find {orphans.length} {orphans.length === 1 ? 'branch' : 'branches'}
-                </span>
-                <Tooltip label="Remove missing worktrees">
-                  <button
-                    onClick={() => void handlePrune(orphans)}
-                    className="px-1.5 py-0.5 rounded-lg hover:bg-surface-4 text-secondary hover:text-primary"
-                  >
-                    Clean up
-                  </button>
-                </Tooltip>
-              </div>
-              {orphans.map((wt) => (
-                <div
-                  key={wt.id}
-                  className="mx-1 flex items-center gap-2 h-[24px] px-1.5 rounded-lg text-secondary opacity-60"
-                >
-                  <span
-                    className="w-2 h-2 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: worktreeColor(wt.color, theme) || 'var(--text-muted)' }}
+        // The last row that takes keys is "New worktree…".
+        <WorktreeList
+          count={shown.length + 1}
+          onPick={(index) => {
+            if (deleting) return
+            if (index === shown.length) beginCreate()
+            else if (busyId !== shown[index].id) selectWorktree(shown[index].id, false)
+          }}
+        >
+          {(nav) => (
+            <>
+              {shown.map((wt, index) => {
+                const state = states[wt.id]
+                const status = statusByPath[wt.path]
+                const cb = makeCallbacks(wt, baseRef)
+                return (
+                  <WorktreeRow
+                    workspaceId={workspaceId}
+                    key={wt.id}
+                    nav={nav.rowProps(index)}
+                    wt={wt}
+                    focused={selected.has(wt.id)}
+                    fact={worktreeFact(status, state)}
+                    menu={{
+                      isPrimary: !!wt.isPrimary,
+                      state,
+                      baseRef,
+                      upstream: status?.upstream ?? null,
+                      behindBase: status?.base?.behind,
+                      deleteCount: selected.has(wt.id) ? selectedWorktrees.length : 0,
+                      canCopy: !!clientUi().writeClipboard,
+                      canBranch: !!wt.branch,
+                    }}
+                    busy={busyId === wt.id}
+                    cb={{ ...cb, ...(selected.has(wt.id) && selectedWorktrees.length > 0 ? { onDelete: () => void deleteWorktrees(selectedWorktrees) } : {}) }}
+                    disabled={deleting}
+                    onFocus={(extend) => selectWorktree(wt.id, extend)}
+                    onHover={(on) => {
+                      setHoveredWorktree(on ? wt.id : null)
+                      // Left: the row shows its status again, not its buttons.
+                      if (!on) nav.setActive(-1)
+                    }}
+                    launchTypes={host.launchTypes}
+                    onLaunch={(type) => launch(wt, type)}
+                    onBranch={() => beginCreate(wt.branch)}
                   />
-                  <span className="flex-1 min-w-0 text-[12px] truncate">{wt.label || wt.branch}</span>
+                )
+              })}
+              {merged.length > 0 && (
+                <div className={MENU_ROW}>
+                  <Check size={14} className="shrink-0 text-success" />
                   <button
-                    onClick={() => void removeOrphan(wt.id)}
-                    className="text-[11px] text-muted hover:text-danger"
+                    onClick={() => setShowMerged((v) => !v)}
+                    aria-expanded={showMerged}
+                    className="flex-1 min-w-0 truncate text-left text-secondary hover:text-primary"
                   >
-                    Remove
+                    {merged.length} merged ({merged.map((wt) => `#${states[wt.id].pr?.number}`).join(', ')})
                   </button>
+                  <Button size="sm" variant="ghost" className="-my-1" onClick={() => void deleteWorktrees(merged)} disabled={deleting}>Clean up</Button>
                 </div>
-              ))}
-            </div>
+              )}
+              <div role="separator" className={MENU_SEPARATOR} />
+              <button
+                type="button"
+                {...nav.rowProps(shown.length)}
+                onMouseLeave={() => nav.setActive(-1)}
+                disabled={deleting}
+                className={`${MENU_ROW} ${nav.active === shown.length ? 'bg-row-selected' : ''}`}
+              >
+                <Plus size={14} className="shrink-0 text-muted" />
+                <span>New worktree…</span>
+              </button>
+              {fetchFailed && !fetching && (
+                <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-muted">
+                  <span className="flex-1">Couldn’t fetch from the remote</span>
+                  <Button size="sm" variant="ghost" className="-my-1" onClick={() => refresh({ fetch: true })}>Retry</Button>
+                </div>
+              )}
+              {orphans.length > 0 && (
+                <>
+                  <div role="separator" className={MENU_SEPARATOR} />
+                  <div className="flex items-center gap-1.5 pr-2">
+                    <span className={`flex-1 flex items-center gap-1.5 ${MENU_HEADING}`}>
+                      <Warning size={11} className="shrink-0" />
+                      Couldn’t find {orphans.length} {orphans.length === 1 ? 'branch' : 'branches'}
+                    </span>
+                    <Tooltip label="Remove missing worktrees">
+                      <Button size="sm" variant="ghost" className="-my-1" onClick={() => void handlePrune(orphans)}>Clean up</Button>
+                    </Tooltip>
+                  </div>
+                  {orphans.map((wt) => (
+                    <div key={wt.id} className={`${MENU_ROW} opacity-60`}>
+                      <span className="flex-1 min-w-0 truncate" style={{ color: worktreeColor(wt.color, theme) }}>{wt.label || wt.branch}</span>
+                      <Button size="sm" variant="danger" className="-my-1" onClick={() => void removeOrphan(wt.id)}>Remove</Button>
+                    </div>
+                  ))}
+                </>
+              )}
+            </>
           )}
-        </>
+        </WorktreeList>
       )}
     </div>
   )
 }
 
-const sameAgentCounts = (a: Record<string, { working: number; waiting: number }>, b: Record<string, { working: number; waiting: number }>) =>
-  JSON.stringify(a) === JSON.stringify(b)
-
-/** The time, ticking every `ms` while mounted. */
-function useNow(ms: number): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), ms)
-    return () => clearInterval(timer)
-  }, [ms])
-  return now
+/** The rows with every list's keys: ↑/↓, Home/End, Enter and digits. It takes
+ *  focus when shown, like every menu, and gives it back when it closes. */
+const WorktreeList: React.FC<{
+  count: number
+  onPick: (index: number) => void
+  children: (nav: ListNavigation) => ReactNode
+}> = ({ count, onPick, children }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  const nav = useListNavigation({ count, initial: -1, onPick })
+  useFocusWhileShown(ref, true)
+  return (
+    <div ref={ref} role="listbox" aria-label="Worktrees" aria-multiselectable tabIndex={-1} data-menu-keys="" onKeyDown={nav.onKeyDown} className="p-1 outline-none">
+      {children(nav)}
+    </div>
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -459,49 +443,37 @@ const SpawnButton: React.FC<{
   onClick: () => void
   disabled: boolean
 }> = ({ icon, title, workspaceId, panelType, cwd, worktreeId, onClick, disabled }) => (
-  <Tooltip label={title}>
-    <div
-      role="button"
-      aria-label={title}
-      aria-disabled={disabled}
-      draggable={!disabled}
-      onDragStart={(e) => {
-        if (disabled) { e.preventDefault(); return }
-        e.dataTransfer.effectAllowed = 'copy'
-        e.dataTransfer.setData('application/cate-spawn', JSON.stringify({ workspaceId, panelType, cwd, worktreeId }))
-      }}
-      onClick={(e) => { e.stopPropagation(); if (!disabled) onClick() }}
-      className="w-5 h-5 flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-5 cursor-grab active:cursor-grabbing transition-colors"
-    >
-      {icon}
-    </div>
-  </Tooltip>
+  <IconButton
+    label={title}
+    size={20}
+    tooltipPlacement="top"
+    aria-disabled={disabled}
+    draggable={!disabled}
+    onDragStart={(e) => {
+      e.dataTransfer.effectAllowed = 'copy'
+      e.dataTransfer.setData('application/cate-spawn', JSON.stringify({ workspaceId, panelType, cwd, worktreeId }))
+    }}
+    onClick={(e) => { e.stopPropagation(); if (!disabled) onClick() }}
+    className="cursor-grab active:cursor-grabbing"
+  >
+    {icon}
+  </IconButton>
 )
 
-const STEP_LABEL: Record<WorktreeStep, (toPush: number) => string> = {
-  publish: () => 'Publish',
-  push: (n) => `Push ${n}`,
-  createPr: () => 'Create PR',
-}
-
 // ---------------------------------------------------------------------------
-// A single worktree row: two lines. Name and actions; then where its work
-// stands (local work, distance from the base, the PR), agents at work in it,
-// what's open on the canvas and its one next step. Click focuses the lens; inline
-// rename + recolor.
+// A single worktree row: its name, in its color, and the one fact on where its
+// work stands. On the active row (pointed at, or reached by key) its buttons take
+// the fact's place: open a panel in it, and its menu. Click focuses the lens;
+// inline rename + recolor.
 // ---------------------------------------------------------------------------
 
 const WorktreeRow: React.FC<{
   workspaceId: string
+  nav: ListRowNavProps
   wt: JoinedWorktree
   focused: boolean
-  facts: WorktreeFact[]
-  step: WorktreeStep | null
-  toPush: number
+  fact: WorktreeFact | null
   menu: WorktreeMenuContext
-  agents?: { working: number; waiting: number }
-  /** Open panels bound to the worktree, by type. */
-  panels?: Partial<Record<string, number>>
   busy?: boolean
   cb: CardCallbacks
   disabled: boolean
@@ -509,16 +481,16 @@ const WorktreeRow: React.FC<{
   onHover: (on: boolean) => void
   launchTypes: readonly WorktreeLaunchType[]
   onLaunch: (type: string) => void
-}> = ({ workspaceId, wt, focused, facts, step, toPush, menu, agents, panels, busy, cb, launchTypes, disabled, onFocus, onHover, onLaunch }) => {
+  /** Starts a new worktree from this one's branch. */
+  onBranch: () => void
+}> = ({ workspaceId, nav, wt, focused, fact, menu, busy, cb, launchTypes, disabled, onFocus, onHover, onLaunch, onBranch }) => {
   const isPrimary = !!wt.isPrimary
   const label = wt.label || wt.branch || (isPrimary ? 'main' : '(detached)')
   const theme = useTheme()
-  const color = worktreeColor(wt.color, theme) || 'var(--text-muted)'
-  const open = launchTypes.filter(({ type }) => (panels?.[type] ?? 0) > 0)
+  const color = worktreeColor(wt.color, theme) || 'var(--text-primary)'
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(label)
   const [recoloring, setRecoloring] = useState(false)
-  const pr = menu.state.pr
 
   const commitRename = useCallback(() => {
     setRenaming(false)
@@ -527,6 +499,9 @@ const WorktreeRow: React.FC<{
   }, [renameValue, label, cb, disabled])
 
   const [menuOpen, setMenuOpen] = useState(false)
+  // The digit is drawn at the end of the row's line, not of its whole box.
+  const { 'data-menu-item': menuItem, 'data-key': digit, ...rowNav } = nav
+  const showActions = nav['data-active'] || menuOpen
   const openMenu = useCallback(
     async (anchor?: MenuAnchor) => {
       setMenuOpen(true)
@@ -535,15 +510,17 @@ const WorktreeRow: React.FC<{
         cb,
         beginRename: () => { setRenameValue(label); setRenaming(true) },
         beginRecolor: () => setRecoloring((v) => !v),
+        beginBranch: onBranch,
         anchor,
       })
       setMenuOpen(false)
     },
-    [menu, cb, label],
+    [menu, cb, label, onBranch],
   )
 
   return (
     <div
+      {...rowNav}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
       onClick={(e) => {
@@ -551,28 +528,16 @@ const WorktreeRow: React.FC<{
         if ((e.target as HTMLElement).closest('button, input, [role="button"]')) return
         onFocus(e.shiftKey)
       }}
+      // Enter on one of the row's own buttons presses it, not the row.
+      onKeyDown={(e) => { if (e.key === 'Enter' && e.target !== e.currentTarget) e.stopPropagation() }}
       onContextMenu={(e) => { e.preventDefault(); if (!busy && !disabled) void openMenu() }}
       title={busy ? 'Working…' : wt.path}
       aria-busy={busy || undefined}
       aria-selected={focused}
-      className={`group mx-1 px-1.5 py-1 rounded-md select-none transition-colors ${
-        busy ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:bg-hover'
-      }`}
+      className={`group rounded-md select-none ${busy ? 'opacity-60 cursor-wait' : 'cursor-pointer'} ${nav['data-active'] ? 'bg-row-selected' : ''}`}
       style={focused ? { backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` } : undefined}
     >
-      {/* Line 1: name, next step, actions */}
-      <div className="flex items-center gap-1.5">
-        <Tooltip label="Change color">
-          <button
-            onClick={(e) => { e.stopPropagation(); setRecoloring((v) => !v) }}
-            aria-label="Change color"
-            disabled={disabled}
-            className="flex-shrink-0 w-3.5 h-3.5 flex items-center justify-center rounded-full hover:scale-110 transition-transform"
-          >
-            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
-          </button>
-        </Tooltip>
-
+      <div className={MENU_ROW} data-menu-item={menuItem} data-key={digit}>
         {renaming ? (
           <input
             autoFocus
@@ -580,108 +545,57 @@ const WorktreeRow: React.FC<{
             value={renameValue}
             onChange={(e) => setRenameValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') commitRename()
+              // Back to the list; leaving the field saves the name.
+              if (e.key === 'Enter') e.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus()
               if (e.key === 'Escape') setRenaming(false)
             }}
             onBlur={commitRename}
-            className="flex-1 min-w-0 text-[12px] bg-surface-5 rounded px-1 border border-focus outline-none text-primary"
+            className="flex-1 min-w-0 bg-surface-5 rounded px-1 border border-focus outline-none text-primary"
           />
         ) : (
           <span
-            className="flex-1 min-w-0 truncate text-[12px] text-secondary"
+            className="flex-1 min-w-0 truncate"
+            style={{ color }}
             onDoubleClick={(e) => { if (!disabled && !e.shiftKey) { setRenameValue(label); setRenaming(true) } }}
           >
             {label}
           </span>
         )}
 
-        {isPrimary && !renaming && (
-          <span className="flex-shrink-0 text-[10px] leading-none text-muted">base</span>
-        )}
-        {focused && !renaming && (
-          <Check size={11} className="flex-shrink-0 text-primary" />
-        )}
-
-        {busy && (
-          <Spinner size={13} className="text-muted" />
-        )}
-
-
-        {!renaming && !busy && (
-          <div className="flex items-center gap-0.5 flex-shrink-0">
-            {launchTypes.map(({ type, label: title, icon }) => (
-              <SpawnButton
-                key={type}
-                icon={<Icon name={icon} size={12} />}
-                title={title}
-                workspaceId={workspaceId}
-                panelType={type}
+        {!renaming && (busy ? <Spinner size={13} className="text-muted" /> : (
+          <>
+            <div className={`${showActions ? 'hidden' : 'flex'} shrink-0 items-center gap-1.5 text-[11px]`}>
+              {isPrimary && <span className="text-muted">base</span>}
+              {fact && <span className={fact.tone}>{fact.text}</span>}
+            </div>
+            <div className={`${showActions ? 'flex' : 'hidden'} shrink-0 items-center gap-0.5`}>
+              {launchTypes.map(({ type, label: title, icon }) => (
+                <SpawnButton
+                  key={type}
+                  icon={<Icon name={icon} size={13} />}
+                  title={title}
+                  workspaceId={workspaceId}
+                  panelType={type}
+                  disabled={disabled}
+                  cwd={wt.path}
+                  worktreeId={wt.id}
+                  onClick={() => onLaunch(type)}
+                />
+              ))}
+              <MoreButton
+                label="More actions"
+                open={menuOpen}
                 disabled={disabled}
-                cwd={wt.path}
-                worktreeId={wt.id}
-                onClick={() => onLaunch(type)}
+                onOpen={(anchor) => void openMenu(anchor)}
+                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-primary ${menuOpen ? 'bg-hover text-primary' : 'text-secondary'}`}
               />
-            ))}
-            <MoreButton
-              label="More actions"
-              open={menuOpen}
-              disabled={disabled}
-              onOpen={(anchor) => void openMenu(anchor)}
-              className={`w-5 h-5 flex items-center justify-center rounded-lg transition-colors hover:text-primary hover:bg-surface-5 ${menuOpen ? 'text-primary bg-surface-5' : 'text-muted'}`}
-            />
-          </div>
-        )}
+            </div>
+          </>
+        ))}
       </div>
 
-      {/* Line 2: where the work stands, agents, what's open */}
-      {!renaming && (facts.length > 0 || agents || open.length > 0 || step) && (
-        <div className="flex items-center gap-x-2 gap-y-1 flex-wrap mt-1 pl-5 text-[10px] leading-none">
-          {facts.map((fact) => {
-            if (pr && fact.kind === 'pr') {
-              return (
-                <Tooltip key={fact.text} label="Open pull request on GitHub">
-                  <button onClick={(e) => { e.stopPropagation(); cb.onOpenPr(pr.url) }} className={`inline-flex items-center gap-1 ${fact.tone} hover:underline`}>
-                    <GitPullRequest size={10} />{fact.text}
-                  </button>
-                </Tooltip>
-              )
-            }
-            if (fact.kind === 'pr-unknown') {
-              return (
-                <Tooltip key={fact.text} label="GitHub couldn’t be asked. Check again">
-                  <button onClick={(e) => { e.stopPropagation(); cb.onRefresh() }} className={`${fact.tone} hover:underline`}>{fact.text}</button>
-                </Tooltip>
-              )
-            }
-            return <span key={fact.text} className={fact.tone}>{fact.text}</span>
-          })}
-          {agents && agents.working > 0 && <span className="text-accent">{agents.working} working</span>}
-          {agents && agents.waiting > 0 && <span className="text-warning">{agents.waiting} waiting</span>}
-          <div className="flex-1" />
-          {open.length > 0 && (
-            <span className="flex items-center gap-2 text-muted" title="Open on this canvas">
-              {open.map(({ type, icon }) => (
-                <span key={type} className="flex items-center gap-0.5">
-                  <Icon name={icon} size={10} />
-                  {panels?.[type]}
-                </span>
-              ))}
-            </span>
-          )}
-          {!busy && step && (
-            <button
-              onClick={(e) => { e.stopPropagation(); if (step === 'createPr') cb.onCreatePR(); else cb.onPublish() }}
-              disabled={disabled}
-              className="flex-shrink-0 -my-1 h-5 px-1.5 rounded-md bg-surface-4 hover:bg-surface-5 text-[10px] text-secondary hover:text-primary disabled:opacity-40 transition-colors"
-            >
-              {STEP_LABEL[step](toPush)}
-            </button>
-          )}
-        </div>
-      )}
-
       {recoloring && (
-        <div className="flex items-center gap-1.5 flex-wrap mt-1 pl-5 pr-1">
+        <div className="flex items-center gap-1.5 flex-wrap pb-1.5 px-2">
           {worktreePalette(theme).map(({ key, color: c }) => (
             <Tooltip key={key} label={key}>
             <button

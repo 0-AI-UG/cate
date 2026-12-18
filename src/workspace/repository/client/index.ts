@@ -28,13 +28,11 @@ export {
   fetchWorktreePrs,
   fetchWorktreeStatuses,
   localBranchOf,
-  nextWorktreeStep,
   onBaseBranch,
   worktreeState,
   type WorktreePr,
   type WorktreeStage,
   type WorktreeState,
   type WorktreeStatusClient,
-  type WorktreeStep,
 } from './worktrees'
 export { createRepositoryReadCache, type RepositoryReadCache } from './readCache'

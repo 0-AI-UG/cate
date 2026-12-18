@@ -79,17 +79,3 @@ export function worktreeState(
                 : 'published'
   return { stage, toPush, pr: known }
 }
-
-/** The one step a row offers as a button; null when there is nothing to do
- *  or it is not clear yet. */
-export type WorktreeStep = 'publish' | 'push' | 'createPr'
-
-export function nextWorktreeStep(state: WorktreeState, prLoaded: boolean): WorktreeStep | null {
-  switch (state.stage) {
-    case 'unpublished': return 'publish'
-    case 'published': return state.toPush > 0 ? 'push' : prLoaded ? 'createPr' : null
-    case 'pr-open':
-    case 'pr-unknown': return state.toPush > 0 ? 'push' : null
-    default: return null
-  }
-}

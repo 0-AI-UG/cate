@@ -76,9 +76,7 @@ export type FakeVcs = ReturnType<typeof fakeVcs>
 
 /** Installs a runtime for every workspace id; returns it and the uninstall. */
 export function installFakeRuntime(vcs: FakeVcs = fakeVcs(), file: Record<string, Fn> = { stat: vi.fn().mockResolvedValue({}) }) {
-  // Agent panel states: a stream that never reports (no agents running).
-  const agents = { panels: vi.fn(() => ({ onEvent: () => () => {}, done: new Promise(() => {}), cancel: vi.fn() })) }
-  const runtime = { vcs, file, agents } as unknown as RuntimeProxy
+  const runtime = { vcs, file } as unknown as RuntimeProxy
   const uninstall = setRuntimeResolver(() => runtime)
   return { runtime, vcs, file, uninstall }
 }

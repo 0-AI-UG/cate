@@ -1,6 +1,7 @@
 import { act } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installMockClientUi } from '../../../../../test/clientUi'
+import { HOVER_CLOSE_MS, HOVER_OPEN_MS } from '../../kernel/interaction'
 import { WorktreeToolbarMenu } from './WorktreeToolbarMenu'
 import type { PrStatusResult, WorktreeStatusResult } from '@workspace/repository/contract'
 import { fakeHost, fakeVcs, installFakeRuntime, mount, type Mounted } from './testing'
@@ -27,7 +28,7 @@ beforeEach(() => {
 })
 afterEach(() => { m.unmount(); rt.uninstall(); document.body.innerHTML = '' })
 
-it('lists worktrees with open panel counts and launches a terminal on this canvas', async () => {
+it('lists worktrees and launches a terminal on this canvas', async () => {
   const host = fakeHost({
     worktrees: [{ id: 'a', path: '/repo/.cate/worktrees/a', color: 'cyan', label: 'Feature A', status: 'ready' }],
     panels: [{ id: 'c', type: 'terminal', title: 'C', worktreeId: 'a', fields: {} }],
@@ -159,8 +160,7 @@ it('blocks panel launches and metadata edits while deletion is pending', async (
   expect(launch.draggable).toBe(false)
   await act(async () => launch.click())
   expect(host.launchInWorktree).not.toHaveBeenCalled()
-  expect(row.querySelector<HTMLButtonElement>('[aria-label="Change color"]')!.disabled).toBe(true)
-  await act(async () => row.querySelectorAll('span')[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+  await act(async () => row.querySelector('span')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
   expect(row.querySelector('input')).toBeNull()
   await act(async () => finish(true))
   expect(row.querySelector('[aria-label="Terminal"]')!.getAttribute('aria-disabled')).toBe('false')
@@ -169,8 +169,8 @@ it('blocks panel launches and metadata edits while deletion is pending', async (
 
 const featureA = { id: 'a', path: '/repo/.cate/worktrees/a', color: 'cyan', label: 'Feature A', status: 'ready' as const }
 
-it('says where the work stands and offers its one next step', async () => {
-  const ui = installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue(null) })
+it('says where the work stands, and reads it again after an action', async () => {
+  const ui = installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue('publish') })
   rt.vcs.worktreeStatus.mockImplementation(async ({ path }: { path: string }) => path === '/repo'
     ? { ...clean, branch: 'main', upstream: 'origin/main' }
     : { ...clean, dirty: true, unstaged: 2, upstream: null, unpublished: 3, base: { ref: 'origin/main', ahead: 3, behind: 12 } })
@@ -179,18 +179,16 @@ it('says where the work stands and offers its one next step', async () => {
   await settle()
   const row = worktreeRow('Feature A')
   expect(row.textContent).toContain('2 uncommitted')
-  expect(row.textContent).toContain('not published · 3 commits')
-  expect(row.textContent).toContain('12 behind origin/main')
-  expect(worktreeRow('main').textContent).toContain('up to date')
+  expect(row.textContent).not.toContain('behind')
+  expect(worktreeRow('main').textContent).toBe('mainbase')
   // The base checkout on the base branch is never asked about a PR.
   expect(rt.vcs.prStatus).toHaveBeenCalledTimes(1)
-  const publish = [...row.querySelectorAll('button')].find((b) => b.textContent === 'Publish')!
-  await act(async () => publish.click())
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click())
   await settle()
   expect(rt.vcs.push).toHaveBeenCalledWith({ cwd: '/repo/.cate/worktrees/a', remote: 'origin', branch: 'a' })
   // The row is read again after the action.
   expect(rt.vcs.worktreeStatus.mock.calls.length).toBeGreaterThan(2)
-  expect(ui.showContextMenu).not.toHaveBeenCalled()
+  expect(ui.showContextMenu).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ label: 'Update from origin/main · 12 behind' })]), expect.anything())
 })
 
 it('shows the PR with its checks, also for the base checkout on a feature branch', async () => {
@@ -208,20 +206,20 @@ it('shows the PR with its checks, also for the base checkout on a feature branch
   await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
   await act(async () => m.button('Parallel worktrees').click())
   await settle()
-  expect(worktreeRow('camera').textContent).toContain('#891 open · checks pass')
-  expect(worktreeRow('Feature A').textContent).toContain('#889 open · checks failing')
-  expect([...worktreeRow('Feature A').querySelectorAll('button')].some((b) => b.textContent === 'Push 2')).toBe(true)
+  expect(worktreeRow('camera').textContent).toContain('#891 open')
+  expect(worktreeRow('Feature A').textContent).toContain('#889 checks failing')
 })
 
-it('says when GitHub could not be asked, and asks again on click', async () => {
+it('says when GitHub could not be asked, and asks again from the menu', async () => {
   rt.vcs.worktreeStatus.mockResolvedValue(clean)
   rt.vcs.prStatus.mockRejectedValue(new Error('offline'))
+  installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue('refresh') })
   await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
   await act(async () => m.button('Parallel worktrees').click())
   await settle()
-  const unknown = [...worktreeRow('Feature A').querySelectorAll('button')].find((b) => b.textContent === 'PR unknown')!
+  expect(worktreeRow('Feature A').textContent).toContain('PR unknown')
   const before = rt.vcs.prStatus.mock.calls.length
-  await act(async () => unknown.click())
+  await act(async () => worktreeRow('Feature A').querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click())
   await settle()
   expect(rt.vcs.prStatus.mock.calls.length).toBeGreaterThan(before)
 })
@@ -253,12 +251,81 @@ it('collapses merged worktrees into one line that cleans them up', async () => {
   expect(rt.vcs.worktreeRemove.mock.calls.map(([args]) => args.worktreeId)).toEqual(['a', 'b'])
 })
 
-it('fetches from the header and says when it last did', async () => {
+it('says when the fetch failed and retries it', async () => {
   rt.vcs.worktreeStatus.mockResolvedValue(clean)
-  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
+  rt.vcs.fetch.mockRejectedValueOnce(new Error('offline'))
+  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ root: '/other', worktrees: [featureA] }))
   await act(async () => m.button('Parallel worktrees').click())
-  await act(async () => document.body.querySelector<HTMLButtonElement>('[aria-label="Fetch and refresh"]')!.click())
   await settle()
-  expect(rt.vcs.fetch).toHaveBeenCalledWith({ cwd: '/repo' })
-  expect(document.body.textContent).toContain('fetched just now')
+  const retry = [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Retry')!
+  await act(async () => retry.click())
+  await settle()
+  expect(rt.vcs.fetch).toHaveBeenCalledTimes(2)
+  expect(document.body.textContent).not.toContain('Couldn’t fetch')
+})
+
+it('has every list\'s keys: arrows move, Enter picks, down to New worktree', async () => {
+  const host = fakeHost({ worktrees: [featureA] })
+  await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, host)
+  await act(async () => m.button('Parallel worktrees').click())
+  await settle()
+  const key = (name: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })) })
+  expect(document.activeElement!.getAttribute('aria-label')).toBe('Worktrees')
+  await key('ArrowDown')
+  await key('ArrowDown')
+  await key('Enter')
+  expect(host.focusWorktree).toHaveBeenCalledWith('a')
+  await key('End')
+  await key('Enter')
+  expect(document.activeElement!.getAttribute('aria-label')).toBe('New worktree')
+})
+
+describe('hovering', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const over = (element: Element, type: 'mouseover' | 'mouseout') => act(async () => {
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: document.body }))
+    await vi.advanceTimersByTimeAsync(Math.max(HOVER_OPEN_MS, HOVER_CLOSE_MS) + 1)
+  })
+  const menu = () => document.body.querySelector('[data-worktree-menu]')
+  // The flyout slides back before it unmounts.
+  const gone = () => act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  const open = async () => {
+    vi.useFakeTimers()
+    await m.render(<WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} />, fakeHost({ worktrees: [featureA] }))
+    await over(m.button('Parallel worktrees'), 'mouseover')
+    await settle()
+    expect(menu()).not.toBeNull()
+    // Focus goes to the list, so its digits show and work at once.
+    expect(document.activeElement!.getAttribute('aria-label')).toBe('Worktrees')
+    expect([...document.body.querySelectorAll('[data-key]')].map((e) => e.getAttribute('data-key'))).toEqual(['1', '2', '3'])
+  }
+
+  it('shows a row\'s buttons only while it is pointed at', async () => {
+    await open()
+    const row = worktreeRow('Feature A')
+    const shown = () => !row.querySelector('[aria-label="More actions"]')!.parentElement!.classList.contains('hidden')
+    expect(shown()).toBe(false)
+    await act(async () => { row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true })) })
+    expect(shown()).toBe(true)
+    await act(async () => { row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: menu() })) })
+    expect(shown()).toBe(false)
+  })
+
+  it('closes when left', async () => {
+    await open()
+    await over(menu()!, 'mouseout')
+    await gone()
+    expect(menu()).toBeNull()
+  })
+
+  it('stays open once a new worktree was started, even with the field unfocused', async () => {
+    await open()
+    await act(async () => [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'New worktree…')!.click())
+    await act(async () => (document.activeElement as HTMLElement).blur())
+    await over(menu()!, 'mouseout')
+    expect(menu()).not.toBeNull()
+    await act(async () => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+    await gone()
+    expect(menu()).toBeNull()
+  })
 })

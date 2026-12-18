@@ -199,7 +199,7 @@ describe('other actions', () => {
     menu.mockResolvedValue('copyPath')
     ui.writeClipboard = vi.fn().mockResolvedValue(undefined)
     await render()
-    await runWorktreeContextMenu({ ctx: ctx(clean, null), cb: api.makeCallbacks(wt, null), beginRename: vi.fn(), beginRecolor: vi.fn() })
+    await runWorktreeContextMenu({ ctx: ctx(clean, null), cb: api.makeCallbacks(wt, null), beginRename: vi.fn(), beginRecolor: vi.fn(), beginBranch: vi.fn() })
     expect(ui.writeClipboard).toHaveBeenCalledWith(wt.path)
   })
 })
@@ -259,6 +259,15 @@ describe('row menu by state', () => {
   it('hides base actions without a base and adds copy path when the client can', () => {
     const c = ctx({ ...clean, upstream: null }, null, { baseRef: null, canCopy: true })
     expect(ids(c)).toEqual(['publish', 'pr', 'rename', 'color', 'copyPath', 'delete'])
+  })
+
+  it('starts a new worktree from a branch, but not from the base', () => {
+    expect(ids(ctx(clean, null, { canBranch: true }))).toContain('branch')
+    expect(ids(ctx({ ...clean, branch: 'main', upstream: 'origin/main' }, undefined, { primary: true, canBranch: true }))).not.toContain('branch')
+  })
+
+  it('says how far behind the base an update would catch up', () => {
+    expect(labels(ctx(clean, null, { behindBase: 12 }))).toContain('Update from origin/main · 12 behind')
   })
 
   it('counts a multi-selection in discard', () => {

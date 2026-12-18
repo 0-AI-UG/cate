@@ -702,14 +702,16 @@ layer asks it (12.6):
 - **client**: the status store and repository flows. A new panel inherits the
   checkout of the panel it is made from (`inheritedCheckout`). Where a
   checkout's work stands is `worktreeState` (base, unpublished, published, PR
-  open, merged, closed or unknown) and its one next step `nextWorktreeStep`;
-  every surface that shows worktrees derives its facts and actions from them.
+  open, merged, closed or unknown); every surface that shows worktrees derives its facts and actions from them.
   A PR lookup GitHub could not answer is `unknown`, never "no PR".
 - **Desktop UI**: the source control and PR overviews and worktree menus. The
-  canvas worktree menu is the place to manage checkouts: each row shows where
-  its work stands, its next step and a menu of only what applies; merged ones
-  collapse into one cleanup line; a new worktree is a new branch from the
-  base, an existing branch as it is, or a PR. Git
+  canvas worktree menu is the place to manage checkouts: one list, where a
+  row shows one fact on where its work stands and, pointed at, buttons that
+  open a panel in it and a menu of only what applies; merged ones collapse into one cleanup line. A new
+  worktree starts in one field over the PRs, local and remote branches, which
+  open as they are: the text names a new branch from the base and searches them; a name that is
+  already a branch is never created again. A branch from another one starts
+  in that worktree's menu. Once started, leaving the menu does not close it. Git
   comparisons (working changes, commits, branches) open in the repository
   overlay, not as Review panels.
 - Removal never treats an I/O or permission error as proof that a checkout is
@@ -1087,7 +1089,9 @@ panel type in a menu by hand.
   with `contextMenus: ['panel']`, run on the panel the menu names, so it
   gets a key, a palette entry and a native menu place like any other.
 - **Lists and menus have one keyboard** (`useListNavigation`, `MenuList`):
-  arrows, Home/End, Enter and digits; Escape closes the topmost layer.
+  arrows, Home/End, Enter and digits; Escape closes the topmost layer. A list
+  that takes the focus keeps it when something in it is pressed
+  (`useFocusWhileShown`), so its keys go on working.
 - **Floating layers are one stack** (`dialogLayers`). Every dialog, menu
   and popover registers on it when it opens; the topmost gets Escape. A
   layer opened from inside another (a row's "⋯", a selector) is part of it
@@ -1160,7 +1164,7 @@ shown, has one home; callers ask it and never re-derive it.
 | The client has the person's attention | `client/document` (9.1) |
 | A text field has focus; the keyboard platform | `isTextEntry`, `isMacKeyboard` |
 | Which worktrees count | `isLiveWorktree`, `isReadyWorktree` (9.5) |
-| A repository's base, and where a checkout's work stands | `defaultBase` (`vcs`), `worktreeState`, `nextWorktreeStep` (`workspace/repository` client, 9.5) |
+| A repository's base, and where a checkout's work stands | `defaultBase` (`vcs`), `worktreeState` (`workspace/repository` client, 9.5) |
 | A worktree's color in the active theme | `worktreeColor`, `worktreePalette` (`workspace/repository` contract) |
 | Which panels get a worktree tint, in which color | `panelWorktreeTint` (`workspace/repository` contract): the checkout's color (`panelCheckout`, the primary included) while there are parallel worktrees and `worktreeTint` is on |
 | What a list search matches (threads, workspaces) | `matchesSearch` (`kernel/interaction` contract) |

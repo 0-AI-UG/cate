@@ -1,6 +1,6 @@
 // The canvas worktree menu in the running app, on a repository with an origin:
-// rows say where their work stands and offer their next step, and a new
-// worktree can be a new branch from the base or an existing branch.
+// rows say where their work stands and open panels in it, and one field
+// names a new worktree's branch or finds an existing one.
 
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -42,38 +42,71 @@ test('the worktree menu shows where work stands and opens existing branches', as
   const { electronApp: app, mainWindow: page } = await launchApp({ home, workspace: project })
   try {
     await page.locator('[data-canvas-container]').waitFor()
-    await page.getByRole('button', { name: 'Worktrees' }).click()
+    await page.getByRole('button', { name: 'Worktrees' }).hover()
     const menu = page.locator('[data-worktree-menu]')
     await expect(menu).toBeVisible()
+    // Nothing overflows while it slides in: a scrollbar would shift the rows.
+    const overflowed = await menu.evaluate(async (element) => {
+      for (const end = performance.now() + 500; performance.now() < end;) {
+        if (element.scrollHeight > element.clientHeight) return true
+        await new Promise(requestAnimationFrame)
+      }
+      return false
+    })
+    expect(overflowed).toBe(false)
 
     const row = (name: string) => menu.locator('[aria-selected][title]', { hasText: name })
     await expect(row('local-idea')).toContainText('1 uncommitted', { timeout: 20_000 })
-    await expect(row('local-idea')).toContainText('not published · 2 commits')
-    await expect(row('local-idea').getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
     await expect(row('shipped')).toContainText('1 to push')
-    await expect(row('shipped').getByRole('button', { name: 'Push 1', exact: true })).toBeVisible()
-    // The base checkout on the base branch is neither unpublished nor behind itself.
     await expect(row('trunk')).toContainText('base')
-    await expect(row('trunk')).not.toContainText('not published')
-    await expect(row('trunk')).not.toContainText('behind')
     await shot(menu, 'worktree-menu.png')
+    await row('local-idea').hover()
+    await expect(row('local-idea').getByRole('button', { name: 'Terminal', exact: true })).toBeVisible()
+    await shot(menu, 'worktree-hover.png')
 
-    await menu.getByRole('button', { name: 'New worktree…' }).click()
-    await expect(menu.getByLabel('What are you working on?')).toBeFocused()
-    await menu.getByLabel('What are you working on?').fill('Try the new API')
-    await expect(menu).toContainText('Creates Try-the-new-API')
-    await expect(menu).toContainText('origin/trunk')
-    await shot(menu, 'worktree-new.png')
-
-    await menu.getByRole('button', { name: 'Existing', exact: true }).click()
+    // The digits work from the start, and after presses that are not on a row.
+    await page.keyboard.press('2')
+    await expect(menu.locator('[aria-selected="true"]')).toHaveCount(1)
+    await page.getByRole('button', { name: 'Worktrees' }).click()
+    await page.keyboard.press('2')
+    await expect(menu.locator('[aria-selected="true"]')).toHaveCount(0)
+    await page.keyboard.press('4')
+    const field = menu.getByRole('textbox')
     const remoteOnly = menu.getByRole('option', { name: /origin\/remote-only/ })
     await expect(remoteOnly).toBeVisible()
-    await expect(menu.getByRole('option', { name: /^shipped/ })).toBeDisabled()
-    await shot(menu, 'worktree-existing.png')
+    await shot(menu, 'worktree-new.png')
+    const remotes = menu.getByRole('button', { name: /^Remote branches/ })
+    await remotes.click()
+    await expect(remoteOnly).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(menu.getByText('New worktree…')).toBeVisible()
+    await page.keyboard.press('4')
+    await expect(remoteOnly).toBeVisible()
+    await remotes.click()
+    await remotes.click()
+
+    await page.keyboard.type('Try the new API')
+    await expect(field).toHaveValue('Try the new API')
+    await expect(menu).toContainText('New branch from origin/trunk')
+    await expect(menu.getByRole('option')).toHaveText(['Try-the-new-API', /^Back/])
+    await field.fill('shipped')
+    await expect(menu.getByRole('option', { name: /^shipped/ })).toContainText('open here')
+    await field.fill('remote')
+    await expect(menu.getByRole('option').first()).toHaveText('remote')
+    await shot(menu, 'worktree-typed.png')
+    const height = (await menu.boundingBox())!.height
+    await field.fill('remote-x')
+    await expect(menu.getByRole('option')).toHaveCount(2)
+    // Nothing moves as the list narrows, and leaving does not close the menu.
+    expect((await menu.boundingBox())!.height).toBe(height)
+    await field.fill('remote')
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(600)
+    await expect(menu).toBeVisible()
     await remoteOnly.click()
 
     // The form closes once the checkout exists, and the list shows it.
-    await expect(menu.getByRole('button', { name: 'New worktree…' })).toBeVisible({ timeout: 30_000 })
+    await expect(menu.getByText('New worktree…')).toBeVisible({ timeout: 30_000 })
     await expect(menu.locator('[aria-selected][title]', { hasText: 'remote-only' })).toBeVisible()
     // The branch itself is checked out, not a new branch made from it.
     const list = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: project }).toString()

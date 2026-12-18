@@ -60,6 +60,10 @@ export interface WorktreeMenuContext {
   /** Rows a "Discard" would remove (a multi-selection), when more than one. */
   deleteCount?: number
   canCopy: boolean
+  /** Commits on the base the branch does not have. */
+  behindBase?: number
+  /** The checkout is on a branch a new one can start from. */
+  canBranch?: boolean
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -72,7 +76,7 @@ export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
   const items: ContextMenuItem[] = []
   const add = (id: string, label: string) => items.push({ id, label })
   const push = () => { if (toPush > 0) add('publish', `Push ${plural(toPush, 'commit')}`) }
-  const update = () => { if (baseRef) add('update', `Update from ${baseRef}`) }
+  const update = () => { if (baseRef) add('update', `Update from ${baseRef}${ctx.behindBase ? ` · ${ctx.behindBase} behind` : ''}`) }
   const merge = () => { if (baseRef && !isPrimary) add('merge', `Merge into ${localBranchOf(baseRef)} locally…`) }
   if (pr) {
     const checks = pr.state !== 'OPEN' ? '' : pr.checks === 'fail' ? ' · checks failing' : pr.checks === 'pending' ? ' · checks running' : pr.checks === 'pass' ? ' · checks pass' : ''
@@ -112,7 +116,10 @@ export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
       add('pr', 'Create a new pull request')
       break
   }
-  items.push({ type: 'separator' }, { id: 'rename', label: 'Rename…' }, { id: 'color', label: 'Change color…' })
+  items.push({ type: 'separator' })
+  if (ctx.canBranch && stage !== 'base') add('branch', 'New worktree from this branch…')
+  add('rename', 'Rename…')
+  add('color', 'Change color…')
   if (ctx.canCopy) add('copyPath', 'Copy path')
   if (!isPrimary && stage !== 'pr-merged') {
     items.push({ type: 'separator' })
@@ -122,13 +129,14 @@ export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
 }
 
 /** Opens a worktree row's menu: at the pointer for a right click, under
- *  `anchor` for its "⋯". Rename and recolor are local to the row, so the
- *  caller says how to begin them. */
+ *  `anchor` for its "⋯". Rename, recolor and naming a new branch happen in
+ *  the menu itself, so the caller says how to begin them. */
 export async function runWorktreeContextMenu(opts: {
   ctx: WorktreeMenuContext
   cb: CardCallbacks
   beginRename: () => void
   beginRecolor: () => void
+  beginBranch: () => void
   anchor?: MenuAnchor
 }): Promise<void> {
   const { cb } = opts
@@ -142,6 +150,7 @@ export async function runWorktreeContextMenu(opts: {
     case 'merge': cb.onMerge(); break
     case 'pull': cb.onPull(); break
     case 'refresh': cb.onRefresh(); break
+    case 'branch': opts.beginBranch(); break
     case 'rename': opts.beginRename(); break
     case 'color': opts.beginRecolor(); break
     case 'copyPath': cb.onCopyPath(); break
