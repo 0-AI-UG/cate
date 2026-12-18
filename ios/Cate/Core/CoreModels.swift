@@ -96,6 +96,15 @@ struct CoreTheme: Codable, Equatable {
     let terminal: [String: String]
     /// The terminal's 16 ANSI colors in order; empty when the theme has none.
     let ansi: [String]
+    /// The colors a worktree, area or note can take (`worktreePalette`), in
+    /// menu order.
+    let palette: [Swatch]
+
+    struct Swatch: Codable, Equatable {
+        let key: String
+        /// `#rrggbbaa`.
+        let color: String
+    }
 }
 
 /// A workspace closed on this phone (`closed`).

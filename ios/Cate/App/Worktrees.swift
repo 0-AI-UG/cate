@@ -90,34 +90,8 @@ struct WorktreeMenu: View {
 
 // MARK: Colors
 
-/// The palette keys a worktree, an area or a note is colored with
-/// (`WORKTREE_COLORS`), each a color of the theme's terminal palette.
+/// How a palette key reads in a menu.
 enum PaletteKeys {
-    static let worktree = [
-        "green", "cyan", "magenta", "yellow",
-        "brightGreen", "brightCyan", "brightMagenta", "brightYellow",
-        "blue", "brightBlue",
-        "red", "brightRed",
-    ]
-    /// `TERMINAL_ANSI_KEYS`, the order of `Palette.ansi`.
-    static let ansi = [
-        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
-        "brightBlack", "brightRed", "brightGreen", "brightYellow",
-        "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
-    ]
-
-    /// The recolor choices (`worktreePalette`): each key with its color,
-    /// dropping keys the theme renders the same as an earlier one.
-    static func choices(_ palette: Palette) -> [(key: String, color: Color)] {
-        var out: [(key: String, color: Color)] = []
-        for key in worktree {
-            guard let index = ansi.firstIndex(of: key), index < palette.ansi.count else { continue }
-            let color = palette.ansi[index]
-            if !out.contains(where: { $0.color == color }) { out.append((key, color)) }
-        }
-        return out
-    }
-
     /// `brightGreen` as `Bright Green`.
     static func name(_ key: String) -> String {
         key.reduce(into: "") { name, character in
@@ -136,7 +110,7 @@ struct PaletteColorPicker: View {
     var body: some View {
         Picker(selection: Binding(get: { selection ?? "" }, set: { key in if key != (selection ?? "") { pick(key.isEmpty ? nil : key) } })) {
             Text("Default").tag("")
-            ForEach(PaletteKeys.choices(palette), id: \.key) { choice in
+            ForEach(palette.choices, id: \.key) { choice in
                 Label {
                     Text(PaletteKeys.name(choice.key))
                 } icon: {

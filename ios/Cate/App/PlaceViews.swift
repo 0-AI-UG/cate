@@ -1576,16 +1576,10 @@ struct MapLayout {
         return areas.last { header($0).contains(point) }.map { .area($0) }
     }
 
-    /// What moving an area takes along: the nodes and notes whose centre is
-    /// in it, and the areas inside it.
+    /// What moving an area takes along, as the core decides it
+    /// (`areaHoldings`): its nodes, notes and nested areas.
     func held(by area: CanvasModel.Area) -> Set<String> {
-        let rect = area.rect.rect
-        let inside = { (item: CGRect) in rect.contains(CGPoint(x: item.midX, y: item.midY)) }
-        return Set(
-            nodes.filter { inside($0.rect.rect) }.map(\.id)
-                + notes.filter { inside($0.rect.rect) }.map(\.id)
-                + areas.filter { $0.id != area.id && rect.contains($0.rect.rect) }.map(\.id)
-        )
+        Set(area.holds.nodes + area.holds.notes + area.holds.areas)
     }
 
     /// A relation's curve in map points, as the core sends it; a node being
@@ -1787,11 +1781,6 @@ struct NewPanelMenu: View {
     var noted: ((String) -> Void)?
     @State private var choices: [PanelChoice] = []
 
-    /// The sizes the core gives a new note and area (`NOTE_SIZE`,
-    /// `AREA_SIZE`), to centre them on screen.
-    private static let noteSize = CGSize(width: 240, height: 160)
-    private static let areaSize = CGSize(width: 1200, height: 800)
-
     var body: some View {
         Menu {
             ForEach(choices.filter { placement == nil || $0.canvas }) { choice in
@@ -1816,15 +1805,16 @@ struct NewPanelMenu: View {
         core.workspace(workspaceId)?.panels?.first { $0.id == placement.canvasPanelId }?.canvas?.id
     }
 
-    /// The top-left that centres `size` on `center`, in canvas units.
-    private static func origin(_ size: CGSize, centredOn center: CGPoint?) -> [String: CGFloat] {
+    /// A canvas point as the core takes it; the core centres the new item
+    /// on it.
+    private static func point(_ center: CGPoint?) -> [String: CGFloat] {
         let center = center ?? .zero
-        return ["x": (center.x - size.width / 2).rounded(), "y": (center.y - size.height / 2).rounded()]
+        return ["x": center.x.rounded(), "y": center.y.rounded()]
     }
 
     private func addNote(_ canvasId: String, at center: CGPoint?) {
         Task {
-            let params: [String: Any] = ["workspaceId": workspaceId, "canvasId": canvasId, "point": Self.origin(Self.noteSize, centredOn: center), "text": ""]
+            let params: [String: Any] = ["workspaceId": workspaceId, "canvasId": canvasId, "center": Self.point(center), "text": ""]
             let id = (try? await core.call("canvas.addNote", params, as: String?.self)) ?? nil
             if let id { noted?(id) }
         }
@@ -1832,7 +1822,7 @@ struct NewPanelMenu: View {
 
     private func addArea(_ canvasId: String, at center: CGPoint?) {
         Task {
-            let params: [String: Any] = ["workspaceId": workspaceId, "canvasId": canvasId, "point": Self.origin(Self.areaSize, centredOn: center)]
+            let params: [String: Any] = ["workspaceId": workspaceId, "canvasId": canvasId, "center": Self.point(center)]
             _ = try? await core.call("canvas.addArea", params, as: String?.self)
         }
     }

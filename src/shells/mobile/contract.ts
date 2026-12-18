@@ -266,6 +266,8 @@ export interface MobileCanvasArea {
   worktreeId: string | null
   /** The panels in it (ids of `panels`), what its header counts. */
   panels: string[]
+  /** What moves with it (`areaHoldings`): node, note and nested area ids. */
+  holds: { nodes: string[]; notes: string[]; areas: string[] }
 }
 
 /** A note on a canvas, drawn under the tiles. */
@@ -423,6 +425,9 @@ export interface MobileTheme {
   /** The terminal palette's `background`, `foreground`, `cursor` and
    *  `selectionBackground`. */
   terminal: Record<string, string>
+  /** The colors a worktree, area or note can take (`worktreePalette`):
+   *  each palette key with its color as `#rrggbbaa`, in menu order. */
+  palette: Array<{ key: string; color: string }>
   /** The terminal's 16 ANSI colors in order (`TERMINAL_ANSI_KEYS`: `black`
    *  ... `brightWhite`); empty when one is no plain color. */
   ansi: string[]
@@ -732,18 +737,18 @@ export interface MobileCoreMethods {
     params: { workspaceId: string; canvasPanelId: string; type: string; visible: MobileCanvasRect }
     result: MobilePlacementPlan | null
   }
-  /** Adds a note with its top-left at `point`, written by this device's
-   *  person; its id, or null. */
-  'canvas.addNote': { params: { workspaceId: string; canvasId: string; point: Point; text: string }; result: string | null }
+  /** Adds a note centred on `center`, written by this device's person; its
+   *  id, or null. */
+  'canvas.addNote': { params: { workspaceId: string; canvasId: string; center: Point; text: string }; result: string | null }
   /** Changes a note: its text, its color (null clears it) or, with
    *  `origin`, where it sits. False when the op failed. */
   'canvas.updateNote': { params: { workspaceId: string; canvasId: string; noteId: string; text?: string; color?: string | null; origin?: Point }; result: boolean }
   'canvas.removeNote': { params: { workspaceId: string; canvasId: string; noteId: string }; result: boolean }
   /** Sends a note's text to an agent of `sendTo` as its prompt. */
   'canvas.sendNote': { params: { workspaceId: string; canvasId: string; noteId: string; panelId: string }; result: boolean }
-  /** Adds an area with its top-left at `point`, or around the nodes
-   *  `around`; its id, or null. */
-  'canvas.addArea': { params: { workspaceId: string; canvasId: string; point: Point; around?: string[] }; result: string | null }
+  /** Adds an area centred on `center`, or around the nodes `around`; its
+   *  id, or null. */
+  'canvas.addArea': { params: { workspaceId: string; canvasId: string; center: Point; around?: string[] }; result: string | null }
   /** Renames, recolors (null clears) or binds (null unbinds) an area. */
   'canvas.updateArea': { params: { workspaceId: string; canvasId: string; areaId: string; title?: string; color?: string | null; worktreeId?: string | null }; result: boolean }
   /** Moves an area to `origin` with what it holds, as one undo step. */

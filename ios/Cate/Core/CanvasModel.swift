@@ -36,6 +36,14 @@ struct CanvasModel: Decodable, Equatable, Hashable {
         let worktreeId: String?
         /// The panels in it, which its header counts.
         let panels: [String]
+        /// What moves with it (`areaHoldings`).
+        let holds: Holds
+
+        struct Holds: Decodable, Equatable, Hashable {
+            let nodes: [String]
+            let notes: [String]
+            let areas: [String]
+        }
     }
 
     /// A short text on the canvas (`MobileCanvasNote`).
@@ -57,17 +65,6 @@ struct CanvasModel: Decodable, Equatable, Hashable {
     /// Largest first, so a nested area draws over the one around it.
     let areas: [Area]
     let notes: [Note]
-
-    private enum CodingKeys: String, CodingKey { case id, nodes, areas, notes }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(String.self, forKey: .id)
-        nodes = try container.decode([Node].self, forKey: .nodes)
-        // A core from before areas and notes sends neither.
-        areas = try container.decodeIfPresent([Area].self, forKey: .areas) ?? []
-        notes = try container.decodeIfPresent([Note].self, forKey: .notes) ?? []
-    }
 }
 
 /// A rect in canvas coordinates (`MobileCanvasRect`).

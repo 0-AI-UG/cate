@@ -65,8 +65,9 @@ describe('canvas areas and notes for the app', () => {
     expect(areas[1]).toEqual({
       id: 'inner', title: 'API', rect: { x: 50, y: 50, width: 400, height: 400 },
       color: colorHex(worktreeColor('green', theme)!), colorKey: 'blue', worktreeId: 'w', panels: ['agent'],
+      holds: { nodes: ['n1'], notes: ['n'], areas: [] },
     })
-    expect(areas[0]).toMatchObject({ color: null, worktreeId: null, panels: ['agent'] })
+    expect(areas[0]).toMatchObject({ color: null, worktreeId: null, panels: ['agent'], holds: { nodes: ['n1'], notes: ['n'], areas: ['inner'] } })
     expect(notes).toEqual([{
       id: 'n', text: 'use pnpm', rect: { x: 200, y: 300, width: 100, height: 100 },
       color: colorHex(worktreeColor('red', theme)!), colorKey: 'red', author: 'Anna', sendTo: ['agent'],
@@ -74,8 +75,8 @@ describe('canvas areas and notes for the app', () => {
   })
 
   it('adds, edits, moves and removes notes', async () => {
-    const id = (await api['canvas.addNote']({ ...base, point: { x: 0, y: 0 }, text: 'hi' }))!
-    expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'hi', author: 'iPhone' })
+    const id = (await api['canvas.addNote']({ ...base, center: { x: 120, y: 80 }, text: 'hi' }))!
+    expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'hi', author: 'iPhone', rect: { origin: { x: 0, y: 0 } } })
     expect(await api['canvas.updateNote']({ ...base, noteId: id, text: 'bye', color: 'blue', origin: { x: 500, y: 20 } })).toBe(true)
     expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'bye', color: 'blue', rect: { origin: { x: 500, y: 20 } } })
     expect(await api['canvas.updateNote']({ ...base, noteId: id, color: null })).toBe(true)
@@ -87,7 +88,7 @@ describe('canvas areas and notes for the app', () => {
   })
 
   it('adds areas around nodes, binds, moves with contents and removes them', async () => {
-    const id = (await api['canvas.addArea']({ ...base, point: { x: 0, y: 0 }, around: ['n1'] }))!
+    const id = (await api['canvas.addArea']({ ...base, center: { x: 0, y: 0 }, around: ['n1'] }))!
     expect(h.doc.canvases[C].areas[id].rect).toEqual(rect(60, 60, 180, 180))
     expect(await api['canvas.updateArea']({ ...base, areaId: id, title: 'API', worktreeId: 'w' })).toBe(true)
     expect(h.doc.canvases[C].areas[id]).toMatchObject({ title: 'API', worktreeId: 'w' })

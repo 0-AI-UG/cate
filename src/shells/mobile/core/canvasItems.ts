@@ -5,7 +5,8 @@
 import { createArea, createNote, moveArea, removeArea, removeNote, sendNoteToAgent, updateArea, updateNote } from '@client/host'
 import { openAreaChanges } from '@panels/review/client'
 import { documentStoreFor } from '@client/document'
-import { areaColorKey, areaHoldings, notePanels, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
+import { originCentredOn } from '@workspace/canvas/contract'
+import { AREA_SIZE, NOTE_SIZE, areaColorKey, areaHoldings, notePanels, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Theme } from '@kernel/interaction/contract'
 import { worktreeColor } from '@workspace/repository/contract'
 import type { MobileCanvasArea, MobileCanvasNote, MobileCoreMethods } from '../contract'
@@ -31,15 +32,19 @@ const hex = (key: string | undefined, theme: Theme): string | null => {
 export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme: Theme): { areas: MobileCanvasArea[]; notes: MobileCanvasNote[] } {
   const bySize = Object.values(canvas.areas).sort((a, b) => b.rect.size.width * b.rect.size.height - a.rect.size.width * a.rect.size.height)
   return {
-    areas: bySize.map((area) => ({
+    areas: bySize.map((area) => {
+      const held = areaHoldings(doc, canvas.id, area.id)
+      return {
       id: area.id,
       title: area.title,
       rect: box(area.rect),
       color: hex(areaColorKey(doc, area), theme),
       colorKey: area.color ?? null,
       worktreeId: area.worktreeId && doc.worktrees[area.worktreeId] ? area.worktreeId : null,
-      panels: areaHoldings(doc, canvas.id, area.id).panels,
-    })),
+      panels: held.panels,
+      holds: { nodes: held.nodes, notes: held.notes.map((note) => note.id), areas: held.areas },
+    }
+    }),
     notes: Object.values(canvas.notes).map((note) => ({
       id: note.id,
       text: note.text,
@@ -54,8 +59,8 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
 
 export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
   return {
-    async 'canvas.addNote'({ workspaceId, canvasId, point, text }) {
-      return createNote(workspaceId, canvasId, point, text)
+    async 'canvas.addNote'({ workspaceId, canvasId, center, text }) {
+      return createNote(workspaceId, canvasId, originCentredOn(center, NOTE_SIZE), text)
     },
     async 'canvas.updateNote'({ workspaceId, canvasId, noteId, text, color, origin }) {
       const note = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]?.notes[noteId]
@@ -70,8 +75,8 @@ export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
       return removeNote(workspaceId, canvasId, noteId)
     },
     'canvas.sendNote': ({ workspaceId, canvasId, noteId, panelId }) => sendNoteToAgent(workspaceId, canvasId, noteId, panelId),
-    async 'canvas.addArea'({ workspaceId, canvasId, point, around }) {
-      return createArea(workspaceId, canvasId, point, around)
+    async 'canvas.addArea'({ workspaceId, canvasId, center, around }) {
+      return createArea(workspaceId, canvasId, originCentredOn(center, AREA_SIZE), around)
     },
     async 'canvas.updateArea'({ workspaceId, canvasId, areaId, title, color, worktreeId }) {
       return updateArea(workspaceId, canvasId, areaId, {

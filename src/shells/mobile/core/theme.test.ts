@@ -17,6 +17,7 @@ it('reads every color form a theme uses as #rrggbbaa', () => {
 it('sends the default theme, Graphite, with its app tokens and terminal palette', () => {
   const theme = mobileThemeOf(BUILT_IN_BY_ID[DEFAULT_DARK_THEME_ID])
   expect(theme).toMatchObject({ id: 'graphite', name: 'Graphite', appearance: 'dark' })
+  expect(theme.palette[0]).toEqual({ key: 'green', color: colorHex(BUILT_IN_BY_ID[DEFAULT_DARK_THEME_ID].terminal.green) })
   expect(theme.colors).toMatchObject({ 'canvas-bg': '#121212ff', 'text-primary': '#ecececff', 'focus-blue': '#b0b8c4ff', 'grid-dot': '#ffffff12' })
   expect(theme.colors['git-deleted']).toMatch(/^#[0-9a-f]{8}$/)
   expect(theme.terminal).toMatchObject({ background: '#141414ff' })
