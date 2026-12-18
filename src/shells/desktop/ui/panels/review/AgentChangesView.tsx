@@ -32,8 +32,11 @@ function RecordedReviewButton({ workspaceId, panelId, send, disabled, busy }: {
     const place = await pickReviewTerminal(workspaceId, panelId)
     if (!place) return
     setStarting(true)
-    try { if (await send({ kind: 'reviewWithAgent', agentId, ...place })) picker.close() }
-    catch (cause) { clientUi().showError(errorMessage(cause, 'Could not start review')) }
+    try {
+      if (!await send({ kind: 'reviewWithAgent', agentId, ...place })) return
+      picker.close()
+      if ('terminalPanelId' in place) void revealPanel(workspaceId, place.terminalPanelId)
+    } catch (cause) { clientUi().showError(errorMessage(cause, 'Could not start review')) }
     finally { setStarting(false) }
   }
   return <ReviewAgentButton

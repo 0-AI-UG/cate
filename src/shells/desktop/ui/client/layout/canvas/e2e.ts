@@ -78,7 +78,7 @@ export function createCanvasE2E(): CanvasE2E {
     selectNodes: (nodeIds) => { store()?.getState().selectNodes(nodeIds, false) },
     zoom: () => store()?.getState().zoomLevel ?? 1,
     setZoom: (zoom) => store()?.getState().setZoom(zoom),
-    resetViewport: () => store()?.setState({ viewportOffset: { x: 0, y: 0 } }),
+    resetViewport: () => store()?.getState().setViewportOffset({ x: 0, y: 0 }),
     setViewportOffset: (offset) => store()?.getState().setViewportOffset(offset),
     moveNode(nodeId, origin) {
       const s = store()?.getState()

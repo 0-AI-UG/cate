@@ -49,6 +49,18 @@ function manualFrames() {
 }
 
 const camera = (store: ReturnType<typeof setup>['store']) => ({ zoom: store.getState().zoomLevel, offset: store.getState().viewportOffset })
+/** Where a camera move lands, to float precision (shots round-trip the offset). */
+function expectCamera(store: ReturnType<typeof setup>['store'], expected: { zoom: number; offset: { x: number; y: number } }) {
+  const { zoom, offset } = camera(store)
+  expect(zoom).toBeCloseTo(expected.zoom, 6)
+  expect(offset.x).toBeCloseTo(expected.offset.x, 6)
+  expect(offset.y).toBeCloseTo(expected.offset.y, 6)
+}
+const settledCamera = (store: ReturnType<typeof setup>['store']) => {
+  const { center, zoom } = store.getState().cameraHeading()
+  const { width, height } = store.getState().containerSize
+  return { zoom, offset: { x: width / 2 - center.x * zoom, y: height / 2 - center.y * zoom } }
+}
 
 describe('canvas view store', () => {
   it('zooms to fit areas and notes along with the nodes', () => {
@@ -284,8 +296,7 @@ describe('canvas view store', () => {
     store.getState().beginPanelTarget({ panelType: 'terminal', availability: 'both', existing: [{ panelId: 'pb', title: 'b' }], size: { width: 400, height: 300 }, onCancelled })
     store.getState().cancelPanelTarget()
     expect(onCancelled).toHaveBeenCalledOnce()
-    expect(store.getState().zoomLevel).toBe(1.7)
-    expect(store.getState().viewportOffset).toEqual({ x: 33, y: 44 })
+    expectCamera(store, { zoom: 1.7, offset: { x: 33, y: 44 } })
   })
 
   describe('a panel target request, end to end', () => {
@@ -293,7 +304,7 @@ describe('canvas view store', () => {
     // around it (a centring glide), before the request opens or while it is
     // open, as client/host does it. While open, the request's framing holds and
     // shows every choice; once ended, the camera is where it was heading
-    // before, or, for a spot the creator places, centred on that spot.
+    // before, or, for a new spot, centred on that spot at that zoom.
     type Ending = 'new' | 'existing' | 'cancel'
     const cases: { name: string; availability: 'new' | 'existing' | 'both'; creatorPlaces?: boolean; ending: Ending }[] = [
       { name: 'creation, placed by the creator', availability: 'new', creatorPlaces: true, ending: 'new' },
@@ -332,13 +343,13 @@ describe('canvas view store', () => {
             onSelected,
             onCancelled,
           })).toBe(true)
-          const fitted = camera(store)
+          const fitted = settledCamera(store)
           if (reveal === 'while open') store.getState().focusAndCenter('a')
           frames.flush()
 
           // Open: the framing holds and every choice is on screen.
           const pending = store.getState().pendingPanelTarget!
-          expect(camera(store)).toEqual(fitted)
+          expectCamera(store, fitted)
           const choices = [
             ...pending.candidates.map((c) => ({ origin: c.point, size: c.size })),
             ...pending.existing.map((c) => store.getState().nodes[c.nodeId].rect),
@@ -361,13 +372,14 @@ describe('canvas view store', () => {
           frames.flush()
 
           expect(store.getState().pendingPanelTarget).toBeNull()
-          if (flow.ending === 'new' && flow.creatorPlaces) {
-            expect(place).toHaveBeenCalledWith(spot.point, spot.size)
-            expect(store.getState().zoomLevel).toBe(zoom)
-            expect(store.getState().canvasToView({ x: spot.point.x + spot.size.width / 2, y: spot.point.y + spot.size.height / 2 }))
-              .toEqual({ x: container.width / 2, y: container.height / 2 })
+          if (flow.ending === 'new') {
+            if (flow.creatorPlaces) expect(place).toHaveBeenCalledWith(spot.point, spot.size)
+            expect(store.getState().zoomLevel).toBeCloseTo(zoom, 6)
+            const centre = store.getState().canvasToView({ x: spot.point.x + spot.size.width / 2, y: spot.point.y + spot.size.height / 2 })
+            expect(centre.x).toBeCloseTo(container.width / 2, 6)
+            expect(centre.y).toBeCloseTo(container.height / 2, 6)
           } else {
-            expect(camera(store)).toEqual(before)
+            expectCamera(store, before)
           }
           if (flow.ending === 'new' && !flow.creatorPlaces) expect(onSelected).toHaveBeenCalledWith({ kind: 'new', point: spot.point, size: spot.size })
           if (flow.ending === 'existing') expect(onSelected).toHaveBeenCalledWith({ kind: 'existing', panelId: 'pb' })
@@ -375,6 +387,104 @@ describe('canvas view store', () => {
         })
       }
     }
+  })
+
+  describe('the camera', () => {
+    it('zooms back in to a new node from where the target request zoomed out, in one move', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().setZoomAndOffset(2, { x: 0, y: 0 })
+      // The creator focuses and centres the node it places, as placeOnCanvas does.
+      const place = vi.fn(() => { store.getState().focusAndCenter('a'); return 'a' })
+      store.getState().beginPanelTarget({ panelType: 'terminal', availability: 'new', existing: [], size: { width: 400, height: 300 }, place, onCancelled: () => {} })
+      frames.flush()
+      const out = store.getState().zoomLevel
+      expect(out).toBeLessThan(2)
+
+      const zooms: number[] = []
+      const stop = store.subscribe((state) => { zooms.push(state.zoomLevel) })
+      store.getState().selectNewPanelTarget(0)
+      frames.flush()
+      stop()
+
+      // No jump back to the zoom before the request: the zoom only rises,
+      // from the zoomed-out framing, a little each frame.
+      expect(zooms.length).toBeGreaterThan(5)
+      expect(zooms[0]).toBeLessThan(out + (2 - out) / 2)
+      for (let i = 1; i < zooms.length; i++) expect(zooms[i]).toBeGreaterThanOrEqual(zooms[i - 1])
+      expect(store.getState().zoomLevel).toBeCloseTo(2, 6)
+      const centre = store.getState().canvasToView({ x: 200, y: 150 })
+      expect(centre.x).toBeCloseTo(500, 6)
+      expect(centre.y).toBeCloseTo(400, 6)
+    })
+
+    it('a move bends towards a new target instead of restarting', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().focusAndCenter('b')
+      frames.flush(3)
+      const midway = store.getState().viewportOffset
+      store.getState().focusAndCenter('c')
+      frames.flush(1)
+      // Still heading right from where it was, not snapped anywhere.
+      expect(Math.abs(store.getState().viewportOffset.x - midway.x)).toBeLessThan(100)
+      frames.flush()
+      expectCamera(store, { zoom: 1, offset: { x: 300, y: -150 } })
+    })
+
+    it('a move asked for off screen lands when the canvas shows, without a glide', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().setContainerSize({ width: 0, height: 0 })
+      store.getState().focusAndCenter('b')
+      frames.flush()
+      expect(store.getState().viewportOffset).toEqual({ x: 0, y: 0 })
+      store.getState().setContainerSize({ width: 1000, height: 800 })
+      expectCamera(store, { zoom: 1, offset: { x: -200, y: 250 } })
+    })
+
+    it('lands a running move even if hidden and shown between frames', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().focusAndCenter('b')
+      frames.flush(2)
+      store.getState().setContainerSize({ width: 0, height: 0 })
+      store.getState().setContainerSize({ width: 1200, height: 800 })
+      expectCamera(store, { zoom: 1, offset: { x: -100, y: 250 } })
+    })
+
+    it('a peek on a canvas never shown goes back exactly where it began', () => {
+      manualFrames()
+      const document = fakeDocument(canvasDocument(nodes))
+      const clientState = createClientStateStore()
+      clientState.setViewport('c1', { x: 7, y: 8, zoom: 1.5 })
+      const store = createCanvasView({ workspaceId: 'ws', canvasId: 'c1', document, clientState, animate: false })
+      store.getState().peek('b')
+      store.getState().setContainerSize({ width: 1000, height: 800 })
+      expect(store.getState().canvasToView({ x: 700, y: 150 }).x).toBeCloseTo(500, 6)
+      store.getState().setContainerSize({ width: 0, height: 0 })
+      store.getState().peek(null, { instant: true })
+      expect(camera(store)).toEqual({ zoom: 1.5, offset: { x: 7, y: 8 } })
+    })
+
+    it('a gesture ends a move under way', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().focusAndCenter('b')
+      frames.flush(2)
+      store.getState().setViewportOffset({ x: 1, y: 2 })
+      frames.flush()
+      expect(store.getState().viewportOffset).toEqual({ x: 1, y: 2 })
+    })
+
+    it('zoom steps stack on where the camera is heading', () => {
+      manualFrames()
+      const { store } = setup()
+      const s = store.getState()
+      s.moveCamera({ zoom: s.cameraHeading().zoom + 0.1 })
+      s.moveCamera({ zoom: s.cameraHeading().zoom + 0.1 })
+      expect(store.getState().cameraHeading().zoom).toBeCloseTo(1.2, 6)
+    })
   })
 
   it('mirrors the viewport once it settles', () => {

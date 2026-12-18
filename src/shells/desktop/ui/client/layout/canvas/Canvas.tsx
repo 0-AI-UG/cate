@@ -292,7 +292,12 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     const initial = { width: el.clientWidth, height: el.clientHeight }
     setContainerSize(initial)
     store.getState().setContainerSize(initial)
-    return () => observer.disconnect()
+    // Off screen (another workspace or tab shows): the store keeps camera
+    // moves for when it shows again instead of running them unseen.
+    return () => {
+      observer.disconnect()
+      store.getState().setContainerSize({ width: 0, height: 0 })
+    }
   }, [store])
 
   const handleWorldClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {

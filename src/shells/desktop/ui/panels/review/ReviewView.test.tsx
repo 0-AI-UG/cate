@@ -290,6 +290,16 @@ it('starts a review in the selected terminal and shows progress before the respo
   expect(host.querySelector('[aria-label="Starting agent"]')).not.toBeNull()
 })
 
+it.each([true, false])('reveals the existing terminal only on successful launch (started=%s)', async (started) => {
+  installMockClientUi()
+  render(agentSnapshot())
+  send.mockImplementation(async (op) => op.kind === 'reviewWithAgent' && started)
+  await act(async () => button('Review with…').click())
+  await act(async () => button('Review with Codex').click())
+  if (started) expect(revealPanel).toHaveBeenCalledWith('ws', 't1')
+  else expect(revealPanel).not.toHaveBeenCalled()
+})
+
 it('reopens the review launch menu from shared availability without per-hover inspection', async () => {
   installMockClientUi()
   render(agentSnapshot())

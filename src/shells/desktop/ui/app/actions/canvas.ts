@@ -15,6 +15,7 @@ import {
   canvasViewFor,
   focusedNodeId,
   requestCanvasToolbarAction,
+  ZOOM_STEP,
   useCanvasUi,
   type CanvasToolbarAction,
   type CanvasViewStore,
@@ -23,7 +24,6 @@ import { canvasPanelOf } from '@workspace/document/contract'
 import { useUIStore } from '../state/uiStore'
 import { registerKeyHandler, type KeyContext } from './useShortcuts'
 
-const ZOOM_STEP = 0.1
 const key = storedShortcut
 // Cmd+arrows are line start/end in a shell, a text field and Monaco.
 const arrows = { yieldToOverlay: true, yieldToText: true, yieldToKeyboardOwner: true } as const
@@ -136,15 +136,15 @@ const setTool = (tool: 'select' | 'hand') => () => useCanvasUi.getState().setAct
 
 export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: ActionBinding } {
   return {
-    zoomIn: onCanvas(({ store }) => { const s = store.getState(); s.animateZoomTo(s.zoomLevel + ZOOM_STEP) }),
-    zoomOut: onCanvas(({ store }) => { const s = store.getState(); s.animateZoomTo(s.zoomLevel - ZOOM_STEP) }),
-    zoomReset: onCanvas(({ store }) => store.getState().animateZoomTo(1)),
+    zoomIn: onCanvas(({ store }) => { const s = store.getState(); s.moveCamera({ zoom: s.cameraHeading().zoom + ZOOM_STEP }) }),
+    zoomOut: onCanvas(({ store }) => { const s = store.getState(); s.moveCamera({ zoom: s.cameraHeading().zoom - ZOOM_STEP }) }),
+    zoomReset: onCanvas(({ store }) => store.getState().moveCamera({ zoom: 1 })),
     zoomToFit: onCanvas(({ store }) => store.getState().zoomToFit()),
     zoomToSelection: onCanvas(({ store }) => store.getState().zoomToSelection()),
     newNote: { run: (context) => { const c = activeCanvas(context); if (c) addCanvasNote(c.workspaceId, c.canvasId, c.store, context.point) }, enabled: (context) => !!activeCanvas(context) },
     newArea: { run: (context) => { const c = activeCanvas(context); if (c) addCanvasArea(c.workspaceId, c.canvasId, c.store, context.point) }, enabled: (context) => !!activeCanvas(context) },
-    focusNext: onCanvas(({ store }) => { const s = store.getState(); const next = s.nextNode(); if (next) s.focusNode(next) }),
-    focusPrevious: onCanvas(({ store }) => { const s = store.getState(); const prev = s.previousNode(); if (prev) s.focusNode(prev) }),
+    focusNext: onCanvas(({ store }) => { const s = store.getState(); const next = s.nextNode(); if (next) s.focusAndCenter(next) }),
+    focusPrevious: onCanvas(({ store }) => { const s = store.getState(); const prev = s.previousNode(); if (prev) s.focusAndCenter(prev) }),
     autoLayout: onCanvas(({ store }) => store.getState().autoLayout()),
     tidyGrid: onCanvas(({ store }) => store.getState().tidyGridSelected()),
     navigateUp: navigate('up'),
