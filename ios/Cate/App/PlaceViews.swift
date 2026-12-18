@@ -14,7 +14,7 @@
 // Connections are neutral dashed lines with a handle at their middle that
 // removes them. A new panel is placed on the map itself: it zooms out to the
 // spots the core plans as on every client, and a tap on one puts the panel
-// there. Areas are tinted frames behind the tiles, with a header above that
+// there. Areas are raised floors behind the tiles, with a header above that
 // counts their agents; long-press the header to move the area with what it
 // holds. Notes are small cards between the areas and the tiles: a tap edits
 // one, a long press moves it. Their `…` menus do the rest.
@@ -305,17 +305,17 @@ private struct ConnectHandle: View {
 // MARK: Areas and notes
 
 extension CanvasModel.Area {
-    /// `color` as a color; nil for the plain outline.
+    /// `color` as a color; nil for the plain floor.
     var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
 
 extension CanvasModel.Note {
-    /// `color` as a color; nil for the default.
+    /// `color` as a color; nil for a plain card.
     var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
 
-/// An area on the map: a frame tinted with its color behind the tiles, and
-/// above it a header with its title, its worktree and how many of its
+/// An area on the map: a raised floor behind the tiles, lightly tinted with
+/// its color, and above it a header with its title, its worktree and how many of its
 /// agents work or wait. The map's long press on the header moves it
 /// (`MapScroll`); the header takes no touches itself but its menu.
 private struct MapArea<Actions: View>: View {
@@ -332,27 +332,28 @@ private struct MapArea<Actions: View>: View {
         let s = layout.scale
         let frame = layout.frame(canvas: area.rect.rect)
         let header = layout.header(area)
-        let color = area.tint ?? palette.textMuted
         let offset = touch.offset(of: area.id)
         // As a tile: drawn at `draw` and shrunk whole when small.
         let draw = max(s, 0.5)
         let shrink = s / draw
         RoundedRectangle(cornerRadius: TileMetrics.corner * s)
-            .fill(color.opacity(0.06))
-            .strokeBorder(color.opacity(0.55), lineWidth: 1.5)
+            .fill(area.tint?.opacity(0.06) ?? .white.opacity(palette.colorScheme == .light ? 0.14 : 0.025))
+            .strokeBorder(palette.border, lineWidth: 1)
             .frame(width: frame.width, height: frame.height)
             .offset(offset)
             .position(x: frame.midX, y: frame.midY)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         HStack(spacing: TileMetrics.spacing * draw) {
-            Circle()
-                .fill(color)
-                .frame(width: 18 * draw, height: 18 * draw)
             Text(area.title)
                 .font(.system(size: TileMetrics.title * draw, weight: .semibold))
                 .foregroundStyle(palette.textPrimary)
                 .lineLimit(1)
+            if worktree != nil {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: TileMetrics.text * draw))
+                    .foregroundStyle(area.tint ?? palette.textMuted)
+            }
             if let summary {
                 Text(summary)
                     .font(.system(size: TileMetrics.text * draw))
@@ -404,7 +405,6 @@ private struct MapNote<Actions: View>: View {
         let draw = max(s, 0.5)
         let shrink = s / draw
         let lifted = touch.moving == note.id
-        let color = note.tint ?? palette.color("activity-orange") ?? .orange
         let shape = RoundedRectangle(cornerRadius: TileMetrics.corner / 2 * draw)
         VStack(alignment: .leading, spacing: TileMetrics.spacing / 2 * draw) {
             HStack(alignment: .top) {
@@ -427,8 +427,8 @@ private struct MapNote<Actions: View>: View {
         .padding(TileMetrics.padding / 2 * draw)
         .frame(width: frame.width / shrink, height: frame.height / shrink)
         .background(palette.surface, in: shape)
-        .overlay { shape.fill(color.opacity(0.16)).allowsHitTesting(false) }
-        .overlay { shape.strokeBorder(color.opacity(0.45), lineWidth: 1) }
+        .overlay { shape.fill(note.tint?.opacity(0.09) ?? .clear).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(palette.border, lineWidth: 1) }
         .scaleEffect(shrink, anchor: .topLeading)
         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
         .accessibilityElement(children: .contain)

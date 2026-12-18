@@ -1,19 +1,23 @@
 // Canvas notes (architecture 9.3): short texts on the canvas, drawn under the
-// nodes. A double click edits one; dragging moves it; the corner resizes it.
+// nodes as cards like theirs. A double click edits one; dragging moves it; its
+// edges resize it.
 // Its menu sends it to an agent of its area, recolors or removes it.
 
 import React, { useCallback, useMemo } from 'react'
 import { clientUi } from '@kernel/interaction'
-import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { notePanels, removeNote, sendNoteToAgent, updateNote } from '@client/host'
 import { agentPanelTitle, peekAgentPanels } from '@services/agents/client'
+import type { Point } from '@workspace/canvas/contract'
 import type { CanvasNote, NotePatch } from '@workspace/document/contract'
-import { worktreeColor, worktreePalette } from '@workspace/repository/contract'
 import { useDocument } from '../../../document'
-import { useTheme } from '../../../../workspace/repository/colors'
+import { useWorktreeColor } from '../../../../workspace/repository'
+import { NodeResizeOverlay } from '../NodeResizeOverlay'
+import { NODE_CORNER_RADIUS } from '../constants'
+import { FRAME_SHADOW } from '../emphasis'
 import { useCanvasViewStore } from '../context'
-import { endEditing, resizedRect, trackDrag, useItemEditing, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
+import { endEditing, moveDelta, pressesItem, startItemResize, trackMove, useItemEditing, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
+import { showItemMenu } from './itemMenu'
 
 const NOTE_MIN = { width: 120, height: 60 }
 
@@ -31,34 +35,23 @@ export function NotesLayer({ workspaceId, canvasId }: LayerProps): React.ReactEl
 
 function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }): React.ReactElement {
   const store = useCanvasViewStore()
-  const theme = useTheme()
   const offset = useMoveOffset(canvasId, 'note', note.id)
   const resizing = useItemGesture((s) => s.resizing?.kind === 'note' && s.resizing.id === note.id ? s.resizing.rect : null)
   const editing = useItemEditing('note', note.id)
   const rect = resizing ?? note.rect
-  const color = worktreeColor(note.color, theme) ?? 'var(--activity-orange)'
+  const color = useWorktreeColor(note.color)
 
   const patch = useCallback((next: NotePatch) => { updateNote(workspaceId, canvasId, note.id, next) }, [workspaceId, canvasId, note.id])
 
-  const startMove = useCallback((e: React.PointerEvent) => {
-    if (e.button !== 0 || editing) return
-    e.stopPropagation()
-    trackDrag(e, store.getState().zoomLevel, 'grabbing', (dx, dy) => {
-      useItemGesture.setState({ moving: { canvasId, areas: new Set(), notes: new Set([note.id]), dx, dy } })
-    }, (dx, dy, moved) => {
-      if (moved) patch({ rect: { origin: { x: note.rect.origin.x + dx, y: note.rect.origin.y + dy }, size: note.rect.size } })
+  const startMove = useCallback((e: React.MouseEvent) => {
+    if (!pressesItem(e)) return
+    let by: Point = { x: 0, y: 0 }
+    trackMove(e, store.getState().zoomLevel, (delta, snap) => {
+      by = moveDelta(note.rect.origin, delta, snap)
+      useItemGesture.setState({ moving: { canvasId, areas: new Set(), notes: new Set([note.id]), dx: by.x, dy: by.y } })
+    }, (keep) => {
+      if (keep) patch({ rect: { origin: { x: note.rect.origin.x + by.x, y: note.rect.origin.y + by.y }, size: note.rect.size } })
       useItemGesture.setState({ moving: null })
-    })
-  }, [editing, store, canvasId, note.id, note.rect, patch])
-
-  const startResize = useCallback((e: React.PointerEvent) => {
-    if (e.button !== 0) return
-    e.stopPropagation()
-    trackDrag(e, store.getState().zoomLevel, 'nwse-resize', (dx, dy) => {
-      useItemGesture.setState({ resizing: { canvasId, kind: 'note', id: note.id, rect: resizedRect(note.rect, dx, dy, NOTE_MIN) } })
-    }, (dx, dy, moved) => {
-      if (moved) patch({ rect: resizedRect(note.rect, dx, dy, NOTE_MIN) })
-      useItemGesture.setState({ resizing: null })
     })
   }, [store, canvasId, note.id, note.rect, patch])
 
@@ -66,45 +59,41 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
     if (endEditing('note', note.id) && text !== note.text) patch({ text })
   }, [note.text, note.id, patch])
 
-  const showMenu = useCallback(async () => {
+  const showNoteMenu = useCallback(async () => {
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
     const states = peekAgentPanels(workspaceId)
     const agents = notePanels(workspaceId, canvasId, note.id).filter((id) => states[id]?.present)
-    const items: ContextMenuItem[] = [
+    const picked = await showItemMenu((swatches) => [
       { id: 'edit', label: 'Edit' },
       {
+        id: 'send',
         label: 'Send to Agent',
         enabled: agents.length > 0 && note.text.trim().length > 0,
         submenu: agents.map((id) => ({ id: `send:${id}`, label: agentPanelTitle(doc?.panels[id]?.title ?? id, states[id]) })),
       },
-      {
-        label: 'Color',
-        submenu: [
-          { id: 'color:', label: 'Default', type: 'checkbox', checked: !note.color },
-          ...worktreePalette(theme).map(({ key }) => ({ id: `color:${key}`, label: key, type: 'checkbox' as const, checked: key === note.color })),
-        ],
-      },
+      { type: 'separator' },
+      swatches,
       { type: 'separator' },
       { id: 'remove', label: 'Remove Note' },
-    ]
-    const picked = await clientUi().showContextMenu(items)
+    ], { label: 'Note menu', color: note.color, onColor: (color) => patch({ color }) })
     if (!picked) return
     if (picked === 'edit') useItemGesture.getState().setEditing({ kind: 'note', id: note.id })
     else if (picked === 'remove') removeNote(workspaceId, canvasId, note.id)
-    else if (picked.startsWith('send:')) void sendNoteToAgent(workspaceId, canvasId, note.id, picked.slice(5))
-    else if (picked.startsWith('color:')) patch({ color: picked.slice(6) || null })
-  }, [workspaceId, canvasId, note.id, note.text, note.color, theme, patch])
+    else if (picked.startsWith('send:') && !(await sendNoteToAgent(workspaceId, canvasId, note.id, picked.slice(5)))) {
+      clientUi().showError('Could not send the note to the agent')
+    }
+  }, [workspaceId, canvasId, note.id, note.text, note.color, patch])
 
-  const ref = useItemMenu<HTMLDivElement>(showMenu)
+  const ref = useItemMenu<HTMLDivElement>(showNoteMenu)
 
   return (
     <div
       ref={ref}
       data-canvas-item="note"
       data-canvas-note-id={note.id}
-      onPointerDown={startMove}
+      onMouseDown={startMove}
       onDoubleClick={() => useItemGesture.getState().setEditing({ kind: 'note', id: note.id })}
-      className="flex flex-col text-[13px] leading-snug select-none"
+      className="flex flex-col text-[13px] leading-normal select-none"
       style={{
         position: 'absolute',
         left: rect.origin.x + (offset?.dx ?? 0),
@@ -112,11 +101,11 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
         width: rect.size.width,
         height: rect.size.height,
         zIndex: 900,
-        padding: '10px 12px',
-        borderRadius: 8,
-        border: `1px solid color-mix(in srgb, ${color} 45%, transparent)`,
-        background: `color-mix(in srgb, ${color} 16%, var(--surface-1))`,
-        boxShadow: '0 1px 3px rgb(0 0 0 / 0.15)',
+        padding: '11px 13px',
+        borderRadius: NODE_CORNER_RADIUS,
+        border: 'var(--hairline) solid var(--border-subtle)',
+        background: color ? `color-mix(in srgb, ${color} 9%, var(--surface-1))` : 'var(--surface-1)',
+        boxShadow: FRAME_SHADOW,
         cursor: editing ? 'text' : 'grab',
         color: 'var(--text-primary)',
       }}
@@ -125,7 +114,6 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
         <textarea
           autoFocus
           defaultValue={note.text}
-          onPointerDown={(e) => e.stopPropagation()}
           onBlur={(e) => commitText(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') endEditing('note', note.id)
@@ -141,9 +129,8 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
         </div>
       )}
       {note.author && <div className="shrink-0 pt-1 text-[11px] text-muted truncate">{note.author}</div>}
-      <div
-        onPointerDown={startResize}
-        style={{ position: 'absolute', right: -4, bottom: -4, width: 14, height: 14, cursor: 'nwse-resize' }}
+      <NodeResizeOverlay
+        onResizeStart={(e, edge) => startItemResize(e, edge, store, { canvasId, kind: 'note', id: note.id, rect: note.rect }, NOTE_MIN, (next) => patch({ rect: next }))}
       />
     </div>
   )

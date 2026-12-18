@@ -675,6 +675,10 @@ that contains its center (`areaAt`, `areaOfNode`). Areas may nest.
   (its inherited checkout, 9.5). A panel moved in keeps its own: records are
   state, never commands (5), and its tint shows the difference. The area
   draws in its worktree's color; removing the worktree unbinds the area.
+- An area is drawn as a floor, not a panel: a raised, lightly tinted surface
+  with a hairline border. A note is a card with a panel's frame. Both are
+  plain until they have a color. An area's header switches its worktree with
+  the control of a terminal's tab (`WorktreeSwitch`).
 - An area's header shows its title, the agents in it and the lines their
   agents changed, and opens a review scoped to the area: the recorded edits
   of the panels in it and, with a worktree, every edit recorded in that

@@ -15,6 +15,11 @@ function contains(r: Rect, p: Point): boolean {
 
 const size = (r: Rect) => r.size.width * r.size.height
 
+/** Areas in drawing order: larger ones first, so a nested area is on top. */
+export function largestFirst<A extends AreaLike>(areas: readonly A[]): A[] {
+  return [...areas].sort((a, b) => size(b.rect) - size(a.rect))
+}
+
 /** The smallest area that contains `point`, or null. Ties go to the area
  *  listed last (the newer one). */
 export function areaAt<A extends AreaLike>(areas: Iterable<A>, point: Point, except?: string): A | null {

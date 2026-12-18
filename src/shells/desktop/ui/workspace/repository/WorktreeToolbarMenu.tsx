@@ -15,7 +15,7 @@ import { useRuntime } from '../../kernel/rpc'
 import { errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { FloatingLayer, Icon, MoreButton, Spinner, Tooltip, anchorScale, useDismissableLayer } from '../../kernel/interaction'
-import { isLiveWorktree, worktreeColor, worktreePalette, type JoinedWorktree, type PrStatusResult } from '@workspace/repository/contract'
+import { isLiveWorktree, worktreeColor, type JoinedWorktree, type PrStatusResult } from '@workspace/repository/contract'
 import type { WorktreeLaunchType } from '@workspace/repository/client'
 import { AttachedFlyout, isTextEntry, useHoverIntent } from '../../kernel/interaction'
 import { useRepositoryUi } from './context'
@@ -24,6 +24,7 @@ import { useGitStatus } from './gitStatus'
 import { useWorktrees } from './worktrees'
 import { useParallelWork, runWorktreeContextMenu, type CardCallbacks } from './parallelWork'
 import { useWorktreeStatuses, humanStatus } from './worktreeStatuses'
+import { ColorSwatches } from './ColorSwatches'
 import { useTheme } from './colors'
 
 type PrStatus = PrStatusResult
@@ -598,22 +599,8 @@ const WorktreeRow: React.FC<{
       )}
 
       {recoloring && (
-        <div className="flex items-center gap-1.5 flex-wrap mt-1 pl-5 pr-1">
-          {worktreePalette(theme).map(({ key, color: c }) => (
-            <Tooltip key={key} label={key}>
-            <button
-              aria-label={key}
-              disabled={disabled}
-              onClick={(e) => { e.stopPropagation(); cb.onRecolor(key); setRecoloring(false) }}
-              className="w-3.5 h-3.5 rounded-full transition-transform hover:scale-110"
-              style={{
-                backgroundColor: c,
-                outline: key === wt.color ? '2px solid var(--text-primary)' : 'none',
-                outlineOffset: 1,
-              }}
-            />
-            </Tooltip>
-          ))}
+        <div className="mt-1 pl-5 pr-1">
+          <ColorSwatches value={wt.color} disabled={disabled} onPick={(key) => { cb.onRecolor(key); setRecoloring(false) }} />
         </div>
       )}
     </div>

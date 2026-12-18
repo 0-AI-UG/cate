@@ -5,12 +5,18 @@
 
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
-import { snapScalar, CANVAS_GRID_SIZE, type Rect } from '@workspace/canvas/contract'
+import type { MenuAnchor } from '@kernel/interaction/contract'
+import { snapToGrid, type Point, type Rect, type Size } from '@workspace/canvas/contract'
 import { pinDocumentCursor } from '../../drag'
 import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { useCanvasViewStore } from '../context'
 import { releaseCanvasFocus } from '../focus'
+import { startEdgeResize } from '../edgeResize'
+import type { ResizeEdge } from '../parts/resizeEdge'
+import type { CanvasViewStore } from '../store'
+import { canvasSetting } from '../settings'
+import { handToolPanShouldWin } from '../uiState'
 
 export type CanvasItemKind = 'area' | 'note'
 
@@ -41,50 +47,87 @@ export function useMoveOffset(canvasId: string, kind: CanvasItemKind, id: string
   return dx === null || dy === null ? null : { dx, dy }
 }
 
-/** Tracks a left-button drag from `e`, in canvas units at `zoom`, snapped to
- *  the grid. `onMove` runs each frame the pointer moved; `onEnd` once, with
- *  whether it moved at all (a press without movement is a click). */
-export function trackDrag(
-  e: React.PointerEvent,
+/** A left press that moves or resizes an item: never the canvas's own (its
+ *  marquee), unless the hand tool pans. Presses on the item's controls and
+ *  text are theirs. */
+export function pressesItem(e: React.MouseEvent): boolean {
+  if (e.button !== 0 || handToolPanShouldWin(e)) return false
+  e.stopPropagation()
+  return !(e.target as HTMLElement).closest('button, input, textarea')
+}
+
+/** Moves an item with the mouse from a press, in canvas units. `snap` is
+ *  whether it lands on the grid: the snap setting, off while Alt is held.
+ *  `onEnd` runs once, with whether to keep the move: not after a press without
+ *  movement (a click), Escape or a window blur, as a panel's drag. */
+export function trackMove(
+  e: React.MouseEvent,
   zoom: number,
-  cursor: string,
-  onMove: (dx: number, dy: number) => void,
-  onEnd: (dx: number, dy: number, moved: boolean) => void,
+  onMove: (delta: Point, snap: boolean) => void,
+  onEnd: (keep: boolean) => void,
 ): void {
   const startX = e.clientX
   const startY = e.clientY
-  let moved = false
   let release: (() => void) | null = null
-  let last = { dx: 0, dy: 0 }
-  const delta = (ev: PointerEvent) => ({
-    dx: snapScalar((ev.clientX - startX) / zoom, CANVAS_GRID_SIZE),
-    dy: snapScalar((ev.clientY - startY) / zoom, CANVAS_GRID_SIZE),
-  })
-  const move = (ev: PointerEvent) => {
-    if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return
-    if (!moved) release = pinDocumentCursor(cursor, 'canvas-item')
-    moved = true
-    last = delta(ev)
-    onMove(last.dx, last.dy)
+  const move = (ev: MouseEvent) => {
+    if (!release && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return
+    release ??= pinDocumentCursor('grabbing', 'canvas-item')
+    onMove({ x: (ev.clientX - startX) / zoom, y: (ev.clientY - startY) / zoom }, canvasSetting('snapToGrid') && !ev.altKey)
   }
-  const end = () => {
-    window.removeEventListener('pointermove', move)
-    window.removeEventListener('pointerup', end)
-    window.removeEventListener('pointercancel', end)
+  const end = (keep: boolean) => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', drop)
+    window.removeEventListener('blur', cancel)
+    window.removeEventListener('keydown', onKeyDown, true)
     release?.()
-    onEnd(last.dx, last.dy, moved)
+    onEnd(keep && !!release)
   }
-  window.addEventListener('pointermove', move)
-  window.addEventListener('pointerup', end)
-  window.addEventListener('pointercancel', end)
+  const drop = () => end(true)
+  const cancel = () => end(false)
+  const onKeyDown = (ev: KeyboardEvent) => {
+    if (ev.key !== 'Escape') return
+    ev.preventDefault()
+    ev.stopImmediatePropagation()
+    cancel()
+  }
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', drop)
+  window.addEventListener('blur', cancel)
+  window.addEventListener('keydown', onKeyDown, true)
 }
 
-/** A rect resized from its bottom-right corner, never below `min`. */
-export function resizedRect(rect: Rect, dx: number, dy: number, min: { width: number; height: number }): Rect {
-  return {
-    origin: rect.origin,
-    size: { width: Math.max(min.width, rect.size.width + dx), height: Math.max(min.height, rect.size.height + dy) },
-  }
+/** How far an item at `origin` moves for a drag of `delta`. */
+export function moveDelta(origin: Point, delta: Point, snap: boolean): Point {
+  if (!snap) return delta
+  const to = snapToGrid({ x: origin.x + delta.x, y: origin.y + delta.y })
+  return { x: to.x - origin.x, y: to.y - origin.y }
+}
+
+/** Resizes an item from a `NodeResizeOverlay` press, as a node is
+ *  (`startEdgeResize`); `commit` gets the final rect. */
+export function startItemResize(
+  e: React.MouseEvent,
+  edge: ResizeEdge,
+  store: CanvasViewStore,
+  item: { canvasId: string; kind: CanvasItemKind; id: string; rect: Rect },
+  minSize: Size,
+  commit: (rect: Rect) => void,
+): void {
+  if (!pressesItem(e)) return
+  let last: Rect | null = null
+  startEdgeResize(e, edge, {
+    rect: item.rect,
+    minSize,
+    zoom: () => store.getState().zoomLevel,
+    preview: (rect) => {
+      last = rect
+      useItemGesture.setState({ resizing: { ...item, rect } })
+    },
+    commit: () => {
+      if (last) commit(last)
+      useItemGesture.setState({ resizing: null })
+    },
+  })
 }
 
 /** Whether `id` is being edited. While it is, no node of the canvas is
@@ -115,7 +158,7 @@ export function endEditing(kind: CanvasItemKind, id: string): boolean {
 
 /** A ref for an item's element that opens `show` when the canvas reports a
  *  right click on it (CANVAS_ITEM_MENU). */
-export function useItemMenu<T extends HTMLElement>(show: () => void | Promise<void>): React.RefObject<T> {
+export function useItemMenu<T extends HTMLElement>(show: (anchor?: MenuAnchor) => void | Promise<void>): React.RefObject<T> {
   const ref = useRef<T>(null)
   useEffect(() => {
     const el = ref.current

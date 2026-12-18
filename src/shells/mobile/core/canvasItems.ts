@@ -5,8 +5,8 @@
 import { createArea, createNote, moveArea, removeArea, removeNote, sendNoteToAgent, updateArea, updateNote } from '@client/host'
 import { openAreaChanges } from '@panels/review/client'
 import { documentStoreFor } from '@client/document'
-import { originCentredOn } from '@workspace/canvas/contract'
-import { AREA_SIZE, NOTE_SIZE, areaColorKey, areaHoldings, notePanels, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
+import { largestFirst, originCentredOn } from '@workspace/canvas/contract'
+import { AREA_SIZE, NOTE_SIZE, areaColorKey, areaHoldings, areaWorktree, notePanels, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Theme } from '@kernel/interaction/contract'
 import { worktreeColor } from '@workspace/repository/contract'
 import type { MobileCanvasArea, MobileCanvasNote, MobileCoreMethods } from '../contract'
@@ -30,9 +30,8 @@ const hex = (key: string | undefined, theme: Theme): string | null => {
 
 /** A canvas's areas (largest first) and notes, as the app draws them. */
 export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme: Theme): { areas: MobileCanvasArea[]; notes: MobileCanvasNote[] } {
-  const bySize = Object.values(canvas.areas).sort((a, b) => b.rect.size.width * b.rect.size.height - a.rect.size.width * a.rect.size.height)
   return {
-    areas: bySize.map((area) => {
+    areas: largestFirst(Object.values(canvas.areas)).map((area) => {
       const held = areaHoldings(doc, canvas.id, area.id)
       return {
       id: area.id,
@@ -40,7 +39,7 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
       rect: box(area.rect),
       color: hex(areaColorKey(doc, area), theme),
       colorKey: area.color ?? null,
-      worktreeId: area.worktreeId && doc.worktrees[area.worktreeId] ? area.worktreeId : null,
+      worktreeId: areaWorktree(doc, area) ?? null,
       panels: held.panels,
       holds: { nodes: held.nodes, notes: held.notes.map((note) => note.id), areas: held.areas },
     }

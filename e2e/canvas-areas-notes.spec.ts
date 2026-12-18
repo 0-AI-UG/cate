@@ -37,5 +37,21 @@ test('areas and notes are made, named and drawn on the canvas', async () => {
       expect.objectContaining({ text: 'Use the v2 API', origin: { x: 1200, y: 200 } }),
     ])
     await expect(page.locator('[data-canvas-note-id]')).toContainText('Use the v2 API')
+
+    await page.evaluate(() => window.__cateE2E!.runCanvasAction('zoomToFit'))
+    await page.waitForTimeout(600)
+    // Dragging the note moves it alone: no marquee, on the way or after.
+    const box = (await page.locator('[data-canvas-note-id]').boundingBox())!
+    await page.mouse.move(box.x + 40, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 100, box.y + box.height / 2 + 40, { steps: 5 })
+    await expect(page.locator('[data-canvas-marquee]')).toHaveCount(0)
+    await page.mouse.up()
+    await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().notes[0].origin)).not.toEqual({ x: 1200, y: 200 })
+
+    // The header's "⋯" offers the swatches; one colors the area.
+    await page.getByRole('button', { name: 'Area menu' }).click()
+    await page.locator('[data-context-menu]').getByRole('button', { name: 'blue', exact: true }).click()
+    await expect(page.locator('[data-context-menu]')).toHaveCount(0)
   } finally { await closeApp(app, { home }) }
 })
