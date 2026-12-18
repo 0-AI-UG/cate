@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '@kernel/log/contract'
 import { createDirLocks } from './files'
@@ -39,7 +40,7 @@ describe('skill copies', () => {
     await sync(TARGET, want({ demo: 'one' }))
     expect(files.get(DEMO)).toBe('one')
     expect(owned()).toEqual(['demo'])
-    expect(gitignores).toEqual([`${TARGET}/.cate`])
+    expect(gitignores).toEqual([path.join(TARGET, '.cate')])
     await sync(TARGET, want({ demo: 'two' }))
     expect(files.get(DEMO)).toBe('two')
     await sync(TARGET, want({}))

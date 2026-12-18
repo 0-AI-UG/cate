@@ -50,6 +50,10 @@ interface Span {
   end?: number
 }
 
+/** Linux stamps files with the time of its last clock tick, so a ctime can be
+ *  this much older than the write (ms, for the slowest usual tick). */
+const CTIME_LAG = process.platform === 'linux' ? 10 : 0
+
 /**
  * Change history per checkout in `<data>/agents/changes/<sha256(cwd)>.d/`.
  * When a span ends or a call completes, the checkout is snapshotted (`PatchHistory.snapshot`, its
@@ -214,7 +218,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
       const changedAt = await lstat(path.join(cwd, file.path)).then((s) => s.ctimeMs, () => undefined)
       // A deleted file, or one written again since, is known only to have
       // changed between the two snapshots.
-      const [from, to] = changedAt !== undefined && changedAt <= startedAt ? [changedAt, changedAt] : [since, startedAt]
+      const [from, to] = changedAt !== undefined && changedAt <= startedAt ? [changedAt, changedAt + CTIME_LAG] : [since, startedAt]
       const owners = open.filter((span) => span.start <= to && (span.end ?? Infinity) >= from)
       for (const span of owners) owned.set(span, [...owned.get(span) ?? [], owners.length > 1 ? { ...file, ambiguous: true } : file])
     }

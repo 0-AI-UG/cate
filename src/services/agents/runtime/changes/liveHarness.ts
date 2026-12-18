@@ -197,14 +197,14 @@ export async function createLiveChangeFixture(agentId: AgentId, baseEnv: Record<
           await writeFile(path.join(directory, 'hook-posts.json'), JSON.stringify(posts, null, 2), { mode: 0o600 })
           console.info(`[live agent changes] fixture retained: ${directory}`)
         }
-        else await rm(directory, { recursive: true, force: true })
+        else await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       },
     }
   } catch (error) {
     proxy.closeAllConnections()
     proxy.close()
     hooks.dispose()
-    await rm(directory, { recursive: true, force: true })
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     throw error
   }
 }
