@@ -641,8 +641,7 @@ testing the type name. The desktop draws it in
 `shells/desktop/ui/client/layout/canvas`, mounting nodes near the viewport
 only; culling disposes views, never sessions. The device's wallpaper (a
 bundled image or an upload the shell copies into `canvas-backgrounds/`) sits
-behind the grid as one composited layer that pan and zoom move by transform
-only, drifting a little like a distant backdrop.
+behind the grid and stays still while the canvas pans and zooms.
 
 On the desktop canvas each question has one home, and every gesture, menu and
 layer asks it (12.6):
