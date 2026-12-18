@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { applyOp } from './apply'
 import type { DocChange } from './ops'
-import { allStacks, canvasOf, canvasPanelOf, documentOrder, dockTargetOf, panelsInWindow, panelsOnCanvas, stacksIn, windowOf } from './selectors'
+import { allStacks, canvasOf, canvasPanelOf, documentOrder, dockTargetOf, panelsInWindow, panelsOnCanvas, windowOf } from './selectors'
 import { createDocument, type WorkspaceDocument } from './schema'
 import { DOCUMENT_FILE_VERSION, parseDocument, validateDocument } from './serialize'
 
@@ -81,9 +81,8 @@ describe('selectors', () => {
     expect(dockTargetOf(doc, 'a')).toBeNull()
   })
 
-  it('list stacks and the document order', () => {
+  it('lists stacks and the document order', () => {
     const doc = sample()
-    expect(stacksIn(doc, { canvasId: 'c1', nodeId: 'n1' }).map((s) => s.id)).toEqual(['sn1'])
     expect(allStacks(doc).map((s) => s.stack.id)).toEqual(['sn1', 'sn2'])
     expect(documentOrder(doc)).toEqual(['a', 'cv', 'w', 'cv2', 'x', 'y'])
   })

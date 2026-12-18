@@ -2,7 +2,7 @@
 
 import { dockPanels, dockStacks, type DockStack } from './dock'
 import type { CanvasDockRef } from './ops'
-import { docIndex, dockOf, placementOf } from './placement'
+import { docIndex, placementOf } from './placement'
 import type { CanvasId, PanelId, PanelRecord, WindowId, WorkspaceDocument } from './schema'
 
 type Doc = WorkspaceDocument
@@ -60,11 +60,6 @@ export function windowOf(doc: Doc, panelId: PanelId): WindowId | null {
   const canvasPanel = canvasPanelOf(doc, placement.dock.canvasId)
   const outer = canvasPanel ? placementOf(doc, canvasPanel.id) : null
   return outer?.kind === 'window' ? outer.windowId : null
-}
-
-/** The stacks of a canvas node's mini dock, in tree order. */
-export function stacksIn(doc: Doc, dock: CanvasDockRef): DockStack[] {
-  return dockStacks(dockOf(doc, dock))
 }
 
 /** Every canvas node stack in the document with its dock. */

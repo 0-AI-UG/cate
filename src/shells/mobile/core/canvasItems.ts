@@ -6,7 +6,7 @@ import { createArea, createNote, moveArea, removeArea, removeNote, sendNoteToAge
 import { openAreaChanges } from '@panels/review/client'
 import { documentStoreFor } from '@client/document'
 import { largestFirst, originCentredOn } from '@workspace/canvas/contract'
-import { AREA_SIZE, NOTE_SIZE, areaColorKey, areaHoldings, areaWorktree, notePanels, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
+import { AREA_SIZE, NOTE_SIZE, areaColorKey, areaHoldings, areaWorktree, notePanels, type CanvasItemKind, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Theme } from '@kernel/interaction/contract'
 import { worktreeColor } from '@workspace/repository/contract'
 import type { MobileCanvasArea, MobileCanvasNote, MobileCoreMethods } from '../contract'
@@ -33,16 +33,17 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
   return {
     areas: largestFirst(Object.values(canvas.areas)).map((area) => {
       const held = areaHoldings(doc, canvas.id, area.id)
+      const heldIds = (kind: CanvasItemKind) => held.items.flatMap((held) => held.kind === kind ? [held.item.id] : [])
       return {
-      id: area.id,
-      title: area.title,
-      rect: box(area.rect),
-      color: hex(areaColorKey(doc, area), theme),
-      colorKey: area.color ?? null,
-      worktreeId: areaWorktree(doc, area) ?? null,
-      panels: held.panels,
-      holds: { nodes: held.nodes, notes: held.notes.map((note) => note.id), areas: held.areas },
-    }
+        id: area.id,
+        title: area.title,
+        rect: box(area.rect),
+        color: hex(areaColorKey(doc, area), theme),
+        colorKey: area.color ?? null,
+        worktreeId: areaWorktree(doc, area) ?? null,
+        panels: held.panels,
+        holds: { nodes: held.nodes, notes: heldIds('note'), areas: heldIds('area') },
+      }
     }),
     notes: Object.values(canvas.notes).map((note) => ({
       id: note.id,

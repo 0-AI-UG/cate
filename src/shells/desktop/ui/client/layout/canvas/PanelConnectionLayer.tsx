@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { dockStacks, pairedRelations, relationCurve, relationEndKey, type DockNode, type PanelId, type Relation, type RelationEnd } from '@workspace/document/contract'
-import { panelConnectionCurvePath, type PanelConnectionCurve, type Rect } from '@workspace/canvas/contract'
+import { dockStacks, itemsOf, pairedRelations, relationCurve, relationEndKey, type DockNode, type PanelId, type Relation, type RelationEnd, type RelationRects } from '@workspace/document/contract'
+import { panelConnectionCurvePath, type PanelConnectionCurve } from '@workspace/canvas/contract'
 import { relationHighlight } from '@workspace/relations/contract'
 import {
   PanelRelationSelector,
@@ -14,7 +14,7 @@ import type { CanvasDragState } from './ports'
 import type { ViewNode } from './store'
 import { useCanvasView, useCanvasViewStore } from './context'
 import { useCanvasDrag } from './dragState'
-import { useItemGesture } from './items/gesture'
+import { liveItemRect, useItemGesture } from './items/gesture'
 
 interface RenderedConnection {
   relation: Relation
@@ -37,8 +37,7 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
   const selection = useCanvasView((state) => state.selection)
   const activeTabs = useClientState(workspaceId, (state) => state.activeTabs)
   const relationMap = useDocument(workspaceId, (doc) => doc.relations)
-  const areas = useDocument(workspaceId, (doc) => doc.canvases[canvasId]?.areas)
-  const notes = useDocument(workspaceId, (doc) => doc.canvases[canvasId]?.notes)
+  const canvas = useDocument(workspaceId, (doc) => doc.canvases[canvasId])
   const moving = useItemGesture((state) => state.moving)
   const resizing = useItemGesture((state) => state.resizing)
   const relations = useMemo(() => Object.values(relationMap), [relationMap])
@@ -64,21 +63,16 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
       for (const panelId of visiblePanelIds(node.dock, activeTabs)) panelToNode.set(panelId, renderedNode)
     }
 
-    // An area or note being moved or resized carries its lines along.
-    const itemRect = (kind: 'area' | 'note', id: string): Rect | undefined => {
-      const rect = (kind === 'area' ? areas : notes)?.[id]?.rect
-      if (!rect) return undefined
-      if (resizing?.kind === kind && resizing.id === id) return resizing.rect
-      const follows = moving?.canvasId === canvasId && (kind === 'area' ? moving.areas : moving.notes).has(id)
-      return follows ? { origin: { x: rect.origin.x + moving.dx, y: rect.origin.y + moving.dy }, size: rect.size } : rect
-    }
-    const rects = {
-      panel: (id: string) => {
+    const rects: RelationRects = {
+      panel: (id) => {
         const node = panelToNode.get(id)
         return node && { origin: node.origin, size: node.size }
       },
-      area: (id: string) => itemRect('area', id),
-      note: (id: string) => itemRect('note', id),
+      // An item being moved or resized carries its lines along.
+      item: (kind, id) => {
+        const rect = canvas && itemsOf(canvas, kind)[id]?.rect
+        return rect && liveItemRect({ moving, resizing }, canvasId, kind, id, rect)
+      },
     }
     // Panels sharing a node share its lines.
     const drawnEnd = (end: RelationEnd) => end.kind === 'panel' ? `node:${panelToNode.get(end.id)?.id}` : relationEndKey(end)
@@ -93,7 +87,7 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
       if (curve) byEnds.set(`${from} ${to}`, { relation, curve })
     }
     return { connections: [...byEnds.values()], panelToNode }
-  }, [activeTabs, areas, canvasId, ghosted, moving, nodes, notes, panelRelationsEnabled, relations, resizing, waypointPreview])
+  }, [activeTabs, canvas, canvasId, ghosted, moving, nodes, panelRelationsEnabled, relations, resizing, waypointPreview])
 
   // A selected node lights up what flows to and from each panel it shows
   // (relationHighlight, the walk every consumer uses); a hovered curve

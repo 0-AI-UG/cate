@@ -149,9 +149,6 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
     if (pick === 4) return { kind: 'removeArea', canvasId: canvas.id, id: areas.length ? rng.pick(areas) : 'no-such-area' }
     return { kind: 'removeNote', canvasId: canvas.id, id: notes.length ? rng.pick(notes) : 'no-such-note' }
   }
-  if (roll < 87 && detached.length) {
-    return { kind: 'closeWindow', windowId: rng.pick(detached).id }
-  }
   if (roll < 88) {
     const canvas = canvases.length ? rng.pick(canvases) : undefined
     const end = (): RelationEnd => {

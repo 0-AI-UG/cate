@@ -262,7 +262,7 @@ describe('PanelConnectionLayer', () => {
     expect(container.querySelector('[data-panel-connection-arrow="a"]')!.getAttribute('points')).toContain('300,50 ')
     expect(path('b')).toMatch(/^M 300 50 /)
     const before = path('a')
-    act(() => useItemGesture.setState({ moving: { canvasId: 'c', areas: new Set(), notes: new Set(['n']), dx: 0, dy: 80 } }))
+    act(() => useItemGesture.setState({ moving: { canvasId: 'c', items: new Set(['note:n']), dx: 0, dy: 80 } }))
     expect(path('a')).not.toBe(before)
     act(() => useItemGesture.setState({ moving: null }))
     expect(path('a')).toBe(before)

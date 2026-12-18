@@ -2,9 +2,10 @@
 // or any other format is rejected, never repaired or migrated.
 
 import { dockPanels, visitDock, type DockNode } from './dock'
+import { CANVAS_ITEM_KEYS, CANVAS_ITEM_KINDS, itemsOf } from './items'
 import { relationProblem, relationPairKey } from './relations'
 import { MAIN_WINDOW, type WorkspaceDocument } from './schema'
-import { checkArea, checkDock, checkNote, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect } from './validate'
+import { checkDock, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect, ITEM_CHECKS } from './validate'
 
 export const DOCUMENT_FILE_VERSION = 2
 
@@ -94,19 +95,17 @@ export function validateDocument(value: unknown): string | null {
     if (canvasPanels.has(record.canvasId!)) return `canvas ${record.canvasId} has two panels`
     canvasPanels.set(record.canvasId!, record.id)
   }
+  const canvasKeys = ['nodes', ...Object.values(CANVAS_ITEM_KEYS)] as const
   const seenNodes = new Set<string>()
   for (const [id, canvas] of Object.entries(doc.canvases)) {
-    if (!isObject(canvas) || canvas.id !== id || !isObject(canvas.nodes) || !isObject(canvas.areas) || !isObject(canvas.notes)
-      || Object.keys(canvas).length !== 4) return `canvas ${id} is malformed`
-    for (const [itemId, area] of Object.entries(canvas.areas)) {
-      const problem = checkArea(area)
-      if (problem) return `area ${itemId}: ${problem}`
-      if (area.id !== itemId) return `area ${itemId} is filed under the wrong key`
-    }
-    for (const [itemId, note] of Object.entries(canvas.notes)) {
-      const problem = checkNote(note)
-      if (problem) return `note ${itemId}: ${problem}`
-      if (note.id !== itemId) return `note ${itemId} is filed under the wrong key`
+    if (!isObject(canvas) || canvas.id !== id || !canvasKeys.every((key) => isObject(canvas[key]))
+      || Object.keys(canvas).length !== 1 + canvasKeys.length) return `canvas ${id} is malformed`
+    for (const kind of CANVAS_ITEM_KINDS) {
+      for (const [itemId, item] of Object.entries(itemsOf(canvas, kind))) {
+        const problem = ITEM_CHECKS[kind](item)
+        if (problem) return `${kind} ${itemId}: ${problem}`
+        if (item.id !== itemId) return `${kind} ${itemId} is filed under the wrong key`
+      }
     }
     if (!canvasPanels.has(id)) return `canvas ${id} has no canvas panel`
     for (const [nodeId, node] of Object.entries(canvas.nodes)) {

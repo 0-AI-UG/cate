@@ -5,7 +5,7 @@
 // last one. Compiled at the last moment, so edits made right before a submit
 // count.
 
-import { contextFlow, panelReference, relationContextMode, type FlowContent, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
+import { contextFlow, panelReference, relationContextMode, type FlowContent, type FlowEnd, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
 import { panelEnd, relationEndKey, type CanvasNote, type PanelRecord, type Relation } from '@workspace/document/contract'
 import type { AgentConversationMessage } from '../contract'
 
@@ -78,6 +78,9 @@ interface Item {
   rest?: string
 }
 
+/** An item before its content is read: without `load` it only has its mark. */
+interface FlowItem { mark: string; load(): Promise<Item> }
+
 type Delivered = Map<string, Pick<Item, 'heading' | 'mark' | 'parts'>>
 
 /** The parts after those already delivered, or null when nothing is new. */
@@ -139,26 +142,35 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
       : { heading: `From ${reference}`, parts: [], keep: 'start' }
   }
 
+  /** What flows from one end; null for a panel that is gone and for an empty
+   *  note. */
+  const sourceOf = (end: FlowEnd['end']): FlowItem | null => {
+    switch (end.kind) {
+      case 'note': {
+        const note = deps.document.note(end.id)
+        if (!note?.text.trim()) return null
+        const heading = `From a note${note.author ? ` by ${note.author}` : ''}:`
+        return { mark: note.text, load: async () => ({ heading, mark: note.text, parts: [note.text.trim()], keep: 'start', rest: 'cate canvas note list' }) }
+      }
+      case 'panel': {
+        const panel = deps.document.panel(end.id)
+        if (!panel) return null
+        // A title alone is no news: agents retitle their panels all the time.
+        const mark = deps.relationRole(panel.type)?.referenceDetail?.(panel) ?? ''
+        return { mark, load: async () => ({ mark, ...await panelItem(panel) }) }
+      }
+    }
+  }
+
   /** Everything that flows to the panel and where its own context goes, by
-   *  end. `load` reads the content; without it the items only carry marks. */
-  const itemsOf = (panelId: string): Map<string, { mark: string; load(): Promise<Item> }> => {
-    const items = new Map<string, { mark: string; load(): Promise<Item> }>()
+   *  end. */
+  const itemsOf = (panelId: string): Map<string, FlowItem> => {
+    const items = new Map<string, FlowItem>()
     if (!deps.relationsEnabled() || !deps.document.panel(panelId)) return items
     const relations = [...deps.document.relations()]
     for (const { end } of contextFlow(panelEnd(panelId), relations, 'in').ends) {
-      const key = `from ${relationEndKey(end)}`
-      if (end.kind === 'note') {
-        const note = deps.document.note(end.id)
-        if (!note?.text.trim()) continue
-        const heading = `From a note${note.author ? ` by ${note.author}` : ''}:`
-        items.set(key, { mark: note.text, load: async () => ({ heading, mark: note.text, parts: [note.text.trim()], keep: 'start', rest: 'cate canvas note list' }) })
-      } else {
-        const panel = deps.document.panel(end.id)
-        if (!panel) continue
-        // A title alone is no news: agents retitle their panels all the time.
-        const mark = deps.relationRole(panel.type)?.referenceDetail?.(panel) ?? ''
-        items.set(key, { mark, load: async () => ({ mark, ...await panelItem(panel) }) })
-      }
+      const source = sourceOf(end)
+      if (source) items.set(`from ${relationEndKey(end)}`, source)
     }
     for (const { end } of contextFlow(panelEnd(panelId), relations, 'out').ends) {
       const panel = end.kind === 'panel' ? deps.document.panel(end.id) : undefined

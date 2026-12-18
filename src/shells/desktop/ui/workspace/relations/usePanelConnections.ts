@@ -47,17 +47,23 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   const current = records[panel.id] ?? panel
   const transport = relationUiPort().useContextTransport(workspaceId, current)
   const canvases = useRelationCanvases(workspaceId)
-  const connected = useMemo(() => (enabled
-    ? contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in').ends.flatMap((source): ConnectedEnd[] => {
-      const key = relationEndKey(source.end)
-      if (source.end.kind === 'panel') {
-        const record = records[source.end.id]
-        return record ? [{ ...source, key, content: { panel: record } }] : []
+  const connected = useMemo(() => {
+    if (!enabled) return []
+    /** Null for a panel that is gone and for an empty note. */
+    const contentOf = (end: FlowEnd['end']): ConnectedEnd['content'] | null => {
+      switch (end.kind) {
+        case 'panel': return records[end.id] ? { panel: records[end.id] } : null
+        case 'note': {
+          const text = findNote({ canvases }, end.id)?.text.trim()
+          return text ? { note: text } : null
+        }
       }
-      const text = findNote({ canvases }, source.end.id)?.text.trim()
-      return text ? [{ ...source, key, content: { note: text } }] : []
+    }
+    return contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in').ends.flatMap((source): ConnectedEnd[] => {
+      const content = contentOf(source.end)
+      return content ? [{ ...source, key: relationEndKey(source.end), content }] : []
     })
-    : []), [canvases, enabled, panel.id, records, relationMap])
+  }, [canvases, enabled, panel.id, records, relationMap])
   const receivers = useMemo(() => (enabled
     ? flowPanels(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'out'), records)
     : []), [enabled, panel.id, records, relationMap])

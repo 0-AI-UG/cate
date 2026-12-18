@@ -8,16 +8,15 @@ import { clientUi } from '@kernel/interaction'
 import { documentStoreFor } from '@client/document'
 import { notePanels, removeNote, sendNoteToAgent, updateNote } from '@client/host'
 import { agentPanelTitle, peekAgentPanels } from '@services/agents/client'
-import type { Point } from '@workspace/canvas/contract'
-import type { CanvasNote, NotePatch } from '@workspace/document/contract'
+import { relationEndKey, type CanvasNote, type NotePatch, type RelationEnd } from '@workspace/document/contract'
 import { useDocument } from '../../../document'
-import { RelationCanvasProvider, RelationPort, useRelationUi } from '../../../../workspace/relations'
+import { relationEndAttribute, RelationCanvasProvider, RelationPort, useRelationUi } from '../../../../workspace/relations'
 import { useWorktreeColor } from '../../../../workspace/repository'
 import { NodeResizeOverlay } from '../NodeResizeOverlay'
 import { NODE_CORNER_RADIUS } from '../constants'
 import { FRAME_SHADOW } from '../emphasis'
 import { useCanvasViewStore } from '../context'
-import { endEditing, moveDelta, pressesItem, startItemResize, trackMove, useItemEditing, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
+import { endEditing, itemKey, pressesItem, startItemMove, startItemResize, useItemEditing, useItemGesture, useItemMenu, useLiveItemRect } from './gesture'
 import { showItemMenu } from './itemMenu'
 
 const NOTE_MIN = { width: 120, height: 60 }
@@ -36,24 +35,18 @@ export function NotesLayer({ workspaceId, canvasId }: LayerProps): React.ReactEl
 
 function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }): React.ReactElement {
   const store = useCanvasViewStore()
-  const offset = useMoveOffset(canvasId, 'note', note.id)
-  const resizing = useItemGesture((s) => s.resizing?.kind === 'note' && s.resizing.id === note.id ? s.resizing.rect : null)
+  const end: RelationEnd = { kind: 'note', id: note.id }
+  const rect = useLiveItemRect(canvasId, 'note', note.id, note.rect)
   const editing = useItemEditing('note', note.id)
-  const rect = resizing ?? note.rect
   const color = useWorktreeColor(note.color)
-  const targeted = useRelationUi((s) => s.dropTarget === `note:${note.id}`)
+  const targeted = useRelationUi((s) => s.dropTarget === relationEndKey(end))
 
   const patch = useCallback((next: NotePatch) => { updateNote(workspaceId, canvasId, note.id, next) }, [workspaceId, canvasId, note.id])
 
   const startMove = useCallback((e: React.MouseEvent) => {
     if (!pressesItem(e)) return
-    let by: Point = { x: 0, y: 0 }
-    trackMove(e, store.getState().zoomLevel, (delta, snap) => {
-      by = moveDelta(note.rect.origin, delta, snap)
-      useItemGesture.setState({ moving: { canvasId, areas: new Set(), notes: new Set([note.id]), dx: by.x, dy: by.y } })
-    }, (keep) => {
-      if (keep) patch({ rect: { origin: { x: note.rect.origin.x + by.x, y: note.rect.origin.y + by.y }, size: note.rect.size } })
-      useItemGesture.setState({ moving: null })
+    startItemMove(e, store, { canvasId, origin: note.rect.origin, items: new Set([itemKey('note', note.id)]) }, (by) => {
+      if (by) patch({ rect: { origin: { x: note.rect.origin.x + by.x, y: note.rect.origin.y + by.y }, size: note.rect.size } })
     })
   }, [store, canvasId, note.id, note.rect, patch])
 
@@ -93,13 +86,14 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
       ref={ref}
       data-canvas-item="note"
       data-canvas-note-id={note.id}
+      {...relationEndAttribute(end)}
       onMouseDown={startMove}
       onDoubleClick={() => useItemGesture.getState().setEditing({ kind: 'note', id: note.id })}
       className="group/note flex flex-col text-[13px] leading-normal select-none"
       style={{
         position: 'absolute',
-        left: rect.origin.x + (offset?.dx ?? 0),
-        top: rect.origin.y + (offset?.dy ?? 0),
+        left: rect.origin.x,
+        top: rect.origin.y,
         width: rect.size.width,
         height: rect.size.height,
         zIndex: 900,
@@ -135,7 +129,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
         onResizeStart={(e, edge) => startItemResize(e, edge, store, { canvasId, kind: 'note', id: note.id, rect: note.rect }, NOTE_MIN, (next) => patch({ rect: next }))}
       />
       <RelationCanvasProvider canvas={store}>
-        <RelationPort workspaceId={workspaceId} end={{ kind: 'note', id: note.id }} label="Drag to a terminal or an area to give it this note"
+        <RelationPort workspaceId={workspaceId} end={end} label="Drag to a terminal or an area to give it this note"
           style={{ left: '100%', top: '50%', zIndex: 20 }} className="opacity-0 focus-visible:opacity-100 group-hover/note:opacity-100" />
       </RelationCanvasProvider>
     </div>

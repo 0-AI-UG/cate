@@ -6,7 +6,7 @@ import { relationEndKey, type RelationEnd } from '@workspace/document/contract'
 import { Tooltip } from '../../kernel/interaction'
 import { useRelationsEnabled } from './host'
 import { useRelationUi } from './state'
-import { useConnectionDrag } from './useConnectionDrag'
+import { relationEndAttribute, useConnectionDrag } from './useConnectionDrag'
 
 export function RelationPort({ workspaceId, end, label, style, className = '' }: {
   workspaceId: string
@@ -27,7 +27,8 @@ export function RelationPort({ workspaceId, end, label, style, className = '' }:
           ref={button}
           type="button"
           aria-label={label}
-          {...(end.kind === 'area' ? { 'data-area-id': end.id, 'data-area-port': end.port } : {})}
+          // An area has no frame to drop on, only its ports.
+          {...(end.kind === 'area' ? relationEndAttribute(end) : {})}
           onPointerDown={begin}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => { event.preventDefault(); event.stopPropagation() }}

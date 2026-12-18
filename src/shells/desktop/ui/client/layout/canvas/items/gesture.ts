@@ -1,4 +1,4 @@
-// Live state of an area or note gesture on this client: what moves and by how
+// Live state of a canvas item's gesture on this client (an area, a note): what moves and by how
 // much, a rect being resized, and the item whose text is being edited. Moves
 // and resizes show here every frame and reach the document as one op at the
 // end (architecture 13.5).
@@ -10,6 +10,7 @@ import { snapToGrid, type Point, type Rect, type Size } from '@workspace/canvas/
 import { pinDocumentCursor } from '../../drag'
 import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
 import { clientStateFor, documentStoreFor } from '@client/document'
+import type { CanvasItemKind } from '@workspace/document/contract'
 import { useCanvasViewStore } from '../context'
 import { releaseCanvasFocus } from '../focus'
 import { startEdgeResize } from '../edgeResize'
@@ -18,11 +19,13 @@ import type { CanvasViewStore } from '../store'
 import { canvasSetting } from '../settings'
 import { handToolPanShouldWin } from '../uiState'
 
-export type CanvasItemKind = 'area' | 'note'
+/** One key per item of a canvas. */
+export const itemKey = (kind: CanvasItemKind, id: string): string => `${kind}:${id}`
 
 interface ItemGestureState {
-  /** Items following a move, and the move so far in canvas units. */
-  moving: { canvasId: string; areas: ReadonlySet<string>; notes: ReadonlySet<string>; dx: number; dy: number } | null
+  /** The items following a move (`itemKey`), and the move so far in canvas
+   *  units. */
+  moving: { canvasId: string; items: ReadonlySet<string>; dx: number; dy: number } | null
   resizing: { canvasId: string; kind: CanvasItemKind; id: string; rect: Rect } | null
   /** The item whose text (an area's title, a note's text) is being edited. */
   editing: { kind: CanvasItemKind; id: string } | null
@@ -36,15 +39,18 @@ export const useItemGesture = create<ItemGestureState>((set) => ({
   setEditing: (editing) => set({ editing }),
 }))
 
-/** The offset a moving item draws with. */
-export function useMoveOffset(canvasId: string, kind: CanvasItemKind, id: string): { dx: number; dy: number } | null {
-  const follows = (s: ItemGestureState) => {
-    const m = s.moving
-    return !!m && m.canvasId === canvasId && (kind === 'area' ? m.areas : m.notes).has(id)
-  }
-  const dx = useItemGesture((s) => follows(s) ? s.moving!.dx : null)
-  const dy = useItemGesture((s) => follows(s) ? s.moving!.dy : null)
-  return dx === null || dy === null ? null : { dx, dy }
+/** Where an item at `rect` shows while a gesture moves or resizes it. */
+export function liveItemRect({ moving, resizing }: Pick<ItemGestureState, 'moving' | 'resizing'>, canvasId: string, kind: CanvasItemKind, id: string, rect: Rect): Rect {
+  if (resizing?.kind === kind && resizing.id === id) return resizing.rect
+  if (moving?.canvasId !== canvasId || !moving.items.has(itemKey(kind, id))) return rect
+  return { origin: { x: rect.origin.x + moving.dx, y: rect.origin.y + moving.dy }, size: rect.size }
+}
+
+/** `liveItemRect` for one item, re-rendered only by its own gestures. */
+export function useLiveItemRect(canvasId: string, kind: CanvasItemKind, id: string, rect: Rect): Rect {
+  const moving = useItemGesture((s) => s.moving?.items.has(itemKey(kind, id)) ? s.moving : null)
+  const resizing = useItemGesture((s) => s.resizing?.kind === kind && s.resizing.id === id ? s.resizing : null)
+  return liveItemRect({ moving, resizing }, canvasId, kind, id, rect)
 }
 
 /** A left press that moves or resizes an item: never the canvas's own (its
@@ -56,11 +62,11 @@ export function pressesItem(e: React.MouseEvent): boolean {
   return !(e.target as HTMLElement).closest('button, input, textarea')
 }
 
-/** Moves an item with the mouse from a press, in canvas units. `snap` is
- *  whether it lands on the grid: the snap setting, off while Alt is held.
- *  `onEnd` runs once, with whether to keep the move: not after a press without
+/** Follows the mouse from a press, in canvas units. `snap` is whether the
+ *  item lands on the grid: the snap setting, off while Alt is held. `onEnd`
+ *  runs once, with whether to keep the move: not after a press without
  *  movement (a click), Escape or a window blur, as a panel's drag. */
-export function trackMove(
+function trackMove(
   e: React.MouseEvent,
   zoom: number,
   onMove: (delta: Point, snap: boolean) => void,
@@ -97,10 +103,31 @@ export function trackMove(
 }
 
 /** How far an item at `origin` moves for a drag of `delta`. */
-export function moveDelta(origin: Point, delta: Point, snap: boolean): Point {
+function moveDelta(origin: Point, delta: Point, snap: boolean): Point {
   if (!snap) return delta
   const to = snapToGrid({ x: origin.x + delta.x, y: origin.y + delta.y })
   return { x: to.x - origin.x, y: to.y - origin.y }
+}
+
+/** Moves an item at `origin` from a press (`pressesItem`), with everything in
+ *  `items` (`itemKey`). `onMove` gets the move so far; `onEnd` gets the whole
+ *  move, or null when it is not kept. */
+export function startItemMove(
+  e: React.MouseEvent,
+  store: CanvasViewStore,
+  { canvasId, origin, items }: { canvasId: string; origin: Point; items: ReadonlySet<string> },
+  onEnd: (by: Point | null) => void,
+  onMove?: (by: Point) => void,
+): void {
+  let by: Point = { x: 0, y: 0 }
+  trackMove(e, store.getState().zoomLevel, (delta, snap) => {
+    by = moveDelta(origin, delta, snap)
+    useItemGesture.setState({ moving: { canvasId, items, dx: by.x, dy: by.y } })
+    onMove?.(by)
+  }, (keep) => {
+    onEnd(keep ? by : null)
+    useItemGesture.setState({ moving: null })
+  })
 }
 
 /** Resizes an item from a `NodeResizeOverlay` press, as a node is

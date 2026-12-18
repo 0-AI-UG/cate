@@ -84,6 +84,15 @@ export interface CanvasNote {
   author?: string
 }
 
+/** The kinds of canvas item and each one's record: what a canvas holds besides
+ *  its nodes (`items.ts` handles them alike). */
+export interface CanvasItems {
+  area: CanvasArea
+  note: CanvasNote
+}
+export type CanvasItemKind = keyof CanvasItems
+export type CanvasItem = { [K in CanvasItemKind]: { kind: K; item: CanvasItems[K] } }[CanvasItemKind]
+
 /** A canvas: its nodes, placed with `workspace/canvas` geometry, its areas
  *  and its notes. */
 export interface CanvasModel {

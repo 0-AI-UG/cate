@@ -2,8 +2,9 @@
 // one way to tell ends apart, and the curve every client draws.
 
 import { areaPortRect, panelConnectionCurve, rectCenter, rectHolds, type PanelConnectionCurve, type Point, type Rect } from '@workspace/canvas/contract'
-import { canvasNodeOf, findArea, findNote } from './areas'
-import type { AreaId, NoteId, PanelId, Relation, RelationEnd, WorkspaceDocument } from './schema'
+import { canvasNodeOf, findArea } from './areas'
+import { findItem, itemsOf } from './items'
+import type { AreaId, CanvasItemKind, PanelId, Relation, RelationEnd, WorkspaceDocument } from './schema'
 
 export const panelEnd = (id: PanelId): RelationEnd => ({ kind: 'panel', id })
 
@@ -17,8 +18,7 @@ export function sameRelationEnd(a: RelationEnd, b: RelationEnd): boolean {
 }
 
 export function relationEndExists(doc: Pick<WorkspaceDocument, 'panels' | 'canvases'>, end: RelationEnd): boolean {
-  if (end.kind === 'panel') return !!doc.panels[end.id]
-  return end.kind === 'note' ? !!findNote(doc, end.id) : !!findArea(doc, end.id)
+  return end.kind === 'panel' ? !!doc.panels[end.id] : !!findItem(doc, end.kind, end.id)
 }
 
 /** One key per pair of ends and direction: the document holds one relation
@@ -27,13 +27,18 @@ export function relationPairKey({ from, to }: Pick<Relation, 'from' | 'to'>): st
   return `${relationEndKey(from)} ${relationEndKey(to)}`
 }
 
+/** Whether context can flow into an end of each kind in any document. Which
+ *  panels take it follows from their type, which the document does not know:
+ *  `newRelationProblem` (`workspace/relations`) adds that. */
+const RECEIVES: Record<RelationEnd['kind'], boolean> = { panel: true, note: false, area: true }
+
 /** What is wrong with a relation's ends in `doc`: an end that does not exist
  *  (`gone`), or ends that cannot be related in any document. */
 export function relationProblem(doc: Pick<WorkspaceDocument, 'panels' | 'canvases'>, { from, to }: Pick<Relation, 'from' | 'to'>): { code: 'gone' | 'rejected'; message: string } | null {
   const missing = [from, to].find((end) => !relationEndExists(doc, end))
   if (missing) return { code: 'gone', message: `${missing.kind} ${missing.id} is gone` }
   if (from.kind === to.kind && from.id === to.id) return { code: 'rejected', message: `a ${from.kind} cannot relate to itself` }
-  if (to.kind === 'note') return { code: 'rejected', message: 'nothing flows into a note' }
+  if (!RECEIVES[to.kind]) return { code: 'rejected', message: `nothing flows into a ${to.kind}` }
   return null
 }
 
@@ -52,7 +57,7 @@ export function endInsideArea(doc: WorkspaceDocument, end: RelationEnd, areaId: 
   const canvas = doc.canvases[found.canvasId]
   const at = end.kind === 'panel' ? canvasNodeOf(doc, end.id) : null
   const rect = end.kind === 'panel' ? (at?.canvas.id === canvas.id ? at.node.rect : undefined)
-    : (end.kind === 'note' ? canvas.notes : canvas.areas)[end.id]?.rect
+    : itemsOf(canvas, end.kind)[end.id]?.rect
   return !!rect && rectHolds(found.area.rect, rectCenter(rect))
 }
 
@@ -60,14 +65,13 @@ export function endInsideArea(doc: WorkspaceDocument, end: RelationEnd, areaId: 
  *  undefined for what it does not show. */
 export interface RelationRects {
   panel(id: PanelId): Rect | undefined
-  note(id: NoteId): Rect | undefined
-  area(id: AreaId): Rect | undefined
+  item(kind: CanvasItemKind, id: string): Rect | undefined
 }
 
 function endRect(end: RelationEnd, rects: RelationRects): Rect | undefined {
-  if (end.kind !== 'area') return rects[end.kind](end.id)
-  const area = rects.area(end.id)
-  return area && areaPortRect(area, end.port)
+  if (end.kind === 'panel') return rects.panel(end.id)
+  const rect = rects.item(end.kind, end.id)
+  return rect && end.kind === 'area' ? areaPortRect(rect, end.port) : rect
 }
 
 /** How far apart the two curves of ends related both ways pass, in canvas

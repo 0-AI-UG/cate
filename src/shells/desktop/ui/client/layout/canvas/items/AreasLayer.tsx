@@ -2,8 +2,8 @@
 // its header along the top. Dragging the header moves the area with what it
 // holds; its edges resize it; the header switches its worktree, and its menu
 // names, colors and removes it. Context flows into it by the port on its left
-// edge and out by the one on its right. What an area holds is derived from position,
-// so nothing here stores it.
+// edge and out by the one on its right. What an area holds is derived from
+// position, so nothing here stores it.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { clientUi } from '@kernel/interaction'
@@ -11,7 +11,7 @@ import type { MenuAnchor } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { moveArea, removeArea, updateArea } from '@client/host'
 import { agentPhase, type AgentPanelStates } from '@services/agents/contract'
-import { areaPortRect, largestFirst, type Point } from '@workspace/canvas/contract'
+import { areaPortRect, largestFirst } from '@workspace/canvas/contract'
 import { isReadyWorktree } from '@workspace/repository/contract'
 import { AREA_PORTS, areaColorKey, areaHoldings, areaWorktree, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
 import { useDocument } from '../../../document'
@@ -23,7 +23,7 @@ import { MoreButton, Tooltip } from '../../../../kernel/interaction'
 import { NodeResizeOverlay } from '../NodeResizeOverlay'
 import { useCanvasViewStore } from '../context'
 import { canMoveNode } from '../rules'
-import { endEditing, moveDelta, pressesItem, startItemResize, trackMove, useItemEditing, useItemGesture, useItemMenu, useMoveOffset } from './gesture'
+import { endEditing, itemKey, pressesItem, startItemMove, startItemResize, useItemEditing, useItemGesture, useItemMenu, useLiveItemRect } from './gesture'
 import { showItemMenu } from './itemMenu'
 import { openAreaChanges } from '@panels/review/client'
 
@@ -80,12 +80,8 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
     return out
   }, [panels]), sameStats)
 
-  const offset = useMoveOffset(canvasId, 'area', area.id)
-  const resizing = useItemGesture((s) => s.resizing?.kind === 'area' && s.resizing.id === area.id ? s.resizing.rect : null)
+  const rect = useLiveItemRect(canvasId, 'area', area.id, area.rect)
   const editing = useItemEditing('area', area.id)
-  const rect = resizing ?? area.rect
-  const x = rect.origin.x + (offset?.dx ?? 0)
-  const y = rect.origin.y + (offset?.dy ?? 0)
 
   // A worktree highlighted in the switch's menu tints the area while it is.
   const [previewId, setPreviewId] = useState<string | null>(null)
@@ -100,18 +96,15 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
     const held = areaHoldings(doc, canvasId, area.id)
     const view = store.getState()
     const nodes = held.nodes.filter((id) => canMoveNode(view.nodes[id]))
-    let by: Point = { x: 0, y: 0 }
-    trackMove(e, view.zoomLevel, (delta, snap) => {
-      by = moveDelta(area.rect.origin, delta, snap)
-      useItemGesture.setState({ moving: { canvasId, areas: new Set([area.id, ...held.areas]), notes: new Set(held.notes.map((n) => n.id)), dx: by.x, dy: by.y } })
+    const items = new Set([itemKey('area', area.id), ...held.items.map(({ kind, item }) => itemKey(kind, item.id))])
+    startItemMove(e, store, { canvasId, origin: area.rect.origin, items }, (by) => {
+      if (by) moveArea(workspaceId, canvasId, area.id, by, (id) => canMoveNode(store.getState().nodes[id]))
+      store.getState().clearPreview()
+    }, (by) => {
       store.getState().previewRects(nodes.map((id) => {
         const r = doc.canvases[canvasId].nodes[id].rect
         return { nodeId: id, rect: { origin: { x: r.origin.x + by.x, y: r.origin.y + by.y }, size: r.size } }
       }))
-    }, (keep) => {
-      if (keep) moveArea(workspaceId, canvasId, area.id, by, (id) => canMoveNode(store.getState().nodes[id]))
-      store.getState().clearPreview()
-      useItemGesture.setState({ moving: null })
     })
   }, [workspaceId, canvasId, area.id, area.rect, store])
 
@@ -146,7 +139,7 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
     <div
       data-canvas-area-id={area.id}
       style={{
-        position: 'absolute', left: x, top: y, width: rect.size.width, height: rect.size.height, zIndex: 10 + z,
+        position: 'absolute', left: rect.origin.x, top: rect.origin.y, width: rect.size.width, height: rect.size.height, zIndex: 10 + z,
         border: 'var(--hairline) solid var(--border-subtle)', borderRadius: AREA_CORNER_RADIUS, pointerEvents: 'none',
         background: color
           ? `color-mix(in srgb, ${color} 6%, var(--canvas-bg))`
@@ -196,7 +189,7 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
     {/* Above the connections, so a port with lines can still be pressed. */}
     <RelationCanvasProvider canvas={store}>
       {AREA_PORTS.map((port) => {
-        const { origin } = areaPortRect({ origin: { x, y }, size: rect.size }, port)
+        const { origin } = areaPortRect(rect, port)
         return (
           <RelationPort key={port} workspaceId={workspaceId} end={{ kind: 'area', id: area.id, port }} label={PORT_LABELS[port]}
             style={{ left: origin.x, top: origin.y, zIndex: 600 }} />

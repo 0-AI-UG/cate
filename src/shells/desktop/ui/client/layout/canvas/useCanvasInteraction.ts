@@ -47,7 +47,7 @@ interface CanvasInteractionHandlers {
 }
 
 /** Sent to a `[data-canvas-item]` element (an area header, a note) that was
- *  right-clicked without dragging; `detail` is the click's window point. */
+ *  right-clicked without dragging. */
 export const CANVAS_ITEM_MENU = 'cate:canvas-item-menu'
 
 export function useCanvasInteraction(
@@ -699,7 +699,7 @@ export function useCanvasInteraction(
           const target = e.target as HTMLElement
           // An area header or a note shows its own menu (CANVAS_ITEM_MENU).
           const item = target.closest('[data-canvas-item]')
-          if (item) item.dispatchEvent(new CustomEvent(CANVAS_ITEM_MENU, { detail: { x: e.clientX, y: e.clientY } }))
+          if (item) item.dispatchEvent(new CustomEvent(CANVAS_ITEM_MENU))
           const isOnInteractive = target.closest('[data-node-id]') !== null || item !== null
           if (!isOnInteractive) {
             const rect = canvasRef.current?.getBoundingClientRect()

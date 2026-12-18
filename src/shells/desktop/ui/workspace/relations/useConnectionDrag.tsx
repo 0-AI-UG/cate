@@ -73,19 +73,22 @@ function port(rect: Rect, side: PanelConnectionSide, zoom: number): Point {
   return { x: rect.right + offset, y: c.y }
 }
 
+/** Marks the element a connection to `end` is dropped on and drawn from: an
+ *  item's frame, or an area's port. Panels are found by their node. */
+export const relationEndAttribute = (end: RelationEnd) => ({ 'data-relation-end': JSON.stringify(end) })
+
 /** The element a connection is dragged from: the node's handle layer or the
- *  note around the port, else the port itself. */
+ *  marked frame around the port, else the port itself. */
 export const frameOf = (el: HTMLElement): HTMLElement =>
-  el.closest<HTMLElement>('[data-panel-connection-handles-for], [data-canvas-note-id]') ?? el
+  el.closest<HTMLElement>('[data-panel-connection-handles-for], [data-relation-end]') ?? el
 
 const pointRect = (p: Point): Rect => ({ left: p.x, top: p.y, right: p.x, bottom: p.y, width: 0, height: 0 })
 
 /** The end an element on the canvas stands for, or null. */
-function endOf(el: HTMLElement): DropTarget['end'] | null {
-  const { nodeId, activePanelId, canvasNoteId, areaPort, areaId } = el.dataset
+function endOf(el: HTMLElement): RelationEnd | null {
+  const { nodeId, activePanelId, relationEnd } = el.dataset
   if (nodeId && activePanelId) return panelEnd(activePanelId)
-  if (canvasNoteId) return { kind: 'note', id: canvasNoteId }
-  return areaId && (areaPort === 'in' || areaPort === 'out') ? { kind: 'area', id: areaId, port: areaPort } : null
+  return relationEnd ? JSON.parse(relationEnd) as RelationEnd : null
 }
 
 /** What under the pointer on this canvas the connection may end on
@@ -93,7 +96,7 @@ function endOf(el: HTMLElement): DropTarget['end'] | null {
 function targetAt(workspaceId: string, source: RelationEnd, x: number, y: number, canvasRoot: HTMLElement | null, zoom: number): DropTarget | null {
   const slop = TARGET_SLOP * zoom
   let best: (DropTarget & { z: number }) | null = null
-  for (const el of document.querySelectorAll<HTMLElement>('[data-node-id][data-active-panel-id], [data-canvas-note-id], [data-area-port]')) {
+  for (const el of document.querySelectorAll<HTMLElement>('[data-node-id][data-active-panel-id], [data-relation-end]')) {
     if (canvasRoot && el.closest('[data-canvas-container]') !== canvasRoot) continue
     const end = endOf(el)
     if (!end) continue

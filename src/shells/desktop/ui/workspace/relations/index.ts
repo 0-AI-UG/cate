@@ -2,6 +2,7 @@
 
 export { PanelRelationHandle } from './PanelRelationHandle'
 export { RelationPort } from './RelationPort'
+export { relationEndAttribute } from './useConnectionDrag'
 export { PanelRelationSelector } from './PanelRelationSelector'
 export { usePanelConnections, type ConnectedEnd, type PanelConnectionsState } from './usePanelConnections'
 export { connectMenuItems, runConnectMenuItem } from './connectPanel'

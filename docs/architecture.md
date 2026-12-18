@@ -668,7 +668,7 @@ only, drifting a little like a distant backdrop.
 rectangle of a canvas with an optional color and worktree, kept in the
 document with the canvas and removed with it. What is in an area is derived
 from position, never stored: a node or note belongs to the smallest area
-that contains its center (`areaAt`, `areaOfNode`). Areas may nest.
+that contains its center (`areaAt`, `areaOfRect`). Areas may nest.
 
 - Moving an area moves the nodes, notes and areas inside it, as one batch.
 - A panel created inside an area bound to a worktree starts in that worktree
@@ -692,7 +692,14 @@ last write wins. A note reaches agents as context through the lines drawn from
 it (9.7), wherever it sits, or is sent to one as its prompt. Agents read and
 write notes with `cate canvas note`.
 
-Areas and notes are not panels: they have no session and sit in no dock.
+Areas and notes are not panels: they have no session and sit in no dock. They
+are the two kinds of **canvas item** (`CanvasItems`): a record with an id and a
+rect, kept on its canvas. What treats every kind alike (adding, patching,
+removing, undo, validation, zoom to fit, moving with an area, a line's place)
+takes the kind as a value and goes through the document contract's `items`.
+What differs per kind (ops, commands, how it is drawn, what it gives as
+context) stays code of its own, as a table or a switch over every kind, so the
+compiler names what a new kind lacks.
 
 On the desktop canvas each question has one home, and every gesture, menu and
 layer asks it (12.6):
@@ -786,7 +793,10 @@ anything by itself.
   Notes give and never receive. A port passes on everything that reaches it
   to everything it leads to, so n sources reach n panels through one port,
   and areas chain. A canvas and a surface take no part, except that a line
-  may be drawn to a surface while its type is being picked.
+  may be drawn to a surface while its type is being picked. The document itself
+  refuses a line into a kind of end that never receives (`relationProblem`),
+  so no mirror or saved file holds one; what depends on a panel's type needs
+  the panel types, which only this module sees (9.1), and is a change guard.
 - **Which way a line runs** (`relationBetween`) is the way it was drawn, or
   the only way it can. At a port it runs from left to right: into `in` from
   outside the area and on to what is inside, into `out` from inside and on to
@@ -1229,7 +1239,8 @@ shown, has one home; callers ask it and never re-derive it.
 | Rule | Home |
 |---|---|
 | A canvas node may move or resize | `canMoveNode` (9.3) |
-| Which area a node or note is in; what moves with an area | `areaAt`, `areaOfNode`, `areaContents` (`workspace/canvas`, 9.3) |
+| Which area a node or note is in; what moves with an area | `areaAt`, `areaOfRect`, `areaContents` (`workspace/canvas`, 9.3) |
+| The kinds of canvas item and what they share | `CanvasItems`, `canvasItems`, `itemsOf`, `findItem` (`workspace/document` contract, 9.3) |
 | What an area holds, its color, where a new area or note goes, whom a note goes to | `areaHoldings`, `areaColorKey`, `newAreaRect`, `newNoteRect`, `notePanels` (`workspace/document` contract, 9.3) |
 | The edits a client makes to areas and notes | `client/host` areas (12.4); `cate canvas note` for agents |
 | How a window's panels are arranged on this client | the window layout (`client/document`, 9.1) |

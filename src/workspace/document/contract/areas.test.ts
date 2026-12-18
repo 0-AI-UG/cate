@@ -145,9 +145,9 @@ describe('area membership', () => {
       { kind: 'addArea', canvasId: C, area: area('apart', 3000, 0, 400, 300) },
       { kind: 'addNote', canvasId: C, note: note('n1', 60, 200) },
       { kind: 'addNote', canvasId: C, note: note('n2', 3050, 50) })
-    expect(areaHoldings(doc, C, 'outer')).toEqual({ nodes: ['n1', 'n2'], panels: ['t1', 't2'], notes: [doc.canvases[C].notes.n1], areas: ['inner'] })
+    expect(areaHoldings(doc, C, 'outer')).toEqual({ nodes: ['n1', 'n2'], panels: ['t1', 't2'], items: [{ kind: 'area', item: doc.canvases[C].areas.inner }, { kind: 'note', item: doc.canvases[C].notes.n1 }] })
     expect(areaHoldings(doc, C, 'inner').panels).toEqual(['t1'])
-    expect(areaHoldings(doc, C, 'apart')).toEqual({ nodes: [], panels: [], notes: [doc.canvases[C].notes.n2], areas: [] })
+    expect(areaHoldings(doc, C, 'apart')).toEqual({ nodes: [], panels: [], items: [{ kind: 'note', item: doc.canvases[C].notes.n2 }] })
   })
 
   it('binds an area only while its worktree exists', () => {

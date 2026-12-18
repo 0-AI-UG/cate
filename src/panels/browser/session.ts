@@ -357,8 +357,6 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
     this.save()
   }
 
-  // ---- Ops ----------------------------------------------------------------
-
   /** Its open tabs, the active one marked. */
   override async flowContent(): Promise<FlowContent | null> {
     const tabs = this.state.tabs.filter((tab) => hasPage(tab.url))
@@ -366,6 +364,8 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
     const line = (tab: BrowserTab) => `${tab.id === this.state.activeTabId ? '*' : '-'} ${JSON.stringify(tab.title)} ${tab.url}`
     return { shows: 'its open tabs (* is the active one)', text: tabs.map(line).join('\n'), keep: 'start', rest: `cate browser tab list --panel ${this.panelId}` }
   }
+
+  // ---- Ops ----------------------------------------------------------------
 
   protected override readonly ops: OpHandlers<BrowserOp> = {
     navigate: async ({ input, tabId }) => { await this.navigateTab(tabId ?? this.state.activeTabId, input) },

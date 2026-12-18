@@ -88,11 +88,11 @@ const canvasPanelIdOf = (canvas: ActiveCanvas): string | null => {
 }
 
 /** An action on the active canvas's view store; hidden without a canvas. */
-function onCanvas(run: (canvas: ActiveCanvas) => void | Promise<void>): ActionBinding {
+function onCanvas(run: (canvas: ActiveCanvas, context: ActionContext) => void | Promise<void>): ActionBinding {
   return {
     run: (context) => {
       const canvas = activeCanvas(context)
-      if (canvas) return run(canvas)
+      if (canvas) return run(canvas, context)
     },
     enabled: (context) => !!activeCanvas(context),
   }
@@ -141,8 +141,8 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     zoomReset: onCanvas(({ store }) => store.getState().moveCamera({ zoom: 1 })),
     zoomToFit: onCanvas(({ store }) => store.getState().zoomToFit()),
     zoomToSelection: onCanvas(({ store }) => store.getState().zoomToSelection()),
-    newNote: { run: (context) => { const c = activeCanvas(context); if (c) addCanvasNote(c.workspaceId, c.canvasId, c.store, context.point) }, enabled: (context) => !!activeCanvas(context) },
-    newArea: { run: (context) => { const c = activeCanvas(context); if (c) addCanvasArea(c.workspaceId, c.canvasId, c.store, context.point) }, enabled: (context) => !!activeCanvas(context) },
+    newNote: onCanvas((c, { point }) => { addCanvasNote(c.workspaceId, c.canvasId, c.store, point) }),
+    newArea: onCanvas((c, { point }) => { addCanvasArea(c.workspaceId, c.canvasId, c.store, point) }),
     focusNext: onCanvas(({ store }) => { const s = store.getState(); const next = s.nextNode(); if (next) s.focusAndCenter(next) }),
     focusPrevious: onCanvas(({ store }) => { const s = store.getState(); const prev = s.previousNode(); if (prev) s.focusAndCenter(prev) }),
     autoLayout: onCanvas(({ store }) => store.getState().autoLayout()),

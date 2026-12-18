@@ -9,7 +9,9 @@ import {
   isPanelType,
   RELATION_SIDES,
   WORKTREE_STATUSES,
+  type CanvasItemKind,
   type Json,
+  type RelationEnd,
 } from './schema'
 
 type Problem = string | null
@@ -61,10 +63,17 @@ export function checkRecord(v: unknown): Problem {
 
 const isSide = (v: unknown) => (RELATION_SIDES as readonly unknown[]).includes(v)
 
+/** What an end of each kind must hold besides its kind and id. */
+const END_FIELDS: Record<RelationEnd['kind'], Record<string, (v: unknown) => boolean>> = {
+  panel: {},
+  note: {},
+  area: { port: (v) => (AREA_PORTS as readonly unknown[]).includes(v) },
+}
+
 function isRelationEnd(v: unknown): boolean {
-  if (!isObject(v) || !isId(v.id)) return false
-  if (v.kind === 'area') return (AREA_PORTS as readonly unknown[]).includes(v.port) && Object.keys(v).length === 3
-  return (v.kind === 'panel' || v.kind === 'note') && Object.keys(v).length === 2
+  if (!isObject(v) || !isId(v.id) || typeof v.kind !== 'string' || !Object.hasOwn(END_FIELDS, v.kind)) return false
+  const fields = Object.entries(END_FIELDS[v.kind as RelationEnd['kind']])
+  return Object.keys(v).length === 2 + fields.length && fields.every(([field, check]) => check(v[field]))
 }
 
 export function checkRelation(v: unknown): Problem {
@@ -88,41 +97,45 @@ export function checkWorktree(v: unknown): Problem {
   return null
 }
 
-/** Longest area title and note text a document keeps. */
-export const MAX_AREA_TITLE = 200
-export const MAX_NOTE_TEXT = 20_000
+/** Longest name (an area's title, a note's author) and note text a document
+ *  keeps. */
+const MAX_NAME = 200
+const MAX_NOTE_TEXT = 20_000
 
 const isText = (max: number) => (x: unknown) => typeof x === 'string' && x.length <= max
 const isColor = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 64
 
-export function checkArea(v: unknown): Problem {
+function checkArea(v: unknown): Problem {
   if (!isObject(v)) return 'area is not an object'
   if (!isId(v.id)) return 'area id is missing'
   if (!isRect(v.rect)) return 'area rect is not a rect'
-  if (!isText(MAX_AREA_TITLE)(v.title)) return 'area title is not a short string'
+  if (!isText(MAX_NAME)(v.title)) return 'area title is not a short string'
   if (!optional(v.color, isColor)) return 'area color is not a color'
   if (!optional(v.worktreeId, isId)) return 'area worktreeId is not an id'
   if (Object.keys(v).some((key) => !['id', 'rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area has unknown keys'
   return null
 }
 
-export function checkNote(v: unknown): Problem {
+function checkNote(v: unknown): Problem {
   if (!isObject(v)) return 'note is not an object'
   if (!isId(v.id)) return 'note id is missing'
   if (!isRect(v.rect)) return 'note rect is not a rect'
   if (!isText(MAX_NOTE_TEXT)(v.text)) return 'note text is not a string or too long'
   if (!optional(v.color, isColor)) return 'note color is not a color'
-  if (!optional(v.author, isText(MAX_AREA_TITLE))) return 'note author is not a short string'
+  if (!optional(v.author, isText(MAX_NAME))) return 'note author is not a short string'
   if (Object.keys(v).some((key) => !['id', 'rect', 'text', 'color', 'author'].includes(key))) return 'note has unknown keys'
   return null
 }
+
+/** The shape of each kind of canvas item. */
+export const ITEM_CHECKS: Record<CanvasItemKind, (v: unknown) => Problem> = { area: checkArea, note: checkNote }
 
 function checkAreaPatch(v: unknown): Problem {
   if (!isObject(v)) return 'patch is not an object'
   const p = v as AreaPatch
   if (Object.keys(p).some((key) => !['rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area patch has unknown keys'
   if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
-  if (!optional(p.title, isText(MAX_AREA_TITLE))) return 'patch title is not a short string'
+  if (!optional(p.title, isText(MAX_NAME))) return 'patch title is not a short string'
   if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   if (!optional(p.worktreeId, (x) => x === null || isId(x))) return 'patch worktreeId is not an id'
   return null
@@ -244,6 +257,9 @@ export function checkChange(v: unknown): Problem {
     case 'removeNote': return isId(c.canvasId) && isId(c.id) ? null : 'no note id'
     case 'setWorktree': return checkWorktree(c.worktree)
     case 'removeWorktree': return isId(c.id) ? null : 'no worktree id'
-    default: return `unknown change ${String((c as { kind?: unknown }).kind)}`
+    default: {
+      const unknown: never = c
+      return `unknown change ${String((unknown as { kind?: unknown }).kind)}`
+    }
   }
 }

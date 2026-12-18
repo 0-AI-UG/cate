@@ -2,10 +2,13 @@
 // and what an area holds. Membership comes from position (`workspace/canvas`
 // areas), never from a stored list.
 
-import { areaContents, areaOfRect, boundingRect, inflateRect, snapToGrid, type Point, type Rect } from '@workspace/canvas/contract'
+import { areaContents, areaOfRect, boundingRect, inflateRect, isWithinArea, snapToGrid, type Point, type Rect } from '@workspace/canvas/contract'
 import { dockPanels } from './dock'
+import { canvasItems, findItem, itemRectChange } from './items'
 import type { DocChange, PlaceTarget } from './ops'
-import type { AreaId, CanvasArea, CanvasId, CanvasModel, CanvasNode, CanvasNote, NodeId, NoteId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
+import { placementOf } from './placement'
+import { panelsOnCanvas } from './selectors'
+import type { AreaId, CanvasArea, CanvasId, CanvasItem, CanvasModel, CanvasNode, CanvasNote, NodeId, NoteId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
 
 type Doc = WorkspaceDocument
 
@@ -34,8 +37,7 @@ export function notePanels(doc: Doc, canvasId: CanvasId, noteId: NoteId): PanelI
   const note = canvas?.notes[noteId]
   if (!note) return []
   const area = areaOfRect(Object.values(canvas.areas), note.rect)
-  if (area) return areaHoldings(doc, canvasId, area.id).panels
-  return Object.values(canvas.nodes).flatMap((node) => dockPanels(node.dock))
+  return area ? areaHoldings(doc, canvasId, area.id).panels : panelsOnCanvas(doc, canvasId)
 }
 
 /** The palette key an area draws in: its bound worktree's color, else its
@@ -47,12 +49,10 @@ export function areaColorKey(doc: Pick<Doc, 'worktrees'>, area: CanvasArea): str
 
 /** The canvas node a panel is a tab of, or null for a panel not on a canvas. */
 export function canvasNodeOf(doc: Doc, panelId: PanelId): { canvas: CanvasModel; node: CanvasNode } | null {
-  for (const canvas of Object.values(doc.canvases)) {
-    for (const node of Object.values(canvas.nodes)) {
-      if (dockPanels(node.dock).includes(panelId)) return { canvas, node }
-    }
-  }
-  return null
+  const placement = placementOf(doc, panelId)
+  if (placement?.kind !== 'node') return null
+  const canvas = doc.canvases[placement.dock.canvasId]
+  return { canvas, node: canvas.nodes[placement.dock.nodeId] }
 }
 
 /** The area a panel sits in (its node's center), or null. */
@@ -64,17 +64,13 @@ export function areaOfPanel(doc: Doc, panelId: PanelId): { canvasId: CanvasId; a
 
 /** An area by id, on whichever canvas holds it. */
 export function findArea(doc: Pick<Doc, 'canvases'>, areaId: AreaId): { canvasId: CanvasId; area: CanvasArea } | null {
-  for (const canvas of Object.values(doc.canvases)) {
-    const area = canvas.areas[areaId]
-    if (area) return { canvasId: canvas.id, area }
-  }
-  return null
+  const found = findItem(doc, 'area', areaId)
+  return found && { canvasId: found.canvasId, area: found.item }
 }
 
 /** A note by id, on whichever canvas holds it. */
 export function findNote(doc: Pick<Doc, 'canvases'>, noteId: NoteId): CanvasNote | null {
-  for (const canvas of Object.values(doc.canvases)) if (canvas.notes[noteId]) return canvas.notes[noteId]
-  return null
+  return findItem(doc, 'note', noteId)?.item ?? null
 }
 
 /** The worktree an area is bound to, while that worktree exists. */
@@ -92,32 +88,30 @@ export function areaWorktreeAt(doc: Doc, at: PlaceTarget): WorktreeId | undefine
 export interface AreaHoldings {
   nodes: NodeId[]
   panels: PanelId[]
-  notes: CanvasNote[]
-  /** Areas nested inside it. */
-  areas: AreaId[]
+  /** The canvas items in it, nested areas among them. */
+  items: CanvasItem[]
 }
 
-/** What an area holds, nested areas included: the nodes, their panels, the
- *  notes and the nested areas. Empty for an unknown area. */
+/** What an area holds, through nested areas. Empty for an unknown area. */
 export function areaHoldings(doc: Doc, canvasId: CanvasId, areaId: AreaId): AreaHoldings {
   const canvas = doc.canvases[canvasId]
-  if (!canvas?.areas[areaId]) return { nodes: [], panels: [], notes: [], areas: [] }
+  if (!canvas?.areas[areaId]) return { nodes: [], panels: [], items: [] }
   const areas = Object.values(canvas.areas)
-  const nodes = areaContents(areas, areaId, Object.values(canvas.nodes)).items
-  const inside = areaContents(areas, areaId, Object.values(canvas.notes))
+  const { items: nodes, areas: nested } = areaContents(areas, areaId, Object.values(canvas.nodes))
   return {
     nodes: nodes.map((node) => node.id),
     panels: nodes.flatMap((node) => dockPanels(node.dock)),
-    notes: inside.items,
-    areas: inside.areas.map((area) => area.id),
+    items: canvasItems(canvas).filter(({ kind, item }) => kind === 'area'
+      ? nested.some((area) => area.id === item.id)
+      : isWithinArea(areas, areaOfRect(areas, item.rect), areaId)),
   }
 }
 
 const shifted = (r: Rect, dx: number, dy: number): Rect => ({ origin: { x: r.origin.x + dx, y: r.origin.y + dy }, size: r.size })
 
-/** The changes that move an area by (dx, dy) with what it holds (nested
- *  areas, nodes, notes), as one batch. `canMoveNode` leaves pinned nodes
- *  where they are. Empty for an unknown area or no movement. */
+/** The changes that move an area by `delta` with what it holds, as one batch.
+ *  `canMoveNode` leaves pinned nodes where they are. Empty for an unknown area
+ *  or no movement. */
 export function moveAreaChanges(
   doc: Doc,
   canvasId: CanvasId,
@@ -129,14 +123,9 @@ export function moveAreaChanges(
   const area = canvas?.areas[areaId]
   if (!area || (delta.x === 0 && delta.y === 0)) return []
   const held = areaHoldings(doc, canvasId, areaId)
-  const changes: DocChange[] = [{ kind: 'updateArea', canvasId, id: areaId, patch: { rect: shifted(area.rect, delta.x, delta.y) } }]
-  for (const id of held.areas) {
-    changes.push({ kind: 'updateArea', canvasId, id, patch: { rect: shifted(canvas.areas[id].rect, delta.x, delta.y) } })
-  }
+  const changes = [{ kind: 'area' as const, item: area }, ...held.items]
+    .map(({ kind, item }) => itemRectChange(canvasId, kind, item.id, shifted(item.rect, delta.x, delta.y)))
   const rects = held.nodes.filter(canMoveNode).map((nodeId) => ({ nodeId, rect: shifted(canvas.nodes[nodeId].rect, delta.x, delta.y) }))
   if (rects.length) changes.push({ kind: 'setNodeRects', canvasId, rects })
-  for (const note of held.notes) {
-    changes.push({ kind: 'updateNote', canvasId, id: note.id, patch: { rect: shifted(note.rect, delta.x, delta.y) } })
-  }
   return changes
 }
