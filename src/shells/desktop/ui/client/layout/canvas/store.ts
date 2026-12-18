@@ -481,6 +481,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       }
     }
 
+    /** Every instant camera move goes through here: a glide or zoom still
+     *  running would otherwise overwrite it on its next frame. */
+    const jumpCamera = (fields: Partial<CanvasViewState>) => {
+      cancelZoomAnim()
+      cancelOffsetAnim()
+      set(fields)
+    }
+
     const liveNodes = (): ViewNode[] => Object.values(get().nodes).filter((n) => n.animationState !== 'exiting')
     const liveBoxes = (): Record<NodeId, ViewNode> => {
       const out: Record<NodeId, ViewNode> = {}
@@ -512,18 +520,25 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       const fit = fitRects(rects, s.containerSize, 80, ZOOM_MAX, s.zoomLevel)
       return fit ?? { zoom: s.zoomLevel, offset: s.viewportOffset }
     }
-    const endTarget = (pending: PendingPanelTarget, keepOffset: boolean) => {
-      set(keepOffset
-        ? { pendingPanelTarget: null, zoomLevel: pending.prevZoom }
-        : { pendingPanelTarget: null, zoomLevel: pending.prevZoom, viewportOffset: pending.prevOffset })
+    /** Ends a target request: the camera goes back to where it was, or, at
+     *  that zoom, centres `spot` (a new node the creator places). */
+    const endTarget = (pending: PendingPanelTarget, spot?: Rect) => {
+      const zoom = pending.prevZoom
+      const { containerSize: cs } = get()
+      const offset = spot && cs.width > 0 && cs.height > 0
+        ? {
+            x: cs.width / 2 - (spot.origin.x + spot.size.width / 2) * zoom,
+            y: cs.height / 2 - (spot.origin.y + spot.size.height / 2) * zoom,
+          }
+        : pending.prevOffset
+      jumpCamera({ pendingPanelTarget: null, zoomLevel: zoom, viewportOffset: offset })
     }
     const finishNewTarget = (pending: PendingPanelTarget, point: Point, size: Size): NodeId | null => {
       if (pending.place) {
-        // The creator places and focuses the node, so the camera stays put.
-        endTarget(pending, true)
+        endTarget(pending, { origin: point, size })
         return pending.place(point, size)
       }
-      endTarget(pending, false)
+      endTarget(pending)
       pending.onSelected?.({ kind: 'new', point, size })
       return null
     }
@@ -549,12 +564,16 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         freeGhost: null,
         size: request.size,
         prevZoom: s.zoomLevel,
-        prevOffset: s.viewportOffset,
+        // Back to where a glide in progress was heading, not where it was.
+        prevOffset: offsetTarget ?? s.viewportOffset,
         onSelected: request.onSelected,
         onCancelled: request.onCancelled,
       }
       const camera = fitCamera(candidates, existingRects(pending))
-      set({ pendingPanelTarget: pending, zoomLevel: camera.zoom, viewportOffset: camera.offset })
+      // The request owns the camera until it ends: a peek in progress does
+      // not glide back over it.
+      peekOrigin = null
+      jumpCamera({ pendingPanelTarget: pending, zoomLevel: camera.zoom, viewportOffset: camera.offset })
       return true
     }
 
@@ -600,7 +619,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       setZoomAndOffset(zoom, offset) {
-        set({ zoomLevel: clampZoom(zoom), viewportOffset: offset, suppressAutoFocus: false })
+        jumpCamera({ zoomLevel: clampZoom(zoom), viewportOffset: offset, suppressAutoFocus: false })
       },
 
       setContainerSize(size) {
@@ -711,7 +730,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const canvas = document.getSnapshot().canvases[canvasId]
         const items = [...Object.values(canvas?.areas ?? {}), ...Object.values(canvas?.notes ?? {})].map((item) => item.rect)
         const fit = fitRects([...liveNodes().map((n) => n.rect), ...items], get().containerSize, 60, ZOOM_MAX)
-        if (fit) set({ zoomLevel: fit.zoom, viewportOffset: fit.offset })
+        if (fit) jumpCamera({ zoomLevel: fit.zoom, viewportOffset: fit.offset })
       },
 
       zoomToSelection() {
@@ -728,7 +747,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         // Cap a single node so a small panel is not blown up.
         const maxZoom = target.length === 1 ? Math.min(ZOOM_MAX, 1.5) : ZOOM_MAX
         const fit = fitRects(target.map((n) => n.rect), s.containerSize, 60, maxZoom)
-        if (fit) set({ zoomLevel: fit.zoom, viewportOffset: fit.offset })
+        if (fit) jumpCamera({ zoomLevel: fit.zoom, viewportOffset: fit.offset })
       },
 
       // --- Geometry ---
@@ -797,6 +816,9 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           focusEpoch: get().focusEpoch + 1,
         })
         clientState?.focus(activePanelOf(nodeId))
+        // An open target request frames the canvas itself; a reveal (the
+        // source panel the request came from) must not glide away from it.
+        if (get().pendingPanelTarget) return
         peekOrigin = null
         const offset = centerOn(get().nodes[nodeId])
         if (offset) get().animateViewportTo(offset)
@@ -1032,7 +1054,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const candidates = plan?.kind === 'pick' ? plan.candidates : []
         if (candidates.length === 0 && pending.existing.length === 0) return
         const camera = fitCamera(candidates, existingRects(pending))
-        set({ pendingPanelTarget: { ...pending, candidates, hoveredIndex: null }, zoomLevel: camera.zoom, viewportOffset: camera.offset })
+        jumpCamera({ pendingPanelTarget: { ...pending, candidates, hoveredIndex: null }, zoomLevel: camera.zoom, viewportOffset: camera.offset })
       },
 
       setFreeArmed(armed) {
@@ -1067,7 +1089,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       beginPanelTarget(request) {
         const previous = get().pendingPanelTarget
         if (previous) {
-          endTarget(previous, false)
+          endTarget(previous)
           if (!request.panelId || previous.panelId !== request.panelId) previous.onCancelled()
         }
         const size = request.size ?? panelDefaultSize(request.panelType)
@@ -1091,14 +1113,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       selectExistingPanelTarget(panelId) {
         const pending = get().pendingPanelTarget
         if (!pending?.existing.some((c) => c.panelId === panelId)) return
-        endTarget(pending, false)
+        endTarget(pending)
         pending.onSelected?.({ kind: 'existing', panelId })
       },
 
       cancelPanelTarget() {
         const pending = get().pendingPanelTarget
         if (!pending) return
-        endTarget(pending, false)
+        endTarget(pending)
         pending.onCancelled()
       },
 

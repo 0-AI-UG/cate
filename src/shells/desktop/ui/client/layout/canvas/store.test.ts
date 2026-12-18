@@ -20,7 +20,35 @@ function setup(options: { animate?: boolean } = {}) {
   return { store, document, clientState }
 }
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+/** Animation frames that run only when flushed, so a glide can overlap
+ *  whatever the test does next. */
+function manualFrames() {
+  let queue = new Map<number, FrameRequestCallback>()
+  let next = 0
+  let now = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    queue.set(++next, callback)
+    return next
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { queue.delete(id) })
+  return {
+    flush(max = 1000) {
+      for (let i = 0; i < max && queue.size > 0; i++) {
+        const due = queue
+        queue = new Map()
+        now += 16
+        for (const callback of due.values()) callback(now)
+      }
+    },
+  }
+}
+
+const camera = (store: ReturnType<typeof setup>['store']) => ({ zoom: store.getState().zoomLevel, offset: store.getState().viewportOffset })
 
 describe('canvas view store', () => {
   it('zooms to fit areas and notes along with the nodes', () => {
@@ -258,6 +286,95 @@ describe('canvas view store', () => {
     expect(onCancelled).toHaveBeenCalledOnce()
     expect(store.getState().zoomLevel).toBe(1.7)
     expect(store.getState().viewportOffset).toEqual({ x: 33, y: 44 })
+  })
+
+  describe('a panel target request, end to end', () => {
+    // Every way a request starts and ends. The panel that asked is revealed
+    // around it (a centring glide), before the request opens or while it is
+    // open, as client/host does it. While open, the request's framing holds and
+    // shows every choice; once ended, the camera is where it was heading
+    // before, or, for a spot the creator places, centred on that spot.
+    type Ending = 'new' | 'existing' | 'cancel'
+    const cases: { name: string; availability: 'new' | 'existing' | 'both'; creatorPlaces?: boolean; ending: Ending }[] = [
+      { name: 'creation, placed by the creator', availability: 'new', creatorPlaces: true, ending: 'new' },
+      { name: 'creation, made by the caller', availability: 'new', ending: 'new' },
+      { name: 'creation, cancelled', availability: 'new', ending: 'cancel' },
+      { name: 'selection', availability: 'existing', ending: 'existing' },
+      { name: 'selection, cancelled', availability: 'existing', ending: 'cancel' },
+      { name: 'selection and creation, picking a new spot', availability: 'both', ending: 'new' },
+      { name: 'selection and creation, picking a new spot the creator places', availability: 'both', creatorPlaces: true, ending: 'new' },
+      { name: 'selection and creation, picking an existing panel', availability: 'both', ending: 'existing' },
+      { name: 'selection and creation, cancelled', availability: 'both', ending: 'cancel' },
+    ]
+    const container = { width: 1000, height: 800 }
+    const zoom = 2
+    /** The offset that centres node a at `zoom`: where the reveal glides. */
+    const revealed = { x: container.width / 2 - 200 * zoom, y: container.height / 2 - 150 * zoom }
+
+    for (const reveal of ['before', 'while open'] as const) {
+      for (const flow of cases) {
+        it(`${flow.name}, source revealed ${reveal}`, () => {
+          const frames = manualFrames()
+          const { store } = setup()
+          store.getState().setZoomAndOffset(zoom, { x: 0, y: 0 })
+          if (reveal === 'before') store.getState().focusAndCenter('a')
+          const before = { zoom, offset: reveal === 'before' ? revealed : { x: 0, y: 0 } }
+
+          const place = vi.fn(() => 'new-node')
+          const onSelected = vi.fn()
+          const onCancelled = vi.fn()
+          expect(store.getState().beginPanelTarget({
+            panelType: 'review',
+            availability: flow.availability,
+            existing: flow.availability === 'new' ? [] : [{ panelId: 'pb', title: 'b' }],
+            size: { width: 400, height: 300 },
+            ...(flow.creatorPlaces ? { place } : {}),
+            onSelected,
+            onCancelled,
+          })).toBe(true)
+          const fitted = camera(store)
+          if (reveal === 'while open') store.getState().focusAndCenter('a')
+          frames.flush()
+
+          // Open: the framing holds and every choice is on screen.
+          const pending = store.getState().pendingPanelTarget!
+          expect(camera(store)).toEqual(fitted)
+          const choices = [
+            ...pending.candidates.map((c) => ({ origin: c.point, size: c.size })),
+            ...pending.existing.map((c) => store.getState().nodes[c.nodeId].rect),
+          ]
+          expect(choices.length).toBeGreaterThan(0)
+          for (const choice of choices) {
+            const tl = store.getState().canvasToView(choice.origin)
+            const br = store.getState().canvasToView({ x: choice.origin.x + choice.size.width, y: choice.origin.y + choice.size.height })
+            expect(tl.x).toBeGreaterThanOrEqual(0)
+            expect(tl.y).toBeGreaterThanOrEqual(0)
+            expect(br.x).toBeLessThanOrEqual(container.width)
+            expect(br.y).toBeLessThanOrEqual(container.height)
+          }
+
+          // Ended: the camera lands where intended and stays there.
+          const spot = pending.candidates[0]
+          if (flow.ending === 'new') store.getState().selectNewPanelTarget(0)
+          else if (flow.ending === 'existing') store.getState().selectExistingPanelTarget('pb')
+          else store.getState().cancelPanelTarget()
+          frames.flush()
+
+          expect(store.getState().pendingPanelTarget).toBeNull()
+          if (flow.ending === 'new' && flow.creatorPlaces) {
+            expect(place).toHaveBeenCalledWith(spot.point, spot.size)
+            expect(store.getState().zoomLevel).toBe(zoom)
+            expect(store.getState().canvasToView({ x: spot.point.x + spot.size.width / 2, y: spot.point.y + spot.size.height / 2 }))
+              .toEqual({ x: container.width / 2, y: container.height / 2 })
+          } else {
+            expect(camera(store)).toEqual(before)
+          }
+          if (flow.ending === 'new' && !flow.creatorPlaces) expect(onSelected).toHaveBeenCalledWith({ kind: 'new', point: spot.point, size: spot.size })
+          if (flow.ending === 'existing') expect(onSelected).toHaveBeenCalledWith({ kind: 'existing', panelId: 'pb' })
+          expect(onCancelled).toHaveBeenCalledTimes(flow.ending === 'cancel' ? 1 : 0)
+        })
+      }
+    }
   })
 
   it('mirrors the viewport once it settles', () => {
