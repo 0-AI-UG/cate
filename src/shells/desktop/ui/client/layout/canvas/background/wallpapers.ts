@@ -3,6 +3,14 @@
 // image the shell copied into its managed folder, or empty for none.
 
 import type { CanvasBackgroundData } from '@shells/desktop/contract'
+import headland from './assets/headland-4k.webp'
+import headlandThumb from './assets/headland-4k-thumb.webp'
+import mesa from './assets/mesa-4k.webp'
+import mesaThumb from './assets/mesa-4k-thumb.webp'
+import delta from './assets/delta-4k.webp'
+import deltaThumb from './assets/delta-4k-thumb.webp'
+import tarn from './assets/tarn-4k.webp'
+import tarnThumb from './assets/tarn-4k-thumb.webp'
 import hillside from './assets/hillside.webp'
 import hillsideThumb from './assets/hillside-thumb.webp'
 
@@ -19,6 +27,10 @@ export interface BuiltinWallpaper {
 }
 
 export const BUILTIN_WALLPAPERS: readonly BuiltinWallpaper[] = [
+  { id: 'headland', name: 'Headland', url: headland, thumbUrl: headlandThumb },
+  { id: 'mesa', name: 'Mesa', url: mesa, thumbUrl: mesaThumb },
+  { id: 'delta', name: 'Delta', url: delta, thumbUrl: deltaThumb },
+  { id: 'tarn', name: 'Tarn', url: tarn, thumbUrl: tarnThumb },
   { id: 'hillside', name: 'Hillside', url: hillside, thumbUrl: hillsideThumb },
 ]
 
