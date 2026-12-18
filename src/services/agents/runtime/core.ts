@@ -187,8 +187,8 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     changedLines: (panelId) => lineTotals.of(panelId),
   })
   promptContext.onSent((panelId) => panels.refresh(panelId))
-  const shownPanels = createSettledAgentPanels(panels)
   const prompts = createAgentPrompts({ panels, terminals })
+  const shownPanels = createSettledAgentPanels(panels, (panelId) => prompts.of(panelId).some((prompt) => prompt.state === 'sending'))
   prompts.onChange((panelId) => terminals.notePromptsPending(panelId, prompts.of(panelId).some((prompt) => prompt.state !== 'failed')))
   const conversations = createAgentConversations({ panels, terminals, prompts })
 

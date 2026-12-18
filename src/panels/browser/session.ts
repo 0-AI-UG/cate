@@ -115,6 +115,9 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
   private activeCause: string | null = null
   /** Each caller's view of the tabs, for the notices of its next call. */
   private readonly seenTabs = new Map<string, TabsSeen>()
+  /** Files that could not be served at start, by their tab's URL: saved
+   *  again, so a later start finds them. */
+  private readonly unserved = new Map<string, string>()
 
   constructor(kit: SessionKit, record: PanelRecord, private readonly deps: BrowserSessionDeps) {
     const id = 't1'
@@ -155,6 +158,7 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
       const served = await Promise.all(saved.tabs.map((tab) => (typeof tab.file === 'string'
         ? this.deps.files.serveUrl(tab.file).catch((err) => {
           this.kit.log.warn('browser %s: could not serve %s: %O', this.panelId, tab.file, err)
+          this.unserved.set(String(tab.url), tab.file!)
           return null
         })
         : null)))
@@ -218,7 +222,7 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
     const { tabs, activeTabId, viewport } = this.state
     this.persist({
       tabs: tabs.map(({ id, url, title, favicon, pinned, openedBy }) => {
-        const file = this.deps.files.servedPath(url)
+        const file = this.deps.files.servedPath(url) ?? this.unserved.get(url)
         return { id, url, title, favicon, pinned, ...(openedBy ? { openedBy } : {}), ...(file ? { file } : {}) }
       }),
       activeTabId,

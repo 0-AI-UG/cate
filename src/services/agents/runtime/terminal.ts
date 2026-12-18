@@ -5,6 +5,7 @@
 // persists them (`agents/stamps.json`); a restored panel's restore launch
 // types the stamped session's resume command back.
 
+import path from 'node:path'
 import { createJsonStateFile } from '@kernel/state/node'
 import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
 import type { TerminalService } from '@services/terminal/runtime'
@@ -147,7 +148,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   /** Hook installation and CLI-owned trust for silent agents, rechecked
    *  until a lifecycle hook proves the integration works. `unknownReads`: how
    *  often in a row the CLI did not say whether it trusts them. */
-  const hookFiles = new Map<string, { agentId: AgentId; installed: boolean | null; trust?: AgentHookTrust; unknownReads: number; checkedAt: number }>()
+  const hookFiles = new Map<string, { agentId: AgentId; installed: boolean | null; outside?: boolean; trust?: AgentHookTrust; unknownReads: number; checkedAt: number }>()
 
   const panelOf = (terminalId: string): string | null => terminals.get(terminalId)?.panelId ?? null
   /** Panels with prompts on their way (prompts.ts). */
@@ -427,6 +428,16 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     return !!agentId && !AGENT_HOOK_SPECS[agentId].reportsAtLaunch && files?.agentId === agentId && files.trust === 'trusted'
   }
 
+  /** Whether the terminal's shell has left the checkout it opened in
+   *  (`cd elsewhere && codex`). Cate installs hooks only in the checkout, so
+   *  an agent started outside it cannot report. */
+  const runsOutside = async (terminalId: string, checkout: string): Promise<boolean> => {
+    const cwd = await terminal.cwd(terminalId).catch(() => null)
+    if (!cwd) return false
+    const relative = path.relative(checkout, cwd)
+    return relative.startsWith('..') || path.isAbsolute(relative)
+  }
+
   /** An agent no hook came from, whose hook files are not installed in the
    *  terminal's checkout. Unknown until inspected (not missing). */
   const hooksMissing = (terminalId: string, agentId: AgentId): boolean => {
@@ -441,23 +452,27 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     // Never a second check while one runs, however slow the CLI answers.
     const entry = { installed: null, unknownReads: 0, ...files, agentId, checkedAt: Infinity }
     hookFiles.set(terminalId, entry)
-    void hooks.hooksInstalled(cwd, agentId).then(async (installed) => {
+    void runsOutside(terminalId, cwd).then(async (outside) => {
+      const installed = !outside && await hooks.hooksInstalled(cwd, agentId)
       if (hookFiles.get(terminalId) !== entry || hookAgent.get(terminalId) === agentId) return
       // A CLI with no trust of its own runs what is installed.
       const trust = !installed ? undefined : HOOK_TRUST_READERS[agentId] ? await hooks.hookTrust(cwd, agentId, terminalId) : 'trusted'
       if (hookFiles.get(terminalId) !== entry) return
       entry.installed = installed
+      entry.outside = outside
       entry.trust = trust
       entry.unknownReads = trust === 'unknown' ? entry.unknownReads + 1 : 0
-      if (files?.installed !== installed || files?.trust !== trust || entry.unknownReads === UNCONFIRMED_READS) changed(terminalId)
+      if (files?.installed !== installed || files?.outside !== outside || files?.trust !== trust || entry.unknownReads === UNCONFIRMED_READS) changed(terminalId)
     }).catch(() => {}).finally(() => { entry.checkedAt = Date.now() })
     return entry.installed === false
   }
 
   /** The panel state's hooks issue (`agentHooksIssue`) of a present agent. */
-  const hooksIssue = (terminalId: string, agentId: AgentId): Pick<PanelAgentState, 'hooksMissing' | 'hooksNeedApproval' | 'hooksUnconfirmed'> => {
-    if (hooksMissing(terminalId, agentId)) return { hooksMissing: true }
+  const hooksIssue = (terminalId: string, agentId: AgentId): Pick<PanelAgentState, 'hooksMissing' | 'hooksOutside' | 'hooksNeedApproval' | 'hooksUnconfirmed'> => {
+    const missing = hooksMissing(terminalId, agentId)
     const files = hookAgent.get(terminalId) === agentId ? undefined : hookFiles.get(terminalId)
+    if (files?.outside) return { hooksOutside: true }
+    if (missing) return { hooksMissing: true }
     if (files?.trust === 'approval-required') return { hooksNeedApproval: true }
     return files && files.unknownReads >= UNCONFIRMED_READS ? { hooksUnconfirmed: true } : {}
   }
@@ -479,7 +494,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // The agent id outlives the process; the label goes once it exits so
       // the panel shows the terminal again, the status stays.
       label: agentName,
-      contextPending: present && !!def && !issue.hooksMissing && promptContext.peek(panelId) !== null,
+      contextPending: present && !!def && !issue.hooksMissing && !issue.hooksOutside && promptContext.peek(panelId) !== null,
       // Starting with a prompt on its way: it works from the start, unless
       // its hooks hold the prompt back.
       status: current === 'notRunning' && present && promptsPending.has(panelId) && !Object.keys(issue).length ? 'running' : current,
