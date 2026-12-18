@@ -458,7 +458,9 @@ export function createGitHost(deps: GitHostDeps): GitHost {
   }
 
   const host: GitHost = {
-    patchHistory: createPatchHistory({ read: async (cwd, args) => gitAt(await dir(cwd)).raw(args) }),
+    patchHistory: createPatchHistory({ read: async (cwd, args, extra) => extra
+      ? (await gitBuffer(await dir(cwd), args, { ...env(), ...extra })).toString('utf8')
+      : gitAt(await dir(cwd)).raw(args) }),
     async isRepo({ cwd }) {
       return isGitRepo(await dir(cwd))
     },

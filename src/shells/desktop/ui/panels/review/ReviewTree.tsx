@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, Info } from 'lucide-react'
 import { agentHostType, revealPanel } from '@client/host'
-import { agentDisplayName } from '@services/agents/contract'
 import type { RecordedFileSummary } from '@panels/review/contract'
 import { PanelTitle, type usePanelTitles } from '../../client/host'
-import { agentLogo } from '../../services/agents'
 import { VirtualFileRows, type VirtualFileRowsHandle } from '../../workspace/files'
 import { Tooltip } from '../../kernel/interaction'
 import { createDiffReader, RecordedFileBody } from './RecordedFileBody'
-import { recordedEditKey, sourcePanelId, terminalFileKey, terminalGroupKey, terminalTitle, type ReviewSend, type ReviewTerminal, type useReviewView } from './useReview'
+import { closedTerminalDecoration, recordedEditKey, sourcePanelId, terminalFileKey, terminalGroupKey, terminalTitle, type ReviewSend, type ReviewTerminal, type useReviewView } from './useReview'
 
 interface Props {
   workspaceId: string
@@ -185,7 +183,7 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
             onClick={() => void revealPanel(workspaceId, panel.id)} className="flex h-7 min-w-0 items-center rounded px-1 text-left hover:bg-hover hover:text-primary">
             <PanelTitle {...titles.props(panel)} iconSize={14} />
           </button></Tooltip> : <PanelTitle record={{ type: agentHostType() ?? '', title }} iconSize={14} className="px-1"
-            decoration={id ? { logo: agentLogo(sample.agentId), logoAlt: agentDisplayName(sample.agentId) } : undefined} />}
+            decoration={id ? closedTerminalDecoration(sample.agentId) : undefined} />}
         </span>
         <span className="shrink-0 text-[10px] text-muted">{byPath.size} {byPath.size === 1 ? 'file' : 'files'}</span>
       </section>
@@ -195,7 +193,7 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
     const multi = row.kind === 'file' && !diff
     const date = row.kind === 'edit' && file.createdAt ? Date.parse(file.createdAt) : NaN
     const historyLabel = file.commit ? `${file.commit.hash.slice(0, 7)} · ${file.commit.message}` : file.uncommitted ? 'Uncommitted edit' : 'Recorded edit'
-    const label = row.kind === 'edit' ? historyLabel
+    const label = row.kind === 'edit' ? (file.tool ? `${file.tool} · ${historyLabel}` : historyLabel)
       : `${!multi && file.oldPath ? file.oldPath + ' → ' : ''}${file.path}`
     return <section data-review-outline-row={row.key} onFocus={() => setActive(row.key)}
       data-review-file={row.kind === 'file' ? encodeURIComponent(file.path) : undefined} data-review-edit={row.kind === 'edit' ? file.recordId : undefined} className="min-w-0">
@@ -213,7 +211,7 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
           {multi && <span className="shrink-0 text-[10px] text-muted">{row.history.edits.length} edits</span>}
           <span className="shrink-0 text-[10px] tabular-nums text-diff-add">+{row.kind === 'file' ? row.history.additions : file.additions}</span>
           <span className="shrink-0 text-[10px] tabular-nums text-diff-del">−{row.kind === 'file' ? row.history.deletions : file.deletions}</span>
-          {diff?.coverage === 'fragment' && <span title="Reported edit fragment; full-file context and line numbers are unavailable." className="shrink-0 text-muted"><Info size={12} /></span>}
+          {diff?.ambiguous && <Tooltip label="Another agent was also running a tool when this was written; it is listed for both."><span className="shrink-0 text-muted"><Info size={12} /></span></Tooltip>}
         </button>
       </div>
       {row.open && diff && <RecordedFileBody key={`${recordedEditKey(diff)}:${view.pageFor(recordedEditKey(diff))}`}

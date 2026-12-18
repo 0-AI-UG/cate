@@ -1,28 +1,40 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { build } from 'esbuild'
 import os from 'node:os'
 import path from 'node:path'
-import { createAgentChangesStore } from './store'
+import { createAgentChangesStore, type AgentChangesStore } from './store'
 import { filesFromPatch, filesFromTool } from './edits'
-import { AGENT_HOOK_SPECS, normalizeAgentHookPayload } from '../../contract'
+import { AGENT_HOOK_SPECS } from '../../contract'
 
 let directory: string
 beforeEach(async () => { directory = await mkdtemp(path.join(os.tmpdir(), 'cate-review-changes-')) })
 afterEach(async () => { await rm(directory, { recursive: true, force: true }) })
 
-/** A reported Edit by session `sessionId`, as a terminal's hook posts it. */
-const edit = (sessionId: string) => ({ sessionId, turnId: 'turn', name: 'Edit', callId: 'edit', output: null,
-  input: { file_path: `${sessionId}.ts`, old_string: 'a', new_string: 'b' } })
+const patch = (file: string) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-a\n+b\n`
+/** A store over a Git stand-in whose snapshots return queued patches. */
+function scriptedStore() {
+  const patches: string[] = []
+  const store = createAgentChangesStore(directory, undefined, { snapshot: async () => patches.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() })
+  return { store, patches }
+}
+/** Session `sessionId` runs one tool call that changes `${sessionId}.ts`. */
+function edit({ store, patches }: { store: AgentChangesStore; patches: string[] }, sessionId: string) {
+  const call = { sessionId, turnId: 'turn', name: 'Edit', callId: 'edit', input: {}, output: null }
+  store.ingestHook('source', 'claude-code', null, null, call)
+  patches.push(patch(`${sessionId}.ts`))
+  store.ingestHook('source', 'claude-code', null, call, null)
+  return store.list('/repo')
+}
 
 it('preserves concurrent writes from independent store instances', async () => {
   const stores = Array.from({ length: 8 }, (_, index) => {
-    const store = createAgentChangesStore(directory)
-    store.registerTerminal('source', { cwd: '/repo', panelId: `panel-${index}` })
-    return store
+    const scripted = scriptedStore()
+    scripted.store.registerTerminal('source', { cwd: '/repo', panelId: `panel-${index}` })
+    return scripted
   })
-  await Promise.all(stores.map((store, index) => store.ingestHook('source', 'claude-code', null, edit(`chat-${index}`))))
+  await Promise.all(stores.map((scripted, index) => edit(scripted, `chat-${index}`)))
   const records = await createAgentChangesStore(directory).list('/repo')
   expect(records).toHaveLength(8)
   expect(records.every((record) => record.panelId === record.sessionId.replace('chat', 'panel'))).toBe(true)
@@ -35,12 +47,18 @@ it('preserves concurrently published records across independent Node processes',
   const bundleFile = path.join(bundleDir, 'agentChanges.cjs')
   await writeFile(bundleFile, bundled.outputFiles[0].text)
   const children = Array.from({ length: 4 }, (_, index) => {
+    const call = { sessionId: `process-${index}`, turnId: 'turn', name: 'Edit', callId: 'edit', input: {}, output: null }
     const script = `
-      const store = require(${JSON.stringify(bundleFile)}).createAgentChangesStore(${JSON.stringify(directory)});
+      const patches = [];
+      const store = require(${JSON.stringify(bundleFile)}).createAgentChangesStore(${JSON.stringify(directory)}, undefined,
+        { snapshot: async () => patches.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() });
       store.registerTerminal('source', {cwd:'/repo', panelId:'panel-${index}'});
       process.stdin.once('data', async () => {
         try {
-          await store.ingestHook('source', 'claude-code', null, ${JSON.stringify(edit(`process-${index}`))});
+          store.ingestHook('source', 'claude-code', null, null, ${JSON.stringify(call)});
+          patches.push(${JSON.stringify(patch(`process-${index}.ts`))});
+          store.ingestHook('source', 'claude-code', null, ${JSON.stringify(call)}, null);
+          await store.list('/repo');
           process.exit(0);
         } catch(error) { console.error(error); process.exit(1); }
       });
@@ -73,31 +91,16 @@ it('preserves concurrently published records across independent Node processes',
 
 it('returns only a revision for unchanged history and observes other writers', async () => {
   const reader = createAgentChangesStore(directory)
-  const writer = createAgentChangesStore(directory)
-  writer.registerTerminal('source', { cwd: '/repo' })
+  const writer = scriptedStore()
+  writer.store.registerTerminal('source', { cwd: '/repo' })
   const empty = await reader.readChanges('/repo')
   expect(empty.records).toEqual([])
   expect(await reader.readChanges('/repo', empty.revision)).toEqual({ revision: empty.revision })
-  await writer.ingestHook('source', 'claude-code', null, edit('new-chat'))
+  await edit(writer, 'new-chat')
   const changed = await reader.readChanges('/repo', empty.revision)
   expect(changed.revision).not.toBe(empty.revision)
   expect(changed.records).toHaveLength(1)
   expect(await reader.readChanges('/repo', changed.revision)).toEqual({ revision: changed.revision })
-})
-
-it('resolves reported relative paths from the agent cwd within the source workspace', async () => {
-  const cwd = path.join(directory, 'repo')
-  const agentCwd = path.join(cwd, 'packages', 'app')
-  await mkdir(agentCwd, { recursive: true })
-  const store = createAgentChangesStore(path.join(directory, 'history'))
-  store.registerTerminal('pty', { cwd })
-  const payload = { hook_event_name: 'PostToolUse', session_id: 'session', tool_use_id: 'edit', cwd: agentCwd,
-    tool_name: 'Edit', tool_input: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' } }
-  await store.ingestHook('pty', 'claude-code', normalizeAgentHookPayload('claude-code', 'pty', payload), AGENT_HOOK_SPECS['claude-code'].toolCall(payload))
-  expect((await store.list(cwd))[0].files[0].path).toBe('packages/app/src/a.ts')
-  const outside = { ...payload, tool_use_id: 'outside', cwd: directory }
-  await store.ingestHook('pty', 'claude-code', normalizeAgentHookPayload('claude-code', 'pty', outside), AGENT_HOOK_SPECS['claude-code'].toolCall(outside))
-  expect(await store.list(cwd)).toHaveLength(1)
 })
 
 it('decodes Git octal UTF-8 filenames', () => {
@@ -111,9 +114,7 @@ it('captures apply_patch rename destinations and original paths', () => {
   expect(filesFromTool('/repo', 'apply_patch', patch.replace('new.ts', '../outside.ts'))).toEqual([])
 })
 
-it('captures the command-wrapped apply_patch input emitted by real Codex CLI 0.153.4', async () => {
-  const store = createAgentChangesStore(directory)
-  store.registerTerminal('pty', { cwd: '/repo', panelId: 'panel' })
+it('reads the command-wrapped apply_patch input emitted by real Codex CLI 0.153.4', () => {
   // Observed through the shipped bridge during agentChanges.claudeCodex.itest.
   // Only session/turn/cwd are anonymized. Codex wraps native patch text in
   // `command`, even though this is an apply_patch call rather than Bash.
@@ -124,9 +125,9 @@ it('captures the command-wrapped apply_patch input emitted by real Codex CLI 0.1
     tool_response: 'Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA target.txt\n',
     tool_use_id: 'live-call',
   }
-  await store.ingestHook('pty', 'codex', normalizeAgentHookPayload('codex', 'pty', payload), AGENT_HOOK_SPECS['codex'].toolCall(payload))
-  expect(await store.list('/repo')).toMatchObject([{ agentId: 'codex', sessionId: 'live-session', turnId: 'live-turn', panelId: 'panel',
-    files: [{ path: 'target.txt', additions: 1, deletions: 0, coverage: 'fragment' }] }])
+  const call = AGENT_HOOK_SPECS.codex.toolCall(payload)!
+  expect(call).toMatchObject({ sessionId: 'live-session', turnId: 'live-turn', name: 'apply_patch', callId: 'live-call' })
+  expect(filesFromTool('/repo', call.name, call.input, call.output)).toMatchObject([{ path: 'target.txt', additions: 1, deletions: 0, coverage: 'fragment' }])
   expect(filesFromTool('/repo', 'Bash', payload.tool_input, payload.tool_response)).toEqual([])
 })
 

@@ -12,7 +12,7 @@ import { pickReviewTerminal } from './parts/pickTerminal'
 import { ReviewToolbar } from './ReviewToolbar'
 import { ReviewAgentButton, ReviewSearch, ToolbarButton } from './ReviewControls'
 import { ReviewTree } from './ReviewTree'
-import { sourcePanelId, terminalTitle, useAgentPicker, useReviewView, type ReviewSend, type ReviewTerminal } from './useReview'
+import { closedTerminalDecoration, sourcePanelId, terminalTitle, useAgentPicker, useReviewView, type ReviewSend, type ReviewTerminal } from './useReview'
 
 
 const sameRecords = (a: PanelRecord[], b: PanelRecord[]) => a.length === b.length && a.every((item, index) => item === b[index])
@@ -92,8 +92,10 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     : scope.panelId ? terminals.get(scope.panelId)?.title ?? 'This terminal' : areaTitle ? `Area: ${areaTitle}` : null
   const panelScope = !scope.sessionId && !scope.turnId ? scope.panelId : undefined
   const scopedPanel = scope.panelId ? terminals.get(scope.panelId)?.panel : undefined
+  const scopedAgent = panelScope ? recorded.files.find((file) => file.panelIds.includes(panelScope))?.agentId : undefined
   const scopeTitle = panelScope && scopeLabel
-    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: agentHostType() ?? '', title: scopeLabel } })} iconSize={13} />
+    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: agentHostType() ?? '', title: scopeLabel },
+      decoration: scopedAgent ? closedTerminalDecoration(scopedAgent) : undefined })} iconSize={13} />
     : <span className="truncate">{scopeLabel}</span>
   const summary = useMemo(() => {
     const paths = new Set<string>()
