@@ -5,6 +5,7 @@ import { isFiniteRect, type Point, type Rect } from '@workspace/canvas/contract'
 import type { DockNode } from './dock'
 import type { AreaPatch, DocChange, NotePatch, PanelPatch, PlaceTarget, RelationPatch } from './ops'
 import {
+  AREA_PORTS,
   isPanelType,
   RELATION_SIDES,
   WORKTREE_STATUSES,
@@ -60,12 +61,19 @@ export function checkRecord(v: unknown): Problem {
 
 const isSide = (v: unknown) => (RELATION_SIDES as readonly unknown[]).includes(v)
 
+function isRelationEnd(v: unknown): boolean {
+  if (!isObject(v) || !isId(v.id)) return false
+  if (v.kind === 'area') return (AREA_PORTS as readonly unknown[]).includes(v.port) && Object.keys(v).length === 3
+  return (v.kind === 'panel' || v.kind === 'note') && Object.keys(v).length === 2
+}
+
 export function checkRelation(v: unknown): Problem {
   if (!isObject(v)) return 'relation is not an object'
-  if (!isId(v.id) || !isId(v.fromPanelId) || !isId(v.toPanelId)) return 'relation ids are missing'
+  if (!isId(v.id)) return 'relation id is missing'
+  if (!isRelationEnd(v.from) || !isRelationEnd(v.to)) return 'relation ends are malformed'
   if (!optional(v.fromSide, isSide) || !optional(v.toSide, isSide)) return 'unknown relation side'
   if (!optional(v.waypoint, isPoint)) return 'relation waypoint is not a point'
-  const known = ['id', 'fromPanelId', 'toPanelId', 'fromSide', 'toSide', 'waypoint']
+  const known = ['id', 'from', 'to', 'fromSide', 'toSide', 'waypoint']
   if (Object.keys(v).some((key) => !known.includes(key))) return 'relation has unknown keys'
   return null
 }

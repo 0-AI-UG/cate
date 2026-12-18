@@ -1,23 +1,23 @@
 // The terminal's agent status line, drawn by the terminal view under its
 // output while the panel's agent has something to show (the panel's title
 // already names the agent). Everything is on the line itself, each piece its
-// own control: how connected context goes (a click previews it, a right
-// click opens the modes), or without an agent a preview button;
-// each
-// connected panel (a click pastes its reference, the menu reveals or
-// disconnects it); a hooks warning (opens the agent settings); and the lines
+// own control: how the context that flows here goes (a click previews it, a
+// right click opens the modes), or without an agent a preview button; each
+// panel and note it comes from, through areas too, and after an arrow each
+// terminal the panel's own context flows to (a click pastes its reference,
+// the menu reveals or disconnects it); a hooks warning (opens the agent settings); and the lines
 // the agent changed (opens the agent changes). It sits in the view's layout,
 // never over the output.
 
 import { useState } from 'react'
-import { AlertTriangle, FileText, GitCompareArrows, Waypoints } from 'lucide-react'
+import { AlertTriangle, ArrowRight, FileText, GitCompareArrows, StickyNote, Waypoints } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relations/contract'
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText } from '@services/agents/contract'
 import { MenuButton, Spinner, Tooltip } from '../../kernel/interaction'
-import { usePanelConnections, type PanelConnectionsState } from '../../workspace/relations'
+import { usePanelConnections, type ConnectedEnd, type PanelConnectionsState } from '../../workspace/relations'
 import { showAgentChanges, useAgentPanelState } from '../../services/agents'
 import { PanelTitle, usePanelTitles } from '../../client/host'
 
@@ -35,7 +35,7 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
     label: AGENT_HOOKS_LABELS[issue],
     title: `${agentHooksIssueText(issue, name)} ${issue === 'off' ? 'Click to fix.' : 'Approve them in the agent, or click for settings.'}`,
   }
-  const count = connections.connected.length
+  const count = connections.connected.length + connections.receivers.length
   const lines = agent?.changedLines
   if (!hooks && !lines && count === 0) return null
 
@@ -48,7 +48,7 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
     >
       {count > 0 && <>
         {connections.transport ? <ContextControl connections={connections} /> : <PreviewButton connections={connections} />}
-        <ConnectedPanels workspaceId={workspaceId} connections={connections} />
+        <Connections workspaceId={workspaceId} connections={connections} />
       </>}
       <span className="flex-1" />
       {hooks && (
@@ -110,37 +110,62 @@ function PreviewButton({ connections }: { connections: PanelConnectionsState }) 
   )
 }
 
-/** Each panel of the relation graph as every panel label renders it: a click
- *  pastes its reference at the prompt, the menu (right click) reveals it or,
- *  for a panel this one connects to, disconnects it. More panels than fit
- *  scroll sideways, the faded edge showing where there are more. */
-function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; connections: PanelConnectionsState }) {
-  const titles = usePanelTitles(workspaceId)
-  const menu = async (target: PanelRecord) => {
-    const choice = await clientUi().showContextMenu([
-      { id: 'insert', label: 'Insert reference' },
-      { id: 'reveal', label: 'Reveal panel' },
-      // A panel reached through another is disconnected there.
-      ...(connections.direct.has(target.id) ? [{ type: 'separator' as const }, { id: 'disconnect', label: 'Disconnect' }] : []),
-    ])
-    if (choice === 'insert') connections.insert(target)
-    else if (choice === 'reveal') void revealPanel(workspaceId, target.id)
-    else if (choice === 'disconnect') connections.disconnect(target)
-  }
+/** What flows to the panel, then where its own context goes. A panel reads as
+ *  every panel label does, a note by its first line. More than fit scroll
+ *  sideways, the faded edge showing where there are more. */
+function Connections({ workspaceId, connections }: { workspaceId: string; connections: PanelConnectionsState }) {
+  const { connected, receivers } = connections
   return (
     <div data-panel-references className="no-scrollbar scroll-fade-x flex min-w-0 shrink items-center gap-0.5 overflow-x-auto"
       onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}>
-      {connections.connected.map((target) => (
-        <Tooltip key={target.id} label={`Insert a reference to ${target.title} at the prompt. Right-click for more.`}>
-        <button type="button" aria-label={`Insert reference to ${target.title}`}
-          className={`${CONTROL} max-w-[160px] text-secondary hover:text-primary`}
-          onClick={() => connections.insert(target)}
-          onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); void menu(target) }}>
-          <PanelTitle {...titles.props(target)} iconSize={12} className="min-w-0" iconClassName="text-muted" />
-        </button>
+      {connected.map((source) => (
+        <ConnectedChip key={source.key} workspaceId={workspaceId} content={source.content} connections={connections}
+          onDisconnect={source.direct ? () => connections.disconnect(source) : undefined} />
+      ))}
+      {receivers.length > 0 && (
+        <Tooltip label="The context of this panel flows to">
+          <span role="img" aria-label="Flows to" className="flex shrink-0 px-1 text-muted"><ArrowRight size={12} /></span>
         </Tooltip>
+      )}
+      {receivers.map((panel) => (
+        <ConnectedChip key={`to:${panel.id}`} workspaceId={workspaceId} content={{ panel }} connections={connections} />
       ))}
     </div>
+  )
+}
+
+function ConnectedChip({ workspaceId, content, connections, onDisconnect }: {
+  workspaceId: string
+  content: ConnectedEnd['content']
+  connections: PanelConnectionsState
+  /** Set for an end with a line of its own; one that comes through an area is
+   *  disconnected there. */
+  onDisconnect?: () => void
+}) {
+  const titles = usePanelTitles(workspaceId)
+  const panel = 'panel' in content ? content.panel : null
+  const name = 'panel' in content ? content.panel.title : content.note.split('\n')[0]
+  const menu = async () => {
+    const choice = await clientUi().showContextMenu([
+      { id: 'insert', label: panel ? 'Insert reference' : 'Insert text' },
+      ...(panel ? [{ id: 'reveal', label: 'Reveal panel' }] : []),
+      ...(onDisconnect ? [{ type: 'separator' as const }, { id: 'disconnect', label: 'Disconnect' }] : []),
+    ])
+    if (choice === 'insert') connections.insert(content)
+    else if (choice === 'reveal' && panel) void revealPanel(workspaceId, panel.id)
+    else if (choice === 'disconnect') onDisconnect?.()
+  }
+  return (
+    <Tooltip label={`Insert ${panel ? `a reference to ${name}` : 'the text of this note'} at the prompt. Right-click for more.`}>
+      <button type="button" aria-label={panel ? `Insert reference to ${name}` : `Insert note ${name}`}
+        className={`${CONTROL} max-w-[160px] text-secondary hover:text-primary`}
+        onClick={() => connections.insert(content)}
+        onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); void menu() }}>
+        {panel
+          ? <PanelTitle {...titles.props(panel)} iconSize={12} className="min-w-0" iconClassName="text-muted" />
+          : <><StickyNote size={12} className="shrink-0 text-muted" /><span className="truncate">{name}</span></>}
+      </button>
+    </Tooltip>
   )
 }
 

@@ -58,7 +58,7 @@ describeShared('relations', (pair) => {
     await menuItem.click()
     await expect.poll(() => newTerminal(c, known), { timeout: 15_000 }).toBeTruthy()
     const created = (await newTerminal(c, known))!
-    await expect.poll(async () => Object.values((await doc(c))!.relations).some((r) => r.fromPanelId === source.panelId && r.toPanelId === created)).toBe(true)
+    await expect.poll(async () => Object.values((await doc(c))!.relations).some((r) => r.from.id === source.panelId && r.to.id === created)).toBe(true)
     return created
   }
   async function expectShell(panelId: string): Promise<void> {

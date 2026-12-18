@@ -30,11 +30,11 @@ it('keeps the latest source title after rename, close and restart, including con
     trust: { isTrusted: () => true, requireTrusted() {} },
     settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
     document: {
-      panel: (id) => panels.find((panel) => panel.id === id), panels: () => panels, relations: () => [], areaNotes: () => [],
+      panel: (id) => panels.find((panel) => panel.id === id), panels: () => panels, relations: () => [], note: () => null,
       worktreePath: () => undefined, setRelationContextMode() {}, setTitleFromAgent() {},
       onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     },
-    relationRole: () => ({ execution: true }), hostsAgent: () => true, resolveCheckout: async (cwd) => cwd ?? '/repo',
+    panelContent: async () => null, relationRole: () => ({ execution: true }), hostsAgent: () => true, resolveCheckout: async (cwd) => cwd ?? '/repo',
     snapshot: async () => ({ nameByPid: new Map(), childrenByPid: new Map() }), notify() {},
   }
   let core = createAgentsCore(deps, () => terminals)

@@ -154,8 +154,8 @@ describeShared('layout', (pair) => {
     const term = await seedShared(pair(), a, 'terminal', { x: 900, y: 2200 })
     const editor = await seedShared(pair(), b, 'editor', { x: 1700, y: 2200 })
     const id = crypto.randomUUID()
-    await propose(a, { kind: 'addRelation', relation: { id, fromPanelId: term.panelId, toPanelId: editor.panelId } })
-    await expect.poll(async () => (await doc(b))?.relations[id]?.toPanelId).toBe(editor.panelId)
+    await propose(a, { kind: 'addRelation', relation: { id, from: { kind: 'panel', id: editor.panelId }, to: { kind: 'panel', id: term.panelId } } })
+    await expect.poll(async () => (await doc(b))?.relations[id]?.from.id).toBe(editor.panelId)
     // The editor is now shared with the agent in the terminal, for both.
     await expect.poll(async () => !!(await snapshot<{ connectedDraft: unknown }>(b, editor.panelId))?.connectedDraft, { timeout: 15_000 }).toBe(true)
 

@@ -77,14 +77,14 @@ export const canvasApi = defineCateApi(
     'note.add': {
       access: 'control',
       handler: 'service',
-      summary: "Add a note next to the calling panel, in its canvas area; the area's agents read it",
+      summary: "Add a note next to the calling panel; it reaches the agents people connect it to",
       args: { text: str.nonEmpty().rest('text').help('The note') },
     },
     'note.list': {
       access: 'read',
       handler: 'service',
-      summary: "List the notes of the calling panel's area and the areas around it",
-      args: { all: opt(bool, false).help('Every note on the canvas') },
+      summary: "List the notes on the canvas",
+      args: {},
       format: 'noteList',
     },
     'note.edit': {

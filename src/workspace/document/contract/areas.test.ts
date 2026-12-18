@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { applyOp } from './apply'
-import { areaContextNotes, areaHoldings, areaOfPanel, areaWorktree, moveAreaChanges } from './areas'
+import { areaHoldings, areaOfPanel, areaWorktree, moveAreaChanges } from './areas'
 import { applicable, invertOp } from './invert'
 import type { DocChange, OpErrorCode } from './ops'
 import { createDocument, MAIN_WINDOW, type CanvasArea, type CanvasNote, type WorkspaceDocument } from './schema'
@@ -148,17 +148,6 @@ describe('area membership', () => {
     expect(areaHoldings(doc, C, 'outer')).toEqual({ nodes: ['n1', 'n2'], panels: ['t1', 't2'], notes: [doc.canvases[C].notes.n1], areas: ['inner'] })
     expect(areaHoldings(doc, C, 'inner').panels).toEqual(['t1'])
     expect(areaHoldings(doc, C, 'apart')).toEqual({ nodes: [], panels: [], notes: [doc.canvases[C].notes.n2], areas: [] })
-  })
-
-  it('gives agents the notes of their area and the areas around it, outermost first', () => {
-    const doc = ok(canvasDoc(),
-      { kind: 'addArea', canvasId: C, area: area('outer', 0, 0, 2000, 1000) },
-      { kind: 'addArea', canvasId: C, area: area('inner', 50, 50, 400, 300) },
-      { kind: 'addNote', canvasId: C, note: note('a', 60, 200, 'inner rule') },
-      { kind: 'addNote', canvasId: C, note: note('b', 1500, 500, 'outer rule') },
-      { kind: 'addNote', canvasId: C, note: note('c', 1500, 700, '   ') })
-    expect(areaContextNotes(doc, C, 'inner').map(({ area: a, notes }) => [a.id, notes.map((x) => x.text)]))
-      .toEqual([['outer', ['outer rule']], ['inner', ['inner rule']]])
   })
 
   it('binds an area only while its worktree exists', () => {

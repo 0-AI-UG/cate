@@ -83,7 +83,7 @@ console.log('GRID-READY ' + initial + ' END');
     const initialScale = await scale()
     const initialWidth = await screenWidth()
 
-    const relation = { id: crypto.randomUUID(), fromPanelId: panelId, toPanelId: browser }
+    const relation = { id: crypto.randomUUID(), from: { kind: 'panel', id: browser }, to: { kind: 'panel', id: panelId } }
     await page.evaluate((relation) => window.__cateE2E!.propose({ kind: 'addRelation', relation }), relation)
     await expect(statusLine).toBeVisible()
     await expect.poll(async () => (await scale()).y).toBeLessThan(initialScale.y)

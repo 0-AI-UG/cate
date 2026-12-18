@@ -118,21 +118,28 @@ agreed to lose that work.
 ## Canvas areas and notes
 
 A canvas can be divided into areas: titled regions, each optionally bound to a
-worktree. Notes are short texts on the canvas. The notes of the area your
-terminal sits in (and of the areas around it) reach you as context with your
-prompts, so people use them for instructions, decisions and open questions.
+worktree. Notes are short texts on the canvas that people use for instructions,
+decisions and open questions.
+
+People draw lines on the canvas along which context flows to you. With your
+prompts you then get a `<cate-context>` block: the notes, the conversations of
+other agents, the files a review lists, a browser's open tabs. A cut or short
+entry names the command that reads the rest. A note that has no line to you is
+not sent to you; read it with `note list`. When your own context flows to
+another terminal, the block names it and how to hand work to it; that is never
+done for you.
 
 ```bash
 cate canvas area list                    # * marks the area you are in
-cate canvas note list                    # the notes you are given; --all for every note
+cate canvas note list                    # every note on your canvas
 cate canvas note add "Auth now goes through middleware/auth.ts"
 cate canvas note edit <id> "New text"    # ids from note list, unique prefixes work
 cate canvas note remove <id>
 ```
 
-A note you add lands next to your terminal, in your area, and is signed with
-your panel's title. Add one for a decision or finding the people and agents in
-your area should keep in mind; do not narrate routine progress in notes.
+A note you add lands next to your terminal and is signed with your panel's
+title. It reaches other agents only once a person draws a line from it. Add one
+for a decision or finding people should keep in mind; do not narrate routine progress in notes.
 
 ## Reading terminals
 

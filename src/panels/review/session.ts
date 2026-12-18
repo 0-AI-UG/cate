@@ -17,6 +17,7 @@ import {
   worktreeForPath,
   type RepoStatus,
 } from '@workspace/repository/contract'
+import type { FlowContent } from '@workspace/relations/contract'
 import { PanelSession, type OpHandlers, type SessionKit } from '@panels/framework/runtime'
 import {
   defaultReviewState,
@@ -298,6 +299,12 @@ export class ReviewSession extends PanelSession<JsonObject, ReviewOp> {
     const wholeCheckout = !!worktreeId && samePath(doc.worktrees[worktreeId].path, this.cwd)
     const panels = areaHoldings(doc, found.canvasId, found.area.id).panels
     return { panels: new Set(panels), wholeCheckout, key: `${wholeCheckout}:${panels.join(',')}` }
+  }
+
+  /** The files it lists under its source filters. */
+  override async flowContent(): Promise<FlowContent | null> {
+    const paths = new Set(this.s.recorded.files.map((file) => file.path))
+    return paths.size ? { shows: 'the changed files it lists', text: [...paths].join('\n'), keep: 'start' } : null
   }
 
   private publishRecorded(): void {

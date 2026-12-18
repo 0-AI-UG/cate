@@ -7,12 +7,15 @@
 import { rect, type Rect } from '@workspace/canvas/contract'
 import {
   allStacks,
+  AREA_PORTS,
+  panelEnd,
   PANEL_TYPES,
   visitDock,
   type DocChange,
   type PanelRecord,
   type PanelType,
   type PlaceTarget,
+  type RelationEnd,
   type SplitSide,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
@@ -150,10 +153,16 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
     return { kind: 'closeWindow', windowId: rng.pick(detached).id }
   }
   if (roll < 88) {
-    return {
-      kind: 'addRelation',
-      relation: { id: newId(), fromPanelId: someId(), toPanelId: someId() },
+    const canvas = canvases.length ? rng.pick(canvases) : undefined
+    const end = (): RelationEnd => {
+      const areas = Object.keys(canvas?.areas ?? {})
+      const notes = Object.keys(canvas?.notes ?? {})
+      const pick = rng.int(3)
+      if (pick === 0 && areas.length) return { kind: 'area', id: rng.pick(areas), port: rng.pick([...AREA_PORTS]) }
+      if (pick === 1 && notes.length) return { kind: 'note', id: rng.pick(notes) }
+      return panelEnd(someId())
     }
+    return { kind: 'addRelation', relation: { id: newId(), from: end(), to: end() } }
   }
   if (roll < 91 && relations.length) {
     return { kind: 'updateRelation', id: rng.pick(relations).id, patch: rng.chance(0.5) ? { waypoint: null } : { waypoint: { x: rng.int(99), y: 1 } } }

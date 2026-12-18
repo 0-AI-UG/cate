@@ -20,6 +20,7 @@ import {
 import type { BrowserSearchEngine } from '@services/browser/contract/settings'
 import { createPageControl, pageCall, type PageControl, type PageControlDeps } from '@services/browser/runtime'
 import { placementOf, type Json, type PanelRecord } from '@workspace/document/contract'
+import type { FlowContent } from '@workspace/relations/contract'
 import { PanelSession, type OpContext, type OpHandlers, type PanelSessionClass, type SessionKit, type SurfaceCallOptions } from '@panels/framework/runtime'
 import {
   BROWSER_VIEWPORT_PRESETS,
@@ -357,6 +358,14 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
   }
 
   // ---- Ops ----------------------------------------------------------------
+
+  /** Its open tabs, the active one marked. */
+  override async flowContent(): Promise<FlowContent | null> {
+    const tabs = this.state.tabs.filter((tab) => hasPage(tab.url))
+    if (!tabs.length) return null
+    const line = (tab: BrowserTab) => `${tab.id === this.state.activeTabId ? '*' : '-'} ${JSON.stringify(tab.title)} ${tab.url}`
+    return { shows: 'its open tabs (* is the active one)', text: tabs.map(line).join('\n'), keep: 'start', rest: `cate browser tab list --panel ${this.panelId}` }
+  }
 
   protected override readonly ops: OpHandlers<BrowserOp> = {
     navigate: async ({ input, tabId }) => { await this.navigateTab(tabId ?? this.state.activeTabId, input) },

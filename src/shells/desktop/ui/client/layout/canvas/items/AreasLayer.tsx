@@ -1,7 +1,8 @@
 // Canvas areas (architecture 9.3): each a raised floor behind the nodes with
 // its header along the top. Dragging the header moves the area with what it
 // holds; its edges resize it; the header switches its worktree, and its menu
-// names, colors and removes it. What an area holds is derived from position,
+// names, colors and removes it. Context flows into it by the port on its left
+// edge and out by the one on its right. What an area holds is derived from position,
 // so nothing here stores it.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -10,11 +11,12 @@ import type { MenuAnchor } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { moveArea, removeArea, updateArea } from '@client/host'
 import { agentPhase, type AgentPanelStates } from '@services/agents/contract'
-import { largestFirst, type Point } from '@workspace/canvas/contract'
+import { areaPortRect, largestFirst, type Point } from '@workspace/canvas/contract'
 import { isReadyWorktree } from '@workspace/repository/contract'
-import { areaColorKey, areaHoldings, areaWorktree, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
+import { AREA_PORTS, areaColorKey, areaHoldings, areaWorktree, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
 import { useDocument } from '../../../document'
 import { InlineEditInput } from '../../../../workspace/files'
+import { RelationCanvasProvider, RelationPort } from '../../../../workspace/relations'
 import { useRepositoryUi, useTheme, useWorktreeColor, useWorktrees, WorktreeSwitch } from '../../../../workspace/repository'
 import { useAgentPanels } from '../../../../services/agents/useAgentPanels'
 import { MoreButton, Tooltip } from '../../../../kernel/interaction'
@@ -28,6 +30,10 @@ import { openAreaChanges } from '@panels/review/client'
 /** Fits the room a new area leaves around its nodes (`newAreaRect`). */
 const AREA_HEADER_HEIGHT = 36
 const AREA_CORNER_RADIUS = 16
+const PORT_LABELS = {
+  in: 'Context into this area. Drag to or from it to connect',
+  out: 'Context out of this area. Drag to or from it to connect',
+}
 const AREA_MIN = { width: 240, height: 160 }
 
 interface LayerProps {
@@ -136,6 +142,7 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
   const headerRef = useItemMenu<HTMLDivElement>(showAreaMenu)
 
   return (
+    <>
     <div
       data-canvas-area-id={area.id}
       style={{
@@ -186,6 +193,17 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
         />
       </div>
     </div>
+    {/* Above the connections, so a port with lines can still be pressed. */}
+    <RelationCanvasProvider canvas={store}>
+      {AREA_PORTS.map((port) => {
+        const { origin } = areaPortRect({ origin: { x, y }, size: rect.size }, port)
+        return (
+          <RelationPort key={port} workspaceId={workspaceId} end={{ kind: 'area', id: area.id, port }} label={PORT_LABELS[port]}
+            style={{ left: origin.x, top: origin.y, zIndex: 600 }} />
+        )
+      })}
+    </RelationCanvasProvider>
+    </>
   )
 }
 

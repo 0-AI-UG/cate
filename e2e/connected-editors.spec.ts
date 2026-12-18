@@ -39,7 +39,7 @@ for (const untitled of [true, false]) {
 
     await page.evaluate(({ from, to }) => window.__cateE2E!.propose({
       kind: 'addRelation',
-      relation: { id: crypto.randomUUID(), fromPanelId: from, toPanelId: to },
+      relation: { id: crypto.randomUUID(), from: { kind: 'panel', id: to }, to: { kind: 'panel', id: from } },
     }), { from: source.panelId, to: editor.panelId })
     await expect.poll(async () => (await snapshot(editor.panelId))?.connectedDraft, { timeout: 15_000 }).toBeTruthy()
     await expect.poll(async () => (await snapshot(editor.panelId))?.filePath).toBeTruthy()

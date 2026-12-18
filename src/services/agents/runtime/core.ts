@@ -4,7 +4,7 @@
 // the workspace's notifications.
 
 import type { PatchHistory } from '@workspace/repository/runtime'
-import type { RelationRoleOf } from '@workspace/relations/contract'
+import type { FlowContent, RelationRoleOf } from '@workspace/relations/contract'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { asObject } from '@kernel/state/contract'
@@ -64,6 +64,8 @@ export interface AgentsCoreDeps {
   snapshot(): Promise<ProcTree>
   /** Flushes editors connected to a panel before its prompt is sent. */
   flushConnected?(panelId: string): Promise<void>
+  /** What a panel gives as context, from its session. */
+  panelContent(panelId: string): Promise<FlowContent | null>
   /** Each panel type's relation role, for prompt context. */
   relationRole: RelationRoleOf
   /** Coding agents run in panels of the type (definition `hostsAgent`). */
@@ -173,6 +175,13 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     document: deps.document,
     relationsEnabled: () => deps.settings.panelRelationsEnabled(),
     relationRole: deps.relationRole,
+    panelContent: deps.panelContent,
+    agent: (panelId) => {
+      const state = terminals.state(panelId)
+      return state?.present && state.agentName
+        ? { name: state.agentName, conversation: async () => (await terminals.conversation(panelId))?.messages ?? null }
+        : null
+    },
     flushConnected: deps.flushConnected,
   })
   const base: AgentsBase = { root: deps.root, settings: deps.settings, document: deps.document, hooks, presence, notifications, promptContext }

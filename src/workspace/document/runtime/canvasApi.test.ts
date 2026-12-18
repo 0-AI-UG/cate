@@ -42,14 +42,12 @@ describe('cate canvas note and area', () => {
       || note.rect.origin.x + note.rect.size.width <= node.origin.x || note.rect.origin.y + note.rect.size.height <= node.origin.y).toBe(true)
   })
 
-  it("lists the notes the caller's agent is given, or all", async () => {
+  it('lists the notes on the canvas', async () => {
     const w = world()
     const { noteId } = await w.handlers['note.add']({ text: 'here' }, w.ctx('agent')) as { noteId: string }
-    const mine = await w.handlers['note.list']({ all: false }, w.ctx('agent')) as NoteListRow[]
-    expect(mine.map((n) => n.noteId).sort()).toEqual([noteId, 'note-outer'].sort())
-    const all = await w.handlers['note.list']({ all: true }, w.ctx('agent')) as NoteListRow[]
-    expect(all).toHaveLength(3)
-    expect(await w.handlers['note.list']({ all: false }, w.ctx('other'))).toEqual([])
+    const notes = await w.handlers['note.list']({}, w.ctx('agent')) as NoteListRow[]
+    expect(notes).toHaveLength(3)
+    expect(notes).toContainEqual(expect.objectContaining({ noteId, text: 'here', author: 'Claude' }))
   })
 
   it('edits and removes a note by unique prefix', async () => {

@@ -16,7 +16,7 @@ import type { WorkspaceSettings } from '@panels/settings'
 import type { DataPaths, openSecretsFile } from '@runtime/data/runtime'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { createTrustGate, workspaceCapabilityImpl, workspaceInfo } from '@workspace/lifecycle/runtime'
-import { PANEL_TITLE_CHOSEN_FIELD, areaContextNotes, areaOfPanel, documentCapability, presenceCapability, type PanelRecord } from '@workspace/document/contract'
+import { PANEL_TITLE_CHOSEN_FIELD, documentCapability, findNote, presenceCapability, type PanelRecord } from '@workspace/document/contract'
 import {
   createDocumentService,
   createPresence,
@@ -66,6 +66,7 @@ import {
   createSessionHost,
   createSurfaceBroker,
   sessionCapabilityImpl,
+  type PanelSession,
 } from '@panels/framework/runtime'
 import { PANEL_RUNTIMES, type PanelPorts, type PanelRuntime, type PanelServices } from '@panels/runtime'
 import { installLayout } from '../contract'
@@ -168,7 +169,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   syncCheckout = (checkout) => skills.syncCheckout(checkout)
 
   // Sessions and panel types come later; both are looked up when needed.
-  let sessionOf: (panelId: string) => unknown = () => undefined
+  let sessionOf: (panelId: string) => PanelSession | undefined = () => undefined
   let relationRole: RelationRoleOf = () => undefined
   let placeholderType: (type: string) => boolean = () => false
   let hostsAgent: (type: string) => boolean = () => false
@@ -286,6 +287,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     snapshot: snapshotProcessTree,
     notify: (event) => notifications.publish(event),
     flushConnected: (panelId) => connectedEditors.flush(panelId),
+    panelContent: async (panelId) => (await sessionOf(panelId)?.flowContent()) ?? null,
     relationRole: (type) => relationRole(type),
     hostsAgent: (type) => hostsAgent(type),
     log: log.child('agents'),
@@ -486,14 +488,7 @@ function agentsDocument(document: ReturnType<typeof createDocumentService>): Age
     panel: (panelId) => document.get().panels[panelId],
     panels: () => Object.values(document.get().panels),
     relations: () => Object.values(document.get().relations),
-    areaNotes(panelId) {
-      const doc = document.get()
-      const at = areaOfPanel(doc, panelId)
-      return at ? areaContextNotes(doc, at.canvasId, at.area.id).map(({ area, notes }) => ({
-        title: area.title,
-        notes: notes.map((note) => ({ text: note.text, ...(note.author ? { author: note.author } : {}) })),
-      })) : []
-    },
+    note: (noteId) => findNote(document.get(), noteId),
     worktreePath: (worktreeId) => document.get().worktrees[worktreeId]?.path,
     setRelationContextMode: (panelId, mode) => update(panelId, { fields: { [RELATION_CONTEXT_MODE_FIELD]: mode } }),
     setTitleFromAgent(panelId, title) {

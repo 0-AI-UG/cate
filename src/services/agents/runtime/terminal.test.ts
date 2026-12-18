@@ -6,7 +6,7 @@ import { AGENT_BOOT_MS } from './status'
 import { panelDefinition } from '@panels/definitions'
 import { createTerminalService, type ActivityScan, type EnvContributor, type LaunchResolver, type PtyProcess, type PtySpawner, type SpawnInfo } from '@services/terminal/runtime'
 import { createLogger } from '@kernel/log/contract'
-import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
+import type { PanelRecord, Relation } from '@workspace/document/contract'
 import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
 import { AGENT_DEFS, AGENT_LAUNCH, ATTACHMENTS_ONLY_PROMPT, agentLaunchCommand, agentPhase, type AgentConversation, type AgentId, type AgentStep } from '../contract'
 import { createAgentsCore, type AgentsCore } from './core'
@@ -79,14 +79,14 @@ function fakeTerminal() {
   }
 }
 
-function fakeDocument(panels: PanelRecord[], relations: PanelRelation[] = []) {
+function fakeDocument(panels: PanelRecord[], relations: Relation[] = []) {
   const modes = new Map<string, RelationContextMode>()
   const titles: Array<{ panelId: string; title: string }> = []
   const document: AgentsDocument = {
     panel: (id) => panels.find((panel) => panel.id === id),
     panels: () => panels,
     relations: () => relations,
-    areaNotes: () => [],
+    note: () => null,
     worktreePath: () => undefined,
     setRelationContextMode: (id, mode) => {
       modes.set(id, mode)
@@ -144,13 +144,14 @@ beforeEach(() => {
   doc = fakeDocument([
     { id: 'term', type: 'terminal', title: 'Terminal', fields: {} },
     { id: 'browser', type: 'browser', title: 'Browser', fields: {} },
-  ], [{ id: 'r', fromPanelId: 'term', toPanelId: 'browser' }])
+  ], [{ id: 'r', from: { kind: 'panel', id: 'browser' }, to: { kind: 'panel', id: 'term' } }])
   agents = createAgentsCore({
     root,
     agentsDir: tmp('agents'),
     trust: { isTrusted: () => true, requireTrusted: () => {} },
     settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true },
     relationRole: (type) => panelDefinition(type)?.relation,
+    panelContent: async () => null,
     hostsAgent: (type) => panelDefinition(type)?.hostsAgent === true,
     document: doc.document,
     resolveCheckout: async (cwd) => cwd ?? root,
@@ -715,7 +716,7 @@ describe('terminal agents', () => {
       }
       expect(await submit('a')).toContain('Browser')
       expect(doc.modes.size).toBe(0)
-      expect(agents.promptContext.peek('term')).toBeNull()
+      expect(agents.promptContext.pending('term')).toBe(false)
       expect(await submit('a')).toBe('')
       // The very first submit carrying the new identity must get the context.
       expect(await submit('b')).toContain('Browser')
@@ -754,7 +755,7 @@ describe('terminal agents', () => {
   it('keeps context pending when a send is refused before a submit hook', async () => {
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     await expect(agentTerminals.send('term', 'hello')).resolves.toMatchObject({ ok: false })
-    expect(agents.promptContext.peek('term')).toContain('Browser')
+    expect(agents.promptContext.pending('term')).toBe(true)
     expect(agents.promptContext.sentAt('term')).toBeUndefined()
   })
 

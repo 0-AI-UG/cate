@@ -2,7 +2,7 @@
 // and what an area holds. Membership comes from position (`workspace/canvas`
 // areas), never from a stored list.
 
-import { areaContents, areaOfRect, boundingRect, inflateRect, parentArea, snapToGrid, type Point, type Rect } from '@workspace/canvas/contract'
+import { areaContents, areaOfRect, boundingRect, inflateRect, snapToGrid, type Point, type Rect } from '@workspace/canvas/contract'
 import { dockPanels } from './dock'
 import type { DocChange, PlaceTarget } from './ops'
 import type { AreaId, CanvasArea, CanvasId, CanvasModel, CanvasNode, CanvasNote, NodeId, NoteId, PanelId, WorkspaceDocument, WorktreeId } from './schema'
@@ -63,11 +63,17 @@ export function areaOfPanel(doc: Doc, panelId: PanelId): { canvasId: CanvasId; a
 }
 
 /** An area by id, on whichever canvas holds it. */
-export function findArea(doc: Doc, areaId: AreaId): { canvasId: CanvasId; area: CanvasArea } | null {
+export function findArea(doc: Pick<Doc, 'canvases'>, areaId: AreaId): { canvasId: CanvasId; area: CanvasArea } | null {
   for (const canvas of Object.values(doc.canvases)) {
     const area = canvas.areas[areaId]
     if (area) return { canvasId: canvas.id, area }
   }
+  return null
+}
+
+/** A note by id, on whichever canvas holds it. */
+export function findNote(doc: Pick<Doc, 'canvases'>, noteId: NoteId): CanvasNote | null {
+  for (const canvas of Object.values(doc.canvases)) if (canvas.notes[noteId]) return canvas.notes[noteId]
   return null
 }
 
@@ -106,24 +112,6 @@ export function areaHoldings(doc: Doc, canvasId: CanvasId, areaId: AreaId): Area
     areas: inside.areas.map((area) => area.id),
   }
 }
-
-/** The notes that are context for agents in this area: its own and those of
- *  the areas around it, outermost first, in creation order within an area. */
-export function areaContextNotes(doc: Doc, canvasId: CanvasId, areaId: AreaId): { area: CanvasArea; notes: CanvasNote[] }[] {
-  const canvas = doc.canvases[canvasId]
-  if (!canvas?.areas[areaId]) return []
-  const areas = Object.values(canvas.areas)
-  const notes = Object.values(canvas.notes)
-  const out: { area: CanvasArea; notes: CanvasNote[] }[] = []
-  const seen = new Set<string>()
-  for (let area: CanvasArea | null = canvas.areas[areaId]; area && !seen.has(area.id); area = parentArea(areas, area)) {
-    seen.add(area.id)
-    const own = notes.filter((note) => areaOfRect(areas, note.rect)?.id === area!.id && note.text.trim())
-    if (own.length) out.unshift({ area, notes: own })
-  }
-  return out
-}
-
 
 const shifted = (r: Rect, dx: number, dy: number): Rect => ({ origin: { x: r.origin.x + dx, y: r.origin.y + dy }, size: r.size })
 

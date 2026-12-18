@@ -98,10 +98,23 @@ export interface CanvasModel {
 export type RelationSide = 'top' | 'right' | 'bottom' | 'left'
 export const RELATION_SIDES: readonly RelationSide[] = ['top', 'right', 'bottom', 'left']
 
-export interface PanelRelation {
+/** An area's junctions: what flows into the area, and what flows out. */
+export type AreaPort = 'in' | 'out'
+export const AREA_PORTS: readonly AreaPort[] = ['in', 'out']
+
+/** What a relation can start or end at. */
+export type RelationEnd =
+  | { kind: 'panel'; id: PanelId }
+  | { kind: 'note'; id: NoteId }
+  | { kind: 'area'; id: AreaId; port: AreaPort }
+
+/** Context flows from `from` to `to`. */
+export interface Relation {
   id: RelationId
-  fromPanelId: PanelId
-  toPanelId: PanelId
+  from: RelationEnd
+  to: RelationEnd
+  /** Sides of a panel or note the curve leaves and enters by; a port has its
+   *  own. */
   fromSide?: RelationSide
   toSide?: RelationSide
   /** Canvas-space point the drawn curve passes through at its midpoint. */
@@ -128,7 +141,7 @@ export interface WorkspaceDocument {
   /** `MAIN_WINDOW` always exists. */
   windows: Record<WindowId, DocWindow>
   canvases: Record<CanvasId, CanvasModel>
-  relations: Record<RelationId, PanelRelation>
+  relations: Record<RelationId, Relation>
   worktrees: Record<WorktreeId, WorktreeMeta>
 }
 

@@ -1,7 +1,7 @@
 // Canvas notes (architecture 9.3): short texts on the canvas, drawn under the
 // nodes as cards like theirs. A double click edits one; dragging moves it; its
-// edges resize it.
-// Its menu sends it to an agent of its area, recolors or removes it.
+// edges resize it, and its port connects it to what reads it. Its menu sends
+// it to an agent of its area, recolors or removes it.
 
 import React, { useCallback, useMemo } from 'react'
 import { clientUi } from '@kernel/interaction'
@@ -11,6 +11,7 @@ import { agentPanelTitle, peekAgentPanels } from '@services/agents/client'
 import type { Point } from '@workspace/canvas/contract'
 import type { CanvasNote, NotePatch } from '@workspace/document/contract'
 import { useDocument } from '../../../document'
+import { RelationCanvasProvider, RelationPort, useRelationUi } from '../../../../workspace/relations'
 import { useWorktreeColor } from '../../../../workspace/repository'
 import { NodeResizeOverlay } from '../NodeResizeOverlay'
 import { NODE_CORNER_RADIUS } from '../constants'
@@ -40,6 +41,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
   const editing = useItemEditing('note', note.id)
   const rect = resizing ?? note.rect
   const color = useWorktreeColor(note.color)
+  const targeted = useRelationUi((s) => s.dropTarget === `note:${note.id}`)
 
   const patch = useCallback((next: NotePatch) => { updateNote(workspaceId, canvasId, note.id, next) }, [workspaceId, canvasId, note.id])
 
@@ -93,7 +95,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
       data-canvas-note-id={note.id}
       onMouseDown={startMove}
       onDoubleClick={() => useItemGesture.getState().setEditing({ kind: 'note', id: note.id })}
-      className="flex flex-col text-[13px] leading-normal select-none"
+      className="group/note flex flex-col text-[13px] leading-normal select-none"
       style={{
         position: 'absolute',
         left: rect.origin.x + (offset?.dx ?? 0),
@@ -105,7 +107,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
         borderRadius: NODE_CORNER_RADIUS,
         border: 'var(--hairline) solid var(--border-subtle)',
         background: color ? `color-mix(in srgb, ${color} 9%, var(--surface-1))` : 'var(--surface-1)',
-        boxShadow: FRAME_SHADOW,
+        boxShadow: targeted ? `${FRAME_SHADOW}, 0 0 0 2px var(--focus-blue)` : FRAME_SHADOW,
         cursor: editing ? 'text' : 'grab',
         color: 'var(--text-primary)',
       }}
@@ -120,7 +122,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.blur()
             e.stopPropagation()
           }}
-          placeholder="Write a note. Agents in this area read it."
+          placeholder="Write a note. Connect it to a terminal to give it to the agent."
           className="flex-1 resize-none bg-transparent outline-none"
         />
       ) : (
@@ -132,6 +134,10 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
       <NodeResizeOverlay
         onResizeStart={(e, edge) => startItemResize(e, edge, store, { canvasId, kind: 'note', id: note.id, rect: note.rect }, NOTE_MIN, (next) => patch({ rect: next }))}
       />
+      <RelationCanvasProvider canvas={store}>
+        <RelationPort workspaceId={workspaceId} end={{ kind: 'note', id: note.id }} label="Drag to a terminal or an area to give it this note"
+          style={{ left: '100%', top: '50%', zIndex: 20 }} className="opacity-0 focus-visible:opacity-100 group-hover/note:opacity-100" />
+      </RelationCanvasProvider>
     </div>
   )
 }

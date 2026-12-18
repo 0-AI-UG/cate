@@ -683,22 +683,23 @@ that contains its center (`areaAt`, `areaOfNode`). Areas may nest.
   agents changed, and opens a review scoped to the area: the recorded edits
   of the panels in it and, with a worktree, every edit recorded in that
   checkout.
-- The notes inside an area are context for every agent in it (10.3).
+- An area has two ports, `in` on its left edge and `out` on its right, where
+  context lines meet (9.7). Being inside an area connects nothing.
 
 **Notes** (`CanvasNote`) are short texts on a canvas: a rect, the text, an
 optional color and the name of the person or agent who wrote it. Fields are
-last write wins. A note can be sent to an agent as its prompt. Agents read
-and write notes with `cate canvas note`.
+last write wins. A note reaches agents as context through the lines drawn from
+it (9.7), wherever it sits, or is sent to one as its prompt. Agents read and
+write notes with `cate canvas note`.
 
-Areas and notes are not panels: they have no session, sit in no dock and take
-no relations.
+Areas and notes are not panels: they have no session and sit in no dock.
 
 On the desktop canvas each question has one home, and every gesture, menu and
 layer asks it (12.6):
 
 - **May a node move or resize**: `canMoveNode` (false while locked).
-- **May a connection start or end at a panel**: `canConnectFrom`,
-  `canConnectTo`, `connectTargets`.
+- **May a connection start at a panel, or join two ends**:
+  `useCanConnectFrom`, `canConnect`, `connectTargets`.
 - **Emphasis**: one vocabulary (`dropTarget`, `eligible`, `worktree`, `peek`,
   `focused`, `selected`, `connected`) in that priority, drawn only by the
   node's frame. Other layers mark nodes through the canvas view store and
@@ -774,34 +775,40 @@ dialog and settings.
 
 ### 9.7 Relations
 
-**`workspace/relations`**: a relation goes from one panel (its source,
-`fromPanelId`) to another (`toPanelId`); a pair of panels has at most one,
-and connecting them the other way round turns it around. The runtime and
-clients share one eligibility rule (a canvas is excluded); panel definitions
-supply what a panel contributes (an editor's path, a browser's URL) and which
-panels take prompts (`execution`).
+**`workspace/relations`**: a relation is a line a person drew, along which
+context flows from one end (`from`) to the other (`to`); its arrow points at
+the receiver. An end (`RelationEnd`) is a panel, a note, or one of an area's
+two ports. Only drawn lines carry context: no position, area or type connects
+anything by itself.
 
-- **The relation graph** of an execution panel (`relationGraph`, the one walk
-  every consumer uses): the panels its relations lead to, following their
-  direction, depth first in relation order. The walk passes through other
-  panels and stops at an execution panel: that panel is in the graph, the
-  relations leaving it belong to its own graph. A panel reached twice is
-  listed again as a repeat, without what it leads to. A panel that is only
-  the target of relations has no graph. Each graph node carries the relation
-  it was reached by.
-- **Connected editors**: the editors in an execution panel's graph share a
+- **Who gives and receives** (`newRelationProblem`): every panel type with a
+  `relation` role gives; only those that take prompts (`execution`) receive.
+  Notes give and never receive. A port passes on everything that reaches it
+  to everything it leads to, so n sources reach n panels through one port,
+  and areas chain. A canvas and a surface take no part, except that a line
+  may be drawn to a surface while its type is being picked.
+- **Which way a line runs** (`relationBetween`) is the way it was drawn, or
+  the only way it can. At a port it runs from left to right: into `in` from
+  outside the area and on to what is inside, into `out` from inside and on to
+  what is outside. Two terminals may have a line each way.
+- **The context flow** (`contextFlow`, the one walk every consumer uses): all
+  ends whose context reaches a panel, or that its own context reaches. The
+  walk passes through ports only and stops at a panel or note, so an agent
+  never hands on what flowed to it. An end reached twice is listed once.
+- **Connected editors**: the editors that flow to an execution panel share a
   working file with it, autosave, and flush before its agent prompt is sent
   (`docs/connected-editors.md`).
-- The agents service delivers the graph as prompt context, a nested list of
-  panel references, by the panel's delivery mode (auto, next, always, off).
-- The execution panel's own view lists its graph (shared chrome never draws
-  it) and disconnects the panels it connects to directly. The canvas draws
-  neutral curves with an arrowhead at the target and a midpoint handle to
-  bend or remove a connection. Selecting a node lights up the graph of each
-  panel it shows (`relationHighlight`: the same walk, started from any
-  panel, so a panel that takes no prompts lights up what lies downstream of
-  it): its relations, and its panels through the `connected` emphasis.
-  Hovering a curve lights up that curve and its ends.
+- The agents service delivers what flows to an execution panel as prompt
+  context (10.3), by the panel's delivery mode (auto, next, always, off).
+- The execution panel's own view lists what flows to it, notes and what comes
+  through ports included, and where its context flows on (shared chrome never
+  draws it); it disconnects the sources connected to it directly. The canvas
+  draws neutral curves with an arrowhead at the receiver and a midpoint handle
+  to bend or remove a connection. Selecting a node lights up the flow of each
+  panel it shows, both ways (`relationHighlight`, the same walk): its lines,
+  and its panels through the `connected` emphasis. Hovering a curve lights up
+  that curve and its ends.
+- Removing a panel, note or area removes its relations with it.
 
 ## 10. Services
 
@@ -916,9 +923,15 @@ All agent logic runs in the runtime.
     take it; otherwise the runtime owns it from then on (`queued`, `sending`,
     `failed`), and its outcome is state every caller observes. A queued or
     failed prompt can be withdrawn.
-  - prompt context from relations and from the notes of the panel's area
-    (9.3), one delivery policy for every CLI that
-    supports injection.
+  - prompt context: what flows to the panel (9.7), one delivery policy for
+    every CLI that supports injection. It is compiled when the prompt goes.
+    Each source gives its content: a note its text, an agent its
+    conversation, any other panel what its session's `flowContent` returns,
+    or else its reference. The sources share one size limit, under what a
+    hook may return; a cut one names the command that reads the rest. In
+    auto mode only what is new since the last prompt goes, per source. An
+    agent whose own context flows on is told where, and the command that
+    hands work over there; nothing starts the other agent by itself.
   - notification events.
   - **usage**: what the agent CLIs used in this workspace, read from each
     CLI's own records with no per-agent code, priced by the CLI's recorded
@@ -1023,10 +1036,10 @@ in each shell.
 
 | Panel | Built on | Session state | Notes |
 |---|---|---|---|
-| terminal | services/terminal, services/agents | PTY status, title, cwd, activity, exit; screen as a stream | hosts agent sessions |
-| browser | services/browser | tabs, URLs, titles, viewport preset, navigation, downloads | each client loads the page itself |
+| terminal | services/terminal, services/agents | PTY status, title, cwd, activity, exit; screen as a stream | hosts agent sessions; without one, gives the end of its screen as context |
+| browser | services/browser | tabs, URLs, titles, viewport preset, navigation, downloads | each client loads the page itself; gives its open tabs as context |
 | editor | workspace/files, workspace/relations | file, dirty, conflict, connected draft, reveal; buffer as Yjs | one buffer per file; source or preview is per client; the desktop view highlights syntax only (no language services) |
-| review | workspace/repository, services/agents | recorded agent edits, source scope, file list | per-terminal outline of edits; expansion and display are per client |
+| review | workspace/repository, services/agents | recorded agent edits, source scope, file list | per-terminal outline of edits; expansion and display are per client; gives the paths it lists as context, never the edits |
 | canvas | workspace/canvas | none; renders its canvas from the document | cannot sit on a canvas |
 | surface | framework | none | a picker that becomes the picked type through `replacePanel` |
 
@@ -1220,7 +1233,8 @@ shown, has one home; callers ask it and never re-derive it.
 | What an area holds, its color, where a new area or note goes, whom a note goes to | `areaHoldings`, `areaColorKey`, `newAreaRect`, `newNoteRect`, `notePanels` (`workspace/document` contract, 9.3) |
 | The edits a client makes to areas and notes | `client/host` areas (12.4); `cate canvas note` for agents |
 | How a window's panels are arranged on this client | the window layout (`client/document`, 9.1) |
-| A connection may start or end at a panel | `canConnectFrom`, `canConnectTo`, `connectTargets` (9.3) |
+| A connection may start at a panel, or join two ends, and which way it runs | `useCanConnectFrom`, `canConnect`, `connectTargets` (9.3), on `relationBetween` (9.7) |
+| What flows to a panel and where its own context goes | `contextFlow` (9.7) |
 | How a canvas node is emphasised; which node and panel have focus | `canvas/emphasis.ts`, `canvas/focus.ts` (9.3) |
 | What a panel's menu offers; where a new panel goes; moves and bulk close | `client/host` (12.4) |
 | The client has the person's attention | `client/document` (9.1) |

@@ -9,7 +9,7 @@ import { openTextPreview } from './textPreview'
 
 const dock = { windowId: MAIN_WINDOW }
 const canvas = add('canvas', { to: 'window', ...dock }, 'canvas', { canvasId: 'canvas-id' })
-const request = { workspaceId: 'ws', sourcePanelId: 'terminal', title: 'Connected panel context.md', content: '## Connected panels\n\n- Editor\n' }
+const request = { workspaceId: 'ws', sourcePanelId: 'terminal', title: 'Context.md', content: '## Connected panels\n\n- Editor\n' }
 const sessionOp = vi.fn(async () => undefined)
 let workspace: TestWorkspace
 let uninstall: () => void

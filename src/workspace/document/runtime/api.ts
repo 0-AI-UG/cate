@@ -2,7 +2,7 @@
 // records. Creating a panel and asking sessions before a close belong to the
 // panel framework, a higher layer, so the composition root passes them in.
 
-import { areaOfRect, findFreePosition, isWithinArea, type Box, type Point } from '@workspace/canvas/contract'
+import { areaOfRect, findFreePosition, type Box, type Point } from '@workspace/canvas/contract'
 import { randomUUID } from 'node:crypto'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { ApiRouter } from '@kernel/api/runtime'
@@ -180,16 +180,13 @@ export function createDocumentApiHandlers(deps: DocumentApiDeps): {
         document.apply({ kind: 'addNote', canvasId: canvas.id, note })
         return { noteId: note.id }
       },
-      'note.list': ({ all }, ctx): NoteListRow[] => {
+      'note.list': (_args, ctx): NoteListRow[] => {
         const doc = document.get()
         const canvas = callerCanvas(doc, ctx.caller.panelId)
         const areas = Object.values(canvas.areas)
-        const here = ctx.caller.panelId ? areaOfPanel(doc, ctx.caller.panelId)?.area : undefined
-        return Object.values(canvas.notes).flatMap((note) => {
+        return Object.values(canvas.notes).map((note) => {
           const area = areaOfRect(areas, note.rect)
-          // Without --all: the notes the caller's agent is given (9.3).
-          if (!all && !(here && area && isWithinArea(areas, here, area.id))) return []
-          return [{ noteId: note.id, text: note.text, ...(note.author ? { author: note.author } : {}), ...(area ? { area: area.title } : {}) }]
+          return { noteId: note.id, text: note.text, ...(note.author ? { author: note.author } : {}), ...(area ? { area: area.title } : {}) }
         })
       },
       'note.edit': ({ noteId, text }, ctx) => {

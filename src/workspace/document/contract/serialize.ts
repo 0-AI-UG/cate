@@ -2,6 +2,7 @@
 // or any other format is rejected, never repaired or migrated.
 
 import { dockPanels, visitDock, type DockNode } from './dock'
+import { relationProblem, relationPairKey } from './relations'
 import { MAIN_WINDOW, type WorkspaceDocument } from './schema'
 import { checkArea, checkDock, checkNote, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect } from './validate'
 
@@ -128,9 +129,9 @@ export function validateDocument(value: unknown): string | null {
     const problem = checkRelation(relation)
     if (problem) return `relation ${id}: ${problem}`
     if (relation.id !== id) return `relation ${id} is filed under the wrong key`
-    if (!doc.panels[relation.fromPanelId] || !doc.panels[relation.toPanelId]) return `relation ${id} names a missing panel`
-    if (relation.fromPanelId === relation.toPanelId) return `relation ${id} relates a panel to itself`
-    const pair = JSON.stringify([relation.fromPanelId, relation.toPanelId].sort())
+    const ends = relationProblem(doc, relation)
+    if (ends) return `relation ${id}: ${ends.message}`
+    const pair = relationPairKey(relation)
     if (pairs.has(pair)) return `relation ${id} repeats a pair`
     pairs.add(pair)
   }

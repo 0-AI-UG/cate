@@ -1,6 +1,6 @@
-// Connected panel context reaching a terminal agent end to end: a Claude Code
-// stand-in (fixtures/fake-claude.cjs) runs in a real Cate terminal connected
-// to a browser panel and runs whatever hooks Cate installed for it. With the
+// Context flowing to a terminal agent end to end: a Claude Code
+// stand-in (fixtures/fake-claude.cjs) runs in a real Cate terminal a
+// browser panel flows to and runs whatever hooks Cate installed for it. With the
 // hooks, a typed prompt and `cate agent send` both carry the context once;
 // without them the terminal's agent status line warns Cate integration off, and
 // nothing is sent.
@@ -51,7 +51,7 @@ async function startConnectedAgent(expectHooks: boolean): Promise<string> {
   const browser = (await seedOnCanvas(page, 'browser', { x: 900, y: 80 })).panelId
   await page.evaluate(({ from, to }) => window.__cateE2E!.propose({
     kind: 'addRelation',
-    relation: { id: crypto.randomUUID(), fromPanelId: from, toPanelId: to },
+    relation: { id: crypto.randomUUID(), from: { kind: 'panel', id: to }, to: { kind: 'panel', id: from } },
   }), { from: terminal, to: browser })
   await expectTerminalText(page, terminal, /\S/)
   const fixture = path.resolve(__dirname, 'fixtures/fake-claude.cjs')
@@ -88,7 +88,7 @@ test('with Cate hooks a typed prompt carries the context once', async () => {
   await typePrompt(terminal, 'second')
   const [first, second] = turns()
   expect(first.prompt).toMatch(/^Use "Browser" \(browser, panel [^)]+\) check this$/)
-  expect(first.context).toContain('- "Browser" (browser, panel ')
+  expect(first.context).toContain('From "Browser" (browser, panel ')
   expect(second).toEqual({ prompt: 'second', context: null })
   await expect(context()).toHaveAccessibleName('Connected context: Auto')
 })
@@ -100,7 +100,7 @@ test('Preview sent context opens an editor at the chosen canvas spot', async () 
   await focusStatusLine()
   await context().click()
   await page.getByRole('button', { name: 'Create new editor at position 1', exact: true }).click()
-  const title = 'Connected panel context.md'
+  const title = 'Context.md'
   const previewId = () => page.evaluate((name) => window.__cateE2E!.panels().find((panel) => panel.title === name)?.id, title)
   await expect.poll(previewId).toBeTruthy()
   const id = await previewId()
@@ -110,15 +110,26 @@ test('Preview sent context opens an editor at the chosen canvas spot', async () 
   expect(turns()).toEqual([])
 })
 
-test('cate agent send carries connected panel context to the agent', async () => {
+test('a note reaches the agent through an area port, with cate agent send', async () => {
   await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'agentHookInjection', value: { 'claude-code': 'on' } }))
   const terminal = await startConnectedAgent(true)
   const control = (await seedOnCanvas(page, 'terminal', { x: 80, y: 900 })).panelId
   await expect.poll(() => page.evaluate((id) => window.__cateE2E!.call('agents', 'panel', { panelId: id }), terminal), { timeout: 20_000 })
     .toMatchObject({ agentId: 'claude-code', canReceivePrompt: true })
+  await page.evaluate((terminal) => {
+    const e2e = window.__cateE2E!
+    const canvasId = e2e.panels().find((panel) => panel.type === 'canvas')!.canvasId!
+    const port = { kind: 'area' as const, id: 'area', port: 'in' as const }
+    e2e.propose({ kind: 'addArea', canvasId, area: { id: 'area', title: 'Work', rect: { origin: { x: 40, y: 20 }, size: { width: 800, height: 600 } } } })
+    e2e.propose({ kind: 'addNote', canvasId, note: { id: 'note', text: 'Use pnpm', rect: { origin: { x: -400, y: 80 }, size: { width: 200, height: 120 } } } })
+    e2e.propose({ kind: 'addRelation', relation: { id: 'note-port', from: { kind: 'note', id: 'note' }, to: port } })
+    e2e.propose({ kind: 'addRelation', relation: { id: 'port-terminal', from: port, to: { kind: 'panel', id: terminal } } })
+  }, terminal)
+  await expect(page.getByRole('button', { name: 'Insert note Use pnpm' })).toBeVisible()
   const result = await runInTerminal(page, control, cate('agent', 'send', '--panel', terminal, 'sent prompt'))
   expect(result.code, result.output).toBe(0)
   await expect.poll(() => turns().length, { timeout: 20_000 }).toBe(1)
   expect(turns()[0].prompt).toBe('sent prompt')
   expect(turns()[0].context).toContain('Browser')
+  expect(turns()[0].context).toContain('From a note:\nUse pnpm')
 })

@@ -30,14 +30,14 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       const document: AgentsDocument = {
         panel: (id) => [source, resource].find((panel) => panel.id === id),
         panels: () => [source, resource],
-        relations: () => [{ id: 'relation', fromPanelId: source.id, toPanelId: resource.id }], areaNotes: () => [],
+        relations: () => [{ id: 'relation', from: { kind: 'panel', id: resource.id }, to: { kind: 'panel', id: source.id } }], note: () => null,
         worktreePath: () => undefined,
         setRelationContextMode: (_id, mode) => { source.fields.relationContextMode = mode },
         setTitleFromAgent: () => {},
         onChange: () => () => {},
       }
-      const context = createPromptContext({ document, relationsEnabled: () => true,
-        relationRole: (type) => type === 'terminal' ? { execution: true } : {} })
+      const context = createPromptContext({ document, relationsEnabled: () => true, panelContent: async () => null, agent: () => null,
+        relationRole: (type) => type === 'terminal' ? { execution: true } : { referenceDetail: (panel) => String(panel.fields.url) } })
       let resetCount = 0
       const resets = createConversationResets(() => { resetCount++; context.reset(source.id) })
       const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: path.join(directory, 'changes') })
@@ -59,13 +59,13 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       const marker = (revision: number) => `CATE_CONTEXT_${terminalId}_${revision}`
       const prepare = () => {
         source.fields.relationContextMode = steps[step].mode
-        resource.title = marker(steps[step].revision)
+        resource.fields.url = marker(steps[step].revision)
       }
       prepare()
       const deliveries: Array<{ step: number; text: string | null }> = []
-      hooks.setPromptContext(terminalId, (id, sessionId) => {
+      hooks.setPromptContext(terminalId, async (id, sessionId) => {
         if (sessionId) resets.observe(terminalId, { agentId: id, sessionId })
-        const text = context.consume(source.id)
+        const text = await context.consume(source.id)
         deliveries.push({ step, text })
         return text
       })

@@ -77,7 +77,7 @@ export interface AgentHooks {
   readChanges(cwd: string, knownRevision?: string): Promise<StoredChangesSnapshot>
   /** Resolve context at the actual injection boundary, after lifecycle events.
    *  A static value is useful for callers without a delivery policy. */
-  setPromptContext(terminalId: string, context: string | null | ((agentId: AgentId, sessionId?: string) => string | null)): void
+  setPromptContext(terminalId: string, context: string | null | ((agentId: AgentId, sessionId?: string) => Promise<string | null>)): void
   /** The full spawn env for a PTY: hook endpoint + this terminal's derived
    *  token + CATE_TERMINAL_ID=ptyId. Agent-agnostic (the per-agent tri-state
    *  is enforced by prepareWorkspace, the only injection channel) and repo-free,
@@ -309,7 +309,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   let ready: Promise<HookState> | null = null
   let disposed = false
   const inputSessions = new Map<string, Pick<AgentHookEvent, 'agentId' | 'sessionId'>>()
-  const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => string | null)>()
+  const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => Promise<string | null>)>()
   /** The env each PTY's CLI resolves its config with. */
   const cliEnvs = new Map<string, NodeJS.ProcessEnv>()
   const approvalCache = new Map<string, { time: number; value: Promise<AgentApprovalDetection> }>()
@@ -351,13 +351,13 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     return value
   }
 
-  const takePromptContext = (agentId: AgentId, terminalId: string, sessionId?: string): string => {
+  const takePromptContext = async (agentId: AgentId, terminalId: string, sessionId?: string): Promise<string> => {
     const source = promptContexts.get(terminalId)
-    return (typeof source === 'function' ? source(agentId, sessionId) : source) ?? ''
+    return (typeof source === 'function' ? await source(agentId, sessionId) : source) ?? ''
   }
-  const encodedPromptContext = (agentId: AgentId, terminalId: string, sessionId?: string): string => {
+  const encodedPromptContext = async (agentId: AgentId, terminalId: string, sessionId?: string): Promise<string> => {
     if (AGENT_DEFS[agentId]?.promptContextHook !== 'additional-context') return ''
-    const context = takePromptContext(agentId, terminalId, sessionId)
+    const context = await takePromptContext(agentId, terminalId, sessionId)
     if (!context) return ''
     return JSON.stringify({
       hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context },
@@ -537,7 +537,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               || !tokenMatches(req.headers.authorization, secret, body.terminalId)) {
               res.statusCode = 401; res.end(); return
             }
-            const context = takePromptContext(body.agentId as AgentId, body.terminalId, typeof body.sessionId === 'string' ? body.sessionId : undefined)
+            const context = await takePromptContext(body.agentId as AgentId, body.terminalId, typeof body.sessionId === 'string' ? body.sessionId : undefined)
             res.statusCode = 200
             res.setHeader('content-type', 'text/plain; charset=utf-8')
             res.end(context)
@@ -599,7 +599,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
                 emit(event)
                 // Boundaries (including an identity first reported on submit)
                 // are resolved before selecting and consuming the exact payload.
-                if (event.kind === 'turn-start') output = encodedPromptContext(agentId as AgentId, terminalId, event.sessionId ?? undefined)
+                if (event.kind === 'turn-start') output = await encodedPromptContext(agentId as AgentId, terminalId, event.sessionId ?? undefined)
                 // Awaited (a cheap local stat) so the watch is armed by the time
                 // the bridge's post resolves — no window where the interrupt
                 // marker could land before the baseline is taken.

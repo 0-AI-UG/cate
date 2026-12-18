@@ -1,10 +1,11 @@
 // A surface (the placeholder panel) becomes the type the person picks, in
 // place: one `replacePanel` under the surface's id, which keeps its
-// placement and connections. The runtime disposes the surface session and
+// placement and the connections that still make sense for the type. The runtime disposes the surface session and
 // starts the new one. Every shell's surface view picks through here.
 
-import { placementOf, type PanelId, type PanelRecord, type PanelType, type WorkspaceDocument } from '@workspace/document/contract'
+import { applyOp, placementOf, type PanelId, type PanelRecord, type PanelType, type WorkspaceDocument } from '@workspace/document/contract'
 import { buildPanel, createPanelKit, type AnyPanelDefinition, type PanelCreateOptions } from '@panels/framework/contract'
+import { relationsAfterReplace } from '@workspace/relations/contract'
 import { documentStoreFor } from '@client/document'
 import { creatableDefinitions, panelDefinition } from './definitions'
 import { newId } from './createPanel'
@@ -56,5 +57,9 @@ export function surfaceReplacement(doc: WorkspaceDocument, surfaceId: PanelId, t
 export function pickSurface(workspaceId: string, surfaceId: PanelId, type: PanelType): boolean {
   const store = documentStoreFor(workspaceId)
   const record = store ? surfaceReplacement(store.getSnapshot(), surfaceId, type) : null
-  return !!record && store!.propose({ kind: 'replacePanel', record }).ok
+  if (!store || !record) return false
+  const replace = { kind: 'replacePanel', record } as const
+  const doc = applyOp(store.getSnapshot(), replace).doc
+  const relations = relationsAfterReplace(doc, (other) => panelDefinition(other)?.relation, record)
+  return store.propose(relations.length ? { kind: 'batch', changes: [replace, ...relations] } : replace).ok
 }

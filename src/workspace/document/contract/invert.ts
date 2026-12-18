@@ -171,13 +171,13 @@ function invertChange(before: Doc, after: Doc, change: DocChange, newId: () => s
     case 'addArea':
       return [{ kind: 'removeArea', canvasId: change.canvasId, id: change.area.id }]
     case 'removeArea':
-      return [{ kind: 'addArea', canvasId: change.canvasId, area: before.canvases[change.canvasId].areas[change.id] }]
+      return [{ kind: 'addArea', canvasId: change.canvasId, area: before.canvases[change.canvasId].areas[change.id] }, ...removedRelations(before, after)]
     case 'updateArea':
       return [{ kind: 'updateArea', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'areas', change.id, change.patch) }]
     case 'addNote':
       return [{ kind: 'removeNote', canvasId: change.canvasId, id: change.note.id }]
     case 'removeNote':
-      return [{ kind: 'addNote', canvasId: change.canvasId, note: before.canvases[change.canvasId].notes[change.id] }]
+      return [{ kind: 'addNote', canvasId: change.canvasId, note: before.canvases[change.canvasId].notes[change.id] }, ...removedRelations(before, after)]
     case 'updateNote':
       return [{ kind: 'updateNote', canvasId: change.canvasId, id: change.id, patch: oldValues(before.canvases[change.canvasId], 'notes', change.id, change.patch) }]
     case 'setWorktree': {
@@ -194,6 +194,12 @@ function oldValues(canvas: CanvasModel, key: 'areas' | 'notes', id: string, patc
   const old = canvas[key][id] as unknown as Record<string, unknown>
   return Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)
     .map(([field]) => [field, old[field] ?? null])) as Record<string, never>
+}
+
+/** The relations that went with something removed, back. */
+function removedRelations(before: Doc, after: Doc): DocChange[] {
+  return Object.values(before.relations).flatMap((relation) =>
+    after.relations[relation.id] ? [] : [{ kind: 'addRelation' as const, relation }])
 }
 
 /** Put `panels` back where they were in `before`: re-add them (`add`) or move
@@ -216,9 +222,6 @@ function restore(before: Doc, after: Doc, panels: Set<PanelId>, mode: 'add' | 'm
     push(mode === 'add' ? { kind: 'addPanel', record: before.panels[id], at } : { kind: 'placePanel', id, at })
   }
   if (mode === 'add') {
-    for (const relation of Object.values(before.relations)) {
-      if (panels.has(relation.fromPanelId) || panels.has(relation.toPanelId)) push({ kind: 'addRelation', relation })
-    }
     // A canvas panel brought back gets its areas and notes back.
     for (const id of panels) {
       const canvas = before.panels[id].canvasId !== undefined ? before.canvases[before.panels[id].canvasId!] : undefined
@@ -226,6 +229,7 @@ function restore(before: Doc, after: Doc, panels: Set<PanelId>, mode: 'add' | 'm
       for (const area of Object.values(canvas.areas)) push({ kind: 'addArea', canvasId: canvas.id, area })
       for (const note of Object.values(canvas.notes)) push({ kind: 'addNote', canvasId: canvas.id, note })
     }
+    for (const change of removedRelations(before, after)) push(change)
   }
   return changes
 }

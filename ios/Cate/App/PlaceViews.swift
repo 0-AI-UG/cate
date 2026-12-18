@@ -251,7 +251,7 @@ private struct MapCard: View {
             .accessibilityAction { actions.open(panel) }
             .matchedTransitionSource(id: panel.id, in: actions.zoom)
             .overlay {
-                if touch.hovered == node.id {
+                if touch.hovered == .panel(panel.id) {
                     RoundedRectangle(cornerRadius: TileMetrics.corner * s).strokeBorder(.tint, lineWidth: max(1.5, 4 * s))
                 }
             }
@@ -299,6 +299,30 @@ private struct ConnectHandle: View {
             .glassEffect(.regular, in: .circle)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// An area's two ports, where context flows in (left) and out (right); the
+/// map's gesture drags a connection out of them (`MapScroll`).
+private struct AreaPorts: View {
+    @Environment(\.palette) private var palette
+    let area: CanvasModel.Area
+    let layout: MapLayout
+    let touch: MapTouch
+
+    var body: some View {
+        ForEach(MapLayout.ports, id: \.self) { port in
+            let end = RelationEnd.area(area.id, port: port)
+            let at = layout.port(area, port)
+            Circle()
+                .fill(touch.hovered == end ? palette.accent : palette.raised)
+                .strokeBorder(touch.hovered == end ? palette.accent : palette.borderStrong, lineWidth: 1.5)
+                .frame(width: 16, height: 16)
+                .offset(touch.offset(of: area.id))
+                .position(at)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -396,6 +420,7 @@ private struct MapNote<Actions: View>: View {
     let note: CanvasModel.Note
     let layout: MapLayout
     let touch: MapTouch
+    let linkable: Bool
     let edit: () -> Void
     @ViewBuilder let menu: () -> Actions
 
@@ -428,7 +453,10 @@ private struct MapNote<Actions: View>: View {
         .frame(width: frame.width / shrink, height: frame.height / shrink)
         .background(palette.surface, in: shape)
         .overlay { shape.fill(note.tint?.opacity(0.09) ?? .clear).allowsHitTesting(false) }
-        .overlay { shape.strokeBorder(palette.border, lineWidth: 1) }
+        .overlay { shape.strokeBorder(touch.hovered == .note(note.id) ? palette.accent : palette.border, lineWidth: touch.hovered == .note(note.id) ? 2 : 1) }
+        .overlay(alignment: .bottomTrailing) {
+            if linkable { ConnectHandle(size: TileMetrics.noteMenu * draw).padding(TileMetrics.padding * draw / 2) }
+        }
         .scaleEffect(shrink, anchor: .topLeading)
         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
@@ -529,8 +557,8 @@ struct CanvasPlace: View {
         if nodes.isEmpty, areas.isEmpty, notes.isEmpty {
             ContentUnavailableView("Empty canvas", systemImage: "square.grid.3x3", description: Text("Add a panel with +, or start an agent here."))
         } else {
-            let linkable = { (node: CanvasModel.Node, layout: MapLayout) -> Bool in
-                relationsEnabled && node.panels.first.flatMap { panels[$0]?.relatable } == true
+            let linkable = { (end: RelationEnd) -> Bool in
+                relationsEnabled && (end.kind != "panel" || panels[end.id]?.relatable == true)
             }
             MapScroll(
                 nodes: nodes,
@@ -559,10 +587,7 @@ struct CanvasPlace: View {
                     }
                 },
                 moved: { item, by, layout in move(item, by: by, scale: layout.scale) },
-                linked: { node, point, layout in
-                    guard let from = node.panels.first, let target = layout.node(at: point), target.id != node.id, linkable(target, layout), let to = target.panels.first else { return }
-                    connect(from: from, to: to)
-                },
+                linked: { a, b in call("relations.connect", ["a": a.params, "b": b.params]) },
                 settled: { rect in
                     visible = rect
                     center = CGPoint(x: rect.midX, y: rect.midY)
@@ -581,7 +606,7 @@ struct CanvasPlace: View {
                             ) { areaMenu(area, worktrees: worktrees) }
                         }
                         ForEach(notes) { note in
-                            MapNote(note: note, layout: layout, touch: touch, edit: { editingNote = note.id }) {
+                            MapNote(note: note, layout: layout, touch: touch, linkable: relationsEnabled, edit: { editingNote = note.id }) {
                                 noteMenu(note, panels: panels, agents: agents)
                             }
                         }
@@ -589,6 +614,9 @@ struct CanvasPlace: View {
                     .allowsHitTesting(placing == nil)
                     ForEach(relations) { relation in
                         RelationLine(layout: layout, relation: relation, touch: touch)
+                    }
+                    if relationsEnabled {
+                        ForEach(areas) { area in AreaPorts(area: area, layout: layout, touch: touch) }
                     }
                     DraftLine(layout: layout, touch: touch)
                     Group {
@@ -611,7 +639,7 @@ struct CanvasPlace: View {
                                 agent: agents[panel.id],
                                 actions: actions,
                                 relationsEnabled: relationsEnabled,
-                                linkable: linkable(node, layout),
+                                linkable: linkable(.panel(panel.id)),
                                 worktrees: worktrees
                             )
                         }
@@ -806,10 +834,6 @@ struct CanvasPlace: View {
         }
     }
 
-    private func connect(from: String, to: String) {
-        call("relations.connect", ["fromPanelId": from, "toPanelId": to])
-    }
-
     private func call(_ method: String, _ params: [String: Any]) {
         var params = params
         params["workspaceId"] = workspaceId
@@ -908,13 +932,13 @@ final class MapTouch {
     private(set) var carried: Set<String> = []
     /// How far, in map points.
     private(set) var movedBy = CGSize.zero
-    /// A connection being dragged out of a node's handle.
+    /// A connection being dragged out of a handle or a port.
     var linking: Linking?
-    /// The node a dragged connection is over.
-    var hovered: String?
+    /// What a dragged connection is over.
+    var hovered: RelationEnd?
 
     struct Linking: Equatable {
-        let fromNode: String
+        let from: RelationEnd
         /// The finger, in map points.
         let point: CGPoint
     }
@@ -945,8 +969,8 @@ final class MapTouch {
 /// The map's scroll view. UIKit pans, decelerates, pinches and bounces it;
 /// when a pinch ends the map is laid out again at the new scale (sharp, and
 /// with cards' text at its size) with the same canvas point in the middle. A
-/// long press on a card lifts it to move it; a touch on a card's `+` handle
-/// drags out a connection.
+/// long press on a card lifts it to move it; a touch on a `+` handle or an
+/// area's port drags out a connection.
 /// The map's background grid, as on the desktop canvas (`canvasGridStyle`).
 enum MapGrid: String, CaseIterable {
     case lines, dots, off
@@ -980,14 +1004,14 @@ struct MapScroll<Content: View>: UIViewControllerRepresentable {
     /// Where to zoom, once per new value.
     let fit: MapFit?
     let touch: MapTouch
-    /// The nodes whose handle drags out a connection.
-    let linkable: (CanvasModel.Node, MapLayout) -> Bool
+    /// What a connection can be dragged out of and onto.
+    let linkable: (RelationEnd) -> Bool
     /// A tap at a map point.
     let tapped: (CGPoint, MapLayout) -> Void
     /// A node, note or area dropped `by` map points away.
     let moved: (MapItem, CGSize, MapLayout) -> Void
-    /// A connection dropped at a map point.
-    let linked: (CanvasModel.Node, CGPoint, MapLayout) -> Void
+    /// A connection dragged from one end onto another.
+    let linked: (RelationEnd, RelationEnd) -> Void
     /// The part of the canvas on screen, once scrolling stops.
     let settled: (CGRect) -> Void
     @ViewBuilder let content: (MapLayout) -> Content
@@ -1032,10 +1056,10 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     var spots: [CGRect] = []
     var placing = false
     var fit: MapFit?
-    var linkable: (CanvasModel.Node, MapLayout) -> Bool = { _, _ in false }
+    var linkable: (RelationEnd) -> Bool = { _ in false }
     var tapped: (CGPoint, MapLayout) -> Void = { _, _ in }
     var moved: (MapItem, CGSize, MapLayout) -> Void = { _, _, _ in }
-    var linked: (CanvasModel.Node, CGPoint, MapLayout) -> Void = { _, _, _ in }
+    var linked: (RelationEnd, RelationEnd) -> Void = { _, _ in }
     var settled: (CGRect) -> Void = { _ in }
     var content: (MapLayout) -> AnyView = { _ in AnyView(EmptyView()) }
 
@@ -1057,8 +1081,8 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     private var layout: MapLayout?
     /// The node, note or area being moved and where the finger lifted it.
     private var grabbed: (item: MapItem, start: CGPoint)?
-    /// The node a connection is dragged out of.
-    private var linkFrom: CanvasModel.Node?
+    /// What a connection is dragged out of.
+    private var linkFrom: RelationEnd?
     /// The last fit zoomed to.
     private var fitted: UUID?
 
@@ -1358,8 +1382,13 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         other.view !== scrollView
     }
 
-    private func handle(at point: CGPoint, in layout: MapLayout) -> CanvasModel.Node? {
-        layout.nodes.last { layout.handle($0).contains(point) && linkable($0, layout) }
+    private func handle(at point: CGPoint, in layout: MapLayout) -> RelationEnd? {
+        layout.handle(at: point).flatMap { linkable($0) ? $0 : nil }
+    }
+
+    /// What a connection from `from` would end at.
+    private func target(at point: CGPoint, from: RelationEnd, in layout: MapLayout) -> RelationEnd? {
+        layout.end(at: point).flatMap { $0 != from && linkable($0) ? $0 : nil }
     }
 
     /// The finger now belongs to the card: the map stops scrolling.
@@ -1410,15 +1439,15 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         let point = recognizer.location(in: host.view)
         switch recognizer.state {
         case .began:
-            guard let node = handle(at: point, in: layout) else { return }
-            linkFrom = node
+            guard let end = handle(at: point, in: layout) else { return }
+            linkFrom = end
             takeOver()
             lift.impactOccurred(intensity: 0.6)
-            touch.linking = MapTouch.Linking(fromNode: node.id, point: point)
+            touch.linking = MapTouch.Linking(from: end, point: point)
         case .changed:
             guard let from = linkFrom else { return }
-            touch.linking = MapTouch.Linking(fromNode: from.id, point: point)
-            let over = layout.node(at: point).flatMap { $0.id == from.id ? nil : $0.id }
+            touch.linking = MapTouch.Linking(from: from, point: point)
+            let over = target(at: point, from: from, in: layout)
             if over != touch.hovered {
                 touch.hovered = over
                 if over != nil { tick.selectionChanged() }
@@ -1426,7 +1455,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         case .ended:
             let from = linkFrom
             endLink()
-            if let from { linked(from, point, layout) }
+            if let from, let to = target(at: point, from: from, in: layout) { linked(from, to) }
         default:
             endLink()
         }
@@ -1544,12 +1573,58 @@ struct MapLayout {
         return CGRect(x: origin.x, y: origin.y, width: rect.width * scale, height: rect.height * scale)
     }
 
-    /// Where a finger grabs the node's `+` handle: the handle and the inset
-    /// around it, at the map's scale.
-    func handle(_ node: CanvasModel.Node) -> CGRect {
-        let frame = frame(node)
-        let side = (TileMetrics.handle + TileMetrics.padding) * scale
-        return CGRect(x: frame.maxX - side, y: frame.maxY - side, width: side, height: side)
+    /// An area's ports: context flows in by its left edge, out by its right.
+    static let ports = ["in", "out"]
+
+    func port(_ area: CanvasModel.Area, _ port: String) -> CGPoint {
+        let frame = frame(canvas: area.rect.rect)
+        return CGPoint(x: port == "in" ? frame.minX : frame.maxX, y: frame.midY)
+    }
+
+    /// The port a finger at a map point means.
+    private func port(at point: CGPoint) -> RelationEnd? {
+        for area in areas.reversed() {
+            for name in Self.ports {
+                let at = port(area, name)
+                if hypot(at.x - point.x, at.y - point.y) <= 22 { return .area(area.id, port: name) }
+            }
+        }
+        return nil
+    }
+
+    /// What a finger at a map point drags a connection out of: the `+`
+    /// handle of a tile or a note (with the inset around it, at the map's
+    /// scale), or a port no tile covers.
+    func handle(at point: CGPoint) -> RelationEnd? {
+        let holds = { (frame: CGRect, size: CGFloat) -> Bool in
+            let side = (size + TileMetrics.padding) * scale
+            return CGRect(x: frame.maxX - side, y: frame.maxY - side, width: side, height: side).contains(point)
+        }
+        if let node = node(at: point) {
+            return holds(frame(node), TileMetrics.handle) ? node.panels.first.map { .panel($0) } : nil
+        }
+        if let port = port(at: point) { return port }
+        return notes.last { holds(frame(canvas: $0.rect.rect), TileMetrics.noteMenu) }.map { .note($0.id) }
+    }
+
+    /// What a connection dropped at a map point ends at: a port before the
+    /// tile or note there.
+    func end(at point: CGPoint) -> RelationEnd? {
+        if let port = port(at: point) { return port }
+        return switch item(at: point) {
+        case .node(let node): node.panels.first.map { .panel($0) }
+        case .note(let note): .note(note.id)
+        case .area, nil: nil
+        }
+    }
+
+    /// Where an end sits, in map points; a port as an empty rect.
+    func frame(_ end: RelationEnd) -> CGRect? {
+        switch end.kind {
+        case "note": return notes.first { $0.id == end.id }.map { frame(canvas: $0.rect.rect) }
+        case "area": return areas.first { $0.id == end.id }.map { CGRect(origin: port($0, end.port ?? ""), size: .zero) }
+        default: return nodes.first { $0.panels.first == end.id }.map { frame($0) }
+        }
     }
 
     /// Where a tile's or a note's `…` button sits, in its top corner, or an
@@ -1582,13 +1657,13 @@ struct MapLayout {
         Set(area.holds.nodes + area.holds.notes + area.holds.areas)
     }
 
-    /// A relation's curve in map points, as the core sends it; a node being
-    /// moved bends it along, its end most, until the document has the node's
+    /// A relation's curve in map points, as the core sends it; an end being
+    /// moved bends it along, its own side most, until the document has the
     /// new place. Nil without a curve.
     @MainActor func line(_ relation: Relation, touch: MapTouch) -> MapCurve? {
         guard let curve = relation.curve else { return nil }
-        let from = touch.offset(of: curve.fromNodeId)
-        let to = touch.offset(of: curve.toNodeId)
+        let from = touch.offset(of: curve.fromId)
+        let to = touch.offset(of: curve.toId)
         // `along`: 0 at the start, 1 at the end.
         let place = { (point: CanvasPoint, along: CGFloat) -> CGPoint in
             let at = viewPoint(point.point)
@@ -1673,15 +1748,15 @@ private struct RelationLine: View {
     }
 }
 
-/// A connection being dragged out of a card's handle.
+/// A connection being dragged out of a handle or a port.
 private struct DraftLine: View {
     @Environment(\.palette) private var palette
     let layout: MapLayout
     let touch: MapTouch
 
     var body: some View {
-        if let link = touch.linking, let node = layout.nodes.first(where: { $0.id == link.fromNode }) {
-            let from = layout.edge(of: layout.frame(node), toward: link.point)
+        if let link = touch.linking, let frame = layout.frame(link.from) {
+            let from = layout.edge(of: frame, toward: link.point)
             let to = link.point
             MapStroke(points: [from, to]) { context in
                 var path = Path()

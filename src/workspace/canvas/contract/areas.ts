@@ -1,16 +1,20 @@
 // Canvas areas as geometry: which area a point, node or note is in, and what
 // moves with an area. Membership is derived from position, never stored. Pure.
 
-import { rectCenter, type Point, type Rect } from './geometry'
+import { rectCenter, rectHolds, type Point, type Rect } from './geometry'
 
 export interface AreaLike {
   id: string
   rect: Rect
 }
 
-function contains(r: Rect, p: Point): boolean {
-  return p.x >= r.origin.x && p.x <= r.origin.x + r.size.width
-    && p.y >= r.origin.y && p.y <= r.origin.y + r.size.height
+/** Where relations meet an area, as an empty rect: `in` halfway down its left
+ *  edge, `out` halfway down its right one. */
+export function areaPortRect(area: Rect, port: 'in' | 'out'): Rect {
+  return {
+    origin: { x: area.origin.x + (port === 'out' ? area.size.width : 0), y: area.origin.y + area.size.height / 2 },
+    size: { width: 0, height: 0 },
+  }
 }
 
 const size = (r: Rect) => r.size.width * r.size.height
@@ -25,7 +29,7 @@ export function largestFirst<A extends AreaLike>(areas: readonly A[]): A[] {
 export function areaAt<A extends AreaLike>(areas: Iterable<A>, point: Point, except?: string): A | null {
   let best: A | null = null
   for (const area of areas) {
-    if (area.id === except || !contains(area.rect, point)) continue
+    if (area.id === except || !rectHolds(area.rect, point)) continue
     if (!best || size(area.rect) <= size(best.rect)) best = area
   }
   return best

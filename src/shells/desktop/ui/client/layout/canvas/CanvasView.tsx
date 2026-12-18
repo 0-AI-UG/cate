@@ -54,7 +54,7 @@ function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'ca
     <>
       <AreasLayer workspaceId={workspaceId} canvasId={canvasId} />
       <NotesLayer workspaceId={workspaceId} canvasId={canvasId} />
-      <PanelConnectionLayer workspaceId={workspaceId} />
+      <PanelConnectionLayer workspaceId={workspaceId} canvasId={canvasId} />
       {mounted.map((nodeId) => (
         <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} />
       ))}

@@ -49,7 +49,7 @@ function sample(): Doc {
     { kind: 'setSplitRatio', splitId: 'p2', ratios: [0.2, 0.8] },
     add('z', { to: 'canvas', canvasId: 'canvas-cv', nodeId: 'n2', stackId: 'sn2', rect: rect(500, 0, 300, 200) }),
     add('w', win('w1')),
-    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x', fromSide: 'left' } },
+    { kind: 'addRelation', relation: { id: 'r1', from: { kind: 'panel', id: 'a' }, to: { kind: 'panel', id: 'x' }, fromSide: 'left' } },
     { kind: 'setWorktree', worktree: { id: 'wt', path: '/r/wt', color: '#fff', status: 'ready' } },
   )
 }
@@ -94,12 +94,24 @@ describe('invertOp', () => {
 
   it('undoes relation and worktree ops', () => {
     const doc = sample()
-    roundTrip(doc, { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'b', toPanelId: 'c' } })
+    roundTrip(doc, { kind: 'addRelation', relation: { id: 'r2', from: { kind: 'panel', id: 'b' }, to: { kind: 'panel', id: 'c' } } })
     roundTrip(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: null, waypoint: { x: 1, y: 1 } } })
     roundTrip(doc, { kind: 'removeRelation', id: 'r1' })
     roundTrip(doc, { kind: 'setWorktree', worktree: { id: 'wt2', path: '/r/2', color: '#000', status: 'creating' } })
     roundTrip(doc, { kind: 'setWorktree', worktree: { id: 'wt', path: '/r/wt', color: '#000', status: 'removing' } })
     roundTrip(doc, { kind: 'removeWorktree', id: 'wt' })
+  })
+
+  it('undoes removing notes and areas with their relations', () => {
+    const { doc } = applyOp(sample(), { kind: 'batch', changes: [
+      { kind: 'addArea', canvasId: 'canvas-cv', area: { id: 'ar', title: 'A', rect: R } },
+      { kind: 'addNote', canvasId: 'canvas-cv', note: { id: 'no', text: 'x', rect: R } },
+      { kind: 'addRelation', relation: { id: 'r2', from: { kind: 'note', id: 'no' }, to: { kind: 'area', id: 'ar', port: 'in' } } },
+      { kind: 'addRelation', relation: { id: 'r3', from: { kind: 'area', id: 'ar', port: 'in' }, to: { kind: 'panel', id: 'x' } } },
+    ] })
+    roundTrip(doc, { kind: 'removeNote', canvasId: 'canvas-cv', id: 'no' })
+    roundTrip(doc, { kind: 'removeArea', canvasId: 'canvas-cv', id: 'ar' })
+    roundTrip(doc, { kind: 'removePanels', ids: ['cv'] })
   })
 
   it('undoes a batch in reverse order', () => {

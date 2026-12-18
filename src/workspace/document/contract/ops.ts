@@ -15,7 +15,7 @@ import type {
   NoteId,
   PanelId,
   PanelRecord,
-  PanelRelation,
+  Relation,
   RelationId,
   RelationSide,
   SplitId,
@@ -113,7 +113,7 @@ export type DocChange =
   | { kind: 'setNodeRects'; canvasId: CanvasId; rects: { nodeId: NodeId; rect: Rect }[] }
   /** Removes the window's panels; `discard` as for `removePanels`. */
   | { kind: 'closeWindow'; windowId: WindowId; discard?: PanelId[] }
-  | { kind: 'addRelation'; relation: PanelRelation }
+  | { kind: 'addRelation'; relation: Relation }
   | { kind: 'updateRelation'; id: RelationId; patch: RelationPatch }
   | { kind: 'removeRelation'; id: RelationId }
   | { kind: 'addArea'; canvasId: CanvasId; area: CanvasArea }

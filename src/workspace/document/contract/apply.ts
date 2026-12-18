@@ -20,6 +20,7 @@ import {
 import type { CanvasDockRef, DocBatch, DocChange, DocOp, OpErrorCode, OpResult, PlaceTarget } from './ops'
 import { opChanges } from './ops'
 import { docIndex, dockOf, placementOf, sameDockRef } from './placement'
+import { liveRelations, relationPairKey, relationProblem } from './relations'
 import { canvasPanelOf } from './selectors'
 import {
   MAIN_WINDOW,
@@ -294,10 +295,8 @@ function removePanels(doc: Doc, ids: readonly PanelId[]): Doc {
   }
   const panels = { ...next.panels }
   for (const id of removed) delete panels[id]
-  const relations = Object.values(next.relations).some((r) => removed.has(r.fromPanelId) || removed.has(r.toPanelId))
-    ? Object.fromEntries(Object.entries(next.relations).filter(([, r]) => !removed.has(r.fromPanelId) && !removed.has(r.toPanelId)))
-    : next.relations
-  return { ...next, panels, relations }
+  next = { ...next, panels }
+  return { ...next, relations: liveRelations(next) }
 }
 
 // --- Placement -----------------------------------------------------------------
@@ -372,13 +371,10 @@ function closeWindow(doc: Doc, windowId: string): Doc {
 function addRelation(doc: Doc, change: Extract<DocChange, { kind: 'addRelation' }>): Doc {
   const { relation } = change
   if (doc.relations[relation.id]) rejected(`relation id ${relation.id} is in use`)
-  if (!doc.panels[relation.fromPanelId]) gone(`panel ${relation.fromPanelId}`)
-  if (!doc.panels[relation.toPanelId]) gone(`panel ${relation.toPanelId}`)
-  if (relation.fromPanelId === relation.toPanelId) rejected('a panel cannot relate to itself')
-  if (Object.values(doc.relations).some((r) => (r.fromPanelId === relation.fromPanelId && r.toPanelId === relation.toPanelId)
-      || (r.fromPanelId === relation.toPanelId && r.toPanelId === relation.fromPanelId))) {
-    rejected('these panels are already related')
-  }
+  const problem = relationProblem(doc, relation)
+  if (problem) throw new Fail(problem.code, problem.message)
+  const pair = relationPairKey(relation)
+  if (Object.values(doc.relations).some((r) => relationPairKey(r) === pair)) rejected('these are already related')
   return { ...doc, relations: { ...doc.relations, [relation.id]: { ...relation } } }
 }
 
@@ -442,5 +438,6 @@ function removeItem(doc: Doc, canvasId: CanvasId, key: ItemKey, id: string): Doc
   const canvas = canvasNamed(doc, canvasId)
   if (!canvas[key][id]) gone(`${key === 'areas' ? 'area' : 'note'} ${id}`)
   const { [id]: _removed, ...items } = canvas[key]
-  return withItems(doc, canvas, key, items)
+  const next = withItems(doc, canvas, key, items)
+  return { ...next, relations: liveRelations(next) }
 }

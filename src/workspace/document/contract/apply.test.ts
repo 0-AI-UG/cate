@@ -4,7 +4,8 @@ import { applyOp } from './apply'
 import type { DockNode } from './dock'
 import type { CanvasDockRef, DocChange, OpErrorCode, PlaceTarget } from './ops'
 import { placementOf } from './placement'
-import { createDocument, MAIN_WINDOW, type PanelRecord, type PanelType, type WorkspaceDocument } from './schema'
+import { panelEnd } from './relations'
+import { createDocument, MAIN_WINDOW, type PanelRecord, type PanelType, type RelationEnd, type WorkspaceDocument } from './schema'
 import { validateDocument } from './serialize'
 
 type Doc = WorkspaceDocument
@@ -267,8 +268,8 @@ describe('updatePanel', () => {
 describe('removePanels', () => {
   it('removes records and placements, cleaning up emptied containers and relations', () => {
     let doc = ok(threeTabs(), add('d', split('s1', 'right', 's2', 'p1')), add('w', win('w1')),
-      { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'd' } },
-      { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'a', toPanelId: 'b' } })
+      { kind: 'addRelation', relation: { id: 'r1', from: { kind: 'panel', id: 'a' }, to: { kind: 'panel', id: 'd' } } },
+      { kind: 'addRelation', relation: { id: 'r2', from: { kind: 'panel', id: 'a' }, to: { kind: 'panel', id: 'b' } } })
     doc = ok(doc, { kind: 'removePanels', ids: ['d', 'w'] })
     expect(nodeDock(doc)).toEqual(stack('s1', 'a', 'b', 'c'))
     expect(doc.windows.w1).toBeUndefined()
@@ -328,14 +329,14 @@ describe('containers', () => {
 })
 
 describe('relations', () => {
-  const rel = (id: string, from: string, to: string) => ({ kind: 'addRelation' as const, relation: { id, fromPanelId: from, toPanelId: to } })
+  const rel = (id: string, from: string, to: string) => ({ kind: 'addRelation' as const, relation: { id, from: panelEnd(from), to: panelEnd(to) } })
 
   it('adds, updates and removes', () => {
     let doc = ok(threeTabs(), rel('r1', 'a', 'b'))
     doc = ok(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: 'right', waypoint: { x: 1, y: 2 } } })
-    expect(doc.relations.r1).toEqual({ id: 'r1', fromPanelId: 'a', toPanelId: 'b', fromSide: 'right', waypoint: { x: 1, y: 2 } })
+    expect(doc.relations.r1).toEqual({ id: 'r1', from: { kind: 'panel', id: 'a' }, to: { kind: 'panel', id: 'b' }, fromSide: 'right', waypoint: { x: 1, y: 2 } })
     doc = ok(doc, { kind: 'updateRelation', id: 'r1', patch: { waypoint: null } })
-    expect(doc.relations.r1).toEqual({ id: 'r1', fromPanelId: 'a', toPanelId: 'b', fromSide: 'right' })
+    expect(doc.relations.r1).toEqual({ id: 'r1', from: { kind: 'panel', id: 'a' }, to: { kind: 'panel', id: 'b' }, fromSide: 'right' })
     doc = ok(doc, { kind: 'removeRelation', id: 'r1' })
     expect(doc.relations).toEqual({})
   })
@@ -345,11 +346,32 @@ describe('relations', () => {
     fails(doc, rel('r2', 'a', 'nope'), 'gone')
     fails(doc, rel('r2', 'a', 'a'), 'rejected')
     fails(doc, rel('r2', 'a', 'b'), 'rejected')
-    fails(doc, rel('r2', 'b', 'a'), 'rejected')
+    // The other way round is a relation of its own.
+    ok(doc, rel('r2', 'b', 'a'))
     fails(doc, rel('r1', 'b', 'c'), 'rejected')
     fails(doc, { kind: 'updateRelation', id: 'nope', patch: {} }, 'gone')
     fails(doc, { kind: 'removeRelation', id: 'nope' }, 'gone')
     fails(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: 'bogus' as never } }, 'rejected')
+  })
+
+  it('relates notes and area ports, and drops their relations with them', () => {
+    const size = { width: 100, height: 100 }
+    const at = { origin: { x: 0, y: 0 }, size }
+    const base = ok(threeTabs(),
+      { kind: 'addPanel', record: { id: 'cv9', type: 'canvas', title: '', canvasId: 'c9', fields: {} }, at: { to: 'window', windowId: 'main' } },
+      { kind: 'addArea', canvasId: 'c9', area: { id: 'ar', title: '', rect: at } },
+      { kind: 'addNote', canvasId: 'c9', note: { id: 'no', text: 'x', rect: at } })
+    const note = { kind: 'note' as const, id: 'no' }
+    const port = (name: 'in' | 'out') => ({ kind: 'area' as const, id: 'ar', port: name })
+    const add = (id: string, from: RelationEnd, to: RelationEnd) => ({ kind: 'addRelation' as const, relation: { id, from, to } })
+    const doc = ok(base, add('1', note, port('in')), add('2', port('in'), panelEnd('a')), add('3', port('out'), panelEnd('a')), add('4', note, panelEnd('b')))
+    fails(doc, add('5', panelEnd('a'), note), 'rejected')
+    fails(doc, add('5', port('in'), port('out')), 'rejected')
+    fails(doc, add('5', { kind: 'area', id: 'ar', port: 'top' as never }, panelEnd('a')), 'rejected')
+    fails(doc, add('5', { kind: 'note', id: 'nope' }, panelEnd('a')), 'gone')
+    expect(Object.keys(ok(doc, { kind: 'removeNote', canvasId: 'c9', id: 'no' }).relations)).toEqual(['2', '3'])
+    expect(Object.keys(ok(doc, { kind: 'removeArea', canvasId: 'c9', id: 'ar' }).relations)).toEqual(['4'])
+    expect(ok(doc, { kind: 'removePanels', ids: ['cv9'] }).relations).toEqual({})
   })
 })
 

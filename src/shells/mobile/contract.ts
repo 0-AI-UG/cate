@@ -15,6 +15,7 @@ import type { PushStatus } from '@runtime/push/contract'
 import type { AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
 import type { Point } from '@workspace/canvas/contract'
+import type { RelationEnd } from '@workspace/document/contract'
 import type { RelationContextMode } from '@workspace/relations/contract'
 
 export interface MobileAppInfo {
@@ -158,23 +159,21 @@ export interface MobilePanel {
   canvas: MobileCanvas | null
   /** Whether it can take a connection on the map. */
   relatable: boolean
-  /** It takes prompts (a terminal): its relations go with them as
+  /** It takes prompts (a terminal): what flows to it goes with them as
    *  context. */
   execution: boolean
-  /** When its prompts take its relations' context (9.7). */
+  /** When its prompts take the context that flows to it (9.7). */
   contextMode: RelationContextMode
   /** `contextMode` as every client names it (`CONTEXT_MODE_LABELS`): Auto,
    *  Next, Always, Off. */
   contextModeLabel: string
-  /** The panels of an execution panel's relation graph (ids of this
-   *  workspace's `panels`): what its relations lead to, up to and including
-   *  the next execution panels, as its prompt context names them, in walk
-   *  order; empty when relations are off or it takes no prompts. The agent
-   *  status line shows them and their count. */
-  connected: string[]
-  /** The ids of `connected` its own relations point to: the ones it can
-   *  disconnect. */
-  connectsTo: string[]
+  /** The panels and notes whose context flows to it, through areas too, in
+   *  walk order; empty when relations are off. The agent status line shows
+   *  them and their count. */
+  connected: MobileConnected[]
+  /** The panels (ids of this workspace's `panels`) its own context flows
+   *  to. */
+  flowsTo: string[]
   /** What it shows, in a few words (its type's `describe`): a terminal's
    *  directory, an editor's file, a browser's URL; null when its type says
    *  nothing. */
@@ -211,25 +210,33 @@ export interface MobileReviewAgent {
   ready: boolean
 }
 
-/** A relation between two panels (9.7), as the app shows it. */
+/** Something whose context flows to a panel. */
+export interface MobileConnected {
+  end: RelationEnd
+  /** The panel's title, or the note's first line. */
+  title: string
+  /** It has a line of its own to the panel, which can disconnect it. */
+  direct: boolean
+}
+
+/** A relation (9.7), as the app shows it. */
 export interface MobileRelation {
   id: string
-  fromPanelId: string
-  toPanelId: string
-  /** How it is drawn on the canvas both its panels sit on; null when they
+  /** How it is drawn on the canvas both its ends sit on; null when they
    *  are on none together, or share a node. */
   curve: MobileRelationCurve | null
 }
 
-/** A relation's curve (`panelConnectionCurve`, exactly as the desktop draws
+/** A relation's curve (`relationCurve`, exactly as the desktop draws
  *  it), in canvas units: from `start` through cubic segments, its chip at
- *  `midpoint`, and `arrow` (tip, then the back corners) at its end, the
- *  `toPanelId` side, showing its direction. While a node is dragged the app bends the curve along with it
- *  until the document has the node's new place. */
+ *  `midpoint`, and `arrow` (tip, then the back corners) at its end, where
+ *  its context goes. While an end is dragged the app bends the curve along
+ *  with it until the document has its new place. */
 export interface MobileRelationCurve {
   canvasId: string
-  fromNodeId: string
-  toNodeId: string
+  /** The node, note or area it starts and ends at. */
+  fromId: string
+  toId: string
   start: Point
   segments: Array<{ c1: Point; c2: Point; end: Point }>
   midpoint: Point
@@ -712,12 +719,14 @@ export interface MobileCoreMethods {
    *  to it (reusing a review of its checkout); the review's id, or null. */
   'agents.review': { params: { workspaceId: string; panelId: string }; result: string | null }
 
-  'relations.connect': { params: { workspaceId: string; fromPanelId: string; toPanelId: string }; result: boolean }
+  /** Connects two ends the way context flows between them; false when it
+   *  cannot. */
+  'relations.connect': { params: { workspaceId: string; a: RelationEnd; b: RelationEnd }; result: boolean }
   'relations.remove': { params: { workspaceId: string; relationId: string }; result: boolean }
-  /** Removes every relation between two panels (the status line's
-   *  Disconnect). */
-  'relations.disconnect': { params: { workspaceId: string; panelId: string; otherId: string }; result: boolean }
-  /** When the panel's prompts take its relations' context. */
+  /** Removes the line from a direct end of `connected` to the panel (the
+   *  status line's Disconnect). */
+  'relations.disconnect': { params: { workspaceId: string; panelId: string; source: RelationEnd }; result: boolean }
+  /** When the panel's prompts take the context that flows to it. */
   'relations.setContextMode': { params: { workspaceId: string; panelId: string; mode: RelationContextMode }; result: boolean }
 
   /** A review view's agents that can review or take its findings, by name
