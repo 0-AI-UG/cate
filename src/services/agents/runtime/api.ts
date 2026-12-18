@@ -17,6 +17,7 @@ function promptsOf(agents: AgentsCore, panelId: string) {
  *  without its hooks no prompt could be confirmed, so none is ever typed. */
 const BLOCKED: Record<AgentHooksIssue, string> = {
   off: 'agent-integration-off: turn on its Cate integration (Settings), or type into it with cate terminal type',
+  outside: 'agent-outside-workspace: it runs outside the workspace, where Cate installs no hooks; start it inside the workspace, or type into it with cate terminal type',
   needsApproval: 'agent-integration-needs-approval: approve Cate\'s hooks in the agent, or type into it with cate terminal type',
   unconfirmed: 'agent-integration-unconfirmed: it may be showing a question; check its screen with cate terminal read',
 }
