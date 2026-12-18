@@ -274,4 +274,95 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect((await json<{ messages: { text: string }[] }>('read', id)).messages.map((message) => message.text))
       .toEqual(['only once', 'Did: only once', 'and on', 'Did: and on'])
   }, 90_000)
+  // Seen live: a terminal opened in the checkout, then `cd elsewhere && codex`.
+  // Cate inspected the hooks of the checkout, typed every prompt, and since
+  // the agent ran with no Cate hooks, reported each as not taken while it
+  // worked on it, holding the next prompt behind it.
+  it('Codex run by hand outside the workspace: send says why and types nothing', async () => {
+    const elsewhere = path.join(tmp, 'elsewhere')
+    fs.mkdirSync(elsewhere)
+    await shell('by-hand')
+    await type('by-hand', `cd ${elsewhere} && codex`)
+    await press('by-hand', 'enter')
+    await until(async () => (await screen('by-hand')).includes('FAKE_AGENT_READY codex'), 'codex')
+    await until(async () => {
+      const state = await stateOf('by-hand')
+      return state?.blocked !== undefined || state?.canReceivePrompt
+    }, 'what it can take')
+    expect(await stateOf('by-hand')).toMatchObject({ agentId: 'codex', canReceivePrompt: false, blocked: expect.stringContaining('agent-outside-workspace') })
+    expect(await ok('list')).toMatch(/by-hand\s+agent-outside-workspace/)
+    expect(await cate('send', 'by-hand', 'draw the scene')).toMatchObject({
+      code: 1, out: '', err: expect.stringMatching(/^cate: cate\.agent\.send: agent-outside-workspace: .*cate terminal type/),
+    })
+    // `wait` does not sit out its time: only a person can go on here.
+    expect(await json<{ timedOut: boolean }>('wait', 'by-hand', '--wait-timeout', '30000')).toMatchObject({ timedOut: false })
+    expect(agents.events('codex').map((entry) => entry.event)).toEqual(['launch'])
+    expect(agents.events('codex')[0].cwd).toBe(elsewhere)
+  }, 60_000)
+
+  it('Codex run by hand in a folder of the checkout takes prompts through the checkout\'s hooks', async () => {
+    const sub = path.join(root, 'scenes')
+    fs.mkdirSync(sub)
+    await shell('by-hand')
+    await type('by-hand', `cd ${sub} && codex`)
+    await press('by-hand', 'enter')
+    await until(async () => (await stateOf('by-hand'))?.canReceivePrompt, 'the agent at its prompt')
+    await ok('send', 'by-hand', 'draw the scene')
+    await ok('send', 'by-hand', 'then the next')
+    await ok('wait', 'by-hand', '--wait-timeout', '30000')
+    expect(agents.prompts('codex')).toEqual(['draw the scene', 'then the next'])
+    expect((await stateOf('by-hand'))?.prompts).toEqual([])
+  }, 60_000)
+
+  it('send prints the prompt id; what it refuses exits 1 with why, a bad command line 2', async () => {
+    const id = await start('claude-code', 'first')
+    await ok('wait', id, '--wait-timeout', '30000')
+    const sent = await cate('send', id, 'second')
+    expect(sent).toMatchObject({ code: 0, err: '' })
+    expect(sent.out).toMatch(/^[0-9a-f-]{36}$/)
+    expect(JSON.parse((await cate('--json', 'send', id, 'third')).out)).toEqual({ promptId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(agents.prompts('claude-code')).toEqual(['first', 'second', 'third'])
+
+    expect(await cate('send', 'caller', 'hi')).toMatchObject({ code: 1, err: expect.stringMatching(/^cate: cate\.agent\.send: no-agent-in-terminal: start one there with cate agent start --panel /) })
+    expect(await cate('send', 'f00dbeef', 'hi')).toMatchObject({ code: 1, err: expect.stringContaining('f00dbeef') })
+    expect(await cate('withdraw', id, 'no-such-prompt')).toMatchObject({ code: 1, err: 'cate: cate.agent.withdraw: prompt-not-found' })
+    expect((await cate('send', id)).code).toBe(2)
+    expect((await cate('send')).code).toBe(2)
+    expect(agents.prompts('claude-code')).toEqual(['first', 'second', 'third'])
+  }, 60_000)
+
+  it('a prompt not taken holds those sent after it, in order, until it is withdrawn; wait and read show it all', async () => {
+    const id = await start('claude-code', 'first [dialog]')
+    await until(async () => (await screen(id)).includes('Rate this session'), 'the dialog')
+    const lost = await ok('send', id, 'swallowed')
+    for (const text of ['a', 'b', 'c']) await ok('send', id, text)
+    // `wait` comes back at once with the prompt not taken, never sitting out its time.
+    const waited = await json<{ agents: Summary[]; timedOut: boolean }>('wait', id, '--wait-timeout', '30000')
+    expect(waited).toMatchObject({ timedOut: false, agents: [{ canReceivePrompt: true, prompts: [
+      { id: lost, text: 'swallowed', state: 'failed', error: expect.stringContaining('agent-prompt-not-taken') },
+      { text: 'a', state: 'queued' }, { text: 'b', state: 'queued' }, { text: 'c', state: 'queued' },
+    ] }] })
+    expect(await ok('list')).toMatch(/1 failed, 3 queued/)
+    const read = await ok('read', id)
+    expect(read).toContain('[prompt · failed')
+    expect(read).toContain('agent-prompt-not-taken')
+    // Nothing more was typed over it.
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    expect(agents.events('claude-code').map((entry) => entry.event)).toEqual(['launch', 'prompt', 'dialog-input'])
+
+    expect(await ok('withdraw', id, lost)).toBe('swallowed')
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(agents.prompts('claude-code')).toEqual(['first [dialog]', 'a', 'b', 'c'])
+    expect((await json<{ messages: { role: string; text: string }[]; prompts: unknown[] }>('read', id))).toMatchObject({
+      prompts: [],
+      messages: [
+        { role: 'user', text: 'first [dialog]' }, { role: 'assistant', text: 'Did: first [dialog]' },
+        { role: 'user', text: 'a' }, { role: 'assistant', text: 'Did: a' },
+        { role: 'user', text: 'b' }, { role: 'assistant', text: 'Did: b' },
+        { role: 'user', text: 'c' }, { role: 'assistant', text: 'Did: c' },
+      ],
+    })
+    expect((await cate('withdraw', id, lost))).toMatchObject({ code: 1, err: expect.stringContaining('prompt-not-found') })
+  }, 90_000)
 })
