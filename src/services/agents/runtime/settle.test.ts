@@ -22,11 +22,12 @@ function setup() {
     } else states.delete(panelId)
     for (const listener of listeners) listener(panelId)
   }
-  const shown = createSettledAgentPanels(createAgentPanels(source), SETTLE)
+  const sending = new Set<string>()
+  const shown = createSettledAgentPanels(createAgentPanels(source), (panelId) => sending.has(panelId), SETTLE)
   const changes: AgentPanelStatesChange[] = []
   shown.subscribe((change) => changes.push(change))
   const phase = (panelId: string) => agentPhase(shown.all()[panelId])
-  return { set, shown, changes, phase }
+  return { set, sending, shown, changes, phase }
 }
 
 const ready = { status: 'waitingForInput', canReceivePrompt: true } as const
@@ -70,6 +71,32 @@ describe('settled agent panels', () => {
     expect(t.changes.every((change) => agentPhase(change.p ?? undefined) === 'running')).toBe(true)
   })
 
+  it('a wait while a prompt is being sent never shows, however late its turn starts', () => {
+    const t = setup()
+    t.set('p', { status: 'running' })
+    t.sending.add('p')
+    t.set('p', ready)
+    vi.advanceTimersByTime(SETTLE * 3)
+    t.set('p', asks)
+    expect(t.phase('p')).toBe('running')
+    t.set('p', { status: 'running' })
+    t.sending.delete('p')
+    vi.advanceTimersByTime(SETTLE * 2)
+    expect(t.changes).toHaveLength(1)
+  })
+
+  it('shows the wait once the prompt being sent was not taken', () => {
+    const t = setup()
+    t.set('p', { status: 'running' })
+    t.sending.add('p')
+    t.set('p', ready)
+    vi.advanceTimersByTime(SETTLE * 2)
+    expect(t.phase('p')).toBe('running')
+    t.sending.delete('p')
+    vi.advanceTimersByTime(SETTLE)
+    expect(t.phase('p')).toBe('attention')
+  })
+
   it('restarts the settle time after a break', () => {
     const t = setup()
     t.set('p', { status: 'running' })
@@ -107,7 +134,7 @@ describe('settled agent panels', () => {
       status: 'waitingForInput', present: true, canReceivePrompt: true, session: null,
     }]])
     const source: AgentPanelSource = { state: (id) => states.get(id) ?? null, panelIds: () => states.keys(), onChange: () => () => {} }
-    const shown = createSettledAgentPanels(createAgentPanels(source), SETTLE)
+    const shown = createSettledAgentPanels(createAgentPanels(source), () => false, SETTLE)
     expect(shown.all()).toEqual({})
     vi.advanceTimersByTime(SETTLE)
     expect(agentPhase(shown.all().p)).toBe('attention')
