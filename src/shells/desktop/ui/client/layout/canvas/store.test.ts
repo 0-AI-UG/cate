@@ -20,7 +20,47 @@ function setup(options: { animate?: boolean } = {}) {
   return { store, document, clientState }
 }
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+/** Animation frames that run only when flushed, so a glide can overlap
+ *  whatever the test does next. */
+function manualFrames() {
+  let queue = new Map<number, FrameRequestCallback>()
+  let next = 0
+  let now = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    queue.set(++next, callback)
+    return next
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { queue.delete(id) })
+  return {
+    flush(max = 1000) {
+      for (let i = 0; i < max && queue.size > 0; i++) {
+        const due = queue
+        queue = new Map()
+        now += 16
+        for (const callback of due.values()) callback(now)
+      }
+    },
+  }
+}
+
+const camera = (store: ReturnType<typeof setup>['store']) => ({ zoom: store.getState().zoomLevel, offset: store.getState().viewportOffset })
+/** Where a camera move lands, to float precision (shots round-trip the offset). */
+function expectCamera(store: ReturnType<typeof setup>['store'], expected: { zoom: number; offset: { x: number; y: number } }) {
+  const { zoom, offset } = camera(store)
+  expect(zoom).toBeCloseTo(expected.zoom, 6)
+  expect(offset.x).toBeCloseTo(expected.offset.x, 6)
+  expect(offset.y).toBeCloseTo(expected.offset.y, 6)
+}
+const settledCamera = (store: ReturnType<typeof setup>['store']) => {
+  const { center, zoom } = store.getState().cameraHeading()
+  const { width, height } = store.getState().containerSize
+  return { zoom, offset: { x: width / 2 - center.x * zoom, y: height / 2 - center.y * zoom } }
+}
 
 describe('canvas view store', () => {
   it('derives nodes from the document in creation order', () => {
@@ -247,8 +287,185 @@ describe('canvas view store', () => {
     store.getState().beginPanelTarget({ panelType: 'terminal', availability: 'both', existing: [{ panelId: 'pb', title: 'b' }], size: { width: 400, height: 300 }, onCancelled })
     store.getState().cancelPanelTarget()
     expect(onCancelled).toHaveBeenCalledOnce()
-    expect(store.getState().zoomLevel).toBe(1.7)
-    expect(store.getState().viewportOffset).toEqual({ x: 33, y: 44 })
+    expectCamera(store, { zoom: 1.7, offset: { x: 33, y: 44 } })
+  })
+
+  describe('a panel target request, end to end', () => {
+    // Every way a request starts and ends. The panel that asked is revealed
+    // around it (a centring glide), before the request opens or while it is
+    // open, as client/host does it. While open, the request's framing holds and
+    // shows every choice; once ended, the camera is where it was heading
+    // before, or, for a new spot, centred on that spot at that zoom.
+    type Ending = 'new' | 'existing' | 'cancel'
+    const cases: { name: string; availability: 'new' | 'existing' | 'both'; creatorPlaces?: boolean; ending: Ending }[] = [
+      { name: 'creation, placed by the creator', availability: 'new', creatorPlaces: true, ending: 'new' },
+      { name: 'creation, made by the caller', availability: 'new', ending: 'new' },
+      { name: 'creation, cancelled', availability: 'new', ending: 'cancel' },
+      { name: 'selection', availability: 'existing', ending: 'existing' },
+      { name: 'selection, cancelled', availability: 'existing', ending: 'cancel' },
+      { name: 'selection and creation, picking a new spot', availability: 'both', ending: 'new' },
+      { name: 'selection and creation, picking a new spot the creator places', availability: 'both', creatorPlaces: true, ending: 'new' },
+      { name: 'selection and creation, picking an existing panel', availability: 'both', ending: 'existing' },
+      { name: 'selection and creation, cancelled', availability: 'both', ending: 'cancel' },
+    ]
+    const container = { width: 1000, height: 800 }
+    const zoom = 2
+    /** The offset that centres node a at `zoom`: where the reveal glides. */
+    const revealed = { x: container.width / 2 - 200 * zoom, y: container.height / 2 - 150 * zoom }
+
+    for (const reveal of ['before', 'while open'] as const) {
+      for (const flow of cases) {
+        it(`${flow.name}, source revealed ${reveal}`, () => {
+          const frames = manualFrames()
+          const { store } = setup()
+          store.getState().setZoomAndOffset(zoom, { x: 0, y: 0 })
+          if (reveal === 'before') store.getState().focusAndCenter('a')
+          const before = { zoom, offset: reveal === 'before' ? revealed : { x: 0, y: 0 } }
+
+          const place = vi.fn(() => 'new-node')
+          const onSelected = vi.fn()
+          const onCancelled = vi.fn()
+          expect(store.getState().beginPanelTarget({
+            panelType: 'review',
+            availability: flow.availability,
+            existing: flow.availability === 'new' ? [] : [{ panelId: 'pb', title: 'b' }],
+            size: { width: 400, height: 300 },
+            ...(flow.creatorPlaces ? { place } : {}),
+            onSelected,
+            onCancelled,
+          })).toBe(true)
+          const fitted = settledCamera(store)
+          if (reveal === 'while open') store.getState().focusAndCenter('a')
+          frames.flush()
+
+          // Open: the framing holds and every choice is on screen.
+          const pending = store.getState().pendingPanelTarget!
+          expectCamera(store, fitted)
+          const choices = [
+            ...pending.candidates.map((c) => ({ origin: c.point, size: c.size })),
+            ...pending.existing.map((c) => store.getState().nodes[c.nodeId].rect),
+          ]
+          expect(choices.length).toBeGreaterThan(0)
+          for (const choice of choices) {
+            const tl = store.getState().canvasToView(choice.origin)
+            const br = store.getState().canvasToView({ x: choice.origin.x + choice.size.width, y: choice.origin.y + choice.size.height })
+            expect(tl.x).toBeGreaterThanOrEqual(0)
+            expect(tl.y).toBeGreaterThanOrEqual(0)
+            expect(br.x).toBeLessThanOrEqual(container.width)
+            expect(br.y).toBeLessThanOrEqual(container.height)
+          }
+
+          // Ended: the camera lands where intended and stays there.
+          const spot = pending.candidates[0]
+          if (flow.ending === 'new') store.getState().selectNewPanelTarget(0)
+          else if (flow.ending === 'existing') store.getState().selectExistingPanelTarget('pb')
+          else store.getState().cancelPanelTarget()
+          frames.flush()
+
+          expect(store.getState().pendingPanelTarget).toBeNull()
+          if (flow.ending === 'new') {
+            if (flow.creatorPlaces) expect(place).toHaveBeenCalledWith(spot.point, spot.size)
+            expect(store.getState().zoomLevel).toBeCloseTo(zoom, 6)
+            const centre = store.getState().canvasToView({ x: spot.point.x + spot.size.width / 2, y: spot.point.y + spot.size.height / 2 })
+            expect(centre.x).toBeCloseTo(container.width / 2, 6)
+            expect(centre.y).toBeCloseTo(container.height / 2, 6)
+          } else {
+            expectCamera(store, before)
+          }
+          if (flow.ending === 'new' && !flow.creatorPlaces) expect(onSelected).toHaveBeenCalledWith({ kind: 'new', point: spot.point, size: spot.size })
+          if (flow.ending === 'existing') expect(onSelected).toHaveBeenCalledWith({ kind: 'existing', panelId: 'pb' })
+          expect(onCancelled).toHaveBeenCalledTimes(flow.ending === 'cancel' ? 1 : 0)
+        })
+      }
+    }
+  })
+
+  describe('the camera', () => {
+    it('zooms back in to a new node from where the target request zoomed out, in one move', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().setZoomAndOffset(2, { x: 0, y: 0 })
+      // The creator focuses and centres the node it places, as placeOnCanvas does.
+      const place = vi.fn(() => { store.getState().focusAndCenter('a'); return 'a' })
+      store.getState().beginPanelTarget({ panelType: 'terminal', availability: 'new', existing: [], size: { width: 400, height: 300 }, place, onCancelled: () => {} })
+      frames.flush()
+      const out = store.getState().zoomLevel
+      expect(out).toBeLessThan(2)
+
+      const zooms: number[] = []
+      const stop = store.subscribe((state) => { zooms.push(state.zoomLevel) })
+      store.getState().selectNewPanelTarget(0)
+      frames.flush()
+      stop()
+
+      // No jump back to the zoom before the request: the zoom only rises,
+      // from the zoomed-out framing, a little each frame.
+      expect(zooms.length).toBeGreaterThan(5)
+      expect(zooms[0]).toBeLessThan(out + (2 - out) / 2)
+      for (let i = 1; i < zooms.length; i++) expect(zooms[i]).toBeGreaterThanOrEqual(zooms[i - 1])
+      expect(store.getState().zoomLevel).toBeCloseTo(2, 6)
+      const centre = store.getState().canvasToView({ x: 200, y: 150 })
+      expect(centre.x).toBeCloseTo(500, 6)
+      expect(centre.y).toBeCloseTo(400, 6)
+    })
+
+    it('a move bends towards a new target instead of restarting', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().focusAndCenter('b')
+      frames.flush(3)
+      const midway = store.getState().viewportOffset
+      store.getState().focusAndCenter('c')
+      frames.flush(1)
+      // Still heading right from where it was, not snapped anywhere.
+      expect(Math.abs(store.getState().viewportOffset.x - midway.x)).toBeLessThan(100)
+      frames.flush()
+      expectCamera(store, { zoom: 1, offset: { x: 300, y: -150 } })
+    })
+
+    it('a move asked for off screen lands when the canvas shows, without a glide', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().setContainerSize({ width: 0, height: 0 })
+      store.getState().focusAndCenter('b')
+      frames.flush()
+      expect(store.getState().viewportOffset).toEqual({ x: 0, y: 0 })
+      store.getState().setContainerSize({ width: 1000, height: 800 })
+      expectCamera(store, { zoom: 1, offset: { x: -200, y: 250 } })
+    })
+
+    it('a peek on a canvas never shown goes back exactly where it began', () => {
+      manualFrames()
+      const document = fakeDocument(canvasDocument(nodes))
+      const clientState = createClientStateStore()
+      clientState.setViewport('c1', { x: 7, y: 8, zoom: 1.5 })
+      const store = createCanvasView({ workspaceId: 'ws', canvasId: 'c1', document, clientState, animate: false })
+      store.getState().peek('b')
+      store.getState().setContainerSize({ width: 1000, height: 800 })
+      expect(store.getState().canvasToView({ x: 700, y: 150 }).x).toBeCloseTo(500, 6)
+      store.getState().setContainerSize({ width: 0, height: 0 })
+      store.getState().peek(null, { instant: true })
+      expect(camera(store)).toEqual({ zoom: 1.5, offset: { x: 7, y: 8 } })
+    })
+
+    it('a gesture ends a move under way', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().focusAndCenter('b')
+      frames.flush(2)
+      store.getState().setViewportOffset({ x: 1, y: 2 })
+      frames.flush()
+      expect(store.getState().viewportOffset).toEqual({ x: 1, y: 2 })
+    })
+
+    it('zoom steps stack on where the camera is heading', () => {
+      manualFrames()
+      const { store } = setup()
+      const s = store.getState()
+      s.moveCamera({ zoom: s.cameraHeading().zoom + 0.1 })
+      s.moveCamera({ zoom: s.cameraHeading().zoom + 0.1 })
+      expect(store.getState().cameraHeading().zoom).toBeCloseTo(1.2, 6)
+    })
   })
 
   it('mirrors the viewport once it settles', () => {

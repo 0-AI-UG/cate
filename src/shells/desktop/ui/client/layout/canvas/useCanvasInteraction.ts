@@ -137,13 +137,11 @@ export function useCanvasInteraction(
     if (dragPanRaf.current) cancelAnimationFrame(dragPanRaf.current)
     dragPanRaf.current = 0
     dragPanDelta.current = { x: 0, y: 0 }
-    // Also stop the canvas store's own animateZoomTo rAF: it lives in a
-    // module-level variable inside the canvas view store (not in this hook's refs),
-    // so cancelling our local zoom rAF doesn't reach it. If a toolbar zoom or
-    // keyboard shortcut kicked it off and a dock-drag begins mid-flight,
-    // the world transform would keep scaling and the dimmed source would
-    // appear to "scale with movement" even though nothing's resizing it.
-    canvasStoreApi.getState().cancelZoomAnimation()
+    // Also stop the store's camera move (a toolbar zoom, a reveal): it runs
+    // inside the canvas view store, not in this hook's refs. If a dock-drag
+    // began mid-move, the world transform would keep scaling and the dimmed
+    // source would appear to "scale with movement" though nothing resizes it.
+    canvasStoreApi.getState().stopCamera()
   }, [canvasStoreApi])
 
   // Cancel animations on unmount to avoid memory leaks
@@ -222,12 +220,12 @@ export function useCanvasInteraction(
       e.preventDefault()
       e.stopPropagation()
 
-      // Cancel any inertia / toolbar zoom animation when a zoom starts
+      // A zoom gesture ends any inertia and camera move
       if (cancelInertia.current) {
         cancelInertia.current()
         cancelInertia.current = null
       }
-      canvasStoreApi.getState().cancelZoomAnimation()
+      canvasStoreApi.getState().stopCamera()
 
       const rect = canvasRef.current?.getBoundingClientRect()
       if (!rect) return
