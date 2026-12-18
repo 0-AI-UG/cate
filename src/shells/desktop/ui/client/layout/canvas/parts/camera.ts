@@ -31,7 +31,7 @@ export interface CameraMotion {
 }
 
 /** Angular frequency (1/s): settles in about a third of a second. */
-const FREQUENCY = 20
+const FREQUENCY = 32
 /** Longest step: a long stall resumes instead of jumping to the end. */
 const MAX_STEP_MS = 64
 

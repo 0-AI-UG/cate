@@ -434,6 +434,16 @@ describe('canvas view store', () => {
       expectCamera(store, { zoom: 1, offset: { x: -200, y: 250 } })
     })
 
+    it('lands a running move even if hidden and shown between frames', () => {
+      const frames = manualFrames()
+      const { store } = setup()
+      store.getState().focusAndCenter('b')
+      frames.flush(2)
+      store.getState().setContainerSize({ width: 0, height: 0 })
+      store.getState().setContainerSize({ width: 1200, height: 800 })
+      expectCamera(store, { zoom: 1, offset: { x: -100, y: 250 } })
+    })
+
     it('a peek on a canvas never shown goes back exactly where it began', () => {
       manualFrames()
       const document = fakeDocument(canvasDocument(nodes))

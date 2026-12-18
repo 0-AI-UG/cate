@@ -106,7 +106,7 @@ export function useCanvasInteraction(
   // Helper: fully stop any in-flight zoom/pan animations and reset interaction
   // refs. Called on unmount AND when a dock-drag begins, so canvas state can't
   // continue mutating while the user is repositioning a panel via docking.
-  const cancelAllAnimations = useCallback(() => {
+  const cancelGestures = useCallback(() => {
     if (cancelInertia.current) {
       cancelInertia.current()
       cancelInertia.current = null
@@ -137,17 +137,15 @@ export function useCanvasInteraction(
     if (dragPanRaf.current) cancelAnimationFrame(dragPanRaf.current)
     dragPanRaf.current = 0
     dragPanDelta.current = { x: 0, y: 0 }
-    // Also stop the store's camera move (a toolbar zoom, a reveal): it runs
-    // inside the canvas view store, not in this hook's refs. If a dock-drag
-    // began mid-move, the world transform would keep scaling and the dimmed
-    // source would appear to "scale with movement" though nothing resizes it.
-    canvasStoreApi.getState().stopCamera()
-  }, [canvasStoreApi])
+  }, [])
 
-  // Cancel animations on unmount to avoid memory leaks
-  useEffect(() => {
-    return cancelAllAnimations
-  }, [cancelAllAnimations])
+  // Unmounting hides the canvas. Its store keeps any camera destination.
+  useEffect(() => cancelGestures, [cancelGestures])
+
+  const cancelAllAnimations = useCallback(() => {
+    cancelGestures()
+    canvasStoreApi.getState().stopCamera()
+  }, [cancelGestures, canvasStoreApi])
 
   // When a dock-aware drag begins, immediately stop any zoom/pan momentum so
   // the canvas isn't simultaneously moving + the user is dragging a tab.

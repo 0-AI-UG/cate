@@ -525,11 +525,6 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         cameraRaf = 0
         const t = cameraTarget
         if (!t) return
-        if (!onScreen()) {
-          stopCamera()
-          parkedShot = t
-          return
-        }
         const size = get().containerSize
         const next = stepCamera({ shot: shotNow(), velocity: cameraVelocity }, t, now - lastFrameAt)
         lastFrameAt = now
@@ -699,6 +694,11 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const previous = get().containerSize
         if (previous.width === size.width && previous.height === size.height) return
         const shown = size.width > 0 && size.height > 0
+        if (!shown && cameraTarget) {
+          const target = cameraTarget
+          stopCamera()
+          parkedShot = target
+        }
         if (shown) lastSize = size
         // A move asked for while hidden lands as the view shows: there is
         // nothing on screen to move from.

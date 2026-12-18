@@ -19,7 +19,7 @@ describe('canvas camera', () => {
   it('starts softly, never overshoots and settles within half a second', () => {
     const first = stepCamera(at(0), target, 1000 / 60)
     expect(first.shot.center.x).toBeGreaterThan(0)
-    expect(first.shot.center.x).toBeLessThan(5)
+    expect(first.shot.center.x).toBeLessThan(12)
     let motion = at(0)
     for (let i = 0; i < 30; i++) {
       motion = stepCamera(motion, target, 1000 / 60)
@@ -36,6 +36,11 @@ describe('canvas camera', () => {
     const zoomed = Math.log(motion.shot.zoom) / Math.log(0.25)
     expect(panned).toBeCloseTo(zoomed, 6)
     expect(cameraSettled(run(motion, to, 30, 1000 / 60), to, size)).toBe(true)
+  })
+
+  it('settles a full viewport pan and 2x zoom within a third of a second', () => {
+    const to = { center: { x: 1000, y: 0 }, zoom: 0.5 }
+    expect(cameraSettled(run(at(0), to, 20, 1000 / 60), to, size)).toBe(true)
   })
 
   it('keeps its pace whatever the frame rate', () => {
