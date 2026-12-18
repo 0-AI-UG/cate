@@ -39,6 +39,7 @@ async function uploadUrl(bytes: Uint8Array, mimeType: string): Promise<string> {
 
 /** The decoded image URL for a setting value, or null while loading or none. */
 function useWallpaperUrl(path: string): string | null {
+  const builtinUrl = builtinWallpaper(path)?.url
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
     setUrl(null)
@@ -51,9 +52,8 @@ function useWallpaperUrl(path: string): string | null {
       await img.decode()
       if (!cancelled) setUrl(src)
     }
-    const builtin = builtinWallpaper(path)
-    const load = builtin
-      ? show(builtin.url)
+    const load = builtinUrl
+      ? show(builtinUrl)
       : (async () => {
           const image = await canvasBackgroundPort()?.readImage(path)
           if (!image || cancelled) return
@@ -66,7 +66,7 @@ function useWallpaperUrl(path: string): string | null {
       cancelled = true
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [path])
+  }, [path, builtinUrl])
   return url
 }
 
