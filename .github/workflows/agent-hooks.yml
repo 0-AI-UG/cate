@@ -1,3 +1,7 @@
+# Runs the latest agent CLIs against fake providers. The daily run catches
+# upstream changes without a Cate commit. Require the check "Agent hook
+# regression gate" in the branch rules: it fails when any CLI job fails, is
+# cancelled or is skipped.
 name: Agent CLI hooks and authentication
 
 on:

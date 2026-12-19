@@ -1,4 +1,4 @@
-// Connected editors (9.7, docs/connected-editors.md): an editor whose context
+// Connected editors: an editor whose context
 // flows into an execution panel shares a working file with the agent.
 // This service decides which editors are shared, tells their
 // sessions, and flushes them before a prompt is submitted. Editor sessions

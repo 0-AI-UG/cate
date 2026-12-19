@@ -4,7 +4,7 @@
 // itself (OSC 8) or keeps on one row must open whole from every cell of it,
 // through the OSC 8 hyperlink, else through the links the runtime finds on
 // its screen. A link the CLI broke over rows with its own newlines is not
-// one link on the screen, and is not checked. See docs/agent-hook-ci.md.
+// one link on the screen, and is not checked.
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'

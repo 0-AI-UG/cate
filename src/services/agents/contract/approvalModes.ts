@@ -1,6 +1,6 @@
 // How each agent CLI's permission requests are told apart: a confirmed human
 // prompt (permission-wait) versus a check an automatic reviewer or another
-// hook may resolve (permission-check). See docs/agent-activity.md. Pure.
+// hook may resolve (permission-check). Pure.
 
 import type { AgentId } from './registry'
 

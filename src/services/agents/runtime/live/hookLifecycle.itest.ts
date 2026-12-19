@@ -1,6 +1,6 @@
 // Every native hook Cate installs, driven by the real installed CLI against a
 // fake provider and replayed through the runtime status machine the terminal
-// runner uses. See docs/agent-hook-ci.md.
+// runner uses.
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'

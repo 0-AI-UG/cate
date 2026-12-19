@@ -12,7 +12,14 @@ export function cleanHookEnv(): Record<string, string> {
     && !/^(CATE_HOOK_|CATE_TERMINAL_ID$|CLAUDE|ANTHROPIC|CODEX)/.test(key))) as Record<string, string>
 }
 
-/** `initialPrompt` null: the CLI opens its interactive session without one. */
+/** `initialPrompt` null: the CLI opens its interactive session without one.
+ *
+ *  A new agent needs a case here, its fake protocol in hookMockProvider.ts,
+ *  scenarios and a reset command in hookLifecycle.config.ts, and entries in
+ *  scripts/agent-cli-matrix.json and scripts/install-agent-cli.sh.
+ *  Never launch Codex with -c, --profile, --no-daemon or a trust bypass: they
+ *  can turn its daemon off and hide a regression of the CODEX_EXEC_SERVER_URL
+ *  workaround. Put trust and provider settings in CODEX_HOME/config.toml. */
 export async function configureHookCli(agentId: AgentId, directory: string, cwd: string, env: Record<string, string>, provider: Awaited<ReturnType<typeof createHookMockProvider>>, initialPrompt: string | null = HOOK_SMOKE_PROMPT): Promise<{ args: string[] }> {
   const mockUrl = provider.url
   const prompt = initialPrompt === null ? [] : [initialPrompt]

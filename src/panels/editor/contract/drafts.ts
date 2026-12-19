@@ -1,4 +1,4 @@
-// Connected editors (docs/connected-editors.md): an untitled editor connected
+// Connected editors: an untitled editor connected
 // to an agent gets a persistent working file `.cate/tmp/<id>.md` in its
 // checkout's temporary folder. Pure path strings; `/` and `\` separators both
 // work.

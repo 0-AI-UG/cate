@@ -6,7 +6,7 @@
 // service runs them. Pins that every CLI is ready once open, before any hook
 // (Needs attention), goes to work at once on a prompt, and is ready again
 // once its turn ended: no wait flickers before its turn, and the turn's end
-// notifies once, after the settle time. See docs/agent-hook-ci.md.
+// notifies once, after the settle time.
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'

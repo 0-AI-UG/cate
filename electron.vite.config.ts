@@ -6,7 +6,7 @@ import { computeBuildId } from './scripts/build-id.mjs'
 // Bake the Sentry DSN at build time from the SENTRY_DSN env var. End users
 // of a packaged build don't have that env var, so the value must be inlined.
 // At runtime, process.env.SENTRY_DSN still wins if set (used by dev:sentry).
-// Module aliases shared by every entry (section 17 of docs/architecture.md).
+// Module aliases shared by every entry.
 const alias = Object.fromEntries(
   ['kernel', 'runtime', 'workspace', 'services', 'client', 'panels', 'shells']
     .map((name) => [`@${name}`, resolve(__dirname, `src/${name}`)]),

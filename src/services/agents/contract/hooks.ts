@@ -148,7 +148,7 @@ export interface AgentHookAgentState {
   injected: boolean
   /** CLI-owned hook trust, separate from installation and tool approvals. */
   hookTrust?: AgentHookTrust
-  /** How this CLI's permission requests are told apart (docs/agent-activity.md). */
+  /** How this CLI's permission requests are told apart. */
   approvalDetection?: AgentApprovalDetection
 }
 

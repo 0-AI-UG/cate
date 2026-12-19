@@ -65,7 +65,7 @@ bun run typecheck
 bun run lint
 bun run lint:deps    # architecture rules (dependency-cruiser)
 bun run test         # unit tests (vitest)
-bun run test:e2e     # Playwright integration tests
+bun run test:e2e     # the few tests that need the real app; run by hand
 bun run build        # production build
 bun run package      # package for distribution (:mac, :win, :linux)
 ```
@@ -100,7 +100,7 @@ Packaged binaries land in `release/`. Each workspace is served by its own runtim
 - **Describe what changed and why.** The "why" matters more than the "what".
 - **Include screenshots or a short clip for any UI change.**
 - **Make sure `bun run typecheck`, `bun run lint`, `bun run lint:deps`, `bun run test`, and `bun run build` all pass.**
-- **Add or update tests** when you change behavior.
+- **Pin every behavior you add or change with a test** that fails without it. A bug fix starts with a test that reproduces the bug.
 - **Don't bundle unrelated changes.** No drive-by reformatting, dependency bumps, or refactors mixed into a feature PR.
 - Expect review feedback. A few rounds of back and forth is normal and is not a sign anything is wrong.
 
@@ -110,9 +110,13 @@ Packaged binaries land in `release/`. Each workspace is served by its own runtim
 - We may ask for changes, suggest a different approach, or, occasionally, decide it isn't the right fit even after an approved issue (for example if the implementation reveals a problem we didn't foresee). If that happens we will explain why.
 - Once it's approved and green, a maintainer will merge it. We generally squash merge.
 
+## Releases
+
+Before bumping or tagging a release, beta or stable, add its complete entry to `CHANGELOG.md`: version, date, summary and the user-facing changes by category. The app shows it as What's New.
+
 ## Project Structure
 
-See [`docs/architecture.md`](docs/architecture.md) for the model (layers, sides, the runtime daemon, panels, the `cate` API) and [`CLAUDE.md`](CLAUDE.md) for a working summary.
+[`docs/architecture.md`](docs/architecture.md) says where code belongs and which rules always hold. What Cate does is defined by its tests, so there are no other documents to read or to update.
 
 ## Code Style
 
