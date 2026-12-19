@@ -222,6 +222,12 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
       await until(async () => (await cate('panel', 'close', id)).code === 0, 'the idle terminal to close')
     }, 60_000)
 
+    it('stopping the runtime ends the programs of its terminals', async () => {
+      const port = await devServer('caller')
+      await workspace.daemon.stop({ kind: 'stop' })
+      await until(async () => !await answers(port), 'the server to end')
+    }, 60_000)
+
     it('refuses to close a terminal with a running program; --discard stops the program', async () => {
       const id = await create('terminal')
       const port = await devServer(id)

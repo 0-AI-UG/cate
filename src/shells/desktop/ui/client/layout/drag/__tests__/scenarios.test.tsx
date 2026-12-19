@@ -115,6 +115,47 @@ describe('canvas node drags', () => {
     scene.mouse.up()
     expect(scene.drag().isDragging).toBe(false)
   })
+
+  it('a press while another gesture runs starts no drag; the next press does', () => {
+    scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt()] })
+    document.body.classList.add('canvas-interacting')
+    scene.mouse.downOnNode('N1')
+    scene.mouse.dragBy({ x: 60, y: 40 })
+    scene.mouse.up()
+    expect(scene.drag().isDragging).toBe(false)
+    expect(scene.doc().canvases.C.nodes.N1.rect).toEqual(rect(100, 100))
+    document.body.classList.remove('canvas-interacting')
+    scene.mouse.downOnNode('N1')
+    scene.mouse.dragBy({ x: 60, y: 40 })
+    scene.mouse.up()
+    expect(scene.doc().canvases.C.nodes.N1.rect).toEqual(rect(160, 140))
+  })
+
+  it('a node dropped on the middle of another node moves there and docks nowhere', () => {
+    const doc = canvasDoc([add('n2', { to: 'canvas', canvasId: 'C', nodeId: 'N2', stackId: 'ns2', rect: rect(500, 100, 400, 400) })])
+    scene = renderScene({ doc, canvases: [canvasAt({ miniDocks: true })] })
+    // The grab is at (40, 10) in the node, so it lands over the body of N2.
+    scene.mouse.downOnNode('N1')
+    scene.mouse.dragBy({ x: 560, y: 190 })
+    scene.mouse.up()
+    expect(dockPanels(dockOf(scene.doc(), { canvasId: 'C', nodeId: 'N2' }))).toEqual(['n2'])
+    expect(scene.doc().canvases.C.nodes.N1.rect).toEqual(rect(660, 290))
+  })
+
+  it('the ghost of a node keeps the cursor where it grabbed the node, at the canvas zoom', () => {
+    scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt({ zoom: 0.5 })] })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    act(() => root.render(<DragOverlay />))
+    // The node shows at (50, 50); it is grabbed 20px right and 10px down of that.
+    scene.mouse.downOnNode('N1', { x: 70, y: 60 })
+    scene.mouse.moveTo({ x: 300, y: 250 })
+    const ghost = document.querySelector<HTMLElement>('[data-drag-overlay-ghost]')!
+    expect([ghost.style.left, ghost.style.top, ghost.style.width, ghost.style.height]).toEqual(['280px', '240px', '100px', '75px'])
+    act(() => root.unmount())
+    host.remove()
+  })
 })
 
 describe('leaving the window', () => {
@@ -175,7 +216,7 @@ describe('leaving the window', () => {
     expect(scene.doc().canvases.C.nodes.N1).toBeDefined()
   })
 
-  it('coming back cancels the relay', () => {
+  it('coming back cancels the relay, and the drop moves the node here', () => {
     const ports = shell()
     scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt()], features: ['windows'], shell: ports })
     scene.mouse.downOnNode('N1')
@@ -185,6 +226,9 @@ describe('leaving the window', () => {
     expect(ports.ghost.hide).toHaveBeenCalled()
     expect(ports.crossWindow.cancel).toHaveBeenCalled()
     scene.mouse.up()
+    // Grabbed at (140, 110), 40px right and 10px down of its corner.
+    expect(scene.doc().canvases.C.nodes.N1.rect.origin).toEqual({ x: 260, y: 290 })
+    expect(Object.values(scene.doc().windows).some((w) => w.kind === 'detached')).toBe(false)
   })
 
   it('a group never leaves the window', async () => {

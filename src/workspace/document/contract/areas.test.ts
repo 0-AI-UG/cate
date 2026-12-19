@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { rect } from '@workspace/canvas/contract'
+import { newNodeRect, rect, rectsOverlap } from '@workspace/canvas/contract'
 import { applyOp } from './apply'
 import { areaHoldings, areaOfPanel, areaWorktree, moveAreaChanges } from './areas'
 import { applicable, invertOp } from './invert'
 import type { DocChange, OpErrorCode } from './ops'
+import { canvasSpace } from './items'
 import { createDocument, MAIN_WINDOW, type CanvasArea, type CanvasNote, type CanvasSkill, type WorkspaceDocument } from './schema'
 import { validateDocument } from './serialize'
 
@@ -61,6 +62,22 @@ describe('canvas items in the document', () => {
     fails(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { name: 'other' } as never }, 'rejected')
     fails(doc, { kind: 'removeSkill', canvasId: C, id: 'nope' }, 'gone')
     expect(Object.keys(ok(doc, { kind: 'removeSkill', canvasId: C, id: 's' }).canvases[C].skills)).toEqual(['again'])
+  })
+
+  it('keeps something new clear of the notes and skills, and in or out of an area, never across its edge', () => {
+    const doc = ok(canvasDoc(),
+      { kind: 'addNote', canvasId: C, note: note('n', 0, 400) },
+      { kind: 'addSkill', canvasId: C, skill: skill('s', 400, 400) },
+      { kind: 'addArea', canvasId: C, area: area('a', 2000, 0, 800, 600) })
+    const space = canvasSpace(doc.canvases[C])
+    expect(Object.keys(space.nodes)).toEqual(['n1', 'n2'])
+    expect(space.solids).toEqual([rect(0, 400, 100, 100), rect(400, 400, 100, 100)])
+    expect(space.regions).toEqual([rect(2000, 0, 800, 600)])
+    // The spot beside a node goes elsewhere once a skill lies there.
+    const size = { width: 200, height: 100 }
+    const spot = newNodeRect(canvasSpace(canvasDoc().canvases[C]), size, { besideId: 'n1' })
+    const taken = ok(canvasDoc(), { kind: 'addSkill', canvasId: C, skill: skill('s', spot.origin.x, spot.origin.y) })
+    expect(rectsOverlap(newNodeRect(canvasSpace(taken.canvases[C]), size, { besideId: 'n1' }), taken.canvases[C].skills.s.rect)).toBe(false)
   })
 
   it('brings a removed canvas back with its items on undo', () => {

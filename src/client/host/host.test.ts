@@ -71,6 +71,14 @@ describe('createPanel', () => {
     expect(placementOf(doc, beside)).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
   })
 
+  it('at a position near a canvas panel (a dropped file): a new node at that point', () => {
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
+    const id = createPanel('w', 'editor', { near: 'cv', position: { x: 2000, y: 1000 } })!
+    const { nodes } = ws.confirmed().canvases.C
+    const node = Object.values(nodes).find((n) => n.dock.kind === 'stack' && n.dock.panels.includes(id))!
+    expect(node.rect.origin).toEqual({ x: 2000, y: 1000 })
+  })
+
   it('a type that cannot live on a canvas goes into the canvas panel\'s window, after it on this client', () => {
     const canvas = testPanelDefinitions().find((d) => d.type === 'canvas')!
     expect(placeTargetFor(fixture(), canvas, { near: 'a' }, newId)).toEqual({ to: 'window', ...main, after: 'cv' })
@@ -395,6 +403,16 @@ describe('actions', () => {
     ws.state.setSelection('C', { nodes: ['N1'], active: 'N1' })
     expect(newPanelNear('w')).toBe(focusedLeafPanelId('w'))
     expect(newPanelNear('w')).toBe('a')
+  })
+
+  it('with two canvas tabs, a new panel goes on the one shown, not on the hidden one', () => {
+    ws = attachTestWorkspace('w', buildDocument([add('cv2', { to: 'window', ...main }, 'canvas', { canvasId: 'C2' })], fixture()))
+    activatePanel('w', 'cv2')
+    const onShown = createPanel('w', 'terminal', { near: newPanelNear('w')! })!
+    activatePanel('w', 'cv')
+    const onOther = createPanel('w', 'terminal', { near: newPanelNear('w')! })!
+    expect(placementOf(ws.confirmed(), onShown)).toMatchObject({ kind: 'node', dock: { canvasId: 'C2' } })
+    expect(placementOf(ws.confirmed(), onOther)).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
   })
 })
 

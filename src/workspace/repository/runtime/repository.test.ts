@@ -149,6 +149,22 @@ describe('worktree lifecycle', () => {
     await expect(repo.createWorktree({ branch: '--force', existing: true })).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
   })
 
+  test('a branch only on the remote is checked out under its own name, following the remote one', async () => {
+    const git = simpleGit(root)
+    const remote = path.join(root, '..', `${path.basename(root)}-origin.git`)
+    try {
+      await git.raw(['init', '-q', '--bare', remote])
+      await git.addRemote('origin', remote)
+      await git.raw(['push', '-q', 'origin', 'HEAD:refs/heads/spike'])
+      await git.fetch('origin')
+      const meta = await repo.createWorktree({ branch: 'origin/spike', existing: true })
+      expect((await simpleGit(meta.path).branchLocal()).current).toBe('spike')
+      expect((await git.raw(['for-each-ref', '--format=%(upstream:short)', 'refs/heads/spike'])).trim()).toBe('origin/spike')
+    } finally {
+      await fs.rm(remote, { recursive: true, force: true })
+    }
+  })
+
   test('a second identical create joins the running one', async () => {
     const [a, b] = await Promise.all([
       repo.createWorktree({ branch: 'feature' }),

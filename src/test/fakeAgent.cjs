@@ -15,7 +15,8 @@
 //
 // A prompt may say how its turn goes: [hold] works until <stateDir>/release
 // exists or it is interrupted, [approve] asks for permission, [dialog] opens a
-// dialog once the turn is over, [exit] ends the CLI.
+// dialog once the turn is over, [exit] ends the CLI, [write <file>] writes a
+// line to that file in a tool call (claude and codex).
 //
 // Files in <stateDir> set the scene: `claude-folder-dialog` (claude asks about
 // the folder before its first hook), `codex-trusted` (the person approved the
@@ -122,6 +123,12 @@ const CLIS = {
         await hook('Notification', { notification_type: 'permission_prompt', message: 'Run rm -rf build' })
       },
       approved: () => hook('PostToolUse', { tool_name: 'Bash', tool_input: COMMAND, tool_use_id: randomUUID() }),
+      async tool(input, run) {
+        const call = { tool_name: 'Write', tool_input: input, tool_use_id: randomUUID() }
+        await hook('PreToolUse', call)
+        run()
+        await hook('PostToolUse', call)
+      },
       async end(answer) {
         appendTo(transcript, { type: 'assistant', sessionId, timestamp: now(), message: { id: randomUUID(), role: 'assistant', content: [{ type: 'text', text: answer }] } })
         await hook('Stop')
@@ -157,6 +164,12 @@ const CLIS = {
       async approved() {
         await hook('PreToolUse', { tool_name: 'shell', tool_input: COMMAND })
         await hook('PostToolUse', { tool_name: 'shell', tool_input: COMMAND, tool_use_id: randomUUID() })
+      },
+      async tool(input, run) {
+        const call = { tool_name: 'shell', tool_input: input, tool_use_id: randomUUID() }
+        await hook('PreToolUse', call)
+        run()
+        await hook('PostToolUse', call)
       },
       async end(answer) { ui({ type: 'agent_message', message: answer }); await hook('Stop') },
       interrupted: () => hook('Interrupt'),
@@ -272,6 +285,8 @@ async function interactive() {
     say('* Working')
     const stopped = new Promise((resolve) => { interrupt = () => resolve(true) })
     let aborted = false
+    const file = /\[write ([^\]]+)\]/.exec(prompt)?.[1]
+    if (file) await cli.tool({ file_path: path.join(cwd, file) }, () => fs.writeFileSync(path.join(cwd, file), `by ${agentId}\n`))
     if (prompt.includes('[approve]')) {
       await cli.ask()
       say('Allow rm -rf build? (Enter)')

@@ -13,6 +13,8 @@ import { openTestDocument, testRelationHost } from './testing'
 import { createCanvasE2E } from './e2e'
 import { CanvasView } from './CanvasView'
 import { CanvasPanelList } from './CanvasPanelList'
+import { FILE_REFS_MIME } from '@workspace/files/contract'
+import { installFileDropHandler } from '../drag/fileDrop'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -154,6 +156,54 @@ it('applies the first trackpad delta immediately and drops pending movement on a
   expect(document.body.classList.contains('canvas-interacting')).toBe(true)
   await frames(1)
   expect(world.style.transform).toBe('scale(1) translate(-8px, -4px)')
+})
+
+it('Ctrl+scroll and a pinch zoom at the cursor, over a panel too, and release the canvas after', async () => {
+  act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+  await frames()
+  const store = canvasViewFor('ws', 'c1')!
+  act(() => store.getState().setZoomAndOffset(1, { x: 0, y: 0 }))
+  act(() => {
+    container.querySelector('[data-node-id="n1"]')!.dispatchEvent(
+      new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -50, clientX: 100, clientY: 60 }))
+  })
+  await act(() => vi.waitFor(() => expect(store.getState().zoomLevel).toBe(1.5)))
+  // The canvas point under the cursor stays under it.
+  const { viewportOffset } = store.getState()
+  expect((100 - viewportOffset.x) / 1.5).toBeCloseTo(100)
+  expect((60 - viewportOffset.y) / 1.5).toBeCloseTo(60)
+  expect(document.body.classList.contains('canvas-zooming')).toBe(false)
+})
+
+it('a file dropped on the canvas opens at the canvas point under the cursor', async () => {
+  const openFiles = vi.fn()
+  installFileDropHandler({ openFiles })
+  act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+  await frames()
+  act(() => canvasViewFor('ws', 'c1')!.getState().setZoomAndOffset(2, { x: 100, y: 40 }))
+  const event = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 500, clientY: 240 })
+  const refs = { refs: [{ workspaceId: 'ws', path: '/r/a.ts' }] }
+  Object.defineProperty(event, 'dataTransfer', { value: { types: [FILE_REFS_MIME], getData: () => JSON.stringify(refs), items: [], files: [] } })
+  try {
+    act(() => { container.querySelector('[data-canvas-container]')!.dispatchEvent(event) })
+    await vi.waitFor(() => expect(openFiles).toHaveBeenCalledExactlyOnceWith('ws', ['/r/a.ts'], { near: 'canvas-panel', position: { x: 200, y: 100 } }, null))
+  } finally { installFileDropHandler(null) }
+})
+
+it('a scroll holds the canvas until it goes quiet, or until the canvas goes away', async () => {
+  act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+  await frames()
+  const held = () => document.body.classList.contains('canvas-interacting')
+  const wheel = () => act(() => {
+    container.querySelector('[data-canvas-container]')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 4, deltaY: 2 }))
+  })
+  wheel()
+  expect(held()).toBe(true)
+  await vi.waitFor(() => expect(held()).toBe(false))
+  wheel()
+  expect(held()).toBe(true)
+  act(() => root.render(null))
+  expect(held()).toBe(false)
 })
 
 it('starts a fresh pan after idle even when the previous frame and quiet timer were delayed', async () => {

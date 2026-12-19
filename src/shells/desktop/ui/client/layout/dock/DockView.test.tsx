@@ -9,6 +9,7 @@ import { createClientIdentity, installClientIdentity } from '@client/connections
 import { registerPanelCloseGuard, registerPanelDefinitions, requestPanelRename } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../../../../../test/clientWorkspace'
+import { MainWindowView } from '../windows/WindowView'
 import { DockView } from './DockView'
 import { registerBuiltinActions } from '../../../app/actions/builtin'
 import { registerDockActions } from './actions'
@@ -117,6 +118,17 @@ describe('DockView', () => {
     expect(created).toHaveLength(1)
     expect(dockPanels(findSplit(ws.layouts.layoutOf(MAIN_WINDOW), 'sp')!.children[1])).toEqual(['p3', created[0]])
     expect(ws.state.getSnapshot().activeTabs.s2).toBe(created[0])
+  })
+
+  it('an empty main window offers the panel types, and a pick opens its first tab', async () => {
+    act(() => ws.remote({ kind: 'removePanels', ids: ['p1', 'p2', 'p3'] }))
+    act(() => { root.render(<MainWindowView workspaceId="w" />) })
+    const rows = [...container.querySelectorAll<HTMLElement>('[role="group"][aria-label="Open a surface"] button')]
+    const terminal = rows.find((row) => row.textContent?.startsWith('Terminal'))!
+    await act(async () => terminal.click())
+    expect(Object.values(ws.confirmed().panels).map((panel) => panel.type)).toEqual(['terminal'])
+    expect(container.querySelectorAll('[data-tab-panel-id]')).toHaveLength(1)
+    expect(container.querySelector('[aria-label="Open a surface"]')).toBeNull()
   })
 
   it('the new-tab button opens the surface picker as a tab of this stack', () => {

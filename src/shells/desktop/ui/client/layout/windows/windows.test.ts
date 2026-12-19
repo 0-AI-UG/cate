@@ -74,6 +74,17 @@ describe('syncDetachedWindows', () => {
     expect(fake.closed.map((w) => w.windowId)).toEqual(['W2', 'W1'])
   })
 
+  it('closes a window once its last panel closed or left it', () => {
+    ws = attachTestWorkspace('w', fixture())
+    const fake = fakePort()
+    const stop = syncDetachedWindows('w', fake.port)
+    ws.remote({ kind: 'removePanels', ids: ['d1'] })
+    expect(fake.closed).toEqual([])
+    ws.remote({ kind: 'placePanel', id: 'd2', at: { to: 'window', ...main } })
+    expect(fake.closed).toEqual([{ workspaceId: 'w', windowId: 'W1' }])
+    stop()
+  })
+
   it('opens a window this client detached where it asked; the position is never in the document', () => {
     ws = attachTestWorkspace('w', fixture())
     const fake = fakePort()

@@ -4,6 +4,7 @@ import { act } from 'react'
 import type { ConnectionState } from '@client/connections'
 import { RECONNECT_GRACE_MS, type WorkspaceList } from '@client/workspaces'
 import { installClientApp, type ClientApp } from '../app'
+import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { installDesktopPort, type DesktopPort, type InstallProgressEvent } from '../desktop'
 import { ConnectionBlocker } from './ConnectionBlocker'
 import { noRuntimeUpdates } from '@client/connections/testing'
@@ -32,11 +33,11 @@ function fakeConnection(state: ConnectionState) {
 const close = vi.fn(async () => {})
 const getSnapshot = () => ({ entries: [], open: [] })
 
-function mount(connection: ReturnType<typeof fakeConnection>) {
+function mount(connection: ReturnType<typeof fakeConnection>, extra: { workspaces?: object; connections?: object } = {}) {
   installClientApp({
     runtimeUpdates: noRuntimeUpdates,
-    workspaces: { get: () => ({ kind: 'local', id: 'ws', name: 'ws' }), close, getSnapshot } as unknown as WorkspaceList,
-    connections: { get: () => connection, subscribe: () => () => {} } as unknown as ClientApp['connections'],
+    workspaces: { get: () => ({ kind: 'local', id: 'ws', name: 'ws' }), close, getSnapshot, ...extra.workspaces } as unknown as WorkspaceList,
+    connections: { get: () => connection, subscribe: () => () => {}, ...extra.connections } as unknown as ClientApp['connections'],
     version: '2.0.5',
   })
   act(() => root.render(<ConnectionBlocker workspaceId="ws"><button>panel</button></ConnectionBlocker>))
@@ -119,6 +120,37 @@ describe('ConnectionBlocker', () => {
     expect(cover()?.textContent).not.toContain('/p/app is inside the workspace /p')
     act(() => buttons.find((button) => button.textContent === 'Show full text')!.click())
     expect(cover()?.querySelector('pre')?.textContent).toContain('/p/app is inside the workspace /p')
+  })
+
+  it('Open shows the running workspace instead; Stop stops it and opens this one', async () => {
+    const connection = Object.assign(
+      fakeConnection({ kind: 'refused', message: 'inside', overlaps: { root: '/p', inside: true } }),
+      { target: { kind: 'local', root: '/p/app' } },
+    )
+    const addBeside = vi.fn(async () => ({ id: 'running' }))
+    const listeners = new Set<() => void>()
+    const other = {
+      state: { kind: 'connected' },
+      subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
+      runtime: { runtime: {
+        whenLeft: async () => ({ stops: true, otherDevices: [], work: [] }),
+        stop: vi.fn(async () => { other.state = { kind: 'stopped' }; for (const l of [...listeners]) l() }),
+      } },
+    }
+    const reach = vi.fn(async (_target: unknown, use: (c: unknown) => Promise<unknown>) => use(other))
+    connection.retryNow.mockImplementation(() => connection.set({ kind: 'connected' } as ConnectionState))
+    mount(connection, { workspaces: { addBeside }, connections: { reach } })
+    const row = (label: string) => [...cover()!.querySelectorAll<HTMLElement>('[data-menu-item]')].find((item) => item.textContent === label)!
+    await act(async () => row('Open p').click())
+    expect(addBeside).toHaveBeenCalledExactlyOnceWith('ws', '/p')
+    expect(useUIStore.getState().selectedWorkspaceId).toBe('running')
+    useUIStore.setState(INITIAL_UI_STATE)
+    expect(other.runtime.runtime.stop).not.toHaveBeenCalled()
+    await act(async () => row('Stop p').click())
+    expect(reach).toHaveBeenCalledWith({ kind: 'local', root: '/p' }, expect.any(Function))
+    expect(other.runtime.runtime.stop).toHaveBeenCalledOnce()
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
+    expect(cover()).toBeNull()
   })
 
   it('moves through its remedies with the arrows and picks one by its digit', async () => {

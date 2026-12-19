@@ -53,11 +53,11 @@ beforeEach(() => {
   testRelationHost({
     definitions: DEFINITIONS,
     placeholder: PLACEHOLDER,
-    createPanel: (workspaceId, type, { at }) => {
+    createPanel: (workspaceId, type, { at, worktreeId }) => {
       const id = `${type}-new`
       const result = documentStoreFor(workspaceId)!.propose({
         kind: 'addPanel',
-        record: { id, type: type as PanelType, title: type, fields: {} },
+        record: { id, type: type as PanelType, title: type, fields: {}, ...(worktreeId ? { worktreeId } : {}) },
         at,
       })
       return result.ok ? id : null
@@ -199,9 +199,9 @@ describe('PanelRelationHandle', () => {
     expect(showMenu).toHaveBeenCalledWith([{ id: 'connect:{"kind":"panel","id":"browser"}', label: 'Browser' }], expect.objectContaining({ anchor: expect.any(Object) }))
   })
 
-  it('opens a linked surface where the drag stopped, focused', async () => {
+  it('opens a linked surface where the drag stopped, focused and in the worktree of its source', async () => {
     openDocument(
-      [{ id: 'source', type: 'terminal', title: 'Terminal', fields: {} }],
+      [{ id: 'source', type: 'terminal', title: 'Terminal', worktreeId: 'wt', fields: {} }],
       { sourceNode: { id: 'sourceNode', rect: { origin: { x: 0, y: 0 }, size: { width: 100, height: 100 } }, dock: { kind: 'stack', id: 's', panels: ['source'] } } },
     )
     view = createCanvasView({ workspaceId: 'ws', canvasId: 'c', document: documentStoreFor('ws')!, clientState: clientStateFor('ws'), animate: false })
@@ -236,6 +236,7 @@ describe('PanelRelationHandle', () => {
     expect(relations).toEqual([
       expect.objectContaining({ from: panelEnd('source'), to: panelEnd('surface-new'), fromSide: 'right', toSide: 'left' }),
     ])
+    expect(doc.panels['surface-new'].worktreeId).toBe('wt')
     const surfaceNodeId = view.getState().nodeForPanel('surface-new')!
     const surfaceNode = view.getState().nodes[surfaceNodeId]!
     expect(surfaceNode.origin).toEqual({ x: 440, y: -120 })

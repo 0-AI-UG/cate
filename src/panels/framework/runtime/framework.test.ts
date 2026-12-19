@@ -279,6 +279,24 @@ describe('session host lifecycle', () => {
     w.dispose()
   })
 
+  it('keeps the same session while its panel moves to another window and onto a canvas', async () => {
+    const w = world()
+    w.document.apply(addTo('t1'))
+    await w.host.started('t1')
+    await w.host.op('t1', { kind: 'bump', by: 2 }, { clientId: null, connectionId: null })
+    const session = w.host.session('t1')
+    const canvasPanel = w.factory.createPanel('canvas')!
+    const canvas = w.document.get().panels[canvasPanel].canvasId!
+    w.document.apply({ kind: 'placePanel', id: 't1', at: { to: 'window', windowId: 'w2' } })
+    w.document.apply({ kind: 'placePanel', id: 't1', at: { to: 'canvas', canvasId: canvas, nodeId: 'n1', stackId: 'ns1', rect: { origin: { x: 0, y: 0 }, size } } })
+    expect(canvasOf(w.document.get(), 't1')).toBe(canvas)
+    expect(w.host.session('t1')).toBe(session)
+    expect(session?.isDisposed).toBe(false)
+    await expect(w.host.op('t1', { kind: 'bump', by: 1 }, { clientId: null, connectionId: null })).resolves.toBe(3)
+    expect(log.filter((line) => line.startsWith('start t1'))).toHaveLength(1)
+    w.dispose()
+  })
+
   it('refuses to replace a panel whose work would be lost unless the op discards it (undo of a surface pick)', async () => {
     const w = world()
     w.document.guardRemovals((removing, discard) => w.host.checkRemoval(removing, discard))

@@ -88,6 +88,29 @@ describe('Sidebar', () => {
     expect(host.querySelector('[aria-label="Open Workspace…"]')).not.toBeNull()
   })
 
+  it('a workspace closed while it keeps running is listed in the background, and stops from there', async () => {
+    let running = [{ root: '/p/served', name: 'served' }]
+    const listeners = new Set<() => void>()
+    const background = {
+      getSnapshot: () => running,
+      subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
+      refresh: async () => {},
+      stop: vi.fn(async () => { running = []; for (const l of listeners) l(); return true }),
+    }
+    installClientApp({
+      runtimeUpdates: noRuntimeUpdates,
+      workspaces: list as unknown as WorkspaceList,
+      connections: { get: () => undefined, getSnapshot: () => [], subscribe: () => () => {} } as unknown as ClientApp['connections'],
+      background: background as unknown as ClientApp['background'],
+      version: '2.1.0',
+    })
+    act(() => root.render(<Sidebar />))
+    expect(host.querySelector('[data-background-workspaces]')?.textContent).toContain('served')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Stop served"]')!.click() })
+    expect(background.stop).toHaveBeenCalledExactlyOnceWith('/p/served', expect.any(Function))
+    expect(host.querySelector('[data-background-workspaces]')).toBeNull()
+  })
+
   it('lists local and paired workspaces together with remote location context', () => {
     act(() => root.render(<Sidebar />))
     expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(3)

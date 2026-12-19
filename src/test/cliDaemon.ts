@@ -14,7 +14,7 @@ import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { framePortOver } from '@kernel/rpc/contract'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
 import { dialLocal } from '@runtime/transports/node'
-import { MAIN_WINDOW, documentCapability, type DocOp } from '@workspace/document/contract'
+import { MAIN_WINDOW, documentCapability, type DocChange, type DocOp } from '@workspace/document/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { serveWorkspace, type Daemon } from '../runtime/daemon/entry'
 import { envOutsideCate } from './outsideCate'
@@ -25,6 +25,8 @@ export interface CliDaemon {
   daemon: Daemon
   /** A connected client, as the app is one. */
   client: RpcClient
+  /** Changes the document, as this client does. */
+  apply(change: DocChange): Promise<unknown>
   /** Opens a terminal panel running a shell; resolves with the environment
    *  its CLI calls use. */
   shell(id: string): Promise<NodeJS.ProcessEnv>
@@ -78,13 +80,9 @@ export async function startCliDaemon({ root, install }: { root: string; install:
   const screen = async (panelId: string) => ((await api.call({ method: 'cate.terminal.read', args: { panelId } })) as { text: string }).text
   const type = (panelId: string, text: string) => api.call({ method: 'cate.terminal.type', args: { panelId, text } })
   const press = (panelId: string, keys: string) => api.call({ method: 'cate.terminal.press', args: { panelId, keys } })
+  const apply = (change: DocChange) => createCapabilityProxy(client, documentCapability).apply({ op: { ...change, opId: { clientId: 'c1', counter: ++counter } } as DocOp })
   const shell = async (id: string): Promise<NodeJS.ProcessEnv> => {
-    await createCapabilityProxy(client, documentCapability).apply({ op: {
-      kind: 'addPanel',
-      record: { id, type: 'terminal', title: id, fields: {} },
-      at: { to: 'window', windowId: MAIN_WINDOW },
-      opId: { clientId: 'c1', counter: ++counter },
-    } as DocOp })
+    await apply({ kind: 'addPanel', record: { id, type: 'terminal', title: id, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
     await type(id, `printf '%s%s\\n' TOK= "$CATE_TOKEN"`)
     await press(id, 'enter')
     let token: string | undefined
@@ -97,5 +95,5 @@ export async function startCliDaemon({ root, install }: { root: string; install:
       CATE_TOKEN: token,
     }
   }
-  return { daemon, client, shell, screen, type, press }
+  return { daemon, client, apply, shell, screen, type, press }
 }
