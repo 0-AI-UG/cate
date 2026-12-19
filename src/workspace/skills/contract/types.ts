@@ -1,4 +1,4 @@
-// Skills: shared types (architecture 9.6). A skill is a folder with a
+// Skills: shared types. A skill is a folder with a
 // `SKILL.md` (the open Agent Skills standard: `name` and `description`
 // frontmatter plus optional scripts, references and assets). Cate installs it
 // once, into `<root>/.cate/skills/<name>/`. Pure.

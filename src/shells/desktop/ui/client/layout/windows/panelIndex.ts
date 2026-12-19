@@ -1,5 +1,5 @@
 // The cross-window panel index: which window shows which panel. Derived from
-// the document, never synced (architecture 4.3).
+// the document, never synced.
 
 import {
   MAIN_WINDOW,

@@ -1,7 +1,7 @@
 // The desktop ClientUi: in-app message boxes and OS actions over the desktop
 // IPC, settings through this window's overlay, and the portable in-app save
 // dialog. Methods tied to a feature are installed only when the
-// window declares it (12.2 rule 5).
+// window declares it.
 
 import type { ClientFeature } from '@kernel/rpc/contract'
 import type { ClientUi } from '@kernel/interaction/contract'

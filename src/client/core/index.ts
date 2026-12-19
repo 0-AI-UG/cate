@@ -1,4 +1,4 @@
-// The client core's one entry (architecture 12, 15): every shell starts it
+// The client core's one entry: every shell starts it
 // once with its transports, device and features, and gets the connections
 // and the workspace list. It fills the client layer's slots itself (the
 // session source, page operations, documents), so a shell installs none of

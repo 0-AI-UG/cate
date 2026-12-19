@@ -1,5 +1,5 @@
-// runtime/transports contract. Every transport carries the same frames
-// (architecture 7.8); how it frames them differs.
+// runtime/transports contract. Every transport carries the same frames;
+// how it frames them differs.
 
 export type TransportKind = 'local' | 'network'
 

@@ -1,4 +1,4 @@
-// Client state of one workspace (section 5): what this client shows and
+// Client state of one workspace: what this client shows and
 // where its attention is. Viewports are remembered on this device; other state
 // is held in memory. Never sent to the runtime, except
 // the viewed and focused panel, which presence reports.

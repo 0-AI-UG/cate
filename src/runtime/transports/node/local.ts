@@ -1,5 +1,5 @@
 // The local transport over a Node socket: the Unix socket in the workspace
-// data dir, or the named pipe on Windows (architecture 7.5). Shared by the
+// data dir, or the named pipe on Windows. Shared by the
 // daemon, the desktop shell and the CLI.
 
 import net from 'node:net'

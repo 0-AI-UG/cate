@@ -1,4 +1,4 @@
-// `cate.panel.*` and `cate.canvas.*` (architecture 14): panels as document
+// `cate.panel.*` and `cate.canvas.*`: panels as document
 // records. Creating a panel and asking sessions before a close belong to the
 // panel framework, a higher layer, so the composition root passes them in.
 

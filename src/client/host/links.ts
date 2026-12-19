@@ -1,7 +1,7 @@
 // Opening a clicked link, wherever it was clicked (a terminal, a markdown
 // preview, a URL opened with the app). A web URL opens in the workspace's
 // panel type that opens URLs, or in the client's system browser when asked
-// to; a loopback URL names the runtime's machine (architecture D10, 12.3),
+// to; a loopback URL names the runtime's machine,
 // which only a loopback-routed webview reaches, so it never leaves Cate. A
 // file opens in the panel already showing it, else in a new panel of the type
 // that opens files. A new panel is placed from the panel the link was clicked

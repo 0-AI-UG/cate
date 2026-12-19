@@ -1,5 +1,5 @@
 // kernel/api contract: `defineCateApi`, argument schemas, permission areas and
-// the kernel's own methods (architecture 6 and 14). Pure.
+// the kernel's own methods. Pure.
 
 export * from './contract/schema'
 export * from './contract/permissions'

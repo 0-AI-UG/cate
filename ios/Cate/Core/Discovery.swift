@@ -1,4 +1,4 @@
-// Finding a runtime on the same network by its runtimeId (architecture 7.5):
+// Finding a runtime on the same network by its runtimeId:
 // browse `_cate._tcp`, match the `runtimeId` TXT entry, and resolve the
 // service to an IPv4 `host:port` the core can open a WebSocket to.
 

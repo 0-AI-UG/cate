@@ -1,6 +1,6 @@
 // What opens every network connection, right after the handshake: the
 // device says what it wants (`pair` with a code, or `connect` by key), and the
-// runtime acts on that and on whether it knows the key (architecture 7.6).
+// runtime acts on that and on whether it knows the key.
 // A `pair` is answered and ends the connection; a `connect` is followed by the
 // protocol's frames. Pure.
 

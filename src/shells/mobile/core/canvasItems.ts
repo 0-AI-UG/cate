@@ -1,4 +1,4 @@
-// Canvas items for the app (architecture 9.3): each canvas's areas, notes
+// Canvas items for the app: each canvas's areas, notes
 // and skills as the app draws them, and the core API that edits them with the
 // shared edits of `client/host` on the document mirror.
 

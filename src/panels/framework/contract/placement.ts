@@ -15,7 +15,7 @@ import type { AnyPanelDefinition, PanelPlacementOptions } from './definition'
 
 /** A new panel's options with its target settled (`placeTargetFor`) and,
  *  when it names no checkout of its own and lands in an area bound to a
- *  worktree, that worktree (architecture 9.3). */
+ *  worktree, that worktree. */
 export function settleNewPanel<O extends PanelPlacementOptions & { worktreeId?: string; cwd?: unknown }>(
   doc: WorkspaceDocument,
   definition: AnyPanelDefinition,

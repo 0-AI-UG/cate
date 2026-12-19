@@ -1,4 +1,4 @@
-// Browser partitions and their loopback web proxies (architecture 12.3). One
+// Browser partitions and their loopback web proxies. One
 // partition per workspace runtime (`persist:ws-<runtimeId>`, shared by its
 // browser panels). Connections allowed to reach this machine's network use
 // Chromium's native networking; others use the workspace proxy, including
@@ -35,7 +35,7 @@ export interface WebPartitions {
   readonly credentials: ProxyCredentials
   /** Prepares the workspace's partition and registers `dialer` for its
    *  loopback requests; the partition name. `reachesClientNetwork`: the
-   *  dialer's connection is on this machine's network (12.3). */
+   *  dialer's connection is on this machine's network. */
   partitionFor(runtimeId: string, dialer: LoopbackDialer, reachesClientNetwork: boolean): Promise<string>
   release(runtimeId: string, dialerId: number): void
   /** Drops every registration of a renderer that went away. */

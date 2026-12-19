@@ -1,4 +1,4 @@
-// Undo (section 13.6). The inverse of an op is computed against the document
+// Undo. The inverse of an op is computed against the document
 // the op applied to. It names the old ids again (a removed stack comes back
 // under its own id) so a later undo of the undo still lines up. When the
 // inverse is sent later, `applicable` drops the parts that no longer apply:

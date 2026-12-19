@@ -50,7 +50,7 @@ final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
                 confirmLabel: params["confirmLabel"] as? String ?? "Continue"
             )) ?? false
         case "app.info":
-            // The client features this device has (12.2).
+            // The client features this device has.
             // Web views route loopback through the workspace (LoopbackProxy).
             return ["device": UIDevice.current.name, "features": ["webview"] + (QRScanner.isAvailable ? ["camera"] : [])]
         case "device.get":

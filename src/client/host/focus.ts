@@ -1,4 +1,4 @@
-// Attention on this client (client state, section 5): which panel is focused
+// Attention on this client (client state): which panel is focused
 // and which tab each stack shows. Placement for new panels and routing of
 // shortcuts derive from these.
 

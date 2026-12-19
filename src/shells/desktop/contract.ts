@@ -1,5 +1,5 @@
-// Desktop shell contract: the IPC between desktop main and the renderer
-// (architecture 15), declared once. Pure.
+// Desktop shell contract: the IPC between desktop main and the renderer,
+// declared once. Pure.
 
 export * from './contract/api'
 export * from './contract/canvasBackgrounds'

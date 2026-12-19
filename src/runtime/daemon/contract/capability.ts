@@ -1,4 +1,4 @@
-// The `runtime` host capability (architecture 7.9, 7.10).
+// The `runtime` host capability.
 
 import { defineCapability, method, stream, type ClientFeature, type DeviceInfo } from '@kernel/rpc/contract'
 import type { NetworkEndpoint } from '@runtime/transports/contract'
@@ -50,7 +50,7 @@ export type RuntimeInstallProgress =
   | RuntimeUpdateProgress
   | { phase: 'upload'; received: number; total: number }
 
-/** A kind of running work (architecture 7.4). */
+/** A kind of running work. */
 export type WorkKind = 'agents' | 'commands'
 
 /** One piece of running work: an agent in a turn, or a program in a
@@ -80,7 +80,7 @@ export const runtimeCapability = defineCapability('runtime', {
     info: method<void, RuntimeStatus>({ anyVersion: true }),
     /** Stops the runtime and everything it runs. */
     stop: method<void, void>({ mutates: true }),
-    /** What leaving would do (7.4), so a client can warn before it closes
+    /** What leaving would do, so a client can warn before it closes
      *  the workspace or quits. */
     whenLeft: method<void, LeaveOutcome>(),
     /** This device is leaving on purpose (it closes the workspace, or

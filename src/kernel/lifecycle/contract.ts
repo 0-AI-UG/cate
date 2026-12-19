@@ -1,5 +1,5 @@
 // kernel/lifecycle: a bus for shutdown and client presence, so generic
-// lifecycle code never names a feature (architecture 6). Pure: the bus holds
+// lifecycle code never names a feature. Pure: the bus holds
 // listeners only. The daemon's instance is in ./runtime.
 
 import type { ClientFeature, DeviceInfo } from '@kernel/rpc/contract'

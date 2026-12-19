@@ -1,4 +1,4 @@
-// One connection per open workspace runtime (12.1). It owns the rpc client,
+// One connection per open workspace runtime. It owns the rpc client,
 // the typed runtime proxy, reconnecting with backoff and the connection state
 // the UI shows. Only this object knows its transport: `dialLoopback` is where
 // local and network differ, and callers never ask which one it is.
@@ -26,7 +26,7 @@ export type ConnectionState =
   /** `lastSeen` is when the runtime was last connected (null: never). */
   | { kind: 'offline'; lastSeen: number | null; retrying: boolean; error?: string }
   /** The runtime uses an incompatible protocol: nothing but `runtime.info` and
-   *  `runtime.update` answers (7.10). */
+   *  `runtime.update` answers. */
   | { kind: 'incompatible'; runtimeVersion: string }
   /** Someone stopped the runtime on purpose: no reconnecting until
    *  `retryNow` (which starts it again where the transport can). */
@@ -208,11 +208,11 @@ export class WorkspaceConnection {
   }
 
   /** Whether the runtime is on this client's own network, so its pages may
-   *  reach the client's private ranges (12.3): only over the local socket.
+   *  reach the client's private ranges: only over the local socket.
    *  A machine's runtime is on that machine's network, not this one's. */
   get reachesClientNetwork(): boolean { return this.kind === 'local' }
 
-  /** A pipe to `port` on the runtime's machine (12.3): a TCP connection on
+  /** A pipe to `port` on the runtime's machine: a TCP connection on
    *  this machine, through the runtime's tunnel otherwise. */
   dialLoopback(port: number): Promise<ByteDuplex> {
     if (this.kind === 'local') return this.transports.dialLoopbackTcp(port)
@@ -227,8 +227,8 @@ export class WorkspaceConnection {
 
   /** Closes, telling the runtime first that this device leaves on purpose
    *  (it closes the workspace or quits), so a runtime nobody else uses stops
-   *  at once instead of after the grace period for dropped connections
-   *  (7.4). A runtime that does not answer in time is just closed. */
+   *  at once instead of after the grace period for dropped connections.
+   *  A runtime that does not answer in time is just closed. */
   async leave(timeoutMs = 1500): Promise<void> {
     if (this.closed) return
     if (this._state.kind === 'connected') {

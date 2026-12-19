@@ -1,4 +1,4 @@
-// What a panel type is (architecture 11.1, 11.2): `panels/<type>/definition.ts`
+// What a panel type is: `panels/<type>/definition.ts`
 // declares it once with `definePanel`. Pure: the daemon imports definitions,
 // so they hold no components and no function that touches a session.
 
@@ -149,7 +149,7 @@ export interface PanelDefinition<
   placeholder?: boolean
   /** The view hosts a native surface the client keeps mounted, and the page
    *  operations it runs there, each with the client feature it needs (the
-   *  runtime sends an op only to a client that has it, section 10.2). */
+   *  runtime sends an op only to a client that has it). */
   surface?: { ops: Readonly<Record<string, ClientFeature>> }
   // --- Record, schemas, API --------------------------------------------------
   /** Title of a fresh record when the creator gives none. */

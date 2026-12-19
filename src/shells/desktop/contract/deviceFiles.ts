@@ -1,4 +1,4 @@
-// Device documents under Electron's userData (architecture 16). Main is their
+// Device documents under Electron's userData. Main is their
 // only writer; the renderer reaches the shared ones as a `DeviceStore` over IPC.
 
 /** Documents the renderer may read, write and subscribe to by name. A name is

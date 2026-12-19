@@ -1,4 +1,4 @@
-// Relations (architecture 9.7) as the document holds them: their ends, the
+// Relations as the document holds them: their ends, the
 // one way to tell ends apart, and the curve every client draws.
 
 import { areaOfRect, areaPortRect, isWithinArea, panelConnectionCurve, type PanelConnectionCurve, type Point, type Rect } from '@workspace/canvas/contract'

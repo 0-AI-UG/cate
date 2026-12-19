@@ -1,4 +1,4 @@
-// The runtimes running on this machine (architecture 7.3): a workspace data
+// The runtimes running on this machine: a workspace data
 // directory whose runtime.json names a live pid and whose socket answers. A
 // runtime.json left by a killed runtime (whose pid may be reused) does not
 // count. The daemon's nesting check and a desktop client's list of

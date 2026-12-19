@@ -1,4 +1,4 @@
-// The agents service as the rest of the runtime sees it (architecture 10.3):
+// The agents service as the rest of the runtime sees it:
 // the only owner of agent state. It builds its core (with the terminal
 // agents) and the starter, and answers the few calls other modules make;
 // hooks and terminal agents stay private to this module.

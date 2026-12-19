@@ -1,4 +1,4 @@
-// The runtime panel session (architecture 11.2): owns a panel's live
+// The runtime panel session: owns a panel's live
 // execution and state, keeps working with no client connected, publishes a
 // plain JSON snapshot, handles typed ops and `cate.<type>.*` methods, and
 // persists its own state through the kit.
@@ -37,7 +37,7 @@ export interface SessionKit {
   readonly document: Pick<DocumentService, 'get' | 'apply' | 'subscribe'>
   readonly store: SessionStore
   readonly log: Logger
-  /** Runs a page operation on the driving client (10.2). */
+  /** Runs a page operation on the driving client. */
   surface(op: string, args: unknown, options?: SurfaceCallOptions): Promise<unknown>
 }
 
@@ -92,7 +92,7 @@ export abstract class PanelSession<S extends JsonObject = JsonObject, Op = never
   /** Would removing the panels in `removing` (this one among them) lose this
    *  panel's work? Answers `RpcError('dirty')` then, null otherwise. Asked
    *  before every removal the user did not choose to discard, and by a
-   *  client's `prepareClose` before it asks the person (11.2 rule 6). */
+   *  client's `prepareClose` before it asks the person. */
   closeBlocker(_removing: ReadonlySet<PanelId>): RpcError | null { return null }
 
   /** Brings up to date what `closeBlocker` answers from, when that can lag
@@ -100,7 +100,7 @@ export abstract class PanelSession<S extends JsonObject = JsonObject, Op = never
    *  `cate panel close`. */
   async refreshCloseBlocker(): Promise<void> {}
 
-  /** What the panel gives the agents its context flows to (9.7), beyond its
+  /** What the panel gives the agents its context flows to, beyond its
    *  reference; null when the reference says it all. */
   async flowContent(): Promise<FlowContent | null> { return null }
 

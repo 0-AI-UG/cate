@@ -1,4 +1,4 @@
-// Canvas areas (architecture 9.3): each a raised floor behind the nodes with
+// Canvas areas: each a raised floor behind the nodes with
 // its header along the top. Dragging the header moves the area with what it
 // holds; its edges resize it; the header switches its worktree, and its menu
 // names, colors and removes it. Context flows into it by the port on its left

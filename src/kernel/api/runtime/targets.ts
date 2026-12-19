@@ -1,4 +1,4 @@
-// Target resolution (architecture 14): an explicit id, then the caller's
+// Target resolution: an explicit id, then the caller's
 // sticky target, then the caller's placement group, then the active panel of
 // the most recently active client, then the only panel of the type. A
 // method's target policy says how far down that list it may go.

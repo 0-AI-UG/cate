@@ -1,4 +1,4 @@
-// The socket is the lock (section 7.3): a daemon that binds the workspace's
+// The socket is the lock: a daemon that binds the workspace's
 // local endpoint owns the workspace; one that cannot bind exits. A stopping
 // daemon closes its socket before it lets go of the workspace's files, so a
 // socket nobody answers is taken over only once the daemon that last owned it

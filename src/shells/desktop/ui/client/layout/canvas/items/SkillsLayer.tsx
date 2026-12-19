@@ -1,4 +1,4 @@
-// Canvas skills (architecture 9.3): a skill of the workspace as a label on the
+// Canvas skills: a skill of the workspace as a label on the
 // canvas, drawn like a note. Dragging moves it and its port gives the skill to
 // an agent. It only names the skill: one whose files are not there says so and
 // offers to install it again.

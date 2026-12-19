@@ -1,4 +1,4 @@
-// The transport process's local, machine and loopback TCP dials (12.3). The
+// The transport process's local, machine and loopback TCP dials. The
 // network side is the portable dialer's, tested in runtime/transports.
 
 import http from 'node:http'

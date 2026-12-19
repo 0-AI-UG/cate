@@ -1,4 +1,4 @@
-// Open buffers (architecture 9.4, 13.3): one Yjs document per open file, shared
+// Open buffers: one Yjs document per open file, shared
 // by every editor showing it. Loaded on first open, saved against the hash it
 // was loaded from, persisted to `<data>/buffers/` while it has unsaved edits,
 // dropped when nobody holds it and it is clean. The watcher reloads a clean

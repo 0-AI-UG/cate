@@ -1,6 +1,6 @@
 import { defineSettings, everyItem, oneOf, setting } from '@kernel/settings/contract/define'
 
-/** What keeps the workspace available (architecture 7.4): each picked
+/** What keeps the workspace available: each picked
  *  trigger keeps the runtime running and its machine awake while it holds. */
 export const KEEP_RUNNING_TRIGGERS = ['agents', 'commands', 'clients', 'always'] as const
 export type KeepRunningTrigger = (typeof KEEP_RUNNING_TRIGGERS)[number]

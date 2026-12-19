@@ -1,4 +1,4 @@
-// The review panel session (architecture 11.3): recorded agent edits and
+// The review panel session: recorded agent edits and
 // review flows. Runs in the runtime; diffs are fetched on demand, never
 // pushed in the snapshot. Persisted review state lives in the session file.
 

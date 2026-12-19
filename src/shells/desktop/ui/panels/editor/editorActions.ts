@@ -1,5 +1,5 @@
-// What the view asks its user before sending an op (architecture 11.2 rule
-// 6): where to save, and what to do with unsaved edits. The session never
+// What the view asks its user before sending an op:
+// where to save, and what to do with unsaved edits. The session never
 // asks; it fails `dirty` and the view retries with the answer.
 
 import { clientUi } from '@kernel/interaction'

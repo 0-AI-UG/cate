@@ -1,4 +1,4 @@
-// The `power` host capability (architecture 7.9): keep the runtime's machine
+// The `power` host capability: keep the runtime's machine
 // awake. A person can ask for it for a while or until turned off; the runtime
 // also holds it on its own while a `keepRunningWhile` trigger holds.
 

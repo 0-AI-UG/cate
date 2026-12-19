@@ -1,6 +1,6 @@
 // Closing panels from generic UI (a tab's close button, Cmd+W, a window's
-// close). The view side asks the user before anything destructive (11.2 rule
-// 6): closing several panels at once asks once first (`confirmBulkClose`,
+// close). The view side asks the user before anything destructive:
+// closing several panels at once asks once first (`confirmBulkClose`,
 // every bulk close: Close All, Close Others, a multi-selection, a window),
 // then each panel type's view module's close guard runs with a session
 // handle whether or not the view is mounted. Then one op goes to the runtime:
@@ -25,8 +25,8 @@ export interface CloseGuardContext {
 }
 
 /** Resolves false to keep the panel, true to close it, `discard` to close it
- *  dropping its unsaved work (the answer travels in the removal op, 11.2
- *  rule 6). It may send session ops first (save) with the user's answer. */
+ *  dropping its unsaved work (the answer travels in the removal op).
+ *  It may send session ops first (save) with the user's answer. */
 export type CloseGuard = (context: CloseGuardContext) => Promise<boolean | 'discard'> | boolean | 'discard'
 
 /** Answers a close the panel's session refused: `blocker` is its `dirty`

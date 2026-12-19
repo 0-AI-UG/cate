@@ -1,4 +1,4 @@
-// A kernel/rpc byte pipe over one Electron MessagePort (architecture 15: one
+// A kernel/rpc byte pipe over one Electron MessagePort (one
 // port per duplex, no per-feature IPC). The renderer end speaks the same
 // messages (`../contract/pipe.ts`).
 

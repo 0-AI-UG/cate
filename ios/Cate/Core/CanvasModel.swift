@@ -1,5 +1,5 @@
 // A canvas as the core sends it (`MobileCanvas`): its nodes, areas, notes
-// and skills (architecture 9.3). No UI framework, so a test can decode it on
+// and skills. No UI framework, so a test can decode it on
 // its own (`Tests/CanvasModelTests.swift`).
 
 import CoreGraphics

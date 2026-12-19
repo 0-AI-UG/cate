@@ -1,4 +1,4 @@
-// The runtime's ordering of document ops (sections 9.1 and 13.4): apply in
+// The runtime's ordering of document ops: apply in
 // arrival order, number every applied op, apply each opId at most once, and
 // keep the last `keep` applied ops for reconnecting clients.
 

@@ -1,4 +1,4 @@
-// A second desktop client on "another machine" (13.2): client B has its own
+// A second desktop client on "another machine": client B has its own
 // HOME and userData, pairs through the link A's "Add device" created
 // (`pairing.createSecret`), and connects over the LAN WebSocket with the
 // Noise layer. B then opens a dev

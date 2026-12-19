@@ -1,4 +1,4 @@
-// The agent registry (architecture 2, 10.3): everything Cate knows about an
+// The agent registry: everything Cate knows about an
 // agent CLI is declared here or in a table keyed by AgentId. Every such table
 // is a total Record<AgentId, ...> (null where an agent has no entry), so a new
 // agent is a compile error until every table has it. Do not loosen them to

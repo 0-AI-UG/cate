@@ -71,7 +71,7 @@ export async function openAgentChanges(options: OpenAgentChangesOptions): Promis
   return addReview(workspaceId, { repoPath: cwd ?? '', request, title: 'Agent changes', near: panelId, ...(options.at ? { at: options.at } : {}) })
 }
 
-/** Shows the recorded edits of a canvas area (9.3) in a new review: in the
+/** Shows the recorded edits of a canvas area in a new review: in the
  *  area's worktree, else the workspace root, next to a panel of the area. */
 export function openAreaChanges(workspaceId: string, areaId: AreaId): PanelId | null {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()

@@ -1,7 +1,7 @@
 // The runtime's registration with Cate Connect: one Noise connection to the
 // service, kept open and re-established with backoff. Each incoming session
 // becomes a WebRTC data channel handed to the network peers, which run Noise
-// again inside it with the device's pinned key (architecture 7.6). Each
+// again inside it with the device's pinned key. Each
 // session logs whether it went direct or through the relay, and the bytes it
 // carried when it ends.
 

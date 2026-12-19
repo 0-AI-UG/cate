@@ -3,7 +3,7 @@
 // controlled byte stream; input from any viewer goes to the same PTY; the PTY
 // takes the grid the last `fit` asked for, and every viewer is told its size. Activity
 // and cwd are scanned here and published as statuses. Everything that
-// runs a process asks `trust.requireTrusted()` first (9.2).
+// runs a process asks `trust.requireTrusted()` first.
 
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'

@@ -1,7 +1,7 @@
 // Live state of a canvas item's gesture on this client (an area, a note, a skill): what moves and by how
 // much, a rect being resized, and the item whose text is being edited. Moves
 // and resizes show here every frame and reach the document as one op at the
-// end (architecture 13.5).
+// end.
 
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
@@ -161,7 +161,7 @@ export function startItemResize(
 }
 
 /** Whether `id` is being edited. While it is, no node of the canvas is
- *  focused (9.3 focus flows canvas to client), so a focused terminal does not
+ *  focused (focus flows canvas to client), so a focused terminal does not
  *  take keys, or DOM focus, back from the text field. */
 export function useItemEditing(kind: CanvasItemKind, id: string): boolean {
   const store = useCanvasViewStore()

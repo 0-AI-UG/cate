@@ -1,4 +1,4 @@
-// The `skills` capability (architecture 9.6): the skills in `.cate/skills/`
+// The `skills` capability: the skills in `.cate/skills/`
 // and their manifest, their copies in worktree checkouts, the workspace's
 // skill sources and the catalog (bundled, curated, crawled). Prompt context
 // asks it for the reference an agent gets.

@@ -1,4 +1,4 @@
-// The client view of one canvas (architecture 5, 13.5): the document's nodes
+// The client view of one canvas: the document's nodes
 // with this client's z-order, pins, animation state and gesture previews laid
 // over them, plus viewport, zoom, selection, snap guides, the marquee and the
 // pending panel target. The selection is client state's (one per canvas):

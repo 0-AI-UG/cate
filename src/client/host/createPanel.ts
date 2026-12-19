@@ -1,4 +1,4 @@
-// Creating panels from the client (13.5): the record is built through the
+// Creating panels from the client: the record is built through the
 // type's definition with a client-side kit and goes to the runtime as one
 // `addPanel` op with its placement. Ids are made here, so nothing is renamed
 // when the runtime confirms.

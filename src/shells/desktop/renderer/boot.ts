@@ -1,4 +1,4 @@
-// Mounting the client in a desktop window (architecture 15): every slot the
+// Mounting the client in a desktop window: every slot the
 // client, panels and services own gets its desktop implementation here, in
 // dependency order, before the first render. The main window and detached
 // windows boot the same client; a detached window shows one document window
@@ -158,7 +158,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   }, api))
 
   installClientApp({ workspaces, connections, ...(core.background.supported ? { background: core.background } : {}), runtimeUpdates, version: info.version, pair: transports.pair, machines: api.machines })
-  // Quitting asks what would stop, then leaves every workspace on purpose (7.4).
+  // Quitting asks what would stop, then leaves every workspace on purpose.
   stops.push(api.app.onQuitPrepare(() => stoppingWorkspaces(workspaces, connections)))
   stops.push(api.app.onQuitLeave(() => connections.leaveAll()))
   // Main's questions (quitting, manual updates) are in-app messages.

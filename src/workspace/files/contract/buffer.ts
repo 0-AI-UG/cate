@@ -1,5 +1,5 @@
 // Open buffers: one Yjs document per open file, shared by every editor showing
-// it (architecture 9.4). The text lives in the document's `Y.Text` named
+// it. The text lives in the document's `Y.Text` named
 // BUFFER_TEXT; this file holds the state around it that every viewer sees.
 
 /** Name of the `Y.Text` holding a buffer's content. */

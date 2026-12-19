@@ -1,5 +1,5 @@
-// The raw sockets behind the renderer's `ShellTransports` (architecture 7.5,
-// 15), run in the transport process so no connection's bytes pass main.
+// The raw sockets behind the renderer's `ShellTransports`,
+// run in the transport process so no connection's bytes pass main.
 // Local runtimes: connect to the socket main started (or found). Machines:
 // the bridge over ssh or wsl.exe. Network runtimes: the portable network
 // dialer (runtime/transports) over Node's WebSocket, mDNS and WebRTC, so the

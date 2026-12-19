@@ -1,4 +1,4 @@
-// The panel definitions this client knows (architecture 11.1). The client's
+// The panel definitions this client knows. The client's
 // entry registers the list once at boot; generic code asks the definition
 // instead of branching on the panel type.
 

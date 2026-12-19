@@ -1,4 +1,4 @@
-// Desktop shell main process entry (architecture 15): windows, menus, native
+// Desktop shell main process entry: windows, menus, native
 // dialogs, the updater, analytics and crash reporting, the device files, the
 // raw sockets for the client's transports, the loopback web proxies, the
 // webview host and the client feature declaration. No workspace work runs

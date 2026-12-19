@@ -1,4 +1,4 @@
-// The agents service core (architecture 10.3): hook ingestion, pid presence,
+// The agents service core: hook ingestion, pid presence,
 // change history, prompt context, the terminal agents (terminal.ts), the
 // panel states over them and the prompts on their way to them (prompts.ts). Agents publish their notification events through
 // the workspace's notifications.

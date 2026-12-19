@@ -38,7 +38,7 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
   )
   const panels = useDocument(workspaceId, selectPanels)
   const canvasId = useCanvasView((s) => s.canvasId)
-  // Items in their colors, behind the nodes (9.3).
+  // Items in their colors, behind the nodes.
   const theme = useTheme()
   const canvasDoc = useDocument(workspaceId, (d) => d.canvases[canvasId])
   const worktreesDoc = useDocument(workspaceId, (d) => d.worktrees)

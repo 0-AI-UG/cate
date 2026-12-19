@@ -1,4 +1,4 @@
-// Window layouts (architecture 9.1): how this client arranges a window's
+// Window layouts: how this client arranges a window's
 // panels. The document holds only which panels a window has; each client
 // keeps its own dock tree per window, as device state. One rule reconciles a
 // layout with the document's list: a panel in the window but not in the

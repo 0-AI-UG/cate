@@ -1,4 +1,4 @@
-// Relations are lines context flows along (architecture 9.7): who gives it,
+// Relations are lines context flows along: who gives it,
 // who receives it, which way a drawn line runs, and the one walk that says
 // what reaches a panel and where its own context goes. Pure.
 

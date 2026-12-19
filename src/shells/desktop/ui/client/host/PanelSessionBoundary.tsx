@@ -1,4 +1,4 @@
-// The one place a view attaches to its session (11.2 rule 2): acquire the
+// The one place a view attaches to its session: acquire the
 // session channel while mounted, release it on unmount, and hand the view its
 // props. Every view of a panel on this client shares the one channel.
 

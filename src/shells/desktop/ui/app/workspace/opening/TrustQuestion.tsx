@@ -2,7 +2,7 @@
 // not been trusted with: do you trust it?
 //
 // There are exactly two answers, as rows. "Trust and open" trusts the
-// workspace (for every client, 9.2). "Don't open" leaves it closed. Every exit
+// workspace (for every client). "Don't open" leaves it closed. Every exit
 // that isn't the trust row means "don't open": Escape and the backdrop decline
 // rather than dismiss, the decline row comes first and is active so a stray
 // Enter can't grant trust, and the rows have no digits to pick them by.

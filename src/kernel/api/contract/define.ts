@@ -1,6 +1,6 @@
 // `defineCateApi`: each module declares its `cate.<namespace>.*` methods once.
 // The declaration is the single source for dispatch, permissions, timeouts,
-// CLI commands, help and argument parsing (architecture 14).
+// CLI commands, help and argument parsing.
 
 import { RpcError } from '@kernel/rpc/contract'
 import type { ApiAccess, CliOptIn } from './permissions'
@@ -164,7 +164,7 @@ export function indexCateApi(namespaces: readonly CateApiNamespace[]): Map<strin
 // ---- Handler contexts ------------------------------------------------------
 
 /** Who is calling. CLI callers are gated by the `cli*` settings;
- *  clients are not (D3). */
+ *  clients are not. */
 export interface ApiCaller {
   kind: 'cli' | 'client'
   /** Stable key for per-caller state (sticky target). */

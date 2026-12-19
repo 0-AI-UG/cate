@@ -1,4 +1,4 @@
-// Each panel type's desktop view (architecture 11.1). PanelHost renders every
+// Each panel type's desktop view. PanelHost renders every
 // panel through here; each panel's view entry registers its component, so the
 // host never imports a panel type.
 

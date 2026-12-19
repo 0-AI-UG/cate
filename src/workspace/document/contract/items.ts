@@ -1,4 +1,4 @@
-// What a canvas holds besides its nodes (architecture 9.3): areas, notes and
+// What a canvas holds besides its nodes: areas, notes and
 // skills.
 // They are records with a rect, not panels. Code that treats every kind alike
 // goes through here; `CanvasItems` (the schema) lists the kinds, and whatever

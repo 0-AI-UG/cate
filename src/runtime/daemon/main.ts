@@ -7,7 +7,7 @@
 // `bridge` starts the runtime the same way when nothing answers, then carries
 // its local socket over stdin and stdout: a client that can run a command on
 // this machine (ssh, wsl.exe, `cate serve`) reaches the runtime as a local
-// client does (7.5).
+// client does.
 
 import './loadPty'
 import os from 'node:os'

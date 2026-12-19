@@ -1,4 +1,4 @@
-// The terminal panel session (architecture 11.2, 11.3): owns the panel's PTY in
+// The terminal panel session: owns the panel's PTY in
 // the runtime. It spawns (or restores) the PTY in `start()` in its checkout,
 // follows the terminal service's status of that PTY, and serves
 // `cate.terminal.*`. A restored panel spawns with the terminal service's

@@ -1,5 +1,5 @@
-// The browser panel's session channel: snapshot and ops (architecture 10.2,
-// 11.3). The session holds tabs, URLs, titles and navigation state; each
+// The browser panel's session channel: snapshot and ops.
+// The session holds tabs, URLs, titles and navigation state; each
 // client loads the page itself and every client follows the session URL.
 // Which tab a client shows is that client's own; `activeTabId` is the tab the
 // last selection named, the one `cate.browser.*` acts on.

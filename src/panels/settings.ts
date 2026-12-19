@@ -1,5 +1,5 @@
 // The settings slices every client and the runtime share, composed into the
-// workspace settings and the shared client settings (section 8). A new slice
+// workspace settings and the shared client settings. A new slice
 // is one line here. Each shell adds its own client slices (the desktop's in
 // `shells/desktop/settings.ts`); the kernel composes nothing.
 

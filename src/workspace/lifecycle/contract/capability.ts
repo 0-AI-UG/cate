@@ -1,6 +1,6 @@
 import { defineCapability, method, stream } from '@kernel/rpc/contract'
 
-/** One trust decision per workspace (9.2), stored in `<data>/trust.json`.
+/** One trust decision per workspace, stored in `<data>/trust.json`.
  *  `decidedAt` is an ISO time, null before anyone decided. */
 export interface TrustState {
   trusted: boolean

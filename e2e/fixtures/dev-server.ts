@@ -1,7 +1,7 @@
 // A tiny dev server on the runtime machine's loopback: one HTML page whose
 // script opens a hot-reload style WebSocket, sends `ping`, and puts the reply
 // in the title. It binds 127.0.0.1 only, so a client reaches it only through
-// loopback routing (12.3).
+// loopback routing.
 
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'

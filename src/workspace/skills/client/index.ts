@@ -1,4 +1,4 @@
-// Skills from a client (architecture 9.6): a workspace's skills as its runtime
+// Skills from a client: a workspace's skills as its runtime
 // streams them, and asking for one to be used. One subscription per
 // workspace, shared by every consumer and closed when the last one leaves.
 

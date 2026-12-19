@@ -1,4 +1,4 @@
-// The workspace's agent usage (architecture 10.3): every agent's session store
+// The workspace's agent usage: every agent's session store
 // says where its CLI records usage (`AgentSessionStore.usage`); this reads
 // them all, keeps the sessions that ran in the workspace (the root or a
 // worktree under it), prices and buckets their records and totals them. Transcripts are

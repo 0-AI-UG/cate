@@ -1,4 +1,4 @@
-// A client's optimistic copy of the document (section 13.5). It holds the
+// A client's optimistic copy of the document. It holds the
 // confirmed document (the runtime's, up to `seq`) and this client's
 // unconfirmed ops. What the client renders is the confirmed document with
 // the unconfirmed ops applied on top, rebuilt whenever the runtime moves.

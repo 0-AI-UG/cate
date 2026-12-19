@@ -1,6 +1,6 @@
 // The drag dispatcher: DOM and shell events in, runtime steps, effects out.
 // While the pointer moves only the ghost and the target change (client
-// state); the release sends at most one document op (13.5), and a drop into
+// state); the release sends at most one document op, and a drop into
 // a window also edits this client's window layout.
 
 import type React from 'react'

@@ -29,7 +29,7 @@ export default defineConfig({
       outDir: 'dist/main',
       rollupOptions: {
         input: {
-          // The desktop shell's main (architecture 15).
+          // The desktop shell's main.
           shell: resolve(__dirname, 'src/shells/desktop/main/index.ts'),
           // The utility process that relays local runtime connections.
           transportProcess: resolve(__dirname, 'src/shells/desktop/main/transportProcess.ts'),

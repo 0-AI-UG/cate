@@ -43,7 +43,7 @@ export function windowLayoutsFor(workspaceId: string): WindowLayoutStore | null 
   return open.get(workspaceId)?.layouts ?? null
 }
 
-/** The other clients in an open workspace (presence, section 7.6); changes
+/** The other clients in an open workspace (presence); changes
  *  reach `subscribeDocumentStores` listeners. */
 export function otherClientsOf(workspaceId: string): readonly PresenceClient[] {
   return open.get(workspaceId)?.others ?? NO_CLIENTS

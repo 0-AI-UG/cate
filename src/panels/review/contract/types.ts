@@ -104,7 +104,7 @@ export interface ReviewAgentChoice { agentId: AgentId; ready: boolean }
 
 /** Which recorded edits a review shows. `areaId`: the edits of the panels in
  *  that canvas area and, when the area is bound to the reviewed checkout's
- *  worktree, every edit in it (architecture 9.3). */
+ *  worktree, every edit in it. */
 export type ReviewScope = Pick<AgentChangesFilter, 'panelId' | 'sessionId' | 'turnId'> & { areaId?: string }
 
 /** Null clears a scope field over JSON. */

@@ -19,7 +19,7 @@ import type {
  *  Anything else, the rest of the workspace data included, fails with
  *  `rejected`. Files brought in (`rename`, `copy`, `importEntries`, `tempDir`) land only
  *  inside a checkout; another destination fails with `rejected`.
- *  Served while the workspace is untrusted (9.2). */
+ *  Served while the workspace is untrusted. */
 export const fileCapability = defineCapability('file', {
   methods: {
     read: method<{ path: string }, FileText>(),
@@ -48,7 +48,7 @@ export const fileCapability = defineCapability('file', {
     tempDir: method<{ near?: string }, { path: string }>({ mutates: true }),
     /** A URL serving the file over HTTP on a loopback port of the runtime's
      *  machine (`http://127.0.0.1:<port>/<token>/<path>`), reached through
-     *  loopback routing (12.3); relative links resolve against it. */
+     *  loopback routing; relative links resolve against it. */
     serveUrl: method<{ path: string }, { url: string }>(),
     saveBuffer: method<{ path: string }, BufferState>({ mutates: true }),
     resolveBuffer: method<{ path: string; resolution: BufferResolution }, BufferState>({ mutates: true }),

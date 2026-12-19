@@ -1,4 +1,4 @@
-// Canvas areas, notes and skills from a client (architecture 9.3): the edits every
+// Canvas areas, notes and skills from a client: the edits every
 // shell makes to them, and sending a note to an agent. Views only draw and
 // ask these.
 

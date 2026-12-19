@@ -1,4 +1,4 @@
-// Device files under Electron's userData (architecture 16), all written by
+// Device files under Electron's userData, all written by
 // main through kernel/state. The shared documents back the renderer's
 // DeviceStore; the private ones (device key, install id, updater and
 // analytics state) never leave main.

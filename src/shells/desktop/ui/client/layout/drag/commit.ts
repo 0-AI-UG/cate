@@ -1,6 +1,6 @@
 // A resolved drop to what it changes. A drop into a window is a document op
 // only when the panel's window changes, plus a spot in this client's window
-// layout for where it lands; a drop on a canvas is one document op (13.5).
+// layout for where it lands; a drop on a canvas is one document op.
 // The drag shows only a ghost while it runs; the release commits.
 
 import {

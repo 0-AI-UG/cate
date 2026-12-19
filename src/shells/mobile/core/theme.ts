@@ -1,4 +1,4 @@
-// The active theme for the app (architecture 15): this device's Appearance
+// The active theme for the app: this device's Appearance
 // settings (`activeThemeId`, default Graphite) resolved as every client
 // resolves them (`resolveTheme`), with the app's light or dark appearance
 // standing in for the OS preference when the selection follows the system.

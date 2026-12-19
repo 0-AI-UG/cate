@@ -1,4 +1,4 @@
-// Prompt context (architecture 9.7, 10.3): what flows to a panel's agent with
+// Prompt context: what flows to a panel's agent with
 // its prompts. Every note and panel whose context reaches the panel gives its
 // content, every skill the place of its SKILL.md, every terminal the panel's
 // own context reaches is named with how to hand it work, and an automatic

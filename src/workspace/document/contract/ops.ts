@@ -112,8 +112,8 @@ export type DocChange =
    *  refused `dirty` when that would lose work, unless `discard` is set. */
   | { kind: 'replacePanel'; record: PanelRecord; discard?: boolean }
   | { kind: 'updatePanel'; id: PanelId; patch: PanelPatch }
-  /** `discard`: panels whose unsaved work the user chose to drop (11.2 rule
-   *  6). Without it, a removal that would lose work is refused `dirty`. */
+  /** `discard`: panels whose unsaved work the user chose to drop.
+   *  Without it, a removal that would lose work is refused `dirty`. */
   | { kind: 'removePanels'; ids: PanelId[]; discard?: PanelId[] }
   | { kind: 'placePanel'; id: PanelId; at: PlaceTarget }
   /** A split of a canvas node's mini dock. */

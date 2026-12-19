@@ -1,4 +1,4 @@
-// The browser panel type (architecture 10.2, 11.3). Pure: the daemon imports it.
+// The browser panel type. Pure: the daemon imports it.
 
 import { channel } from '@kernel/rpc/contract'
 import { storedShortcut } from '@kernel/interaction/contract'

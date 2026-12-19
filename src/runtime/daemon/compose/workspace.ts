@@ -418,7 +418,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     agents: agentsRuntime,
     notifications,
     host,
-    /** Page operations on clients' surfaces (section 10.2). */
+    /** Page operations on clients' surfaces. */
     surfaces: broker,
     /** For `RpcServerOptions.acceptHello`: refuses unknown caller tokens. */
     acceptHello(hello: HelloMessage): void {

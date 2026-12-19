@@ -42,7 +42,7 @@ export function applyAgentPanelStatesChange(states: AgentPanelStates, change: Ag
   return next
 }
 
-/** The agents service (architecture 10.3). Paths are absolute paths inside
+/** The agents service. Paths are absolute paths inside
  *  the workspace root or one of its worktree checkouts. */
 export const agentsCapability = defineCapability('agents', {
   methods: {

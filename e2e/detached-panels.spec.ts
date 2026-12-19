@@ -1,7 +1,7 @@
 // Detached windows. A panel is detached by placing it in a new document
 // window (`placePanel {to: 'window'}`); the desktop client opens one
 // BrowserWindow per detached document window and draws that window's dock.
-// The panel's session never moves (13.1): only its placement changes. Moving
+// The panel's session never moves: only its placement changes. Moving
 // the last panel out closes the window.
 //
 // The old per-window panel ownership (transfer, owner-routed close, the

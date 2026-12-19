@@ -1,4 +1,4 @@
-// The browser panel session (architecture 10.2, 11.2). Holds tabs, URLs,
+// The browser panel session. Holds tabs, URLs,
 // titles, navigation state, viewport and the downloads list; every
 // client loads the page itself and follows the session URL. Page operations
 // (palette history commands here, `cate.browser.*` page methods through

@@ -1,4 +1,4 @@
-// Canvas notes (architecture 9.3): short texts on the canvas, drawn under the
+// Canvas notes: short texts on the canvas, drawn under the
 // nodes as cards like theirs. A double click edits one; dragging moves it; its
 // edges resize it, and its port connects it to what reads it. Its menu sends
 // it to an agent of its area, recolors or removes it.

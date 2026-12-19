@@ -1,4 +1,4 @@
-// The editor panel type (architecture 11.3): one file, shown as text through
+// The editor panel type: one file, shown as text through
 // its shared buffer or as a preview. Pure: the daemon imports it.
 
 import { channel } from '@kernel/rpc/contract'

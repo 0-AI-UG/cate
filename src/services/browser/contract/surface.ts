@@ -1,5 +1,5 @@
 // Page operations the browser session asks its driving client to run
-// (`withSurface`, architecture 10.2). The client's view routes each one to
+// (`withSurface`). The client's view routes each one to
 // the webview of `tabId` and its page driver.
 
 import type { BrowserDriverResult } from './automation'

@@ -1,4 +1,4 @@
-// The mobile shell (architecture 15). The iOS app is native SwiftUI; the
+// The mobile shell. The iOS app is native SwiftUI; the
 // client core runs headless in a hidden web view as its core (connections,
 // pairing, document mirror). Two directions cross between them:
 //
@@ -21,7 +21,7 @@ import type { RelationContextMode } from '@workspace/relations/contract'
 export interface MobileAppInfo {
   /** The device's name, sent in `hello` and shown in pairing lists. */
   device: string
-  /** The client features this device has (12.2): `camera` when it can scan
+  /** The client features this device has: `camera` when it can scan
    *  a pairing QR code. */
   features: string[]
 }
@@ -57,7 +57,7 @@ export interface MobileBridgeMethods {
   'stream.event': { params: MobileStreamEvent; result: null }
   /** Opens a URL outside the app (the system browser). */
   'app.openUrl': { params: { url: string }; result: null }
-  /** A notification event from a connected workspace (architecture 10.4).
+  /** A notification event from a connected workspace.
    *  The app decides how to show it; `id` is the one a push about the same
    *  panel carries (`pushCollapseId`), so one replaces the other. */
   'notification.show': { params: MobileNotification; result: null }
@@ -162,7 +162,7 @@ export interface MobilePanel {
   /** It takes prompts (a terminal): what flows to it goes with them as
    *  context. */
   execution: boolean
-  /** When its prompts take the context that flows to it (9.7). */
+  /** When its prompts take the context that flows to it. */
   contextMode: RelationContextMode
   /** `contextMode` as every client names it (`CONTEXT_MODE_LABELS`): Auto,
    *  Next, Always, Off. */
@@ -219,7 +219,7 @@ export interface MobileConnected {
   direct: boolean
 }
 
-/** A relation (9.7), as the app shows it. */
+/** A relation, as the app shows it. */
 export interface MobileRelation {
   id: string
   /** How it is drawn on the canvas both its ends sit on; null when they
@@ -260,7 +260,7 @@ export interface MobileCanvas {
   skills: MobileCanvasSkill[]
 }
 
-/** A canvas area (9.3): a titled region, drawn behind the tiles. */
+/** A canvas area: a titled region, drawn behind the tiles. */
 export interface MobileCanvasArea {
   id: string
   title: string
@@ -383,7 +383,7 @@ export interface MobileOtherClient {
   attentive: boolean
 }
 
-/** A thread (architecture 12.5): an agent that waits on the person, its turn
+/** A thread: an agent that waits on the person, its turn
  *  over or asking something; built as every shell builds them
  *  (`workspaceThreads`). */
 export interface MobileThread {
@@ -465,7 +465,7 @@ export interface MobileCoreState {
   /** Paired workspaces closed on this phone, newest first: `workspaces.open`
    *  brings one back. */
   closed: { id: string; name: string }[]
-  /** A workspace that must be trusted before it runs anything (9.2); the app
+  /** A workspace that must be trusted before it runs anything; the app
    *  asks and answers `workspaces.answerTrust`. Null when nothing asks. */
   trustPrompt: { workspaceId: string; label: string } | null
   /** Where a tapped web link opens on this device (`linkOpenTarget`). */
@@ -587,7 +587,7 @@ export interface MobileCoreMethods {
    *  null when closing stops no running work. */
   'workspaces.closeWarning': { params: { workspaceId: string }; result: { message: string; detail: string } | null }
   /** Closes it on this phone, as every client closes a workspace: leaves its
-   *  runtime on purpose (by default it stops once nobody else uses it, 7.4)
+   *  runtime on purpose (by default it stops once nobody else uses it)
    *  and drops it from the list. It stays in `closed`, to open again. */
   'workspaces.close': { params: { workspaceId: string }; result: null }
   /** What to ask before stopping it for everyone (client/workspaces
@@ -799,7 +799,7 @@ export interface MobileCoreMethods {
    *  through. */
   'push.useCateConnect': { params: { workspaceId: string }; result: MobileActionResult }
 
-  /** Loopback routing (12.3) for the workspace's web views. WebKit never
+  /** Loopback routing for the workspace's web views. WebKit never
    *  proxies loopback hosts, so the app listens on this phone's loopback at
    *  the runtime port a page needs and forwards each connection. The port to
    *  forward before loading `url`: null when its host is not loopback. */

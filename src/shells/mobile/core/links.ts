@@ -1,4 +1,4 @@
-// Tapped links on the phone (architecture 12.3). A link opens through the
+// Tapped links on the phone. A link opens through the
 // core's `openClickedLink`, like every client's; the question where a web
 // link opens is the app's to ask, so it waits in the state (`linkPrompt`)
 // until the app answers `links.answer`.

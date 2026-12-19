@@ -2,7 +2,7 @@
 // Noise handshake (runtime/security), the opening that says what the device
 // wants (runtime/pairing admits it), then the rpc frames. The `hello` must
 // name the device key the handshake proved, and revoking a device drops its
-// connections, those still in their handshake included (architecture 7.6).
+// connections, those still in their handshake included.
 
 import { RpcError, toWireError, type Frame, type FramePort, type HelloMessage } from '@kernel/rpc/contract'
 import type { RpcServer } from '@kernel/rpc/runtime'

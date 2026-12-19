@@ -1,4 +1,4 @@
-// Relations for the app (architecture 9.7): each workspace's relations as
+// Relations for the app: each workspace's relations as
 // the app shows them, whether relations are on there (the workspace setting,
 // mirrored per connection), and the core API that edits them with the shared
 // edits (workspace/relations client) on the document mirror.

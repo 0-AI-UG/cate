@@ -1,5 +1,5 @@
 // A workspace row's one sharing spot, opening Share on click. It shows one
-// thing at a time: who else is in the workspace (architecture 7.6), one small
+// thing at a time: who else is in the workspace, one small
 // avatar per other client with its device's initials; else, while the
 // workspace is open beyond its machine, who can join; else, while it is open
 // but not shared, a labelled Share button so sharing is easy to find.

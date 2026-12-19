@@ -1,4 +1,4 @@
-// The prompts on their way to each panel's agent (architecture 10.3). Every
+// The prompts on their way to each panel's agent. Every
 // prompt, from `cate agent send`, a client or another module, comes here: the
 // runtime keeps it from the moment it is sent until the agent takes it or
 // does not, so every caller sees the same state and none has to guess from
