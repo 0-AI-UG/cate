@@ -126,7 +126,35 @@ it('started from a worktree, only names a branch from that one', async () => {
   expect(m.host.textContent).toContain('New branch from feature-a')
 })
 
-it('can create while branches and PRs are still loading', async () => {
+it('opens a pull request by its number, and never names a branch after it', async () => {
+  const p = props({ worktrees: [] })
+  await m.render(<CreateWorktreeForm {...p} />)
+  await type('#7')
+  expect(labels()).toEqual(['#7 Review capture'])
+  await enter()
+  expect(p.onCheckoutPr).toHaveBeenCalledWith(expect.objectContaining({ number: 7 }))
+  await type('#70')
+  await enter()
+  expect(p.onSubmit).not.toHaveBeenCalled()
+})
+
+it('creates nothing until it knows the branches', async () => {
+  let finish!: (value: unknown) => void
+  rt.vcs.branchList.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+  rt.vcs.prList.mockReturnValue(new Promise(() => {}))
+  const p = props()
+  await m.render(<CreateWorktreeForm {...p} />)
+  await type('review')
+  await enter()
+  expect(p.onSubmit).not.toHaveBeenCalled()
+  // The pull requests are still loading.
+  await act(async () => finish({ current: 'main', branches: [branch('main'), branch('remotes/origin/review', true)] }))
+  await enter()
+  expect(p.onOpenBranch).toHaveBeenCalledWith('origin/review')
+  expect(p.onSubmit).not.toHaveBeenCalled()
+})
+
+it('can create while pull requests are still loading', async () => {
   let finish!: (value: []) => void
   rt.vcs.prList.mockReturnValue(new Promise((resolve) => { finish = resolve }))
   await m.render(<CreateWorktreeForm {...props()} />)

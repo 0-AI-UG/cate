@@ -81,7 +81,7 @@ const GIT_WRITES = [
 ] as const satisfies readonly (keyof GitHost)[]
 const GIT_READS = [
   'isRepo', 'findRepos', 'lsFiles', 'readStatus', 'remotes', 'fileWebUrl', 'compare', 'fileDiff', 'fileContent', 'applyCommand',
-  'log', 'branchList', 'worktreeList', 'worktreeStatus', 'defaultBase', 'worktreeReview', 'prStatus', 'prList',
+  'log', 'branchList', 'worktreeList', 'worktreeStatus', 'worktreeReview', 'prStatus', 'prList',
 ] as const satisfies readonly (keyof GitHost)[]
 
 /** The git the rest of the runtime gets: every call needs trust. */
@@ -208,8 +208,8 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     trust.requireTrusted()
     const typed = params.branch ?? ''
     const fromPr = params.fromPr
-    // An existing branch keeps its name: a remote one (`origin/x`) is checked
-    // out as the local branch `x`, which git sets up to track it.
+    // An existing branch keeps its name; git.ts checks a remote one
+    // (`origin/x`) out as the local branch `x`.
     const existing = params.existing === true && fromPr === undefined
     const branch = existing ? typed.trim().replace(/^origin\//, '') : toBranchName(typed)
     if (!branch) return Promise.reject(new RpcError('rejected', 'Please enter a name'))
@@ -239,7 +239,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       await document.apply({ kind: 'setWorktree', worktree: meta })
       try {
         if (fromPr !== undefined) await raw.addWorktreeFromPr({ prNumber: fromPr, targetPath })
-        else await raw.addWorktree({ branch, targetPath, createBranch: !existing, ...(existing ? {} : { baseRef: params.base }) })
+        else await raw.addWorktree({ branch: existing ? typed.trim() : branch, targetPath, createBranch: !existing, ...(existing ? {} : { baseRef: params.base }) })
       } catch (err) {
         await document.apply({ kind: 'removeWorktree', id: meta.id }).catch(() => {})
         throw err

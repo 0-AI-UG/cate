@@ -21,7 +21,7 @@ export async function openTextPreview({ workspaceId, sourcePanelId, title, conte
     const at = await pickNewPanelPlace(workspaceId, type, sourcePanelId)
     if (!at) return null
     const { worktreeId } = inheritedCheckout(workspaceId, sourcePanelId)
-    const id = createPanel(workspaceId, type, { at, near: sourcePanelId, title, ...(worktreeId ? { worktreeId } : {}) })
+    const id = createPanel(workspaceId, type, { at, near: sourcePanelId, title, showTree: false, ...(worktreeId ? { worktreeId } : {}) })
     if (!id) return null
     await runtime.session.op({ panelId: id, op: { kind: 'setText', text: content } })
     void revealPanel(workspaceId, id)

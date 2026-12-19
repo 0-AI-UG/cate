@@ -540,7 +540,7 @@ private struct NoteEditor: View {
 
     var body: some View {
         NavigationStack {
-            TextField("Write a note. Agents in its area read it.", text: $text, axis: .vertical)
+            TextField("Write a note. Connect it to a terminal to give it to the agent.", text: $text, axis: .vertical)
                 .focused($focused)
                 .padding()
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -555,6 +555,7 @@ private struct NoteEditor: View {
                             save(text)
                             dismiss()
                         }
+                        .disabled(text.utf16.count > CanvasModel.Note.maxText)
                     }
                 }
         }
@@ -582,6 +583,8 @@ struct CanvasPlace: View {
     @Binding var editingNote: String?
     /// The area being renamed, and its new title.
     @State private var renaming: CanvasModel.Area?
+    /// The area being asked about before it goes.
+    @State private var removing: CanvasModel.Area?
     @State private var title = ""
     @AppStorage(MapGrid.key) private var grid = MapGrid.lines
     @State private var touch = MapTouch()
@@ -766,9 +769,13 @@ struct CanvasPlace: View {
             TextField("Title", text: $title)
             Button("Cancel", role: .cancel) {}
             Button("Rename") {
-                let next = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let next = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(CanvasModel.Area.maxTitle))
                 if !next.isEmpty, next != area.title { item("canvas.updateArea", ["areaId": area.id, "title": next]) }
             }
+        }
+        .confirmationDialog("Delete \(removing?.title ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { area in
+            Button("Delete Area Only") { remove(area, contents: false) }
+            Button("Delete Area and Everything in It", role: .destructive) { remove(area, contents: true) }
         }
     }
 
@@ -810,13 +817,18 @@ struct CanvasPlace: View {
             title = area.title
             renaming = area
         }
-        if !worktrees.isEmpty {
+        // Offered while bound too, so the last worktree can be taken off.
+        if !worktrees.isEmpty || area.worktreeId != nil {
             Picker(selection: Binding(
                 get: { area.worktreeId ?? "" },
                 set: { id in if id != (area.worktreeId ?? "") { item("canvas.updateArea", ["areaId": area.id, "worktreeId": id.isEmpty ? NSNull() : id as Any]) } }
             )) {
                 Text("None").tag("")
                 ForEach(worktrees) { Text($0.label).tag($0.id) }
+                // The last worktree left is not in the list.
+                if let bound = area.worktreeId, !worktrees.contains(where: { $0.id == bound }) {
+                    Text("Current worktree").tag(bound)
+                }
             } label: {
                 Label("Worktree", systemImage: "arrow.triangle.branch")
             }
@@ -830,7 +842,14 @@ struct CanvasPlace: View {
         }
         Button("Review Changes", systemImage: "doc.text.magnifyingglass") { review(area) }
             .disabled(area.panels.isEmpty && area.worktreeId == nil)
-        Button("Remove Area", systemImage: "trash", role: .destructive) { item("canvas.removeArea", ["areaId": area.id]) }
+        Button("Delete Area…", systemImage: "trash", role: .destructive) {
+            if area.holds.isEmpty { remove(area, contents: false) } else { removing = area }
+        }
+    }
+
+    /// Removes an area, with `contents` everything in it too.
+    private func remove(_ area: CanvasModel.Area, contents: Bool) {
+        item("canvas.removeArea", ["areaId": area.id, "contents": contents])
     }
 
     /// Opens the area's recorded edits in a new review panel.

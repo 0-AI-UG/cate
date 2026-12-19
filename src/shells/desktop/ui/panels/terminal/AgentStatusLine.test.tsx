@@ -169,6 +169,27 @@ it('shows a connected note, and after an arrow the panels its context flows to',
   expect(button('Insert reference to Worker')).not.toBeNull()
 })
 
+it('offers no Disconnect for a panel that comes through an area', async () => {
+  emit(agent)
+  const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  const port = { kind: 'area' as const, id: 'ar', port: 'in' as const }
+  act(() => {
+    documentStore().propose({ kind: 'batch', changes: [
+      { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addArea', canvasId: 'c', area: { id: 'ar', title: '', rect: R } },
+      { kind: 'addRelation', relation: { id: 'in', from: { kind: 'panel', id: 'docs' }, to: port } },
+      { kind: 'addRelation', relation: { id: 'on', from: port, to: { kind: 'panel', id: 'term' } } },
+    ] })
+  })
+  const labels = async () => {
+    await rightClick(button('Insert reference to Docs')!)
+    return (showContextMenu.mock.lastCall![0] as { label?: string }[]).flatMap(({ label }) => label ?? [])
+  }
+  expect(await labels()).toEqual(['Insert reference', 'Reveal panel'])
+  connect()
+  expect(await labels()).toEqual(['Insert reference', 'Reveal panel', 'Disconnect'])
+})
+
 it('shows a connected skill and inserts a reference to it', () => {
   emit(agent)
   const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { panelDefinition } from '@panels/definitions'
 import { createDocument, panelEnd, type PanelRecord, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
-import { contextFlow, newRelationProblem, panelReference, relationBetween, relationHighlight, relationsAfterReplace } from './flow'
+import { contextFlow, flowDocument, flowSources, newRelationProblem, panelReference, relationBetween, relationHighlight, relationsAfterReplace } from './flow'
 
 const roleOf = (type: string) => panelDefinition(type)?.relation
 const isPlaceholder = (type: string) => type === 'surface'
@@ -66,6 +66,17 @@ describe('context flow', () => {
     expect(names(into('t1', relations))).toEqual(['e1'])
   })
 
+  it('gives what still exists, each with its name: no gone end, no empty note', () => {
+    const doc = world()
+    doc.canvases.c.notes = { n1: { ...doc.canvases.c.notes.n1, text: ' Use pnpm\nnot npm\n', author: 'Anna' }, n2: { ...doc.canvases.c.notes.n2, text: ' \n' } }
+    const flow = into('t1', [rel('n1', 't1'), rel('n2', 't1'), rel('e9', 't1'), rel('e2', 'a1.in'), rel('k1', 'a1.in'), rel('a1.in', 't1')])
+    expect(flowSources(flow, flowDocument(doc))).toEqual([
+      { end: end('n1'), direct: true, key: 'note:n1', name: 'Use pnpm', content: { note: 'Use pnpm\nnot npm', author: 'Anna' } },
+      { end: end('e2'), direct: false, key: 'panel:e2', name: 'e2', content: { panel: doc.panels.e2 } },
+      { end: end('k1'), direct: false, key: 'skill:k1', name: 'pdf', content: { skill: 'pdf' } },
+    ])
+  })
+
   it('lights up the lines to and from a selected panel, through ports', () => {
     const relations = [rel('e2', 'a1.in'), rel('a1.in', 't1'), rel('t1', 't2'), rel('t2', 't3')]
     const lit = relationHighlight(['t1'], relations)
@@ -117,6 +128,24 @@ describe('what can be connected', () => {
     }
   })
 
+  it('asks the one membership rule what is inside: nested areas with one center, overlapping ones', () => {
+    const doc = world()
+    const { areas, nodes } = doc.canvases.c
+    const way = (a: string, b: string) => {
+      const line = relationBetween(doc, roleOf, end(a), end(b))!
+      return `${line.from.id} > ${line.to.id}`
+    }
+    areas.a2.rect = rect(250, 250, 500, 500)
+    expect(way('a2.out', 'a1.out')).toBe('a2 > a1')
+    expect(way('a1.out', 'a2.out')).toBe('a2 > a1')
+    expect(way('a2.in', 'a1.in')).toBe('a1 > a2')
+    // t3 lies in both, so it is in the smaller one, which is not in the other.
+    areas.a2.rect = rect(600, 600, 900, 900)
+    nodes.t3.rect = rect(700, 700)
+    expect(way('t3', 'a1.in')).toBe('t3 > a1')
+    expect(way('t3', 'a2.in')).toBe('a2 > t3')
+  })
+
   it('turns a placeholder\'s lines round once its type gives instead of receives, or drops them', () => {
     const doc = world()
     const become = (type: PanelRecord['type'], relation: ReturnType<typeof rel>) => {
@@ -130,6 +159,11 @@ describe('what can be connected', () => {
     ])
     expect(become('browser', rel('n1', 's1'))).toEqual([{ kind: 'removeRelation', id: 'n1-s1' }])
   })
+})
+
+it('cuts a long title and address when asked to', () => {
+  const panel = { id: 'b1', type: 'browser' as const, title: 'abcdef', fields: { url: 'https://docs.dev/' } }
+  expect(panelReference(panel, roleOf, 5)).toBe('"abcde…" (browser, panel b1, "https…")')
 })
 
 it('identifies an editor by title, ID and file path without embedding terminal controls', () => {

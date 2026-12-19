@@ -5,8 +5,8 @@
 
 import { documentStoreFor } from '@client/document'
 import { panelDefinition } from '@client/host'
-import { canvasNodeOf, findNote, findSkill, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
-import { CONTEXT_MODE_LABELS, contextFlow, flowPanels, relationContextMode, type FlowEnd, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
+import { canvasNodeOf, itemsOf, pairedRelations, panelEnd, relationCurve, type PanelRecord, type Relation, type RelationEnd, type WorkspaceDocument } from '@workspace/document/contract'
+import { CONTEXT_MODE_LABELS, contextFlow, flowDocument, flowPanels, flowSources, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
 import { connect, disconnectSource, removeRelation, setRelationContextMode } from '@workspace/relations/client'
 import type { MobileConnected, MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
 import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
@@ -30,16 +30,6 @@ export const CONTEXT_MODES: MobileContextMode[] = (Object.keys(CONTEXT_MODE_LABE
 
 const roleOf = (type: string): RelationRole | undefined => panelDefinition(type)?.relation
 
-/** How the app names what flows to a panel; null for what is gone and
- *  for an empty note, which gives nothing. */
-function titleOf(doc: WorkspaceDocument, end: FlowEnd['end']): string | null {
-  switch (end.kind) {
-    case 'panel': return doc.panels[end.id]?.title ?? null
-    case 'note': return findNote(doc, end.id)?.text.trim().split('\n')[0] || null
-    case 'skill': return findSkill(doc, end.id)?.name ?? null
-  }
-}
-
 /** What the app shows of a panel's part in relations; `enabled`: the
  *  workspace's relations are on. */
 export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, enabled: boolean): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected' | 'flowsTo'> {
@@ -51,10 +41,7 @@ export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, en
     execution: role?.execution === true,
     contextMode,
     contextModeLabel: CONTEXT_MODE_LABELS[contextMode],
-    connected: flow('in').ends.flatMap(({ end, direct }): MobileConnected[] => {
-      const title = titleOf(doc, end)
-      return title === null ? [] : [{ end, title, direct }]
-    }),
+    connected: flowSources(flow('in'), flowDocument(doc)).map(({ end, name, direct }): MobileConnected => ({ end, title: name, direct })),
     flowsTo: flowPanels(flow('out'), doc.panels).map((panel) => panel.id),
   }
 }

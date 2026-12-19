@@ -38,7 +38,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   const fileViews = useFileViewsHost()
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const pendingReveal = useRef<Reveal | null>(null)
-  const [sidebar, setSidebar] = usePanelView(workspaceId, panelId, 'sidebar', { visible: true, view: 'explorer' as 'explorer' | 'search' })
+  const [sidebar, setSidebar] = usePanelView(workspaceId, panelId, 'sidebar', { visible: record.fields.hideTree !== true, view: 'explorer' as 'explorer' | 'search' })
   const [appliedReveal, setAppliedReveal] = usePanelView<number | null>(workspaceId, panelId, 'appliedReveal', null)
   const [focusSearch, setFocusSearch] = useState(0)
   const [background, setBackground] = useState(() => getActiveTheme().editor.colors?.['editor.background'] ?? 'var(--surface-1)')

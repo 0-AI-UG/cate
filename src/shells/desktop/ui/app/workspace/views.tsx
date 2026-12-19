@@ -11,10 +11,12 @@ import type { AgentId } from '@services/agents/contract'
 import { pasteIntoPanel, registerPanelDecorations } from '../../client/host'
 import { registerTabAccessory } from '../../client/layout/dock'
 import {
-  addCanvasSkill,
+  beginNewPanelDrag,
+  beginSkillDrag,
   CanvasToolbarButton,
   canvasViewFor,
   inheritedCheckout,
+  openFileOnCanvas,
   placeOnCanvas,
   registerCanvasToolbarItem,
   registerSpawnFlyout,
@@ -104,16 +106,15 @@ function useShortcutTrigger(action: CanvasToolbarAction, canvasPanelId: string) 
   return box
 }
 
-function WorktreeToolbarItem({ canvasPanelId, menuSide, tooltipPlacement, onOpenChange }: CanvasToolbarItemProps) {
+function WorktreeToolbarItem({ workspaceId, canvasId, canvasPanelId, tooltipPlacement }: CanvasToolbarItemProps) {
   const box = useShortcutTrigger('openWorktreeMenu', canvasPanelId)
   return (
     <span ref={box} className="contents">
     <WorktreeToolbarMenu
       canvasPanelId={canvasPanelId}
-      menuSide={menuSide}
-      onOpenChange={onOpenChange}
-      renderTrigger={({ ref, onClick, active, icon }) => (
-        <CanvasToolbarButton ref={ref} onClick={onClick} active={active} label="Worktrees" tooltipPlacement={tooltipPlacement}>
+      onDragPanel={(e, type, wt) => beginNewPanelDrag(e, workspaceId, canvasId, type, { cwd: wt.path, worktreeId: wt.id })}
+      renderTrigger={({ onClick, active, icon }) => (
+        <CanvasToolbarButton onClick={onClick} active={active} label="Worktrees" tooltipPlacement={tooltipPlacement}>
           {icon}
         </CanvasToolbarButton>
       )}
@@ -122,20 +123,16 @@ function WorktreeToolbarItem({ canvasPanelId, menuSide, tooltipPlacement, onOpen
   )
 }
 
-function SkillsToolbarItem({ workspaceId, canvasId, canvasPanelId, menuSide, tooltipPlacement, onOpenChange }: CanvasToolbarItemProps) {
+function SkillsToolbarItem({ workspaceId, canvasId, canvasPanelId, tooltipPlacement }: CanvasToolbarItemProps) {
   const box = useShortcutTrigger('openSkillsMenu', canvasPanelId)
   return (
     <span ref={box} className="contents">
     <SkillsToolbarMenu
       workspaceId={workspaceId}
-      menuSide={menuSide}
-      onOpenChange={onOpenChange}
-      onPlace={(skill) => {
-        const store = canvasViewFor(workspaceId, canvasId)
-        if (store) addCanvasSkill(workspaceId, canvasId, store, skill)
-      }}
-      renderTrigger={({ ref, onClick, active, icon }) => (
-        <CanvasToolbarButton ref={ref} onClick={onClick} active={active} label="Skills" tooltipPlacement={tooltipPlacement}>
+      onOpenFile={(path) => openFileOnCanvas(workspaceId, canvasId, path)}
+      onDragSkill={(e, skill) => beginSkillDrag(e, workspaceId, canvasId, skill)}
+      renderTrigger={({ onClick, active, icon }) => (
+        <CanvasToolbarButton onClick={onClick} active={active} label="Skills" tooltipPlacement={tooltipPlacement}>
           {icon}
         </CanvasToolbarButton>
       )}

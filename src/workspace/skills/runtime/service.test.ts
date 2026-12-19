@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isRpcError, RpcError } from '@kernel/rpc/contract'
+import { applyOp, createDocument, MAIN_WINDOW, opChanges, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import type { SkillEntry } from '../contract'
 import { createSkillsRuntime, type SkillsRuntime } from './service'
 
@@ -16,6 +17,13 @@ let checkouts: string[]
 let cliSkill: boolean
 let online: boolean
 let service: SkillsRuntime
+let doc: WorkspaceDocument
+
+const change = (next: DocChange) => {
+  const result = applyOp(doc, next)
+  if (result.error) throw new Error(result.error.message)
+  doc = result.doc
+}
 
 // A GitHub stand-in serving one repo with one skill.
 const fakeFetch = async (url: string): Promise<Response> => {
@@ -47,6 +55,7 @@ beforeEach(async () => {
   checkouts = []
   cliSkill = true
   online = true
+  doc = createDocument()
   service = createService()
 })
 
@@ -58,6 +67,7 @@ function createService(): SkillsRuntime {
       isTrusted: () => trusted,
       requireTrusted: () => { if (!trusted) throw new RpcError('untrusted') },
     },
+    document: { get: () => doc, apply: (op) => { for (const next of opChanges(op)) change(next) } },
     cliSkillEnabled: () => cliSkill,
     bundledSkillsDir: BUNDLED,
     fetch: fakeFetch,
@@ -99,6 +109,21 @@ describe('installing', () => {
     await service.uninstall('demo')
     expect(await exists('.cate/skills/demo')).toBe(false)
     expect(seen).toEqual([['demo installing'], ['demo installed'], []])
+  })
+
+  it('takes an uninstalled skill off every canvas, with its connections, and leaves the others', async () => {
+    const rect = { origin: { x: 0, y: 0 }, size: { width: 240, height: 40 } }
+    for (const id of ['one', 'two']) {
+      change({ kind: 'addPanel', record: { id, type: 'canvas', title: id, canvasId: `c-${id}`, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
+      change({ kind: 'addArea', canvasId: `c-${id}`, area: { id: `area-${id}`, rect, title: 'A' } })
+      change({ kind: 'addSkill', canvasId: `c-${id}`, skill: { id: `demo-${id}`, name: 'demo', rect } })
+      change({ kind: 'addRelation', relation: { id: `line-${id}`, from: { kind: 'skill', id: `demo-${id}` }, to: { kind: 'area', id: `area-${id}`, port: 'in' } } })
+    }
+    change({ kind: 'addSkill', canvasId: 'c-one', skill: { id: 'other', name: 'other', rect } })
+    await service.install(demoEntry)
+    await service.uninstall('demo')
+    expect(Object.values(doc.canvases).flatMap((canvas) => Object.keys(canvas.skills))).toEqual(['other'])
+    expect(doc.relations).toEqual({})
   })
 
   it('reports a failed install until it works or is dismissed, and an update that failed not at all', async () => {

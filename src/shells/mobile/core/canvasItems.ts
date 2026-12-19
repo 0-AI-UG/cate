@@ -109,8 +109,8 @@ export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
       if (!area) return false
       return moveArea(workspaceId, canvasId, areaId, { x: origin.x - area.rect.origin.x, y: origin.y - area.rect.origin.y })
     },
-    async 'canvas.removeArea'({ workspaceId, canvasId, areaId }) {
-      return removeArea(workspaceId, canvasId, areaId)
+    async 'canvas.removeArea'({ workspaceId, canvasId, areaId, contents }) {
+      return removeArea(workspaceId, canvasId, areaId, { contents })
     },
     async 'canvas.reviewArea'({ workspaceId, areaId }) {
       return openAreaChanges(workspaceId, areaId)

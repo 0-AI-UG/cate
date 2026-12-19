@@ -1,6 +1,6 @@
 // Canvas areas and notes in the running app: New Area around the selected
-// panel and New Note through the canvas actions, typed into, drawn, and
-// shown on the minimap.
+// panel and New Note through the canvas actions, typed into, drawn, moved
+// and colored.
 
 import { test, expect } from '@playwright/test'
 import { launchApp, closeApp } from './fixtures/electron-app'
@@ -53,5 +53,6 @@ test('areas and notes are made, named and drawn on the canvas', async () => {
     await page.getByRole('button', { name: 'Area menu' }).click()
     await page.locator('[data-context-menu]').getByRole('button', { name: 'blue', exact: true }).click()
     await expect(page.locator('[data-context-menu]')).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().areas[0].color)).toBe('blue')
   } finally { await closeApp(app, { home }) }
 })

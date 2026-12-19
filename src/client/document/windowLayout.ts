@@ -2,47 +2,43 @@
 // panels. The document holds only which panels a window has; each client
 // keeps its own dock tree per window, as device state. One rule reconciles a
 // layout with the document's list: a panel in the window but not in the
-// layout joins it (where this client's own drop or creation asked, else the
-// active stack); a panel in the layout but no longer in the window leaves it,
-// and emptied stacks and splits go. Splitting, reordering and resizing in a
+// layout joins it (where this client's own drop asked, else right after the
+// panel before it in the list); a panel in the layout but no longer in the window leaves it,
+// and emptied stacks and splits go. One that comes back while this client
+// runs (an undo, a refused op, a runtime that lost it) returns to where it was. Splitting, reordering and resizing in a
 // window are layout edits here, never document ops, and are not undoable.
 
 import {
-  canvasOf,
-  canvasPanelOf,
   dockPanels,
   dockStacks,
   findDockNode,
   findStack,
   insertTab,
+  moveInDock,
   normalizeRatios,
+  parentOf,
   placementOf,
   removeFromDock,
+  sameDockTree,
   setSplitRatios,
   splitBeside,
+  visitDock,
   stackOfPanel,
   type DockNode,
-  type DockNodeId,
+  type DockSpot,
   type PanelId,
   type SplitId,
-  type SplitSide,
   type StackId,
   type WindowId,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
-import type { ClientStateStore } from './clientState'
 import type { DocumentStore } from './store'
 
 /** Where a panel goes in a window layout. */
 export type LayoutSpot =
-  /** A tab of the stack: after `after`, first when null, last when absent or
-   *  when `after` is not in the stack. */
-  | { to: 'stack'; stackId: StackId; after?: PanelId | null }
+  | DockSpot
   /** A tab right after `panelId`, in its stack. */
   | { to: 'after'; panelId: PanelId }
-  /** A new stack beside the stack or split `beside`: left/top before it,
-   *  right/bottom after it. */
-  | { to: 'split'; beside: DockNodeId; side: SplitSide }
 
 /** Puts `panelId` at `spot`, moving it there when the layout has it. Null
  *  when the spot is not in the layout (or is gone once the panel left). */
@@ -53,34 +49,54 @@ export function placeInLayout(
   newId: () => string,
 ): DockNode | null {
   if (!layout) return null
-  if (spot.to === 'after') {
-    const stack = stackOfPanel(layout, spot.panelId)
-    return stack ? placeInLayout(layout, panelId, { to: 'stack', stackId: stack.id, after: spot.panelId }, newId) : null
-  }
-  const current = stackOfPanel(layout, panelId)
-  // Reordering inside its own stack never empties anything.
-  if (current && spot.to === 'stack' && current.id === spot.stackId) {
-    return spot.after === panelId ? layout : insertTab(layout, spot.stackId, panelId, spot.after)
-  }
-  let tree: DockNode | null = layout
-  let beside = spot.to === 'split' ? spot.beside : null
-  if (current) {
-    const removal = removeFromDock(layout, panelId)
-    tree = removal.dock
-    while (beside && removal.collapsed.has(beside)) beside = removal.collapsed.get(beside)!
-  }
-  if (!tree) return null
-  if (spot.to === 'stack') return findStack(tree, spot.stackId) ? insertTab(tree, spot.stackId, panelId, spot.after) : null
-  if (!beside || !findDockNode(tree, beside)) return null
-  return splitBeside(tree, beside, spot.side, { kind: 'stack', id: newId(), panels: [panelId] }, newId())
+  if (spot.to !== 'after') return moveInDock(layout, panelId, spot, { stack: newId, split: newId })
+  const stack = stackOfPanel(layout, spot.panelId)
+  return stack ? placeInLayout(layout, panelId, { to: 'stack', stackId: stack.id, after: spot.panelId }, newId) : null
 }
 
-export interface ReconcileOptions {
-  /** The stack a panel without a spot joins; the first stack when it is not
-   *  in the layout. */
-  active?: StackId | null
+/** Puts a panel that left the layout back where `was`, the layout it left,
+ *  had it: exactly as it was when nothing else changed since, else in its
+ *  stack after the tab it followed, else in a split beside its nearest
+ *  neighbour that is still there. Null when none is. */
+function returnToLayout(layout: DockNode | null, panelId: PanelId, was: DockNode, newId: () => string): DockNode | null {
+  const present = new Set([...dockPanels(layout), panelId])
+  let exact: DockNode | null = was
+  for (const id of dockPanels(was)) if (!present.has(id) && exact) exact = removeFromDock(exact, id).dock
+  if (exact && sameDockTree(removeFromDock(exact, panelId).dock, layout)) return exact
+
+  const stack = stackOfPanel(was, panelId)
+  if (!layout || !stack) return null
+  const now = findStack(layout, stack.id)
+  if (now) {
+    const before = stack.panels.slice(0, stack.panels.indexOf(panelId))
+    return insertTab(layout, stack.id, panelId, before.reverse().find((id) => now.panels.includes(id)) ?? null)
+  }
+  for (let at = parentOf(was, stack.id); at; at = parentOf(was, at.parent.id)) {
+    const { parent, index } = at
+    const nearest = [...parent.children.slice(0, index).reverse(), ...parent.children.slice(index + 1)]
+    for (const neighbour of nearest) {
+      // The neighbour, or what is left of it.
+      let beside: string | null = null
+      visitDock(neighbour, (node) => {
+        if (!findDockNode(layout, node.id)) return false
+        beside = node.id
+        return true
+      })
+      if (!beside) continue
+      const before = parent.children.indexOf(neighbour) > index
+      const side = parent.direction === 'horizontal' ? (before ? 'left' : 'right') : (before ? 'top' : 'bottom')
+      return splitBeside(layout, beside, side, { kind: 'stack', id: stack.id, panels: [panelId] }, newId())
+    }
+  }
+  return null
+}
+
+interface ReconcileOptions {
   /** Where this client asked for panels to land, by panel. */
   spots?: ReadonlyMap<PanelId, LayoutSpot>
+  /** The layout each panel that left was in, by panel: where one without a
+   *  spot returns to. */
+  left?: ReadonlyMap<PanelId, DockNode>
   newId: () => string
 }
 
@@ -96,12 +112,16 @@ export function reconcileLayout(layout: DockNode | null, panels: readonly PanelI
   for (const panelId of panels) {
     if (present.has(panelId)) continue
     const spot = options.spots?.get(panelId)
-    const placed = spot ? placeInLayout(tree, panelId, spot, options.newId) : null
+    const was = options.left?.get(panelId)
+    const placed = (spot && placeInLayout(tree, panelId, spot, options.newId))
+      || (was && returnToLayout(tree, panelId, was, options.newId))
     if (placed) tree = placed
     else if (!tree) tree = { kind: 'stack', id: options.newId(), panels: [panelId] }
     else {
-      const stack = (options.active && findStack(tree, options.active)) || dockStacks(tree)[0]
-      tree = insertTab(tree, stack.id, panelId)
+      // The one before it is in the tree by now; the first leads the first stack.
+      const before = panels[panels.indexOf(panelId) - 1] ?? null
+      const stack = (before && stackOfPanel(tree, before)) || dockStacks(tree)[0]
+      tree = insertTab(tree, stack.id, panelId, before)
     }
     present.add(panelId)
   }
@@ -134,22 +154,23 @@ export interface WindowLayoutStore {
   dispose(): void
 }
 
-export interface WindowLayoutStoreOptions {
+interface WindowLayoutStoreOptions {
   document: DocumentStore
-  state: ClientStateStore
   /** The layouts this device remembered for the workspace. */
   saved?: WindowLayouts
   newId?: () => string
 }
 
 export function createWindowLayoutStore(options: WindowLayoutStoreOptions): WindowLayoutStore {
-  const { document, state } = options
+  const { document } = options
   const newId = options.newId ?? (() => globalThis.crypto.randomUUID())
   const saved = options.saved ?? {}
   const arranged = new Set<WindowId>()
   let layouts: Record<WindowId, DockNode | null> = {}
   /** Spots waiting for the op that brings their panel in, by panel. */
   let spots = new Map<PanelId, { windowId: WindowId; spot: LayoutSpot }>()
+  /** The layout each panel that left a window was last in, by panel. */
+  const left = new Map<PanelId, { windowId: WindowId; was: DockNode }>()
   const listeners = new Set<() => void>()
 
   const notify = () => {
@@ -158,20 +179,18 @@ export function createWindowLayoutStore(options: WindowLayoutStoreOptions): Wind
     }
   }
 
-  /** The stack a panel without a spot joins: the focused panel's, or that of
-   *  the canvas panel whose canvas holds the focused panel. */
-  const activeStack = (doc: WorkspaceDocument, layout: DockNode | null): StackId | null => {
-    const focused = state.getSnapshot().focusedPanelId
-    if (!focused || !layout) return null
-    const canvasId = canvasOf(doc, focused)
-    const holder = canvasId ? canvasPanelOf(doc, canvasId)?.id : focused
-    return holder ? stackOfPanel(layout, holder)?.id ?? null : null
-  }
-
   const reconcile = (windowId: WindowId, doc: WorkspaceDocument, base: DockNode | null): DockNode | null => {
     const panels = doc.windows[windowId]?.panels ?? []
-    const mine = new Map([...spots].filter(([, s]) => s.windowId === windowId).map(([id, s]) => [id, s.spot]))
-    return reconcileLayout(base, panels, { active: activeStack(doc, base), spots: mine, newId })
+    const layout = reconcileLayout(base, panels, {
+      spots: new Map([...spots].filter(([, s]) => s.windowId === windowId).map(([id, s]) => [id, s.spot])),
+      left: new Map([...left].filter(([, l]) => l.windowId === windowId).map(([id, l]) => [id, l.was])),
+      newId,
+    })
+    if (base && layout !== base) {
+      const now = new Set(panels)
+      for (const id of dockPanels(base)) if (!now.has(id)) left.set(id, { windowId, was: base })
+    }
+    return layout
   }
 
   const sync = () => {

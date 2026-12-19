@@ -5,7 +5,7 @@
 
 import { documentStoreFor } from '@client/document'
 import type { Point, Size } from '@workspace/canvas/contract'
-import { inheritedCheckout as checkoutOfPanel, dockLeaf } from '@client/host'
+import { inheritedCheckout as checkoutOfPanel, dockLeaf, openLink } from '@client/host'
 import type { CanvasId, NodeId, PanelId, PlaceTarget } from '@workspace/document/contract'
 import { areaWorktreeAt, canvasPanelOf } from '@workspace/document/contract'
 import { canvasHost, panelDefinition } from './ports'
@@ -113,4 +113,9 @@ export function placeOnCanvas(
     onCancelled: () => {},
   })
   if (!began) place(undefined, size, false)
+}
+
+/** Opens a file on the canvas: the panel already showing it, else a new one. */
+export function openFileOnCanvas(workspaceId: string, canvasId: CanvasId, path: string): void {
+  void openLink(workspaceId, { kind: 'file', path }, { place: (type, options) => createPanelOnCanvas(workspaceId, canvasId, type, options) })
 }

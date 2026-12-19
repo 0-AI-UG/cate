@@ -14,6 +14,7 @@ import { attachDocuments, loadWorkspaceViews } from '@client/document'
 import { attachSessions, registerPanelDefinitions, serveSurfaces } from '@client/host'
 import { BackgroundRuntimes, nameJoinedWorkspaces, WorkspaceList } from '@client/workspaces'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
+import type { WindowId } from '@workspace/document/contract'
 import { AGENT_ERROR_WORDS } from '@services/agents/contract'
 
 export interface ClientCoreOptions {
@@ -21,6 +22,9 @@ export interface ClientCoreOptions {
   features: readonly ClientFeature[]
   /** The device's documents (workspace list, known runtimes, ...). */
   deviceStore: DeviceStore
+  /** The document window this client draws as a dock, in every workspace it
+   *  opens. A client that shows panels without docks names none. */
+  windowId?: WindowId
   transports: ShellTransports
   version: string
   /** This client's build: the install a runtime of another version is
@@ -58,7 +62,7 @@ export async function startClientCore(options: ClientCoreOptions): Promise<Clien
   const stops: (() => void)[] = [
     setRuntimeResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null),
     () => views.dispose(),
-    attachDocuments(connections, views),
+    attachDocuments(connections, views, options.windowId),
   ]
   stops.push(attachSessions(connections))
   stops.push(serveSurfaces(connections))

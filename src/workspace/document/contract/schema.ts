@@ -62,6 +62,11 @@ export interface CanvasNode {
   dock: DockNode
 }
 
+/** Longest name (an area's title, a note's author, a skill) and note text a
+ *  document keeps. */
+export const MAX_ITEM_NAME = 200
+export const MAX_NOTE_TEXT = 20_000
+
 /** A titled region of a canvas. What is in it is derived from position
  *  (`areaAt`, `workspace/canvas`), never stored. */
 export interface CanvasArea {

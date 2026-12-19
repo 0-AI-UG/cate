@@ -31,11 +31,4 @@ export {
 } from './registry'
 
 export { loadWorkspaceViews, type WorkspaceViewsStore } from './workspaceViews'
-export {
-  createWindowLayoutStore,
-  placeInLayout,
-  reconcileLayout,
-  type LayoutSpot,
-  type WindowLayouts,
-  type WindowLayoutStore,
-} from './windowLayout'
+export type { LayoutSpot, WindowLayouts, WindowLayoutStore } from './windowLayout'

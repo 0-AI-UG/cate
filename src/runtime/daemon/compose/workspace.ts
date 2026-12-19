@@ -148,6 +148,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     root,
     dataPaths: paths,
     trust,
+    document,
     cliSkillEnabled: () => settings.get('cliEnabled') && settings.get('cliSkillEnabled'),
     bundledSkillsDir: layout.skills,
     listCheckouts: () => files.paths.checkouts(),

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { rect } from '@workspace/canvas/contract'
-import { applyOp, createDocument, MAIN_WINDOW, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
+import { newNodeRect, rect } from '@workspace/canvas/contract'
+import { applyOp, canvasSpace, createDocument, MAIN_WINDOW, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import { panelDefinition } from '@panels/definitions'
-import { settleNewPanel } from './placement'
+import { placeTargetFor, settleNewPanel } from './placement'
 
 const C = 'canvas-cv'
 
@@ -21,6 +21,25 @@ let n = 0
 const id = () => `id-${++n}`
 const terminal = panelDefinition('terminal')!
 const at = (x: number) => ({ to: 'canvas' as const, canvasId: C, nodeId: id(), stackId: id(), rect: rect(x, 100, 200, 100) })
+
+describe('placeTargetFor', () => {
+  it('puts a panel at the recommended spot beside a node', () => {
+    const d = doc({ kind: 'addPanel', record: { id: 't', type: 'terminal', title: 't', fields: {} }, at: at(100) })
+    const target = placeTargetFor(d, terminal, { near: 't' }, id)
+    const [node] = Object.values(d.canvases[C].nodes)
+    expect(target).toMatchObject({ to: 'canvas', canvasId: C, rect: newNodeRect(canvasSpace(d.canvases[C]), terminal.defaultSize, { besideId: node.id }) })
+  })
+
+  it('puts a panel right after one in a window, and one that cannot sit on a canvas after the canvas panel', () => {
+    const d = doc(
+      { kind: 'addPanel', record: { id: 'docked', type: 'terminal', title: 't', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addPanel', record: { id: 't', type: 'terminal', title: 't', fields: {} }, at: at(100) },
+    )
+    expect(placeTargetFor(d, terminal, { near: 'docked' }, id)).toEqual({ to: 'window', windowId: MAIN_WINDOW, after: 'docked' })
+    expect(placeTargetFor(d, panelDefinition('canvas')!, { near: 't' }, id)).toEqual({ to: 'window', windowId: MAIN_WINDOW, after: 'cv' })
+    expect(placeTargetFor(d, terminal, {}, id)).toEqual({ to: 'window', windowId: MAIN_WINDOW })
+  })
+})
 
 describe('settleNewPanel', () => {
   it('starts a panel created inside a bound area in its worktree', () => {

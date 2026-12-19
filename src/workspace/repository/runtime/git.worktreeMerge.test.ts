@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -85,6 +86,53 @@ describe('vcs.worktreeMergeTo', () => {
     expect(review.canApply).toBe(false)
     expect(review.branch).toBe('')
     expect(review.message).toContain('named branch')
+  })
+
+  test('merges in the checkout that has the target, leaving the main one alone', async () => {
+    const git = simpleGit(root)
+    const holder = path.join(root, 'holder')
+    await git.checkoutLocalBranch('rootwork')
+    await git.raw(['worktree', 'add', holder, primaryBranch])
+    await fs.appendFile(path.join(root, '.git', 'info', 'exclude'), 'holder\n')
+
+    expect(await vcs().worktreeMergeTo({ cwd: root, from: 'feature', to: primaryBranch })).toMatchObject({ ok: true })
+
+    expect(await fs.readFile(path.join(holder, 'shared.txt'), 'utf8')).toBe('feature\n')
+    expect((await git.branchLocal()).current).toBe('rootwork')
+    expect(await fs.readFile(path.join(root, 'shared.txt'), 'utf8')).toBe('base\n')
+  })
+
+  test('switches the main checkout when the target is checked out nowhere', async () => {
+    const git = simpleGit(root)
+    await git.checkoutLocalBranch('rootwork')
+    expect(await vcs().worktreeMergeTo({ cwd: root, from: 'feature', to: primaryBranch })).toMatchObject({ ok: true })
+    expect((await git.branchLocal()).current).toBe(primaryBranch)
+  })
+
+  const posixTest = process.platform === 'win32' ? test.skip : test
+  posixTest('sees a conflict git reports in another language', async () => {
+    const git = simpleGit(root)
+    await fs.writeFile(path.join(root, 'shared.txt'), 'primary\n')
+    await git.add('shared.txt')
+    await git.commit('primary change')
+    const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim()
+    const bin = path.join(root, '.git', 'test-bin')
+    await fs.mkdir(bin)
+    await fs.writeFile(path.join(bin, 'git'), `#!/bin/sh
+out=$("${real}" "$@"); code=$?
+[ -n "$out" ] && printf '%s\\n' "$out" | sed -e 's/CONFLICT/KONFLIKT/' -e 's/Merge conflict/Merge-Konflikt/' -e 's/Automatic merge failed.*/Automatischer Merge fehlgeschlagen/'
+exit $code
+`)
+    await fs.chmod(path.join(bin, 'git'), 0o755)
+    const german = testGitHost(() => ({ ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` }))
+
+    expect(await german.worktreeMergeTo({ cwd: root, from: 'feature', to: primaryBranch })).toMatchObject({ ok: false, conflict: true })
+    expect((await git.status()).files).toHaveLength(0)
+
+    // Updating leaves the conflict for the person to resolve.
+    await git.checkout('feature')
+    expect(await german.worktreeUpdateFrom({ path: root, from: primaryBranch })).toMatchObject({ ok: false, conflict: true })
+    expect((await git.status()).conflicted).toEqual(['shared.txt'])
   })
 
   test('aborts a conflicting merge and restores a clean primary worktree', async () => {

@@ -12,11 +12,10 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, GitBranch, GitPullRequest, Plus } from 'lucide-react'
 import { errorMessage } from '@kernel/interaction'
+import { matchesSearch } from '@kernel/interaction/contract'
 import { toBranchName, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
 import { useRuntime } from '../../kernel/rpc'
-import { CollapsibleHeader, MENU_HEADING, MenuList, PaletteTextInput, Spinner, useEscapeLayer, type MenuEntry } from '../../kernel/interaction'
-
-export type PrListItem = PrSummary
+import { MENU_HEADING, MenuList, PaletteTextInput, Spinner, groupHeader, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
 
 interface Branch { name: string; isRemote: boolean }
 
@@ -43,7 +42,7 @@ interface Existing {
 export const CreateWorktreeForm: React.FC<{
   onSubmit: (name: string, baseRef?: string) => Promise<void>
   onOpenBranch: (branch: string) => Promise<void>
-  onCheckoutPr: (pr: PrListItem) => Promise<void>
+  onCheckoutPr: (pr: PrSummary) => Promise<void>
   /** Goes to the worktree a branch or PR is already open in. */
   onFocusWorktree: (wt: JoinedWorktree) => void
   onCancel: () => void
@@ -61,10 +60,12 @@ export const CreateWorktreeForm: React.FC<{
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [branches, setBranches] = useState<Branch[]>([])
-  const [prs, setPrs] = useState<PrListItem[]>([])
+  const [prs, setPrs] = useState<PrSummary[]>([])
   const [loading, setLoading] = useState(true)
+  // Until the branches are known a typed name may be one of them.
+  const [branchesKnown, setBranchesKnown] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [collapsed, setCollapsed] = useState<ReadonlySet<Existing['kind']>>(new Set())
+  const groups = useToggledGroups(true)
   const inputRef = useRef<HTMLInputElement>(null)
   const runtime = useRuntime(workspaceId)
   // As tall as its longest list so far: the menu grows up from the toolbar, so
@@ -82,14 +83,15 @@ export const CreateWorktreeForm: React.FC<{
     let current = true
     setLoading(true)
     setLoadError(null)
-    Promise.all([runtime.vcs.prList({ cwd: rootPath }), runtime.vcs.branchList({ cwd: rootPath })]).then(
-      ([list, result]) => {
-        if (!current) return
-        setPrs(list)
-        setBranches(result.branches.filter((b) => !b.name.includes('/HEAD')).map((b) => ({ name: b.name, isRemote: b.isRemote })))
-      },
-      (err: unknown) => { if (current) setLoadError(errorMessage(err, 'Could not load branches and pull requests.')) },
-    ).finally(() => { if (current) setLoading(false) })
+    setBranchesKnown(false)
+    const failed = (err: unknown) => { if (current) setLoadError(errorMessage(err, 'Could not load branches and pull requests.')) }
+    // GitHub can take long; the branches do not wait for it.
+    void Promise.all([
+      runtime.vcs.prList({ cwd: rootPath }).then((list) => { if (current) setPrs(list) }, failed),
+      runtime.vcs.branchList({ cwd: rootPath }).then((result) => {
+        if (current) setBranches(result.branches.filter((b) => !b.name.includes('/HEAD')).map((b) => ({ name: b.name, isRemote: b.isRemote })))
+      }, failed).finally(() => { if (current) setBranchesKnown(true) }),
+    ]).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
   }, [runtime, rootPath])
 
@@ -104,7 +106,7 @@ export const CreateWorktreeForm: React.FC<{
           kind: b.isRemote ? 'remote' : 'local',
           label: shortName(b.name),
           branch: localName(b),
-          search: shortName(b.name).toLowerCase(),
+          search: shortName(b.name),
           note: pr && `#${pr.number}`,
           worktree: worktrees.find((wt) => wt.branch === localName(b)),
           open: () => onOpenBranch(shortName(b.name)),
@@ -115,19 +117,22 @@ export const CreateWorktreeForm: React.FC<{
         kind: 'pr',
         label: `#${p.number} ${p.title}`,
         branch: p.isFork ? null : p.headRefName,
-        search: `#${p.number} ${p.title} ${p.headRefName} ${p.author}`.toLowerCase(),
+        search: `#${p.number} ${p.title} ${p.headRefName} ${p.author}`,
         worktree: worktrees.find((wt) => wt.prNumber === p.number || (!p.isFork && wt.branch === p.headRefName)),
         open: () => onCheckoutPr(p),
       })),
     ]
   }, [branches, prs, worktrees, onOpenBranch, onCheckoutPr])
 
-  const query = text.trim().toLowerCase()
-  const branchName = toBranchName(text)
+  const query = text.trim()
+  // `#7` names a pull request, never a branch.
+  const prRef = /^#\d+$/.test(query)
+  const branchName = prRef ? '' : toBranchName(text)
   const base = from ?? (defaultBaseBranch || undefined)
-  const exact = branchName ? existing.find((e) => e.branch === branchName) : undefined
+  const exact = prRef ? existing.find((e) => e.id === `pr:${query.slice(1)}`)
+    : branchName ? existing.find((e) => e.branch === branchName) : undefined
   const matching = from ? [] : existing.filter((e) => e !== exact && (query
-    ? e.search.includes(query) || (!!branchName && e.search.includes(branchName.toLowerCase()))
+    ? matchesSearch(query, e.search) || (!!branchName && matchesSearch(branchName, e.search))
     : !e.worktree))
 
   const row = (e: Existing): MenuEntry => {
@@ -145,32 +150,15 @@ export const CreateWorktreeForm: React.FC<{
   const group = (title: string, kind: Existing['kind']): MenuEntry[] => {
     const rows = matching.filter((e) => e.kind === kind)
     if (!rows.length) return []
-    const open = !!query || !collapsed.has(kind)
-    return [{
-      type: 'custom',
-      key: title,
-      node: (
-        <CollapsibleHeader
-          open={open}
-          onToggle={() => setCollapsed((current) => {
-            const next = new Set(current)
-            if (!next.delete(kind)) next.add(kind)
-            return next
-          })}
-          className={MENU_HEADING}
-        >
-          <span className="flex-1">{title}</span>
-          <span className="font-normal tabular-nums">{rows.length}</span>
-        </CollapsibleHeader>
-      ),
-    }, ...(open ? rows.map(row) : [])]
+    const open = !!query || groups.isOpen(kind)
+    return [groupHeader({ title, count: rows.length, open, onToggle: () => groups.toggle(kind) }), ...(open ? rows.map(row) : [])]
   }
   const entries: MenuEntry[] = [
-    ...(exact ? [heading('Existing branch'), row(exact)] : branchName ? [heading(base ? `New branch from ${base}` : 'New branch'), {
+    ...(exact ? [heading(exact.kind === 'pr' ? 'Pull request' : 'Existing branch'), row(exact)] : branchName ? [heading(base ? `New branch from ${base}` : 'New branch'), {
       id: 'create',
       label: branchName,
       ariaLabel: `Create ${branchName}`,
-      enabled: !busy,
+      enabled: !busy && branchesKnown,
       icon: <Plus size={14} className="shrink-0 text-muted" />,
     }] : []),
     ...group('Pull requests', 'pr'),
@@ -194,6 +182,7 @@ export const CreateWorktreeForm: React.FC<{
   }
   const pick = (id: string) => {
     if (id === 'back') { onCancel(); return }
+    if (id === 'create' && !branchesKnown) return
     if (id === 'create') { void run(() => onSubmit(text.trim(), base), 'Couldn’t create that worktree.'); return }
     const target = existing.find((e) => e.id === id)
     if (!target) return
@@ -228,10 +217,11 @@ export const CreateWorktreeForm: React.FC<{
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               // Enter after a name is the first row, wherever the pointer rests.
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !branchName) return
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(branchName || prRef)) return
               e.preventDefault()
               e.stopPropagation()
-              pick(exact ? exact.id : 'create')
+              if (exact) pick(exact.id)
+              else if (branchName) pick('create')
             }}
             placeholder={from ? `Name a branch from ${from}` : 'New branch, or search'}
             aria-label={from ? `Name a branch from ${from}` : 'Name a new branch, or find a branch or pull request'}

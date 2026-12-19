@@ -4,8 +4,12 @@
 
 import {
   endInsideArea,
+  findNote,
+  findSkill,
   relationEndKey,
   relationProblem,
+  type CanvasNote,
+  type CanvasSkill,
   type DocChange,
   type PanelId,
   type PanelRecord,
@@ -34,6 +38,9 @@ export interface FlowContent {
   keep: 'start' | 'end'
   /** The command that reads all of it. */
   rest?: string
+  /** What tells news from what was sent before, when the text also holds
+   *  what is none (a page's title). Default: the text. */
+  news?: string
 }
 
 export type RelationRoleOf = (type: string) => RelationRole | undefined
@@ -91,6 +98,52 @@ export function contextFlow(start: RelationEnd, relations: Iterable<Relation>, d
 /** The panels of a flow that still exist, in walk order. */
 export function flowPanels(flow: ContextFlow, panels: WorkspaceDocument['panels']): PanelRecord[] {
   return flow.ends.flatMap(({ end }) => (end.kind === 'panel' && panels[end.id] ? [panels[end.id]] : []))
+}
+
+/** The document as far as a flow's sources need it. */
+export interface FlowDocument {
+  panel(id: string): PanelRecord | undefined
+  note(id: string): Pick<CanvasNote, 'text' | 'author'> | null
+  skill(id: string): Pick<CanvasSkill, 'name'> | null
+}
+
+export const flowDocument = (doc: Pick<WorkspaceDocument, 'panels' | 'canvases'>): FlowDocument => ({
+  panel: (id) => doc.panels[id],
+  note: (id) => findNote(doc, id),
+  skill: (id) => findSkill(doc, id),
+})
+
+/** An end of a flow that has something to give. */
+export interface FlowSource extends FlowEnd {
+  /** `relationEndKey` of its end. */
+  key: string
+  /** What lists call it: a panel's title, a note's first line, a skill's name. */
+  name: string
+  content: { panel: PanelRecord } | { note: string; author?: string } | { skill: string }
+}
+
+/** The ends of a flow that give context, in walk order: not what is gone, nor
+ *  an empty note. */
+export function flowSources(flow: ContextFlow, doc: FlowDocument): FlowSource[] {
+  return flow.ends.flatMap((flowEnd): FlowSource[] => {
+    const { end } = flowEnd
+    const source = (name: string, content: FlowSource['content']): FlowSource[] => [{ ...flowEnd, key: relationEndKey(end), name, content }]
+    switch (end.kind) {
+      case 'panel': {
+        const panel = doc.panel(end.id)
+        return panel ? source(panel.title, { panel }) : []
+      }
+      case 'note': {
+        const note = doc.note(end.id)
+        const text = note?.text.trim()
+        return text ? source(text.split('\n')[0], { note: text, ...(note?.author ? { author: note.author } : {}) }) : []
+      }
+      case 'skill': {
+        const name = doc.skill(end.id)?.name
+        return name ? source(name, { skill: name }) : []
+      }
+    }
+  })
 }
 
 /** What a canvas lights up for the selected panels: every line their context
@@ -183,10 +236,11 @@ export function relationsAfterReplace(doc: WorkspaceDocument, roleOf: RelationRo
 }
 
 /** A panel as prompts and clients name it: its title, type, id and what
- *  names its content. */
-export function panelReference(panel: PanelRecord, roleOf: RelationRoleOf): string {
+ *  names its content, the title and that each cut after `longest`. */
+export function panelReference(panel: PanelRecord, roleOf: RelationRoleOf, longest = Infinity): string {
   const detail = roleOf(panel.type)?.referenceDetail?.(panel)
-  const reference = `${JSON.stringify(panel.title)} (${panel.type}, panel ${panel.id}${detail ? `, ${JSON.stringify(detail)}` : ''})`
+  const quoted = (text: string) => JSON.stringify(text.length > longest ? `${text.slice(0, longest)}…` : text)
+  const reference = `${quoted(panel.title)} (${panel.type}, panel ${panel.id}${detail ? `, ${quoted(detail)}` : ''})`
   // The same reference can be pasted as terminal input.
   // eslint-disable-next-line no-control-regex
   return reference.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')

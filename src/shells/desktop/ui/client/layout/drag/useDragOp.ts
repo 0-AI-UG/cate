@@ -16,7 +16,7 @@ import { dockTabGrabOffset } from './geometry'
 import { dragShell, type CrossWindowDrag } from './ports'
 import { canvasSurfaceFor } from './registry'
 import { domDropEnvironment, resolveDrop, type DropEnvironment } from './resolve'
-import { reduce, initial as runtimeInitial } from './runtime'
+import { newThingDrop, reduce, initial as runtimeInitial } from './runtime'
 import { useDragStore } from './store'
 import {
   type DragEffect,
@@ -32,7 +32,8 @@ const DEAD_ZONE_PX = 4
 
 interface ActiveDispatch {
   spec: DragOpSourceSpec
-  panel: DragPanel
+  /** Null for a new thing. */
+  panel: DragPanel | null
   dragId: string
   initialClient: Point
   grab: Point
@@ -97,6 +98,7 @@ function documentOf(workspaceId: string): WorkspaceDocument | null {
 // --- Measuring --------------------------------------------------------------------
 
 function specToSource(spec: DragOpSourceSpec): DragSource {
+  if (spec.kind === 'new') return { workspaceId: spec.workspaceId, panelId: null, origin: { kind: 'new', thing: spec.thing } }
   if (spec.kind === 'canvas-node') {
     return {
       workspaceId: spec.workspaceId,
@@ -128,7 +130,7 @@ function measureNode(
   return { grab: { x: cursor.x - node.rect.origin.x, y: cursor.y - node.rect.origin.y }, ghostSize: size, ghostZoom: viewport.zoom }
 }
 
-function measure(spec: DragOpSourceSpec, panelType: string, cursorClient: Point, sourceRect: DOMRect | null) {
+function measure(spec: Exclude<DragOpSourceSpec, { kind: 'new' }>, panelType: string, cursorClient: Point, sourceRect: DOMRect | null) {
   if (spec.kind === 'canvas-node') return measureNode(spec.workspaceId, spec.canvasId, spec.nodeId, cursorClient, panelType)
   if (isCanvasDock(spec.dock)) return measureNode(spec.workspaceId, spec.dock.canvasId, spec.dock.nodeId, cursorClient, panelType)
   // A window dock tab previews the compact canvas-drop footprint.
@@ -137,13 +139,13 @@ function measure(spec: DragOpSourceSpec, panelType: string, cursorClient: Point,
   return { grab: { x: ghostSize.width / 2, y: 12 }, ghostSize, ghostZoom: 1 }
 }
 
-function crossWindowDragFor(dispatch: ActiveDispatch): CrossWindowDrag {
+function crossWindowDragFor(dispatch: ActiveDispatch, panel: DragPanel): CrossWindowDrag {
   return {
     dragId: dispatch.dragId,
     workspaceId: dispatch.spec.workspaceId,
-    panelId: dispatch.panel.id,
-    panelType: dispatch.panel.type,
-    title: dispatch.panel.title,
+    panelId: panel.id,
+    panelType: panel.type,
+    title: panel.title,
     size: dispatch.ghostSize,
     grab: { x: dispatch.grab.x * dispatch.ghostZoom, y: dispatch.grab.y * dispatch.ghostZoom },
   }
@@ -246,6 +248,9 @@ function runEffects(dispatch: ActiveDispatch, effects: readonly DragEffect[]): v
           console.warn('[drag] drop failed', err)
         })
         break
+      case 'create':
+        effect.thing.drop(effect.at)
+        break
     }
   }
 }
@@ -288,17 +293,19 @@ function onMouseMove(ev: MouseEvent): void {
   const grouped = dispatch.spec.kind === 'canvas-node' && !!dispatch.spec.members?.length
   const wasInside = dispatch.runtime.state.cursor?.insideWindow ?? true
   const shell = dragShell()
-  const crossing = !grouped && wasInside && !inside && !dispatch.runtime.crossWindowActive && (!!shell.ghost || !!shell.crossWindow)
-  step(dispatch, { type: 'MOVE', client, screen, insideWindow: inside, crossWindow: crossing ? crossWindowDragFor(dispatch) : null })
+  const { panel } = dispatch
+  const crossing = !!panel && !grouped && wasInside && !inside && !dispatch.runtime.crossWindowActive && (!!shell.ghost || !!shell.crossWindow)
+  step(dispatch, { type: 'MOVE', client, screen, insideWindow: inside, crossWindow: crossing ? crossWindowDragFor(dispatch, panel) : null })
 
   const drag = useDragStore.getState()
-  if (drag.source && drag.grab && drag.ghostSize && drag.panel) {
+  if (drag.source && drag.grab && drag.ghostSize) {
     const snap = (shell.snapToGrid?.() ?? false) && !ev.altKey
-    const target = resolveDrop({ client, screen, insideWindow: inside }, drag.source, drag.grab, drag.ghostSize, drag.panel.type, {
+    const target = resolveDrop({ client, screen, insideWindow: inside }, drag.source, drag.grab, drag.ghostSize, drag.panel?.type ?? '', {
       env: dropEnvironment(),
       snap,
     })
-    step(dispatch, { type: 'TARGET', target })
+    const { state } = step(dispatch, { type: 'TARGET', target })
+    if (dispatch.spec.kind === 'new') dispatch.spec.thing.over?.(newThingDrop(state))
   }
 }
 
@@ -307,8 +314,21 @@ function finish(event: 'END' | 'CANCEL'): void {
   if (!dispatch) return
   active = null
   detachListeners()
+  const { armed } = dispatch.runtime
   step(dispatch, { type: event })
+  if (dispatch.spec.kind === 'new' && armed) {
+    dispatch.spec.thing.over?.(null)
+    swallowClick()
+  }
   clearWasDraggedAfterClick()
+}
+
+/** Let go on the row or button it came from, a new thing must not also be
+ *  clicked. */
+function swallowClick(): void {
+  const swallow = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation() }
+  window.addEventListener('click', swallow, true)
+  setTimeout(() => window.removeEventListener('click', swallow, true), 0)
 }
 
 function onMouseUp(): void {
@@ -334,11 +354,22 @@ export function beginDrag(e: Pick<MouseEvent, 'button' | 'clientX' | 'clientY'> 
   if (active || e.button !== 0) return false
   // First gesture wins: a resize in progress holds `canvas-interacting`.
   if (document.body.classList.contains('canvas-interacting')) return false
+  const cursorClient: Point = { x: e.clientX, y: e.clientY }
+  if (spec.kind === 'new') {
+    // Held by its middle: the row or button it comes from has another shape.
+    const { size } = spec.thing
+    wasDragged.current = false
+    watch(spec, null, cursorClient, {
+      grab: { x: size.width / 2, y: size.height / 2 },
+      ghostSize: size,
+      ghostZoom: canvasSurfaceFor(spec.workspaceId, spec.canvasId)?.getViewport().zoom ?? 1,
+    })
+    return true
+  }
   const record = documentOf(spec.workspaceId)?.panels[spec.panelId]
   if (!record) return false
   wasDragged.current = false
 
-  const cursorClient: Point = { x: e.clientX, y: e.clientY }
   let sourceRect: DOMRect | null = e.currentTarget instanceof Element ? e.currentTarget.getBoundingClientRect() : null
   // A ghost that stands for a whole node measures against the node element.
   const nodeId = spec.kind === 'canvas-node' ? spec.nodeId : isCanvasDock(spec.dock) ? spec.dock.nodeId : null
@@ -347,19 +378,13 @@ export function beginDrag(e: Pick<MouseEvent, 'button' | 'clientX' | 'clientY'> 
     if (nodeEl) sourceRect = nodeEl.getBoundingClientRect()
   }
   const panel: DragPanel = { id: record.id, type: record.type, title: record.title }
-  const { grab, ghostSize, ghostZoom } = measure(spec, record.type, cursorClient, sourceRect)
-  active = {
-    spec,
-    panel,
-    dragId: newId(),
-    initialClient: cursorClient,
-    grab,
-    ghostSize,
-    ghostZoom,
-    runtime: runtimeInitial,
-  }
-  attachListeners()
+  watch(spec, panel, cursorClient, measure(spec, record.type, cursorClient, sourceRect))
   return true
+}
+
+function watch(spec: DragOpSourceSpec, panel: DragPanel | null, initialClient: Point, ghost: Pick<ActiveDispatch, 'grab' | 'ghostSize' | 'ghostZoom'>): void {
+  active = { spec, panel, dragId: newId(), initialClient, ...ghost, runtime: runtimeInitial }
+  attachListeners()
 }
 
 const cssEscape = (value: string): string =>

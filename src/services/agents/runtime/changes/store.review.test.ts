@@ -5,7 +5,7 @@ import { build } from 'esbuild'
 import os from 'node:os'
 import path from 'node:path'
 import { createAgentChangesStore, type AgentChangesStore } from './store'
-import { filesFromPatch, filesFromTool } from './edits'
+import { editedPaths, filesFromPatch } from './edits'
 import { AGENT_HOOK_SPECS } from '../../contract'
 
 let directory: string
@@ -108,10 +108,10 @@ it('decodes Git octal UTF-8 filenames', () => {
   expect(filesFromPatch('/repo', patch)).toMatchObject([{ path: 'é.ts', additions: 1, deletions: 1 }])
 })
 
-it('captures apply_patch rename destinations and original paths', () => {
-  const patch = '*** Begin Patch\n*** Update File: old.ts\n*** Move to: new.ts\n@@\n-a\n+b\n*** End Patch'
-  expect(filesFromTool('/repo', 'apply_patch', patch)).toMatchObject([{ path: 'new.ts', oldPath: 'old.ts', additions: 1, deletions: 1 }])
-  expect(filesFromTool('/repo', 'apply_patch', patch.replace('new.ts', '../outside.ts'))).toEqual([])
+it('names an apply_patch rename by its destination, only inside the checkout', () => {
+  const patch = '*** Begin Patch\n*** Update File: old.ts\n*** Move to: new.ts\n@@\n-a\n+b\n*** Delete File: obsolete.ts\n*** End Patch'
+  expect(editedPaths('/repo', 'apply_patch', patch)).toEqual(['new.ts', 'obsolete.ts'])
+  expect(editedPaths('/repo', 'apply_patch', patch.replace('new.ts', '../outside.ts'))).toEqual(['obsolete.ts'])
 })
 
 it('reads the command-wrapped apply_patch input emitted by real Codex CLI 0.153.4', () => {
@@ -127,36 +127,6 @@ it('reads the command-wrapped apply_patch input emitted by real Codex CLI 0.153.
   }
   const call = AGENT_HOOK_SPECS.codex.toolCall(payload)!
   expect(call).toMatchObject({ sessionId: 'live-session', turnId: 'live-turn', name: 'apply_patch', callId: 'live-call' })
-  expect(filesFromTool('/repo', call.name, call.input, call.output)).toMatchObject([{ path: 'target.txt', additions: 1, deletions: 0, coverage: 'fragment' }])
-  expect(filesFromTool('/repo', 'Bash', payload.tool_input, payload.tool_response)).toEqual([])
-})
-
-it('marks native patch deletion without a before image as unavailable', () => {
-  const input = { command: '*** Begin Patch\n*** Delete File: obsolete.txt\n*** End Patch\n' }
-  expect(filesFromTool('/repo', 'apply_patch', input)).toMatchObject([{ path: 'obsolete.txt', coverage: 'unavailable', hunks: [], additions: 0, deletions: 0 }])
-})
-
-it('does not invent a before image for the real OpenCode whole-file write payload', () => {
-  // OpenCode 1.18.29 reported exists:true, but no previous text, after writing
-  // target.txt during the live suite. A prior Read is not authorship evidence.
-  const input = { filePath: '/repo/target.txt', content: 'after\n' }
-  const metadata = { diagnostics: {}, filepath: '/repo/target.txt', exists: true, truncated: false }
-  expect(filesFromTool('/repo', 'write', input, metadata)).toMatchObject([
-    { path: 'target.txt', coverage: 'unavailable', hunks: [], additions: 0, deletions: 0 },
-  ])
-})
-
-it.each([
-  ['before\n', 'after\n', ['before'], ['after']],
-  ['before\n\n', 'after\n\n', ['before', ''], ['after', '']],
-  ['\nbefore\n', '\nafter\n', ['', 'before'], ['', 'after']],
-  ['before', 'after', ['before'], ['after']],
-  ['before\r\n', 'after\r\n', ['before'], ['after']],
-  ['\n', '', [''], []],
-])('counts actual fragment lines without a phantom newline sentinel (%j -> %j)', (before, after, deleted, added) => {
-  const [file] = filesFromTool('/repo', 'edit', { filePath: 'target.txt', oldString: before, newString: after })
-  const lines = file.hunks.flatMap((hunk) => hunk.lines)
-  expect(lines.filter((line) => line.kind === 'delete').map((line) => line.text)).toEqual(deleted)
-  expect(lines.filter((line) => line.kind === 'add').map((line) => line.text)).toEqual(added)
-  expect(file).toMatchObject({ additions: added.length, deletions: deleted.length })
+  expect(editedPaths('/repo', call.name, call.input, call.output)).toEqual(['target.txt'])
+  expect(editedPaths('/repo', 'Bash', payload.tool_input, payload.tool_response)).toEqual([])
 })

@@ -55,3 +55,48 @@ it('keeps the latest source title after rename, close and restart, including con
     expect((await core.changes('/repo')).records?.[0].panelTitles).toEqual({ source: 'Fix checkout races' })
   } finally { core.dispose(); rmSync(directory, { recursive: true, force: true }) }
 })
+
+it('reads a source\'s conversation on from the last prompt, afresh after a reset or once its agent left', async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'cate-context-logs-'))
+  const panels = ['source', 'target'].map((id): PanelRecord => ({ id, type: 'terminal', title: id, fields: {} }))
+  const logs: unknown[] = []
+  let present = true
+  let reset = (_panelId: string) => {}
+  let change = (_panelId: string) => {}
+  const terminals: AgentTerminals = {
+    state: (panelId) => ({ panelId, agentId: 'codex', agentName: 'Codex', label: 'Codex', status: 'running', present, canReceivePrompt: true, session: null }),
+    panelIds: () => [], onChange: (listener) => { const before = change; change = (id) => { before(id); listener(id) }; return () => {} },
+    send: async () => ({ ok: true }), interrupt: async () => ({ ok: true }),
+    conversation: async (_panelId, log) => { logs.push(log); return null }, conversationStamp: async () => null,
+    onStep: () => () => {}, onConversationReset: (listener) => { const before = reset; reset = (id) => { before(id); listener(id) }; return () => {} },
+    notePromptsPending: () => {}, dispose() {},
+  }
+  const core = createAgentsCore({
+    root: '/repo', agentsDir: directory,
+    trust: { isTrusted: () => true, requireTrusted() {} },
+    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
+    document: {
+      panel: (id) => panels.find((panel) => panel.id === id), panels: () => panels, note: () => null, skill: () => null,
+      relations: () => [{ id: 'r', from: { kind: 'panel', id: 'source' }, to: { kind: 'panel', id: 'target' } }],
+      worktreePath: () => undefined, setRelationContextMode() {}, setTitleFromAgent() {}, onChange: () => () => {},
+    },
+    panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) },
+    relationRole: () => ({ execution: true }), hostsAgent: () => true, resolveCheckout: async (cwd) => cwd ?? '/repo',
+    snapshot: async () => ({ nameByPid: new Map(), childrenByPid: new Map() }), notify() {},
+  }, () => terminals)
+  const read = async () => { await core.promptContext.preview('target'); return logs.at(-1) }
+  try {
+    const first = await read()
+    expect(first).toBeDefined()
+    expect(await read()).toBe(first)
+    reset('source')
+    const second = await read()
+    expect(second).not.toBe(first)
+    change('source')
+    expect(await read()).toBe(second)
+    present = false
+    change('source')
+    present = true
+    expect(await read()).not.toBe(second)
+  } finally { core.dispose(); rmSync(directory, { recursive: true, force: true }) }
+})

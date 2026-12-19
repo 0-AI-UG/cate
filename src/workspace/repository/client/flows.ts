@@ -5,8 +5,9 @@
 import { isRpcError, type RuntimeProxy } from '@kernel/rpc/contract'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { DocChange, PanelId } from '@workspace/document/contract'
-import { boundWorktreeId, toBranchName, type JoinedWorktree, type PullRequestItem } from '../contract'
+import { boundWorktreeId, toBranchName, worktreeLabel, type JoinedWorktree, type PullRequestItem } from '../contract'
 import type { RepositoryHost } from './host'
+import { commitsAtRisk } from './worktrees'
 
 // "Open in Cate" for a pull request: check it out into its own worktree in
 // this workspace, make sure each worktree panel type runs there, and open a
@@ -83,9 +84,10 @@ export async function discardWorktrees(
   if (!host.root || targets.length === 0) return []
   setError(null)
   const checked = []
+  const discarding = targets.map((wt) => wt.branch).filter(Boolean)
   for (const wt of targets) {
-    const label = wt.label || wt.branch || wt.path
-    const status = await runtime.vcs.worktreeStatus({ path: wt.path }).catch(() => null)
+    const label = worktreeLabel(wt)
+    const status = await runtime.vcs.worktreeStatus({ path: wt.path, discarding }).catch(() => null)
     let missing = false
     if (!status) {
       try {
@@ -96,14 +98,18 @@ export async function discardWorktrees(
     }
     const unknown = !status && !missing
     const dirty = !!status?.dirty
-    // Never published: every commit is only here.
-    const unpushed = status ? (status.upstream ? status.ahead : status.unpublished) : 0
+    // Commits that look lost may be in the merged PR, which a squash hides from git.
+    const pr = status && status.atRisk !== 0 && wt.branch
+      ? await runtime.vcs.prStatus({ path: wt.path, branch: wt.prNumber ? String(wt.prNumber) : wt.branch }).catch(() => null)
+      : null
+    const lost = status ? commitsAtRisk(status, pr) : 0
     const panels = host.worktreePanelSummary(wt.id)
     const warning =
       (panels.count ? `\nIts ${panels.count} open ${panels.count === 1 ? 'panel' : 'panels'} will be closed.` : '') +
       (dirty ? '\nWARNING: uncommitted changes here will be lost.' : '') +
       (panels.hasDirtyEditor ? '\nWARNING: an editor has unsaved changes.' : '') +
-      (unpushed > 0 ? `\nWARNING: ${unpushed} unpublished commit(s) will be lost.` : '') +
+      (lost === null ? '\nWARNING: its commits could not be checked. Unpublished ones will be lost.'
+        : lost > 0 ? `\nWARNING: ${lost} unpublished commit(s) will be lost.` : '') +
       (missing ? '\nThe worktree folder is missing. Its saved entry will be cleaned up.' : '') +
       (unknown ? '\nWARNING: Git status could not be read. Removing this worktree may lose uncommitted changes and unpublished commits. If Git no longer recognises it, Cate will remove its saved entry and keep any remaining files.' : '')
     checked.push({ wt, label, dirty, missing, unknown, panels, warning })
@@ -155,14 +161,14 @@ interface WorktreeFlowDeps {
   setBusy?(worktreeId: string | null): void
 }
 
-/** Pushes the worktree's branch to origin. */
+/** Publishes the worktree's branch, or pushes it to its upstream. */
 export async function publishWorktree(wt: JoinedWorktree, deps: WorktreeFlowDeps): Promise<void> {
   const { runtime, setError, setBusy } = deps
   if (!wt.branch) return
   setError(null)
   setBusy?.(wt.id)
   try {
-    await runtime.vcs.push({ cwd: wt.path, remote: 'origin', branch: wt.branch })
+    await runtime.vcs.push({ cwd: wt.path })
   } catch (err: unknown) {
     setError(`Publish failed: ${errorMessage(err, 'Couldn’t publish this branch.')}`)
   } finally {
@@ -236,7 +242,8 @@ export async function updateWorktreeFromBase(wt: JoinedWorktree, base: string, d
   }
 }
 
-/** Merges the worktree's branch into branch `base` after asking. */
+/** Merges the worktree's branch into branch `base` after asking, in the
+ *  checkout that is on it. With none, the main checkout has to switch. */
 export async function mergeWorktree(
   wt: JoinedWorktree,
   base: string,
@@ -248,7 +255,11 @@ export async function mergeWorktree(
     setError('Could not resolve the base branch — open Source Control once to refresh.')
     return
   }
-  if (!(await clientUi().confirm(`Merge ${wt.branch} into ${base}?`))) return
+  const checkouts = await runtime.vcs.worktreeList({ cwd: host.root }).catch(() => [])
+  const current = checkouts.find((checkout) => checkout.isCurrent)?.branch
+  const switches = checkouts.some((checkout) => checkout.branch === base) ? ''
+    : `\n\nNo checkout is on ${base}, so the main checkout will switch to it${current ? ` from ${current}` : ''}.`
+  if (!(await clientUi().confirm(`Merge ${wt.branch} into ${base}?${switches}`))) return
   setBusy?.(wt.id)
   try {
     const result = await runtime.vcs.worktreeMergeTo({ cwd: host.root, from: wt.branch, to: base })

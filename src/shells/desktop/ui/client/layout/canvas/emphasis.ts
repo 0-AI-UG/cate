@@ -5,7 +5,7 @@
 // `worktree`; other layers mark nodes in the canvas view store with
 // `setNodeEmphasis(source, kind, nodeIds)` instead of drawing their own box:
 //   peek        the node of a peeked panel (the store's `peek`)
-//   connected   the panels of a selected panel's relation graph, or the ends of
+//   connected   the panels of a selected panel's context flow, or the ends of
 //               a hovered connection (PanelConnectionLayer)
 //   dropTarget  the panel a dragged connection would end on (workspace/relations)
 //   eligible    a panel a panel-target request offers (PanelTargetLayer)

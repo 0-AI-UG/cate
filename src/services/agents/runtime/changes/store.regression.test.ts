@@ -5,7 +5,6 @@ import path from 'node:path'
 import os from 'node:os'
 import { createAgentHooks } from '../hooks/agentHooks'
 import { createAgentChangesStore } from './store'
-import { filesFromTool } from './edits'
 import { filterAgentChanges } from '../../contract'
 import type { AgentId, AgentToolCall } from '../../contract'
 import { agentStepOf } from '../steps'
@@ -115,13 +114,6 @@ describe.each(adapters)('$id capture contract', (adapter) => {
     // The same call is the panel's chat step, named by the file.
     expect(calls.map(([terminalId, call]) => [terminalId, agentStepOf(call, '/repo', 't')])).toEqual([['one', { tool: adapter.tool, subject: 'bridge.ts', at: 't' }]])
   })
-})
-
-it('preserves provider-specific multiline, multi-edit, create, delete and Codex patch shapes', () => {
-  expect(filesFromTool('/repo', 'MultiEdit', { file_path: 'a.ts', edits: [{ old_string: 'a\nb', new_string: 'c' }, { old_string: 'd', new_string: 'e\nf' }] })[0]).toMatchObject({ additions: 3, deletions: 3, coverage: 'fragment' })
-  expect(filesFromTool('/repo', 'Write', { file_path: 'new.ts', content: 'a\nb\n' }, { type: 'create' })[0]).toMatchObject({ additions: 2, deletions: 0, coverage: 'patch' })
-  expect(filesFromTool('/repo', 'fileChange', { changes: [{ path: 'deleted.ts', diff: '@@ -1,2 +0,0 @@\n-a\n-b\n' }] })[0]).toMatchObject({ additions: 0, deletions: 2, coverage: 'patch' })
-  expect(filesFromTool('/repo', 'apply_patch', '*** Begin Patch\n*** Update File: a.ts\n@@\n-old\n+new\n*** Add File: b.ts\n+created\n*** End Patch')[1]).toMatchObject({ path: 'b.ts', additions: 1, coverage: 'fragment' })
 })
 
 it('executes the generated OpenCode plugin and gives a subagent\'s writes to its parent\'s turn', async () => {

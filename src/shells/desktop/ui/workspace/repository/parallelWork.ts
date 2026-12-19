@@ -23,11 +23,14 @@ import {
   type WorktreeState,
 } from '@workspace/repository/client'
 import { useRuntime } from '../../kernel/rpc'
+import type { MenuEntry } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import type { WorktreeMeta } from '@workspace/document/contract'
-import { pickWorktreeColor, samePath, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
+import { pickWorktreeColor, samePath, worktreeLabel, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
+import { showColorMenu } from './colorMenu'
 import { useRepositoryUi } from './context'
-import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
+import { prWords } from './worktreeStatuses'
+import type { MenuAnchor } from '@kernel/interaction/contract'
 
 /** The per-worktree action set a row binds its buttons and menu to. */
 export interface CardCallbacks {
@@ -53,6 +56,8 @@ export interface CardCallbacks {
 export interface WorktreeMenuContext {
   isPrimary: boolean
   state: WorktreeState
+  /** It was created from a pull request, so a new one is never offered. */
+  fromPr?: boolean
   /** The base ref (`origin/main`); null when the repository has none. */
   baseRef: string | null
   /** The branch's upstream, for "Pull". */
@@ -60,6 +65,7 @@ export interface WorktreeMenuContext {
   /** Rows a "Discard" would remove (a multi-selection), when more than one. */
   deleteCount?: number
   canCopy: boolean
+  color?: string
   /** Commits on the base the branch does not have. */
   behindBase?: number
   /** The checkout is on a branch a new one can start from. */
@@ -70,18 +76,18 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** A row's menu: only what does something for where its work stands. Once a
  *  PR exists, landing goes through it, so the local merge leaves the menu. */
-export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
+export function worktreeMenuItems(ctx: WorktreeMenuContext, swatches: MenuEntry): MenuEntry[] {
   const { state, baseRef, isPrimary } = ctx
   const { stage, pr, toPush } = state
-  const items: ContextMenuItem[] = []
+  const items: MenuEntry[] = []
   const add = (id: string, label: string) => items.push({ id, label })
   const push = () => { if (toPush > 0) add('publish', `Push ${plural(toPush, 'commit')}`) }
   const update = () => { if (baseRef) add('update', `Update from ${baseRef}${ctx.behindBase ? ` · ${ctx.behindBase} behind` : ''}`) }
   const merge = () => { if (baseRef && !isPrimary) add('merge', `Merge into ${localBranchOf(baseRef)} locally…`) }
+  const newPr = (label: string) => { if (!ctx.fromPr) add('pr', label) }
   if (pr) {
-    const checks = pr.state !== 'OPEN' ? '' : pr.checks === 'fail' ? ' · checks failing' : pr.checks === 'pending' ? ' · checks running' : pr.checks === 'pass' ? ' · checks pass' : ''
-    const what = pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : pr.isDraft ? 'draft' : 'open'
-    items.push({ label: `#${pr.number} · ${what}${checks}`, enabled: false })
+    const { state: what, checks } = prWords(pr)
+    items.push({ id: 'pr-state', label: [`#${pr.number}`, what, checks].filter(Boolean).join(' · '), enabled: false })
   }
   switch (stage) {
     case 'base':
@@ -89,17 +95,20 @@ export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
       break
     case 'unpublished':
       add('publish', 'Publish branch')
-      add('pr', 'Publish and create pull request')
+      newPr('Publish and create pull request')
       update(); merge()
       break
     case 'published':
-      add('pr', 'Create pull request')
+      newPr('Create pull request')
       push(); update(); merge()
       break
     case 'pr-unknown':
+      // GitHub may never answer here (no gh, another host): landing the work
+      // stays possible, and an existing PR is opened instead of a second one.
+      newPr('Create pull request')
       push()
       add('refresh', 'Check pull request again')
-      update()
+      update(); merge()
       break
     case 'pr-open':
       push()
@@ -113,14 +122,14 @@ export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
       break
     case 'pr-closed':
       add('openPr', `Open #${pr!.number} on GitHub`)
-      add('pr', 'Create a new pull request')
+      newPr('Create a new pull request')
       break
   }
   items.push({ type: 'separator' })
   if (ctx.canBranch && stage !== 'base') add('branch', 'New worktree from this branch…')
   add('rename', 'Rename…')
-  add('color', 'Change color…')
   if (ctx.canCopy) add('copyPath', 'Copy path')
+  items.push({ type: 'separator' }, swatches)
   if (!isPrimary && stage !== 'pr-merged') {
     items.push({ type: 'separator' })
     add('delete', (ctx.deleteCount ?? 0) > 1 ? `Discard selected work (${ctx.deleteCount})…` : 'Discard this work…')
@@ -129,18 +138,21 @@ export function worktreeMenuItems(ctx: WorktreeMenuContext): ContextMenuItem[] {
 }
 
 /** Opens a worktree row's menu: at the pointer for a right click, under
- *  `anchor` for its "⋯". Rename, recolor and naming a new branch happen in
- *  the menu itself, so the caller says how to begin them. */
+ *  `anchor` for its "⋯". Rename and naming a new branch happen in
+ *  the list itself, so the caller says how to begin them. */
 export async function runWorktreeContextMenu(opts: {
   ctx: WorktreeMenuContext
   cb: CardCallbacks
   beginRename: () => void
-  beginRecolor: () => void
   beginBranch: () => void
   anchor?: MenuAnchor
 }): Promise<void> {
   const { cb } = opts
-  const choice = await clientUi().showContextMenu(worktreeMenuItems(opts.ctx), { anchor: opts.anchor })
+  const choice = await showColorMenu((swatches) => worktreeMenuItems(opts.ctx, swatches), {
+    anchor: opts.anchor,
+    color: opts.ctx.color,
+    onColor: (color) => { if (color) cb.onRecolor(color) },
+  })
   switch (choice) {
     case 'publish': cb.onPublish(); break
     case 'pr': cb.onCreatePR(); break
@@ -152,7 +164,6 @@ export async function runWorktreeContextMenu(opts: {
     case 'refresh': cb.onRefresh(); break
     case 'branch': opts.beginBranch(); break
     case 'rename': opts.beginRename(); break
-    case 'color': opts.beginRecolor(); break
     case 'copyPath': cb.onCopyPath(); break
     case 'delete': cb.onDelete(); break
   }
@@ -244,7 +255,7 @@ export function useParallelWork(opts: {
   const makeCallbacks = useCallback((wt: JoinedWorktree, baseRef: string | null): CardCallbacks => {
     const ui = clientUi()
     const deps = runtime ? { runtime, setError, setBusy } : null
-    const label = wt.label || wt.branch || wt.path
+    const label = worktreeLabel(wt)
     return {
       onLaunch: (type) => { void launchInWorktree(wt, type) },
       onPublish: () => { if (deps) void publishWorktree(wt, deps) },

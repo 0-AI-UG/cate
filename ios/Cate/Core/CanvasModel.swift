@@ -7,16 +7,8 @@ import Foundation
 
 struct CanvasModel: Decodable, Equatable, Hashable {
     struct Node: Decodable, Equatable, Hashable, Identifiable {
-        struct Rect: Decodable, Equatable, Hashable {
-            let x: Double
-            let y: Double
-            let width: Double
-            let height: Double
-
-            var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
-        }
         let id: String
-        let rect: Rect
+        let rect: CanvasRect
         /// The node's panels, in tree order.
         let panels: [String]
     }
@@ -24,6 +16,9 @@ struct CanvasModel: Decodable, Equatable, Hashable {
     /// A titled region drawn behind the tiles (`MobileCanvasArea`); what is
     /// in it follows from where things sit.
     struct Area: Decodable, Equatable, Hashable, Identifiable {
+        /// `MAX_ITEM_NAME` of the document.
+        static let maxTitle = 200
+
         let id: String
         let title: String
         let rect: CanvasRect
@@ -44,11 +39,16 @@ struct CanvasModel: Decodable, Equatable, Hashable {
             let notes: [String]
             let skills: [String]
             let areas: [String]
+
+            var isEmpty: Bool { nodes.isEmpty && notes.isEmpty && skills.isEmpty && areas.isEmpty }
         }
     }
 
     /// A short text on the canvas (`MobileCanvasNote`).
     struct Note: Decodable, Equatable, Hashable, Identifiable {
+        /// `MAX_NOTE_TEXT` of the document.
+        static let maxText = 20_000
+
         let id: String
         let text: String
         let rect: CanvasRect

@@ -7,6 +7,8 @@ import type { AreaPatch, DocChange, NotePatch, PanelPatch, PlaceTarget, Relation
 import {
   AREA_PORTS,
   isPanelType,
+  MAX_ITEM_NAME,
+  MAX_NOTE_TEXT,
   RELATION_SIDES,
   WORKTREE_STATUSES,
   type CanvasItemKind,
@@ -20,8 +22,10 @@ export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+/** A key of the document's records, so never a name every object inherits
+ *  (`constructor`). */
 export function isId(v: unknown): v is string {
-  return typeof v === 'string' && v.length > 0
+  return typeof v === 'string' && v.length > 0 && !(v in Object.prototype)
 }
 
 export function isPoint(v: unknown): v is Point {
@@ -98,11 +102,6 @@ export function checkWorktree(v: unknown): Problem {
   return null
 }
 
-/** Longest name (an area's title, a note's author, a skill) and note text a document
- *  keeps. */
-const MAX_NAME = 200
-const MAX_NOTE_TEXT = 20_000
-
 const isText = (max: number) => (x: unknown) => typeof x === 'string' && x.length <= max
 const isColor = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 64
 
@@ -110,7 +109,7 @@ function checkArea(v: unknown): Problem {
   if (!isObject(v)) return 'area is not an object'
   if (!isId(v.id)) return 'area id is missing'
   if (!isRect(v.rect)) return 'area rect is not a rect'
-  if (!isText(MAX_NAME)(v.title)) return 'area title is not a short string'
+  if (!isText(MAX_ITEM_NAME)(v.title)) return 'area title is not a short string'
   if (!optional(v.color, isColor)) return 'area color is not a color'
   if (!optional(v.worktreeId, isId)) return 'area worktreeId is not an id'
   if (Object.keys(v).some((key) => !['id', 'rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area has unknown keys'
@@ -123,7 +122,7 @@ function checkNote(v: unknown): Problem {
   if (!isRect(v.rect)) return 'note rect is not a rect'
   if (!isText(MAX_NOTE_TEXT)(v.text)) return 'note text is not a string or too long'
   if (!optional(v.color, isColor)) return 'note color is not a color'
-  if (!optional(v.author, isText(MAX_NAME))) return 'note author is not a short string'
+  if (!optional(v.author, isText(MAX_ITEM_NAME))) return 'note author is not a short string'
   if (Object.keys(v).some((key) => !['id', 'rect', 'text', 'color', 'author'].includes(key))) return 'note has unknown keys'
   return null
 }
@@ -132,7 +131,7 @@ function checkSkill(v: unknown): Problem {
   if (!isObject(v)) return 'skill is not an object'
   if (!isId(v.id)) return 'skill id is missing'
   if (!isRect(v.rect)) return 'skill rect is not a rect'
-  if (!isId(v.name) || !isText(MAX_NAME)(v.name)) return 'skill name is not a short string'
+  if (!isId(v.name) || !isText(MAX_ITEM_NAME)(v.name)) return 'skill name is not a short string'
   if (!optional(v.color, isColor)) return 'skill color is not a color'
   if (Object.keys(v).some((key) => !['id', 'rect', 'name', 'color'].includes(key))) return 'skill has unknown keys'
   return null
@@ -146,7 +145,7 @@ function checkAreaPatch(v: unknown): Problem {
   const p = v as AreaPatch
   if (Object.keys(p).some((key) => !['rect', 'title', 'color', 'worktreeId'].includes(key))) return 'area patch has unknown keys'
   if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
-  if (!optional(p.title, isText(MAX_NAME))) return 'patch title is not a short string'
+  if (!optional(p.title, isText(MAX_ITEM_NAME))) return 'patch title is not a short string'
   if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   if (!optional(p.worktreeId, (x) => x === null || isId(x))) return 'patch worktreeId is not an id'
   return null

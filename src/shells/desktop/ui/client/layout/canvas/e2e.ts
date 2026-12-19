@@ -18,7 +18,7 @@ export interface CanvasE2E {
   /** Runs an action on the active canvas, as its context menu at `point`. */
   runCanvasAction(actionId: string, point?: Point): Promise<void>
   /** The active canvas's areas, notes and skills, from the document. */
-  canvasItems(): { areas: { id: string; title: string; origin: Point }[]; notes: { id: string; text: string; origin: Point }[]; skills: { id: string; name: string; origin: Point }[] }
+  canvasItems(): { areas: { id: string; title: string; color?: string; origin: Point }[]; notes: { id: string; text: string; origin: Point }[]; skills: { id: string; name: string; origin: Point }[] }
   /** Selects nodes on the active canvas. */
   selectNodes(nodeIds: NodeId[]): void
   nodeForPanel(panelId: string): NodeId | null
@@ -71,7 +71,7 @@ export function createCanvasE2E(): CanvasE2E {
       const active = activeCanvas()
       const canvas = active ? documentStoreFor(active.workspaceId)?.getSnapshot().canvases[active.canvasId] : undefined
       return {
-        areas: Object.values(canvas?.areas ?? {}).map((a) => ({ id: a.id, title: a.title, origin: a.rect.origin })),
+        areas: Object.values(canvas?.areas ?? {}).map((a) => ({ id: a.id, title: a.title, color: a.color, origin: a.rect.origin })),
         notes: Object.values(canvas?.notes ?? {}).map((n) => ({ id: n.id, text: n.text, origin: n.rect.origin })),
         skills: Object.values(canvas?.skills ?? {}).map((s) => ({ id: s.id, name: s.name, origin: s.rect.origin })),
       }

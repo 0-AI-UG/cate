@@ -3,7 +3,7 @@
 // `addPanel` op with its placement. Ids are made here, so nothing is renamed
 // when the runtime confirms.
 
-import { canvasOf, canvasPanelOf, createDocument, type PanelId, type PanelType } from '@workspace/document/contract'
+import { createDocument, type PanelId, type PanelType } from '@workspace/document/contract'
 import { buildPanel, createPanelKit, placeTargetFor, settleNewPanel, type PanelCreateOptions, type PanelKit } from '@panels/framework/contract'
 import { inheritWorktree, type InheritedWorktree } from '@workspace/repository/contract'
 import { documentStoreFor, windowLayoutsFor, type LayoutSpot } from '@client/document'
@@ -14,8 +14,7 @@ export const newId = (): string => globalThis.crypto.randomUUID()
 
 /** The kit a definition's `create` gets on this client. `add` proposes the op
  *  to the workspace's document mirror (applied locally at once). A panel that
- *  goes into a window shows at `spot` in this client's layout, else right
- *  after `near` (or the canvas panel whose canvas holds `near`). */
+ *  goes into a window shows at `spot` in this client's layout, if given. */
 export function clientPanelKit(workspaceId: string, spot?: LayoutSpot): PanelKit {
   return createPanelKit({
     document: () => documentStoreFor(workspaceId)?.getSnapshot() ?? createDocument(),
@@ -29,15 +28,8 @@ export function clientPanelKit(workspaceId: string, spot?: LayoutSpot): PanelKit
       const store = documentStoreFor(workspaceId)
       const definition = panelDefinition(record.type)
       if (!store || !definition) return null
-      const doc = store.getSnapshot()
-      const at = placeTargetFor(doc, definition, placement, newId)
-      if (at.to === 'window') {
-        const near = placement.near
-        const canvasId = near ? canvasOf(doc, near) : null
-        const after = canvasId ? canvasPanelOf(doc, canvasId)?.id : near
-        const where = spot ?? (after ? { to: 'after' as const, panelId: after } : null)
-        if (where) windowLayoutsFor(workspaceId)?.place(at.windowId, record.id, where)
-      }
+      const at = placeTargetFor(store.getSnapshot(), definition, placement, newId)
+      if (at.to === 'window' && spot) windowLayoutsFor(workspaceId)?.place(at.windowId, record.id, spot)
       const result = store.propose({ kind: 'addPanel', record, at })
       return result.ok ? record.id : null
     },

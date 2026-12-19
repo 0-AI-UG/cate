@@ -361,12 +361,13 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
     this.save()
   }
 
-  /** Its open tabs, the active one marked. */
+  /** Its open tabs, the active one marked. Pages retitle themselves, so only
+   *  other addresses are news. */
   override async flowContent(): Promise<FlowContent | null> {
     const tabs = this.state.tabs.filter((tab) => hasPage(tab.url))
     if (!tabs.length) return null
-    const line = (tab: BrowserTab) => `${tab.id === this.state.activeTabId ? '*' : '-'} ${JSON.stringify(tab.title)} ${tab.url}`
-    return { shows: 'its open tabs (* is the active one)', text: tabs.map(line).join('\n'), keep: 'start', rest: `cate browser tab list --panel ${this.panelId}` }
+    const list = (line: (tab: BrowserTab) => string) => tabs.map((tab) => `${tab.id === this.state.activeTabId ? '*' : '-'} ${line(tab)}`).join('\n')
+    return { shows: 'its open tabs (* is the active one)', text: list((tab) => `${JSON.stringify(tab.title)} ${tab.url}`), news: list((tab) => tab.url), keep: 'start', rest: `cate browser tab list --panel ${this.panelId}` }
   }
 
   // ---- Ops ----------------------------------------------------------------

@@ -13,14 +13,18 @@ interface EditorCreateOptions extends PanelCreateOptions {
   filePath?: string
   /** Shows only the file tree (the `treeOnly` field). */
   treeOnly?: boolean
+  /** Whether the file tree shows beside the editor when the panel opens. By
+   *  default only in a panel opened without a file, to find one. */
+  showTree?: boolean
 }
 
 const filePathOf = (fields: Record<string, unknown>): string | undefined =>
   typeof fields.filePath === 'string' && fields.filePath ? fields.filePath : undefined
 
-const editorFields = ({ filePath, treeOnly }: EditorCreateOptions): JsonObject => ({
+const editorFields = ({ filePath, treeOnly, showTree = !filePath || !!treeOnly }: EditorCreateOptions): JsonObject => ({
   ...(filePath ? { filePath } : {}),
   ...(treeOnly ? { treeOnly: true } : {}),
+  ...(showTree ? {} : { hideTree: true }),
 })
 
 export const editorDefinition = definePanel({

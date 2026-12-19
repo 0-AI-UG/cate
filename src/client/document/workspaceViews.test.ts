@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createMemoryDeviceStore } from '@kernel/state/contract'
+import { createMemoryDeviceStore, type DeviceStore } from '@kernel/state/contract'
+import { createDocument, type WorkspaceDocument } from '@workspace/document/contract'
 import { createClientStateStore } from './clientState'
 import { loadWorkspaceViews, WINDOW_LAYOUTS_DOCUMENT, WORKSPACE_VIEWS_DOCUMENT } from './workspaceViews'
 import type { WindowLayouts, WindowLayoutStore } from './windowLayout'
@@ -108,6 +109,48 @@ function fakeLayouts(): WindowLayoutStore & { set(next: WindowLayouts): void } {
   } as WindowLayoutStore & { set(next: WindowLayouts): void }
 }
 
+/** A document that is there, with these windows. */
+const withWindows = (...ids: string[]) => {
+  const doc: WorkspaceDocument = {
+    ...createDocument(),
+    windows: { ...createDocument().windows, ...Object.fromEntries(ids.map((id) => [id, { id, kind: 'detached' as const, panels: ['x'] }])) },
+  }
+  return { ready: Promise.resolve(), getSnapshot: () => doc }
+}
+
+/** The stores of two desktop windows over one set of device files: a write
+ *  lands at once and reaches the other window later. */
+function twoWindows(): { stores: [DeviceStore, DeviceStore]; files: ReturnType<typeof createMemoryDeviceStore>; deliver(): void } {
+  const files = createMemoryDeviceStore()
+  const listeners = [new Set<(value: unknown) => void>(), new Set<(value: unknown) => void>()]
+  let queue: (() => void)[] = []
+  const store = (self: 0 | 1): DeviceStore => ({
+    get: files.get,
+    async set(name, value) {
+      const sent = JSON.parse(JSON.stringify(value))
+      queue.push(() => { for (const listener of listeners[1 - self]) listener(sent) })
+      await files.set(name, value)
+    },
+    subscribe(name, listener) {
+      if (name !== WINDOW_LAYOUTS_DOCUMENT) return () => {}
+      listeners[self].add(listener)
+      return () => { listeners[self].delete(listener) }
+    },
+  })
+  return {
+    stores: [store(0), store(1)],
+    files,
+    deliver() {
+      for (let rounds = 0; queue.length > 0; rounds++) {
+        if (rounds > 10) throw new Error('the windows keep overwriting each other')
+        const now = queue
+        queue = []
+        for (const send of now) send()
+      }
+    },
+  }
+}
+
 describe('remembered window layouts', () => {
   const stack = (id: string, ...panels: string[]) => ({ kind: 'stack' as const, id, panels })
 
@@ -116,12 +159,65 @@ describe('remembered window layouts', () => {
     const views = await loadWorkspaceViews(device)
     expect(views.layouts('ws')).toEqual({ w1: stack('d', 'x') })
     const layouts = fakeLayouts()
-    const stop = views.rememberLayouts('ws', layouts)
+    const stop = views.rememberLayouts('ws', layouts, withWindows('w1'))
     device.change(WINDOW_LAYOUTS_DOCUMENT, { ws: { w1: stack('d', 'x', 'y') } })
     layouts.set({ main: stack('s1', 'a') })
     expect(await device.get(WINDOW_LAYOUTS_DOCUMENT)).toEqual({ ws: { w1: stack('d', 'x', 'y'), main: stack('s1', 'a') } })
     layouts.set({ main: null })
     expect(await device.get(WINDOW_LAYOUTS_DOCUMENT)).toEqual({ ws: { w1: stack('d', 'x', 'y') } })
+    stop()
+    views.dispose()
+  })
+
+  it('two windows that save at the same moment both keep their layout', async () => {
+    const { stores, files, deliver } = twoWindows()
+    const [main, detached] = [fakeLayouts(), fakeLayouts()]
+    const views = [await loadWorkspaceViews(stores[0]), await loadWorkspaceViews(stores[1])]
+    views[0].rememberLayouts('ws', main, withWindows('w1'))
+    views[1].rememberLayouts('ws', detached, withWindows('w1'))
+    main.set({ main: stack('s1', 'a', 'b') })
+    detached.set({ w1: stack('d', 'x') })
+    deliver()
+    expect(await files.get(WINDOW_LAYOUTS_DOCUMENT)).toEqual({ ws: { main: stack('s1', 'a', 'b'), w1: stack('d', 'x') } })
+    // A panel moves from one to the other: both change at once.
+    main.set({ main: stack('s1', 'a') })
+    detached.set({ w1: stack('d', 'x', 'b') })
+    deliver()
+    expect(await files.get(WINDOW_LAYOUTS_DOCUMENT)).toEqual({ ws: { main: stack('s1', 'a'), w1: stack('d', 'x', 'b') } })
+    for (const v of views) v.dispose()
+  })
+
+  it('two app windows that arrange the same window differently do not answer each other forever', async () => {
+    const { stores, deliver } = twoWindows()
+    const [first, second] = [fakeLayouts(), fakeLayouts()]
+    const views = [await loadWorkspaceViews(stores[0]), await loadWorkspaceViews(stores[1])]
+    views[0].rememberLayouts('ws', first, withWindows())
+    views[1].rememberLayouts('ws', second, withWindows())
+    first.set({ main: stack('s1', 'a', 'b') })
+    second.set({ main: stack('s1', 'b', 'a') })
+    deliver()
+    first.set({ main: stack('s1', 'a') })
+    deliver()
+    expect(first.getSnapshot()).toEqual({ main: stack('s1', 'a') })
+    expect(second.getSnapshot()).toEqual({ main: stack('s1', 'b', 'a') })
+    for (const v of views) v.dispose()
+  })
+
+  it('drops the layouts of windows that went while this client was away', async () => {
+    const device = createMemoryDeviceStore({ [WINDOW_LAYOUTS_DOCUMENT]: {
+      ws: { main: stack('s1', 'a'), w1: stack('d', 'x'), gone: stack('g', 'y') },
+      other: { w9: stack('o', 'z') },
+    } })
+    const views = await loadWorkspaceViews(device)
+    let arrive!: () => void
+    const ready = new Promise<void>((resolve) => { arrive = resolve })
+    const stop = views.rememberLayouts('ws', fakeLayouts(), { ...withWindows('w1'), ready })
+    await Promise.resolve()
+    expect(Object.keys(views.layouts('ws'))).toEqual(['main', 'w1', 'gone'])
+    arrive()
+    await vi.waitFor(async () => expect(await device.get(WINDOW_LAYOUTS_DOCUMENT)).toEqual({
+      ws: { main: stack('s1', 'a'), w1: stack('d', 'x') }, other: { w9: stack('o', 'z') },
+    }))
     stop()
     views.dispose()
   })

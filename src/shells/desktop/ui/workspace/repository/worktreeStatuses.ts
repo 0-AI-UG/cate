@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRuntime } from '../../kernel/rpc'
-import type { JoinedWorktree, WorktreeStatusResult } from '@workspace/repository/contract'
+import type { JoinedWorktree, PrStatusResult, WorktreeStatusResult } from '@workspace/repository/contract'
 import { fetchWorktreePrs, fetchWorktreeStatuses, type WorktreePr, type WorktreeState } from '@workspace/repository/client'
 
 /** One short fact on a worktree row, with its tone class. */
@@ -15,14 +15,24 @@ export interface WorktreeFact {
   tone: string
 }
 
+/** A pull request's state and checks in words, for rows and menus. */
+export function prWords(pr: PrStatusResult): { state: string; checks: string } {
+  if (pr.state === 'MERGED') return { state: 'merged', checks: '' }
+  if (pr.state === 'CLOSED') return { state: 'closed', checks: '' }
+  return {
+    state: pr.isDraft ? 'draft' : 'open',
+    checks: pr.checks === 'fail' ? 'checks failing' : pr.checks === 'pending' ? 'checks running' : pr.checks === 'pass' ? 'checks pass' : '',
+  }
+}
+
 /** The one fact a row shows: its PR when there is one, else uncommitted
  *  files, else commits to pull, push or publish. The rest is in its menu. */
 export function worktreeFact(status: WorktreeStatusResult | undefined, state: WorktreeState): WorktreeFact | null {
   const { pr } = state
   if (pr) {
-    const open = pr.checks === 'fail' ? 'checks failing' : pr.checks === 'pending' ? 'checks running' : pr.isDraft ? 'draft' : 'open'
+    const words = prWords(pr)
     return {
-      text: `#${pr.number} ${pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : open}`,
+      text: `#${pr.number} ${(pr.checks !== 'pass' && words.checks) || words.state}`,
       tone: pr.state === 'MERGED' ? 'text-git-renamed' : pr.state === 'CLOSED' || pr.checks === 'fail' ? 'text-danger' : 'text-success',
     }
   }
@@ -42,7 +52,7 @@ export interface WorktreeStatuses {
   /** Missing until loaded. */
   prByPath: Record<string, WorktreePr>
   fetching: boolean
-  /** The last `git fetch` failed (offline, no remote). */
+  /** The last `git fetch` failed (offline). */
   fetchFailed: boolean
   /** Re-reads status and PRs; with `fetch`, fetches from the remote first. */
   refresh: (opts?: { fetch?: boolean }) => void

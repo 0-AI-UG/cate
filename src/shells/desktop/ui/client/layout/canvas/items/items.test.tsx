@@ -5,23 +5,24 @@ import { installClientUi } from '@kernel/interaction'
 import { ContextMenuHost, showContextMenu } from '../../../../kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
-import { applyOp, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
+import { applyOp, AREA_SIZE, MAX_NOTE_TEXT, NOTE_SIZE, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import { canvasDocument } from '../testing.canvas'
 import { openTestDocument, testRelationHost } from '../testing'
 import { createCanvasView, type CanvasViewStore } from '../store'
 import { CanvasViewProvider } from '../context'
-import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
+import { useCanvasInteraction } from '../useCanvasInteraction'
 import { AreasLayer } from './AreasLayer'
 import { NotesLayer } from './NotesLayer'
 import { SkillsLayer } from './SkillsLayer'
-import { useSkillDrop } from './skillDrop'
-import { SKILL_DRAG_TYPE, skillDragData } from '@workspace/skills/client'
+import { beginSkillDrag } from './skillDrag'
+import { registerCanvasDropSurface } from '../../drag'
+import { canvasViewFor } from '../registry'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { entry, installFakeSkills, workspaceSkill } from '../../../../../../../test/skillsRuntime'
-import { addCanvasArea, addCanvasNote, addCanvasSkill } from './create'
+import { addCanvasArea, addCanvasNote } from './create'
 import { RepositoryUiProvider } from '../../../../workspace/repository'
 import { fakeHost, fakeVcs, installFakeRuntime } from '../../../../workspace/repository/testing'
-import { useItemGesture } from './gesture'
+import { CANVAS_ITEM_MENU, useItemGesture } from './gesture'
 import { installCanvasSettings } from '../settings'
 import { useCanvasUi } from '../uiState'
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -156,9 +157,13 @@ it("recolors and removes through the items' menus", async () => {
   expect(snapshot().notes.n.color).toBeUndefined()
   // The area's "⋯" opens the same menu as a right click on its header.
   await click(q('button[aria-label="Area menu"]')!)
-  expect(rows().map((row) => row.textContent)).toEqual(['Rename', 'Review Changes', 'Remove Area'])
+  expect(rows().map((row) => row.textContent)).toEqual(['Rename', 'Review Changes', 'Delete Area…'])
+  const confirmRemoveArea = vi.fn().mockResolvedValue('area')
+  installClientUi({ showError, showContextMenu, confirmRemoveArea } as never)
   await click(rows().at(-1)!)
+  expect(confirmRemoveArea).toHaveBeenCalledWith({ title: area.title, panels: 1, items: 1 })
   expect(snapshot().areas.a).toBeUndefined()
+  expect(snapshot().notes.n).toBeDefined()
 })
 
 it("binds an area with the worktree switch of a terminal's tab", async () => {
@@ -263,9 +268,115 @@ it('adds a note at a point and an area around the selection, then edits them', (
   expect(useItemGesture.getState().editing).toEqual({ kind: 'area', id: areaId })
 })
 
+const agents = vi.hoisted(() => ({ states: {} as Record<string, unknown> }))
 vi.mock('../../../../services/agents/useAgentPanels', () => ({
-  useAgentPanels: <T,>(_ws: string, select: (states: Record<string, never>) => T) => select({}),
+  useAgentPanels: <T,>(_ws: string, select: (states: Record<string, unknown>) => T) => select(agents.states),
 }))
+
+it('counts the agents and changed lines of what is in an area, in its header', () => {
+  const state = (over: object) => ({ present: true, ...over })
+  agents.states = {
+    agent: state({ status: 'running', changedLines: { additions: 5, deletions: 2 } }),
+    outside: state({ status: 'running', changedLines: { additions: 100, deletions: 0 } }),
+  }
+  try {
+    mount(seed({ kind: 'addArea', canvasId: C, area }))
+    const header = q('[data-canvas-item="area"][class]')!
+    expect(header.textContent).toContain('1 working')
+    expect(header.textContent).toContain('+5 −2')
+    expect(header.textContent).not.toContain('waiting')
+  } finally { agents.states = {} }
+})
+
+it('keeps a locked node when its area moves', () => {
+  mount(seed({ kind: 'addArea', canvasId: C, area }))
+  act(() => view.getState().toggleLock('n1'))
+  pointer('mousedown', q('[data-canvas-item="area"][class]')!, 0, 0)
+  pointer('mousemove', window, 100, 40)
+  expect(view.getState().nodes.n1.origin).toEqual({ x: 100, y: 100 })
+  pointer('mouseup', window, 100, 40)
+  expect(snapshot().areas.a.rect.origin).toEqual({ x: 100, y: 40 })
+  expect(snapshot().nodes.n1.rect.origin).toEqual({ x: 100, y: 100 })
+})
+
+it('Escape puts an area and the nodes it was moving back', () => {
+  mount(seed({ kind: 'addArea', canvasId: C, area }))
+  pointer('mousedown', q('[data-canvas-item="area"][class]')!, 0, 0)
+  pointer('mousemove', window, 100, 40)
+  expect(view.getState().nodes.n1.origin).toEqual({ x: 200, y: 140 })
+  act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+  pointer('mouseup', window, 100, 40)
+  expect(view.getState().nodes.n1.origin).toEqual({ x: 100, y: 100 })
+  expect(snapshot().nodes.n1.rect.origin).toEqual({ x: 100, y: 100 })
+  expect(snapshot().areas.a.rect).toEqual(area.rect)
+})
+
+it('drops a move or an edit of an item someone else removed', () => {
+  mount(seed({ kind: 'addArea', canvasId: C, area }, { kind: 'addNote', canvasId: C, note }))
+  pointer('mousedown', q('[data-canvas-item="area"][class]')!, 0, 0)
+  pointer('mousemove', window, 100, 40)
+  act(() => { documentStoreFor(WS)!.propose({ kind: 'removeArea', canvasId: C, id: 'a' }) })
+  pointer('mouseup', window, 100, 40)
+  expect(useItemGesture.getState().moving).toBeNull()
+  expect(view.getState().nodes.n1.origin).toEqual({ x: 100, y: 100 })
+  act(() => useItemGesture.getState().setEditing({ kind: 'note', id: 'n' }))
+  act(() => { documentStoreFor(WS)!.propose({ kind: 'removeNote', canvasId: C, id: 'n' }) })
+  expect(q('textarea')).toBeNull()
+  expect(snapshot().notes).toEqual({})
+})
+
+it('holds the canvas still while an item moves', () => {
+  mount(seed({ kind: 'addNote', canvasId: C, note }))
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  let wheel!: ReturnType<typeof useCanvasInteraction>['handleWheel']
+  const Probe = () => { wheel = useCanvasInteraction({ current: el }, view).handleWheel; return null }
+  const probe = createRoot(el)
+  act(() => probe.render(<Probe />))
+  const scroll = () => {
+    const event = new WheelEvent('wheel', { cancelable: true, deltaX: 4, deltaY: 2 })
+    Object.defineProperty(event, 'target', { value: el })
+    act(() => wheel(event as never))
+  }
+  const start = view.getState().viewportOffset
+  pointer('mousedown', q('[data-canvas-note-id="n"]')!, 0, 0)
+  pointer('mousemove', window, 60, 0)
+  scroll()
+  expect(view.getState().viewportOffset).toEqual(start)
+  pointer('mouseup', window, 60, 0)
+  scroll()
+  expect(view.getState().viewportOffset).not.toEqual(start)
+  act(() => probe.unmount())
+  el.remove()
+})
+
+it('keeps a note too long to save in its field and says so', () => {
+  mount(seed({ kind: 'addNote', canvasId: C, note }))
+  act(() => useItemGesture.getState().setEditing({ kind: 'note', id: 'n' }))
+  const long = 'x'.repeat(MAX_NOTE_TEXT + 1)
+  typeInto(q<HTMLTextAreaElement>('textarea')!, long)
+  act(() => { q('textarea')!.focus(); q('textarea')!.blur() })
+  expect(showError).toHaveBeenCalledTimes(1)
+  expect(q<HTMLTextAreaElement>('textarea')!.value).toBe(long)
+  expect(snapshot().notes.n.text).toBe('use pnpm')
+})
+
+it('puts a new note and area in the middle of the view without a point', () => {
+  mount(seed())
+  act(() => view.getState().setContainerSize({ width: 2000, height: 1200 }))
+  const { zoomLevel, viewportOffset } = view.getState()
+  const middle = { x: (1000 - viewportOffset.x) / zoomLevel, y: (600 - viewportOffset.y) / zoomLevel }
+  let noteId!: string
+  let areaId!: string
+  act(() => { noteId = addCanvasNote(WS, C, view)!; areaId = addCanvasArea(WS, C, view)! })
+  const noteRect = snapshot().notes[noteId].rect
+  const areaRect = snapshot().areas[areaId].rect
+  for (const [at, size] of [[noteRect, NOTE_SIZE], [areaRect, AREA_SIZE]] as const) {
+    // The origin snaps to the grid.
+    expect(Math.abs(at.origin.x + size.width / 2 - middle.x)).toBeLessThanOrEqual(20)
+    expect(Math.abs(at.origin.y + size.height / 2 - middle.y)).toBeLessThanOrEqual(20)
+  }
+})
 
 it('takes focus off the focused panel while an item is edited, so a terminal cannot take it back', () => {
   mount(seed({ kind: 'addNote', canvasId: C, note }))
@@ -321,45 +432,33 @@ it('moves a skill with its area, and removing it leaves it installed', async () 
   } finally { fake.remove() }
 })
 
-it('puts skills in the view, clear of each other, and installs what is missing', () => {
-  const fake = installFakeSkills(WS)
-  try {
-    mount(seed())
-    const first = addCanvasSkill(WS, C, view, { name: 'pdf' })!
-    const second = addCanvasSkill(WS, C, view, { name: 'docx', install: { id: 'cat/docx', name: 'docx', description: '', source: { repo: 'o/r', ref: 'main', path: '' } } })!
-    expect(snapshot().skills[second].rect.origin.y).toBeGreaterThanOrEqual(snapshot().skills[first].rect.origin.y + 40)
-    expect(fake.skills.install).toHaveBeenCalledTimes(1)
-  } finally { fake.remove() }
-})
-
 it('drops a skill where it falls, or beside the agent it falls on, connected to it', () => {
   const fake = installFakeSkills(WS)
   const relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
-  const canvasRef = { current: container }
-  container.setAttribute('data-canvas-container', '')
-  let drop!: ReturnType<typeof useSkillDrop>
-  const Probe = () => { drop = useSkillDrop(WS, C, view, canvasRef); return <div data-node-id="n1" data-active-panel-id="agent" data-probe /> }
+  const surface = document.createElement('div')
+  surface.setAttribute('data-canvas-container', '')
+  surface.dataset.canvasId = C
+  surface.innerHTML = '<div data-node-id="n1" data-active-panel-id="agent"></div>'
+  ;(surface.firstElementChild as HTMLElement).getBoundingClientRect = () => new DOMRect(100, 100, 100, 100)
+  document.elementFromPoint = () => surface
+  const stop = registerCanvasDropSurface({ workspaceId: WS, canvasId: C, getElement: () => surface, getViewport: () => ({ offset: { x: 0, y: 0 }, zoom: 1 }) })
+  const drag = (x: number, y: number, over?: () => void) => {
+    beginSkillDrag({ button: 0, clientX: 5, clientY: 5, currentTarget: null } as never, WS, C, { name: 'pdf' })
+    pointer('mousemove', window, x, y)
+    over?.()
+    pointer('mouseup', window, x, y)
+  }
   try {
     mount(seed())
-    const probes = document.createElement('div')
-    container.append(probes)
-    const probeRoot = createRoot(probes)
-    act(() => probeRoot.render(<Probe />))
-    q('[data-probe]')!.getBoundingClientRect = () => new DOMRect(100, 100, 100, 100)
-    const event = (x: number, y: number, data = skillDragData(WS, { name: 'pdf' })) => ({
-      clientX: x, clientY: y, preventDefault: vi.fn(), stopPropagation: vi.fn(),
-      dataTransfer: { types: [SKILL_DRAG_TYPE], getData: () => data, dropEffect: '' },
-    }) as never
-    act(() => { drop.onDragOver(event(150, 150)) })
-    expect(view.getState().emphasis['skill-drop']).toBeDefined()
-    act(() => { drop.onDrop(event(800, 800), { x: 800, y: 800 }) })
-    expect(Object.values(snapshot().skills)).toMatchObject([{ name: 'pdf', rect: { origin: { x: 800, y: 800 } } }])
-    act(() => { drop.onDrop(event(150, 150), { x: 150, y: 150 }) })
+    container.append(surface)
+    drag(800, 700)
+    // Held by its middle (240 x 40).
+    expect(Object.values(snapshot().skills)).toMatchObject([{ name: 'pdf', rect: { origin: { x: 680, y: 680 } } }])
+    const emphasis = () => canvasViewFor(WS, C)!.getState().emphasis['skill-drop']
+    drag(150, 150, () => expect(emphasis()).toBeDefined())
+    expect(emphasis()?.nodeIds ?? []).toHaveLength(0)
     const [line] = Object.values(documentStoreFor(WS)!.getSnapshot().relations)
     expect(line).toMatchObject({ from: { kind: 'skill' }, to: { kind: 'panel', id: 'agent' } })
     expect(snapshot().skills[line.from.id].rect.origin).toEqual({ x: -200, y: 100 })
-    act(() => { drop.onDrop(event(0, 0, skillDragData('other', { name: 'pdf' })), { x: 0, y: 0 }) })
-    expect(Object.keys(snapshot().skills)).toHaveLength(2)
-    act(() => probeRoot.unmount())
-  } finally { fake.remove(); relations.uninstall() }
+  } finally { stop(); fake.remove(); relations.uninstall() }
 })

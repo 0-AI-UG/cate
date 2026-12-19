@@ -6,6 +6,9 @@ import { act } from 'react'
 import { MAIN_WINDOW, dockOf, dockPanels, placementOf, type DocChange, type DockNode } from '@workspace/document/contract'
 import { add, buildDocument } from '../../../../../../../test/clientWorkspace'
 import type { CrossWindowPort, DragGhostPort } from '../ports'
+import { beginDrag } from '../useDragOp'
+import { DragOverlay } from '../Overlay'
+import { createRoot } from 'react-dom/client'
 import { WS, renderScene, type Scene } from './harness'
 
 const main = { windowId: MAIN_WINDOW }
@@ -301,5 +304,46 @@ describe('dock tab drags', () => {
     expect(scene.drag().target).toMatchObject({ kind: 'dock-tab', dock: { canvasId: 'C', nodeId: 'N1' } })
     scene.mouse.up()
     expect(dockPanels(dockOf(scene.doc(), { canvasId: 'C', nodeId: 'N1' }))).toEqual(['n1', 'p2'])
+  })
+})
+
+describe('new things dragged out of a menu', () => {
+  const size = { width: 240, height: 40 }
+  function press(drop = vi.fn(), over = vi.fn()) {
+    beginDrag({ button: 0, clientX: 900, clientY: 790, currentTarget: null }, { kind: 'new', workspaceId: WS, canvasId: 'C', thing: { label: 'pdf', icon: null, size, drop, over } })
+    return { drop, over }
+  }
+
+  it('is made where its ghost shows it, at the size and zoom of the canvas', () => {
+    scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt({ zoom: 0.5 })] })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    act(() => root.render(<DragOverlay />))
+    const { drop, over } = press()
+    scene.mouse.moveTo({ x: 600, y: 400 })
+    const ghost = document.querySelector<HTMLElement>('[data-drag-overlay-ghost]')!
+    expect([ghost.style.left, ghost.style.top, ghost.style.width, ghost.style.height]).toEqual(['540px', '390px', '120px', '20px'])
+    expect(ghost.textContent).toBe('pdf')
+    const at = { canvasId: 'C', origin: { x: 1080, y: 780 }, client: { x: 600, y: 400 } }
+    expect(over).toHaveBeenLastCalledWith(at)
+    scene.mouse.up()
+    expect(drop).toHaveBeenCalledExactlyOnceWith(at)
+    expect(over).toHaveBeenLastCalledWith(null)
+    act(() => root.unmount())
+    host.remove()
+  })
+
+  it('makes nothing off a canvas, after Escape, or for a press that never moved', () => {
+    scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt()] })
+    const { drop } = press()
+    scene.mouse.moveTo({ x: 1200, y: 400 })
+    scene.mouse.up()
+    press(drop)
+    scene.mouse.moveTo({ x: 600, y: 400 })
+    scene.mouse.escape()
+    press(drop)
+    scene.mouse.up()
+    expect(drop).not.toHaveBeenCalled()
   })
 })

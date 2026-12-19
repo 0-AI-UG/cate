@@ -1,6 +1,6 @@
 // Skills in the running app: the toolbar's skills menu lists what the
-// workspace has and the catalog offers, a row dragged onto a terminal lands
-// beside it and connected, and an item outlives its skill's uninstall.
+// workspace has, adds more and uninstalls them; a row dragged onto a terminal
+// lands beside it and connected, and uninstalling a skill takes its items along.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -16,7 +16,7 @@ async function shot(target: Locator, name: string, wait = 400) {
   await target.screenshot({ path: path.join(shots, name) })
 }
 
-test('skills are found, placed, connected and uninstalled from the canvas toolbar', async () => {
+test('skills are managed, placed and connected from the canvas toolbar', async () => {
   const home = makeHome()
   const project = makeProject(home, { git: true })
   const own = path.join(project, '.cate', 'skills', 'release-notes')
@@ -38,16 +38,24 @@ test('skills are found, placed, connected and uninstalled from the canvas toolba
     const items = () => page.evaluate(() => window.__cateE2E!.canvasItems().skills.map((s) => s.name))
 
     await button.hover()
-    await expect(row('release-notes')).toContainText('Local')
-    await expect(row('cate-theme')).toContainText('Cate')
+    await expect(row('release-notes')).toBeVisible()
     await shot(menu, 'skills-menu.png')
     await row('release-notes').hover()
-    await expect(row('release-notes').getByRole('button', { name: 'Place on canvas' })).toBeVisible()
-    await shot(menu, 'skills-menu-hover.png')
+    if (shots) await page.screenshot({ path: path.join(shots, 'menu-in-app.png') })
 
     // Dropped on a terminal it lands beside it, with a line to it.
     const node = page.locator(`[data-node-id="${nodeId}"]`).first()
-    await row('release-notes').dragTo(node, { targetPosition: { x: 200, y: 60 } })
+    const from = (await row('release-notes').boundingBox())!
+    const onto = (await node.boundingBox())!
+    await page.mouse.move(from.x + 40, from.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(from.x - 120, from.y - 160, { steps: 6 })
+    await expect(page.locator('[data-drag-overlay-ghost]')).toHaveText('release-notes')
+    if (shots) { await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, 'drag-skill.png') }) }
+    await page.mouse.move(onto.x + 200, onto.y + 60, { steps: 6 })
+    if (shots) await page.screenshot({ path: path.join(shots, 'drag-skill-onto.png') })
+    await page.mouse.up()
+    await expect(page.locator('[data-drag-overlay-ghost]')).toHaveCount(0)
     await expect.poll(items).toEqual(['release-notes'])
     await expect(node.getByRole('button', { name: 'Insert reference to skill release-notes' })).toBeVisible()
     await page.mouse.move(5, 5)
@@ -55,42 +63,69 @@ test('skills are found, placed, connected and uninstalled from the canvas toolba
     await shot(item('release-notes'), 'skill-item.png')
     await shot(node, 'skill-footer.png')
 
-    // Typing finds it, Enter installs and places it; the menu stays.
-    await button.hover()
-    await menu.waitFor()
-    await page.keyboard.type('cate-theme')
-    await expect(menu.getByRole('textbox')).toHaveValue('cate-theme')
-    await shot(menu, 'skills-menu-search.png')
-    await page.keyboard.press('Enter')
-    await expect(item('cate-theme')).toHaveAttribute('data-skill-state', 'installed')
-    await expect(menu).toBeVisible()
+    // A new panel's button drags the same way.
+    const globe = (await page.getByRole('button', { name: 'New browser' }).boundingBox())!
+    await page.mouse.move(globe.x + 10, globe.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(globe.x - 100, globe.y - 250, { steps: 6 })
+    await expect(page.locator('[data-drag-overlay-ghost]')).toContainText('Browser')
+    if (shots) { await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, 'drag-panel.png') }) }
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(page.locator('[data-drag-overlay-ghost]')).toHaveCount(0)
 
-    // Uninstalled, the item stays and can bring the skill back.
-    await row('cate-theme').click({ button: 'right' })
-    await shot(page.locator('[data-context-menu]'), 'skills-row-menu.png')
-    await page.getByRole('menuitem', { name: 'Uninstall…' }).click()
-    await page.getByRole('dialog').getByRole('option').first().click()
-    await expect(item('cate-theme')).toContainText('Not installed')
+    await item('release-notes').click({ button: 'right' })
+    await expect(page.locator('[data-context-menu] [aria-label="blue"]')).toBeVisible()
+    await shot(page.locator('[data-context-menu]'), 'skill-item-menu.png')
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
+
+    // The menu adds one from the catalog without placing it.
+    await button.hover()
+    await row('Add skill…').click()
+    await expect(menu.getByRole('button', { name: /0-AI-UG\/cate/ })).toBeVisible({ timeout: 20_000 })
+    if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(shots, 'add-skill.png') }) }
+    await page.keyboard.type('theme')
+    await shot(menu, 'add-skill-search.png')
+    await row('cate-theme').click()
+    await expect(row('cate-theme')).toContainText('Added')
+    expect(await items()).toEqual(['release-notes'])
+
+    // Dragged out of the list, the pinned menu makes way for it.
+    const theme = (await row('cate-theme').boundingBox())!
+    await page.mouse.move(theme.x + 40, theme.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(440, 420, { steps: 8 })
     await expect(menu).toHaveCount(0)
-    await shot(item('cate-theme'), 'skill-item-missing.png')
+    await page.mouse.up()
+    await expect(item('cate-theme')).toHaveAttribute('data-skill-state', 'installed')
+
+    // Another popup of the bar closes the pinned one.
+    await button.hover()
+    await row('Add skill…').click()
+    await page.getByRole('button', { name: 'Worktrees', exact: true }).hover()
+    await expect(page.locator('[data-worktree-menu]')).toBeVisible()
+    await expect(menu).toHaveCount(0)
+
+    // Uninstalled, it leaves the canvas too.
+    await button.hover()
+    await row('cate-theme').hover()
+    await menu.getByRole('button', { name: 'cate-theme actions' }).click()
+    await expect(page.getByRole('menuitem', { name: 'Uninstall…' })).toBeVisible()
+    if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(shots, 'skill-row-menu.png') }) }
+    await page.getByRole('menuitem', { name: 'Uninstall…' }).click()
+    await expect(page.getByRole('dialog').last()).toContainText('removes it from the canvas')
+    await page.getByRole('dialog').last().getByRole('option').first().click()
+    await expect(item('cate-theme')).toHaveCount(0)
+    expect(await items()).toEqual(['release-notes'])
     if (shots) await page.screenshot({ path: path.join(shots, 'canvas.png') })
 
-    if (shots) {
-      // From the network: the item is there while it installs.
-      await button.hover()
-      await menu.waitFor()
-      await page.keyboard.type('pdf')
-      await expect(menu.getByRole('option').first()).toBeVisible({ timeout: 20_000 })
-      await page.keyboard.press('Enter')
-      await expect.poll(items).toHaveLength(3)
-      await page.screenshot({ path: path.join(shots, 'installing.png') })
-      await page.keyboard.press('Escape')
-      await shot(item('pdf'), 'skill-item-installing.png', 150)
-      await expect(menu).toHaveCount(0)
-    }
-    await item('cate-theme').getByRole('button', { name: 'Install again' }).click()
-    await expect(item('cate-theme')).toHaveAttribute('data-skill-state', 'installed')
+    // Opened from its item, a skill's file shows without the file tree.
+    const editor = () => page.evaluate(() => window.__cateE2E!.panels().find((p) => p.type === 'editor')?.id ?? null)
+    await item('release-notes').dblclick()
+    await page.locator('[data-panel-target]').first().click()
+    await expect.poll(editor).not.toBeNull()
+    const files = page.getByRole('button', { name: 'Files sidebar' })
+    await expect(files).toHaveAttribute('aria-pressed', 'false')
+    if (shots) { await page.waitForTimeout(800); await page.screenshot({ path: path.join(shots, 'skill-file.png') }) }
   } finally { await closeApp(app, { home }) }
 })

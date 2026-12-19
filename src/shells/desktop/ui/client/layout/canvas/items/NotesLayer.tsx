@@ -8,16 +8,15 @@ import { clientUi } from '@kernel/interaction'
 import { documentStoreFor } from '@client/document'
 import { notePanels, removeNote, sendNoteToAgent, updateNote } from '@client/host'
 import { agentPanelTitle, peekAgentPanels } from '@services/agents/client'
-import { relationEndKey, type CanvasNote, type NotePatch, type RelationEnd } from '@workspace/document/contract'
+import { MAX_NOTE_TEXT, relationEndKey, type CanvasNote, type NotePatch, type RelationEnd } from '@workspace/document/contract'
 import { useDocument } from '../../../document'
 import { relationEndAttribute, RelationCanvasProvider, RelationPort, useRelationUi } from '../../../../workspace/relations'
-import { useWorktreeColor } from '../../../../workspace/repository'
+import { showColorMenu, useWorktreeColor } from '../../../../workspace/repository'
 import { NodeResizeOverlay } from '../NodeResizeOverlay'
 import { NODE_CORNER_RADIUS } from '../constants'
 import { FRAME_SHADOW } from '../emphasis'
 import { useCanvasViewStore } from '../context'
 import { endEditing, itemKey, pressesItem, startItemMove, startItemResize, useItemEditing, useItemGesture, useItemMenu, useLiveItemRect } from './gesture'
-import { showItemMenu } from './itemMenu'
 
 const NOTE_MIN = { width: 120, height: 60 }
 
@@ -51,6 +50,11 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
   }, [store, canvasId, note.id, note.rect, patch])
 
   const commitText = useCallback((text: string) => {
+    // Too long to keep: stays in the field, so nothing written is lost.
+    if (text.length > MAX_NOTE_TEXT && useItemGesture.getState().editing?.id === note.id) {
+      clientUi().showError(`A note holds up to ${MAX_NOTE_TEXT.toLocaleString()} characters. Shorten it to save it`)
+      return
+    }
     if (endEditing('note', note.id) && text !== note.text) patch({ text })
   }, [note.text, note.id, patch])
 
@@ -58,7 +62,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
     const doc = documentStoreFor(workspaceId)?.getSnapshot()
     const states = peekAgentPanels(workspaceId)
     const agents = notePanels(workspaceId, canvasId, note.id).filter((id) => states[id]?.present)
-    const picked = await showItemMenu((swatches) => [
+    const picked = await showColorMenu((swatches) => [
       { id: 'edit', label: 'Edit' },
       {
         id: 'send',
@@ -70,7 +74,7 @@ function Note({ workspaceId, canvasId, note }: LayerProps & { note: CanvasNote }
       swatches,
       { type: 'separator' },
       { id: 'remove', label: 'Remove Note' },
-    ], { label: 'Note menu', color: note.color, onColor: (color) => patch({ color }) })
+    ], { label: 'Note menu', color: note.color, onColor: (color) => patch({ color }), clearable: true })
     if (!picked) return
     if (picked === 'edit') useItemGesture.getState().setEditing({ kind: 'note', id: note.id })
     else if (picked === 'remove') removeNote(workspaceId, canvasId, note.id)

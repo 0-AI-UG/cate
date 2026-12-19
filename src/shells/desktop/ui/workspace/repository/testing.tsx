@@ -60,7 +60,7 @@ export function fakeVcs(statusFor: (cwd: string) => Partial<RepoStatus> | null |
     worktreeRemove: resolved({}),
     worktreePrune: resolved({ output: '', removed: [] }),
     worktreeStatus: resolved(null),
-    defaultBase: resolved('origin/main'),
+    worktreeList: resolved([{ path: '/repo', branch: 'main', isBare: false, isCurrent: true }]),
     worktreeUpdateFrom: resolved({ ok: true, result: null }),
     worktreeMergeTo: resolved({ ok: true, result: null }),
     createPr: resolved({ ok: true, created: true, url: 'https://github.com/o/r/pull/1' }),

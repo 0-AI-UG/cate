@@ -62,9 +62,11 @@ export {
   activeCanvasId,
   placePanelOnCanvas,
 } from './access'
-export { addCanvasArea, addCanvasNote, addCanvasSkill } from './items/create'
-export { createPanelOnCanvas, placeOnCanvas, inheritedCheckout, type CanvasCreateOptions, type CanvasPlaceOptions } from './actions'
-export { canvasAtPoint, canvasContainerFor, type CanvasAtPoint } from './parts/dom'
+export { addCanvasArea, addCanvasNote } from './items/create'
+export { beginSkillDrag } from './items/skillDrag'
+export { beginNewPanelDrag } from './newPanelDrag'
+export { createPanelOnCanvas, openFileOnCanvas, placeOnCanvas, inheritedCheckout, type CanvasCreateOptions, type CanvasPlaceOptions } from './actions'
+export { canvasContainerFor } from './parts/dom'
 export { isMouseWheel, type WheelLike } from './parts/wheelIntent'
 export { createCanvasE2E, type CanvasE2E } from './e2e'
 export { installCanvasRelationHost } from './relations'

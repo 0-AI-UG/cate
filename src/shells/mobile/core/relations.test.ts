@@ -54,4 +54,26 @@ describe('a panel\'s part in relations', () => {
     expect(relationFieldsOf(doc, doc.panels.b, true)).toMatchObject({ connected: [{ end: { kind: 'panel', id: 'a' }, title: 'a', direct: true }], flowsTo: [] })
     expect(relationFieldsOf(doc, doc.panels.a, false)).toMatchObject({ connected: [], flowsTo: [] })
   })
+
+  it('names a note by its first line, what comes through an area as not direct, and leaves out an empty note', () => {
+    registerPanelDefinitions(PANEL_DEFINITIONS)
+    const rect = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+    const port = { kind: 'area' as const, id: 'ar', port: 'in' as const }
+    const base = docWith(true)
+    const doc: WorkspaceDocument = {
+      ...base,
+      canvases: { c: { ...base.canvases.c, skills: {}, areas: { ar: { id: 'ar', title: '', rect } }, notes: { n: { id: 'n', text: '\nUse pnpm\nnot npm', rect }, empty: { id: 'empty', text: ' ', rect } } } },
+      relations: {
+        n: { id: 'n', from: { kind: 'note', id: 'n' }, to: { kind: 'panel', id: 'b' } },
+        empty: { id: 'empty', from: { kind: 'note', id: 'empty' }, to: { kind: 'panel', id: 'b' } },
+        a: { id: 'a', from: { kind: 'panel', id: 'a' }, to: port },
+        through: { id: 'through', from: port, to: { kind: 'panel', id: 'b' } },
+      },
+    }
+    expect(relationFieldsOf(doc, doc.panels.b, true).connected).toEqual([
+      { end: { kind: 'note', id: 'n' }, title: 'Use pnpm', direct: true },
+      { end: { kind: 'panel', id: 'a' }, title: 'a', direct: false },
+    ])
+    expect(relationFieldsOf(doc, doc.panels.a, true).flowsTo).toEqual(['b'])
+  })
 })

@@ -145,7 +145,7 @@ describe('DockView', () => {
     const stop = registerDockActions()
     const confirm = vi.fn().mockResolvedValue(false)
     installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue('closeOtherTabs'), confirm })
-    act(() => ws.remote({ kind: 'addPanel', record: { id: 'p4', type: 'terminal', title: '', fields: {} }, at: { to: 'window', ...main } }))
+    act(() => ws.remote({ kind: 'addPanel', record: { id: 'p4', type: 'terminal', title: '', fields: {} }, at: { to: 'window', ...main, after: 'p2' } }))
     renderDock()
     await act(async () => { tab('p2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
     expect(confirm).toHaveBeenCalledWith('Close 2 panels?')

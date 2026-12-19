@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import type { PatchHistory } from '@workspace/repository/runtime'
 import { parseReviewPatch } from '@workspace/repository/contract'
+import { createRevisionWriter, type RevisionWriter } from '@kernel/state/contract'
 import { writeJsonAtomic, writeJsonExclusive } from '@kernel/state/node'
 import {
   AGENT_HOOK_SPECS,
@@ -50,7 +51,7 @@ interface Span {
   end?: number
 }
 
-/** Linux stamps files with the time of its last clock tick, so a ctime can be
+/** Spans are timed in whole milliseconds (rounded down), ctimes finer. Linux stamps files with the time of its last clock tick, so a ctime can be
  *  this much older than the write (ms, for the slowest usual tick). */
 const CTIME_LAG = process.platform === 'linux' ? 10 : 0
 
@@ -59,8 +60,9 @@ const CTIME_LAG = process.platform === 'linux' ? 10 : 0
  * When a span ends or a call completes, the checkout is snapshotted (`PatchHistory.snapshot`, its
  * Git state kept in the folder's `git/`), and every changed file goes to the
  * spans whose time contains its ctime, so shell commands count like edit
- * tools. A file written while several spans were open goes to each of them,
- * marked `ambiguous`. Records hold patches only, never prompts or tool
+ * tools. A file written while several agents' spans were open goes to each
+ * agent, marked `ambiguous`; of one agent's overlapping spans (a subagent's
+ * call inside the call that started it) the latest has it. Records hold patches only, never prompts or tool
  * output; each publishes a unique file. Only this store updates its commit
  * attribution or removes verified reverts; patches are never duplicated as hunks.
  */
@@ -73,7 +75,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
   const terminals = new Map<string, AgentChangeTerminal>()
   const turns = new Map<string, string>()
   const spans = new Map<string, Span[]>()
-  const captures = new Map<string, { again: boolean; done: Promise<void> }>()
+  const captures = new Map<string, RevisionWriter>()
   const snapshotAt = new Map<string, number>()
   // Wall time, as file ctimes are, but strictly increasing, so spans and
   // snapshots are ordered as they happened even within one millisecond.
@@ -119,7 +121,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
   }
   const readChanges = async (cwd: string): Promise<StoredChangesSnapshot> => {
     cwd = canonical(cwd)
-    await captures.get(cwd)?.done
+    await captures.get(cwd)?.flush()
     await Promise.all(queues.get(cwd) ?? [])
     const folder = folderFor(cwd)
     const stamp = await stat(folder).then((s) => `${s.mtimeMs}:${s.ctimeMs}`, (error: NodeJS.ErrnoException) => {
@@ -196,9 +198,11 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
       const snapshot = await task
       // Review waits for the latest edits. The badge only needs this refresh's
       // edits and will get another notification for anything saved during it.
-      if (version < (throughVersion ?? versions.get(cwd) ?? 0)) {
+      // Only edits saved by now count, or busy agents would keep it waiting.
+      const wanted = throughVersion ?? versions.get(cwd) ?? 0
+      if (version < wanted) {
         if (reading.get(cwd) === current) reading.delete(cwd)
-        return readShared(cwd, knownRevision, throughVersion)
+        return readShared(cwd, knownRevision, wanted)
       }
       return knownRevision === snapshot.revision ? { revision: snapshot.revision } : snapshot
     } finally { if (reading.get(cwd) === current) reading.delete(cwd) }
@@ -208,18 +212,22 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
   const captureOnce = async (cwd: string): Promise<void> => {
     if (!history) return
     const startedAt = now()
-    const since = snapshotAt.get(cwd) ?? startedAt
-    let patch: string
-    try { patch = await history.snapshot(cwd, path.join(folderFor(cwd), 'git')) } catch (error) { onError?.(error); return }
+    const since = snapshotAt.get(cwd)
+    const patch = await history.snapshot(cwd, path.join(folderFor(cwd), 'git'))
+    // The snapshot holds what was written while it ran, too.
+    const finishedAt = now()
     snapshotAt.set(cwd, startedAt)
     const open = spans.get(cwd) ?? []
     const owned = new Map<Span, AgentChangedFile[]>()
     for (const file of filesFromPatch(cwd, patch)) {
       const changedAt = await lstat(path.join(cwd, file.path)).then((s) => s.ctimeMs, () => undefined)
-      // A deleted file, or one written again since, is known only to have
-      // changed between the two snapshots.
-      const [from, to] = changedAt !== undefined && changedAt <= startedAt ? [changedAt, changedAt + CTIME_LAG] : [since, startedAt]
-      const owners = open.filter((span) => span.start <= to && (span.end ?? Infinity) >= from)
+      const isOld = since !== undefined && changedAt !== undefined && changedAt + CTIME_LAG < since
+      // A deleted file, one written again since, or one whose folder was
+      // moved (its own ctime is older) is known only to have changed between
+      // the two snapshots.
+      const [from, to] = changedAt !== undefined && changedAt <= finishedAt && !isOld ? [Math.floor(changedAt), changedAt + CTIME_LAG] : [since ?? startedAt, finishedAt]
+      // Spans are in the order they started, so the latest of a terminal's agent stays.
+      const owners = [...new Map(open.filter((span) => span.start <= to && (span.end ?? Infinity) >= from).map((span) => [span.terminalId, span])).values()]
       for (const span of owners) owned.set(span, [...owned.get(span) ?? [], owners.length > 1 ? { ...file, ambiguous: true } : file])
     }
     spans.set(cwd, open.filter((span) => span.end === undefined || span.end >= startedAt))
@@ -237,15 +245,20 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
     if (owned.size) notify(cwd)
   }
   /** One capture at a time per checkout; a request during one runs another after it. */
-  const capture = (cwd: string): Promise<void> => {
-    const running = captures.get(cwd)
-    if (running) { running.again = true; return running.done }
-    const state = { again: true, done: Promise.resolve() }
-    state.done = (async () => {
-      while (state.again) { state.again = false; await captureOnce(cwd) }
-    })().finally(() => captures.delete(cwd))
-    captures.set(cwd, state)
-    return state.done
+  const capture = (cwd: string): void => {
+    let writer = captures.get(cwd)
+    if (!writer) {
+      writer = createRevisionWriter(() => captureOnce(cwd).catch((error) => onError?.(error)))
+      captures.set(cwd, writer)
+    }
+    writer.markDirty()
+    void writer.flush()
+  }
+  /** What ran in a terminal is gone and writes nothing more: its open spans end. */
+  const endSpans = (terminalId: string, cwd: string) => {
+    const open = spans.get(cwd)?.filter((span) => span.terminalId === terminalId && span.end === undefined) ?? []
+    for (const span of open) span.end = now()
+    if (open.length) capture(cwd)
   }
 
   return {
@@ -255,15 +268,17 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
       const cwd = canonical(terminal.cwd)
       terminals.set(terminalId, { ...terminal, cwd })
       // The first snapshot is the baseline the terminal's writes are told from.
-      void capture(cwd)
+      capture(cwd)
     },
     unregisterTerminal(terminalId: string) {
       const terminal = terminals.get(terminalId)
       terminals.delete(terminalId)
-      // A terminal that is gone writes nothing more: its open spans end.
-      const open = terminal ? spans.get(terminal.cwd)?.filter((span) => span.terminalId === terminalId && span.end === undefined) ?? [] : []
-      for (const span of open) span.end = now()
-      if (open.length) void capture(terminal!.cwd)
+      if (terminal) endSpans(terminalId, terminal.cwd)
+    },
+    /** The agent in a terminal quit; not every CLI's hooks say so. */
+    agentGone(terminalId: string) {
+      const terminal = terminals.get(terminalId)
+      if (terminal) endSpans(terminalId, terminal.cwd)
     },
     list,
     async listForTotals(cwd: string) {
@@ -304,7 +319,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
         if (!explicitTurn || !turns.has(session) || turns.get(session) === explicitTurn) turns.delete(session)
         close((span) => span.session === session)
       }
-      if (snapshot) void capture(terminal.cwd)
+      if (snapshot) capture(terminal.cwd)
     },
   }
 }

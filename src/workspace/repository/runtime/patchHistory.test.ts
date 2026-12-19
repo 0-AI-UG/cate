@@ -187,3 +187,34 @@ it('has nothing to snapshot outside a Git checkout', async () => {
   const history = createPatchHistory({ read: async (dir, args, env) => (await exec('git', args, { cwd: plain, env: { ...process.env, ...env, GIT_CEILING_DIRECTORIES: path.dirname(plain) } })).stdout })
   try { expect(await history.snapshot(plain, path.join(plain, 'state'))).toBe('') } finally { await rm(plain, { recursive: true, force: true }) }
 })
+
+it('keeps what changed for the next snapshot when a diff fails, and reads past the person\'s diff settings', async () => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'cate-snapshot-'))
+  let fail = false
+  const history = createPatchHistory({ read: async (_cwd, args, env) => {
+    if (fail && args.includes('diff')) throw new Error('timed out')
+    return (await exec('git', args, { cwd, env: { ...process.env, ...env } })).stdout
+  } })
+  try {
+    await git('config', 'diff.noprefix', 'true')
+    await history.snapshot(cwd, state)
+    await mkdir(path.join(cwd, 'b'))
+    await writeFile(path.join(cwd, 'b', 'z.txt'), 'z\n')
+    fail = true
+    await expect(history.snapshot(cwd, state)).rejects.toThrow('timed out')
+    fail = false
+    expect((await history.snapshot(cwd, state)).match(/^diff --git .*$/gm)).toEqual(['diff --git a/b/z.txt b/b/z.txt'])
+  } finally { await rm(state, { recursive: true, force: true }) }
+})
+
+it('only names the files of a diff too large as a whole', async () => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'cate-snapshot-'))
+  const history = createPatchHistory({ read: async (_cwd, args, env) => (await exec('git', args, { cwd, env: { ...process.env, ...env }, maxBuffer: 10_000 })).stdout })
+  try {
+    await history.snapshot(cwd, state)
+    for (const name of ['one.txt', 'two.txt']) await writeFile(path.join(cwd, name), 'line\n'.repeat(2000))
+    const patch = await history.snapshot(cwd, state)
+    expect(patch.match(/^diff --git .*$/gm)).toHaveLength(2)
+    expect(patch).not.toContain('+line')
+  } finally { await rm(state, { recursive: true, force: true }) }
+})

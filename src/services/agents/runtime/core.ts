@@ -30,7 +30,7 @@ import { createSettledAgentPanels, type SettledAgentPanels } from './settle'
 import type { NotificationEvent } from '@workspace/notifications/contract'
 import { createAgentConversations, type AgentConversations } from './conversations'
 import { createAgentPrompts, type AgentPrompts } from './prompts'
-import type { ConversationLog } from './sessions/conversationLog'
+import { createConversationLog, type ConversationLog } from './sessions/conversationLog'
 import { createPromptContext, type AgentsDocument, type PromptContext, type PromptSkills } from './promptContext'
 
 export interface TrustGate {
@@ -173,6 +173,14 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     onChangeError: (error) => deps.log?.warn('could not capture agent edits', error),
   })
   const notifications = { publish: (event: NotificationEvent) => deps.notify(event) }
+  /** The conversations prompt context reads, so each is parsed on from where
+   *  the last prompt left it; gone with the conversation or its agent. */
+  const contextLogs = new Map<string, ConversationLog>()
+  const contextLog = (panelId: string): ConversationLog => {
+    const log = contextLogs.get(panelId) ?? createConversationLog()
+    contextLogs.set(panelId, log)
+    return log
+  }
   const promptContext = createPromptContext({
     document: deps.document,
     relationsEnabled: () => deps.settings.panelRelationsEnabled(),
@@ -182,13 +190,15 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     agent: (panelId) => {
       const state = terminals.state(panelId)
       return state?.present && state.agentName
-        ? { name: state.agentName, conversation: async () => (await terminals.conversation(panelId))?.messages ?? null }
+        ? { name: state.agentName, conversation: async () => (await terminals.conversation(panelId, contextLog(panelId)))?.messages ?? null }
         : null
     },
     flushConnected: deps.flushConnected,
   })
   const base: AgentsBase = { root: deps.root, settings: deps.settings, document: deps.document, hooks, presence, notifications, promptContext }
   const terminals = createTerminals(base)
+  terminals.onConversationReset((panelId) => { contextLogs.delete(panelId) })
+  terminals.onChange((panelId) => { if (!terminals.state(panelId)?.present) contextLogs.delete(panelId) })
   const lineTotals = createChangedLineTotals({
     read: async (checkout) => (await hooks.listChangesForTotals(checkout)).map(resolve),
     onChange: (panelIds) => { for (const panelId of panelIds) panels.refresh(panelId) },

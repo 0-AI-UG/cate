@@ -45,6 +45,7 @@ import { createUiStateStore, installUiState, TELEMETRY_NOTICE_VERSION } from '..
 import { stoppingWorkspaces, type WorkspaceList } from '@client/workspaces'
 import { installEditorSettings } from '../ui/panels/editor'
 import { installTerminalViewSettings } from '../ui/panels/terminal'
+import { MAIN_WINDOW } from '@workspace/document/contract'
 import { RUNTIME_BUILD } from '@runtime/daemon/contract'
 import type { BrowserPageBridge } from '@services/browser/contract'
 import type { BootSnapshot, DesktopApi, DesktopAppInfo } from '../contract'
@@ -135,6 +136,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     device: info.device,
     features: info.features,
     deviceStore: device,
+    windowId: window.kind === 'detached' ? window.windowId : MAIN_WINDOW,
     transports,
     version: info.version,
     build: RUNTIME_BUILD,

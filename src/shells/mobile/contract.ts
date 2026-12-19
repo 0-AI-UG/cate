@@ -778,7 +778,10 @@ export interface MobileCoreMethods {
   'canvas.updateArea': { params: { workspaceId: string; canvasId: string; areaId: string; title?: string; color?: string | null; worktreeId?: string | null }; result: boolean }
   /** Moves an area to `origin` with what it holds, as one undo step. */
   'canvas.moveArea': { params: { workspaceId: string; canvasId: string; areaId: string; origin: Point }; result: boolean }
-  'canvas.removeArea': { params: { workspaceId: string; canvasId: string; areaId: string }; result: boolean }
+  /** Removes an area, with `contents` what is in it too (`holds`): its panels
+   *  close as `panel.remove` does, so the core may ask (`app.confirm`). False
+   *  when a panel stays, and with it everything. */
+  'canvas.removeArea': { params: { workspaceId: string; canvasId: string; areaId: string; contents: boolean }; result: boolean }
   /** Opens the area's recorded edits in a new review (`openAreaChanges`);
    *  its panel id, or null. */
   'canvas.reviewArea': { params: { workspaceId: string; areaId: string }; result: string | null }

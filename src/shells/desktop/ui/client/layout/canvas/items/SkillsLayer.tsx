@@ -7,21 +7,20 @@ import React, { useCallback, useMemo } from 'react'
 import { Puzzle, RefreshCw } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import { tryRuntimeFor } from '@kernel/rpc/client'
-import { openLink, removeSkill, updateSkill } from '@client/host'
+import { removeSkill, updateSkill } from '@client/host'
 import { relationEndKey, type CanvasSkill, type RelationEnd, type SkillPatch } from '@workspace/document/contract'
 import { skillToReinstall } from '@workspace/skills/contract'
 import { installSkill } from '@workspace/skills/client'
 import { IconButton, Spinner } from '../../../../kernel/interaction'
 import { useDocument } from '../../../document'
 import { relationEndAttribute, RelationCanvasProvider, RelationPort, useRelationUi } from '../../../../workspace/relations'
-import { useWorktreeColor } from '../../../../workspace/repository'
+import { showColorMenu, useWorktreeColor } from '../../../../workspace/repository'
 import { useWorkspaceSkills } from '../../../../workspace/skills'
-import { createPanelOnCanvas } from '../actions'
+import { openFileOnCanvas } from '../actions'
 import { NODE_CORNER_RADIUS } from '../constants'
 import { FRAME_SHADOW } from '../emphasis'
 import { useCanvasViewStore } from '../context'
 import { itemKey, pressesItem, startItemMove, useItemMenu, useLiveItemRect } from './gesture'
-import { showItemMenu } from './itemMenu'
 
 interface LayerProps {
   workspaceId: string
@@ -57,7 +56,7 @@ function Skill({ workspaceId, canvasId, item }: LayerProps & { item: CanvasSkill
   }, [store, canvasId, item.id, item.rect, patch])
 
   const open = useCallback(() => {
-    if (path) void openLink(workspaceId, { kind: 'file', path }, { place: (type, options) => createPanelOnCanvas(workspaceId, canvasId, type, options) })
+    if (path) openFileOnCanvas(workspaceId, canvasId, path)
   }, [workspaceId, canvasId, path])
 
   const reinstall = useCallback(async () => {
@@ -65,17 +64,17 @@ function Skill({ workspaceId, canvasId, item }: LayerProps & { item: CanvasSkill
     const index = skill?.source ? [] : await tryRuntimeFor(workspaceId)?.skills.index({}).catch(() => []) ?? []
     const from = skillToReinstall(item.name, skill, index)
     if (from) installSkill(workspaceId, from)
-    else clientUi().showError(`Could not tell where ${item.name} comes from. Pick it from Skills in the canvas toolbar.`)
+    else clientUi().showError(`Could not tell where ${item.name} comes from. Add it from Skills in the canvas toolbar.`)
   }, [workspaceId, item.name, skill])
 
   const showSkillMenu = useCallback(async () => {
-    const picked = await showItemMenu((swatches) => [
+    const picked = await showColorMenu((swatches) => [
       absent ? { id: 'install', label: 'Install Again' } : { id: 'open', label: 'Open SKILL.md', enabled: !!path },
       { type: 'separator' },
       swatches,
       { type: 'separator' },
       { id: 'remove', label: 'Remove from Canvas' },
-    ], { label: 'Skill menu', color: item.color, onColor: (color) => patch({ color }) })
+    ], { label: 'Skill menu', color: item.color, onColor: (color) => patch({ color }), clearable: true })
     if (picked === 'open') open()
     else if (picked === 'install') void reinstall()
     else if (picked === 'remove') removeSkill(workspaceId, canvasId, item.id)

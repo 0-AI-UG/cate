@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { entry, installFakeSkills, workspaceSkill } from '../../../test/skillsRuntime'
 import { installMockClientUi } from '../../../test/clientUi'
-import { droppedSkill, ensureSkill, installSkill, pickedFromCatalog, pickedFromWorkspace, skillDragData, subscribeWorkspaceSkills, workspaceSkills } from '.'
+import { ensureSkill, installSkill, pickedFromCatalog, pickedFromWorkspace, subscribeWorkspaceSkills, workspaceSkills } from '.'
 
 let fake: ReturnType<typeof installFakeSkills>
 let ui: ReturnType<typeof installMockClientUi>
@@ -48,11 +48,4 @@ it('says why an update failed; a failed install shows on the skill', async () =>
   installSkill('ws', { id: id!, name, description, source: source! })
   await settle()
   expect(ui.showError).not.toHaveBeenCalled()
-})
-
-it('carries a skill through a drag within its workspace', () => {
-  const picked = pickedFromCatalog(entry('cat/pdf', 'owner/repo', { name: 'PDF' }))
-  expect(droppedSkill('ws', skillDragData('ws', picked))).toEqual(picked)
-  expect(droppedSkill('other', skillDragData('ws', picked))).toBeNull()
-  expect(droppedSkill('ws', 'nonsense')).toBeNull()
 })

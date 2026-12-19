@@ -4,18 +4,15 @@
 // Draws nothing: the panel's own view shows it (the terminal's agent overlay).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { findNote, findSkill, panelEnd, relationEndKey, type PanelRecord } from '@workspace/document/contract'
-import { contextFlow, flowPanels, panelReference, relationContextMode, type FlowEnd, type RelationContextMode } from '@workspace/relations/contract'
+import { panelEnd, type PanelRecord } from '@workspace/document/contract'
+import { contextFlow, flowDocument, flowPanels, flowSources, panelReference, relationContextMode, type FlowSource, type RelationContextMode } from '@workspace/relations/contract'
 import { disconnectSource, setRelationContextMode } from './actions'
 import { relationRoleOf, useRelationCanvases, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
 
 /** A panel, note or skill whose context flows to the panel; `direct`: by a line of
  *  its own, which can be removed here, not through an area. */
-export interface ConnectedEnd extends FlowEnd {
-  key: string
-  content: { panel: PanelRecord } | { note: string } | { skill: string }
-}
+export type ConnectedEnd = FlowSource
 
 export interface PanelConnectionsState {
   /** What flows to the panel (what its context holds), in walk order; empty
@@ -50,24 +47,7 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   const canvases = useRelationCanvases(workspaceId)
   const connected = useMemo(() => {
     if (!enabled) return []
-    /** Null for a panel that is gone and for an empty note. */
-    const contentOf = (end: FlowEnd['end']): ConnectedEnd['content'] | null => {
-      switch (end.kind) {
-        case 'panel': return records[end.id] ? { panel: records[end.id] } : null
-        case 'note': {
-          const text = findNote({ canvases }, end.id)?.text.trim()
-          return text ? { note: text } : null
-        }
-        case 'skill': {
-          const skill = findSkill({ canvases }, end.id)
-          return skill && { skill: skill.name }
-        }
-      }
-    }
-    const ends = contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in').ends.flatMap((source): ConnectedEnd[] => {
-      const content = contentOf(source.end)
-      return content ? [{ ...source, key: relationEndKey(source.end), content }] : []
-    })
+    const ends = flowSources(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in'), flowDocument({ panels: records, canvases }))
     // The same skill placed twice reaches the agent once: one chip, with a
     // line of its own before one through an area.
     const skillOf = ({ content }: ConnectedEnd) => ('skill' in content ? content.skill : null)

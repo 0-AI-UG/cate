@@ -5,7 +5,7 @@
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Pencil, X } from 'lucide-react'
-import { AttachedFlyout, FloatingLayer, MEDIA_BADGE, Tooltip, useHoverIntent } from '../../../kernel/interaction'
+import { ActionBarFlyout, MEDIA_BADGE, Tooltip, useActionBarFlyout } from '../../../kernel/interaction'
 import { runtimesVersion, subscribeRuntimes, tryRuntimeFor } from '@kernel/rpc/client'
 import { writeFileRefDrag } from '@workspace/files/contract'
 import { screenshotPort, subscribeScreenshotPort, type RecentScreenshot, type ScreenshotPort } from './screenshots'
@@ -109,20 +109,14 @@ export function ScreenshotsButton({ workspaceId, tooltipPlacement = 'top' }: { w
   const port = useScreenshotPort()
   const { screenshots, setScreenshots, dismissed, dismiss } = useRecentScreenshots(port)
   const [viewer, setViewer] = useState<{ screenshots: RecentScreenshot[]; initialIndex: number } | null>(null)
-  const [anchor, setAnchor] = useState<DOMRect | null>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
   const dragged = useRef(false)
   // An annotated copy is readable only while its workspace is open.
   useSyncExternalStore(subscribeRuntimes, runtimesVersion)
-  const hover = useHoverIntent({
-    open: () => setAnchor(current => current ?? buttonRef.current?.getBoundingClientRect() ?? null),
-    close: () => setAnchor(null),
-  })
-  const closeShelf = () => { hover.cancel(); setAnchor(null) }
-
-  if (!port) return null
   const visible = screenshots.filter(screenshot => !dismissed.includes(screenshot.id)
     && (!screenshot.ref || tryRuntimeFor(screenshot.ref.workspaceId)))
+  const flyout = useActionBarFlyout({ enabled: visible.length > 0 })
+
+  if (!port) return null
   const viewerElement = viewer && <ScreenshotViewer port={port} workspaceId={workspaceId} {...viewer} onClose={() => setViewer(null)} onSaved={saved => {
     setScreenshots(current => [saved, ...current.filter(shot => shot.id !== saved.id)].slice(0, 5))
     setViewer(null)
@@ -130,7 +124,7 @@ export function ScreenshotsButton({ workspaceId, tooltipPlacement = 'top' }: { w
   if (!visible.length) return <>{null}{viewerElement}</>
 
   const open = (index: number) => {
-    closeShelf()
+    flyout.close()
     setViewer({ screenshots: visible, initialIndex: index })
   }
   const drag = (event: React.DragEvent, screenshot: RecentScreenshot) => {
@@ -138,19 +132,17 @@ export function ScreenshotsButton({ workspaceId, tooltipPlacement = 'top' }: { w
     startScreenshotDrag(event, port, screenshot)
   }
   const newest = visible[0]
-  const shelf = <ScreenshotShelf screenshots={visible} onOpen={open} onDragStart={drag} onDismiss={dismiss} />
   // The viewer is a sibling, not a child, so its events never reach the hover
   // wrapper; it keeps its place when the stack empties.
   return (
     <>
-    <div className="flex shrink-0" onMouseEnter={hover.enter} onMouseLeave={hover.leave} onDragEnd={closeShelf}>
+    <div {...flyout.trigger} className="flex shrink-0" onDragEnd={flyout.close}>
       <CanvasToolbarButton
-        ref={buttonRef}
         label={visible.length > 1 ? `${visible.length} recent screenshots` : 'Recent screenshot'}
-        active={!!anchor}
-        aria-expanded={!!anchor}
+        active={flyout.open}
+        aria-expanded={flyout.open}
         tooltipPlacement={tooltipPlacement}
-        tooltipSuppressed={!!anchor}
+        tooltipSuppressed={flyout.open}
         draggable
         onPointerDown={() => { dragged.current = false }}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') dragged.current = false }}
@@ -165,27 +157,11 @@ export function ScreenshotsButton({ workspaceId, tooltipPlacement = 'top' }: { w
           <Pencil size={6} strokeWidth={3} />
         </span>}
       </CanvasToolbarButton>
-      {tooltipPlacement === 'top'
-        ? (
-          <AttachedFlyout
-            bar={buttonRef.current?.closest<HTMLElement>('[data-toolbar-card]') ?? buttonRef.current}
-            open={!!anchor}
-            onMouseEnter={hover.cancel}
-            onMouseLeave={hover.leave}
-          >
-            <div onDragEnd={closeShelf}>{shelf}</div>
-          </AttachedFlyout>
-        )
-        : anchor && (
-          <FloatingLayer
-            zIndex={90}
-            onMouseEnter={hover.cancel}
-            onMouseLeave={hover.leave}
-            style={{ right: window.innerWidth - anchor.left, bottom: window.innerHeight - anchor.bottom, paddingRight: 10 }}
-          >
-            <div onDragEnd={closeShelf} className="cate-spawn-flyout w-[232px] rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)]" style={{ transformOrigin: 'bottom right' }}>{shelf}</div>
-          </FloatingLayer>
-        )}
+      <ActionBarFlyout flyout={flyout} width={232}>
+        <div onDragEnd={flyout.close}>
+          <ScreenshotShelf screenshots={visible} onOpen={open} onDragStart={drag} onDismiss={dismiss} />
+        </div>
+      </ActionBarFlyout>
     </div>
     {viewerElement}
     </>

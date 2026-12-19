@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { skillRows, skillSearchTerms, skillSourceUrl, skillToReinstall } from './catalog'
+import { NO_SKILL_FILTER, skillCatalog, skillsByRepo, skillSearchTerms, skillSourceUrl, skillToReinstall } from './catalog'
 import type { SkillEntry, WorkspaceSkill } from './types'
 
 const entry = (id: string, patch: Partial<SkillEntry> = {}): SkillEntry => ({
@@ -9,25 +9,43 @@ const entry = (id: string, patch: Partial<SkillEntry> = {}): SkillEntry => ({
 const here = (name: string, patch: Partial<WorkspaceSkill> = {}): WorkspaceSkill =>
   ({ name, title: name, description: '', state: 'installed', path: `/w/${name}`, ...patch })
 
-describe('skillRows', () => {
-  it('shows each skill once: the workspace\'s, then Cate\'s own and the rest by stars', () => {
-    const index = [entry('b', { stars: 1 }), entry('a', { stars: 5 }), entry('cate', { firstParty: true }), entry('done')]
-    const rows = skillRows(index, [here('done', { id: 'done' }), here('by-hand')], [])
-    expect(rows.workspace.map((s) => s.name)).toEqual(['done', 'by-hand'])
-    expect(rows.catalog.map((e) => e.id)).toEqual(['cate', 'a', 'b'])
+describe('skillCatalog', () => {
+  const ids = (entries: SkillEntry[]) => entries.map((entry) => entry.id)
+
+  it('puts Cate\'s own first, then the rest in the order asked for', () => {
+    const index = [
+      entry('b', { stars: 1, updatedAt: '2026-12-02T00:00:00Z' }),
+      entry('a', { stars: 5, updatedAt: '2026-12-01T00:00:00Z' }),
+      entry('cate', { firstParty: true }),
+    ]
+    expect(ids(skillCatalog(index, [], NO_SKILL_FILTER))).toEqual(['cate', 'a', 'b'])
+    expect(ids(skillCatalog(index, [], { order: 'updated' }))).toEqual(['cate', 'b', 'a'])
+    expect(ids(skillCatalog([...index].reverse(), [], { order: 'name' }))).toEqual(['cate', 'a', 'b'])
   })
 
-  it('puts the skill a search names first', () => {
-    const index = [entry('canvas', { stars: 9, description: 'makes a pdf' }), entry('pdf-tools', { stars: 5 }), entry('pdf', { stars: 1 })]
-    expect(skillRows(index, [], ['pdf']).catalog.map((row) => row.id)).toEqual(['pdf', 'pdf-tools', 'canvas'])
+  it('finds skills by all search terms, the one named first', () => {
+    const index = [entry('canvas', { stars: 9, description: 'makes a pdf' }), entry('pdf-tools', { stars: 5, description: 'Merge PDFs' }), entry('pdf', { stars: 1 })]
+    expect(ids(skillCatalog(index, ['pdf'], NO_SKILL_FILTER))).toEqual(['pdf', 'pdf-tools', 'canvas'])
+    expect(ids(skillCatalog(index, skillSearchTerms('  PDF  merge '), NO_SKILL_FILTER))).toEqual(['pdf-tools'])
   })
 
-  it('filters both by all search terms', () => {
-    const index = [entry('pdf-tools', { description: 'Merge PDFs' }), entry('other')]
-    const rows = skillRows(index, [here('notes'), here('x', { description: 'merge a pdf' })], skillSearchTerms('  PDF  merge '))
-    expect(rows.catalog.map((e) => e.id)).toEqual(['pdf-tools'])
-    expect(rows.workspace.map((s) => s.name)).toEqual(['x'])
+  it('narrows to a repository, recent changes and what is not added', () => {
+    const now = Date.parse('2026-12-19T00:00:00Z')
+    const index = [
+      entry('new', { updatedAt: '2026-12-10T00:00:00Z' }),
+      entry('old', { updatedAt: '2026-01-10T00:00:00Z', source: { repo: 'x/y', ref: 'main', path: '' } }),
+      entry('undated'),
+    ]
+    expect(ids(skillCatalog(index, [], { order: 'stars', repo: 'x/y' }))).toEqual(['old'])
+    expect(ids(skillCatalog(index, [], { order: 'stars', recent: true }, [], now))).toEqual(['new'])
+    expect(ids(skillCatalog(index, [], { order: 'name', hideAdded: true }, [here('new', { id: 'new' })]))).toEqual(['undated', 'old'])
   })
+})
+
+it('groups catalog skills by repository in the order they come', () => {
+  const from = (id: string, repo: string) => entry(id, { source: { repo, ref: 'main', path: id } })
+  const groups = skillsByRepo([from('a', 'o/one'), from('b', 'o/two'), from('c', 'o/one')])
+  expect(groups.map(({ repo, skills }) => [repo, skills.map((skill) => skill.id)])).toEqual([['o/one', ['a', 'c']], ['o/two', ['b']]])
 })
 
 describe('skillToReinstall', () => {

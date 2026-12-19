@@ -194,6 +194,18 @@ describe('terminal agents', () => {
     expect(agents.panels.state('term')?.status).toBe('running')
   })
 
+  it('ends an agent\'s running tool call for its recorded edits when the agent quits', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    const gone = vi.spyOn(agents.hooks, 'changeAgentGone')
+    procTree.nameByPid.set(1, 'codex')
+    terminal.scan('pty-1', 'term', 'codex')
+    await post(env, 'codex', { hook_event_name: 'PreToolUse', session_id: 's', tool_use_id: 'c', tool_name: 'Bash', tool_input: { command: 'sleep 9' }, cwd: root })
+    terminal.scan('pty-1', 'term', 'codex')
+    expect(gone).not.toHaveBeenCalled()
+    procTree.nameByPid.delete(1)
+    await vi.waitFor(() => { terminal.scan('pty-1', 'term'); expect(gone).toHaveBeenCalledWith('pty-1') })
+  })
+
   it('says when Codex does not tell whether it runs the hooks, and holds the prompt without calling it at work', async () => {
     vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
     const trust = vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('unknown')

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createLogger, type Logger } from '@kernel/log/contract'
 import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
+import { removeItemChange, skillPlacements, type DocBatch, type WorkspaceDocument } from '@workspace/document/contract'
 import {
   CATE_CLI_SKILL,
   parseFrontmatter,
@@ -40,6 +41,8 @@ export interface SkillsRuntimeDeps {
   root: string
   dataPaths: { skillSources: string }
   trust: SkillsTrust
+  /** The workspace's canvases: a skill that is uninstalled leaves them. */
+  document: { get(): WorkspaceDocument; apply(op: DocBatch): void }
   /** Agents get the `cate-cli` skill: the CLI is on and the person kept its
    *  instructions on. */
   cliSkillEnabled: () => boolean
@@ -258,6 +261,8 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       }
     },
 
+    /** Removes a skill from the workspace: its files, its row, its copies and
+     *  everywhere the canvases hold it, whoever asked. */
     async uninstall(name: string): Promise<void> {
       trust.requireTrusted()
       if (name === CATE_CLI_SKILL) throw new RpcError('rejected', `${name} comes with Cate and is always there`)
@@ -268,6 +273,8 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       if (known) await installer.uninstall(name)
       else if (!failed) throw new RpcError('gone', `No skill named ${name}`)
       installs.delete(name)
+      const placed = skillPlacements(deps.document.get(), name)
+      if (placed.length) deps.document.apply({ kind: 'batch', changes: placed.map(({ canvasId, id }) => removeItemChange(canvasId, 'skill', id)) })
       await rescan()
       await syncCheckouts()
     },

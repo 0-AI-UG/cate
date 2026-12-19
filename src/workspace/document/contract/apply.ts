@@ -8,21 +8,20 @@ import {
   findDockNode,
   findStack,
   insertTab,
+  moveInDock,
   normalizeRatios,
   removeFromDock,
   setSplitRatios,
   splitBeside,
   splitNeedsNode,
   type DockNode,
-  type DockNodeId,
   type DockStack,
 } from './dock'
-import { CANVAS_ITEM_KEYS, canvasItems, itemsOf } from './items'
+import { CANVAS_ITEM_KEYS, canvasItems, findItem, itemsOf } from './items'
 import type { CanvasDockRef, DocBatch, DocChange, DocOp, OpErrorCode, OpResult, PlaceTarget } from './ops'
 import { opChanges } from './ops'
 import { docIndex, dockOf, placementOf, sameDockRef } from './placement'
 import { liveRelations, relationPairKey, relationProblem } from './relations'
-import { canvasPanelOf } from './selectors'
 import {
   MAIN_WINDOW,
   type DocWindow,
@@ -122,15 +121,14 @@ function setWindowPanels(doc: Doc, windowId: WindowId, panels: PanelId[]): Doc {
 
 /** Take a placed panel out of its window or dock, removing whatever that
  *  empties. */
-function unplace(doc: Doc, panelId: PanelId): { doc: Doc; collapsed: Map<SplitId, DockNodeId> } {
+function unplace(doc: Doc, panelId: PanelId): Doc {
   const placement = placementOf(doc, panelId)
-  if (!placement) return { doc, collapsed: new Map() }
+  if (!placement) return doc
   if (placement.kind === 'window') {
     const panels = doc.windows[placement.windowId].panels.filter((id) => id !== panelId)
-    return { doc: setWindowPanels(doc, placement.windowId, panels), collapsed: new Map() }
+    return setWindowPanels(doc, placement.windowId, panels)
   }
-  const removal = removeFromDock(dockOf(doc, placement.dock)!, panelId)
-  return { doc: setDock(doc, placement.dock, removal.dock), collapsed: removal.collapsed }
+  return setDock(doc, placement.dock, removeFromDock(dockOf(doc, placement.dock)!, panelId).dock)
 }
 
 function idInUse(doc: Doc, id: string): boolean {
@@ -295,7 +293,7 @@ function removePanels(doc: Doc, ids: readonly PanelId[]): Doc {
   next = { ...next, canvases }
   for (const id of removed) {
     const placement = placementOf(next, id)
-    if (placement) next = unplace(next, id).doc
+    if (placement) next = unplace(next, id)
   }
   const panels = { ...next.panels }
   for (const id of removed) delete panels[id]
@@ -315,28 +313,20 @@ function placePanel(doc: Doc, panelId: PanelId, target: PlaceTarget): Doc {
   // is each client's layout.
   if (current?.kind === 'window' && target.to === 'window' && current.windowId === target.windowId
     && (target.after === undefined || target.after === panelId)) return doc
-  // Reordering inside its own stack never empties anything.
-  if (current?.kind === 'node' && target.to === 'stack' && current.stackId === target.stackId && sameDockRef(current.dock, target.dock)) {
-    if (target.after === panelId) return doc
-    return setDock(doc, target.dock, insertTab(dockOf(doc, target.dock)!, target.stackId, panelId, target.after))
+  if (current?.kind === 'node' && (target.to === 'stack' || target.to === 'split') && sameDockRef(current.dock, target.dock)) {
+    const moved = moveInDock(dockOf(doc, target.dock)!, panelId, target, {
+      stack: () => target.to === 'split' ? target.stackId : '',
+      split: (tree) => {
+        if (target.to !== 'split') return ''
+        if (idInUse(setDock(doc, target.dock, tree), target.splitId)) rejected(`split id ${target.splitId} is in use`)
+        return target.splitId
+      },
+    })
+    // Moving out may have removed what the target names (splitting a panel's
+    // one-tab stack beside itself). Then the panel stays where it was.
+    return moved ? setDock(doc, target.dock, moved) : doc
   }
-
-  const { doc: next, collapsed } = unplace(doc, panelId)
-  // Moving out may have removed what the target names (splitting a panel's
-  // one-tab stack beside itself, a node's only panel onto that node). Then
-  // the panel stays where it was.
-  if (target.to === 'stack' || target.to === 'split') {
-    const tree = dockOf(next, target.dock)
-    if (!tree) return doc
-    if (target.to === 'stack' && !findStack(tree, target.stackId)) return doc
-    if (target.to === 'split') {
-      let beside: DockNodeId = target.beside
-      while (collapsed.has(beside)) beside = collapsed.get(beside)!
-      if (!findDockNode(tree, beside)) return doc
-      return placeAt(next, panelId, { ...target, beside })
-    }
-  }
-  return placeAt(next, panelId, target)
+  return placeAt(unplace(doc, panelId), panelId, target)
 }
 
 // --- Containers ------------------------------------------------------------------
@@ -418,9 +408,9 @@ function withItems<K extends CanvasItemKind>(doc: Doc, canvas: CanvasModel, kind
 
 function addItem<K extends CanvasItemKind>(doc: Doc, canvasId: CanvasId, kind: K, item: CanvasItems[K]): Doc {
   const canvas = canvasNamed(doc, canvasId)
-  const items = itemsOf(canvas, kind)
-  if (items[item.id]) rejected(`${kind} id ${item.id} is in use`)
-  return withItems(doc, canvas, kind, { ...items, [item.id]: { ...item } })
+  // On any canvas: relations name an item by its id alone.
+  if (findItem(doc, kind, item.id)) rejected(`${kind} id ${item.id} is in use`)
+  return withItems(doc, canvas, kind, { ...itemsOf(canvas, kind), [item.id]: { ...item } })
 }
 
 /** Patch keys merge one by one; null removes an optional field. */

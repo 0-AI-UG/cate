@@ -31,7 +31,7 @@ function documentWithNodes(): WorkspaceDocument {
     id: 'c',
     nodes: { one: node('one', 0, 'editor'), two: node('two', 700, 'review') },
     areas: { api: { id: 'api', rect: { origin: { x: -100, y: -100 }, size: { width: 3000, height: 800 } }, title: 'API' } },
-    notes: {}, skills: {},
+    notes: { far: { id: 'far', rect: { origin: { x: 9000, y: 0 }, size: { width: 240, height: 160 } }, text: 'hi' } }, skills: {},
   }
   h.canvases = doc.canvases
   return doc
@@ -55,8 +55,10 @@ it('colours each node by its active panel type', () => {
     for (const type of ['editor', 'review']) {
       expect(colors.some((style) => style.includes(`var(--panel-${type}, var(--surface-4))`))).toBe(true)
     }
-    // Areas show as outlines behind the nodes.
-    expect(host.querySelector('[data-minimap-area="api"]')).not.toBeNull()
+    // Areas and notes show behind the nodes, and the map reaches them.
+    expect(host.querySelector('[data-minimap-item="area"]')).not.toBeNull()
+    const far = host.querySelector<HTMLElement>('[data-minimap-item="note"]')!
+    expect(parseFloat(far.style.left) + parseFloat(far.style.width)).toBeLessThanOrEqual(172)
   } finally {
     act(() => root.unmount())
     store.getState().dispose()

@@ -1,11 +1,12 @@
 // Where a new panel goes when its options name no explicit target. One rule
 // for the runtime's panel factory and client-side creation. Pure.
 
-import { findFreePosition, nudgeToFree } from '@workspace/canvas/contract'
+import { newNodeRect } from '@workspace/canvas/contract'
 import {
   MAIN_WINDOW,
   areaWorktreeAt,
   canvasPanelOf,
+  canvasSpace,
   placementOf,
   type PlaceTarget,
   type WorkspaceDocument,
@@ -26,9 +27,9 @@ export function settleNewPanel<O extends PanelPlacementOptions & { worktreeId?: 
   return { ...options, at, ...(worktreeId ? { worktreeId } : {}) }
 }
 
-/** Next to `near` (on its canvas, onto the canvas it shows, or into its
- *  window), else the main window. Where it shows in a window is each
- *  client's layout: the creating client puts it after `near`. */
+/** Next to `near`, else the main window: at the spot recommended first on its
+ *  canvas (or the canvas it shows), or right after it in its window. One rule
+ *  for a panel a person opens and one an agent does. */
 export function placeTargetFor(
   doc: WorkspaceDocument,
   definition: AnyPanelDefinition,
@@ -42,10 +43,8 @@ export function placeTargetFor(
     const canvas = doc.canvases[canvasId]
     if (!canvas || !definition.canLiveOnCanvas) return null
     const size = placement.size ?? definition.defaultSize
-    const origin = placement.position
-      ? placement.exact ? placement.position : nudgeToFree(canvas.nodes, size, placement.position)
-      : findFreePosition(canvas.nodes, beside, size)
-    return { to: 'canvas', canvasId: canvas.id, nodeId: makeId(), stackId: makeId(), rect: { origin, size } }
+    const rect = newNodeRect(canvasSpace(canvas), size, { besideId: beside, position: placement.position, exact: placement.exact })
+    return { to: 'canvas', canvasId: canvas.id, nodeId: makeId(), stackId: makeId(), rect }
   }
   // A canvas panel as `near` means "on that canvas".
   if (nearRecord?.canvasId) {
@@ -59,8 +58,8 @@ export function placeTargetFor(
     // A panel that cannot sit on a canvas goes into the canvas panel's window.
     const host = canvasPanelOf(doc, near.dock.canvasId)
     const hostPlacement = host ? placementOf(doc, host.id) : null
-    if (hostPlacement?.kind === 'window') return { to: 'window', windowId: hostPlacement.windowId }
+    if (hostPlacement?.kind === 'window') return { to: 'window', windowId: hostPlacement.windowId, after: host!.id }
   }
-  if (near?.kind === 'window') return { to: 'window', windowId: near.windowId }
+  if (near?.kind === 'window') return { to: 'window', windowId: near.windowId, after: nearId }
   return { to: 'window', windowId: MAIN_WINDOW }
 }

@@ -32,8 +32,8 @@ export interface AgentChangedFile {
   hunks: GitDiffHunk[]
   additions: number
   deletions: number
-  /** Fragments do not claim absolute file line numbers or a complete patch. */
-  coverage: 'patch' | 'fragment' | 'unavailable'
+  /** `unavailable`: changed, but its lines are unknown (binary, or too large). */
+  coverage: 'patch' | 'unavailable'
   /** Written while another agent's span was open too, so it is recorded for
    *  each of them. */
   ambiguous?: true

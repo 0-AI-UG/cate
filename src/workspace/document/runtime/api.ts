@@ -2,7 +2,7 @@
 // records. Creating a panel and asking sessions before a close belong to the
 // panel framework, a higher layer, so the composition root passes them in.
 
-import { areaOfRect, findFreePosition, type Box, type Point, type Size } from '@workspace/canvas/contract'
+import { areaOfRect, findFreePosition, type Point, type Size } from '@workspace/canvas/contract'
 import { randomUUID } from 'node:crypto'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { ApiRouter } from '@kernel/api/runtime'
@@ -13,6 +13,7 @@ import {
   NOTE_SIZE,
   SKILL_SIZE,
   canvasNodeOf,
+  canvasSpace,
   removalSet,
   renamePanelChange,
   type CanvasModel,
@@ -77,8 +78,7 @@ function callerCanvas(doc: WorkspaceDocument, panelId: PanelId | undefined): Can
  *  items. */
 function besideCaller(doc: WorkspaceDocument, canvas: CanvasModel, panelId: PanelId | undefined, size: Size): Point {
   const at = panelId ? canvasNodeOf(doc, panelId) : null
-  const boxes: Record<string, Box> = { ...canvas.nodes, ...canvas.notes, ...canvas.skills }
-  return findFreePosition(boxes, at?.node.id ?? null, size)
+  return findFreePosition(canvasSpace(canvas), at?.node.id ?? null, size)
 }
 
 /** A note or a skill on the canvas by id or unique id prefix. */

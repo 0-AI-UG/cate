@@ -13,6 +13,7 @@ import { isMouseWheel, type WheelLike } from './parts/wheelIntent'
 import { acquireBodyClass, releaseBodyClass } from '../drag'
 import { zoomEaseForElapsed } from './parts/zoomAnimation'
 import { useCanvasUi } from './uiState'
+import { CANVAS_ITEM_MENU, useItemGesture } from './items/gesture'
 
 // How many pixels the mouse must move before a right-click becomes a drag
 const RIGHT_CLICK_DRAG_THRESHOLD = 4
@@ -45,10 +46,6 @@ interface CanvasInteractionHandlers {
   canvasContextMenu: CanvasContextMenuState | null
   closeCanvasContextMenu: () => void
 }
-
-/** Sent to a `[data-canvas-item]` element (an area header, a note, a skill) that was
- *  right-clicked without dragging. */
-export const CANVAS_ITEM_MENU = 'cate:canvas-item-menu'
 
 export function useCanvasInteraction(
   canvasRef: React.RefObject<HTMLDivElement | null>,
@@ -278,8 +275,9 @@ export function useCanvasInteraction(
       }
       // While a marquee selection is in progress, swallow wheel input. The
       // marquee is anchored in canvas-space; letting the wheel pan/zoom the
-      // world mid-drag would shift the box off the cursor.
-      if (canvasStoreApi.getState().marquee) {
+      // world mid-drag would shift the box off the cursor. An item being moved
+      // follows the pointer the same way.
+      if (canvasStoreApi.getState().marquee || useItemGesture.getState().moving) {
         e.preventDefault()
         return
       }

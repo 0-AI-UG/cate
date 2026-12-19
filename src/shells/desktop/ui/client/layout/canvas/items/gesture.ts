@@ -8,7 +8,6 @@ import { create } from 'zustand'
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { snapToGrid, type Point, type Rect, type Size } from '@workspace/canvas/contract'
 import { pinDocumentCursor } from '../../drag'
-import { CANVAS_ITEM_MENU } from '../useCanvasInteraction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import type { CanvasItemKind } from '@workspace/document/contract'
 import { useCanvasViewStore } from '../context'
@@ -18,6 +17,10 @@ import type { ResizeEdge } from '../parts/resizeEdge'
 import type { CanvasViewStore } from '../store'
 import { canvasSetting } from '../settings'
 import { handToolPanShouldWin } from '../uiState'
+
+/** Sent to a `[data-canvas-item]` element (an area header, a note, a skill)
+ *  that was right-clicked without dragging. */
+export const CANVAS_ITEM_MENU = 'cate:canvas-item-menu'
 
 /** One key per item of a canvas. */
 export const itemKey = (kind: CanvasItemKind, id: string): string => `${kind}:${id}`

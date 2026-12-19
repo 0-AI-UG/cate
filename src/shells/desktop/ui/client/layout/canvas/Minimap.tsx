@@ -1,9 +1,10 @@
-// Bird's-eye overview of every node on the canvas. The viewport rectangle
+// Bird's-eye overview of the nodes and items on the canvas. The viewport rectangle
 // moves imperatively on pan, so panning never re-renders the map.
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useClientState, useDocument } from '../../document'
-import { areaColorKey, type WorkspaceDocument } from '@workspace/document/contract'
+import { boundingRect } from '@workspace/canvas/contract'
+import { areaColorKey, canvasItems, type WorkspaceDocument } from '@workspace/document/contract'
 import { worktreeColor } from '@workspace/repository/contract'
 import { useTheme } from '../../../workspace/repository/colors'
 import { shallowArrayEqual, useCanvasView, useCanvasViewStore } from './context'
@@ -37,15 +38,16 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
   )
   const panels = useDocument(workspaceId, selectPanels)
   const canvasId = useCanvasView((s) => s.canvasId)
-  // Areas as outlines in their colors, behind the nodes (9.3).
+  // Items in their colors, behind the nodes (9.3).
   const theme = useTheme()
-  const areaDoc = useDocument(workspaceId, (d) => d.canvases[canvasId]?.areas)
+  const canvasDoc = useDocument(workspaceId, (d) => d.canvases[canvasId])
   const worktreesDoc = useDocument(workspaceId, (d) => d.worktrees)
-  const areas = useMemo(() => Object.values(areaDoc ?? {}).map((area) => ({
-    id: area.id,
-    rect: area.rect,
-    color: worktreeColor(areaColorKey({ worktrees: worktreesDoc }, area), theme) ?? 'var(--text-muted)',
-  })), [areaDoc, worktreesDoc, theme])
+  const items = useMemo(() => (canvasDoc ? canvasItems(canvasDoc) : []).map(({ kind, item }) => ({
+    kind,
+    id: item.id,
+    rect: item.rect,
+    color: worktreeColor(kind === 'area' ? areaColorKey({ worktrees: worktreesDoc }, item) : item.color, theme) ?? 'var(--text-muted)',
+  })), [canvasDoc, worktreesDoc, theme])
   const activeTabs = useClientState(workspaceId, (s) => s.activeTabs)
   const decorations = usePanelDecorations(workspaceId)
   // The same membership the tab and node tints use, so they never disagree.
@@ -110,19 +112,13 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
     return unsubscribe
   }, [canvasApi])
 
-  const contentBounds = useMemo(() => {
-    const boxes = [...nodeList.map((n) => ({ origin: n.origin, size: n.size })), ...areas.map((a) => a.rect)]
-    if (boxes.length === 0) return null
-    const minX = Math.min(...boxes.map(n => n.origin.x))
-    const minY = Math.min(...boxes.map(n => n.origin.y))
-    const maxX = Math.max(...boxes.map(n => n.origin.x + n.size.width))
-    const maxY = Math.max(...boxes.map(n => n.origin.y + n.size.height))
-    return { minX, minY, maxX, maxY }
-  }, [nodeList, areas])
+  const contentBounds = useMemo(() => boundingRect([...nodeList, ...items.map((item) => item.rect)]), [nodeList, items])
 
   if (!contentBounds) return null
 
-  const { minX, minY, maxX, maxY } = contentBounds
+  const { x: minX, y: minY } = contentBounds.origin
+  const maxX = minX + contentBounds.size.width
+  const maxY = minY + contentBounds.size.height
 
   // Seed world bounds from current offset (used for initial render and re-renders on zoom/node change)
   const seedOffset = canvasApi.getState().viewportOffset
@@ -183,15 +179,15 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
           ...(fade ? { maskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.3) 100%)`, WebkitMaskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.3) 100%)` } : {}),
         }}
       >
-      {areas.map((area) => (
+      {items.map((item) => (
         <div
-          key={area.id}
-          data-minimap-area={area.id}
+          key={`${item.kind}:${item.id}`}
+          data-minimap-item={item.kind}
           style={{
-            position: 'absolute', left: toMiniX(area.rect.origin.x), top: toMiniY(area.rect.origin.y),
-            width: area.rect.size.width * scale, height: area.rect.size.height * scale,
-            border: `1px solid color-mix(in srgb, ${area.color} 60%, transparent)`,
-            background: `color-mix(in srgb, ${area.color} 8%, transparent)`, borderRadius: 2,
+            position: 'absolute', left: toMiniX(item.rect.origin.x), top: toMiniY(item.rect.origin.y),
+            width: item.rect.size.width * scale, height: item.rect.size.height * scale,
+            border: `1px solid color-mix(in srgb, ${item.color} 60%, transparent)`,
+            background: `color-mix(in srgb, ${item.color} 8%, transparent)`, borderRadius: 2,
           }}
         />
       ))}

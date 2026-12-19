@@ -8,155 +8,65 @@
 // missing ones, and git init when the folder is not a repository. The heavy
 // subscriptions live in the popover body, mounted only while the menu is open.
 
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Plus, Check, X } from 'lucide-react'
 import { TriangleAlert as Warning } from 'lucide-react'
 import { Split as ArrowsSplit } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
-import { Button, FloatingLayer, Icon, IconButton, MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MoreButton, POPOVER_SURFACE, Spinner, Tooltip, anchorScale, useDismissableLayer, useFocusWhileShown, useListNavigation, type ListNavigation, type ListRowNavProps } from '../../kernel/interaction'
-import { isLiveWorktree, worktreeColor, type JoinedWorktree } from '@workspace/repository/contract'
+import { ActionBarFlyout, Button, Icon, IconButton, MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MoreButton, Spinner, Tooltip, useActionBarFlyout, useFocusWhileShown, useListNavigation, type ActionBarFlyoutState, type ListNavigation, type ListRowNavProps } from '../../kernel/interaction'
+import { isLiveWorktree, worktreeColor, worktreeLabel, type JoinedWorktree } from '@workspace/repository/contract'
 import { worktreeState, type WorktreeLaunchType } from '@workspace/repository/client'
-import { AttachedFlyout, isTextEntry, useHoverIntent } from '../../kernel/interaction'
 import { useRepositoryUi } from './context'
 import { CreateWorktreeForm } from './CreateWorktreeForm'
 import { useGitStatus } from './gitStatus'
 import { useWorktrees } from './worktrees'
 import { useParallelWork, runWorktreeContextMenu, type CardCallbacks, type WorktreeMenuContext } from './parallelWork'
 import { useWorktreeStatuses, worktreeFact, type WorktreeFact } from './worktreeStatuses'
-import { ColorSwatches } from './ColorSwatches'
 import { useTheme } from './colors'
-
-export interface WorktreeMenuTriggerProps {
-  ref: RefObject<HTMLButtonElement>
-  onClick: () => void
-  /** The menu is open or a worktree is focused on the canvas. */
-  active: boolean
-  icon: ReactNode
-}
 
 export interface WorktreeToolbarMenuProps {
   /** The canvas new panels open on. */
   canvasPanelId: string
-  menuSide?: 'up' | 'right'
-  onOpenChange?: (open: boolean) => void
-  /** Draws the toolbar button (client layout owns the toolbar chrome). */
-  renderTrigger: (props: WorktreeMenuTriggerProps) => ReactNode
-  /** Registers the toggle for the toolbar's keyboard action; may return a
-   *  cleanup. */
-  bindToggle?: (toggle: () => void) => void | (() => void)
+  /** Starts dragging a new panel of `type`, bound to the worktree. */
+  onDragPanel?: (e: React.MouseEvent, type: string, wt: JoinedWorktree) => void
+  /** Draws the toolbar button (client layout owns the toolbar chrome).
+   *  `active`: the menu is open or a worktree is focused on the canvas. */
+  renderTrigger: (props: { onClick: () => void; active: boolean; icon: ReactNode }) => ReactNode
 }
 
-interface PopoverPos {
-  left: number
-  bottom: number
-  scale?: number
-}
-
-export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({
-  canvasPanelId,
-  menuSide = 'up',
-  onOpenChange,
-  renderTrigger,
-  bindToggle,
-}) => {
-  const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<PopoverPos | null>(null)
-  // The toolbar card the menu hangs from (horizontal bar only).
-  const [bar, setBar] = useState<HTMLElement | null>(null)
-  const btnRef = useRef<HTMLButtonElement>(null)
+/** Goes inside an `ActionBar`. */
+export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({ canvasPanelId, onDragPanel, renderTrigger }) => {
+  const flyout = useActionBarFlyout()
   const { focusedWorktreeId } = useRepositoryUi()
-  const active = open || !!focusedWorktreeId
-
-  // Notify the parent card on real open/close transitions only (not on every
-  // render), so an open fly-out keeps the collapsing toolbar expanded.
-  const onOpenChangeRef = useRef(onOpenChange)
-  onOpenChangeRef.current = onOpenChange
-  useEffect(() => {
-    onOpenChangeRef.current?.(open)
-  }, [open])
-
-  const close = useCallback(() => setOpen(false), [])
-  // Starting a new worktree pins the menu: leaving it no longer closes it.
-  const pinned = useRef(false)
-  const pin = useCallback(() => { pinned.current = true }, [])
-  useEffect(() => {
-    if (!open) pinned.current = false
-  }, [open])
-
-  const show = useCallback(() => {
-    // Horizontal bar: the menu hangs from the toolbar card and slides out of it.
-    // Compact vertical bar: it flies out to the card's right.
-    const card = btnRef.current?.closest<HTMLElement>('[data-toolbar-card]') ?? btnRef.current
-    setBar(card)
-    if (card && menuSide === 'right') {
-      const r = card.getBoundingClientRect()
-      setPos({ left: r.right + 8, bottom: window.innerHeight - r.bottom, scale: anchorScale(card, r) })
-    }
-    setOpen(true)
-  }, [menuSide])
-  const toggle = useCallback(() => (open ? setOpen(false) : show()), [open, show])
-  useEffect(() => bindToggle?.(toggle) ?? undefined, [bindToggle, toggle])
-
-  // Resting the pointer on the button opens the menu and leaving it (and the
-  // menu) closes it, unless it is pinned or a name is being typed in it.
-  const hover = useHoverIntent({
-    open: show,
-    close: () => {
-      if (pinned.current) return
-      const active = document.activeElement
-      if (active instanceof HTMLElement && active.closest('[data-worktree-menu]') && isTextEntry(active)) return
-      setOpen(false)
-    },
-  })
-
   return (
     <>
       {/* Pressing the button keeps the focus, and so the digits, in the open list. */}
-      <span className="flex" onMouseEnter={hover.enter} onMouseLeave={hover.leave} onMouseDown={(e) => { if (open) e.preventDefault() }}>
-        {renderTrigger({ ref: btnRef, onClick: show, active, icon: <ArrowsSplit size={16} /> })}
-      </span>
-      {menuSide === 'right'
-        ? open && pos && (
-          <FloatingLayer zIndex={1000} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
-            <WorktreeMenuPopover pos={pos} triggerRef={btnRef} canvasPanelId={canvasPanelId} onPin={pin} onClose={close} />
-          </FloatingLayer>
-        )
-        : (
-          <AttachedFlyout bar={bar} open={open} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
-            <WorktreeMenuPopover triggerRef={btnRef} canvasPanelId={canvasPanelId} onPin={pin} onClose={close} />
-          </AttachedFlyout>
-        )}
+      <div {...flyout.trigger} className="flex" onMouseDown={(e) => { if (flyout.open) e.preventDefault() }}>
+        {renderTrigger({ onClick: flyout.show, active: flyout.open || !!focusedWorktreeId, icon: <ArrowsSplit size={16} /> })}
+      </div>
+      <ActionBarFlyout flyout={flyout} width={236}>
+        <WorktreeMenu flyout={flyout} canvasPanelId={canvasPanelId} onDragPanel={onDragPanel} />
+      </ActionBarFlyout>
     </>
   )
 }
 
-export interface WorktreeMenuPopoverProps {
-  /** Where a floating menu sits; omitted when an `AttachedFlyout` holds it. */
-  pos?: PopoverPos
-  triggerRef: React.RefObject<HTMLButtonElement>
+const WorktreeMenu: React.FC<{
+  flyout: ActionBarFlyoutState
   canvasPanelId: string
-  /** The menu should stay open until it is dismissed. */
-  onPin?: () => void
-  onClose: () => void
-}
-
-export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
-  pos,
-  triggerRef,
-  canvasPanelId,
-  onPin,
-  onClose,
-}) => {
+  onDragPanel: WorktreeToolbarMenuProps['onDragPanel']
+}> = ({ flyout, canvasPanelId, onDragPanel }) => {
+  const { close: onClose, pin, hold } = flyout
   const host = useRepositoryUi()
   const { workspaceId, root: rootPath } = host
   const theme = useTheme()
   const runtime = useRuntime(workspaceId)
-  const rootRef = useRef<HTMLDivElement>(null)
   // The "new worktree" view; `from` is the branch it was started from.
   const [creating, setCreating] = useState<{ from?: string } | null>(null)
-  const beginCreate = (from?: string) => { onPin?.(); setCreating({ from }) }
+  // Starting a new worktree pins the menu: leaving it no longer closes it.
+  const beginCreate = (from?: string) => { pin(true); setCreating({ from }) }
   const [selected, setSelected] = useState<Set<string>>(() => new Set(host.focusedWorktreeId ? [host.focusedWorktreeId] : []))
   const selectionAnchor = useRef<string | null>(host.focusedWorktreeId)
   const [deleting, setDeleting] = useState(false)
@@ -187,7 +97,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   const merged = live.filter((wt) => !wt.isPrimary && states[wt.id].stage === 'pr-merged')
   const shown = showMerged ? live : live.filter((wt) => !merged.includes(wt))
 
-  useDismissableLayer({ open: !deleting, contentRef: rootRef, triggerRefs: [triggerRef], onDismiss: onClose })
+  useEffect(() => hold(deleting), [hold, deleting])
 
   // Never leave a worktree highlighted on the canvas once the menu is gone.
   useEffect(() => () => setHoveredWorktree(null), [setHoveredWorktree])
@@ -203,11 +113,12 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   const selectWorktree = (id: string, extend: boolean) => {
     if (deleting) return
     if (extend) {
-      const anchor = live.findIndex((wt) => wt.id === selectionAnchor.current)
-      const end = live.findIndex((wt) => wt.id === id)
+      // Only rows on screen: collapsed merged worktrees are never in a range.
+      const anchor = shown.findIndex((wt) => wt.id === selectionAnchor.current)
+      const end = shown.findIndex((wt) => wt.id === id)
       setSelected((current) => new Set([
         ...current,
-        ...live.slice(anchor < 0 ? end : Math.min(anchor, end), Math.max(anchor, end) + 1).map((wt) => wt.id),
+        ...shown.slice(anchor < 0 ? end : Math.min(anchor, end), Math.max(anchor, end) + 1).map((wt) => wt.id),
       ]))
       if (anchor < 0) selectionAnchor.current = id
     } else {
@@ -241,23 +152,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   }, [rootPath, runtime])
 
   return (
-    <div
-      ref={rootRef}
-      data-worktree-menu=""
-      className={pos
-        ? `fixed w-[236px] no-scrollbar overflow-y-auto overscroll-contain ${POPOVER_SURFACE}`
-        : 'w-full no-scrollbar overflow-y-auto overscroll-contain'}
-      style={pos
-        ? {
-          left: pos.left,
-          bottom: pos.bottom,
-          transform: pos.scale ? `scale(${pos.scale})` : undefined,
-          transformOrigin: 'bottom left',
-          maxHeight: `min(520px, calc(100dvh - ${pos.bottom + 12}px))`,
-        }
-        : { maxHeight: 'min(520px, 60vh)' }}
-      onMouseDown={(e) => e.stopPropagation()}
-    >
+    <div data-worktree-menu="">
       {error && (
         <div className="px-3 pt-2 flex items-start gap-1.5 text-[11px] text-danger">
           <span className="flex-1 whitespace-pre-line">{error}</span>
@@ -324,7 +219,6 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
                 const cb = makeCallbacks(wt, baseRef)
                 return (
                   <WorktreeRow
-                    workspaceId={workspaceId}
                     key={wt.id}
                     nav={nav.rowProps(index)}
                     wt={wt}
@@ -332,12 +226,14 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
                     fact={worktreeFact(status, state)}
                     menu={{
                       isPrimary: !!wt.isPrimary,
+                      fromPr: wt.prNumber !== undefined,
                       state,
                       baseRef,
                       upstream: status?.upstream ?? null,
                       behindBase: status?.base?.behind,
                       deleteCount: selected.has(wt.id) ? selectedWorktrees.length : 0,
                       canCopy: !!clientUi().writeClipboard,
+                      color: wt.color,
                       canBranch: !!wt.branch,
                     }}
                     busy={busyId === wt.id}
@@ -351,6 +247,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
                     }}
                     launchTypes={host.launchTypes}
                     onLaunch={(type) => launch(wt, type)}
+                    onDragPanel={(e, type) => onDragPanel?.(e, type, wt)}
                     onBranch={() => beginCreate(wt.branch)}
                   />
                 )
@@ -399,7 +296,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
                   </div>
                   {orphans.map((wt) => (
                     <div key={wt.id} className={`${MENU_ROW} opacity-60`}>
-                      <span className="flex-1 min-w-0 truncate" style={{ color: worktreeColor(wt.color, theme) }}>{wt.label || wt.branch}</span>
+                      <span className="flex-1 min-w-0 truncate" style={{ color: worktreeColor(wt.color, theme) }}>{worktreeLabel(wt)}</span>
                       <Button size="sm" variant="danger" className="-my-1" onClick={() => void removeOrphan(wt.id)}>Remove</Button>
                     </div>
                   ))}
@@ -437,23 +334,16 @@ const WorktreeList: React.FC<{
 const SpawnButton: React.FC<{
   icon: React.ReactNode
   title: string
-  workspaceId: string
-  panelType: string
-  cwd: string
-  worktreeId: string
+  onDragStart: (e: React.MouseEvent) => void
   onClick: () => void
   disabled: boolean
-}> = ({ icon, title, workspaceId, panelType, cwd, worktreeId, onClick, disabled }) => (
+}> = ({ icon, title, onDragStart, onClick, disabled }) => (
   <IconButton
     label={title}
     size={20}
     tooltipPlacement="top"
     aria-disabled={disabled}
-    draggable={!disabled}
-    onDragStart={(e) => {
-      e.dataTransfer.effectAllowed = 'copy'
-      e.dataTransfer.setData('application/cate-spawn', JSON.stringify({ workspaceId, panelType, cwd, worktreeId }))
-    }}
+    onMouseDown={(e) => { if (!disabled) onDragStart(e) }}
     onClick={(e) => { e.stopPropagation(); if (!disabled) onClick() }}
     className="cursor-grab active:cursor-grabbing"
   >
@@ -465,11 +355,10 @@ const SpawnButton: React.FC<{
 // A single worktree row: its name, in its color, and the one fact on where its
 // work stands. On the active row (pointed at, or reached by key) its buttons take
 // the fact's place: open a panel in it, and its menu. Click focuses the lens;
-// inline rename + recolor.
+// inline rename.
 // ---------------------------------------------------------------------------
 
 const WorktreeRow: React.FC<{
-  workspaceId: string
   nav: ListRowNavProps
   wt: JoinedWorktree
   focused: boolean
@@ -482,16 +371,16 @@ const WorktreeRow: React.FC<{
   onHover: (on: boolean) => void
   launchTypes: readonly WorktreeLaunchType[]
   onLaunch: (type: string) => void
+  onDragPanel: (e: React.MouseEvent, type: string) => void
   /** Starts a new worktree from this one's branch. */
   onBranch: () => void
-}> = ({ workspaceId, nav, wt, focused, fact, menu, busy, cb, launchTypes, disabled, onFocus, onHover, onLaunch, onBranch }) => {
+}> = ({ nav, wt, focused, fact, menu, busy, cb, launchTypes, disabled, onFocus, onHover, onLaunch, onDragPanel, onBranch }) => {
   const isPrimary = !!wt.isPrimary
-  const label = wt.label || wt.branch || (isPrimary ? 'main' : '(detached)')
+  const label = worktreeLabel(wt)
   const theme = useTheme()
   const color = worktreeColor(wt.color, theme) || 'var(--text-primary)'
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(label)
-  const [recoloring, setRecoloring] = useState(false)
 
   const commitRename = useCallback(() => {
     setRenaming(false)
@@ -510,7 +399,6 @@ const WorktreeRow: React.FC<{
         ctx: menu,
         cb,
         beginRename: () => { setRenameValue(label); setRenaming(true) },
-        beginRecolor: () => setRecoloring((v) => !v),
         beginBranch: onBranch,
         anchor,
       })
@@ -575,11 +463,8 @@ const WorktreeRow: React.FC<{
                   key={type}
                   icon={<Icon name={icon} size={13} />}
                   title={title}
-                  workspaceId={workspaceId}
-                  panelType={type}
                   disabled={disabled}
-                  cwd={wt.path}
-                  worktreeId={wt.id}
+                  onDragStart={(e) => onDragPanel(e, type)}
                   onClick={() => onLaunch(type)}
                 />
               ))}
@@ -595,11 +480,6 @@ const WorktreeRow: React.FC<{
         ))}
       </div>
 
-      {recoloring && (
-        <div className="pb-1.5 px-2">
-          <ColorSwatches value={wt.color} disabled={disabled} onPick={(key) => { cb.onRecolor(key); setRecoloring(false) }} />
-        </div>
-      )}
     </div>
   )
 }

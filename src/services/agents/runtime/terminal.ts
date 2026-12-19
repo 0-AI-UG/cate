@@ -355,6 +355,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
     status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.cursorShown)
+    if (hook.endedAgentPid !== undefined || (wasPresent && !status.present(scan.terminalId))) hooks.changeAgentGone(scan.terminalId)
     if (status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId) hooksMissing(scan.terminalId, agentId)
     // An agent can come to take a prompt without a status change (a resume).
     const receivable = status.canReceivePrompt(scan.terminalId)

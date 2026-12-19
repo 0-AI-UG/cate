@@ -42,5 +42,7 @@ export {
   type DropTarget,
   type DragOpSourceSpec,
   type DragPanel,
+  type NewThing,
+  type NewThingDrop,
   type GhostRect,
 } from './types'

@@ -72,6 +72,8 @@ export interface AgentHooks {
   onChanges(listener: (cwd: string) => void): () => void
   registerChangeTerminal(terminalId: string, terminal: AgentChangeTerminal): void
   unregisterChangeTerminal(terminalId: string): void
+  /** The agent in a terminal quit: what it had running writes nothing more. */
+  changeAgentGone(terminalId: string): void
   listChanges(cwd: string): Promise<StoredAgentChange[]>
   listChangesForTotals(cwd: string): Promise<StoredAgentChange[]>
   readChanges(cwd: string, knownRevision?: string): Promise<StoredChangesSnapshot>
@@ -728,6 +730,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     },
     registerChangeTerminal: (terminalId, terminal) => changes.registerTerminal(terminalId, terminal),
     unregisterChangeTerminal: (terminalId) => changes.unregisterTerminal(terminalId),
+    changeAgentGone: (terminalId) => changes.agentGone(terminalId),
     listChanges: (cwd) => changes.list(cwd),
     listChangesForTotals: (cwd) => changes.listForTotals(cwd),
     onChanges: (listener) => changes.onChange(listener),

@@ -595,8 +595,9 @@ the runtime and in every client's mirror.
 - **A window holds a list of panels, not a dock tree.** Each client arranges
   them in its own window layout (`client/document`): a dock tree per workspace
   and window, kept as device state. One rule reconciles it with the
-  document: a panel in the window but not in the layout joins the layout's
-  active stack (or where this client's own drop put it); a panel in the
+  document: a panel in the window but not in the layout goes right after the
+  panel before it in the window's list (or where this client's own drop put it,
+  or where it was before it left); a panel in the
   layout but no longer in the window leaves it, and emptied stacks and
   splits go. A device with no layout starts with one stack. A client
   reconciles and saves only the layouts of the windows it draws. Splitting,
@@ -654,7 +655,7 @@ the other clients (desktop: avatars on the sidebar row).
 
 ### 9.3 Canvas
 
-**`workspace/canvas`**: pure canvas geometry: rects, free-slot placement,
+**`workspace/canvas`**: pure canvas geometry: rects, placement of new nodes,
 arrangement, and relation curves as data (`panelConnectionCurve`), which every
 shell draws as it is. It treats a record with a `canvasId` as a canvas, never
 testing the type name. The desktop draws it in
@@ -670,6 +671,10 @@ from position, never stored: a node, note or skill belongs to the smallest area
 that contains its center (`areaAt`, `areaOfRect`). Areas may nest.
 
 - Moving an area moves the nodes, notes, skills and areas inside it, as one batch.
+- Deleting an area that holds something asks: the area alone, or with every
+  panel and item in it (`askRemoveArea`). The panels go through the one close
+  flow (11.2), so each that would lose work asks too and a no keeps everything;
+  the rest goes in the same batch, so it is one undo step.
 - A panel created inside an area bound to a worktree starts in that worktree
   (its inherited checkout, 9.5). A panel moved in keeps its own: records are
   state, never commands (5), and its tint shows the difference. The area
@@ -694,9 +699,10 @@ write notes with `cate canvas note`.
 
 **Skills** (`CanvasSkill`) put a skill of the workspace (9.6) on a canvas: a
 rect, an optional color and the skill's name, nothing else. Its files are
-looked up when a prompt goes, so the item outlives an uninstall and then says
-it is not installed. The same skill may be placed more than once; removing an
-item never uninstalls it. Like a note it gives context along its lines and
+looked up when a prompt goes; an item whose files this machine does not have
+says it is not installed. The same skill may be placed more than once. Removing
+an item never uninstalls the skill; uninstalling the skill removes its items
+(9.6). Like a note it gives context along its lines and
 receives none. Agents place them with `cate canvas skill`.
 
 Areas, notes and skills are not panels: they have no session and sit in no
@@ -704,6 +710,11 @@ dock. They are the three kinds of **canvas item** (`CanvasItems`): a record with
 rect, kept on its canvas. What treats every kind alike (adding, patching,
 removing, undo, validation, zoom to fit, moving with an area, a line's place)
 takes the kind as a value and goes through the document contract's `items`.
+Placement counts them too: whatever puts something new on a canvas passes
+`canvasSpace`, the nodes it lines up with, the notes and skills it stays clear
+of and the areas it lies inside or outside of, never across an edge unless the
+person points there. A panel opened from one in an area goes to a free spot in
+that area first.
 What differs per kind (ops, commands, how it is drawn, what it gives as
 context) stays code of its own, as a table or a switch over every kind, so the
 compiler names what a new kind lacks.
@@ -815,12 +826,20 @@ learns of a skill only through a line from a skill on a canvas (9.3, 9.7).
   agent with its first prompt without an item or a line, while `cliEnabled` and
   `cliSkillEnabled` are on (10.3). It is in no list.
 - Nothing is read, installed or delivered before the workspace is trusted.
+- **Uninstalling** removes the skill from the workspace: its files, its row,
+  the copies in the checkouts and its items on every canvas, with their lines.
+  The runtime does it, so it holds whichever client asks; the client's question
+  says how many places it goes from.
 - **client**: the mirror of the state, and what a person picked to use
-  (`ensureSkill`, the drag out of the menu).
+  (`ensureSkill`).
 - The desktop manages skills in a menu of the canvas toolbar, beside the
-  worktrees menu and built like it: picking a row puts the skill on the canvas,
-  dragging it puts it where it is dropped, connected to the agent or port it
-  falls on. Sources are in the settings.
+  worktrees menu and built like it. Only dragging puts a skill on the canvas,
+  where it is dropped, connected to the agent or port it falls on; a row shows
+  that it can be dragged. Pointing at a row offers its file; its own menu opens
+  its page, updates and uninstalls. "Add skill" lists the catalog by repository,
+  orders and filters it from one menu, adds a skill to the workspace without
+  placing it, and adds and removes the catalog's sources. There is no settings
+  page.
 
 ### 9.7 Relations
 
@@ -961,7 +980,8 @@ All agent logic runs in the runtime.
     the spans whose time holds its ctime, so a shell command's writes count
     like an edit tool's. A file written while several agents' spans were open
     goes to each of them, marked ambiguous; one written outside every span is
-    not an agent's. Records are matched against git to attribute commits;
+    not an agent's. Nor is what a Git command put there (switch, pull, merge,
+    rebase, reset); what an agent commits is. Records are matched against git to attribute commits;
     missing evidence never deletes a record.
   - session store readers and conversation reads. Identity comes from hooks,
     or from the transcript the exact agent process holds open; it is never
@@ -1080,7 +1100,8 @@ in each shell.
    true}`, `saveAs {path}`). Sessions never ask: an op that would lose work
    without an explicit choice fails with `dirty`. `closePanels` runs each
    type's close guard, then sends one `removePanels` with the panels to
-   discard. A guard never re-derives what would be lost: it sends the
+   discard; what goes along with panels (an area) joins that batch
+   (`closeAsked`). A guard never re-derives what would be lost: it sends the
    session's `prepareClose`, which every session answers from its
    `closeBlocker` (after `refreshCloseBlocker`: a terminal looks at its
    processes afresh, since a periodic scan misses a program just started), and asks the person only on `dirty`
@@ -1232,6 +1253,10 @@ panel type in a menu by hand.
   or a pointer leave (`useDismissableLayer`, `useHoverIntent`), so a menu's
   confirm keeps the menu. It closes once the modal is gone, unless the
   pointer is back on it.
+- **A toolbar's popups belong to its bar** (`ActionBar`). The bar holds which
+  one is open, so opening another closes it, pinned or not. Each is a
+  `useActionBarFlyout` drawn by `ActionBarFlyout`, which own how it opens, stays,
+  closes and where it sits; a button brings only its content.
 - **Menus have one shape per gesture.** Every menu's rows are a `MenuList`.
   A right click opens `showContextMenu(items)` at the pointer. An object's
   "⋯" (`MoreButton`) opens the same items, built once, under itself
@@ -1292,6 +1317,8 @@ shown, has one home; callers ask it and never re-derive it.
 | A canvas node may move or resize | `canMoveNode` (9.3) |
 | Which area a node, note or skill is in; what moves with an area | `areaAt`, `areaOfRect`, `areaContents` (`workspace/canvas`, 9.3) |
 | The kinds of canvas item and what they share | `CanvasItems`, `canvasItems`, `itemsOf`, `findItem` (`workspace/document` contract, 9.3) |
+| What something new on a canvas stays clear of | `canvasSpace` (`workspace/document` contract, 9.3) |
+| Where on the canvases a skill is | `skillPlacements` (`workspace/document` contract, 9.3) |
 | What an area holds, its color, where a new area, note or skill goes, whom a note goes to | `areaHoldings`, `areaColorKey`, `newAreaRect`, `newNoteRect`, `newSkillRect`, `notePanels` (`workspace/document` contract, 9.3) |
 | The edits a client makes to areas, notes and skills | `client/host` areas (12.4); `cate canvas note` and `cate canvas skill` for agents |
 | Which skills the workspace has and their state; whether a picked one needs installing | `WorkspaceSkills`, `ensureSkill` (`workspace/skills`, 9.6) |
@@ -1299,7 +1326,8 @@ shown, has one home; callers ask it and never re-derive it.
 | A connection may start at a panel, or join two ends, and which way it runs | `useCanConnectFrom`, `canConnect`, `connectTargets` (9.3), on `relationBetween` (9.7) |
 | What flows to a panel and where its own context goes | `contextFlow` (9.7) |
 | How a canvas node is emphasised; which node and panel have focus | `canvas/emphasis.ts`, `canvas/focus.ts` (9.3) |
-| What a panel's menu offers; where a new panel goes; moves and bulk close | `client/host` (12.4) |
+| Where a new panel goes, whoever opens it | `placeTargetFor` (`panels/framework` contract): beside the panel it is opened from, at the spot the canvas recommends first (`newNodeRect`) or right after it in its window |
+| What a panel's menu offers; which panel a new one is opened from; moves and bulk close | `client/host` (12.4) |
 | The client has the person's attention | `client/document` (9.1) |
 | A text field has focus; the keyboard platform | `isTextEntry`, `isMacKeyboard` |
 | Which worktrees count | `isLiveWorktree`, `isReadyWorktree` (9.5) |
@@ -1308,7 +1336,10 @@ shown, has one home; callers ask it and never re-derive it.
 | Which panels get a worktree tint, in which color | `panelWorktreeTint` (`workspace/repository` contract): the checkout's color (`panelCheckout`, the primary included) while there are parallel worktrees and `worktreeTint` is on |
 | What a list search matches (threads, workspaces) | `matchesSearch` (`kernel/interaction` contract) |
 | How a relation context mode and an agent hooks issue are named | `CONTEXT_MODE_LABELS` (`workspace/relations`), `AGENT_HOOKS_LABELS`, `agentHooksIssueText` (`services/agents`) |
-| What a drag carries | `ui/workspace/files` |
+| What a file drag carries | `ui/workspace/files` |
+| Dragging a tab, a node or a new thing (a panel out of the toolbar or the worktrees menu, a skill), its ghost and where it lands | `ui/client/layout/drag`; a new thing says its label, size and what a drop makes (`NewThing`) |
+| The colors a worktree, area, note or skill is recolored with, and their row in its menu | `showColorMenu` (`ui/workspace/repository`) |
+| Whether a file panel opens with its file tree | the editor definition's `showTree`: by default only without a file |
 
 **Visual states are named once.** Interaction and status colours derive from
 theme tokens and are used through semantic classes (`drop-target`,

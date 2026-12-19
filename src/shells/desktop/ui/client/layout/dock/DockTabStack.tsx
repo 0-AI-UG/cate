@@ -148,8 +148,9 @@ export function DockTabStack({
   const showTabPlaceholder = isDragging && target?.kind === 'dock-tab' && target.workspaceId === workspaceId && target.stackId === stack.id
   const selfTabDrag = useMemo(() => {
     if (!showTabPlaceholder || !dragSource || dragSource.origin.kind !== 'dock-tab' || dragSource.origin.stackId !== stack.id) return null
-    const index = stack.panels.indexOf(dragSource.panelId)
-    return index < 0 ? null : { draggedPanelId: dragSource.panelId, originalIndex: index }
+    const { panelId } = dragSource
+    const index = panelId ? stack.panels.indexOf(panelId) : -1
+    return !panelId || index < 0 ? null : { draggedPanelId: panelId, originalIndex: index }
   }, [showTabPlaceholder, dragSource, stack.id, stack.panels])
 
   // A floating tab bar (a canvas) lets the view show behind it.

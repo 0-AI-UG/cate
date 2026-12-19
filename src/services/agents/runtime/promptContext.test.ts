@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { panelEnd, type PanelRecord, type Relation, type RelationEnd } from '@workspace/document/contract'
 import { panelDefinition } from '@panels/definitions'
 import type { FlowContent } from '@workspace/relations/contract'
@@ -13,6 +13,9 @@ let installed: Record<string, string>
 let automatic: string[]
 let references: string[]
 let contents: Record<string, FlowContent>
+/** Panels whose content or conversation does not come: it never does, or
+ *  reading it fails. */
+let broken: Record<string, 'hangs' | 'fails'>
 let agents: Record<string, AgentConversationMessage[] | null>
 let enabled: boolean
 let context: PromptContext
@@ -49,6 +52,7 @@ beforeEach(() => {
   automatic = []
   references = []
   contents = {}
+  broken = {}
   agents = {}
   enabled = true
   const document: AgentsDocument = {
@@ -62,13 +66,15 @@ beforeEach(() => {
     setTitleFromAgent: () => {},
     onChange: () => () => {},
   }
+  const read = <T>(id: string, value: T): Promise<T> => (broken[id] === 'hangs' ? new Promise(() => {})
+    : broken[id] ? Promise.reject(new Error('no')) : Promise.resolve(value))
   context = createPromptContext({
     document,
     relationsEnabled: () => enabled,
     skills,
     relationRole: (type) => panelDefinition(type)?.relation,
-    panelContent: async (id) => contents[id] ?? null,
-    agent: (id) => (id in agents ? { name: 'Claude Code', conversation: async () => agents[id] } : null),
+    panelContent: (id) => read(id, contents[id] ?? null),
+    agent: (id) => (id in agents ? { name: 'Claude Code', conversation: () => read(id, agents[id]) } : null),
   })
 })
 
@@ -94,6 +100,15 @@ describe('what each source gives', () => {
     agents = {}
     contents.other = { shows: 'the end of its screen', text: '$ npm test', keep: 'end' }
     expect(await context.preview('me')).toContain('From "Tests" (terminal, panel other), the end of its screen:\n$ npm test')
+  })
+
+  it('an agent without a conversation yet only its name, never its screen', async () => {
+    contents.other = { shows: 'the end of its screen', text: 'a TUI', keep: 'end' }
+    connect(panelEnd('other'), me)
+    for (const conversation of [null, []]) {
+      agents.other = conversation
+      expect(await context.preview('me')).toBe(block('From Claude Code in "Tests" (terminal, panel other)'))
+    }
   })
 
   it('everything an area collects, to each panel its port leads to', async () => {
@@ -138,26 +153,61 @@ describe('size', () => {
     expect(text).toContain('[cut, read all of it with: cate agent read other]')
   })
 
-  it('names a source whose content does not come in time, and sends that the next time', async () => {
-    vi.useFakeTimers()
-    try {
-      let content: Promise<FlowContent | null> = new Promise(() => {})
-      const slow = createPromptContext({
-        document: {
-          panel: (id) => panels[id], panels: () => [], relations: () => [line(panelEnd('web'), me)], note: () => null, skill: () => null,
-          worktreePath: () => undefined, setRelationContextMode: () => {}, setTitleFromAgent: () => {}, onChange: () => () => {},
-        },
-        skills, relationsEnabled: () => true, relationRole: (type) => panelDefinition(type)?.relation, agent: () => null,
-        panelContent: () => content,
-      })
-      const first = slow.consume('me')
-      await vi.advanceTimersByTimeAsync(2_000)
-      expect(await first).toBe(block('From "Docs" (browser, panel web, "https://docs.dev")'))
-      content = Promise.resolve({ shows: 'its open tabs', text: 'tab', keep: 'start' })
-      expect(await slow.consume('me')).toContain('its open tabs:\ntab')
-    } finally {
-      vi.useRealTimers()
+  it('cuts content whose start matters at its end, with or without a command for the rest', async () => {
+    contents.web = { shows: 'its open tabs', text: `FIRST${'x'.repeat(20_000)}LAST`, keep: 'start' }
+    connect(panelEnd('web'), me)
+    expect(await context.preview('me')).toMatch(/its open tabs:\nFIRSTx+\n\[cut\]\n/)
+    contents.web = { ...contents.web, rest: 'cate browser tab list' }
+    expect(await context.preview('me')).toMatch(/FIRSTx+\n\[cut, read all of it with: cate browser tab list\]\n/)
+  })
+
+  it('counts headings, however long the addresses and however many the sources', async () => {
+    const url = `https://login.dev/?state=${'s'.repeat(5_000)}`
+    for (let i = 0; i < 15; i++) {
+      panels[`w${i}`] = { id: `w${i}`, type: 'browser', title: 't'.repeat(500), fields: { url } }
+      contents[`w${i}`] = { shows: 'its open tabs', text: 'x'.repeat(2_000), keep: 'start', rest: `cate browser tab list --panel w${i}` }
+      connect(panelEnd(`w${i}`), me)
     }
+    const text = (await context.consume('me'))!
+    expect(text.length).toBeLessThan(10_000)
+    expect(text).toContain('panel w14')
+  })
+})
+
+describe('a source that cannot be read', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  /** What goes with a prompt, within the hooks' 3 s. */
+  const consume = async () => {
+    const reading = context.consume('me')
+    await vi.advanceTimersByTimeAsync(2_000)
+    return Promise.race([reading, Promise.resolve('late')])
+  }
+
+  it('is named, and its content goes the next time', async () => {
+    connect(panelEnd('web'), me)
+    contents.web = { shows: 'its open tabs', text: 'tab', keep: 'start' }
+    broken.web = 'hangs'
+    expect(await consume()).toBe(block('From "Docs" (browser, panel web, "https://docs.dev")'))
+    broken = {}
+    expect(await consume()).toContain('its open tabs:\ntab')
+  })
+
+  it.each(['hangs', 'fails'] as const)('keeps what was delivered of it when it %s', async (how) => {
+    agents.other = [{ role: 'user', text: 'one' }]
+    contents.other = { shows: 'the end of its screen', text: 'a TUI', keep: 'end' }
+    contents.web = { shows: 'its open tabs', text: 'tab', keep: 'start' }
+    connect(panelEnd('other'), me)
+    connect(panelEnd('web'), me)
+    await consume()
+    broken = { other: how, web: how }
+    expect(await consume()).toBeNull()
+    broken = {}
+    expect(await consume()).toBeNull()
+    agents.other = [...agents.other!, { role: 'assistant', text: 'two' }]
+    const next = await consume()
+    expect(next).toContain('Claude Code: two')
+    expect(next).not.toContain('one')
   })
 })
 
@@ -185,13 +235,34 @@ describe('automatic delivery', () => {
 
   it('takes a new title for no news, a new address for some', async () => {
     connect(panelEnd('web'), me)
+    contents.web = { shows: 'its open tabs', text: '* "Docs" https://docs.dev', news: '* https://docs.dev', keep: 'start' }
     await context.consume('me')
     panels.web = { ...panels.web, title: 'Docs (1)' }
+    contents.web = { ...contents.web, text: '* "Docs (1)" https://docs.dev' }
     expect(context.pending('me')).toBe(false)
     expect(await context.consume('me')).toBeNull()
     panels.web = { ...panels.web, fields: { url: 'https://docs.dev/api' } }
     expect(context.pending('me')).toBe(true)
     expect(await context.consume('me')).toContain('https://docs.dev/api')
+  })
+
+  it('takes blank space around a note for no news', async () => {
+    notes = { a: { text: 'Keep v1' } }
+    connect(note('a'), me)
+    await context.consume('me')
+    notes.a = { text: 'Keep v1\n' }
+    expect(context.pending('me')).toBe(false)
+    expect(await context.consume('me')).toBeNull()
+  })
+
+  it('sends a message again that grew since', async () => {
+    agents.other = [{ role: 'user', text: 'one' }, { role: 'assistant', text: 'tw' }]
+    connect(panelEnd('other'), me)
+    await context.consume('me')
+    agents.other = [agents.other![0], { role: 'assistant', text: 'two' }]
+    const next = await context.consume('me')
+    expect(next).toContain('Claude Code: two')
+    expect(next).not.toContain('one')
   })
 
   it('says once that a source is gone', async () => {

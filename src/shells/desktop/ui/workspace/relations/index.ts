@@ -24,6 +24,7 @@ export {
   installRelationUiHost,
   relationRoleOf,
   relationUiHost,
+  relationsEnabled,
   RelationCanvasProvider,
   useRelationCanvas,
   useRelationsEnabled,

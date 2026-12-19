@@ -144,6 +144,23 @@ describe('undo of area and note changes', () => {
   })
 })
 
+describe('item ids', () => {
+  it('refuses the names every object inherits', () => {
+    const doc = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 800, 600) })
+    for (const id of ['constructor', '__proto__', 'toString']) {
+      fails(doc, { kind: 'updateArea', canvasId: C, id, patch: { title: 'x' } }, 'rejected')
+      fails(doc, { kind: 'addNote', canvasId: C, note: note(id, 0, 0) }, 'rejected')
+    }
+  })
+
+  it('are unique across canvases', () => {
+    const doc = ok(canvasDoc(),
+      { kind: 'addPanel', record: { id: 'cv2', type: 'canvas', title: 'cv2', canvasId: 'other', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addNote', canvasId: C, note: note('n', 0, 0) })
+    fails(doc, { kind: 'addNote', canvasId: 'other', note: note('n', 0, 0) }, 'rejected')
+  })
+})
+
 describe('area membership', () => {
   it('puts a panel in the smallest area holding its node center', () => {
     const doc = ok(canvasDoc(),
@@ -177,6 +194,23 @@ describe('area membership', () => {
 })
 
 describe('moving an area', () => {
+  it('undoes for what is left when a held panel was closed since', () => {
+    const before = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 2000, 1000) })
+    const move = { kind: 'batch' as const, changes: moveAreaChanges(before, C, 'a', { x: 1000, y: 0 }) }
+    const after = ok(before, ...move.changes)
+    const now = ok(after, { kind: 'removePanels', ids: ['t2'] })
+    const undone = ok(now, ...applicable(now, invertOp(before, move, () => 'x'), after))
+    expect(undone.canvases[C].areas.a.rect).toEqual(before.canvases[C].areas.a.rect)
+    expect(undone.canvases[C].nodes).toEqual({ n1: before.canvases[C].nodes.n1 })
+  })
+
+  it('undoes onto a node an earlier part of the undo brings back', () => {
+    const before = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 2000, 1000) })
+    const op = { kind: 'batch' as const, changes: [...moveAreaChanges(before, C, 'a', { x: 1000, y: 0 }), { kind: 'removePanels' as const, ids: ['t2'] }] }
+    const after = ok(before, ...op.changes)
+    expect(ok(after, ...applicable(after, invertOp(before, op, () => 'x'), after))).toEqual(before)
+  })
+
   it('moves it with nested areas, unpinned nodes and items, as one batch', () => {
     const doc = ok(canvasDoc(),
       { kind: 'addArea', canvasId: C, area: area('outer', 0, 0, 2000, 1000) },

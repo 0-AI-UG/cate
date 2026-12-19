@@ -52,7 +52,7 @@ export function applicable(doc: Doc, changes: readonly DocChange[], after?: Doc)
   const kept: DocChange[] = []
   const now = doc
   for (const original of changes) {
-    const change = after ? unchangedPart(now, after, original) : original
+    const change = withLiveNodes(doc, after ? unchangedPart(now, after, original) : original)
     if (!change) continue
     const result = applyOp(doc, change)
     if (result.error) continue
@@ -60,6 +60,15 @@ export function applicable(doc: Doc, changes: readonly DocChange[], after?: Doc)
     doc = result.doc
   }
   return kept
+}
+
+/** `change` without the rects of nodes `doc` no longer has, so one closed
+ *  panel does not keep the others of a move from going back. */
+function withLiveNodes(doc: Doc, change: DocChange | null): DocChange | null {
+  if (change?.kind !== 'setNodeRects') return change
+  const nodes = doc.canvases[change.canvasId]?.nodes
+  const rects = change.rects.filter(({ nodeId }) => nodes?.[nodeId])
+  return rects.length ? { ...change, rects } : null
 }
 
 /** The part of `change` (an inverse) whose target `now` still holds as the

@@ -1,7 +1,7 @@
 // Relations (architecture 9.7) as the document holds them: their ends, the
 // one way to tell ends apart, and the curve every client draws.
 
-import { areaPortRect, panelConnectionCurve, rectCenter, rectHolds, type PanelConnectionCurve, type Point, type Rect } from '@workspace/canvas/contract'
+import { areaOfRect, areaPortRect, isWithinArea, panelConnectionCurve, type PanelConnectionCurve, type Point, type Rect } from '@workspace/canvas/contract'
 import { canvasNodeOf, findArea } from './areas'
 import { findItem, itemsOf } from './items'
 import type { AreaId, CanvasItemKind, PanelId, Relation, RelationEnd, WorkspaceDocument } from './schema'
@@ -50,7 +50,8 @@ export function liveRelations(doc: WorkspaceDocument): WorkspaceDocument['relati
   return live.length === entries.length ? doc.relations : Object.fromEntries(live)
 }
 
-/** Whether what `end` names sits inside the area, by its center. */
+/** Whether what `end` names is in the area, through nested areas: the one
+ *  rule of `workspace/canvas` areas, not a test of its own. */
 export function endInsideArea(doc: WorkspaceDocument, end: RelationEnd, areaId: AreaId): boolean {
   const found = findArea(doc, areaId)
   if (!found || (end.kind === 'area' && end.id === areaId)) return false
@@ -58,7 +59,9 @@ export function endInsideArea(doc: WorkspaceDocument, end: RelationEnd, areaId: 
   const at = end.kind === 'panel' ? canvasNodeOf(doc, end.id) : null
   const rect = end.kind === 'panel' ? (at?.canvas.id === canvas.id ? at.node.rect : undefined)
     : itemsOf(canvas, end.kind)[end.id]?.rect
-  return !!rect && rectHolds(found.area.rect, rectCenter(rect))
+  if (!rect) return false
+  const areas = Object.values(canvas.areas)
+  return isWithinArea(areas, end.kind === 'area' ? canvas.areas[end.id] : areaOfRect(areas, rect), areaId)
 }
 
 /** Where a canvas shows what relations end at (a client's previews included);

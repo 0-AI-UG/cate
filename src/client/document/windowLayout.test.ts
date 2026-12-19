@@ -1,7 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { MAIN_WINDOW, type DockNode } from '@workspace/document/contract'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Subscription } from '@kernel/rpc/contract'
+import { createSequencer, MAIN_WINDOW, type DockNode, type DocumentEvent, type DocOp } from '@workspace/document/contract'
 import { add, attachTestWorkspace, buildDocument, type TestWorkspace } from '../../test/clientWorkspace'
-import { placeInLayout, reconcileLayout } from './windowLayout'
+import { createClientStateStore } from './clientState'
+import { createDocumentStore } from './store'
+import { createWindowLayoutStore, placeInLayout, reconcileLayout } from './windowLayout'
 
 let n = 0
 const newId = () => `id${++n}`
@@ -20,11 +23,11 @@ describe('reconcileLayout', () => {
     expect(reconcileLayout(layout, ['b', 'a'], { newId })).toBe(layout)
   })
 
-  it('a panel that joins goes to the end of the active stack, else the first stack', () => {
-    const layout = row('h', stack('s1', 'a'), stack('s2', 'b'))
-    expect(reconcileLayout(layout, ['a', 'b', 'c'], { active: 's2', newId })).toEqual(row('h', stack('s1', 'a'), stack('s2', 'b', 'c')))
-    expect(reconcileLayout(layout, ['a', 'b', 'c'], { active: 'gone', newId })).toEqual(row('h', stack('s1', 'a', 'c'), stack('s2', 'b')))
-    expect(reconcileLayout(layout, ['a', 'b', 'c'], { newId })).toEqual(row('h', stack('s1', 'a', 'c'), stack('s2', 'b')))
+  it('a panel that joins goes right after the panel before it in the window\'s list', () => {
+    const layout = row('h', stack('s1', 'a', 'x'), stack('s2', 'b'))
+    expect(reconcileLayout(layout, ['a', 'c', 'x', 'b'], { newId })).toEqual(row('h', stack('s1', 'a', 'c', 'x'), stack('s2', 'b')))
+    expect(reconcileLayout(layout, ['a', 'x', 'b', 'c', 'd'], { newId })).toEqual(row('h', stack('s1', 'a', 'x'), stack('s2', 'b', 'c', 'd')))
+    expect(reconcileLayout(layout, ['c', 'a', 'x', 'b'], { newId })).toEqual(row('h', stack('s1', 'c', 'a', 'x'), stack('s2', 'b')))
   })
 
   it('a panel that joins with a spot of this client lands there', () => {
@@ -38,7 +41,7 @@ describe('reconcileLayout', () => {
     expect(next).toEqual(row('h', stack('s1', 'a', 'd', 'b'), stack('s2', 'c', 'f'), stack('new', 'e')))
   })
 
-  it('a spot that is not in the layout falls back to the active stack', () => {
+  it('a spot that is not in the layout falls back to the window\'s list', () => {
     const layout = stack('s1', 'a')
     const spots = new Map([['b', { to: 'stack' as const, stackId: 'gone' }]])
     expect(reconcileLayout(layout, ['a', 'b'], { spots, newId })).toEqual(stack('s1', 'a', 'b'))
@@ -51,9 +54,25 @@ describe('reconcileLayout', () => {
     expect(reconcileLayout(layout, [], { newId })).toBeNull()
   })
 
+  it('a panel that left returns to its stack after the tab it followed, else to its split', () => {
+    const was = row('h', stack('s1', 'a'), stack('s2', 'b', 'c', 'd'))
+    const left = new Map([['b', was], ['c', was], ['d', was]])
+    expect(reconcileLayout(row('h', stack('s1', 'a'), stack('s2', 'b', 'd', 'x')), ['a', 'b', 'c', 'd', 'x'], { left, newId }))
+      .toEqual(row('h', stack('s1', 'a'), stack('s2', 'b', 'c', 'd', 'x')))
+    // One by one, as ops a restarted runtime lost come back.
+    let tree = reconcileLayout(was, ['a'], { newId })
+    for (const panels of [['a', 'b'], ['a', 'b', 'c'], ['a', 'b', 'c', 'd']]) tree = reconcileLayout(tree, panels, { left, newId })
+    expect(tree).toEqual(was)
+  })
+
+  it('a panel whose neighbours all went returns like any other', () => {
+    const was = row('h', stack('s1', 'a'), stack('s2', 'b'))
+    expect(reconcileLayout(stack('s3', 'x'), ['x', 'b'], { left: new Map([['b', was]]), newId })).toEqual(stack('s3', 'x', 'b'))
+  })
+
   it('leaves and joins in one pass', () => {
     const layout = row('h', stack('s1', 'a'), stack('s2', 'b'))
-    expect(reconcileLayout(layout, ['b', 'c'], { active: 's2', newId })).toEqual(stack('s2', 'b', 'c'))
+    expect(reconcileLayout(layout, ['b', 'c'], { newId })).toEqual(stack('s2', 'b', 'c'))
   })
 })
 
@@ -114,23 +133,12 @@ describe('the window layout store', () => {
     expect(ws.layouts.layoutOf('w1')).toMatchObject({ kind: 'stack', panels: ['w'] })
   })
 
-  it('a panel another client adds joins the stack of the focused panel', () => {
+  it('a panel the runtime adds opens beside the panel it names, not where the person works', () => {
     ws = attachTestWorkspace('w', doc(), undefined, { layouts: saved })
     ws.state.focus('b')
-    ws.remote(add('c', { to: 'window', windowId: MAIN_WINDOW }))
-    expect(ws.layouts.stackOf('c')).toBe('s2')
-  })
-
-  it('a panel focused on a canvas makes the canvas panel\'s stack active', () => {
-    ws = attachTestWorkspace('w', buildDocument([
-      add('cv', { to: 'window', windowId: MAIN_WINDOW }, 'canvas', { canvasId: 'C' }),
-      add('x', { to: 'canvas', canvasId: 'C', nodeId: 'N', stackId: 'ns', rect: { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } } }),
-      add('b', { to: 'window', windowId: MAIN_WINDOW }),
-    ]), undefined, { layouts: { [MAIN_WINDOW]: row('h', stack('s1', 'b'), stack('s2', 'cv')) } })
-    ws.state.focus('x')
-    ws.remote(add('c', { to: 'window', windowId: MAIN_WINDOW }))
-    expect(ws.layouts.stackOf('c')).toBe('s2')
-    expect(ws.layouts.stackOf('x')).toBe('ns')
+    ws.remote(add('c', { to: 'window', windowId: MAIN_WINDOW, after: 'a' }))
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toEqual(row('h', stack('s1', 'a', 'c'), stack('s2', 'b')))
+    expect(ws.state.getSnapshot().focusedPanelId).toBe('b')
   })
 
   it('places a panel already in the window at once, never touching the document', () => {
@@ -154,11 +162,55 @@ describe('the window layout store', () => {
     expect(ws.layouts.stackOf('z')).toBe(ws.layouts.stackOf('w'))
   })
 
-  it('a refused op takes the panel back out of the layout', () => {
+  it('a refused op takes the panel back out of the layout', async () => {
     ws = attachTestWorkspace('w', doc(), undefined, { layouts: saved })
-    ws.layouts.place(MAIN_WINDOW, 'nope', { to: 'stack', stackId: 's1' })
-    ws.document.propose({ kind: 'placePanel', id: 'nope', at: { to: 'window', windowId: MAIN_WINDOW } })
+    ws.refuseNext('dirty')
+    ws.layouts.place(MAIN_WINDOW, 'w', { to: 'stack', stackId: 's1' })
+    ws.document.propose({ kind: 'placePanel', id: 'w', at: { to: 'window', windowId: MAIN_WINDOW } })
+    expect(ws.layouts.stackOf('w')).toBe('s1')
+    await vi.waitFor(() => expect(ws!.document.pending).toHaveLength(0))
     expect(ws.layouts.getSnapshot()).toEqual(saved)
+  })
+
+  it('a refused removal puts the panel back into its split, at its size', async () => {
+    const uneven = { [MAIN_WINDOW]: { ...saved[MAIN_WINDOW], ratios: [0.7, 0.3] } as DockNode }
+    ws = attachTestWorkspace('w', doc(), undefined, { layouts: uneven })
+    ws.refuseNext('dirty')
+    ws.document.propose({ kind: 'removePanels', ids: ['b'] })
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toEqual(stack('s1', 'a'))
+    await vi.waitFor(() => expect(ws!.document.pending).toHaveLength(0))
+    expect(ws.layouts.getSnapshot()).toEqual(uneven)
+  })
+
+  it('undo brings a closed pane back into its split, and one moved out of the window', async () => {
+    ws = attachTestWorkspace('w', doc(), undefined, { layouts: saved })
+    ws.document.propose({ kind: 'removePanels', ids: ['b'] })
+    await vi.waitFor(() => expect(ws!.document.getUndoState().canUndo).toBe(true))
+    ws.document.undo()
+    expect(ws.layouts.getSnapshot()).toEqual(saved)
+
+    await vi.waitFor(() => expect(ws!.document.pending).toHaveLength(0))
+    ws.document.propose({ kind: 'placePanel', id: 'a', at: { to: 'window', windowId: 'w2' } })
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toEqual(stack('s2', 'b'))
+    await vi.waitFor(() => expect(ws!.document.pending).toHaveLength(0))
+    ws.document.undo()
+    expect(ws.layouts.getSnapshot()).toEqual(saved)
+  })
+
+  it('a panel that returns after the layout changed goes beside what is left of its neighbours', () => {
+    ws = attachTestWorkspace('w', doc(), undefined, { layouts: saved })
+    ws.remote({ kind: 'removePanels', ids: ['b'] })
+    ws.remote(add('c', { to: 'window', windowId: MAIN_WINDOW }))
+    ws.remote(add('b', { to: 'window', windowId: MAIN_WINDOW }))
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ direction: 'horizontal', children: [stack('s1', 'a', 'c'), stack('s2', 'b')] })
+  })
+
+  it('a spot of this client wins over where the panel was', () => {
+    ws = attachTestWorkspace('w', doc(), undefined, { layouts: saved })
+    ws.document.propose({ kind: 'placePanel', id: 'b', at: { to: 'window', windowId: 'w1' } })
+    ws.layouts.place(MAIN_WINDOW, 'b', { to: 'stack', stackId: 's1', after: null })
+    ws.document.propose({ kind: 'placePanel', id: 'b', at: { to: 'window', windowId: MAIN_WINDOW } })
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toEqual(stack('s1', 'b', 'a'))
   })
 
   it('a removed window empties its layout', () => {
@@ -175,5 +227,73 @@ describe('the window layout store', () => {
     ws.layouts.setRatios(MAIN_WINDOW, 'h', [1, 1, 1])
     expect(ws.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ ratios: [0.75, 0.25] })
     expect(ws.document.pending).toHaveLength(0)
+  })
+})
+
+describe('a window layout over a reconnect', () => {
+  const seed = buildDocument([add('a', { to: 'window', windowId: MAIN_WINDOW })])
+
+  /** A client whose runtime's events the test sends. */
+  function client() {
+    let runtime = createSequencer({ doc: seed })
+    let emit: (event: DocumentEvent) => void = () => {}
+    let counter = 0
+    const document = createDocumentStore({
+      clientId: 'me',
+      nextCounter: () => ++counter,
+      remote: {
+        apply: async ({ op }: { op: DocOp }) => {
+          const result = runtime.submit(op)
+          if (result.status !== 'applied') throw new Error(result.status)
+          emit({ kind: 'op', seq: result.seq, op })
+          return result
+        },
+        subscribe: () => ({
+          onEvent(listener: (event: DocumentEvent) => void) { emit = listener; return () => {} },
+          done: new Promise<void>(() => {}),
+          cancel() {},
+        }) as unknown as Subscription<DocumentEvent, void>,
+      },
+      onReady: () => () => {},
+    })
+    const layouts = createWindowLayoutStore({ document, newId })
+    layouts.arrange(MAIN_WINDOW)
+    const sendDocument = () => emit({ kind: 'doc', seq: runtime.seq, epoch: runtime.epoch, startSeq: 0, doc: runtime.doc })
+    return {
+      document,
+      layouts,
+      sendDocument,
+      /** The runtime restarts from a document.json written before any op. */
+      restart() { runtime = createSequencer({ doc: seed }); sendDocument() },
+    }
+  }
+
+  async function splitInThree() {
+    const c = client()
+    expect(c.layouts.layoutOf(MAIN_WINDOW)).toBeNull()
+    c.sendDocument()
+    for (const id of ['b', 'c', 'd']) {
+      if (id !== 'd') c.layouts.place(MAIN_WINDOW, id, { to: 'split', beside: c.layouts.stackOf(id === 'b' ? 'a' : 'b')!, side: 'bottom' })
+      else c.layouts.place(MAIN_WINDOW, id, { to: 'after', panelId: 'c' })
+      c.document.propose(add(id, { to: 'window', windowId: MAIN_WINDOW }))
+    }
+    await vi.waitFor(() => expect(c.document.pending).toHaveLength(0))
+    const split = c.layouts.layoutOf(MAIN_WINDOW)!
+    expect(split).toMatchObject({ kind: 'split', children: [{ panels: ['a'] }, { panels: ['b'] }, { panels: ['c', 'd'] }] })
+    return { ...c, split }
+  }
+
+  it('a full document of the same runtime leaves it alone', async () => {
+    const c = await splitInThree()
+    c.sendDocument()
+    expect(c.layouts.layoutOf(MAIN_WINDOW)).toBe(c.split)
+  })
+
+  it('ops a restarted runtime lost come back where they were', async () => {
+    const c = await splitInThree()
+    c.restart()
+    await vi.waitFor(() => expect(c.document.pending).toHaveLength(0))
+    expect(Object.keys(c.document.getSnapshot().panels)).toEqual(['a', 'b', 'c', 'd'])
+    expect(c.layouts.layoutOf(MAIN_WINDOW)).toEqual(c.split)
   })
 })

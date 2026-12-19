@@ -1,5 +1,6 @@
 // Toolbar entries other modules add to every canvas toolbar (the worktree
-// and skills menus), so the canvas never imports them.
+// and skills menus), so the canvas never imports them. The toolbar is an
+// `ActionBar`: an entry's menu is one of its popups (`useActionBarFlyout`).
 
 import type React from 'react'
 
@@ -8,9 +9,6 @@ export interface CanvasToolbarItemProps {
   canvasId: string
   canvasPanelId: string
   tooltipPlacement: 'top' | 'right'
-  menuSide: 'up' | 'right'
-  /** An open fly-out keeps a compact toolbar expanded. */
-  onOpenChange(open: boolean): void
 }
 
 export interface CanvasToolbarItem {

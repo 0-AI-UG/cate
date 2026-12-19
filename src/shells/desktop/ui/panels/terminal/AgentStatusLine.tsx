@@ -126,7 +126,7 @@ function Connections({ workspaceId, connections }: { workspaceId: string; connec
     <div data-panel-references className="no-scrollbar scroll-fade-x flex min-w-0 shrink items-center gap-0.5 overflow-x-auto"
       onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}>
       {connected.map((source) => (
-        <ConnectedChip key={source.key} workspaceId={workspaceId} content={source.content} connections={connections}
+        <ConnectedChip key={source.key} workspaceId={workspaceId} name={source.name} content={source.content} connections={connections}
           onDisconnect={source.direct ? () => connections.disconnect(source) : undefined} />
       ))}
       {receivers.length > 0 && (
@@ -135,14 +135,15 @@ function Connections({ workspaceId, connections }: { workspaceId: string; connec
         </Tooltip>
       )}
       {receivers.map((panel) => (
-        <ConnectedChip key={`to:${panel.id}`} workspaceId={workspaceId} content={{ panel }} connections={connections} />
+        <ConnectedChip key={`to:${panel.id}`} workspaceId={workspaceId} name={panel.title} content={{ panel }} connections={connections} />
       ))}
     </div>
   )
 }
 
-function ConnectedChip({ workspaceId, content, connections, onDisconnect }: {
+function ConnectedChip({ workspaceId, name, content, connections, onDisconnect }: {
   workspaceId: string
+  name: string
   content: ConnectedEnd['content']
   connections: PanelConnectionsState
   /** Set for an end with a line of its own; one that comes through an area is
@@ -151,7 +152,6 @@ function ConnectedChip({ workspaceId, content, connections, onDisconnect }: {
 }) {
   const titles = usePanelTitles(workspaceId)
   const panel = 'panel' in content ? content.panel : null
-  const name = 'panel' in content ? content.panel.title : 'skill' in content ? content.skill : content.note.split('\n')[0]
   const isNote = 'note' in content
   const ItemIcon = isNote ? StickyNote : Puzzle
   const menu = async () => {

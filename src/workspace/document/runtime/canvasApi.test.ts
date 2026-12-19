@@ -49,6 +49,9 @@ describe('cate canvas note and area', () => {
     const notes = await w.handlers['note.list']({}, w.ctx('agent')) as NoteListRow[]
     expect(notes).toHaveLength(3)
     expect(notes).toContainEqual(expect.objectContaining({ noteId, text: 'here', author: 'Claude' }))
+    // The area is the smallest one holding the note; none outside them all.
+    expect(notes.find((row) => row.noteId === 'note-outer')?.area).toBe('Feature')
+    expect(notes.find((row) => row.noteId === 'note-far')).not.toHaveProperty('area')
   })
 
   it('edits and removes a note by unique prefix', async () => {

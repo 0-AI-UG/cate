@@ -9,7 +9,7 @@ import {
   dockOf,
   dockStacks,
   isCanvasDock,
-  type DockNode,
+  sameDockTree,
   type DockRef,
   type DockStack,
   type WorkspaceDocument,
@@ -22,20 +22,6 @@ import { registerDropZone } from '../drag/registry'
 import { useDockFileDrop } from '../drag/fileDrop'
 import { DockLayout } from './DockLayout'
 import { DockTabStack } from './DockTabStack'
-
-/** Same tabs, shape, ids and ratios. */
-export function sameDockTree(a: DockNode | null, b: DockNode | null): boolean {
-  if (a === b) return true
-  if (!a || !b || a.kind !== b.kind || a.id !== b.id) return false
-  if (a.kind === 'stack' && b.kind === 'stack') return a.panels.length === b.panels.length && a.panels.every((id, i) => id === b.panels[i])
-  if (a.kind === 'split' && b.kind === 'split') {
-    return a.direction === b.direction
-      && a.children.length === b.children.length
-      && a.ratios.every((r, i) => r === b.ratios[i])
-      && a.children.every((child, i) => sameDockTree(child, b.children[i]))
-  }
-  return false
-}
 
 export interface DockViewProps {
   workspaceId: string

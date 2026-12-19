@@ -291,6 +291,13 @@ describe('EditorView', () => {
     expect(ui.showError).toHaveBeenCalledWith('This file is not in a git repository with a GitHub origin.')
   })
 
+  it('keeps the file tree closed in a panel opened for its file, until it is shown', async () => {
+    await show(snapshotOf(), { fields: { hideTree: true } })
+    expect(button('Files sidebar').getAttribute('aria-pressed')).toBe('false')
+    await act(async () => button('Files sidebar').click())
+    expect(button('Files sidebar').getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('records tree-only mode on the panel', async () => {
     await show(snapshotOf())
     await act(async () => button('Show sidebar only').click())

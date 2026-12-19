@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyOp, createDocument, MAIN_WINDOW, NOTE_SIZE, opChanges, type DocBatch, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 
 const h = vi.hoisted(() => ({
@@ -26,7 +26,9 @@ vi.mock('@kernel/rpc/client', async (importOriginal) => ({
   runtimeFor: () => ({ agents: { send: h.send } }),
 }))
 
-import { createArea, createNote, createSkill, moveArea, notePanels, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from './areas'
+import { installMockClientUi } from '../../test/clientUi'
+import { registerPanelCloseGuard } from './close'
+import { askRemoveArea, createArea, createNote, createSkill, moveArea, notePanels, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from './areas'
 
 const C = 'c'
 const rect = (x: number, y: number, w = 100, h = 100) => ({ origin: { x, y }, size: { width: w, height: h } })
@@ -54,14 +56,15 @@ it("creates a note signed by this device's person", () => {
   expect(createNote('ws', 'no-canvas', { x: 0, y: 0 })).toBeNull()
 })
 
-it('updates and removes areas and notes', () => {
+it('updates and removes areas and notes', async () => {
   const area = createArea('ws', C, { x: 0, y: 0 })!
   const note = createNote('ws', C, { x: 0, y: 0 })!
   expect(updateArea('ws', C, area, { title: 'API', color: 'blue' })).toBe(true)
   expect(updateNote('ws', C, note, { text: 'use pnpm' })).toBe(true)
   expect(h.doc.canvases[C].areas[area]).toMatchObject({ title: 'API', color: 'blue' })
   expect(h.doc.canvases[C].notes[note].text).toBe('use pnpm')
-  expect(removeArea('ws', C, area) && removeNote('ws', C, note)).toBe(true)
+  expect(await removeArea('ws', C, area, { contents: false })).toBe(true)
+  expect(removeNote('ws', C, note)).toBe(true)
   expect(removeNote('ws', C, note)).toBe(false)
 })
 
@@ -101,4 +104,54 @@ it('creates a skill with its line as one batch, recolors and removes it with the
   expect(removeSkill('ws', C, id)).toBe(true)
   expect(h.doc.relations).toEqual({})
   expect(createSkill('ws', 'no-canvas', { x: 0, y: 0 }, 'pdf')).toBeNull()
+})
+
+describe('deleting an area', () => {
+  /** An area holding the panel `in`, a note and an area with a skill in it. */
+  function full() {
+    const area = createArea('ws', C, { x: 0, y: 0 })!
+    const inner = createArea('ws', C, { x: 400, y: 400 })!
+    h.doc = applyOp(h.doc, { kind: 'updateArea', canvasId: C, id: inner, patch: { rect: rect(400, 400, 400, 300) } }).doc
+    createNote('ws', C, { x: 20, y: 400 })
+    createSkill('ws', C, { x: 440, y: 440 }, 'pdf', { kind: 'panel', id: 'in' })
+    const outside = createNote('ws', C, { x: 5000, y: 0 })!
+    h.proposed = []
+    return { area, inner, outside }
+  }
+
+  it('asks what goes with it, and leaves what it holds when told to', async () => {
+    const { area, inner } = full()
+    const confirmRemoveArea = vi.fn().mockResolvedValueOnce('cancel').mockResolvedValue('area')
+    installMockClientUi({ confirmRemoveArea })
+    expect(await askRemoveArea('ws', C, area)).toBe(false)
+    expect(confirmRemoveArea).toHaveBeenCalledWith({ title: 'New area', panels: 1, items: 3 })
+    expect(h.proposed).toEqual([])
+    expect(await askRemoveArea('ws', C, area)).toBe(true)
+    expect(Object.keys(h.doc.canvases[C].areas)).toEqual([inner])
+    expect(h.doc.panels.in).toBeDefined()
+  })
+
+  it('deletes an empty one without asking', async () => {
+    const area = createArea('ws', C, { x: 8000, y: 0 })!
+    const confirmRemoveArea = vi.fn()
+    installMockClientUi({ confirmRemoveArea })
+    expect(await askRemoveArea('ws', C, area)).toBe(true)
+    expect(confirmRemoveArea).not.toHaveBeenCalled()
+  })
+
+  it('takes everything in it as one op, once every panel agreed', async () => {
+    const { area, outside } = full()
+    const guard = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    const stop = registerPanelCloseGuard('terminal', guard)
+    installMockClientUi({ confirmRemoveArea: vi.fn().mockResolvedValue('contents') })
+    // A running agent that should stay keeps the area and the rest with it.
+    expect(await askRemoveArea('ws', C, area)).toBe(false)
+    expect(h.proposed).toEqual([])
+    expect(await askRemoveArea('ws', C, area)).toBe(true)
+    expect(guard).toHaveBeenLastCalledWith(expect.objectContaining({ record: expect.objectContaining({ id: 'in' }) }))
+    expect(h.proposed).toHaveLength(1)
+    const canvas = h.doc.canvases[C]
+    expect([Object.keys(canvas.nodes), canvas.areas, Object.keys(canvas.notes), canvas.skills, h.doc.relations]).toEqual([['n2'], {}, [outside], {}, {}])
+    stop()
+  })
 })

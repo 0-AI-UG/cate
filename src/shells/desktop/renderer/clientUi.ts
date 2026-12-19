@@ -89,6 +89,21 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       })
       return response === 0 ? 'move' : response === 1 ? 'delete' : 'cancel'
     },
+    async confirmRemoveArea({ title, panels, items }) {
+      const held = [
+        ...(panels ? [plural(panels, 'panel', 'panels')] : []),
+        ...(items ? [plural(items, 'note, skill or area', 'notes, skills and areas')] : []),
+      ].join(' and ')
+      const response = await ask({
+        type: 'warning',
+        message: `Delete the area “${title || 'Untitled'}”?`,
+        detail: `It holds ${held}.`,
+        buttons: ['Delete Area Only', 'Delete Area and Everything in It', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+      })
+      return response === 0 ? 'area' : response === 1 ? 'contents' : 'cancel'
+    },
     pickSavePath: showSavePathDialog,
     async confirmImportEntries({ count, destName }) {
       const response = await ask({

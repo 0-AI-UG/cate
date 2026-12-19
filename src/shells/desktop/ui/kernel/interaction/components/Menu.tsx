@@ -10,12 +10,13 @@
 // picker) and `ContextMenuHost` (at the pointer) draw theirs with
 // `MenuList` too.
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
-import { Check, ChevronRight } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { Check, ChevronRight, GripVertical } from 'lucide-react'
 import type { ActionId } from '@kernel/interaction/contract'
 import { useFocusWhileShown, useListNavigation } from '../listNavigation'
 import { isMacKeyboard } from '../platform'
 import { useActionKeyLabel } from '../shortcuts/hooks'
+import { CollapsibleHeader } from './CollapsibleHeader'
 import { FloatingLayer, POPOVER_SURFACE } from './Popover'
 import { ACTION_KEYS_ATTRIBUTE } from './dialogLayers'
 
@@ -37,6 +38,11 @@ export interface MenuRow {
    *  in Settings (none while unbound). */
   action?: ActionId
   submenu?: readonly MenuEntry[]
+  /** The row can be dragged out of the menu: it is drawn so (`DragGrip`) and a
+   *  press on it starts the drag. */
+  onDrag?(event: MouseEvent): void
+  /** A right click on the row: its own menu. */
+  onMenu?(): void
 }
 
 /** A row, a separator, or content that takes no keys (a note, a control). */
@@ -48,6 +54,42 @@ export const MENU_ROW = 'flex w-full items-center gap-2 rounded-md px-2 py-1 tex
 /** The small heading over a group of rows. */
 export const MENU_HEADING = 'px-2 pt-1.5 pb-0.5 text-[11px] font-semibold text-muted select-none'
 export const MENU_SEPARATOR = 'mx-2 my-1 border-t border-white/[0.07]'
+
+/** What marks a menu row that can be dragged onto the canvas: its cursor and,
+ *  before its label, the grip. */
+export const DRAGGABLE_ROW = 'group/drag cursor-grab active:cursor-grabbing'
+export function DragGrip(): JSX.Element {
+  return <GripVertical size={12} aria-hidden data-drag-grip="" className="-mx-1 shrink-0 text-muted opacity-50 group-hover/drag:opacity-100" />
+}
+
+/** The entry over a group of rows that collapses: its title and how many rows
+ *  it has. The caller leaves the rows out while it is closed. */
+export function groupHeader({ title, count, open, onToggle }: { title: string; count: number; open: boolean; onToggle(): void }): MenuEntry {
+  return {
+    type: 'custom',
+    key: `group:${title}`,
+    node: (
+      <CollapsibleHeader open={open} onToggle={onToggle} className={MENU_HEADING}>
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className="font-normal tabular-nums">{count}</span>
+      </CollapsibleHeader>
+    ),
+  }
+}
+
+/** Which groups of a list the person opened or closed, against what they start
+ *  as. */
+export function useToggledGroups(openAtFirst: boolean): { isOpen(key: string): boolean; toggle(key: string): void } {
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set())
+  return {
+    isOpen: (key) => toggled.has(key) !== openAtFirst,
+    toggle: (key) => setToggled((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) next.add(key)
+      return next
+    }),
+  }
+}
 
 const MAC_SYMBOLS: Record<string, string> = { cmd: '⌘', command: '⌘', cmdorctrl: '⌘', ctrl: '⌃', control: '⌃', alt: '⌥', option: '⌥', shift: '⇧', backspace: '⌫', delete: '⌦', enter: '↩', return: '↩' }
 const OTHER_NAMES: Record<string, string> = { cmd: 'Ctrl', command: 'Ctrl', cmdorctrl: 'Ctrl', control: 'Ctrl', option: 'Alt', return: 'Enter' }
@@ -149,8 +191,11 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         aria-haspopup={entry.submenu?.length ? 'menu' : undefined}
         aria-label={entry.ariaLabel}
         onMouseEnter={() => { if (entry.enabled !== false) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
-        className={`${MENU_ROW} ${row === nav.active ? 'bg-row-selected' : ''} ${entry.danger ? 'text-danger' : ''}`}
+        onMouseDown={entry.onDrag}
+        onContextMenu={entry.onMenu && ((event) => { event.preventDefault(); entry.onMenu!() })}
+        className={`${MENU_ROW} ${entry.onDrag ? DRAGGABLE_ROW : ''} ${row === nav.active ? 'bg-row-selected' : ''} ${entry.danger ? 'text-danger' : ''}`}
       >
+        {entry.onDrag && <DragGrip />}
         {entry.icon}
         <span className="min-w-0 flex-1 truncate">{entry.label}</span>
         {entry.checked && <Check size={13} className="shrink-0 text-secondary" />}

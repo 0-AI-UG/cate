@@ -3,7 +3,7 @@ import { mkdtemp, rm, mkdir, symlink, readFile, readdir } from 'node:fs/promises
 import path from 'node:path'
 import os from 'node:os'
 import { createAgentChangesStore, type AgentChangesStore } from './store'
-import { filesFromPatch, filesFromTool } from './edits'
+import { editedPaths, filesFromPatch } from './edits'
 import { filterAgentChanges } from '../../contract'
 import { AGENT_HOOK_SPECS, normalizeAgentHookPayload } from '../../contract'
 import type { AgentId } from '../../contract'
@@ -182,17 +182,14 @@ describe('captured agent changes', () => {
     expect(filesFromPatch('/repo', 'diff --git "a/a b.ts" "b/a b.ts"\n--- "a/a b.ts"\n+++ "b/a b.ts"\n@@ -1 +1 @@\n-a\n+b\n')[0].path).toBe('a b.ts')
   })
 
-  it('does not invent before images for Write, or absolute line numbers for Edit', () => {
-    expect(filesFromTool('/repo', 'Write', { file_path: '/repo/a.ts', content: 'hello' })[0]).toMatchObject({ coverage: 'unavailable', hunks: [] })
-    expect(filesFromTool('/repo', 'Edit', { file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' })[0]).toMatchObject({ coverage: 'fragment', additions: 1, deletions: 1 })
-    expect(filesFromTool('/repo', 'Read', { file_path: 'a.ts' })).toEqual([])
-    expect(filesFromTool('/repo', 'Edit', { file_path: '/another/a.ts', old_string: 'a', new_string: 'b' })).toEqual([])
-  })
-
-  it('preserves successful ACP and Claude structured patches without reading the checkout', () => {
-    const files = filesFromTool('/repo', 'edit', {}, { content: [{ type: 'diff', path: 'a.ts', oldText: 'a\nsame\n', newText: 'b\nsame\n' }] })
-    expect(files[0]).toMatchObject({ coverage: 'patch', additions: 1, deletions: 1 })
-    expect(filesFromTool('/repo', 'Edit', { file_path: 'b.ts' }, { structuredPatch: [{ oldStart: 20, oldLines: 1, newStart: 20, newLines: 1, lines: ['-a', '+b'] }] })[0].hunks[0].oldStart).toBe(20)
+  it('names the checkout files a tool call says it edited, however the CLI reports them', () => {
+    expect(editedPaths('/repo', 'Write', { file_path: '/repo/a.ts', content: 'hello' })).toEqual(['a.ts'])
+    expect(editedPaths('/repo', 'Read', { file_path: 'a.ts' })).toEqual([])
+    expect(editedPaths('/repo', 'Edit', { file_path: '/another/a.ts', old_string: 'a', new_string: 'b' })).toEqual([])
+    expect(editedPaths('/repo', 'edit', {}, { content: [{ type: 'diff', path: 'a.ts', oldText: 'a\n', newText: 'b\n' }] })).toEqual(['a.ts'])
+    expect(editedPaths('/repo', 'fileChange', { changes: [{ path: 'deleted.ts', diff: '@@ -1 +0,0 @@\n-a\n' }] })).toEqual(['deleted.ts'])
+    expect(editedPaths('/repo', 'edit', {}, { diff: patch('a.ts') + patch('b.ts') })).toEqual(['a.ts', 'b.ts'])
+    expect(editedPaths('/repo', 'edit', { filePath: 'b.ts' }, null, '/repo/src')).toEqual(['src/b.ts'])
   })
 
 })
@@ -302,4 +299,24 @@ it('coalesces concurrent readers and reruns once if a capture lands during recon
   expect(snapshots.every((snapshot) => snapshot.records?.length === 2)).toBe(true)
   expect(reconcile).toHaveBeenCalledTimes(2)
   expect(store.cached('/repo')?.records).toHaveLength(2)
+})
+
+it('answers a reader while calls keep ending, with every edit made before it asked', async () => {
+  const { history, patches } = scripted()
+  const store = createAgentChangesStore(directory, undefined, { ...history, snapshot: async () => {
+    const next = patches.shift() ?? ''
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    return next
+  } })
+  store.registerTerminal('pty', { cwd: '/repo' })
+  await store.list('/repo')
+  runTool(store, patches, patch('first.ts'), { callId: 'first' })
+  let answered = false
+  const listed = store.list('/repo').finally(() => { answered = true })
+  for (let index = 0; index < 60 && !answered; index++) {
+    runTool(store, patches, patch(`later-${index}.ts`), { callId: `later-${index}` })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  expect(answered).toBe(true)
+  expect((await listed).flatMap((record) => record.files.map((file) => file.path))).toContain('first.ts')
 })

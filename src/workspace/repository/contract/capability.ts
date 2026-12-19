@@ -70,7 +70,9 @@ export const vcsCapability = defineCapability('vcs', {
     log: method<AtCwd & { maxCount?: number }, GitLogEntry[]>(),
 
     // Remotes
-    push: method<AtCwd & { remote?: string; branch?: string }, void>({ mutates: true, timeoutMs: NETWORK_MS }),
+    /** Pushes the checkout's branch to its own upstream (a PR checkout's is the
+     *  PR's branch), or publishes it to origin under its name and tracks it. */
+    push: method<AtCwd, void>({ mutates: true, timeoutMs: NETWORK_MS }),
     pull: method<AtCwd & { remote?: string; branch?: string }, GitPullResult>({ mutates: true, timeoutMs: NETWORK_MS }),
     fetch: method<AtCwd & { remote?: string }, void>({ mutates: true, timeoutMs: NETWORK_MS }),
 
@@ -104,11 +106,11 @@ export const vcsCapability = defineCapability('vcs', {
     /** `git worktree prune`, then drops metadata whose checkout git no longer
      *  lists (with its bound panels, as for remove). */
     worktreePrune: method<void, WorktreePruneResult>({ mutates: true }),
-    worktreeStatus: method<{ path: string }, WorktreeStatusResult | null>(),
-    /** The ref new work starts from and lands on: origin's default branch
-     *  (`origin/main`), else a local main or master; null when none exists. */
-    defaultBase: method<AtCwd, string | null>(),
+    /** `discarding`: branches about to be deleted with this one, which
+     *  therefore save none of its commits (`atRisk`). */
+    worktreeStatus: method<{ path: string; discarding?: string[] }, WorktreeStatusResult | null>(),
     worktreeReview: method<{ path: string; baseBranch: string }, WorktreeReviewResult>(),
+    /** Merges in the checkout that is on `to`; with none, `cwd` switches to it. */
     worktreeMergeTo: method<AtCwd & { from: string; to: string }, MergeResult>({ mutates: true, timeoutMs: NETWORK_MS }),
     worktreeUpdateFrom: method<{ path: string; from: string }, MergeResult>({ mutates: true, timeoutMs: NETWORK_MS }),
 

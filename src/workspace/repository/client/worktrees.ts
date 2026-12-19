@@ -40,13 +40,13 @@ export async function fetchWorktreePrs(
   return Object.fromEntries(entries)
 }
 
-/** `origin/main` → `main`: the local branch of a `defaultBase` ref. */
+/** `origin/main` → `main`: the local branch of a base ref. */
 export function localBranchOf(ref: string): string {
   return ref.replace(/^origin\//, '')
 }
 
 /** True for a checkout on the base branch itself, or one not read yet. */
-export function onBaseBranch(status: WorktreeStatusResult | undefined): boolean {
+function onBaseBranch(status: WorktreeStatusResult | undefined): boolean {
   return !status?.base || status.branch === localBranchOf(status.base.ref)
 }
 
@@ -56,10 +56,30 @@ export type WorktreeStage = 'base' | 'unpublished' | 'published' | 'pr-open' | '
 
 export interface WorktreeState {
   stage: WorktreeStage
-  /** Commits a push would send: ahead of the upstream, or all unpublished ones. */
+  /** Commits a push would send. */
   toPush: number
-  /** The open, merged or closed PR, when known. */
+  /** The open, merged or closed PR of this work, when known. */
   pr: PrStatusResult | null
+}
+
+/** Commits a push would send: ahead of the upstream, else past the open PR's
+ *  head (a fork's branch has no upstream here), else all unpublished ones. */
+function commitsToPush(status: WorktreeStatusResult, pr: PrStatusResult | null): number {
+  if (status.upstream) return status.ahead
+  return pr?.state === 'OPEN' && pr.ahead !== null ? pr.ahead : status.unpublished
+}
+
+/** The checkout's work is in the merged PR: it has nothing past the PR's head.
+ *  Commits made since, or a new branch under an old PR's name, are not. */
+function landed(pr: PrStatusResult): boolean {
+  return pr.state === 'MERGED' && pr.ahead === 0
+}
+
+/** Commits deleting the checkout and its branch would lose; null when that is
+ *  not known. What a merged PR holds is safe, however it was merged. */
+export function commitsAtRisk(status: WorktreeStatusResult, pr: PrStatusResult | null): number | null {
+  if (status.atRisk === null || pr?.state !== 'MERGED' || pr.ahead === null) return status.atRisk
+  return Math.min(status.atRisk, pr.ahead)
 }
 
 export function worktreeState(
@@ -67,8 +87,8 @@ export function worktreeState(
   status: WorktreeStatusResult | undefined,
   pr: WorktreePr | undefined,
 ): WorktreeState {
-  const toPush = !status ? 0 : status.upstream ? status.ahead : status.unpublished
-  const known = pr && pr !== 'unknown' ? pr : null
+  const known = pr && pr !== 'unknown' && (pr.state !== 'MERGED' || landed(pr)) ? pr : null
+  const toPush = status ? commitsToPush(status, known) : 0
   const stage: WorktreeStage =
     wt.isPrimary && onBaseBranch(status) ? 'base'
       : known?.state === 'MERGED' ? 'pr-merged'

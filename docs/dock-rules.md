@@ -17,8 +17,8 @@ document. So there are two kinds of drop:
 A drop into another window is both: one `placePanel { to: 'window' }` for the
 membership, plus the spot this client asked for. The client records the spot
 in its layout store right before it proposes the op; the reconcile that
-follows the op puts the panel there. Other clients add the panel to their
-own active stack. Which tab of a stack is active is client state.
+follows the op puts the panel there. Other clients show the panel after the
+one before it in the window's list. Which tab of a stack is active is client state.
 
 Maximize is client state, so it changes only what this client draws: a
 maximized window stack is drawn alone in its window. The document, and every
@@ -49,6 +49,7 @@ store and its pure reconcile are `src/client/document/windowLayout.ts`.
 | Canvas node/pane | Another canvas | Move there; the emptied source node is removed | Document op | `drag/__tests__/scenarios.test.tsx` |
 | Canvas node divider | Drag | `setSplitRatio` on the node's mini dock | Document op | None |
 | Canvas node/pane | Main-dock tab bar or edge | `placePanel { to: 'window' }`, landing as a tab or split where dropped on this client | Document op + layout spot | `drag/commit.test.ts` |
+| A new panel or skill (toolbar, worktrees and skills menus) | A canvas | Made there; anywhere else, the toolbar included, nothing | Document op | `drag/__tests__/scenarios.test.tsx` |
 | Any panel | Outside the application window | `placePanel` into a new detached window at the drop point (only on clients with the `windows` feature; a selected group never leaves the window) | Document op | `drag/commit.test.ts`, `drag/__tests__/scenarios.test.tsx` |
 | Any panel | Another window of the same workspace | That window claims the drop and sends the `placePanel { to: 'window' }` once, recording the spot in its own layout | Document op + layout spot | `drag/__tests__/crossWindow.test.tsx`, `drag/__tests__/crossWindowFlow.test.tsx` |
 | Canvas panel | A canvas or a canvas-node mini dock | Refused: canvases never nest | None | `drag/commit.test.ts`, `drag/resolve.test.ts`, `drag/__tests__/scenarios.test.tsx` |
@@ -70,7 +71,7 @@ the layout with the window's panel list whenever the document changes:
 
 | Change | Result in this client's layout |
 |---|---|
-| A panel joins the window | Goes where this client's own drop or create asked (a pending spot for that panel), else into the active stack (the stack of the focused panel, or of the canvas panel holding it), else the first stack |
+| A panel joins the window | Goes where this client's own drop asked (a pending spot for that panel), else back where it was if it left this layout before (below), else right after the panel before it in the window's list. A new panel is listed after the one it was opened from, whether a person or an agent opened it |
 | A panel leaves the window | Removed; an emptied stack or split collapses |
 | No saved layout | One stack with the window's panels in list order |
 | The window is removed | Its layout is dropped |
@@ -79,6 +80,19 @@ A pending spot is consumed by the reconcile right after the op it was
 recorded for; one whose op was refused is dropped on the next document
 change. Clients that do not draw a window (iOS, or another desktop window)
 neither reconcile nor save its layout.
+
+A panel that left a layout and comes back (an undo, an op the runtime
+refused, a runtime that restarted without it) returns to where it was. The
+client remembers, in memory only, the layout the panel left. If nothing else
+changed since, that layout is drawn again, ratios included; else the panel
+goes back into its stack after the tab it followed, or splits beside its
+nearest neighbour that is still there.
+
+A client arranges its window as soon as it has the workspace's document,
+before anything is drawn, so a reveal finds the panel's stack. Each window
+writes its own layout back once when another window's save put back an older
+one. Layouts of windows that went while the app was
+not running are dropped once the document is there.
 
 ## Maximize and restore
 

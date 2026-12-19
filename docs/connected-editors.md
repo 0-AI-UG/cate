@@ -19,8 +19,9 @@ of the workspace at once.
   Disconnecting the editor stops autosave. The terminal's context delivery
   setting controls prompt context, independently of editor synchronization.
 - Submitting a prompt from a terminal panel flushes the editors that flow to
-  it first. A conflict or failed save blocks submission (the flush fails
-  with `conflict`) until the editor is resolved and the user retries.
+  it first. A conflict or failed save does not hold the prompt back: it goes
+  out, the agent reads the file as it is on disk, and the editor keeps its
+  unsaved edits and shows the conflict.
 - External file writes reload a clean buffer. Changes made while the buffer
   has unsaved edits mark it as conflicting; neither version is discarded, and
   any viewer resolves it in the editor view.

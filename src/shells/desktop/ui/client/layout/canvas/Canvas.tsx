@@ -7,7 +7,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { viewToCanvas, type Point } from '@workspace/canvas/contract'
 import { clientUi, declaredActions } from '@kernel/interaction'
-import { useSkillDrop } from './items/skillDrop'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { accent } from '../../../kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
@@ -337,41 +336,13 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     ...(dropPointRef.current ? { position: dropPointRef.current } : {}),
   }), [canvasPanelId]))
 
-  const skillDrop = useSkillDrop(workspaceId, canvasId, store, canvasRef)
-  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (skillDrop.onDragOver(e)) return
-    if (e.dataTransfer.types.includes('application/cate-spawn')) {
-      e.preventDefault()
-      e.dataTransfer.dropEffect = 'copy'
-      return
-    }
-    fileDrop.onDragOver(e)
-  }, [fileDrop, skillDrop])
-
   const handleDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     const point = canvasPointOf(e.clientX, e.clientY)
-    if (!point || skillDrop.onDrop(e, point)) return
-    // A spawn button dragged out of the worktree menu opens its panel type
-    // bound to that worktree, at the drop point. A worktree of another
-    // workspace does not exist here: that drop is refused.
-    const spawn = e.dataTransfer.getData('application/cate-spawn')
-    if (spawn) {
-      let spec: { workspaceId?: unknown; panelType?: unknown; cwd?: unknown; worktreeId?: unknown } = {}
-      try { spec = JSON.parse(spawn) } catch { return }
-      if (typeof spec.panelType !== 'string' || spec.workspaceId !== workspaceId) return
-      e.preventDefault()
-      e.stopPropagation()
-      createPanelOnCanvas(workspaceId, canvasId, spec.panelType, {
-        position: point,
-        ...(typeof spec.worktreeId === 'string' ? { worktreeId: spec.worktreeId } : {}),
-        ...(typeof spec.cwd === 'string' ? { cwd: spec.cwd } : {}),
-      })
-      return
-    }
+    if (!point) return
     dropPointRef.current = point
     fileDrop.onDrop(e)
     dropPointRef.current = null
-  }, [workspaceId, canvasId, canvasPointOf, fileDrop, skillDrop])
+  }, [canvasPointOf, fileDrop])
 
   // A right click on empty canvas opens the native menu: the creation
   // entries, then the actions offered in the canvas menu, run on this canvas.
@@ -418,7 +389,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onContextMenu={handleContextMenu}
-        onDragOver={handleDragOver}
+        onDragOver={fileDrop.onDragOver}
         onDrop={handleDrop}
       >
         <CanvasWallpaper />

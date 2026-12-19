@@ -100,7 +100,6 @@
     "@xterm/xterm": "^6.0.0",
     "bonjour-service": "^1.4.4",
     "chokidar": "^4.0.0",
-    "diff": "9.0.0",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.8.3",
     "lucide-react": "^0.564.0",

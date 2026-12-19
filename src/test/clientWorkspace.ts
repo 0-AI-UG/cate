@@ -60,6 +60,8 @@ export interface TestWorkspace {
   confirmed(): WorkspaceDocument
   /** Applies a change as another client would (through the runtime). */
   remote(change: DocChange): void
+  /** The runtime refuses this client's next op, which already applied here. */
+  refuseNext(code: 'dirty' | 'gone' | 'rejected'): void
   detach(): void
 }
 
@@ -114,6 +116,7 @@ export function attachTestWorkspace(
   options: { layouts?: WindowLayouts; arrange?: string[] } = {},
 ): TestWorkspace {
   const runtime = 'submit' in doc ? doc : createTestDocumentRuntime(doc)
+  let refusal: 'dirty' | 'gone' | 'rejected' | null = null
   const connection = {
     workspaceId,
     clientId,
@@ -122,6 +125,11 @@ export function attachTestWorkspace(
     runtime: {
       document: {
         apply: async ({ op }: { op: SubmittedOp }) => {
+          if (refusal) {
+            const code = refusal
+            refusal = null
+            throw new RpcError(code, 'refused')
+          }
           const result = runtime.submit(op)
           if (result.status === 'failed') throw new RpcError(result.error.code, result.error.message)
           return result.status === 'applied' ? { status: 'applied' as const, seq: result.seq } : { status: 'duplicate' as const }
@@ -138,9 +146,10 @@ export function attachTestWorkspace(
     rememberLayouts: () => () => {},
     dispose: () => {},
   }
-  const detach = attachDocument(connection, views)
+  const [windowId, ...others] = options.arrange ?? [MAIN_WINDOW]
+  const detach = attachDocument(connection, views, windowId)
   const layouts = windowLayoutsFor(workspaceId)!
-  for (const windowId of options.arrange ?? [MAIN_WINDOW]) layouts.arrange(windowId)
+  for (const other of others) layouts.arrange(other)
   return {
     workspaceId,
     document: documentStoreFor(workspaceId)!,
@@ -150,6 +159,7 @@ export function attachTestWorkspace(
     remote(change) {
       runtime.submit({ ...change, opId: { clientId: 'other', counter: ++remoteCounter } } as SubmittedOp)
     },
+    refuseNext(code) { refusal = code },
     detach,
   }
 }

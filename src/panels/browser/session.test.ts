@@ -242,6 +242,26 @@ describe('browser session', () => {
     again.dispose()
   })
 
+  it('gives its open pages as context, the active one marked, and takes only addresses for news', async () => {
+    const w = world()
+    const id = w.create({ url: 'https://a.example' })
+    await w.host.restore()
+    const content = () => w.host.session(id)!.flowContent()
+    const [first] = w.snapshot(id).tabs
+    await w.op(id, { kind: 'reportTitle', tabId: first.id, title: '(3) Inbox' })
+    await w.op(id, { kind: 'newTab', url: 'https://b.example' })
+    await w.op(id, { kind: 'newTab' })
+    await w.op(id, { kind: 'selectTab', tabId: first.id })
+    const before = (await content())!
+    expect(before).toMatchObject({ keep: 'start', rest: `cate browser tab list --panel ${id}` })
+    expect(before.text.split('\n')).toEqual([expect.stringMatching(/^\* "\(3\) Inbox" https:\/\/a\.example/), expect.stringMatching(/^- .*https:\/\/b\.example/)])
+    await w.op(id, { kind: 'reportTitle', tabId: first.id, title: '(4) Inbox' })
+    const after = (await content())!
+    expect(after.text).toContain('(4) Inbox')
+    expect(after.news).toBe(before.news)
+    w.dispose()
+  })
+
   it('names the client behind each selection, and none for a caller\'s', async () => {
     const w = world()
     const id = w.create()

@@ -4,11 +4,14 @@
 
 import type { Point, Rect } from '@workspace/canvas/contract'
 import {
+  areaHoldings,
+  findItem,
   moveAreaChanges,
   notePanels as panelsOfNote,
   newAreaRect,
   newNoteRect,
   newSkillRect,
+  removeItemChange,
   type AreaId,
   type AreaPatch,
   type CanvasId,
@@ -24,8 +27,18 @@ import {
 } from '@workspace/document/contract'
 import { documentStoreFor } from '@client/document'
 import { clientIdentity } from '@client/connections'
+import { clientUi } from '@kernel/interaction'
 import { runtimeFor } from '@kernel/rpc/client'
+import { closeAsked } from './close'
 import { newId } from './createPanel'
+
+declare module '@kernel/interaction/contract' {
+  interface ClientUi {
+    /** An area that holds something is to go: alone, or with the `panels` and
+     *  canvas `items` in it? A shell whose own menu offers both installs none. */
+    confirmRemoveArea?(request: { title: string; panels: number; items: number }): Promise<'area' | 'contents' | 'cancel'>
+  }
+}
 
 const propose = (workspaceId: string, change: DocChange | DocBatch): boolean =>
   documentStoreFor(workspaceId)?.propose(change).ok ?? false
@@ -74,8 +87,30 @@ export function updateNote(workspaceId: string, canvasId: CanvasId, id: NoteId, 
   return propose(workspaceId, { kind: 'updateNote', canvasId, id, patch })
 }
 
-export function removeArea(workspaceId: string, canvasId: CanvasId, id: AreaId): boolean {
-  return propose(workspaceId, { kind: 'removeArea', canvasId, id })
+/** Removes an area: alone, or with every panel and item in it, as one undo
+ *  step. The panels go through the one close flow, so each that would lose
+ *  work (a running agent, unsaved text) asks first; a no keeps everything. */
+export async function removeArea(workspaceId: string, canvasId: CanvasId, id: AreaId, { contents }: { contents: boolean }): Promise<boolean> {
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  if (!doc?.canvases[canvasId]?.areas[id]) return false
+  if (!contents) return propose(workspaceId, removeItemChange(canvasId, 'area', id))
+  const { panels, items } = areaHoldings(doc, canvasId, id)
+  const going = [...items.map(({ kind, item }) => ({ kind, id: item.id })), { kind: 'area' as const, id }]
+  return closeAsked(workspaceId, panels, (now) => going
+    .filter((item) => findItem(now, item.kind, item.id)?.canvasId === canvasId)
+    .map((item) => removeItemChange(canvasId, item.kind, item.id)))
+}
+
+/** Asks what goes with an area, then removes it. An empty one goes at once. */
+export async function askRemoveArea(workspaceId: string, canvasId: CanvasId, id: AreaId): Promise<boolean> {
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  const area = doc?.canvases[canvasId]?.areas[id]
+  if (!doc || !area) return false
+  const { panels, items } = areaHoldings(doc, canvasId, id)
+  const choice = panels.length + items.length === 0
+    ? 'area'
+    : await clientUi().confirmRemoveArea?.({ title: area.title, panels: panels.length, items: items.length }) ?? 'cancel'
+  return choice !== 'cancel' && removeArea(workspaceId, canvasId, id, { contents: choice === 'contents' })
 }
 
 export function removeNote(workspaceId: string, canvasId: CanvasId, id: NoteId): boolean {

@@ -28,7 +28,6 @@ export {
   fetchWorktreePrs,
   fetchWorktreeStatuses,
   localBranchOf,
-  onBaseBranch,
   worktreeState,
   type WorktreePr,
   type WorktreeStage,

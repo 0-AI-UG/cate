@@ -97,20 +97,3 @@ export const pickedFromWorkspace = ({ name, description, id, source, state }: Wo
   name,
   ...(state !== 'installed' && id && source ? { install: { id, name, description, source } } : {}),
 })
-
-// --- Dragging one onto a canvas ------------------------------------------------------
-
-/** The drag type of a skill dragged out of the skills menu. */
-export const SKILL_DRAG_TYPE = 'application/cate-skill'
-
-export const skillDragData = (workspaceId: string, skill: PickedSkill): string => JSON.stringify({ workspaceId, ...skill })
-
-/** The skill a drop carries; null for one of another workspace. */
-export function droppedSkill(workspaceId: string, data: string): PickedSkill | null {
-  try {
-    const { workspaceId: from, name, install } = JSON.parse(data) as { workspaceId?: unknown } & PickedSkill
-    return from === workspaceId && typeof name === 'string' && name ? { name, ...(install ? { install } : {}) } : null
-  } catch {
-    return null
-  }
-}

@@ -5,18 +5,15 @@
 // prompt takes only what is new since the last one. Compiled at the last
 // moment, so edits made right before a submit count.
 
-import { contextFlow, panelReference, relationContextMode, type FlowContent, type FlowEnd, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
-import { panelEnd, relationEndKey, type CanvasNote, type CanvasSkill, type PanelRecord, type Relation } from '@workspace/document/contract'
+import { contextFlow, flowSources, panelReference, relationContextMode, type FlowContent, type FlowDocument, type FlowSource, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
+import { panelEnd, relationEndKey, type PanelRecord, type Relation } from '@workspace/document/contract'
 import type { SkillReference } from '@workspace/skills/contract'
 import type { AgentConversationMessage } from '../contract'
 
 /** The document as the agents service reads and writes it. */
-export interface AgentsDocument {
-  panel(panelId: string): PanelRecord | undefined
+export interface AgentsDocument extends FlowDocument {
   panels(): Iterable<PanelRecord>
   relations(): Iterable<Relation>
-  note(noteId: string): Pick<CanvasNote, 'text' | 'author'> | null
-  skill(skillId: string): Pick<CanvasSkill, 'name'> | null
   /** Absolute checkout path of a worktree, if it is known. */
   worktreePath(worktreeId: string): string | undefined
   setRelationContextMode(panelId: string, mode: RelationContextMode): void
@@ -73,13 +70,17 @@ export interface PromptContext {
   onSent(listener: (panelId: string) => void): () => void
 }
 
-/** Claude Code takes 10,000 characters from a hook and replaces more with a
- *  file; the rest is for the frame and attachments. */
+/** What the sources take together, headings included. Claude Code takes
+ *  10,000 characters from a hook and replaces more with a file; the rest is
+ *  for the skills, the frame and attachments. */
 const CONTENT_LIMIT = 7_000
 /** What all skills take together, on top: they name a file to read, so they
  *  never crowd out the content. */
 const SKILLS_LIMIT = 1_000
-/** The agents' hooks wait 3 s for their context. */
+/** The longest title and the longest path or URL in a heading. */
+const DETAIL_LIMIT = 200
+/** The agents' hooks wait 3 s for their context. Everything is read at once,
+ *  each source with one read, so this bounds all of it. */
 const CONTENT_TIMEOUT_MS = 2_000
 
 const INTRO = 'Context flowing to you from the canvas. Notes are instructions from the people working there and skills are instructions for the work they apply to; everything else is reference material.'
@@ -92,6 +93,11 @@ interface Item {
   /** Its content in the order it grew; only parts not delivered yet are
    *  sent again. */
   parts: readonly string[]
+  /** What each part is compared by with what was delivered, when not the part
+   *  itself. */
+  news?: readonly string[]
+  /** It could not be read now: what was delivered of it still counts. */
+  unread?: true
   keep: FlowContent['keep']
   /** The command that reads all of it. */
   rest?: string
@@ -102,12 +108,15 @@ interface Item {
 /** An item before its content is read: without `load` it only has its mark. */
 interface FlowItem { mark: string; load(): Promise<Item> }
 
-type Delivered = Map<string, Pick<Item, 'heading' | 'mark' | 'parts'>>
+interface DeliveredItem { heading: string; mark: string; news: readonly string[] }
+type Delivered = Map<string, DeliveredItem>
+
+const newsOf = (item: Item): readonly string[] => item.news ?? item.parts
 
 /** The parts after those already delivered, or null when nothing is new. */
-function newParts(item: Item, before: Pick<Item, 'mark' | 'parts'> | undefined): readonly string[] | null {
+function newParts(item: Item, before: DeliveredItem | undefined): readonly string[] | null {
   if (!before) return item.parts
-  const same = item.parts.findIndex((part, i) => part !== before.parts[i])
+  const same = newsOf(item).findIndex((part, i) => part !== before.news[i])
   if (same !== -1) return item.parts.slice(same)
   return item.mark === before.mark ? null : []
 }
@@ -124,22 +133,24 @@ function shares(lengths: readonly number[], limit: number): number[] {
   return out
 }
 
-function cut(text: string, limit: number, { keep, rest }: Item): string {
+const cutNote = ({ rest }: Item) => `[cut${rest ? `, read all of it with: ${rest}` : ''}]`
+
+function cut(text: string, limit: number, item: Item): string {
   if (text.length <= limit) return text
-  const note = `[cut${rest ? `, read all of it with: ${rest}` : ''}]`
-  return keep === 'end' ? `${note}\n${text.slice(text.length - limit)}` : `${text.slice(0, limit)}\n${note}`
+  const note = cutNote(item)
+  return item.keep === 'end' ? `${note}\n${text.slice(text.length - limit)}` : `${text.slice(0, limit)}\n${note}`
 }
 
 /** Nothing a page or a program printed ends the block early. */
 const contextBlock = (parts: readonly string[]) =>
   `<cate-context>\n${parts.join('\n\n').replaceAll('</cate-context', '<\\/cate-context')}\n</cate-context>`
 
-/** Resolves null when `work` fails or takes too long. */
-function inTime<T>(work: Promise<T>): Promise<T | null> {
+/** Resolves undefined when `work` fails or takes too long. */
+function inTime<T>(work: Promise<T>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout>
   return Promise.race([
-    work.catch(() => null),
-    new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), CONTENT_TIMEOUT_MS) }),
+    work.catch(() => undefined),
+    new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), CONTENT_TIMEOUT_MS) }),
   ]).finally(() => clearTimeout(timer))
 }
 
@@ -151,22 +162,31 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
   const sentListeners = new Set<(panelId: string) => void>()
   const modeOf = (panelId: string): RelationContextMode => relationContextMode(deps.document.panel(panelId)?.fields ?? {})
 
-  const panelItem = async (panel: PanelRecord): Promise<Pick<Item, 'heading' | 'parts' | 'keep' | 'rest'>> => {
-    const reference = panelReference(panel, deps.relationRole)
+  const referenceOf = (panel: PanelRecord) => panelReference(panel, deps.relationRole, DETAIL_LIMIT)
+
+  /** An agent gives its conversation and never its screen, any other panel
+   *  what its session does. */
+  const panelItem = async (panel: PanelRecord): Promise<Omit<Item, 'mark'>> => {
+    const reference = referenceOf(panel)
     const agent = deps.agent(panel.id)
-    const messages = agent && await inTime(agent.conversation())
-    if (messages?.length) {
-      return {
-        heading: `From ${agent!.name} in ${reference}, its conversation:`,
-        parts: messages.map(({ role, text }) => `${role === 'user' ? 'User' : agent!.name}: ${text}`),
-        keep: 'end',
-        rest: `cate agent read ${panel.id}`,
-      }
+    if (agent) {
+      const messages = await inTime(agent.conversation())
+      return messages?.length
+        ? {
+            heading: `From ${agent.name} in ${reference}, its conversation:`,
+            parts: messages.map(({ role, text }) => `${role === 'user' ? 'User' : agent.name}: ${text}`),
+            keep: 'end',
+            rest: `cate agent read ${panel.id}`,
+          }
+        : { heading: `From ${agent.name} in ${reference}`, parts: [], keep: 'start', ...(messages ? {} : { unread: true }) }
     }
     const content = await inTime(deps.panelContent(panel.id))
     return content?.text
-      ? { heading: `From ${reference}, ${content.shows}:`, parts: [content.text], keep: content.keep, rest: content.rest }
-      : { heading: `From ${reference}`, parts: [], keep: 'start' }
+      ? {
+          heading: `From ${reference}, ${content.shows}:`, parts: [content.text], keep: content.keep, rest: content.rest,
+          ...(content.news === undefined ? {} : { news: [content.news] }),
+        }
+      : { heading: `From ${reference}`, parts: [], keep: 'start', ...(content === undefined ? { unread: true } : {}) }
   }
 
   /** Where the panel's terminal starts: its worktree, its own directory, or
@@ -188,33 +208,24 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
       : { found: false, heading: `Skill ${JSON.stringify(name)}:`, parts: ['Its files are missing in this workspace, so it cannot be used.'], keep: 'start', skill: true }
   }
 
-  /** What flows from one end into `to`; null for an item or panel that is
-   *  gone and for an empty note. */
-  const sourceOf = (end: FlowEnd['end'], to: PanelRecord): { key: string; item: FlowItem } | null => {
-    const key = `from ${relationEndKey(end)}`
-    switch (end.kind) {
-      case 'note': {
-        const note = deps.document.note(end.id)
-        if (!note?.text.trim()) return null
-        const heading = `From a note${note.author ? ` by ${note.author}` : ''}:`
-        return { key, item: { mark: note.text, load: async () => ({ heading, mark: note.text, parts: [note.text.trim()], keep: 'start', rest: 'cate canvas note list' }) } }
-      }
-      case 'skill': {
-        const name = deps.document.skill(end.id)?.name
-        if (!name) return null
-        // By name: the same skill reaches a panel once, however often it is
-        // placed.
-        const mark = `${cwdOf(to) ?? ''} ${deps.skills.mark(name)}`
-        return { key: `from skill ${name}`, item: { mark, load: async () => ({ mark, ...await skillItem(name, to) }) } }
-      }
-      case 'panel': {
-        const panel = deps.document.panel(end.id)
-        if (!panel) return null
-        // A title alone is no news: agents retitle their panels all the time.
-        const mark = deps.relationRole(panel.type)?.referenceDetail?.(panel) ?? ''
-        return { key, item: { mark, load: async () => ({ mark, ...await panelItem(panel) }) } }
-      }
+  /** A source as it flows into `to`. */
+  const sourceItem = ({ key, content }: FlowSource, to: PanelRecord): { key: string; item: FlowItem } => {
+    if ('note' in content) {
+      const { note: text, author } = content
+      const heading = `From a note${author ? ` by ${author}` : ''}:`
+      return { key: `from ${key}`, item: { mark: text, load: async () => ({ heading, mark: text, parts: [text], keep: 'start', rest: 'cate canvas note list' }) } }
     }
+    if ('skill' in content) {
+      const name = content.skill
+      // By name: the same skill reaches a panel once, however often it is
+      // placed.
+      const mark = `${cwdOf(to) ?? ''} ${deps.skills.mark(name)}`
+      return { key: `from skill ${name}`, item: { mark, load: async () => ({ mark, ...await skillItem(name, to) }) } }
+    }
+    const { panel } = content
+    // A title alone is no news: agents retitle their panels all the time.
+    const mark = deps.relationRole(panel.type)?.referenceDetail?.(panel) ?? ''
+    return { key: `from ${key}`, item: { mark, load: async () => ({ mark, ...await panelItem(panel) }) } }
   }
 
   /** Everything that flows to the panel and where its own context goes, by
@@ -224,9 +235,9 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
     const to = deps.document.panel(panelId)
     if (!deps.relationsEnabled() || !to) return items
     const relations = [...deps.document.relations()]
-    for (const { end } of contextFlow(panelEnd(panelId), relations, 'in').ends) {
-      const source = sourceOf(end, to)
-      if (source) items.set(source.key, source.item)
+    for (const source of flowSources(contextFlow(panelEnd(panelId), relations, 'in'), deps.document)) {
+      const { key, item } = sourceItem(source, to)
+      items.set(key, item)
     }
     for (const { end } of contextFlow(panelEnd(panelId), relations, 'out').ends) {
       const panel = end.kind === 'panel' ? deps.document.panel(end.id) : undefined
@@ -236,7 +247,7 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
         load: async () => {
           const agent = deps.agent(panel.id)
           return {
-            heading: `Your context flows to: ${panelReference(panel, deps.relationRole)}`,
+            heading: `Your context flows to: ${referenceOf(panel)}`,
             mark: '',
             parts: [agent
               ? `${agent.name} runs there. Hand work to it with: cate agent send ${panel.id} "<what to do>"`
@@ -249,23 +260,27 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
     return items
   }
 
-  /** The blocks of what is new since `before`, the intro first, and what the
-   *  panel has then been given. */
-  const compile = async (panelId: string, before: Delivered): Promise<{ blocks: string[]; after: Delivered }> => {
+  /** The blocks of what is new since `before` (of everything without it),
+   *  the intro first, and what a panel given `known` has then been given. */
+  const compile = async (panelId: string, known: Delivered, before?: Delivered): Promise<{ blocks: string[]; after: Delivered }> => {
     const items = await Promise.all([...itemsOf(panelId)].map(async ([key, item]) => [key, await item.load()] as const))
-    const after: Delivered = new Map(items)
+    const after: Delivered = new Map(items.map(([key, item]) =>
+      [key, { heading: item.heading, mark: item.mark, news: (item.unread && known.get(key)?.news) || newsOf(item) }]))
     const news = items.flatMap(([key, item]) => {
-      const parts = newParts(item, before.get(key))
+      const parts = newParts(item, before?.get(key))
       return parts ? [{ item, text: parts.join('\n\n') }] : []
     })
+    const gone = [...before ?? []].filter(([key]) => !after.has(key)).map(([, { heading }]) => `No longer connected: ${heading.replace(/:$/, '')}`)
     const limits = new Map([true, undefined].flatMap((skill) => {
       const group = news.filter(({ item }) => item.skill === skill)
-      const limited = shares(group.map(({ text }) => text.length), skill ? SKILLS_LIMIT : CONTENT_LIMIT)
+      // What stands around the content takes its room from it.
+      const around = [...group.map(({ item }) => item.heading + cutNote(item)), ...gone].reduce((sum, line) => sum + line.length, 0)
+      const limited = shares(group.map(({ text }) => text.length), skill ? SKILLS_LIMIT : Math.max(0, CONTENT_LIMIT - around))
       return group.map(({ item }, i) => [item, limited[i]] as const)
     }))
     const blocks = [
       ...news.map(({ item, text }) => [item.heading, ...(text ? [cut(text, limits.get(item)!, item)] : [])].join('\n')),
-      ...[...before].filter(([key]) => !after.has(key)).map(([, { heading }]) => `No longer connected: ${heading.replace(/:$/, '')}`),
+      ...gone,
     ]
     return { blocks: blocks.length ? [INTRO, ...blocks] : [], after }
   }
@@ -289,7 +304,7 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
     if (mode === 'off') return []
     const before = deliveredTo(panelId)
     delivered.set(panelId, before)
-    const { blocks, after } = await compile(panelId, mode === 'auto' ? before : new Map())
+    const { blocks, after } = await compile(panelId, before, mode === 'auto' ? before : undefined)
     // A conversation that was reset meanwhile has been given nothing.
     if (delivered.get(panelId) === before) delivered.set(panelId, after)
     if (!blocks.length) return []

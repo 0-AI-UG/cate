@@ -16,7 +16,7 @@ import { placeTargetFor } from '@panels/framework/contract'
 import { documentStoreFor } from '@client/document'
 import { createPanel, newId } from './createPanel'
 import { creatableDefinitions, panelDefinition, placeholderDefinition, registerPanelDefinitions } from './definitions'
-import { focusedLeafPanelId, newPanelNear } from './focus'
+import { activatePanel, focusedLeafPanelId, newPanelNear } from './focus'
 import { canMoveIntoDock, moveIntoDock } from './moveIntoDock'
 import { CANVAS_REVEAL_INTENT, endPeek, installRevealHooks, peekPanel, revealPanel } from './reveal'
 import { movePanelToWorktree } from './worktree'
@@ -73,7 +73,7 @@ describe('createPanel', () => {
 
   it('a type that cannot live on a canvas goes into the canvas panel\'s window, after it on this client', () => {
     const canvas = testPanelDefinitions().find((d) => d.type === 'canvas')!
-    expect(placeTargetFor(fixture(), canvas, { near: 'a' }, newId)).toEqual({ to: 'window', ...main })
+    expect(placeTargetFor(fixture(), canvas, { near: 'a' }, newId)).toEqual({ to: 'window', ...main, after: 'cv' })
     ws = attachTestWorkspace('w', buildDocument([add('t2', { to: 'window', ...main })], fixture()))
     ws.layouts.place(MAIN_WINDOW, 't2', { to: 'split', beside: ws.layouts.stackOf('t1')!, side: 'right' })
     const id = createPanel('w', 'canvas', { near: 'a' })!
@@ -220,6 +220,17 @@ describe('focus and reveal', () => {
     stop()
     expect(seen).not.toContain(null)
     expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 't1' }, peekedPanelId: 't1' })
+  })
+
+  it('a reveal or activation in a workspace nothing drew yet selects the tab of the saved split', async () => {
+    const layouts = { [MAIN_WINDOW]: { kind: 'split' as const, id: 'h', direction: 'horizontal' as const, ratios: [0.5, 0.5], children: [
+      { kind: 'stack' as const, id: 's1', panels: ['t1'] }, { kind: 'stack' as const, id: 's2', panels: ['t2', 'cv'] },
+    ] } }
+    ws = attachTestWorkspace('w', buildDocument([add('t2', { to: 'window', ...main })], fixture()), undefined, { layouts })
+    expect(await revealPanel('w', 'a')).toBe(true)
+    expect(ws.state.getSnapshot().activeTabs).toMatchObject({ s2: 'cv', ns1: 'a' })
+    expect(activatePanel('w', 't2')).toBe(true)
+    expect(ws.state.getSnapshot().activeTabs).toMatchObject({ s2: 't2' })
   })
 
   it('a reveal while peeking keeps what the peek showed', async () => {

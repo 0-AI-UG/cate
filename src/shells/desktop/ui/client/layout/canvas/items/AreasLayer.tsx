@@ -9,22 +9,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { clientUi } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
-import { moveArea, removeArea, updateArea } from '@client/host'
+import { askRemoveArea, moveArea, updateArea } from '@client/host'
 import { agentPhase, type AgentPanelStates } from '@services/agents/contract'
 import { areaPortRect, largestFirst } from '@workspace/canvas/contract'
 import { isReadyWorktree } from '@workspace/repository/contract'
-import { AREA_PORTS, areaColorKey, areaHoldings, areaWorktree, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
+import { AREA_PORTS, areaColorKey, areaHoldings, areaWorktree, MAX_ITEM_NAME, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
 import { useDocument } from '../../../document'
 import { InlineEditInput } from '../../../../workspace/files'
 import { RelationCanvasProvider, RelationPort } from '../../../../workspace/relations'
-import { useRepositoryUi, useTheme, useWorktreeColor, useWorktrees, WorktreeSwitch } from '../../../../workspace/repository'
+import { showColorMenu, useRepositoryUi, useTheme, useWorktreeColor, useWorktrees, WorktreeSwitch } from '../../../../workspace/repository'
 import { useAgentPanels } from '../../../../services/agents/useAgentPanels'
 import { MoreButton, Tooltip } from '../../../../kernel/interaction'
 import { NodeResizeOverlay } from '../NodeResizeOverlay'
 import { useCanvasViewStore } from '../context'
 import { canMoveNode } from '../rules'
 import { endEditing, itemKey, pressesItem, startItemMove, startItemResize, useItemEditing, useItemGesture, useItemMenu, useLiveItemRect } from './gesture'
-import { showItemMenu } from './itemMenu'
 import { openAreaChanges } from '@panels/review/client'
 
 /** Fits the room a new area leaves around its nodes (`newAreaRect`). */
@@ -117,19 +116,19 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
   const [menuOpen, setMenuOpen] = useState(false)
   const showAreaMenu = useCallback(async (anchor?: MenuAnchor) => {
     setMenuOpen(true)
-    const picked = await showItemMenu((swatches) => [
+    const picked = await showColorMenu((swatches) => [
       { id: 'rename', label: 'Rename' },
       { id: 'review', label: 'Review Changes', enabled: panels.length > 0 || !!boundId },
       { type: 'separator' },
       // A bound area draws in its worktree's color.
       ...(boundId ? [] : [swatches, { type: 'separator' as const }]),
-      { id: 'remove', label: 'Remove Area' },
-    ], { label: 'Area menu', anchor, color: area.color, onColor: (color) => patch({ color }) })
+      { id: 'remove', label: 'Delete Area…' },
+    ], { label: 'Area menu', anchor, color: area.color, onColor: (color) => patch({ color }), clearable: true })
     setMenuOpen(false)
     if (!picked) return
     if (picked === 'rename') useItemGesture.getState().setEditing({ kind: 'area', id: area.id })
     else if (picked === 'review') openChanges()
-    else if (picked === 'remove') removeArea(workspaceId, canvasId, area.id)
+    else if (picked === 'remove') void askRemoveArea(workspaceId, canvasId, area.id)
   }, [panels.length, boundId, area.color, area.id, workspaceId, canvasId, patch, openChanges])
 
   const headerRef = useItemMenu<HTMLDivElement>(showAreaMenu)
@@ -234,7 +233,7 @@ function AreaTitleInput({ area, onRename }: { area: CanvasArea; onRename: (title
       stopKeyPropagation
       className="min-w-0 bg-surface-3 border border-subtle rounded px-1 py-0 outline-none font-medium text-primary"
       value={value}
-      onChange={setValue}
+      onChange={(next) => setValue(next.slice(0, MAX_ITEM_NAME))}
       onSubmit={() => {
         const next = value.trim()
         if (endEditing('area', area.id) && next && next !== area.title) onRename(next)
