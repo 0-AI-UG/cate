@@ -116,6 +116,49 @@ describe('agentHooks capability', () => {
     expect(reader).not.toHaveBeenCalled()
   })
 
+  test('the approval config is read once in 30 seconds, and again when Settings refreshes it', async () => {
+    const detection = (mode: 'manual' | 'automatic'): AgentApprovalDetection => ({ source: 'config', mode, detail: 'Test config' })
+    const reader = vi.fn(async () => detection('manual'))
+    const cap = makeCap({ approvalConfigReaders: { codex: { envKeys: [], read: reader } } })
+    const events = collect(cap)
+    const cwd = tmpDir('approval-cache')
+    const { url, tokenFor } = await cap.endpoint()
+    const ask = async () => {
+      await post(url, tokenFor('t'), { agentId: 'codex', terminalId: 't', payload: { hook_event_name: 'PermissionRequest', session_id: 's', cwd } })
+      return events.at(-1)?.approvalMode
+    }
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      await ask()
+      reader.mockResolvedValue(detection('automatic'))
+      now += 29_000
+      expect(await ask()).toBe('manual')
+      expect(reader).toHaveBeenCalledOnce()
+      now += 2_000
+      expect(await ask()).toBe('automatic')
+      reader.mockResolvedValue(detection('manual'))
+      await cap.inspectWorkspace(cwd, { approvals: true })
+      expect(await ask()).toBe('manual')
+      expect(reader).toHaveBeenCalledTimes(3)
+    } finally { clock.mockRestore() }
+  })
+
+  test.each(['claude-code', 'codex'] as const)('%s: what a subagent writes is recorded as the edits of its panel', async (agentId) => {
+    const patches = ['']
+    const cap = makeCap({ patchHistory: { snapshot: async () => patches.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() } })
+    cap.registerChangeTerminal('t', { cwd: '/repo', panelId: 'panel' })
+    await cap.listChanges('/repo')
+    const { url, tokenFor } = await cap.endpoint()
+    const send = (payload: Record<string, unknown>) => post(url, tokenFor('t'), { agentId, terminalId: 't', payload: { session_id: 's', ...payload } })
+    const call = { agent_id: 'child', tool_use_id: 'call', tool_name: agentId === 'codex' ? 'apply_patch' : 'Edit', tool_input: { file_path: 'a.ts', old_string: 'old', new_string: 'new' } }
+    await send({ hook_event_name: 'UserPromptSubmit' })
+    await send({ hook_event_name: 'PreToolUse', ...call })
+    patches.push('diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n')
+    await send({ hook_event_name: 'PostToolUse', ...call, tool_response: {} })
+    await vi.waitFor(async () => expect(await cap.listChanges('/repo')).toMatchObject([{ agentId, panelId: 'panel', files: [{ path: 'a.ts' }] }]))
+  })
+
   test('shares terminal hook trust reads only for the same checkout and CLI environment', async () => {
     const cwd = tmpDir('hook-trust')
     const profile = { PATH: process.env.PATH ?? '', CODEX_HOME: path.join(cwd, 'codex-home') }

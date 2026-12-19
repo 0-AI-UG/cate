@@ -130,6 +130,17 @@ describe('worktree lifecycle', () => {
     await expect(fs.stat(leftover)).rejects.toThrow()
   })
 
+  test('a new branch starts at the base it was given, not at what the main checkout shows', async () => {
+    const git = simpleGit(root)
+    const base = (await git.revparse(['--abbrev-ref', 'HEAD'])).trim()
+    const start = (await git.revparse(['HEAD'])).trim()
+    await git.checkoutLocalBranch('elsewhere')
+    await fs.writeFile(path.join(root, 'README.md'), 'moved on\n')
+    await git.commit('moved on', ['README.md'])
+    const meta = await repo.createWorktree({ branch: 'feature', base })
+    expect((await simpleGit(meta.path).revparse(['HEAD'])).trim()).toBe(start)
+  })
+
   test('an existing branch is checked out as it is, keeping its name', async () => {
     await simpleGit(root).branch(['review/write-capture'])
     const meta = await repo.createWorktree({ branch: 'review/write-capture', existing: true })

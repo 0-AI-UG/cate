@@ -139,6 +139,16 @@ describe('browser session', () => {
   })
 
 
+  it('searches with the engine the workspace chose', async () => {
+    const w = world()
+    w.settings.browserSearchEngine = 'duckDuckGo'
+    const id = w.create()
+    await w.host.restore()
+    await w.op(id, { kind: 'navigate', input: 'cats' })
+    expect(new URL(w.snapshot(id).tabs[0].url).hostname).toBe('duckduckgo.com')
+    w.dispose()
+  })
+
   it('opens on the record url and keeps the record title and url in step with the active tab', async () => {
     const w = world()
     const id = w.create({ url: 'https://example.com/' })

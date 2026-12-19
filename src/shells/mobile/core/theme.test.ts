@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { BUILT_IN_BY_ID, DEFAULT_DARK_THEME_ID } from '@kernel/interaction/contract'
-import { colorHex, mobileThemeOf } from './theme'
+import type { MobileClient } from './boot'
+import { colorHex, createMobileAppearance, mobileThemeOf } from './theme'
 
 it('reads every color form a theme uses as #rrggbbaa', () => {
   expect(colorHex('#abc')).toBe('#aabbccff')
@@ -24,4 +25,17 @@ it('sends the default theme, Graphite, with its app tokens and terminal palette'
   expect(Object.keys(theme.terminal)).toHaveLength(4)
   expect(theme.ansi).toHaveLength(16)
   expect(theme.ansi[4]).toBe('#7f9cf0ff')
+})
+
+it('follows the appearance of the app while the theme setting follows the system', () => {
+  const settings: Record<string, unknown> = { customThemes: [], activeThemeId: 'system', systemDarkThemeId: 'graphite', systemLightThemeId: 'one-light' }
+  const appearance = createMobileAppearance({ settings: { get: (key: string) => settings[key] } } as unknown as MobileClient)
+  let changes = 0
+  appearance.subscribe(() => { changes++ })
+  expect(appearance.theme().id).toBe('graphite')
+  appearance.setDark(false)
+  expect(appearance.theme().id).toBe('one-light')
+  expect(changes).toBe(1)
+  settings.activeThemeId = 'graphite'
+  expect(appearance.theme().id).toBe('graphite')
 })

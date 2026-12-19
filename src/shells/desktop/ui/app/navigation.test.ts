@@ -1,9 +1,12 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { WorkspaceList } from '@client/workspaces'
 import { installClientApp, type ClientApp } from './app'
 import { installNavigationHooks, openUrl } from './navigation'
 import { INITIAL_UI_STATE, useUIStore } from './state/uiStore'
 import { noRuntimeUpdates } from '@client/connections/testing'
+import { registerPanelDefinitions } from '@client/host'
+import { attachTestWorkspace, testPanelDefinitions } from '../../../../test/clientWorkspace'
+import { installMockClientUi } from '../../../../test/clientUi'
 
 afterEach(() => useUIStore.setState(INITIAL_UI_STATE))
 
@@ -33,4 +36,23 @@ it('a shown workspace that leaves the list is not shown any more', () => {
   expect(useUIStore.getState().selectedWorkspaceId).toBeNull()
   stop()
   installClientApp(null)
+})
+
+it('a web URL opened with the app opens in the shown workspace, else outside Cate; a loopback URL never leaves it', async () => {
+  registerPanelDefinitions(testPanelDefinitions())
+  const ui = installMockClientUi()
+  openUrl('http://localhost:3000/')
+  expect(ui.openExternal).not.toHaveBeenCalled()
+  openUrl('https://example.com/')
+  expect(ui.openExternal).toHaveBeenCalledExactlyOnceWith('https://example.com/')
+
+  const ws = attachTestWorkspace('w')
+  try {
+    useUIStore.getState().setSelectedWorkspace('w')
+    openUrl('https://example.com/')
+    await vi.waitFor(() => expect(Object.values(ws.confirmed().panels).map((panel) => panel.type)).toEqual(['browser']))
+    expect(ui.openExternal).toHaveBeenCalledOnce()
+  } finally {
+    ws.detach()
+  }
 })

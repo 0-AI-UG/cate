@@ -6,6 +6,7 @@ import { AGENT_BOOT_MS } from './status'
 import { panelDefinition } from '@panels/definitions'
 import { createTerminalService, type ActivityScan, type EnvContributor, type LaunchResolver, type PtyProcess, type PtySpawner, type SpawnInfo } from '@services/terminal/runtime'
 import { createLogger } from '@kernel/log/contract'
+import { RpcError } from '@kernel/rpc/contract'
 import type { PanelRecord, Relation } from '@workspace/document/contract'
 import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
 import { AGENT_DEFS, AGENT_LAUNCH, ATTACHMENTS_ONLY_PROMPT, agentLaunchCommand, agentPhase, type AgentConversation, type AgentId, type AgentStep } from '../contract'
@@ -130,6 +131,7 @@ let snapshots: string[]
 let root: string
 let stampsFile: string
 let hookConfig: Partial<Record<AgentId, 'auto' | 'on' | 'off'>>
+let flushConnected: (panelId: string) => Promise<void>
 
 async function post(env: Record<string, string>, agentId: string, payload: Record<string, unknown>, pid?: number): Promise<string> {
   const response = await fetch(`${env.CATE_HOOK_ENDPOINT}/hook`, {
@@ -145,6 +147,7 @@ beforeEach(() => {
   notifications = []
   procTree = { nameByPid: new Map(), childrenByPid: new Map() }
   hookConfig = {}
+  flushConnected = async () => {}
   root = tmp('root')
   stampsFile = path.join(tmp('agents-stamps'), 'stamps.json')
   terminal = fakeTerminal()
@@ -159,6 +162,7 @@ beforeEach(() => {
     settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true },
     relationRole: (type) => panelDefinition(type)?.relation,
     panelContent: async () => null,
+    flushConnected: (panelId) => flushConnected(panelId),
     skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) },
     hostsAgent: (type) => panelDefinition(type)?.hostsAgent === true,
     document: doc.document,
@@ -335,6 +339,29 @@ describe('terminal agents', () => {
       await vi.waitFor(() => expect(agents.panels.state('term')?.hooksNeedApproval).toBeUndefined())
       expect(agents.panels.state('term')?.canReceivePrompt).toBe(false)
       expect(agents.panels.state('term')?.status).toBe('notRunning')
+    } finally { clock.mockRestore() }
+  })
+
+  it('checks the hooks of a silent agent again only after 15 seconds', async () => {
+    const start = Date.now()
+    let now = start
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const checkedAt: number[] = []
+    vi.spyOn(agents.hooks, 'hooksInstalled').mockImplementation(async () => { checkedAt.push(now - start); return true })
+    vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('approval-required')
+    try {
+      await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+      procTree.nameByPid.set(1, 'codex')
+      terminal.scan('pty-1', 'term', 'codex')
+      await vi.waitFor(() => expect(agents.panels.state('term')?.hooksNeedApproval).toBe(true))
+      // Each check starts by looking where the agent runs.
+      const started = vi.spyOn(terminal.service, 'cwd')
+      now = start + 14_000
+      terminal.scan('pty-1', 'term', 'codex')
+      expect(started).not.toHaveBeenCalled()
+      now = start + 16_000
+      terminal.scan('pty-1', 'term', 'codex')
+      await vi.waitFor(() => expect(checkedAt).toEqual([0, 16_000]))
     } finally { clock.mockRestore() }
   })
 
@@ -565,6 +592,22 @@ describe('terminal agents', () => {
     const output = await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
     expect(JSON.parse(output).hookSpecificOutput.additionalContext).toContain('Browser')
     expect(doc.modes.get('term')).toBe('off')
+    await expect(sent).resolves.toEqual({ ok: true })
+  })
+
+  it('saves the connected editors before the prompt goes, and sends it even when one is in conflict', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.scan('pty-1', 'term', 'claude')
+    await post(env, 'claude-code', { hook_event_name: 'SessionStart', session_id: 'sess-1', cwd: root })
+    let refuse!: () => void
+    const flush = vi.fn((_panelId: string) => new Promise<void>((_resolve, reject) => { refuse = () => reject(new RpcError('conflict', 'Could not sync')) }))
+    flushConnected = flush
+    const sent = agentTerminals.send('term', 'hello')
+    await vi.waitFor(() => expect(flush).toHaveBeenCalledWith('term'))
+    expect(terminal.writes).toEqual([])
+    refuse()
+    await vi.waitFor(() => expect(terminal.writes.map((write) => write.data)).toEqual(['\x1b[200~hello\x1b[201~', '\r']))
+    await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
     await expect(sent).resolves.toEqual({ ok: true })
   })
 

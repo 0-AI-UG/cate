@@ -64,3 +64,39 @@ it('colours each node by its active panel type', () => {
     store.getState().dispose()
   }
 })
+
+it('a click glides there; a drag follows the pointer at once', () => {
+  vi.useFakeTimers()
+  const doc = documentWithNodes()
+  const store = createCanvasView({
+    workspaceId: 'ws',
+    canvasId: 'c',
+    document: { getSnapshot: () => doc, subscribe: () => () => {}, propose: () => ({ ok: true }) },
+  })
+  act(() => store.getState().setContainerSize({ width: 1000, height: 800 }))
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  document.body.append(host)
+  try {
+    act(() => root.render(<CanvasViewProvider store={store}><Minimap workspaceId="ws" /></CanvasViewProvider>))
+    const offset = () => store.getState().viewportOffset
+    const start = offset()
+    act(() => { host.firstElementChild!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 120, clientY: 60 })) })
+    const clicked = store.getState().cameraHeading()
+    expect(offset()).toEqual(start)
+    act(() => vi.advanceTimersToNextFrame())
+    expect(offset()).not.toEqual(start)
+    expect(store.getState().viewToCanvas({ x: 500, y: 400 }).x).not.toBeCloseTo(clicked.center.x, 0)
+
+    act(() => { window.dispatchEvent(new MouseEvent('mousemove', { clientX: 100, clientY: 60 })) })
+    const dragged = store.getState().viewToCanvas({ x: 500, y: 400 })
+    expect(dragged.x).toBeLessThan(clicked.center.x)
+    act(() => vi.advanceTimersByTime(1000))
+    expect(store.getState().viewToCanvas({ x: 500, y: 400 })).toEqual(dragged)
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    store.getState().dispose()
+    vi.useRealTimers()
+  }
+})

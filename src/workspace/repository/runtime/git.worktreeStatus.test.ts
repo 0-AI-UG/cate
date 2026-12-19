@@ -49,6 +49,14 @@ describe('worktree status against upstream and base', () => {
     expect(status).toMatchObject({ branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0, unpublished: 0, base: { ref: 'origin/main', ahead: 0, behind: 0 } })
   })
 
+  test('the base is origin\'s default branch, whatever its name', async () => {
+    await simpleGit(clone).push('origin', 'main:develop')
+    await simpleGit(origin).raw(['symbolic-ref', 'HEAD', 'refs/heads/develop'])
+    const other = path.join(tmp, 'develop')
+    await simpleGit().clone(origin, other)
+    expect((await testGitHost().worktreeStatus({ path: other }))?.base?.ref).toBe('origin/develop')
+  })
+
   test('a branch never pushed has no upstream and counts its commits as unpublished', async () => {
     await simpleGit(clone).checkoutLocalBranch('feature')
     await commit(clone, 'b.txt', 'b\n')

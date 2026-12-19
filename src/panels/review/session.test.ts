@@ -256,6 +256,16 @@ it('starts a terminal review with the selected edits and no Review CLI dependenc
   expect(snap().review).not.toHaveProperty('agentReview')
 })
 
+it('starts the reviewer in the checkout the review shows', async () => {
+  document.apply({ kind: 'setWorktree', worktree: { id: 'main', path: '/repo', color: 'green', status: 'ready' } })
+  document.apply({ kind: 'setWorktree', worktree: { id: 'feature', path: '/feature', color: 'blue', status: 'ready' } })
+  await op({ kind: 'switchWorktree', worktreeId: 'feature' })
+  records = [{ id: 'hook', agentId: 'codex', sessionId: 's', turnId: 't', panelIds: ['term'], cwd: '/feature', createdAt: '1', files: [{ path: 'src/a.ts', patch: '+safe', hunks: diff.hunks, additions: 1, deletions: 0, coverage: 'patch' }] }]
+  await op({ kind: 'refresh' })
+  expect(await op({ kind: 'reviewWithAgent', agentId: 'codex' })).toBe(true)
+  expect(deps.agents.start).toHaveBeenCalledWith('review', expect.objectContaining({ worktreeId: 'feature' }))
+})
+
 it('does not wait for Git status before showing recorded edits', async () => {
   session.dispose('shutdown')
   vi.mocked(deps.agents.readChanges).mockImplementation(async (_cwd, revision) => revision ? { revision } : { revision: 'empty', records: [] })

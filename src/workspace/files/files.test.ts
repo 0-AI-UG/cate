@@ -39,6 +39,15 @@ describe('file capability', () => {
     expect(await fs.readFile(file, 'utf8')).toBe('four')
   })
 
+  it('reads and writes files while the workspace is untrusted', async () => {
+    await ws.dispose()
+    ws = await makeWorkspace({ trust: { isTrusted: () => false, requireTrusted: () => { throw new RpcError('untrusted') } } })
+    const { fs: client } = await ws.connect()
+    const file = path.join(ws.root, 'a.txt')
+    await client.write(file, 'one', null)
+    await expect(client.read(file)).resolves.toMatchObject({ content: 'one' })
+  })
+
   it('refuses paths outside the workspace', async () => {
     const { fs: client } = await ws.connect()
     const err = await client.read(path.join(ws.base, 'elsewhere.txt')).catch((e) => e)

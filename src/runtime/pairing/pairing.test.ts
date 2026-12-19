@@ -48,7 +48,7 @@ function memoryStore(): DevicesStore & { edit(next: DevicesFile): void } {
   }
 }
 
-function setup(options: { now?: () => number } = {}) {
+function setup(options: { now?: () => number; openingTimeoutMs?: number } = {}) {
   const runtimeKeys = RUNTIME_KEYS
   const store = memoryStore()
   const service = new PairingService({
@@ -56,6 +56,7 @@ function setup(options: { now?: () => number } = {}) {
     store,
     addresses: () => ['192.168.1.4:4100'],
     now: options.now,
+    openingTimeoutMs: options.openingTimeoutMs,
   })
   const deviceStore = createMemoryDeviceStore()
   const pins = new KnownRuntimes(deviceStore)
@@ -203,6 +204,14 @@ describe('pairing flow', () => {
     const ctx = setup()
     const { deviceKeys } = await attempt(ctx, secretOf(ctx.service.createSecret('sameNetwork').uri))
     expect(await connect(ctx, deviceKeys, new TextEncoder().encode('{"t":"hello"}'))).toEqual({ kind: 'no-opening' })
+  })
+
+  it('stops waiting for a peer that never says what it wants', async () => {
+    const ctx = setup({ openingTimeoutMs: 20 })
+    const [a, b] = createMemoryPortPair()
+    const admitted = acceptPeer(b, { runtimeKeys: ctx.runtimeKeys }).then((channel) => ctx.service.admit(channel))
+    await openSecureChannel(a, { role: 'initiator', staticKeys: generateKeyPair() })
+    expect(await admitted).toEqual({ kind: 'no-opening' })
   })
 
   it('records a device that connected as a user of the machine, which is then known on the network too', async () => {

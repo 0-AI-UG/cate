@@ -124,6 +124,21 @@ describe('Sidebar', () => {
     expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('true')
   })
 
+  it('lists workspaces in use apart from those not open', () => {
+    const connection = { workspaceId: 'local:/p/cate', state: { kind: 'connected' }, getState: () => connection.state, subscribe: () => () => {} }
+    installClientApp({
+      runtimeUpdates: noRuntimeUpdates,
+      workspaces: list as unknown as WorkspaceList,
+      connections: { get: (id: string) => (id === connection.workspaceId ? connection : undefined), getSnapshot: () => [connection], subscribe: () => () => {} } as unknown as ClientApp['connections'],
+      version: '2.1.0',
+    })
+    act(() => root.render(<Sidebar />))
+    const groupOf = (name: string) => rowOf(name).closest('[role="group"]')!.getAttribute('aria-label')
+    expect(groupOf('cate')).toBe('Workspaces')
+    expect(groupOf('site')).toBe('Not open')
+    expect(groupOf('Shared')).toBe('Not open')
+  })
+
   it('reorders a paired workspace across local workspaces', () => {
     act(() => root.render(<Sidebar />))
     const source = rowOf('Shared').parentElement!

@@ -62,3 +62,19 @@ it('does not advertise or open a modal for conditional mediation', async () => {
     .rejects.toMatchObject({ name: 'NotSupportedError' })
   expect(request).not.toHaveBeenCalled()
 })
+it('refuses a page inside a frame and an insecure page', async () => {
+  const get = () => navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1]) } })
+  vi.stubGlobal('isSecureContext', false)
+  await expect(get()).rejects.toMatchObject({ name: 'SecurityError' })
+  vi.stubGlobal('isSecureContext', true)
+  const frame = { top: {} }
+  vi.stubGlobal('window', frame)
+  await expect(get()).rejects.toMatchObject({ name: 'SecurityError' })
+  expect(request).not.toHaveBeenCalled()
+  vi.unstubAllGlobals()
+})
+it('tells sites it has no QR sign-in, related origins or credential signals', async () => {
+  const capabilities = await (PublicKeyCredential as unknown as { getClientCapabilities(): Promise<Record<string, boolean>> }).getClientCapabilities()
+  expect(Object.keys(capabilities).filter((name) => capabilities[name]).sort()).toEqual(['passkeyPlatformAuthenticator', 'userVerifyingPlatformAuthenticator'])
+  expect(capabilities).toMatchObject({ hybridTransport: false, relatedOrigins: false, conditionalGet: false, signalUnknownCredential: false })
+})

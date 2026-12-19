@@ -6,6 +6,7 @@ import { isRpcError } from '@kernel/rpc/contract'
 import { MAIN_WINDOW, type DocChange, type PanelType } from '@workspace/document/contract'
 import { createDocumentService, type DocumentService } from '@workspace/document/runtime'
 import { panelDefinition } from '@panels/definitions'
+import { RELATION_CONTEXT_MODE_FIELD } from '../contract'
 import { createConnectedEditors, type SharedEditor } from './index'
 
 const relationRole = (type: string) => panelDefinition(type)?.relation
@@ -95,6 +96,21 @@ describe('connected editors', () => {
     expect(service.connected('next').map((r) => r.id)).toEqual(['other'])
     expect(editors.through.calls).toEqual([true])
     expect(editors.loose.calls).toEqual([])
+    service.dispose()
+  })
+
+  it('shares whatever the context delivery of the terminal, and flushes nothing while connections are off', async () => {
+    const editor = fakeEditor(false)
+    let enabled = true
+    const service = createConnectedEditors({ document, enabled: () => enabled, editor: () => editor.editor, relationRole })
+    document.apply(add('term', 'terminal', { [RELATION_CONTEXT_MODE_FIELD]: 'off' }))
+    document.apply(add('ed', 'editor'))
+    document.apply(relate('r1', 'ed', 'term'))
+    await flushMicrotasks()
+    expect(editor.calls).toEqual([true])
+    enabled = false
+    await service.flush('term')
+    expect(editor.flushes()).toBe(0)
     service.dispose()
   })
 

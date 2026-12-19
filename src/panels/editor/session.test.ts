@@ -223,6 +223,36 @@ describe('EditorSession', () => {
     expect(session.snapshot()).toMatchObject({ filePath: saved, draft: false })
   })
 
+  it('stops autosaving once it is no longer shared', async () => {
+    const [alone, shared] = ['alone.txt', 'shared.txt'].map((name) => path.join(ws.root, name))
+    for (const file of [alone, shared]) await fs.writeFile(file, 'old')
+    const a = await addEditor('a', alone)
+    const b = await addEditor('b', shared)
+    a.setShared(true)
+    b.setShared(true)
+    await edit(alone, 'first')
+    await until(async () => (await read(alone)) === 'first')
+    a.setShared(false)
+    await edit(alone, 'second')
+    // The editor still shared, edited later, marks when an autosave would have come.
+    await edit(shared, 'new')
+    await until(async () => (await read(shared)) === 'new')
+    expect(await read(alone)).toBe('first')
+    expect(a.snapshot().dirty).toBe(true)
+  })
+
+  it('Save As of a draft leaves the draft file as recovery', async () => {
+    const session = await addEditor('d')
+    const draft = session.snapshot().filePath!
+    session.setShared(true)
+    await edit(draft, 'kept')
+    await until(async () => (await read(draft).catch(() => null)) === 'kept')
+    const saved = path.join(ws.root, 'saved.md')
+    await op('d', { kind: 'saveAs', path: saved })
+    expect(await read(saved)).toBe('kept')
+    expect(await read(draft)).toBe('kept')
+  })
+
   it('sets an untitled draft\'s text, refusing to overwrite unsaved edits', async () => {
     const session = await addEditor('t')
     const draft = session.snapshot().filePath!

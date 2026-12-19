@@ -17,6 +17,7 @@ import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { MAIN_WINDOW, documentCapability, type DocOp } from '@workspace/document/contract'
 import { sessionCapability } from '@panels/framework/contract'
 import { agentsCapability } from '@services/agents/contract'
+import { notificationsCapability, type NotificationEvent } from '@workspace/notifications/contract'
 import { serveWorkspace, type Daemon } from './entry'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
 
@@ -116,6 +117,30 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     // the real CLI and socket: the current launcher must supply a new token.
     expect((await cli()).stdout).toBe(before.stdout)
   }, 30_000)
+
+  it('tells a client that connects later which unreadable file was reset, and where the old one went', async () => {
+    const serve = async () => {
+      const result = await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
+      if (result.kind !== 'serving') throw new Error('expected to serve')
+      return daemon = result.daemon
+    }
+    const first = await serve()
+    await first.stop({ kind: 'signal' })
+    fs.writeFileSync(first.paths.document, '{ not json')
+    const second = await serve()
+
+    const client = await connect(second.endpoint, {
+      client: { clientId: 'late', device: { name: 'laptop', publicKey: 'fp' }, features: [] },
+    })
+    const heard: NotificationEvent[] = []
+    createCapabilityProxy(client, notificationsCapability).events().onEvent((event) => { heard.push(event) })
+    const warning = await until(() => heard.find((event) => event.kind === 'runtime.warning'))
+    const backup = fs.readdirSync(path.dirname(second.paths.document))
+      .find((name) => name.startsWith('document.json') && fs.readFileSync(path.join(path.dirname(second.paths.document), name), 'utf8') === '{ not json')
+    expect(backup).toBeDefined()
+    expect(warning.body).toContain(second.paths.document)
+    expect(warning.body).toContain(backup)
+  })
 
   it('serves the document, sessions and the cate API to clients and CLI callers', async () => {
     const result = await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })

@@ -10,7 +10,8 @@ import { RpcServer, type CapabilityImpl } from '@kernel/rpc/runtime'
 import { workspaceCapability } from '@workspace/lifecycle/contract/capability'
 import { tunnelCapability } from '@runtime/tunnel/contract/capability'
 import { runtimeCapability } from '@runtime/daemon/contract'
-import { WorkspaceConnections } from './registry'
+import { WorkspaceConnections, watchForWake } from './registry'
+import { OVERLAP_RETRY_MS } from './connection'
 import { createClientIdentity, type ClientIdentity } from './identity'
 import { sessionCapability } from '@panels/framework/contract/capability'
 import type { ShellTransports } from './transports'
@@ -53,7 +54,7 @@ interface FakeRuntime {
   dropAll(): void
 }
 
-function fakeRuntime(opts: { version?: string; compatibilityVersion?: number; build?: string; refuse?: boolean } = {}): FakeRuntime {
+function fakeRuntime(opts: { version?: string; compatibilityVersion?: number; build?: string; refuse?: boolean | (() => RpcError | null) } = {}): FakeRuntime {
   const rt: FakeRuntime = {
     server: new RpcServer({
       lifecycle: createLifecycleBus(),
@@ -62,7 +63,10 @@ function fakeRuntime(opts: { version?: string; compatibilityVersion?: number; bu
       build: opts.build,
       acceptHello: (hello) => {
         if (hello.client) rt.helloClientIds.push(hello.client.clientId)
-        if (opts.refuse) throw new RpcError('rejected', 'unknown device')
+        if (typeof opts.refuse === 'function') {
+          const refusal = opts.refuse()
+          if (refusal) throw refusal
+        } else if (opts.refuse) throw new RpcError('rejected', 'unknown device')
       },
     }),
     helloClientIds: [],
@@ -296,6 +300,64 @@ describe('WorkspaceConnection', () => {
     await vi.waitFor(() => expect(connection.state).toEqual({ kind: 'refused', message: 'unknown device' }))
     await new Promise((r) => setTimeout(r, 40))
     expect(rt.dials).toHaveLength(1)
+  })
+
+  it('a folder overlapping a running workspace is tried again until that one is gone', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let overlaps = true
+    const rt = fakeRuntime({ refuse: () => overlaps ? new RpcError('rejected', 'nested', { nested: { root: '/', inside: true } }) : null })
+    const connection = openLocal(rt)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(connection.state).toMatchObject({ kind: 'refused', overlaps: { root: '/', inside: true } })
+    await vi.advanceTimersByTimeAsync(OVERLAP_RETRY_MS)
+    expect(rt.dials).toHaveLength(2)
+    expect(connection.state.kind).toBe('refused')
+    overlaps = false
+    await vi.advanceTimersByTimeAsync(OVERLAP_RETRY_MS)
+    expect(connection.state.kind).toBe('connected')
+  })
+
+  it('leaving tells the runtime first, and closes even when the runtime does not answer', async () => {
+    const rt = fakeRuntime()
+    const leave = vi.fn((): Promise<void> => Promise.resolve())
+    rt.server.register(runtimeCapability, new Proxy({ leave } as Record<string, unknown>, {
+      get: (target, name: string) => target[name] ?? (() => { throw new Error('not here') }),
+    }) as never)
+    const connection = openLocal(rt)
+    await connection.runtime.workspace.info()
+    await registry!.leave('ws1')
+    expect(leave).toHaveBeenCalledOnce()
+    expect(connection.state.kind).toBe('closed')
+
+    leave.mockImplementation(() => new Promise<void>(() => {}))
+    const stuck = registry!.open('ws1', { kind: 'local', root: '/w' })
+    await stuck.runtime.workspace.info()
+    await stuck.leave(20)
+    expect(leave).toHaveBeenCalledTimes(2)
+    expect(stuck.state.kind).toBe('closed')
+  })
+
+  it('dials at once when asked to check a connection that is down, instead of waiting out its backoff', async () => {
+    const rt = fakeRuntime()
+    rt.down = true
+    const connection = openLocal(rt, {}, { initialMs: 60_000, maxMs: 60_000, factor: 1 })
+    await vi.waitFor(() => expect(connection.state.kind).toBe('offline'))
+    rt.down = false
+    registry!.checkAll()
+    await vi.waitFor(() => expect(connection.state.kind).toBe('connected'))
+  })
+
+  it('notices that the machine slept', () => {
+    vi.useFakeTimers()
+    let now = 0
+    const onWake = vi.fn()
+    const stop = watchForWake(onWake, { intervalMs: 1_000, now: () => now })
+    for (let i = 0; i < 5; i++) { now += 1_000; vi.advanceTimersByTime(1_000) }
+    expect(onWake).not.toHaveBeenCalled()
+    now += 60_000
+    vi.advanceTimersByTime(1_000)
+    expect(onWake).toHaveBeenCalledOnce()
+    stop()
   })
 
   it('shares one session channel per panel and closes it with the last release', async () => {

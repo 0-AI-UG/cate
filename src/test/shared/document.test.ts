@@ -73,6 +73,21 @@ describe.skipIf(process.platform === 'win32')('shared workspace: document', () =
     expect(refused.map((r) => r.op.kind)).toEqual(['updatePanel'])
   })
 
+  it('the runtime refuses a connection into a panel that takes no context, from any client', async () => {
+    const terminal = ws.a.createPanel('terminal')
+    const browser = ws.a.createPanel('browser')
+    await until(() => panel(ws.b, browser), 5_000, 'panels in B')
+    const refused: RefusedOp[] = []
+    ws.b.document.onRefused((r) => refused.push(r))
+    const connect = (id: string, from: string, to: string) =>
+      ws.b.document.propose({ kind: 'addRelation', relation: { id, from: { kind: 'panel', id: from }, to: { kind: 'panel', id: to } } })
+    connect('wrong', terminal, browser)
+    connect('right', browser, terminal)
+    await converged()
+    expect(refused.map((r) => r.op.kind)).toEqual(['addRelation'])
+    expect(Object.keys(ws.a.document.getSnapshot().relations)).toEqual(['right'])
+  })
+
   it('undo in A reverts only A\'s own edit, not B\'s later one', async () => {
     const mine = ws.a.createPanel('terminal')
     const theirs = ws.a.createPanel('terminal')

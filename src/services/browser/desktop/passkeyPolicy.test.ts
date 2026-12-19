@@ -20,4 +20,24 @@ describe('passkey relying party security', () => {
     expect(() => validatePasskeyRequest('get', { challenge: [] }, 'https://example.com')).toThrow()
     expect(() => validatePasskeyRequest('get', { challenge: 'YQ', extensions: { prf: {} } }, 'https://example.com')).toThrow()
   })
+  const registration = {
+    challenge: 'YQ', rp: { name: 'Example' }, user: { id: 'YQ', name: 'me', displayName: 'Me' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+  }
+  it('refuses what it cannot honour instead of ignoring it', () => {
+    const refused = (options: object) => () => validatePasskeyRequest('create', { ...registration, ...options }, 'https://example.com')
+    expect(refused({ extensions: { credProps: true } })()).toMatchObject({ rpId: 'example.com' })
+    for (const options of [{ attestation: 'enterprise' }, { extensions: { prf: {} } }, { extensions: { credProps: true, largeBlob: { support: 'required' } } }]) {
+      expect(refused(options), JSON.stringify(options)).toThrow(expect.objectContaining({ name: 'NotSupportedError' }))
+    }
+  })
+  it('bounds the size of a request', () => {
+    const encoded = (length: number) => Buffer.alloc(length, 1).toString('base64url')
+    const credentials = (length: number) => Array.from({ length }, () => ({ type: 'public-key', id: 'YQ' }))
+    const create = (options: object) => () => validatePasskeyRequest('create', { ...registration, ...options }, 'https://example.com')
+    expect(create({ challenge: encoded(65_536), excludeCredentials: credentials(256) })).not.toThrow()
+    expect(create({ challenge: encoded(65_537) })).toThrow(TypeError)
+    expect(create({ user: { ...registration.user, id: encoded(65) } })).toThrow(TypeError)
+    expect(create({ excludeCredentials: credentials(257) })).toThrow(TypeError)
+  })
 })

@@ -395,6 +395,26 @@ describe('session host lifecycle', () => {
     expect(second.host.session('t1')?.snapshot()).toEqual({ count: 3, dirty: false })
     second.dispose()
   })
+
+  it('forgets a removed panel\'s state a day after its removal', async () => {
+    const first = world()
+    first.document.apply(addTo('t1'))
+    await first.host.op('t1', { kind: 'bump', by: 3 }, { clientId: null, connectionId: null })
+    first.document.apply({ kind: 'removePanels', ids: ['t1'] })
+    const removed = path.join(dir, 'sessions', 'removed', 't1.json')
+    await vi.waitFor(() => fs.access(removed))
+    first.dispose()
+    const old = new Date(Date.now() - 25 * 60 * 60_000)
+    await fs.utimes(removed, old, old)
+
+    const second = world()
+    await second.host.restore()
+    await vi.waitFor(() => expect(fs.access(removed)).rejects.toMatchObject({ code: 'ENOENT' }))
+    second.document.apply(addTo('t1'))
+    await second.host.started('t1')
+    expect(second.host.session('t1')?.snapshot()).toEqual({ count: 0, dirty: false })
+    second.dispose()
+  })
 })
 
 describe('session channel over rpc', () => {
@@ -484,6 +504,23 @@ describe('driving client', () => {
     d3.port.close('bye')
     await tick()
     await expect(w.host.op('b1', { kind: 'shot' }, { clientId: null, connectionId: null })).rejects.toMatchObject({ code: 'no-renderer' })
+    w.dispose()
+  })
+
+  it('a page op fails at once when the client running it goes away', async () => {
+    const w = world()
+    w.document.apply(addTo('b1', 'browser'))
+    await w.host.started('b1')
+    const driver = connect(w.server, 'd1', ['pageDriver', 'webview'])
+    await driver.ready
+    const asked = vi.fn()
+    driver.surface.requests().onEvent(asked)
+    await tick()
+    const shot = w.host.op('b1', { kind: 'shot' }, { clientId: null, connectionId: null })
+    const refused = expect(shot).rejects.toMatchObject({ code: 'no-renderer' })
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce())
+    driver.port.close('bye')
+    await refused
     w.dispose()
   })
 })

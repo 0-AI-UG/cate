@@ -1,7 +1,7 @@
 // The network peers' limits on connections not admitted yet, and closing
 // them (B33).
 
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { bytesEqual, createMemoryPortPair, generateKeyPair, openSecureChannel, type MemoryPort } from '../security/contract'
@@ -81,4 +81,16 @@ it('frees a slot once a paired device is admitted, and holds it while another se
   expect(unknown.server.closed).toBe(false)
   // The other connection waits for its opening and keeps its slot.
   expect(silent('cateConnect').closed).toBe(true)
+})
+it('lets go of a connection that never finishes its handshake, freeing its slot', async () => {
+  vi.useFakeTimers()
+  try {
+    const stuck = Array.from({ length: 4 }, () => silent('cateConnect'))
+    expect(silent('cateConnect').closed).toBe(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(stuck.every((port) => port.closed)).toBe(true)
+    expect(silent('cateConnect').closed).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })
