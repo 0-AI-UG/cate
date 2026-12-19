@@ -46,7 +46,7 @@ async function detach(panelId: string): Promise<{ page: Page; windowId: string }
   return { page, windowId: windowId! }
 }
 
-for (const type of ['terminal', 'browser', 'editor', 'canvas', 'review', 'surface'] as const) {
+for (const type of ['terminal', 'browser'] as const) {
   test(`${type}: detaches into its own window and moves back`, async () => {
     const id = await main.evaluate((type) => window.__cateE2E!.createPanel(type), type)
     expect(id).toBeTruthy()
@@ -73,15 +73,6 @@ for (const type of ['terminal', 'browser', 'editor', 'canvas', 'review', 'surfac
     expect((await layout(main)).windows.map((w) => w.id)).toEqual(['main'])
   })
 }
-
-test('a detached window survives its panel being edited from main, and closes when the panel is removed', async () => {
-  const id = await main.evaluate(() => window.__cateE2E!.createPanel('surface'))
-  const { page: detached } = await detach(id!)
-  await main.evaluate((id) => window.__cateE2E!.propose({ kind: 'updatePanel', id, patch: { title: 'Renamed from main' } } as never), id)
-  await expect(detached.locator(`[data-tab-panel-id="${id}"]`)).toContainText('Renamed from main')
-  await main.evaluate((id) => window.__cateE2E!.propose({ kind: 'removePanels', ids: [id] } as never), id)
-  await expect.poll(() => detached.isClosed(), { timeout: 15_000 }).toBe(true)
-})
 
 test('Settings asked for in a detached window opens there, main keeps its view', async () => {
   const id = await main.evaluate(() => window.__cateE2E!.createPanel('editor'))

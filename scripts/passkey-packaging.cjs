@@ -1,3 +1,11 @@
+// To ship passkeys: the Apple Account Holder requests the macOS Browsers
+// Passkeys capability for com.cate.app
+// (https://developer.apple.com/contact/request/macos-browsers-passkeys/), then
+// creates a Developer ID provisioning profile with it, for the signing team.
+// Set the Actions secret CATE_PASSKEYS_PROFILE_BASE64 to the profile in base64,
+// or CATE_PASSKEYS_PROFILE to its absolute path locally. Without a profile the
+// feature is off and pages keep Chromium's WebAuthn.
+
 const { execFileSync } = require('node:child_process')
 const { mkdtempSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')

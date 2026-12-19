@@ -1,3 +1,10 @@
+// This checks signing only. Before a release, test the signed app by hand on
+// macOS 14.4+ with a system or third-party provider and a USB key: register,
+// excluded credentials, several accounts, cancel, navigate and close the panel
+// during a prompt. For iPhone sign-in: pick the nearby device, scan the QR,
+// approve, and check that the site signs in; repeat without a local passkey,
+// with and without an allow list; cancel during pairing.
+
 const { execFileSync } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const path = require('node:path')

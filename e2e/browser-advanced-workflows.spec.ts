@@ -498,33 +498,6 @@ test('fills a supplied signup password and its external confirmation only', asyn
     .toMatchObject({ result: { value: ['supplied-secret', 'supplied-secret', '', ''] } })
 })
 
-// Not an app bug: the frame server is same-site with the page (both
-// 127.0.0.1), so the iframe is not out of process and has no target to crash;
-// `waitFor({text})` also reads only the top document.
-test.fixme('recovers an individual out-of-process iframe after its renderer crashes', async () => {
-  const browser = await createBrowser('/frames')
-  await expect.poll(() => waitForText(page, browser, 'Nested action 1'), { timeout: 20_000 }).toMatchObject({ ok: true })
-  const webContentsId = await browserWebContentsId(page, browser.panelId)
-  const crashed = await app.evaluate(async ({ webContents }, { id, targetUrl }) => {
-    const guest = webContents.fromId(id)
-    if (!guest?.debugger.isAttached()) return false
-    const targets = await guest.debugger.sendCommand('Target.getTargets') as {
-      targetInfos?: Array<{ targetId: string; type: string; url: string }>
-    }
-    const frame = targets.targetInfos?.find((target) => target.type === 'iframe' && target.url === targetUrl)
-    if (!frame) return false
-    const attached = await guest.debugger.sendCommand('Target.attachToTarget', {
-      targetId: frame.targetId,
-      flatten: true,
-    }) as { sessionId: string }
-    await guest.debugger.sendCommand('Page.crash', {}, attached.sessionId)
-    return true
-  }, { id: webContentsId!, targetUrl: `${frameOrigin}/nested-action?version=1` })
-  expect(crashed).toBe(true)
-  await act(page, browser, 'click', "Replace frame")
-  await expect.poll(() => waitForText(page, browser, 'Nested action 2'), { timeout: 20_000 }).toMatchObject({ ok: true })
-})
-
 test('recovers requests after Chromium restarts its network service', async () => {
   const browser = await createBrowser('/crash')
   await expect.poll(() => browserInvoke(page, browser, 'selectTab'), { timeout: 20_000 })

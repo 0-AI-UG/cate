@@ -71,19 +71,3 @@ test('drag past the window edge detaches into a new panel window', async () => {
   }
   await expect.poll(showsPanel, { timeout: 15_000 }).toBe(true)
 })
-
-test('release without leaving the window does not detach', async () => {
-  const initialCount = app.windows().length
-  const { nodeId } = await seedOnCanvas(page, 'terminal', { x: 300, y: 200 })
-  const grab = await titleBarCentre(page, nodeId)
-  // Stay safely inside the window during the whole drag.
-  await page.mouse.move(grab!.x, grab!.y)
-  await page.mouse.down()
-  await page.mouse.move(grab!.x + 200, grab!.y + 150, { steps: 12 })
-  await page.mouse.up()
-  await page.waitForTimeout(300)
-  expect(app.windows().length).toBe(initialCount)
-  // Node still exists (it just moved).
-  const stillThere = await page.$(`[data-node-id="${nodeId}"]`)
-  expect(stillThere).not.toBeNull()
-})

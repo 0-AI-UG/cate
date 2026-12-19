@@ -4,11 +4,8 @@
 // ones the e2e specs use. Modules add their own hooks through `extensions`
 // (the canvas view's pan, zoom and node moves, a panel type's driver).
 
-import { clientIdentity } from '@client/connections'
 import { clientStateFor, documentStoreFor, windowLayoutsFor } from '@client/document'
 import { createPanel, newId, panelDefinition } from '@client/host'
-import { applyTheme } from '../../kernel/interaction'
-import { BUILT_IN_THEMES } from '@kernel/interaction/contract'
 import { documentOrder, type DocChange, type DockNode, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Point } from '@workspace/canvas/contract'
 import { clientApp } from '../app'
@@ -38,7 +35,6 @@ export interface ClientE2E {
   /** Adds a local folder and opens it; returns the workspace id. */
   addWorkspace(name?: string, rootPath?: string): Promise<string>
   panels(): PanelRecord[]
-  panelTypes(workspaceId?: string): string[]
   /** `options` go to client/host `createPanel` (`at`, `near`, `position`, fields). */
   createPanel(type: string, options?: Record<string, unknown>): string | null
   /** Creates a panel as a new node on the active canvas at exactly `origin`. */
@@ -55,22 +51,14 @@ export interface ClientE2E {
   sessionOp(panelId: string, op: unknown, workspaceId?: string): Promise<unknown>
   /** Sets one of this client's per-panel view values (a browser's page zoom). */
   setPanelView(panelId: string, key: string, value: unknown, workspaceId?: string): void
-  /** The connected clients as the runtime reports them. */
-  presence(workspaceId?: string): Promise<unknown>
   connection(workspaceId?: string): { kind: string; state: string } | null
   /** The terminal panel's screen as the runtime keeps it. */
   terminalText(panelId: string, workspaceId?: string): Promise<string>
   writeTerminal(panelId: string, data: string, workspaceId?: string): Promise<void>
   /** Pairs with the runtime behind a pairing link or code and opens it. */
   joinWorkspace(input: string): Promise<string>
-  workspaceIds(): string[]
-  /** This client's id, as presence lists it. */
-  clientId(): string
-  openSettings(section?: string): void
   openApplicationOverlay(view: string, section?: string): void
   setSidebarHidden(hidden: boolean): void
-  openCommandPalette(): void
-  setTheme(themeId: string): void
   activeCanvasPanelId(): string | null
   setViewport(offset: Point): void
   [hook: string]: unknown
@@ -133,7 +121,6 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
       return entry.id
     },
     panels: () => panelsOf(selected()),
-    panelTypes: (workspaceId) => [...new Set(panelsOf(workspaceId ?? selected()).map((p) => p.type))],
     createPanel(type, options) {
       const workspaceId = selected()
       return workspaceId ? createPanel(workspaceId, type, options ?? {}) : null
@@ -176,13 +163,6 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
       const id = workspaceId ?? selected()
       if (id) clientStateFor(id)?.setPanelView(panelId, key, value)
     },
-    presence(workspaceId) {
-      const sub = connectionOf(workspaceId).runtime.presence.subscribe()
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { sub.cancel(); reject(new Error('no presence event')) }, 10_000)
-        sub.onEvent((event) => { clearTimeout(timer); sub.cancel(); resolve(event) })
-      })
-    },
     connection(workspaceId) {
       const id = workspaceId ?? selected()
       const connection = id ? clientApp().connections.get(id) : undefined
@@ -213,15 +193,8 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
       await selectWorkspace(entry.id)
       return entry.id
     },
-    clientId: () => clientIdentity().clientId,
-    workspaceIds: () => clientApp().workspaces.getSnapshot().entries.map((e) => e.id),
-    openSettings: (section) => useUIStore.getState().openSettings(section),
     openApplicationOverlay: (view, section) => useUIStore.getState().openOverlay({ view, ...(section ? { section } : {}) }),
     setSidebarHidden: (hidden) => useUIStore.getState().setSidebarHidden(hidden),
-    openCommandPalette: () => useUIStore.getState().setCommandPaletteOpen(true),
-    setTheme(themeId) {
-      if (themeId === 'system' || BUILT_IN_THEMES.some((t) => t.id === themeId)) applyTheme(themeId)
-    },
     activeCanvasPanelId: () => canvas?.activeCanvas()?.canvasPanelId ?? null,
     setViewport: (offset) => canvas?.setViewportOffset(offset),
   }

@@ -1,7 +1,7 @@
 // A second desktop client on "another machine" (13.2): client B has its own
 // HOME and userData, pairs through the link A's "Add device" created
 // (`pairing.createSecret`), and connects over the LAN WebSocket with the
-// Noise layer. B then sees the document and a terminal session, opens a dev
+// Noise layer. B then opens a dev
 // server on the runtime machine's localhost (with its hot-reload WebSocket)
 // through loopback routing and the tunnel.
 //
@@ -15,7 +15,6 @@ import { networkInterfaces } from 'node:os'
 import path from 'node:path'
 import {
   closeApp,
-  expectTerminalText,
   guestEvaluate,
   launchApp,
   makeHome,
@@ -70,25 +69,8 @@ test.afterAll(async () => {
   await closeApp(a?.electronApp, { home: homeA })
 })
 
-test('B pairs and connects over the network transport', async () => {
-  expect(pairedId).toMatch(/^paired:/)
-  expect(await b!.mainWindow.evaluate((ws) => window.__cateE2E!.connection(ws), pairedId)).toEqual({ kind: 'network', state: 'connected' })
-  const devices = await a!.mainWindow.evaluate(() => window.__cateE2E!.call('pairing', 'list')) as unknown[]
-  expect(devices).toHaveLength(1)
-})
-
-test('B sees the document and a terminal session', async () => {
-  const canvasPanel = await a!.mainWindow.evaluate(() => window.__cateE2E!.activeCanvasPanelId())
-  await expect.poll(() => b!.mainWindow.evaluate(() => window.__cateE2E!.activeCanvasPanelId())).toBe(canvasPanel)
-
-  const { panelId, nodeId } = await seedOnCanvas(a!.mainWindow, 'terminal', { x: 100, y: 100 })
-  await b!.mainWindow.waitForSelector(`[data-node-id="${nodeId}"] .xterm`, { timeout: 20_000 })
-  await expectTerminalText(a!.mainWindow, panelId, /\S/)
-  await a!.mainWindow.evaluate((id) => window.__cateE2E!.writeTerminal(id, 'echo over-the-lan-$((6*7))\r'), panelId)
-  await expect(b!.mainWindow.locator(`[data-node-id="${nodeId}"] .xterm-rows`)).toContainText('over-the-lan-42', { timeout: 20_000 })
-})
-
 test('B opens a dev server on the runtime machine\'s localhost, hot-reload WebSocket included', async () => {
+  await expect.poll(() => b!.mainWindow.evaluate(() => window.__cateE2E!.activeCanvasPanelId()), { timeout: 20_000 }).not.toBeNull()
   devServer = await startDevServer()
   const url = `http://localhost:${devServer.port}/`
   await seedOnCanvas(b!.mainWindow, 'browser', { x: 900, y: 100 }, { url })

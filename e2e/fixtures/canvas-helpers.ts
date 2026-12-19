@@ -61,33 +61,3 @@ export async function layout(page: Page, workspaceId?: string): Promise<Layout> 
 export async function whereIs(page: Page, panelId: string): Promise<Where | null> {
   return (await layout(page)).places[panelId] ?? null
 }
-
-/** Panels of every stack in the page's layout of the main window, in tree order. */
-export async function mainWindowStacks(page: Page): Promise<string[][]> {
-  const { windows } = await layout(page)
-  const main = windows.find((w) => w.kind === 'main')
-  const stacks: string[][] = []
-  const visit = (node: DockTree | null) => {
-    if (!node) return
-    if (node.kind === 'stack') stacks.push(node.panels)
-    else node.children.forEach(visit)
-  }
-  visit(main?.dock ?? null)
-  return stacks
-}
-
-/** Removes every panel but the canvas panels (old `clearCanvas`). */
-export async function clearPanels(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const doc = window.__cateE2E!.document() as unknown as { panels: Record<string, { id: string; type: string }> } | null
-    if (!doc) return
-    const ids = Object.values(doc.panels).filter((p) => p.type !== 'canvas').map((p) => p.id)
-    if (ids.length) window.__cateE2E!.propose({ kind: 'removePanels', ids } as never)
-  })
-}
-
-/** The panel ids of the node's mini dock, in tree order. */
-export async function nodePanels(page: Page, nodeId: string): Promise<string[]> {
-  const { places } = await layout(page)
-  return Object.entries(places).filter(([, w]) => w.nodeId === nodeId).map(([id]) => id)
-}

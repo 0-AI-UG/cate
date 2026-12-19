@@ -1,3 +1,6 @@
+// `npm run build:passkeys` needs the Xcode Command Line Tools. An unsigned
+// build cannot use the entitlement, so it keeps Chromium's WebAuthn.
+
 import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
