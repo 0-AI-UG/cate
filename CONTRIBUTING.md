@@ -73,10 +73,10 @@ paths in `CATE_DEV_SERVO_STAGE` and `CATE_DEV_PDF_STAGE`.
   behind your windows. It takes neither focus nor pointer nor clipboard. A
   failure keeps the accessibility tree (`tree.txt`), an image and the log in
   the directory its message names; read the tree first.
-- `cargo xtask test-native --<probe> <signed app>` sends **real keyboard and
-  mouse events**. Run one at a time, only while nobody uses the Mac, on an
-  unlocked screen with Screen Recording and Accessibility permission. Never
-  hard-code US key codes for letters or punctuation; use `layoutKeyCode(for:)`.
+- `cargo xtask test-native --<probe> <signed app>` runs the older probes. They
+  still send real input and break the rule that no test needs focus, so they
+  are being replaced by driver tests. Add none, and run one only when whoever
+  uses the Mac agrees.
 - `cargo xtask test-installed-agents` runs pinned agent CLIs against a local
   model. [How to prepare them](fixtures/agents/README.md).
 

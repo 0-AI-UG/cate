@@ -342,9 +342,10 @@ Tests are the specification of what Cate can do and how it behaves.
   | A shell over an in-memory or fixture workspace | What a click, key, drag or operation does |
   | A real engine, real git, the real CLI | Processes, files, agents, several clients |
 
-- **Native tests need a real native surface** and cover only what the
-  operating system, GPUI or Servo does itself. They are run by hand, before a
-  release or when touching that area.
+- **No test needs input focus.** Every test, also one of the real app, runs
+  while a person works on the same computer: it never takes the focus, pointer,
+  keyboard or clipboard. Tests of the real app use a real native surface behind
+  the person's windows and send input inside their own process.
 - **Tests are isolated.** They use their own data roots and endpoints, never a
   person's workspace, accounts, installed release or credentials.
 - **Tests go through public entries**, not internals, so a refactor that
