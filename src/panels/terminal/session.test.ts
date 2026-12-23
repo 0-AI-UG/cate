@@ -93,14 +93,21 @@ const record = (fields: Record<string, Json> = {}, worktreeId?: string): PanelRe
   id: 'p1', type: 'terminal', title: 'Terminal 1', fields, ...(worktreeId ? { worktreeId } : {}),
 })
 
-function setup(options: { fields?: Record<string, Json>; worktreeId?: string; saved?: Json } = {}) {
+/** The agents service with one agent in the panel, or none. */
+function fakeAgents(agent: { agentName: string; ready: boolean } | null = null) {
+  return { movable: vi.fn(() => agent), move: vi.fn() }
+}
+
+function setup(options: { fields?: Record<string, Json>; worktreeId?: string; saved?: Json; agent?: { agentName: string; ready: boolean } } = {}) {
+  const agents = fakeAgents(options.agent)
   const terminal = fakeTerminal()
   const k = fakeKit(record(options.fields, options.worktreeId), options.saved)
   const session = new TerminalSession(k.kit, record(options.fields, options.worktreeId), {
     terminal: terminal.service,
     root: '/repo',
+    agents,
   })
-  return { terminal, session, ...k }
+  return { terminal, session, agents, ...k }
 }
 
 const snap = (session: TerminalSession): TerminalSnapshot => session.snapshot()
@@ -257,16 +264,79 @@ describe('TerminalSession', () => {
   })
 
   it('switches worktree: records it and spawns a fresh shell there', async () => {
-    const { session, terminal, applied, stored } = setup()
+    const { session, terminal, agents, applied, stored } = setup()
     await session.start()
     await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)
     expect(applied).toEqual([{ kind: 'updatePanel', id: 'p1', patch: { worktreeId: 'wt', fields: { cwd: '/repo/.worktrees/wt' } } }])
     expect(terminal.closed).toEqual(['pty-1'])
     expect(terminal.spawns[1]).toMatchObject({ cwd: '/repo/.worktrees/wt' })
     expect(terminal.spawns[1].restore).toBeUndefined()
+    expect(terminal.spawns[1].launch).toBeUndefined()
+    expect(agents.move).not.toHaveBeenCalled()
     expect(snap(session).ptyId).toBe('pty-2')
     expect(stored()).toEqual({ cwd: '/repo/.worktrees/wt' })
     await expect(session.handleOp({ kind: 'switchWorktree', worktreeId: 'missing' }, opCtx)).rejects.toMatchObject({ code: 'gone' })
+  })
+
+  it('switches worktree with an agent at its prompt without asking, and resumes its session there', async () => {
+    const { session, terminal, agents, doc } = setup({ agent: { agentName: 'Claude Code', ready: true } })
+    await session.start()
+    terminal.update('pty-1', { activity: { type: 'running', processName: 'claude' } })
+    // Bound first: the session moves to the panel's new checkout, before its
+    // old process is closed.
+    agents.move.mockImplementation(() => {
+      expect(doc().panels.p1.worktreeId).toBe('wt')
+      expect(terminal.closed).toEqual([])
+    })
+    await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)
+    expect(agents.move.mock.calls).toEqual([['p1', { from: '/repo', to: '/repo/.worktrees/wt' }]])
+    expect(terminal.closed).toEqual(['pty-1'])
+    expect(terminal.spawns[1]).toMatchObject({ cwd: '/repo/.worktrees/wt', launch: TERMINAL_RESTORE_LAUNCH })
+    // The old checkout's screen is not restored.
+    expect(terminal.spawns[1].restore).toBeUndefined()
+  })
+
+  it('names both checkouts when an agent moves back to the root', async () => {
+    const { session, agents } = setup({ worktreeId: 'wt', agent: { agentName: 'Codex', ready: true } })
+    await session.start()
+    await session.handleOp({ kind: 'switchWorktree', worktreeId: null }, opCtx)
+    expect(agents.move.mock.calls).toEqual([['p1', { from: '/repo/.worktrees/wt', to: '/repo' }]])
+  })
+
+  it('asks before it interrupts a working agent, then resumes its session', async () => {
+    const { session, terminal, agents, applied } = setup({ agent: { agentName: 'Claude Code', ready: false } })
+    await session.start()
+    await expect(session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)).rejects.toMatchObject({
+      code: 'dirty', message: 'Claude Code is working in Terminal 1', data: { resumes: true },
+    })
+    expect(applied).toEqual([])
+    expect(agents.move).not.toHaveBeenCalled()
+    expect(terminal.closed).toEqual([])
+    await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt', discard: true }, opCtx)
+    expect(agents.move).toHaveBeenCalledOnce()
+    expect(terminal.spawns[1]).toMatchObject({ launch: TERMINAL_RESTORE_LAUNCH })
+  })
+
+  it('looks for the agent after the fresh look at the terminal', async () => {
+    const { session, terminal, agents } = setup()
+    await session.start()
+    let looked = false
+    terminal.onRefresh(() => { looked = true })
+    agents.movable.mockImplementation(() => { expect(looked).toBe(true); return null })
+    await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)
+    expect(agents.movable).toHaveBeenCalled()
+  })
+
+  it('switches to a plain shell when a program that cannot move is discarded', async () => {
+    const { session, terminal, agents } = setup()
+    await session.start()
+    terminal.update('pty-1', { activity: { type: 'running', processName: 'opencode' } })
+    const refused = session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)
+    await expect(refused).rejects.toMatchObject({ code: 'dirty', data: { processName: 'opencode' } })
+    await expect(refused).rejects.not.toHaveProperty('data.resumes')
+    await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt', discard: true }, opCtx)
+    expect(terminal.spawns[1].launch).toBeUndefined()
+    expect(agents.move).not.toHaveBeenCalled()
   })
 
   it('terminates and rejects unknown ops', async () => {
@@ -296,7 +366,7 @@ describe('TerminalSession', () => {
 describe('createTerminalPanels', () => {
   it('acknowledges placement while session startup is still pending', async () => {
     const terminal = fakeTerminal()
-    const panels = createTerminalPanels({ terminal: terminal.service, root: '/repo' })
+    const panels = createTerminalPanels({ terminal: terminal.service, root: '/repo', agents: fakeAgents() })
     const kit = {
       newId: () => 'p1',
       record: () => record(),
@@ -315,7 +385,7 @@ describe('createTerminalPanels', () => {
 
   it('hands a pending launch to the first spawn only', async () => {
     const terminal = fakeTerminal()
-    const panels = createTerminalPanels({ terminal: terminal.service, root: '/repo' })
+    const panels = createTerminalPanels({ terminal: terminal.service, root: '/repo', agents: fakeAgents() })
     const k = fakeKit(record())
     let added: PanelRecord | null = null
     let placed: unknown

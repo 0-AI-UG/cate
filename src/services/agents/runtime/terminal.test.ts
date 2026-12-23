@@ -8,7 +8,7 @@ import { createTerminalService, type ActivityScan, type EnvContributor, type Lau
 import { createLogger } from '@kernel/log/contract'
 import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
 import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
-import { AGENT_DEFS, AGENT_LAUNCH, ATTACHMENTS_ONLY_PROMPT, agentLaunchCommand, agentPhase, type AgentConversation, type AgentId, type AgentStep } from '../contract'
+import { AGENTS, AGENT_DEFS, AGENT_HOOK_SPECS, AGENT_LAUNCH, ATTACHMENTS_ONLY_PROMPT, agentLaunchCommand, agentPhase, type AgentConversation, type AgentId, type AgentStep } from '../contract'
 import { createAgentsCore, type AgentsCore } from './core'
 import type { AgentsDocument } from './promptContext'
 import type { RelationContextMode } from '@workspace/relations/contract'
@@ -164,7 +164,7 @@ beforeEach(() => {
       titleRetryDelaysMs: [0],
       sessionStores: { ...AGENT_SESSION_STORES, 'claude-code': { ...AGENT_SESSION_STORES['claude-code'], title: async () => 'Fix login bug', conversation: async () => [{ role: 'user', text: 'hi' }] } },
     },
-  }, (base) => agentTerminals = createTerminalAgents(base, terminal.service, { stampsFile }))
+  }, (base) => agentTerminals = createTerminalAgents(base, terminal.service, { stampsFile, env: () => ({}) }))
 })
 
 afterEach(() => {
@@ -208,6 +208,27 @@ describe('terminal agents', () => {
     expect(terminal.writes).toEqual([])
     await post(env, 'codex', { hook_event_name: 'UserPromptSubmit', session_id: 'typed', cwd: root })
     expect(agents.panels.state('term')).toMatchObject({ status: 'running' })
+    expect(agents.panels.state('term')?.hooksUnconfirmed).toBeUndefined()
+  })
+
+  it.each(AGENTS.filter((agent) => AGENT_HOOK_SPECS[agent.id].reportsAtLaunch))('says when $displayName opened but reports nothing, as at its folder trust dialog', async ({ id, command }) => {
+    vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    agents.send('term', 'Fix it')
+    terminal.scan('pty-1', 'term', command)
+    // It may only be slow to open.
+    await vi.waitFor(() => expect(agents.hooks.hooksInstalled).toHaveBeenCalledTimes(1))
+    expect(agents.panels.state('term')).toMatchObject({ status: 'running' })
+    expect(agents.panels.state('term')?.hooksUnconfirmed).toBeUndefined()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 4_000)
+    try {
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', command)
+        expect(agents.panels.state('term')).toMatchObject({ hooksUnconfirmed: true, status: 'notRunning', canReceivePrompt: false })
+      })
+    } finally { clock.mockRestore() }
+    expect(terminal.writes).toEqual([])
+    await post(env, id, id === 'pi' ? { type: 'session_start', sessionId: 'sess-1', cwd: root } : { hook_event_name: 'SessionStart', session_id: 'sess-1', cwd: root })
     expect(agents.panels.state('term')?.hooksUnconfirmed).toBeUndefined()
   })
 
@@ -456,7 +477,7 @@ describe('terminal agents', () => {
 
     // After a runtime restart, from the file.
     agentTerminals.dispose()
-    agentTerminals = createTerminalAgents(agents, terminal.service, { stampsFile })
+    agentTerminals = createTerminalAgents(agents, terminal.service, { stampsFile, env: () => ({}) })
     expect(JSON.parse(fs.readFileSync(stampsFile, 'utf8')).term).toMatchObject({ agentId: 'codex', sessionId: 'sess-1' })
     expect(await restore()).toEqual({ input: 'codex resume sess-1' })
 
@@ -478,7 +499,7 @@ describe('terminal agents', () => {
     const first = await terminal.spawn({ terminalId: 'old-pty', panelId: 'term', cwd: root })
     await post(first, 'codex', { hook_event_name: 'SessionStart', session_id: 'saved-session', cwd: root })
     agentTerminals.dispose()
-    agentTerminals = createTerminalAgents(agents, terminal.service, { stampsFile })
+    agentTerminals = createTerminalAgents(agents, terminal.service, { stampsFile, env: () => ({}) })
     const identify = vi.spyOn(agents.hooks, 'identifyProcessSession').mockResolvedValue({ agentId: 'codex', sessionId: 'saved-session', cwd: root })
     const env = await terminal.spawn({ terminalId: 'restored-pty', panelId: 'term', cwd: root, launch: TERMINAL_RESTORE_LAUNCH })
     procTree.nameByPid.set(1, 'codex')
@@ -506,7 +527,7 @@ describe('terminal agents', () => {
     const first = await terminal.spawn({ terminalId: 'old-pty', panelId: 'term', cwd: root })
     await post(first, 'codex', { hook_event_name: 'SessionStart', session_id: 'saved-session', cwd: root })
     agentTerminals.dispose()
-    agentTerminals = createTerminalAgents(agents, terminal.service, { stampsFile })
+    agentTerminals = createTerminalAgents(agents, terminal.service, { stampsFile, env: () => ({}) })
     if (mismatch === 'changed-checkout') doc.set('term', { worktreeId: 'other' })
     const id = mismatch === 'different-session' ? 'different-session' : 'saved-session'
     const identify = vi.spyOn(agents.hooks, 'identifyProcessSession').mockResolvedValue({ agentId: 'codex', sessionId: id, cwd: root })
@@ -516,6 +537,165 @@ describe('terminal agents', () => {
     await vi.waitFor(() => expect(agentTerminals.state('term')?.session?.sessionId).toBe(id))
     expect(agentTerminals.state('term')).toMatchObject({ status: 'notRunning', canReceivePrompt: false })
     identify.mockRestore()
+  })
+
+  describe('moving a session to another checkout', () => {
+    const OLD = '/repo/old'
+    const NEW = '/repo/new'
+    const PID = 4242
+    const restore = async () => terminal.intents.get(TERMINAL_RESTORE_LAUNCH.kind)!(undefined, { cwd: NEW, panelId: 'term' })
+    const bind = (worktreeId: string) => doc.set('term', { worktreeId })
+    /** The agent in the panel after a turn, its process gone from the system
+     *  (no real process has the pid). */
+    const open = async (agentId: AgentId, events: string[], pid?: number) => {
+      const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: OLD })
+      const { command } = AGENT_DEFS[agentId]
+      procTree.nameByPid.set(PID, command)
+      terminal.scan('pty-1', 'term', command)
+      for (const name of events) await post(env, agentId, { hook_event_name: name, session_id: 'sess-1', cwd: OLD }, pid)
+      return env
+    }
+
+    it.each(['claude-code', 'codex'] as const)('%s at its prompt can move at once', async (agentId) => {
+      await open(agentId, ['SessionStart', 'UserPromptSubmit', 'Stop'])
+      expect(agentTerminals.movable('term')).toEqual({ agentName: AGENT_DEFS[agentId].displayName, ready: true })
+    })
+
+    it('a working agent, or one waiting for a permission, is not ready', async () => {
+      const env = await open('claude-code', ['SessionStart', 'UserPromptSubmit'])
+      expect(agentTerminals.movable('term')).toMatchObject({ ready: false })
+      await post(env, 'claude-code', { hook_event_name: 'PermissionRequest', session_id: 'sess-1', cwd: OLD, tool_name: 'Bash', tool_input: { command: 'ls' } })
+      await post(env, 'claude-code', { hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: 'sess-1', cwd: OLD })
+      expect(agentTerminals.movable('term')).toMatchObject({ ready: false })
+    })
+
+    it('nothing moves without an agent, without a resumable session, or once the agent exited', async () => {
+      expect(agentTerminals.movable('term')).toBeNull()
+      // Claude names a session before it can be resumed.
+      const env = await open('claude-code', ['SessionStart'], PID)
+      expect(agentTerminals.state('term')).toMatchObject({ present: true })
+      expect(agentTerminals.movable('term')).toBeNull()
+      await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: OLD }, PID)
+      expect(agentTerminals.movable('term')).not.toBeNull()
+      procTree.nameByPid.set(PID, 'zsh')
+      terminal.scan('pty-1', 'term')
+      expect(agentTerminals.movable('term')).toBeNull()
+    })
+
+    it.each([
+      { agentId: 'opencode', payloads: [{ type: 'session.created', sessionID: 'ses_1', directory: OLD }, { type: 'session.status', sessionID: 'ses_1', status: { type: 'idle' } }] },
+      { agentId: 'pi', payloads: [{ type: 'before_agent_start', sessionId: 'ses_1', cwd: OLD }, { type: 'agent_settled', sessionId: 'ses_1', cwd: OLD }] },
+    ] as const)('$agentId at its prompt can move at once', async ({ agentId, payloads }) => {
+      const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: OLD })
+      terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
+      for (const payload of payloads) await post(env, agentId, payload)
+      expect(agentTerminals.movable('term')).toEqual({ agentName: AGENT_DEFS[agentId].displayName, ready: true })
+    })
+
+    it('has the session relocated before it resumes, and does not resume one that could not be', async () => {
+      const relocate = vi.spyOn(agents.hooks, 'relocateSession').mockResolvedValue()
+      const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: OLD })
+      terminal.scan('pty-1', 'term', 'opencode')
+      await post(env, 'opencode', { type: 'session.created', sessionID: 'ses_1', directory: OLD })
+      expect(await restore()).toEqual({ input: 'opencode --session ses_1' })
+      expect(relocate).not.toHaveBeenCalled()
+
+      bind('new')
+      agentTerminals.move('term', { from: OLD, to: NEW })
+      terminal.exit('pty-1', 0)
+      relocate.mockRejectedValueOnce(new Error('database is locked'))
+      expect(await restore()).toEqual({})
+      expect(notifications).toEqual([{
+        kind: 'runtime.warning', panelId: 'term', title: 'OpenCode could not move to the other worktree',
+        body: 'Its session ses_1 is kept. database is locked',
+      }])
+      // The next restore tries again.
+      expect(await restore()).toEqual({ input: 'opencode --session ses_1' })
+      expect(relocate).toHaveBeenLastCalledWith('opencode', 'ses_1', NEW, {})
+    })
+
+    it('continues the session there, also after a runtime restart, until a turn makes it an ordinary one', async () => {
+      await open('claude-code', ['UserPromptSubmit', 'Stop'])
+      bind('new')
+      agentTerminals.move('term', { from: OLD, to: NEW })
+      terminal.exit('pty-1', 0)
+      expect(await restore()).toEqual({ input: 'claude --resume sess-1 --fork-session' })
+
+      agentTerminals.dispose()
+      agentTerminals = createTerminalAgents(agents, terminal.service, { stampsFile, env: () => ({}) })
+      expect(await restore()).toEqual({ input: 'claude --resume sess-1 --fork-session' })
+
+      const env = await terminal.spawn({ terminalId: 'pty-2', panelId: 'term', cwd: NEW, launch: TERMINAL_RESTORE_LAUNCH })
+      // The fork announces its id before it can be resumed: the old one holds.
+      await post(env, 'claude-code', { hook_event_name: 'SessionStart', session_id: 'fork', cwd: NEW })
+      expect(await restore()).toEqual({ input: 'claude --resume sess-1 --fork-session' })
+      await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'fork', cwd: NEW })
+      expect(await restore()).toEqual({ input: 'claude --resume fork' })
+    })
+
+    it('moved on or back before a turn, it goes to the last checkout and is told of the one it knows', async () => {
+      const relocate = vi.spyOn(agents.hooks, 'relocateSession')
+      await open('claude-code', ['UserPromptSubmit', 'Stop'])
+      bind('new')
+      agentTerminals.move('term', { from: OLD, to: NEW })
+      bind('third')
+      agentTerminals.move('term', { from: NEW, to: '/repo/third' })
+      expect(await restore()).toEqual({ input: 'claude --resume sess-1 --fork-session' })
+      bind('old')
+      agentTerminals.move('term', { from: '/repo/third', to: OLD })
+      expect(await restore()).toEqual({ input: 'claude --resume sess-1 --fork-session' })
+      expect(relocate.mock.calls.map(([, , to]) => to)).toEqual(['/repo/third', OLD])
+      // Where its conversation is from: nothing to tell.
+      terminal.exit('pty-1', 0)
+      const env = await terminal.spawn({ terminalId: 'pty-2', panelId: 'term', cwd: OLD, launch: TERMINAL_RESTORE_LAUNCH })
+      expect(await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'fork', cwd: OLD })).not.toContain('moved to another checkout')
+    })
+
+    it('resumes only once the old process is gone', async () => {
+      let alive = true
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+        if (alive) return true
+        throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+      })
+      try {
+        await open('claude-code', ['UserPromptSubmit', 'Stop'], PID)
+        bind('new')
+        agentTerminals.move('term', { from: OLD, to: NEW })
+        terminal.exit('pty-1', 0)
+        let resolved = false
+        const launch = restore().then((plan) => { resolved = true; return plan })
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(resolved).toBe(false)
+        alive = false
+        await expect(launch).resolves.toEqual({ input: 'claude --resume sess-1 --fork-session' })
+      } finally { kill.mockRestore() }
+    })
+
+    it('tells the agent of the move with its first prompt only', async () => {
+      await open('claude-code', ['UserPromptSubmit', 'Stop'])
+      bind('new')
+      agentTerminals.move('term', { from: OLD, to: NEW })
+      terminal.exit('pty-1', 0)
+      const env = await terminal.spawn({ terminalId: 'pty-2', panelId: 'term', cwd: NEW, launch: TERMINAL_RESTORE_LAUNCH })
+      const submit = () => post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'fork', cwd: NEW })
+      const first = JSON.parse(await submit()).hookSpecificOutput.additionalContext
+      expect(first).toContain(`It worked in ${OLD} and now works in ${NEW}`)
+      // Relation context still goes along.
+      expect(first).toContain('Browser')
+      expect(await submit()).not.toContain('moved to another checkout')
+    })
+
+    it('does not tell another agent started in the panel', async () => {
+      await open('claude-code', ['UserPromptSubmit', 'Stop'])
+      bind('new')
+      agentTerminals.move('term', { from: OLD, to: NEW })
+      terminal.exit('pty-1', 0)
+      const env = await terminal.spawn({ terminalId: 'pty-2', panelId: 'term', cwd: NEW, launch: TERMINAL_RESTORE_LAUNCH })
+      await post(env, 'claude-code', { hook_event_name: 'SessionStart', session_id: 'fork', cwd: NEW }, PID)
+      procTree.nameByPid.set(PID, 'zsh')
+      terminal.scan('pty-2', 'term')
+      expect(await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'other', cwd: NEW })).not.toContain('moved to another checkout')
+    })
   })
 
   it('resolves a start launch to the canonical argv', async () => {
@@ -928,7 +1108,7 @@ describe('terminal agentTerminals over the terminal service', () => {
   it('forgets a terminal that was closed', async () => {
     const terminals = service(latePty())
     agentTerminals.dispose()
-    agentTerminals = createTerminalAgents(agents, terminals, { stampsFile })
+    agentTerminals = createTerminalAgents(agents, terminals, { stampsFile, env: () => ({}) })
     const { id } = await terminals.spawn({ cols: 80, rows: 24, panelId: 'term' })
     expect(agentTerminals.terminalOf('term')).toBe(id)
     terminals.close(id)
@@ -940,7 +1120,7 @@ describe('terminal agentTerminals over the terminal service', () => {
   it('forgets a terminal whose spawn failed', async () => {
     const terminals = service(() => { throw new Error('posix_spawnp failed') })
     agentTerminals.dispose()
-    agentTerminals = createTerminalAgents(agents, terminals, { stampsFile })
+    agentTerminals = createTerminalAgents(agents, terminals, { stampsFile, env: () => ({}) })
     await expect(terminals.spawn({ cols: 80, rows: 24, panelId: 'term' })).rejects.toThrow()
     expect(agentTerminals.terminalOf('term')).toBeNull()
     await expect(agentTerminals.send('term', 'hello')).resolves.toEqual({ ok: false, error: 'agent-not-running' })

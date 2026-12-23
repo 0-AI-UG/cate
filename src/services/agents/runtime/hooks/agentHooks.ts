@@ -38,6 +38,7 @@ import type { AgentSessionStores } from '../sessions/types'
 import type { ConversationLog } from '../sessions/conversationLog'
 import { APPROVAL_CONFIG_READERS, type ApprovalConfigReader } from './approvalConfig'
 import { HOOK_TRUST_READERS, type HookTrustReader } from './hookTrust'
+import { mainCheckoutOf } from './mainCheckout'
 import {
   AGENTS,
   AGENT_APPROVAL_DETECTION,
@@ -123,6 +124,9 @@ export interface AgentHooks {
   identifyProcessSession(agentId: AgentId, pid: number): Promise<AgentSessionLocator | null>
   /** Read the CLI's visible conversation from its own store on this host. */
   readConversation(session: AgentSessionLocator, conversationLog?: ConversationLog): Promise<AgentConversationMessage[] | null>
+  /** Readies a session whose process is gone to continue in the checkout
+   *  `to`. Rejects when its CLI could not. */
+  relocateSession(agentId: AgentId, sessionId: string, to: string, env: NodeJS.ProcessEnv): Promise<void>
   /** Changes whenever the session's conversation may have (its store files'
    *  times and sizes); null when its store cannot tell. */
   conversationStamp(session: AgentSessionLocator): Promise<string | null>
@@ -767,14 +771,18 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         return
       }
       const excludeRels: string[] = []
+      // The workspace root when `cwd` is a linked worktree of it. Another main
+      // checkout is outside the workspace, so not Cate's to write to.
+      const mainCheckout = autoBaseCwd && await mainCheckoutOf(cwd) === autoBaseCwd ? autoBaseCwd : null
       for (const agent of AGENTS) {
         const spec = AGENT_HOOK_SPECS[agent.id]
         if (!spec.projectFiles) continue
+        const targets = (mainCheckout && spec.readsMainCheckout ? [cwd, mainCheckout] : [cwd])
+          .flatMap((dir) => spec.projectFiles!.map((pf) => ({ pf, filePath: path.join(dir, pf.relPath) })))
         const mode = resolveAgentHookMode(config, agent.id)
         // 'off': reclaim anything we previously injected, then move on.
         if (mode === 'off') {
-          for (const pf of spec.projectFiles) {
-            const filePath = path.join(cwd, pf.relPath)
+          for (const { pf, filePath } of targets) {
             let existing: string
             try {
               existing = await readFile(filePath, 'utf-8')
@@ -790,8 +798,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         }
         if (!await hooksEnabled(agent.id, config, cwd, autoBaseCwd, launchedAgentId)) continue
         const ctx = state.contexts.get(agent.id)!
-        for (const pf of spec.projectFiles) {
-          const filePath = path.join(cwd, pf.relPath)
+        for (const { pf, filePath } of targets) {
           let existing: string | null = null
           try {
             existing = await readFile(filePath, 'utf-8')
@@ -817,6 +824,10 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     async identifyProcessSession(agentId, pid) {
       const identify = sessionStores[agentId]?.processSession
       return identify ? identify(await processFiles(pid), homeDir).catch(() => null) : null
+    },
+
+    async relocateSession(agentId, sessionId, to, env) {
+      await sessionStores[agentId].relocate?.(sessionId, to, env)
     },
 
     async readConversation(session, conversationLog) {

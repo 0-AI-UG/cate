@@ -11,6 +11,8 @@ import { installLogSink } from '@kernel/log/contract'
 import { createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
 import type { AgentId } from '@services/agents/contract'
+import { documentCapability } from '@workspace/document/contract'
+import { sessionCapability } from '@panels/framework/contract'
 import { buildCliInstall, runCate, startCliDaemon, until, type CliDaemon } from '../../test/cliDaemon'
 import { installFakeAgents, type FakeAgents } from '../../test/fakeAgents'
 
@@ -218,6 +220,51 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(agents.events('pi')[0].cwd).toBe(path.join(root, '.cate', 'worktrees', 'side-work'))
     expect([agents.prompts('claude-code'), agents.prompts('pi')]).toEqual([['in this terminal'], ['in a worktree']])
   }, 90_000)
+
+  it.each(ALL)('%s: takes its session along when its panel switches worktree, there and back', async (agentId) => {
+    const id = await start(agentId, '--new-worktree', 'side-work', 'in the worktree')
+    await ok('wait', id, '--wait-timeout', '30000')
+    const side = path.join(root, '.cate', 'worktrees', 'side-work')
+    const record = async () => {
+      const stream = createCapabilityProxy(workspace!.client, documentCapability).subscribe({})
+      for await (const event of stream) if (event.kind === 'doc') return event.doc.panels[id]
+      throw new Error('no document')
+    }
+    const worktreeId = (await record()).worktreeId!
+    const launches = () => agents.events(agentId).filter((entry) => entry.event === 'launch')
+    const contexts = () => agents.events(agentId).filter((entry) => entry.event === 'prompt').map((entry) => entry.context ?? '')
+    const move = (to: string | null, discard?: boolean) => createCapabilityProxy(workspace!.client, sessionCapability)
+      .op({ panelId: id, op: { kind: 'switchWorktree', worktreeId: to, ...(discard ? { discard } : {}) } })
+
+    // At its prompt: nothing is asked.
+    await move(null)
+    expect((await record()).worktreeId ?? null).toBeNull()
+    await until(() => launches().length === 2, 'the agent in the root')
+    expect(launches()[1]).toMatchObject({ cwd: root, worksIn: root })
+    await until(async () => (await stateOf(id))?.canReceivePrompt, 'its prompt')
+    await ok('send', id, 'in the root')
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(contexts()[1]).toContain(`It worked in ${side} and now works in ${root}`)
+
+    // At work: it asks, and touches nothing until told to go on.
+    await ok('send', id, 'long work [hold]')
+    await until(async () => (await stateOf(id))?.state === 'running', 'the long turn')
+    await expect(move(worktreeId)).rejects.toMatchObject({ code: 'dirty', data: { resumes: true } })
+    expect(launches()).toHaveLength(2)
+    await move(worktreeId, true)
+    await until(() => launches().length === 3, 'the agent back in the worktree')
+    expect(launches()[2]).toMatchObject({ cwd: side, worksIn: side })
+    await until(async () => (await stateOf(id))?.canReceivePrompt, 'its prompt again')
+    await ok('send', id, 'back again')
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(contexts()[2]).not.toContain('moved to another checkout')
+    expect(contexts()[3]).toContain(`It worked in ${root} and now works in ${side}`)
+
+    // One conversation throughout.
+    const texts = (await json<{ messages: { text: string }[] }>('read', id)).messages.map((message) => message.text)
+    expect(texts).toEqual(expect.arrayContaining(['in the worktree', 'Did: in the worktree', 'in the root', 'Did: in the root', 'long work [hold]', 'back again', 'Did: back again']))
+    expect(agents.events(agentId).map((entry) => entry.event)).not.toContain('busy-input')
+  }, 120_000)
 
   it('refuses a terminal whose program only just started', async () => {
     await shell('idle')

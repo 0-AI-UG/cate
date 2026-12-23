@@ -320,6 +320,8 @@ export async function switchPanelWorktree(deps: {
     await send(false)
   } catch (err) {
     if (!isRpcError(err, 'dirty')) throw err
-    if (await clientUi().confirm(`${err.message}. Switch the worktree anyway?`)) await send(true)
+    const resumes = (err.data as { resumes?: boolean } | undefined)?.resumes === true
+    const question = resumes ? 'Interrupt it and continue its session in the other worktree?' : 'Switch the worktree anyway?'
+    if (await clientUi().confirm(`${err.message}. ${question}`)) await send(true)
   }
 }

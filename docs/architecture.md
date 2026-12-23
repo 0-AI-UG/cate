@@ -843,14 +843,21 @@ All agent logic runs in the runtime.
     run and shows the cursor, which a TUI hides while it starts. While that is not known nothing is typed into it, and its panel says
     why (`agentHooksIssue`). Hooks count only in the checkout the terminal
     opened in, where Cate installs them: an agent run outside it is reported
-    as outside the workspace. There is no screen scraping.
+    as outside the workspace. A CLI that reads its main checkout's hooks in a linked
+    worktree (`readsMainCheckout`) gets them there too when that is the
+    workspace root. One that reports as it opens but has not (its folder
+    trust dialog) is unconfirmed like one that does not say. There is no screen scraping.
   - recorded edits per checkout in `agents/changes/`, matched against git to
     attribute commits; missing evidence never deletes a record.
   - session store readers and conversation reads. Identity comes from hooks,
     or from the transcript the exact agent process holds open; it is never
     guessed from cwd or recency. A watched Codex or Claude Code
     transcript resumes parsing at the last complete line when the file grows.
-  - resume stamps: a restored terminal resumes its stamped session.
+  - resume stamps: a restored terminal resumes its stamped session. A
+    terminal panel switched to another checkout takes its running agent's
+    session along (`movable`, `move`), for every CLI (`resume.movedArgs`,
+    `relocate` of its session store): at once at its prompt, after asking
+    while it works. Its next prompt tells the agent of the move.
   - live conversations (the `conversation` channel), with a generation that a
     conversation reset advances. Incremental transcript readers keep their
     checkpoints with the runtime's active watch and discard them on reset

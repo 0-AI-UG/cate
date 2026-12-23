@@ -19,6 +19,7 @@ import {
   type AgentHooksDeps,
 } from './agentHooks'
 import type { HookTrustReader } from './hookTrust'
+import { mainCheckoutOf } from './mainCheckout'
 import { AGENT_HOOK_SPECS, CATE_HOOK_MARKER, agentHookFolder, type AgentApprovalDetection, type AgentHookEvent } from '../../contract'
 
 const posix = process.platform !== 'win32'
@@ -557,6 +558,59 @@ describe('agentHooks capability', () => {
     const exclude2 = readFileSync(path.join(cwd, '.git', 'info', 'exclude'), 'utf-8')
     expect(exclude2.split('\n').filter((l) => l === '/.claude/settings.local.json').length).toBe(1)
     expect(exclude2.split('\n').filter((l) => l === '/.codex/hooks.json').length).toBe(1)
+  })
+
+  describe('in a linked worktree', () => {
+    /** A main checkout and a linked worktree of it, as git lays them out. */
+    const checkouts = () => {
+      const main = tmpDir('main')
+      const worktree = tmpDir('worktree')
+      const gitDir = path.join(main, '.git', 'worktrees', 'wt')
+      mkdirSync(gitDir, { recursive: true })
+      writeFileSync(path.join(gitDir, 'commondir'), '../..\n')
+      writeFileSync(path.join(worktree, '.git'), `gitdir: ${gitDir}\n`)
+      return { main, worktree }
+    }
+    const codexHooks = (cwd: string) => path.join(cwd, '.codex', 'hooks.json')
+
+    test('finds the main checkout, and none for a main checkout or no repository', async () => {
+      const { main, worktree } = checkouts()
+      expect(await mainCheckoutOf(worktree)).toBe(main)
+      expect(await mainCheckoutOf(main)).toBeNull()
+      expect(await mainCheckoutOf(tmpDir('plain'))).toBeNull()
+      // Neither a broken pointer, nor a worktree of a bare repository.
+      const broken = tmpDir('broken')
+      writeFileSync(path.join(broken, '.git'), 'not a pointer')
+      expect(await mainCheckoutOf(broken)).toBeNull()
+      const bare = tmpDir('bare')
+      mkdirSync(path.join(bare, 'worktrees', 'wt'), { recursive: true })
+      writeFileSync(path.join(bare, 'worktrees', 'wt', 'commondir'), '../..\n')
+      writeFileSync(path.join(broken, '.git'), `gitdir: ${path.join(bare, 'worktrees', 'wt')}\n`)
+      expect(await mainCheckoutOf(broken)).toBeNull()
+    })
+
+    test('Codex gets its hooks in the main checkout too, which it reads; other agents only in the worktree', async () => {
+      const { main, worktree } = checkouts()
+      const cap = makeCap()
+      await cap.prepareWorkspace(worktree, { codex: 'on', 'claude-code': 'on', opencode: 'on', pi: 'on' }, main)
+      expect(readFileSync(codexHooks(worktree), 'utf-8')).toContain(CATE_HOOK_MARKER)
+      expect(readFileSync(codexHooks(main), 'utf-8')).toContain(CATE_HOOK_MARKER)
+      expect(existsSync(path.join(worktree, '.claude'))).toBe(true)
+      for (const folder of ['.claude', '.opencode', '.pi']) expect(existsSync(path.join(main, folder)), folder).toBe(false)
+      await cap.prepareWorkspace(worktree, { codex: 'off' }, main)
+      for (const cwd of [worktree, main]) {
+        expect(existsSync(codexHooks(cwd)) && readFileSync(codexHooks(cwd), 'utf-8').includes(CATE_HOOK_MARKER)).toBe(false)
+      }
+    })
+
+    test('never writes to a main checkout outside the workspace', async () => {
+      const { main, worktree } = checkouts()
+      const cap = makeCap()
+      await cap.prepareWorkspace(worktree, { codex: 'on' })
+      await cap.prepareWorkspace(worktree, { codex: 'on' }, tmpDir('other-root'))
+      expect(existsSync(codexHooks(worktree))).toBe(true)
+      expect(existsSync(codexHooks(main))).toBe(false)
+    })
   })
 
   test('prepareWorkspace never touches the user home dir or a non-absolute cwd', async () => {

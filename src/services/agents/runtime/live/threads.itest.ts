@@ -105,7 +105,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           snapshot: snapshotProcessTree,
           notify: (event) => { notifications.push({ at: Date.now(), event }) },
           homeDir: path.join(directory, 'home'),
-        }, (base) => createTerminalAgents(base, service, { stampsFile: path.join(directory, 'agents', 'stamps.json') }))
+        }, (base) => createTerminalAgents(base, service, { stampsFile: path.join(directory, 'agents', 'stamps.json'), env: cleanHookEnv }))
         const offShown = agents.shownPanels.subscribe((change) => {
           if (PANEL in change) shown.push({ at: Date.now(), phase: agentPhase(change[PANEL] ?? undefined) })
         })

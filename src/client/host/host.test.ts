@@ -273,6 +273,23 @@ describe('movePanelToWorktree', () => {
     }
   })
 
+  it('says when the interrupted agent continues in the other worktree', async () => {
+    ws = attachTestWorkspace('w', fixture())
+    let data: unknown = { resumes: true }
+    const stop = setRuntimeResolver(() => ({ session: { op: async () => { throw new RpcError('dirty', 'Claude Code is working in A', data) } } }) as unknown as RuntimeProxy)
+    try {
+      const confirm = vi.fn(async (_message: string) => false)
+      installMockClientUi({ confirm })
+      await movePanelToWorktree('w', 't1', 'other', '/repo')
+      expect(confirm).toHaveBeenLastCalledWith('Claude Code is working in A. Interrupt it and continue its session in the other worktree?')
+      data = { processName: 'vite' }
+      await movePanelToWorktree('w', 't1', 'other', '/repo')
+      expect(confirm).toHaveBeenLastCalledWith('Claude Code is working in A. Switch the worktree anyway?')
+    } finally {
+      stop()
+    }
+  })
+
   it('rebinds a panel whose type does not switch', async () => {
     ws = attachTestWorkspace('w', fixture())
     const id = createPanel('w', 'surface', { worktreeId: 'wt' })!

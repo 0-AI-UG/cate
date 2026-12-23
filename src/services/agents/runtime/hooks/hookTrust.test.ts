@@ -17,6 +17,13 @@ describe('Codex hook trust', () => {
     expect(codexHookTrust(result({ ...hook, enabled: false }), cwd)).toBe('unknown')
     expect(codexHookTrust(result({ ...hook, sourcePath: path.resolve('/other/.codex/hooks.json') }), cwd)).toBe('unknown')
   })
+  it("accepts the main checkout's hooks, which Codex runs in a linked worktree", () => {
+    const main = path.resolve('/main')
+    const inherited = { ...hook, sourcePath: path.join(main, '.codex', 'hooks.json') }
+    expect(codexHookTrust(result(inherited), cwd, main)).toBe('trusted')
+    expect(codexHookTrust(result({ ...inherited, trustStatus: 'untrusted' }), cwd, main)).toBe('approval-required')
+    expect(codexHookTrust(result(inherited), cwd)).toBe('unknown')
+  })
   it.each([null, {}, { data: [] }, result(), { data: [{ cwd, hooks: [hook], errors: [{}] }] }])('does not manufacture readiness from incomplete results', (response) => {
     expect(codexHookTrust(response, cwd)).toBe('unknown')
   })

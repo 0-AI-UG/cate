@@ -12,9 +12,12 @@ export function cleanHookEnv(): Record<string, string> {
     && !/^(CATE_HOOK_|CATE_TERMINAL_ID$|CLAUDE|ANTHROPIC|CODEX)/.test(key))) as Record<string, string>
 }
 
-/** `initialPrompt` null: the CLI opens its interactive session without one. */
-export async function configureHookCli(agentId: AgentId, directory: string, cwd: string, env: Record<string, string>, provider: Awaited<ReturnType<typeof createHookMockProvider>>, initialPrompt: string | null = HOOK_SMOKE_PROMPT): Promise<{ args: string[] }> {
+/** `initialPrompt` null: the CLI opens its interactive session without one.
+ *  `otherCheckouts`: more directories it trusts and is configured in, their
+ *  hook files written already. */
+export async function configureHookCli(agentId: AgentId, directory: string, cwd: string, env: Record<string, string>, provider: Awaited<ReturnType<typeof createHookMockProvider>>, initialPrompt: string | null = HOOK_SMOKE_PROMPT, otherCheckouts: readonly string[] = []): Promise<{ args: string[] }> {
   const mockUrl = provider.url
+  const checkouts = [cwd, ...otherCheckouts]
   const prompt = initialPrompt === null ? [] : [initialPrompt]
   switch (agentId) {
     case 'claude-code': {
@@ -26,7 +29,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       await mkdir(env.CLAUDE_CONFIG_DIR)
       await writeFile(path.join(env.CLAUDE_CONFIG_DIR, '.claude.json'), JSON.stringify({
         hasCompletedOnboarding: true, theme: 'dark',
-        projects: { [cwd]: { hasTrustDialogAccepted: true } },
+        projects: Object.fromEntries(checkouts.map((checkout) => [checkout, { hasTrustDialogAccepted: true }])),
       }))
       return { args: ['--model', 'haiku', '--setting-sources', 'project,local', ...prompt] }
     }
@@ -34,15 +37,18 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       env.CODEX_HOME = path.join(directory, 'codex')
       env.OPENROUTER_API_KEY = 'cate-fake-key'
       await mkdir(env.CODEX_HOME)
-      const file = path.join(cwd, '.codex', 'hooks.json')
-      const config = JSON.parse(await readFile(file, 'utf8')) as {
-        hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>
-      }
-      const trust = Object.entries(config.hooks).map(([event, groups]) => {
-        const label = event.replace(/[A-Z]/g, (letter, index) => `${index ? '_' : ''}${letter.toLowerCase()}`)
-        const hook = groups[0].hooks[0]
-        return `[hooks.state.${JSON.stringify(`${file}:${label}:0:0`)}]\ntrusted_hash = ${JSON.stringify(codexTrustedHash(label, hook.command, hook.timeout))}`
-      }).join('\n')
+      const trust = (await Promise.all(checkouts.map(async (checkout) => {
+        const file = path.join(checkout, '.codex', 'hooks.json')
+        const config = JSON.parse(await readFile(file, 'utf8')) as {
+          hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>
+        }
+        const hooks = Object.entries(config.hooks).map(([event, groups]) => {
+          const label = event.replace(/[A-Z]/g, (letter, index) => `${index ? '_' : ''}${letter.toLowerCase()}`)
+          const hook = groups[0].hooks[0]
+          return `[hooks.state.${JSON.stringify(`${file}:${label}:0:0`)}]\ntrusted_hash = ${JSON.stringify(codexTrustedHash(label, hook.command, hook.timeout))}`
+        })
+        return [`[projects.${JSON.stringify(checkout)}]`, 'trust_level = "trusted"', ...hooks]
+      }))).flat().join('\n')
       // Trust/provider config belongs in the file, NOT -c/--profile/--no-daemon:
       // those argv overrides independently disable the shared daemon and would
       // mask a regression in Cate's envForPty workaround (#708).
@@ -53,7 +59,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
         'check_for_update_on_startup = false',
         '[model_providers.openrouter]', 'name = "OpenRouter"',
         `base_url = ${JSON.stringify(`${mockUrl}/v1`)}`, 'env_key = "OPENROUTER_API_KEY"', 'wire_api = "responses"',
-        `[projects.${JSON.stringify(cwd)}]`, 'trust_level = "trusted"', trust, '',
+        trust, '',
       ].join('\n'))
       return { args: prompt }
     }
@@ -79,14 +85,14 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       // CI installs the matching SDK once so each isolated fixture can start immediately.
       const dependencies = process.env.CATE_OPENCODE_HOOK_DEPS
       if (dependencies) {
-        for (const config of [path.join(env.XDG_CONFIG_HOME, 'opencode'), path.join(cwd, '.opencode')]) {
+        for (const config of [path.join(env.XDG_CONFIG_HOME, 'opencode'), ...checkouts.map((checkout) => path.join(checkout, '.opencode'))]) {
           await mkdir(config, { recursive: true })
           await copyFile(path.join(dependencies, 'package.json'), path.join(config, 'package.json'))
           await copyFile(path.join(dependencies, 'package-lock.json'), path.join(config, 'package-lock.json'))
           await symlink(path.join(dependencies, 'node_modules'), path.join(config, 'node_modules'), 'dir')
         }
       }
-      await writeFile(path.join(cwd, 'opencode.json'), JSON.stringify({
+      for (const checkout of checkouts) await writeFile(path.join(checkout, 'opencode.json'), JSON.stringify({
         provider: { cate: { npm: '@ai-sdk/openai-compatible', name: 'Cate mock', options: { baseURL: `${mockUrl}/v1`, apiKey: 'cate-fake-key' }, models: { 'cate-mock': { name: 'Cate mock' } } } },
       }))
       return { args: ['--model', 'cate/cate-mock', ...prompt.flatMap((text) => ['--prompt', text])] }

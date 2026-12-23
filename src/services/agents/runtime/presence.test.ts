@@ -152,3 +152,37 @@ describe('notePost → presenceFor', () => {
     expect(tracker.presenceFor(T, TMUX_TREE).agentPresent).toBe(true)
   })
 })
+
+describe('exited', () => {
+  test('waits for the registered process, also once its terminal is dropped', async () => {
+    let alive = true
+    const { tracker } = makeTracker(TMUX_TREE, { alive: () => alive })
+    await tracker.notePost(T, 'claude-code', 41)
+    let gone = false
+    const exited = tracker.exited(T).then(() => { gone = true })
+    tracker.drop(T)
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(gone).toBe(false)
+    alive = false
+    await exited
+  })
+
+  test('resolves at once with no registered agent', async () => {
+    const { tracker } = makeTracker(TMUX_TREE)
+    await tracker.exited(T)
+  })
+
+  test('gives up on a process that will not exit', async () => {
+    vi.useFakeTimers()
+    try {
+      const { tracker } = makeTracker(TMUX_TREE)
+      await tracker.notePost(T, 'claude-code', 41)
+      let gone = false
+      void tracker.exited(T).then(() => { gone = true })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(gone).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(gone).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+})

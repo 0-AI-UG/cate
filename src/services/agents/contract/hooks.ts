@@ -196,6 +196,9 @@ export interface AgentHookSpec {
      */
     strip?(existing: string): AgentHookStrip
   }>
+  /** In a linked worktree the CLI runs the main checkout's `projectFiles`,
+   *  and only while the worktree has them too (verified live). */
+  readsMainCheckout?: true
   /** Extra env this CLI needs on every Cate PTY, given whether its hooks are
    *  enabled there. Never overrides a variable the user already set. */
   ptyEnv?(hooksEnabled: boolean): Record<string, string>
@@ -470,6 +473,7 @@ const CODEX_EVENTS = [
 const CODEX_HOOK_TIMEOUT = 60
 
 const codexSpec: AgentHookSpec = {
+  readsMainCheckout: true,
   // Current Codex emits Interrupt with the interrupted turn_id. Hook-native on
   // purpose: its transcript format is explicitly not a stable hook interface.
   interrupt: { via: 'hook' },

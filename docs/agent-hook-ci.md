@@ -39,6 +39,13 @@ relation policy: initial Auto delivery, an unchanged follow-up, changed routing,
 Off, Next becoming Off, repeated Always, and Auto after a native conversation
 reset. It checks both injection counts and the context in model-bound requests.
 
+`movedSession.itest.ts` continues a session in another git worktree with
+`resume.movedArgs`, after its session store's `relocate` where the CLI needs
+it (OpenCode), and checks that its tools run there. Every agent must pass.
+`src/panels/terminal/switchWorktree.itest.ts` drives the same through the
+terminal panel: the old process exits, the session resumes in the new shell,
+and the next prompt tells the model of the move.
+
 | CLI | Additional lifecycle paths |
 | --- | --- |
 | Claude Code | Manual approval/rejection, automatic denial, tool/API failures, session exit/reset |

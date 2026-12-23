@@ -18,7 +18,7 @@ import { createAgentApiHandlers, sendToAgent } from './api'
 import { agentsCapabilityImpl } from './capability'
 import { createAgentsCore, type AgentsCoreDeps } from './core'
 import { evaluateAgentCliHooks, inspectAgentCliHooks } from './hooks/readiness'
-import { createTerminalAgents, type AgentTerminalService } from './terminal'
+import { createTerminalAgents, type AgentTerminalService, type MovableAgent, type TerminalAgents } from './terminal'
 import { createAgentStarter, type AgentStartArgs, type AgentStartPorts } from './start'
 import { AGENT_SESSION_STORES } from './sessions'
 import type { AgentUsageService, AgentUsageDeps } from './usage/usage'
@@ -46,6 +46,12 @@ export interface AgentsRuntime {
   busy(): string[]
   /** Panels an agent is present in, busy or not. */
   hosting(): string[]
+  /** The panel's running agent, when its session can continue in another
+   *  checkout; null when none runs or it cannot. */
+  movable(panelId: string): MovableAgent | null
+  /** Lets a movable agent's session continue where its panel was just bound:
+   *  the panel's next restore launch resumes it there. */
+  move(panelId: string, checkouts: { from: string; to: string }): void
   /** Recorded agent edits in a checkout, each with the panels that showed
    *  its session; an unchanged revision omits records. */
   changes(cwd: string, knownRevision?: string): Promise<AgentChangesSnapshot>
@@ -61,8 +67,9 @@ export interface AgentsRuntime {
 
 export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
   const stores = deps.hookOptions?.sessionStores ?? AGENT_SESSION_STORES
+  let terminalAgents!: TerminalAgents
   const core = createAgentsCore({ ...deps, hookOptions: { ...deps.hookOptions, sessionStores: stores } }, (base) =>
-    createTerminalAgents(base, deps.terminal, { stampsFile: path.join(deps.agentsDir, 'stamps.json') }))
+    terminalAgents = createTerminalAgents(base, deps.terminal, { stampsFile: path.join(deps.agentsDir, 'stamps.json'), env: deps.env }))
   const setup = createAgentSetup({ root: deps.root, agentsDir: deps.agentsDir, homeDir: deps.homeDir, env: deps.env, trust: deps.trust, start: deps.start, terminal: deps.terminal, enable: deps.enableAgent, hooksReady: async (agentId) => {
     const states = await inspectAgentCliHooks((dir) => core.hooks.inspectFolders(dir), deps.root)
     const selected = states.find((state) => state.agent.id === agentId)
@@ -96,6 +103,8 @@ export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
     send: (panelId, prompt) => sendToAgent(core, starter, panelId, prompt),
     busy: () => core.busy(),
     hosting: () => core.hosting(),
+    movable: (panelId) => terminalAgents.movable(panelId),
+    move: (panelId, checkouts) => terminalAgents.move(panelId, checkouts),
     onChanges: (listener) => core.hooks.onChanges(listener),
     cachedChanges: (cwd) => core.cachedChanges(cwd),
     changes: (cwd, knownRevision) => core.changes(cwd, knownRevision),
