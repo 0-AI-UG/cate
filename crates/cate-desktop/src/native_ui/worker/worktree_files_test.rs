@@ -167,6 +167,7 @@ async fn bound_panel(
         parent: files.directory.clone(),
         names: vec![native("pasted.txt")],
         page: files.page.clone().unwrap(),
+        others: Vec::new(),
     };
     worker.act(&folder, &panel, copy).await;
     worker.requests.send(Request::Back).await.unwrap();

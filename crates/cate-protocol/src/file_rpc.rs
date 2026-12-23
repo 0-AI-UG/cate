@@ -37,6 +37,7 @@ crate::rpc::methods! {
     CreateFile, CREATE_FILE, "files.createFile", CreateEntryRequest => FilePath, Workspace, 5000;
     RenameEntry, RENAME_ENTRY, "files.renameEntry", RenameEntryRequest => FilePath, Workspace, 5000;
     MoveEntry, MOVE_ENTRY, "files.moveEntry", MoveEntryRequest => FilePath, Workspace, 5000;
+    CopyEntry, COPY_ENTRY, "files.copyEntry", CopyEntryRequest => FilePath, Workspace, 60000;
     RemoveEntry, REMOVE_ENTRY, "files.removeEntry", RemoveEntryRequest => FilePath, Workspace, 10000;
     PrepareImport, IMPORT_PREPARE, "files.import.prepare", ImportFileRequest => BulkHandle, Workspace, 5000;
     CommitImport, IMPORT_COMMIT, "files.import.commit", BulkHandle => FilePath, Workspace, 10000;
@@ -145,6 +146,15 @@ pub struct MoveEntryRequest {
     pub destination: CreateEntryRequest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<FileSourcePage>,
+}
+
+/// Copy a file, or a folder with its contents, into `folder` of the same
+/// workspace. The reply is the copy's path, under the first free name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CopyEntryRequest {
+    pub source: FilePath,
+    pub folder: FilePath,
 }
 
 /// A directory page used to choose a file operation's source or destination.

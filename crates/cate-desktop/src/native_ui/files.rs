@@ -63,7 +63,9 @@ actions!(
         ExpandEntry,
         CollapseEntry,
         OpenEntry,
-        DeleteEntry
+        DeleteEntry,
+        CopyEntry,
+        PasteEntry
     ]
 );
 
@@ -71,12 +73,13 @@ const FILES_TREE_CONTEXT: &str = "CateFilesTree";
 
 /// Legacy `treeKeyboardNav`: arrows move the tree cursor, Right/Left expand
 /// and collapse, Return opens a file or toggles a folder. Command-Backspace
-/// asks to delete the cursor row (legacy accelerator).
+/// asks to delete the cursor row (legacy accelerator), Command-C and Command-V
+/// copy the selected rows and paste into the cursor's folder.
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys(tree_key_bindings());
 }
 
-fn tree_key_bindings() -> [KeyBinding; 6] {
+fn tree_key_bindings() -> [KeyBinding; 8] {
     [
         KeyBinding::new("down", NextEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("up", PreviousEntry, Some(FILES_TREE_CONTEXT)),
@@ -84,6 +87,8 @@ fn tree_key_bindings() -> [KeyBinding; 6] {
         KeyBinding::new("left", CollapseEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("enter", OpenEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("cmd-backspace", DeleteEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("cmd-c", CopyEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("cmd-v", PasteEntry, Some(FILES_TREE_CONTEXT)),
     ]
 }
 
@@ -224,7 +229,8 @@ pub(super) struct FilesSnapshot {
     pub listing_error: Option<String>,
     pub entry_actions_allowed: bool,
     pub entry_error: Option<String>,
-    /// The clipboard revision and names another workspace's Copy holds.
+    /// The clipboard revision, and the names another workspace's Copy holds or
+    /// the paths of this one's.
     pub paste_file: Option<(u64, Vec<FilePath>)>,
     pub export_pending: bool,
     pub export_error: Option<String>,
@@ -444,6 +450,8 @@ pub(super) enum FilesAction {
         parent: FilePath,
         names: Vec<FilePath>,
         page: Arc<ListedDirectory>,
+        /// Selected entries of other folders.
+        others: Vec<FilePath>,
     },
     CaptureDrag {
         parent: FilePath,
@@ -606,22 +614,25 @@ impl EntryTarget {
     }
 }
 
-/// The files a row menu's Copy captures: the row, or the whole selection
-/// when every selected row is a file in the row's folder (Copy takes files
-/// from one listed folder, up to the drop limit). None offers no Copy.
-fn copy_names(menu: &RowMenu) -> Option<Vec<FilePath>> {
-    (menu.kind == FileEntryKind::File
-        && menu.targets.len() <= super::file_drop::MAX_DROP_FILES
-        && menu
-            .targets
+/// What Copy takes: the names of `targets` in the folder `parent`, and the
+/// paths of those in other folders. None offers no Copy.
+fn copy_names(
+    parent: &FilePath,
+    targets: &[EntryTarget],
+) -> Option<(Vec<FilePath>, Vec<FilePath>)> {
+    let (here, others): (Vec<_>, Vec<_>) = targets
+        .iter()
+        .cloned()
+        .partition(|target| &target.parent == parent);
+    let others = others
+        .iter()
+        .map(EntryTarget::path)
+        .collect::<Option<_>>()?;
+    let copied = !here.is_empty()
+        && targets
             .iter()
-            .all(|target| target.kind == FileEntryKind::File && target.parent == menu.parent))
-    .then(|| {
-        menu.targets
-            .iter()
-            .map(|target| target.name.clone())
-            .collect()
-    })
+            .all(|target| matches!(target.kind, FileEntryKind::File | FileEntryKind::Directory));
+    copied.then(|| (here.into_iter().map(|target| target.name).collect(), others))
 }
 
 /// The files a row menu's "Open on Canvas" opens: the row, or legacy's
@@ -1517,6 +1528,8 @@ impl FilesPane {
                 view.navigate(TreeKey::Open, window, cx)
             }))
             .on_action(cx.listener(|view, _: &DeleteEntry, _, cx| view.delete_cursor(cx)))
+            .on_action(cx.listener(|view, _: &CopyEntry, _, _| view.copy_selected()))
+            .on_action(cx.listener(|view, _: &PasteEntry, _, _| view.paste_at_cursor()))
             .on_drop(cx.listener(|view, drag: &FilesDrag, window, cx| {
                 let root = view.snapshot.root.clone();
                 view.drop_files(drag, &root, &root, window.modifiers().alt, cx);
@@ -2152,6 +2165,8 @@ impl FilesPane {
                         );
                         match item {
                             RowMenuItem::Delete => row.keys(Some(Box::new(DeleteEntry))),
+                            RowMenuItem::Copy => row.keys(Some(Box::new(CopyEntry))),
+                            RowMenuItem::Paste => row.keys(Some(Box::new(PasteEntry))),
                             _ => row,
                         }
                     })
@@ -2399,6 +2414,55 @@ impl FilesPane {
     }
 
     /// Command-Backspace: deletes the selection, else the cursor row.
+    /// The selected rows, or the cursor's when nothing is selected.
+    fn chosen_rows(&self) -> Vec<TreeRow> {
+        if self.entry_prompt.is_some() {
+            return Vec::new();
+        }
+        let mut rows = self.snapshot.visible_rows();
+        rows.retain(|row| {
+            if self.selection.is_empty() {
+                self.cursor.as_ref() == Some(&row.path)
+            } else {
+                self.selection.contains(&row.path)
+            }
+        });
+        rows
+    }
+
+    fn copy_selected(&self) {
+        let rows = self.chosen_rows();
+        let targets: Vec<_> = rows.iter().filter_map(TreeRow::target).collect();
+        let Some(first) = rows.first() else { return };
+        if let Some((names, others)) = copy_names(&first.parent, &targets) {
+            (self.on_action)(FilesAction::CopyFiles {
+                parent: first.parent.clone(),
+                names,
+                page: Arc::clone(&first.page),
+                others,
+            });
+        }
+    }
+
+    /// Into the one chosen folder, a chosen file's folder, or else the root.
+    fn paste_at_cursor(&self) {
+        let folder = match self.chosen_rows().as_slice() {
+            [row] if row.kind == FileEntryKind::Directory => row.path.clone(),
+            [row] => row.parent.clone(),
+            _ => self.snapshot.root.clone(),
+        };
+        if self.entry_prompt.is_none()
+            && let (Some((revision, _)), Some(page)) =
+                (&self.snapshot.paste_file, &self.snapshot.page)
+        {
+            (self.on_action)(FilesAction::PasteFile {
+                parent: folder,
+                page: Arc::clone(page),
+                revision: *revision,
+            });
+        }
+    }
+
     fn delete_cursor(&mut self, cx: &mut Context<Self>) {
         if self.entry_prompt.is_some() {
             return;
@@ -2487,7 +2551,7 @@ impl FilesPane {
         if paste_folder(menu).is_some() {
             items.extend([RowMenuItem::NewFile, RowMenuItem::NewFolder]);
         }
-        if copy_names(menu).is_some() {
+        if copy_names(&menu.parent, &menu.targets).is_some() {
             items.push(RowMenuItem::Copy);
         }
         if self.snapshot.paste_file.is_some() && paste_folder(menu).is_some() {
@@ -2535,7 +2599,7 @@ impl FilesPane {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             return;
         }
-        let copy = copy_names(&menu);
+        let copy = copy_names(&menu.parent, &menu.targets);
         let canvas = canvas_files(&menu);
         let paste = paste_folder(&menu);
         let RowMenu {
@@ -2589,13 +2653,14 @@ impl FilesPane {
                 );
             }
             RowMenuItem::Copy => {
-                let Some(names) = copy else {
+                let Some((names, others)) = copy else {
                     return;
                 };
                 FilesAction::CopyFiles {
                     parent,
                     names,
                     page,
+                    others,
                 }
             }
             RowMenuItem::Paste => {

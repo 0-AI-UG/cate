@@ -80,7 +80,6 @@ fn clearing_search_returns_to_the_same_directory_and_retires_its_result() {
 }
 
 #[test]
-#[ignore = "gap: Files clipboard only permits pasting into another workspace"]
 fn copied_files_remain_available_in_the_workspace_that_copied_them() {
     let run = TestRun::new().unwrap();
     let workspace = DesktopWorkspace::Local(run.root().join("project"));
@@ -91,6 +90,7 @@ fn copied_files_remain_available_in_the_workspace_that_copied_them() {
         copied: Some(CopiedFiles {
             workspace: workspace.clone(),
             epoch: epoch.clone(),
+            entries: vec![name.clone()],
             files: vec![(name.clone(), b"original".to_vec())],
         }),
     };

@@ -38,6 +38,12 @@ fn a_click_switches_the_file_in_place_and_asks_about_unsaved_text() {
     app.click("AXButton", "other.txt");
     app.wait_file("other\n");
     app.wait_element("AXRadioButton", "other.txt");
+    // The keyboard stays in the tree, on the row clicked last.
+    app.key("up");
+    app.key("enter");
+    app.wait_file("notes\n");
+    app.click("AXButton", "other.txt");
+    app.wait_file("other\n");
     app.click("AXButton", "notes.txt");
     app.wait_file("notes\n");
 

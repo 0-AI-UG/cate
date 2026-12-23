@@ -852,7 +852,6 @@ async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-paste-same-workspace-free-name"]
 async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
     let workspace = Workspace::start(&[("a.ts", b"original")]).await;
     let (mut client, mut files) = workspace.open(false).await;
@@ -1342,6 +1341,7 @@ async fn cross_workspace_drag_copies_once_without_changing_the_clipboard_or_sour
     partly.0.send_replace(DragCapture::Ready(CopiedFiles {
         workspace: source_workspace.clone(),
         epoch: source_files.epoch.clone().unwrap(),
+        entries: Vec::new(),
         files: ["first.txt", "drag.bin", "last.txt"]
             .map(|file| (name(file), b"new".to_vec()))
             .into(),
@@ -1573,6 +1573,7 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
         clipboard.copied = Some(CopiedFiles {
             workspace: source_owner,
             epoch,
+            entries: Vec::new(),
             files: captured_refs,
         });
         files
@@ -1615,7 +1616,6 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-copy-paste-into-folder-in-same-workspace"]
 async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_source() {
     let workspace = Workspace::start(&[("a.ts", b"copy"), ("dir/keep.txt", b"keep")]).await;
     let (mut client, mut files) = workspace.open(false).await;

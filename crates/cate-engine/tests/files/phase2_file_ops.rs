@@ -106,6 +106,56 @@ fn a_folder_of_several_pages_is_sorted_as_a_whole() {
 }
 
 #[test]
+fn a_copied_entry_takes_a_free_name_and_a_folder_never_goes_into_itself() {
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        fs::create_dir_all(root.join("src/deep")).unwrap();
+        fs::write(root.join("src/deep/a.ts"), b"inside").unwrap();
+        fs::write(root.join("a.ts"), b"outside").unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(1), false).await;
+        let mut visitor = Peer::open(&config, None, false).await;
+        let copy = |source: &str, folder: &str| rpc::CopyEntryRequest {
+            source: path(source),
+            folder: path(folder),
+        };
+        rejected(
+            visitor.call::<rpc::CopyEntry>(&copy("a.ts", ".")).await,
+            RpcErrorCode::Unauthorized,
+        );
+        for (source, folder, taken) in [
+            ("a.ts", ".", "a copy.ts"),
+            ("a.ts", ".", "a copy 2.ts"),
+            ("a.ts", "src/deep", "src/deep/a (2).ts"),
+            ("src", ".", "src copy"),
+        ] {
+            let taken_path = ok::<rpc::CopyEntry>(&mut peer, &copy(source, folder)).await;
+            assert_eq!(taken_path, native(taken));
+        }
+        assert_eq!(fs::read(root.join("a copy 2.ts")).unwrap(), b"outside");
+        assert_eq!(fs::read(root.join("src/deep/a.ts")).unwrap(), b"inside");
+        assert_eq!(
+            fs::read(root.join("src copy/deep/a (2).ts")).unwrap(),
+            b"outside"
+        );
+        for (source, folder, code) in [
+            ("src", "src/deep", RpcErrorCode::InvalidRequest),
+            ("../a.ts", ".", RpcErrorCode::InvalidRequest),
+            ("a.ts", "..", RpcErrorCode::InvalidRequest),
+            ("gone.ts", ".", RpcErrorCode::Gone),
+            ("a.ts", "gone", RpcErrorCode::Gone),
+        ] {
+            let reply = peer.call::<rpc::CopyEntry>(&copy(source, folder)).await;
+            rejected(reply, code);
+        }
+        assert!(!root.join("src/deep/src").exists());
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
 #[ignore = "gap: file-ops-missing-directory-empty-listing"]
 fn listing_a_missing_directory_yields_the_same_empty_page_as_an_existing_empty_directory() {
     run(async {

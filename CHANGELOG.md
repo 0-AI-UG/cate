@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Copy and Paste in the Rust desktop's file tree work within one workspace, for files and folders, from the menu and with Command-C and Command-V. A copy takes a free name such as "a copy.txt".
 - The file tree in the Rust desktop lists folders first, then files, by name. It hides `.git`, `node_modules`, `.DS_Store` and similar folders, and symlinks, as Electron does.
 
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.

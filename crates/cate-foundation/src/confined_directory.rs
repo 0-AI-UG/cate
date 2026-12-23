@@ -1307,6 +1307,7 @@ fn too_large() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "file exceeds read bound")
 }
 
+mod copy;
 mod replacement;
 pub use replacement::{
     ConfinedDirectoryPublisher, ConfinedFileWriter, DirectoryCopyLimits, FileContentVersion,

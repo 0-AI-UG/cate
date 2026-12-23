@@ -2,7 +2,9 @@ use crate::RuntimeEndpoint;
 use cate_foundation::{ConfinedDirectory, ConfinedFile, DirectoryListing, open_unlinked_file};
 use cate_protocol::{
     RpcError,
-    file_rpc::{FileHandoff, FilePath, FileReadRequest, WorktreeFileReadRequest, watch},
+    file_rpc::{
+        CopyEntryRequest, FileHandoff, FilePath, FileReadRequest, WorktreeFileReadRequest, watch,
+    },
 };
 use std::{
     ffi::OsString,
@@ -127,6 +129,13 @@ impl FileOwner {
     pub(crate) fn create_empty_file(&self, path: &FilePath) -> io::Result<()> {
         self.directory
             .create_empty_file(&native_path(path.clone())?)
+    }
+    /// Answers the free path the copy took.
+    pub(crate) fn copy_entry(&self, request: &CopyEntryRequest) -> io::Result<FilePath> {
+        let source = native_path(request.source.clone())?;
+        let folder = native_path(request.folder.clone())?;
+        let copy = self.directory.copy_entry(&source, &folder)?;
+        Ok(FilePath::UnixBytes(copy.into_os_string().into_vec()))
     }
     pub(crate) fn directory_events(&self, path: FilePath) -> Option<Arc<DirectoryEvents>> {
         let relative: PathBuf = native_path(path).ok()?.components().collect();
