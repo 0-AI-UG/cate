@@ -3,8 +3,8 @@
 //! without selecting it or taking the keyboard. Ending the peek puts all of
 //! it back; a reveal meanwhile keeps it.
 
-use super::{WorkspaceCanvas, reveal::RevealPlan};
-use cate_model::{CanvasId, DockId, NodeId, PanelId, Point};
+use super::{WorkspaceCanvas, camera::Place, reveal::RevealPlan};
+use cate_model::{CanvasId, DockId, NodeId, PanelId};
 use gpui_kit::{Context, Window};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,18 +28,17 @@ struct Before {
     terminal_focus: Option<PanelId>,
 }
 
-/// Where a canvas stood before a peek moved it.
+/// Where a canvas was heading before a peek moved it.
 struct CanvasCamera {
     canvas: CanvasId,
-    origin: Point,
+    place: Place,
     fitted: bool,
 }
 
 pub(in crate::native_ui) struct PeekReturn {
     tabs: Tabs,
     before: Before,
-    origin: Point,
-    zoom: f64,
+    place: Place,
     fitted: bool,
 }
 
@@ -82,8 +81,7 @@ impl WorkspaceCanvas {
                 revealed: self.dock_state.revealed.clone(),
                 terminal_focus: self.terminal_focus.clone(),
             },
-            origin: self.origin,
-            zoom: self.zoom,
+            place: self.here(),
             fitted: self.fitted,
         }
     }
@@ -100,8 +98,7 @@ impl WorkspaceCanvas {
             self.selection = saved.before.selection;
             self.dock_state.revealed = saved.before.revealed;
             self.terminal_focus = saved.before.terminal_focus;
-            self.origin = saved.origin;
-            self.zoom = saved.zoom;
+            self.return_at_once(saved.place);
             self.fitted = saved.fitted;
         }
         self.reconcile_selection();
@@ -146,7 +143,7 @@ impl WorkspaceCanvas {
             peek.node = Some(node);
             peek.camera.get_or_insert(CanvasCamera {
                 canvas,
-                origin: self.glide_basis(),
+                place: self.here(),
                 fitted: self.fitted,
             });
             self.go_to_rect(rect, window);
@@ -161,22 +158,16 @@ impl WorkspaceCanvas {
         }
     }
 
-    fn put_back(&mut self, peek: Peek, glide: bool) {
-        // A canvas whose own tab goes away cannot glide back.
-        let stays = peek.before.canvas == self.canvas
-            && self
-                .canvas_host_stack()
-                .is_none_or(|(host, _)| peek.tabs.iter().all(|(stack, _)| *stack != host));
+    fn put_back(&mut self, peek: Peek, moves: bool) {
         if let Some(camera) = peek.camera
             && self.canvas.as_ref() == Some(&camera.canvas)
         {
-            if glide && stays && camera.fitted {
-                self.glide_to(camera.origin);
+            if moves {
+                self.go_back(camera.place);
             } else {
-                self.stop_camera();
-                self.origin = camera.origin;
-                self.fitted = camera.fitted;
+                self.return_at_once(camera.place);
             }
+            self.fitted = camera.fitted;
         }
         restore_tabs(&mut self.active_tabs, &peek.tabs);
         let before = peek.before;
@@ -194,9 +185,6 @@ impl WorkspaceCanvas {
     }
 
     fn show_peeked_canvas(&mut self, canvas: Option<CanvasId>) {
-        if self.canvas != canvas {
-            self.stop_camera();
-        }
         self.select_canvas(canvas.clone());
         // The tabs are already as they should be.
         self.dock_state.shown_canvas = canvas;

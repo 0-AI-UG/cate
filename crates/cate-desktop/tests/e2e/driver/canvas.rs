@@ -336,8 +336,9 @@ fn auto_layout_ends_with_zoom_to_fit() {
         })
     };
     app.key("shift-cmd-l");
-    let percent = fitted(&mut app);
+    fitted(&mut app);
     let place = standing_still(&mut app, "Untitled");
+    let percent = app.wait_element("AXButton", "Reset Zoom").value;
     app.key("cmd-1");
     assert_eq!(standing_still(&mut app, "Untitled"), place);
     zoomed_to(&mut app, &percent);
@@ -439,4 +440,115 @@ fn command_backspace_keeps_a_panel_that_is_only_selected() {
     app.press_at(MouseButton::Left, tab);
     app.key("cmd-backspace");
     app.wait_gone("AXTextField", "Filter files");
+}
+
+/// The middle of the first node, and of the canvas.
+fn node_and_canvas_middle(app: &mut App) -> (f64, f64) {
+    let node = app.wait_element("AXGroup", "Canvas Files");
+    (node.x + node.width / 2.0, 280.0 + 820.0 / 2.0)
+}
+
+#[test]
+fn camera_steps_add_up_while_the_canvas_still_moves() {
+    let mut app = App::start("camera-steps", &[], None);
+    let start = one_panel(&mut app);
+    for key in ["cmd-+", "shift-right", "cmd-+", "shift-right", "cmd-+"] {
+        app.key(key);
+    }
+    zoomed_to(&mut app, "130%");
+    let end = standing_still(&mut app, "Untitled");
+    assert!(end.0 < start.0 - 200.0, "panned from {start:?} to {end:?}");
+}
+
+#[test]
+fn a_gesture_ends_the_move_under_way() {
+    let mut app = App::start("camera-gesture", &[], None);
+    one_panel(&mut app);
+    let window = app.window().unwrap().id;
+    for _ in 0..7 {
+        app.key("cmd--");
+    }
+    app.driver
+        .send(&DriverRequest::Wheel {
+            window,
+            x: 600.0,
+            y: 100.0,
+            notches: 1,
+        })
+        .unwrap();
+    standing_still(&mut app, "Untitled");
+    let zoom = app.wait_element("AXButton", "Reset Zoom").value;
+    assert_ne!(zoom, "30%", "the move went on after the wheel");
+}
+
+#[test]
+fn picking_a_spot_centres_the_new_panel_at_the_zoom_from_before() {
+    let mut app = App::start("camera-picker", &[], None);
+    one_panel(&mut app);
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Create new files at position 1");
+    // The spots do not fit at 100%.
+    app.wait_for("the picker to show its spots", |app| {
+        app.find("AXButton", "Reset Zoom")
+            .filter(|button| button.value != "100%")
+    });
+    // Before the picker's own move has ended.
+    app.key("enter");
+    zoomed_to(&mut app, "100%");
+    app.wait_for("two panels", |app| {
+        let tabs = app.elements().into_iter();
+        (tabs
+            .filter(|tab| tab.role == "AXRadioButton" && tab.label == "Untitled")
+            .count()
+            == 2)
+            .then_some(())
+    });
+    std::thread::sleep(FRAMES);
+    app.wait_for("the new panel in the middle", |app| {
+        app.elements().into_iter().find(|node| {
+            node.role == "AXGroup"
+                && node.label == "Canvas Files"
+                && (node.x + node.width / 2.0 - 690.0).abs() < 2.0
+        })
+    });
+
+    // Escape goes back to the view from before.
+    let before = app
+        .elements()
+        .into_iter()
+        .find(|tab| tab.label == "Untitled");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Create new files at position 1");
+    app.key("escape");
+    app.wait_for("the view from before", |app| {
+        let now = app
+            .elements()
+            .into_iter()
+            .find(|tab| tab.label == "Untitled");
+        (now.map(|tab| tab.center()) == before.as_ref().map(|tab| tab.center())).then_some(())
+    });
+    zoomed_to(&mut app, "100%");
+}
+
+#[test]
+fn a_canvas_revealed_behind_another_tab_opens_on_the_panel() {
+    let mut app = App::start("camera-hidden", &[], None);
+    one_panel(&mut app);
+    for _ in 0..4 {
+        app.key("shift-right");
+    }
+    standing_still(&mut app, "Untitled");
+    // The window's button; the node has one too.
+    let tab = app
+        .elements()
+        .into_iter()
+        .find(|button| button.label == "New Tab");
+    app.press_at(MouseButton::Left, tab.unwrap().center());
+    app.wait_gone("AXGroup", "Canvas Files");
+    app.click("AXButton", "Reveal Untitled");
+    let (first, canvas) = node_and_canvas_middle(&mut app);
+    assert!((first - canvas).abs() < 2.0, "first shown at {first}");
+    standing_still(&mut app, "Untitled");
+    let (last, _) = node_and_canvas_middle(&mut app);
+    assert!((last - canvas).abs() < 2.0, "{last}");
 }

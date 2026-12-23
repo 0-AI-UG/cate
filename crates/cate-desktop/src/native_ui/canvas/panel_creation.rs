@@ -1,5 +1,5 @@
 use super::{
-    WorkspaceCanvas, dropped_files::DroppedAt, placement_picker::Spot,
+    WorkspaceCanvas, camera::center_of, dropped_files::DroppedAt, placement_picker::Spot,
     surface_picker::surface_registry,
 };
 use cate_model::{
@@ -90,7 +90,7 @@ impl WorkspaceCanvas {
             self.dock_state.dropped_at.take(),
             self.dock_state.place_at.take(),
         ) {
-            (Some(DroppedAt::Canvas(rect)), _) => Some(Spot::Centered(rect)),
+            (Some(DroppedAt::Canvas(rect)), _) => Some(Spot::Placed(rect)),
             (Some(DroppedAt::Dock), _) => None,
             (None, Some(center)) => Some(Spot::Dropped(center)),
             (None, None) => match self.plan_new_node(definition, window) {
@@ -142,7 +142,7 @@ impl WorkspaceCanvas {
         {
             let node = NodeId::new(format!("{role}-node-{suffix:032x}")).expect("valid node id");
             let size = definition.default_size;
-            let (rect, camera) = match spot {
+            let (rect, centered) = match spot {
                 Spot::Dropped(center) => (
                     Rect {
                         x: center.x - size.width / 2.0,
@@ -150,15 +150,14 @@ impl WorkspaceCanvas {
                         width: size.width,
                         height: size.height,
                     },
-                    Camera::Stay,
+                    false,
                 ),
-                Spot::Placed(rect) => (rect, Camera::Frame),
-                Spot::Centered(rect) => (rect, Camera::Center),
+                Spot::Placed(rect) => (rect, true),
             };
             if !rect.is_valid() {
                 return false;
             }
-            focus = Some((node.clone(), rect, camera));
+            focus = Some((node.clone(), rect, centered));
             PlacementTarget::CanvasNode {
                 canvas: canvas_id,
                 node,
@@ -202,34 +201,13 @@ impl WorkspaceCanvas {
             self.show_tab(&stack, &id);
             cx.notify();
         }
-        if sent && let Some((node, rect, camera)) = focus {
+        if sent && let Some((node, rect, centered)) = focus {
             self.terminal_focus = None;
             self.select_node(Some(node));
             cx.notify();
-            let (width, height) = self.scene_dimensions(window);
-            match camera {
-                Camera::Stay => return sent,
-                // Legacy `focusAndCenter`: the zoom stays.
-                Camera::Center => {
-                    self.origin = Point {
-                        x: rect.x + (rect.width - width / self.zoom) / 2.0,
-                        y: rect.y + (rect.height - height / self.zoom) / 2.0,
-                    };
-                    self.fitted = true;
-                    return sent;
-                }
-                Camera::Frame => {}
+            if centered {
+                self.move_camera(Some(center_of(rect)), None, window);
             }
-            let margin = 2.0 * super::MARGIN;
-            let zoom = ((width - margin).max(1.0) / rect.width)
-                .min((height - margin).max(1.0) / rect.height)
-                .clamp(super::MIN_ZOOM, 1.0);
-            self.origin = Point {
-                x: rect.x + (rect.width - width / zoom) / 2.0,
-                y: rect.y + (rect.height - height / zoom) / 2.0,
-            };
-            self.zoom = zoom;
-            self.fitted = true;
         }
         sent
     }
@@ -258,16 +236,6 @@ impl WorkspaceCanvas {
         let id = self.document.panels.get(panel)?.worktree.as_ref()?;
         (self.document.worktrees.get(id)?.status == WorktreeStatus::Ready).then(|| id.clone())
     }
-}
-
-/// How the camera follows a created node.
-enum Camera {
-    /// It stays where the person dropped the node.
-    Stay,
-    /// It frames the node.
-    Frame,
-    /// It centres the node at the current zoom.
-    Center,
 }
 
 fn main_window_target(document: &Document, stack: DockId) -> PlacementTarget {

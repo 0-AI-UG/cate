@@ -5,7 +5,10 @@
 //! where a click anywhere places it at the nearest free grid spot; Escape
 //! cancels. The spots come from `cate_model::canvas::plan_placement`.
 
-use super::WorkspaceCanvas;
+use super::{
+    WorkspaceCanvas,
+    camera::{Place, center_of},
+};
 use cate_desktop::CanvasViewport;
 use cate_model::{
     CanvasId, NodeId, Operation, PanelDefinition, PanelId, PanelSize, Point, Rect, WorktreeId,
@@ -26,6 +29,9 @@ pub(super) type Submit = Box<dyn FnOnce(&WorkspaceCanvas, Operation) -> bool>;
 /// Hands the picked open panel to its runtime request.
 type Choose = Box<dyn FnOnce(&WorkspaceCanvas, &PanelId) -> bool>;
 
+/// Canvas points kept free around what the picker shows.
+const PICKER_PADDING: f64 = 80.0;
+
 /// A new panel waiting for its spot.
 pub(super) struct PendingPlacement {
     pub definition: &'static PanelDefinition,
@@ -38,14 +44,14 @@ pub(super) struct PendingPlacement {
     existing: Option<ExistingPanels>,
     /// Free placement is armed, with the spot under the pointer.
     free: Option<Option<Rect>>,
-    /// The camera before the picker framed the spots.
-    camera: (Point, f64),
+    /// Where the camera was heading before the picker framed the spots.
+    camera: Place,
     /// The canvas still has to take the keyboard.
     wants_keys: bool,
 }
 
 impl PendingPlacement {
-    fn cancelled_camera(&self, current_canvas: Option<&CanvasId>) -> Option<(Point, f64)> {
+    fn cancelled_camera(&self, current_canvas: Option<&CanvasId>) -> Option<Place> {
         (current_canvas == Some(&self.canvas)).then_some(self.camera)
     }
 }
@@ -76,11 +82,9 @@ fn numbered(number: usize, spots: usize, existing: usize) -> Option<Choice> {
 pub(super) enum Spot {
     /// A new-panel button dropped here: centred on the point.
     Dropped(Point),
-    /// Planned, or picked in the picker: the canvas frames it so the new
-    /// panel shows at a readable zoom.
+    /// Planned, picked in the picker or a dropped file's: the canvas centres
+    /// it at the current zoom.
     Placed(Rect),
-    /// A dropped file's node: the canvas centres it at the current zoom.
-    Centered(Rect),
 }
 
 impl WorkspaceCanvas {
@@ -105,7 +109,10 @@ impl WorkspaceCanvas {
         };
         let context = PlacementContext {
             focused,
-            view: self.viewport(window).map(CanvasViewport::canvas_bounds),
+            // Where the person will be looking.
+            view: self
+                .heading_viewport(window)
+                .map(CanvasViewport::canvas_bounds),
             anchor: None,
         };
         let plan = plan_placement(&nodes, size, context, self.placement_picker);
@@ -136,20 +143,27 @@ impl WorkspaceCanvas {
         let Some(canvas) = self.canvas.clone() else {
             return;
         };
-        let camera = (self.origin, self.zoom);
-        let view = self.viewport(window).map(CanvasViewport::canvas_bounds);
+        if let Some(previous) = self.dock_state.placement.take() {
+            self.leave_placement(&previous);
+        }
+        let camera = self.here();
         let mut framed = candidates.clone();
+        if let Some(board) = self.canvas()
+            && let [node] = self.selection.iter().collect::<Vec<_>>()[..]
+        {
+            framed.extend(board.nodes.get(node).map(|node| node.rect));
+        }
         if let Some(board) = self.canvas()
             && let Some(existing) = &existing
         {
             let nodes = existing.panels.iter().map(|(node, _)| node);
             framed.extend(nodes.filter_map(|node| Some(board.nodes.get(node)?.rect)));
         }
-        if let Some(bounds) = bounding(&framed)
-            && view.is_none_or(|view| !inside(view, bounds))
-        {
-            self.fit_rect(window, bounds);
+        if let Some(bounds) = bounding(&framed) {
+            self.frame(bounds, PICKER_PADDING, camera.zoom(), window);
         }
+        // The picker has the camera: a peek does not take it back.
+        self.dock_state.peek = None;
         self.dock_state.placement = Some(PendingPlacement {
             definition,
             fields,
@@ -178,11 +192,27 @@ impl WorkspaceCanvas {
     /// Ends the picker without creating anything, restoring the camera.
     pub(super) fn cancel_placement(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.dock_state.placement.take() {
-            if let Some(camera) = pending.cancelled_camera(self.canvas.as_ref()) {
-                (self.origin, self.zoom) = camera;
-            }
+            self.leave_placement(&pending);
             cx.notify();
         }
+    }
+
+    /// The canvas of an ended picker goes back to where it was heading;
+    /// false when another canvas shows.
+    fn leave_placement(&mut self, pending: &PendingPlacement) -> bool {
+        if let Some(place) = pending.cancelled_camera(self.canvas.as_ref()) {
+            self.go_back(place);
+            return true;
+        }
+        let cameras = &mut self.dock_state.cameras;
+        cameras.insert(pending.canvas.clone(), pending.camera);
+        false
+    }
+
+    /// Whether a picker waits on the shown canvas.
+    pub(super) fn placement_waits(&self) -> bool {
+        let pending = self.dock_state.placement.as_ref();
+        pending.is_some_and(|pending| self.canvas.as_ref() == Some(&pending.canvas))
     }
 
     /// Whether the waiting picker offers a panel of `node`.
@@ -211,10 +241,9 @@ impl WorkspaceCanvas {
             return;
         };
         cx.notify();
-        let Some(camera) = pending.cancelled_camera(self.canvas.as_ref()) else {
+        if !self.leave_placement(&pending) {
             return;
-        };
-        (self.origin, self.zoom) = camera;
+        }
         if let Some(existing) = pending.existing {
             self.layout_send_failed = !(existing.choose)(self, &panel);
         }
@@ -226,10 +255,12 @@ impl WorkspaceCanvas {
             return;
         };
         if self.canvas.as_ref() != Some(&pending.canvas) {
+            self.leave_placement(&pending);
             cx.notify();
             return;
         }
-        self.zoom = pending.camera.1;
+        // One move to the new panel, at the zoom from before.
+        self.move_camera(Some(center_of(rect)), Some(pending.camera.zoom()), window);
         self.layout_send_failed = !self.place_panel(
             pending.definition,
             pending.fields,
@@ -623,13 +654,6 @@ pub(super) fn bounding(rects: &[Rect]) -> Option<Rect> {
     })
 }
 
-fn inside(outer: Rect, inner: Rect) -> bool {
-    inner.x >= outer.x
-        && inner.y >= outer.y
-        && inner.x + inner.width <= outer.x + outer.width
-        && inner.y + inner.height <= outer.y + outer.height
-}
-
 /// The plan without picker spots smaller than the panel's minimum size
 /// (mirrored small neighbours or the compact spot), which the node could not
 /// be resized back to and which leave a Files panel no room for tree rows.
@@ -646,7 +670,7 @@ fn usable_spots(plan: PlacementPlan, minimum: PanelSize) -> Option<PlacementPlan
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::zoom::fit_zoom, *};
 
     #[test]
     fn picker_spots_below_the_panel_minimum_are_dropped() {
@@ -686,29 +710,17 @@ mod tests {
 
     #[test]
     fn spots_outside_the_view_are_framed() {
-        let view = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 1000.0,
-            height: 800.0,
+        let spot = |x| Rect {
+            x,
+            y: 100.0,
+            width: 300.0,
+            height: 200.0,
         };
-        let spots = [
-            Rect {
-                x: 100.0,
-                y: 100.0,
-                width: 300.0,
-                height: 200.0,
-            },
-            Rect {
-                x: 900.0,
-                y: 100.0,
-                width: 300.0,
-                height: 200.0,
-            },
-        ];
-        let bounds = bounding(&spots).unwrap();
+        let bounds = bounding(&[spot(100.0), spot(900.0)]).unwrap();
         assert_eq!((bounds.x, bounds.width), (100.0, 1100.0));
-        assert!(!inside(view, bounds));
-        assert!(inside(view, bounding(&spots[..1]).unwrap()));
+        // Never enlarged beyond the zoom from before.
+        let zoom = |width, limit| fit_zoom(bounds, PICKER_PADDING, (width, 800.0), limit);
+        assert_eq!(zoom(630.0, 1.0), 0.5);
+        assert_eq!(zoom(5000.0, 0.8), 0.8);
     }
 }

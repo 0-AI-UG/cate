@@ -1,4 +1,4 @@
-use super::{MAX_ZOOM, MIN_ZOOM, WorkspaceCanvas, canvas_bounds};
+use super::{MAX_ZOOM, MIN_ZOOM, WorkspaceCanvas, camera::center_of, canvas_bounds};
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
 use cate_model::{Canvas, Rect};
 use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div, prelude::*};
@@ -8,11 +8,11 @@ const FIT_PADDING: f64 = 60.0;
 /// One selected panel is not enlarged beyond this.
 const ONE_PANEL_ZOOM: f64 = 1.5;
 
-/// The zoom that shows `bounds` and its padding in a `width` by `height`
-/// scene, up to `limit` (legacy `fitRects`).
-fn fit_zoom(bounds: Rect, width: f64, height: f64, limit: f64) -> f64 {
-    (width / (bounds.width + 2.0 * FIT_PADDING))
-        .min(height / (bounds.height + 2.0 * FIT_PADDING))
+/// The zoom that shows `bounds` and `padding` around it in a `width` by
+/// `height` scene, up to `limit` (legacy `fitRects`).
+pub(super) fn fit_zoom(bounds: Rect, padding: f64, (width, height): (f64, f64), limit: f64) -> f64 {
+    (width / (bounds.width + 2.0 * padding))
+        .min(height / (bounds.height + 2.0 * padding))
         .clamp(MIN_ZOOM, limit)
 }
 
@@ -58,15 +58,18 @@ impl WorkspaceCanvas {
         if self.gesture_active() {
             return;
         }
-        self.stop_camera();
-        let (width, height) = self.scene_dimensions(window);
-        self.zoom = fit_zoom(bounds, width, height, limit);
-        self.center_on(bounds, window);
-        self.fitted = true;
+        self.frame(bounds, FIT_PADDING, limit, window);
         cx.notify();
     }
 
-    /// The zoom card's percent (legacy): a click eases the zoom back to
+    /// Moves the camera to show `bounds` with `padding` around it, enlarged
+    /// up to `limit`.
+    pub(super) fn frame(&mut self, bounds: Rect, padding: f64, limit: f64, window: &Window) {
+        let zoom = fit_zoom(bounds, padding, self.scene_dimensions(window), limit);
+        self.move_camera(Some(center_of(bounds)), Some(zoom), window);
+    }
+
+    /// The zoom card's percent (legacy): a click moves the zoom back to
     /// 100%. Its accessible value is the shown percent.
     pub(super) fn zoom_button(&self, cx: &Context<Self>) -> AnyElement {
         let theme = &cx.cate().app;
@@ -110,7 +113,7 @@ mod tests {
             width,
             height,
         };
-        let fit = |bounds, limit| fit_zoom(bounds, 1200.0, 800.0, limit);
+        let fit = |bounds, limit| fit_zoom(bounds, FIT_PADDING, (1200.0, 800.0), limit);
         // The padding counts in canvas points, so it scales with the panels.
         assert_eq!(fit(bounds(480.0, 200.0), MAX_ZOOM), 2.0);
         assert_eq!(fit(bounds(480.0, 200.0), ONE_PANEL_ZOOM), 1.5);

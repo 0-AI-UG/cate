@@ -1,10 +1,13 @@
-use super::*;
+use super::{super::camera::Camera, *};
 
 #[test]
 fn cancelling_placement_restores_the_original_camera_only_for_its_canvas() {
     let original = CanvasId::new("original-canvas").unwrap();
     let other = CanvasId::new("other-canvas").unwrap();
-    let saved = (Point { x: 33.0, y: 44.0 }, 1.7);
+    let saved = Place::Camera(Camera {
+        origin: Point { x: 33.0, y: 44.0 },
+        zoom: 1.7,
+    });
     let picker = || PendingPlacement {
         definition: &cate_model::TERMINAL_DEFINITION,
         fields: BTreeMap::new(),

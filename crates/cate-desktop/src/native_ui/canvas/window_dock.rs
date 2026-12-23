@@ -48,7 +48,7 @@ pub(super) struct DockState {
     /// Where a new-panel button was dropped, in canvas coordinates; the next
     /// created panel lands centred there.
     pub place_at: Option<cate_model::Point>,
-    /// A running eased zoom, glide or pan inertia, and the newest moves of
+    /// A running camera move or pan inertia, and the newest moves of
     /// a right-drag pan.
     pub camera: Option<super::camera::CameraMotion>,
     pub pan_samples: super::camera::PanSamples,
@@ -124,8 +124,10 @@ pub(super) struct DockState {
     /// Canvases whose minimap is open.
     pub minimap: BTreeSet<CanvasId>,
     pub minimap_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// The camera this client last used on each canvas: origin and zoom.
-    pub cameras: BTreeMap<CanvasId, (cate_model::Point, f64)>,
+    /// Where this client's camera was heading on each canvas.
+    pub cameras: BTreeMap<CanvasId, super::camera::Place>,
+    /// The canvas the last frame drew.
+    pub drawn_canvas: Option<CanvasId>,
     /// Native windows of detached document windows; `None` while opening.
     pub detached: BTreeMap<WindowId, Option<WindowHandle<super::detached::DetachedWindow>>>,
     /// What each detached window shows.
@@ -174,7 +176,7 @@ pub(super) struct DockDemand {
     pub viewed: BTreeSet<PanelId>,
 }
 
-fn size_of(bounds: Bounds<Pixels>) -> (f64, f64) {
+pub(super) fn size_of(bounds: Bounds<Pixels>) -> (f64, f64) {
     (
         f64::from(bounds.size.width.as_f32()),
         f64::from(bounds.size.height.as_f32()),
