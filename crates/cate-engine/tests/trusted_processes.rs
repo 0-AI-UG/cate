@@ -32,6 +32,8 @@ mod browser_ax;
 mod browser_drive;
 #[path = "trusted_processes/browser_tabs.rs"]
 mod browser_tabs;
+#[path = "trusted_processes/cate_commands.rs"]
+mod cate_commands;
 #[path = "trusted_processes/legacy_api_router.rs"]
 mod legacy_api_router;
 #[path = "trusted_processes/legacy_terminal_session.rs"]

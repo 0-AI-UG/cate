@@ -31,6 +31,7 @@ pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
+mod outside_agents;
 mod programs;
 mod prompts;
 mod resume;
@@ -309,6 +310,8 @@ struct Entry {
     agent: Option<AgentEntry>,
     pty: Option<NativePty>,
     checkout: Option<fs::File>,
+    /// The checkout it started in, where Cate installs hooks.
+    launch_root: PathBuf,
     /// A document shell panel's launch root and its saved directory.
     directory: Option<directories::LaunchDirectory>,
     capture: Option<capture::Capture>,
@@ -674,6 +677,7 @@ pub(super) struct Processes {
     entries: BTreeMap<TrustedProcessId, Entry>,
     programs: programs::ForegroundNames,
     shell_directories: shell_directories::ShellDirectories,
+    outside_agents: outside_agents::OutsideAgents,
     closed_agents: closed_agents::ClosedAgents,
 }
 
@@ -907,6 +911,7 @@ impl Inner {
                     codex_hooks: None,
                 }),
                 pty: None,
+                launch_root: cwd.to_owned(),
                 checkout: checkout.map(|checkout| checkout.directory),
                 directory: None,
                 capture: None,
@@ -971,9 +976,7 @@ impl Inner {
         let entries = || {
             state.processes.entries.iter().filter_map(|(id, entry)| {
                 let agent = entry.agent.as_ref()?;
-                let ProcessKind::Agent(provider) = entry.kind else {
-                    return None;
-                };
+                let provider = agent.activity.provider();
                 if !entry.leased.load(Ordering::Acquire) || entry.visible_screen().is_none() {
                     return None;
                 }
@@ -2734,6 +2737,7 @@ impl TrustHandle {
                         kind,
                         agent,
                         pty,
+                        launch_root: cwd.to_owned(),
                         checkout: checkout.map(|checkout| checkout.directory),
                         directory,
                         capture,
@@ -3054,6 +3058,7 @@ impl TrustHandle {
             } else {
                 state.processes.stop_all()
             };
+            state.processes.observe_outside_agents();
             let now = Instant::now();
             for entry in state.processes.entries.values_mut() {
                 if let (Some(agent), Some(screen)) = (&mut entry.agent, &entry.screen) {

@@ -68,7 +68,7 @@ fn launches(log: &Path) -> String {
     fs::read_to_string(log).unwrap_or_default()
 }
 
-async fn cli(
+pub(super) async fn cli(
     config: &cate_engine::EngineConfig,
     token: &CallerToken,
     args: &[&str],

@@ -80,7 +80,7 @@ impl ForegroundNames {
 }
 
 /// The executable name of process `pid`, as `ps -o comm=` names it.
-fn program_name(pid: u32) -> Option<String> {
+pub(super) fn program_name(pid: u32) -> Option<String> {
     #[cfg(target_os = "linux")]
     let raw = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     #[cfg(not(target_os = "linux"))]

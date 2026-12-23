@@ -133,6 +133,12 @@ impl WorkspaceCanvas {
                         "{name} runs without Cate integration, so its status and connected panels do not reach Cate. Click to fix."
                     ),
                 ),
+                AgentHooksIssue::Outside => (
+                    "Outside the workspace",
+                    format!(
+                        "{name} runs outside the workspace, where Cate's integration is not installed, so its status and connected panels do not reach Cate. Start it inside the workspace."
+                    ),
+                ),
                 AgentHooksIssue::NeedsApproval => (
                     "Cate integration needs approval",
                     format!(

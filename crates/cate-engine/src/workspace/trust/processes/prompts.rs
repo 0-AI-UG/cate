@@ -1,6 +1,5 @@
 use super::{
-    AgentEntry, Entry, Inner, ProcessKind, State, TrustHandle, TrustedProcessError,
-    authorize_caller, caller,
+    AgentEntry, Entry, Inner, State, TrustHandle, TrustedProcessError, authorize_caller, caller,
 };
 use crate::terminal_sessions::CallerTerminalBinding;
 use cate_model::AgentProvider;
@@ -717,9 +716,7 @@ impl TrustHandle {
                 .entries
                 .iter()
                 .filter_map(|(id, entry)| {
-                    let (ProcessKind::Agent(provider), Some(agent), Some(credential)) =
-                        (entry.kind, &entry.agent, &entry.credential)
-                    else {
+                    let (Some(agent), Some(credential)) = (&entry.agent, &entry.credential) else {
                         return None;
                     };
                     if entry.child.is_none()
@@ -735,7 +732,7 @@ impl TrustHandle {
                         api::AgentRun {
                             panel_id: agent.session.panel.clone(),
                             title: panel.title.clone(),
-                            agent_id: provider,
+                            agent_id: agent.activity.provider(),
                             state: agent.status(),
                             can_receive_prompt: agent.can_receive_prompt(),
                             blocked: agent.hooks_issue(),
