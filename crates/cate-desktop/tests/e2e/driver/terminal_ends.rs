@@ -48,11 +48,12 @@ fn restart_terminal_asks_about_a_program_and_opens_a_fresh_shell() {
     let home = app.fixture.root().join("home");
     let project = app.project();
     app.click("AXButton", "Terminal");
-    app.click("AXButton", "Focus terminal");
-    // The shell's process and directory, once it runs commands.
+    // The shell's process and directory, once it runs commands. A restart may
+    // replace the terminal after the click, so every try focuses it.
     let shell = |app: &mut App, file: &str| {
         let path = home.join(file);
         app.wait_for("the shell to answer", |app| {
+            app.click("AXButton", "Focus terminal");
             app.text(&format!("echo $$ $PWD > \"$HOME/{file}\"\n"));
             std::thread::sleep(Duration::from_millis(300));
             let said = fs::read_to_string(&path).ok()?;
@@ -90,7 +91,6 @@ fn restart_terminal_asks_about_a_program_and_opens_a_fresh_shell() {
     restart(&mut app);
     app.click("AXButton", "Restart");
     app.wait_for("the program to end", |_| (!runs(&first.0)).then_some(()));
-    app.click("AXButton", "Focus terminal");
     let second = shell(&mut app, "second");
     assert_ne!(second.0, first.0);
     assert_eq!(second.1, project.to_str().unwrap());
@@ -100,6 +100,5 @@ fn restart_terminal_asks_about_a_program_and_opens_a_fresh_shell() {
     app.wait_for("the idle shell to end", |_| {
         (!runs(&second.0)).then_some(())
     });
-    app.click("AXButton", "Focus terminal");
     assert_ne!(shell(&mut app, "third").0, second.0);
 }
