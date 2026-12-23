@@ -4,6 +4,9 @@ import type { AgentId } from '../../contract'
 import { codexTrustedHash } from './codexTrust'
 import type { createHookMockProvider } from './hookMockProvider'
 
+// Read once: a test may replace the environment before it sets up the CLI.
+const OPENCODE_DEPENDENCIES = process.env.CATE_OPENCODE_HOOK_DEPS
+
 export const HOOK_SMOKE_PROMPT = 'Reply with only the number 41872 plus one. Do not use any tools.'
 
 export function cleanHookEnv(): Record<string, string> {
@@ -90,13 +93,12 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       env.XDG_STATE_HOME = path.join(directory, 'state')
       // OpenCode waits for dependency installation before loading local plugins.
       // CI installs the matching SDK once so each isolated fixture can start immediately.
-      const dependencies = process.env.CATE_OPENCODE_HOOK_DEPS
-      if (dependencies) {
+      if (OPENCODE_DEPENDENCIES) {
         for (const config of [path.join(env.XDG_CONFIG_HOME, 'opencode'), ...checkouts.map((checkout) => path.join(checkout, '.opencode'))]) {
           await mkdir(config, { recursive: true })
-          await copyFile(path.join(dependencies, 'package.json'), path.join(config, 'package.json'))
-          await copyFile(path.join(dependencies, 'package-lock.json'), path.join(config, 'package-lock.json'))
-          await symlink(path.join(dependencies, 'node_modules'), path.join(config, 'node_modules'), 'dir')
+          await copyFile(path.join(OPENCODE_DEPENDENCIES, 'package.json'), path.join(config, 'package.json'))
+          await copyFile(path.join(OPENCODE_DEPENDENCIES, 'package-lock.json'), path.join(config, 'package-lock.json'))
+          await symlink(path.join(OPENCODE_DEPENDENCIES, 'node_modules'), path.join(config, 'node_modules'), 'dir')
         }
       }
       for (const checkout of checkouts) await writeFile(path.join(checkout, 'opencode.json'), JSON.stringify({
