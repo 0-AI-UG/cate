@@ -310,6 +310,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Rust rewrite**: native compatibility 9 adds bounded document upload reservation and apply RPCs, including operation-key replay and worker lifetime accounting. The pure client and local session compose uploads with checkpointed operation keys, cancellation-safe transfer progress and ordered resource cleanup.
 
+### Changed
+
+- `docs/architecture.md` is short and says only where code belongs in the Rust workspace and which rules always hold. Tests define what Cate does.
+
 ### Fixed
 
 - Saving, pairing and updating in the Rust desktop no longer fail now and then because another program was starting at that moment.
