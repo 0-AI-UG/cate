@@ -1039,3 +1039,42 @@ groups, Syn and Synstructure. The license rejection sets are unchanged.
 [Candidate comparison](../../reports/servo-embedding-probe/compatibility-gpui-html-summary.json) ·
 [Baseline GPUI run](../../reports/servo-embedding-probe/compatibility-gpui-html-control-final.log) ·
 [Aligned GPUI run](../../reports/servo-embedding-probe/compatibility-gpui-html-smoke-final.log)
+
+## Rebuilding the browser host
+
+`rebuild-host.py` builds `cate-browser-host` from the committed `cate-browser`
+sources on top of the reviewed Servo composition. It needs the retained
+evidence under `reports/` and the stage `target/servo-dev-stage-v4`.
+
+```sh
+script=fixtures/servo-svg-alignment/rebuild-host.py
+python3 -B -I "$script" --work target/servo-rebuild --dry-run
+python3 -B -I "$script" --work target/servo-rebuild --build --test-probes \
+  --archive-cache target/servo-dev-stage-v4/registry \
+  --tool-wheels "$wheels" --cargo-home "$private_cargo_home"
+```
+
+- Without `--build` it fetches, composes and verifies, and stops before Cargo.
+- It refuses to start below 16 GiB of free disk. A cold build takes about 11
+  minutes with one job; `CARGO_BUILD_JOBS` changes that.
+- Put the CMake and Ninja wheels into a directory yourself: their digests are
+  pinned, but no URL is. They are `cmake-4.2.3-py3-none-macosx_10_10_universal2.whl`
+  and `ninja-1.13.0-py3-none-macosx_10_9_universal2.whl` on PyPI.
+- Keep the Cargo home outside the checkout. Inside it, Cargo takes the
+  SpiderMonkey helper manifests for workspace members.
+- Staging needs `--test-probes`, because `stage-reviewed-release.py` drives
+  them.
+- It refuses the build if a manifest of the first-party crates changed since
+  the composed revision, because the reviewed lock would no longer hold.
+
+Stage the result with the commands the script prints, and add
+`--expanded-favicon-base target/servo-dev-stage-v4-png`. `--title-stage` and
+`--registry-archives` take `target/servo-dev-stage-v4` and its `registry`. The
+Servo notice is the file in that stage's `notices` that
+`selected_source_verified.notice_sha256` in `source-evidence.json` names. The
+stage goes to `target/servo-dev-stage-v<BOOTSTRAP_VERSION>`. Check it with:
+
+```sh
+CATE_SERVO_STAGE_UNDER_TEST=<stage> cargo test -p xtask --bin xtask \
+  native_development_admits_a_staged_current_source_host -- --ignored
+```
