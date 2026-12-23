@@ -456,6 +456,16 @@ mod creation_tests {
             .collect();
         assert_eq!(ordered, [("z", 1), ("m", 2), ("a", 3)]);
         assert_eq!(canvas.next_creation(), 4);
+
+        let removed = |id: &str| {
+            let mut removed = document.removed_with(&PanelId::new(id).unwrap());
+            removed.sort();
+            removed
+        };
+        assert_eq!(removed("z"), [PanelId::new("z").unwrap()]);
+        assert!(removed("gone").is_empty());
+        let every: Vec<_> = document.panels.keys().cloned().collect();
+        assert_eq!(removed("canvas-panel"), every);
     }
 
     #[test]

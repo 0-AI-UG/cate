@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - An agent in the Rust desktop no longer shows as waiting while its next prompt is being sent, however slowly its CLI starts the turn.
 
+- `cate panel list`, `set`, `current`, `clear`, `title` and `close` work in the Rust runtime with the arguments, output and messages of the released app. They replace `cate panels ...`, and every command takes its panel as `--panel` instead of `--target`. A command that finds no panel says why.
+
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 
 - Settings › Availability in the Rust desktop names the computer the workspace runs on. On a server that does not sleep, it recommends keeping the workspace available and says nothing about staying awake.

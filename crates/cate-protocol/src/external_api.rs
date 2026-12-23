@@ -7,11 +7,7 @@ use cate_model::{EpochId, PanelId, PanelKind};
 use serde::{Deserialize, Serialize};
 pub const MAX_PANELS: u16 = 128;
 pub const DEFAULT_LIMIT: u16 = 64;
-pub const AFTER_ARG: &str = "after";
-pub const LIMIT_ARG: &str = "limit";
-pub const TARGET_ARG: &str = "target";
-pub const KIND_ARG: &str = "kind";
-pub const CLEAR_ARG: &str = "clear";
+pub const TARGET_ARG: &str = "panel";
 /// The message of a refusal that gives no further reason.
 pub const UNAVAILABLE_MESSAGE: &str = "API operation unavailable";
 mod agent;
@@ -20,6 +16,8 @@ mod browser;
 pub use browser::*;
 mod editor;
 pub use editor::*;
+mod panel;
+pub use panel::*;
 mod targeting;
 pub use targeting::*;
 mod terminal;
@@ -28,6 +26,8 @@ crate::rpc::methods! {
     include [Version: crate::api::Version];
     Panels, PANELS, "api.panels", PanelsRequest => PanelsReply, ExternalApi, 5000;
     Panel, PANEL, "api.panel", PanelRequest => PanelReply, ExternalApi, 5000;
+    ClosePanel, CLOSE_PANEL, "api.panel.close", PanelCloseRequest => PanelsClosed, ExternalApi, 10000;
+    RenamePanel, RENAME_PANEL, "api.panel.title", PanelTitleRequest => PanelTitled, ExternalApi, 5000;
     Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
     ChangeTarget, CHANGE_TARGET, "api.target.change", TargetChange => TargetChanged, ExternalApi, 5000;
     PrepareTerminal, PREPARE_TERMINAL, "api.terminal.prepare", TerminalResolve => SessionPreparation, ExternalApi, 5000;
@@ -85,13 +85,28 @@ pub struct ApiPanel {
     pub kind: PanelKind,
     pub title: String,
 }
+/// A panel as `cate panel list` shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelRow {
+    pub id: PanelId,
+    pub kind: PanelKind,
+    pub title: String,
+    /// The panel the most recently active client has in focus.
+    pub focused: bool,
+    pub worktree: Option<cate_model::WorktreeId>,
+    /// The file an editor shows.
+    pub file: Option<String>,
+    /// The address of a browser's active tab.
+    pub url: Option<String>,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelsReply {
     pub caller: SessionId,
     pub epoch: EpochId,
     pub sequence: u64,
-    pub panels: Vec<ApiPanel>,
+    pub panels: Vec<PanelRow>,
     pub next: Option<PanelId>,
 }
 impl PanelsReply {
@@ -120,10 +135,8 @@ pub enum ApiTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiFormat {
     Acknowledgement,
-    Panels,
-    Panel,
-    Target,
-    TargetChanged,
+    PanelList,
+    PanelTarget,
     Terminal,
     TerminalText,
     EditorOpened,
@@ -151,10 +164,11 @@ pub enum ApiFormat {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiArguments {
-    Page,
-    Panel,
     None,
-    TargetChange,
+    PanelSet,
+    PanelClear,
+    PanelClose,
+    PanelTitle,
     TerminalResolve,
     TerminalRead,
     EditorOpen,
@@ -218,45 +232,74 @@ pub struct ApiCommand {
     pub format: ApiFormat,
     pub arguments: ApiArguments,
 }
+impl ApiCommand {
+    /// The public name an error begins with (`cate.terminal.read`).
+    pub fn name(&self) -> String {
+        match self.words {
+            ["panel", "title"] => "cate.panel.setTitle".into(),
+            ["panel", word @ ("set" | "current" | "clear")] => format!("cate.panel.target.{word}"),
+            [group, word] => format!("cate.{group}.{word}"),
+        }
+    }
+}
 pub const PANEL_LIST: ApiCommand = ApiCommand {
     method: Panels::SPEC,
-    words: ["panels", "list"],
-    help: "List one page of runtime panels",
+    words: ["panel", "list"],
+    help: "List the open panels",
     access: ApiAccess::Read,
     opt_in: None,
     target: ApiTarget::None,
-    format: ApiFormat::Panels,
-    arguments: ApiArguments::Page,
-};
-pub const PANEL_GET: ApiCommand = ApiCommand {
-    method: Panel::SPEC,
-    words: ["panels", "get"],
-    help: "Inspect one resolved panel",
-    access: ApiAccess::Read,
-    opt_in: None,
-    target: ApiTarget::Panel,
-    format: ApiFormat::Panel,
-    arguments: ApiArguments::Panel,
-};
-pub const TARGET_READ: ApiCommand = ApiCommand {
-    method: Target::SPEC,
-    words: ["panels", "current"],
-    help: "Show this caller's sticky panel selection",
-    access: ApiAccess::Read,
-    opt_in: None,
-    target: ApiTarget::None,
-    format: ApiFormat::Target,
+    format: ApiFormat::PanelList,
     arguments: ApiArguments::None,
+};
+pub const PANEL_CLOSE: ApiCommand = ApiCommand {
+    method: ClosePanel::SPEC,
+    words: ["panel", "close"],
+    help: "Close a panel",
+    access: ApiAccess::Control,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelClose,
+    ..PANEL_LIST
+};
+pub const PANEL_TITLE: ApiCommand = ApiCommand {
+    method: RenamePanel::SPEC,
+    words: ["panel", "title"],
+    help: "Rename a panel (defaults to the calling panel)",
+    access: ApiAccess::Control,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelTitle,
+    ..PANEL_LIST
 };
 pub const TARGET_CHANGE: ApiCommand = ApiCommand {
     method: ChangeTarget::SPEC,
-    words: ["panels", "target"],
-    help: "Set or clear this caller's sticky panel selection",
-    access: ApiAccess::Read,
-    opt_in: None,
-    target: ApiTarget::None,
-    format: ApiFormat::TargetChanged,
-    arguments: ApiArguments::TargetChange,
+    words: ["panel", "set"],
+    help: "Select the panel later commands target",
+    format: ApiFormat::PanelTarget,
+    arguments: ApiArguments::PanelSet,
+    ..PANEL_LIST
+};
+pub const TARGET_READ: ApiCommand = ApiCommand {
+    method: Target::SPEC,
+    words: ["panel", "current"],
+    help: "Print the selected panel",
+    format: ApiFormat::PanelTarget,
+    ..PANEL_LIST
+};
+pub const TARGET_CLEAR: ApiCommand = ApiCommand {
+    method: ChangeTarget::SPEC,
+    words: ["panel", "clear"],
+    help: "Clear the selected panel",
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelClear,
+    ..PANEL_LIST
+};
+/// What reading one panel (`api.panel`) requires. The CLI has no command for it.
+pub const PANEL_GET: ApiCommand = ApiCommand {
+    method: Panel::SPEC,
+    words: ["panel", "get"],
+    help: "Inspect one resolved panel",
+    target: ApiTarget::Panel,
+    ..PANEL_LIST
 };
 pub const TERMINAL_INSPECT: ApiCommand = ApiCommand {
     method: InspectTerminal::SPEC,
@@ -401,9 +444,11 @@ pub const TERMINAL_LOGIN_CAPTURE: ApiCommand = ApiCommand {
 };
 pub const COMMANDS: &[ApiCommand] = &[
     PANEL_LIST,
-    PANEL_GET,
-    TARGET_READ,
+    PANEL_CLOSE,
+    PANEL_TITLE,
     TARGET_CHANGE,
+    TARGET_READ,
+    TARGET_CLEAR,
     TERMINAL_LOGIN_STATUS,
     TERMINAL_LOGIN_CAPTURE,
     TERMINAL_SHELL_PROFILE,

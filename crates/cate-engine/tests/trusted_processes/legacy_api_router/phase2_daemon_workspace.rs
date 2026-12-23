@@ -14,7 +14,7 @@ struct CallerEnvironment {
 impl CallerEnvironment {
     async fn list(&self) -> std::process::Output {
         tokio::process::Command::new("/bin/sh")
-            .args(["-c", "exec cate panels list --json"])
+            .args(["-c", "exec cate panel list --json"])
             .env_clear()
             .env("PATH", &self.path)
             .env("CATE_SOCKET", &self.socket)
@@ -112,10 +112,10 @@ read -r line"#
     (terminal, environment)
 }
 
-fn panel_page(output: &std::process::Output) -> api::PanelsReply {
+fn panel_rows(output: &std::process::Output) -> Vec<serde_json::Value> {
     assert!(
         output.status.success(),
-        "cate panels list: {}",
+        "cate panel list: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
@@ -202,18 +202,27 @@ fn the_daemon_serves_one_document_panel_live_pty_and_scoped_cli() {
             },
         )
         .await;
-        let cli = panel_page(&environment.list().await);
-        assert_eq!(cli, typed);
-        assert_eq!(cli.caller, *session);
-        assert_eq!(cli.epoch, epoch);
-        assert_eq!(cli.sequence, receipt.sequence);
+        let cli = panel_rows(&environment.list().await);
+        assert_eq!(typed.caller, *session);
+        assert_eq!(typed.epoch, epoch);
+        assert_eq!(typed.sequence, receipt.sequence);
         assert_eq!(
-            cli.panels,
-            [api::ApiPanel {
+            typed.panels,
+            [api::PanelRow {
                 id: panel,
                 title: "Terminal 1".into(),
-                kind: PanelKind::Terminal
+                kind: PanelKind::Terminal,
+                focused: false,
+                worktree: None,
+                file: None,
+                url: None,
             }]
+        );
+        assert_eq!(
+            cli,
+            [serde_json::json!({
+                "panelId": "term-1", "type": "terminal", "title": "Terminal 1", "focused": false
+            })]
         );
         assert!(value::<doc::Unsubscribe>(&mut client, &sub).await);
         drop((caller, client));
@@ -239,8 +248,7 @@ fn a_saved_caller_shell_environment_keeps_working_after_runtime_replacement() {
         let original = session_catalog(&mut client).await.sessions.remove(0).id;
         let (_, saved) =
             launch_caller(&mut client, &original, &fixture.root().join("old-caller")).await;
-        let before = panel_page(&saved.list().await);
-        assert_eq!(before.caller, original);
+        let before = panel_rows(&saved.list().await);
 
         drop(client);
         stop.send(()).unwrap();
@@ -265,9 +273,8 @@ fn a_saved_caller_shell_environment_keeps_working_after_runtime_replacement() {
         assert_eq!(current.socket, saved.socket);
         assert_eq!(current.path, saved.path);
         assert!(current.token.as_str() != saved.token.as_str());
-        let fresh = panel_page(&current.list().await);
-        assert_eq!(fresh.caller, restored);
-        assert_eq!(fresh.panels, before.panels);
+        let fresh = panel_rows(&current.list().await);
+        assert_eq!(fresh, before);
         refused_caller(&config, saved.token.clone(), false).await;
         let replayed = saved.list().await;
 
@@ -279,8 +286,7 @@ fn a_saved_caller_shell_environment_keeps_working_after_runtime_replacement() {
             "the same CLI and socket worked with the restored PTY token, but the saved caller environment failed: {}",
             String::from_utf8_lossy(&replayed.stderr)
         );
-        let replayed = panel_page(&replayed);
-        assert_eq!(replayed.caller, restored);
-        assert_eq!(replayed.panels, before.panels);
+        let replayed = panel_rows(&replayed);
+        assert_eq!(replayed, before);
     });
 }

@@ -82,7 +82,6 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
     let command = command.arg(
         Arg::new(api::TARGET_ARG)
             .long(api::TARGET_ARG)
-            .visible_alias("panel")
             .value_name("ID_OR_PREFIX")
             .help("Browser panel ID or unique prefix"),
     );

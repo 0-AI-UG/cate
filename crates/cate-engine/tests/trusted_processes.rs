@@ -197,10 +197,10 @@ fn owned_child_fixture() {
             serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
         };
         let before = decode(&call(&[
-            "terminal", "prepare", "--target", "cli-b", "--json",
+            "terminal", "prepare", "--panel", "cli-b", "--json",
         ]));
         let continued = decode(&call(&[
-            "terminal", "continue", "--target", "cli-b", "--json",
+            "terminal", "continue", "--panel", "cli-b", "--json",
         ]));
         let original = continued["request"].to_string();
         let retried = decode(&call(&[
@@ -232,12 +232,12 @@ fn owned_child_fixture() {
         let stopped = decode(&call(&[
             "terminal",
             "stop",
-            "--target",
+            "--panel",
             "cli-b",
             "--discard",
             "--json",
         ]));
-        let rejected = call(&["terminal", "continue", "--target", "cli-b", "--json"]);
+        let rejected = call(&["terminal", "continue", "--panel", "cli-b", "--json"]);
         assert!(!rejected.status.success());
         fs::write(marker.with_extension("cli"), serde_json::to_vec(&serde_json::json!({"before":before,"continued":continued,"retried":retried,"human":String::from_utf8(human.stdout).unwrap(),"stopped":stopped,"refused_after_exit":String::from_utf8(rejected.stderr).unwrap()})).unwrap()).unwrap();
         let mut line = String::new();
@@ -272,7 +272,7 @@ fn owned_child_fixture() {
             "2000",
             "--json",
         ]);
-        let launched = call(&["terminal", "shell", "--target", "cli-b", "--json"]);
+        let launched = call(&["terminal", "shell", "--panel", "cli-b", "--json"]);
         let retry = call(&[
             "terminal",
             "capture-login",
@@ -288,7 +288,7 @@ fn owned_child_fixture() {
         let stopped = call(&[
             "terminal",
             "stop",
-            "--target",
+            "--panel",
             "cli-b",
             "--discard",
             "--json",
@@ -318,7 +318,7 @@ fn owned_child_fixture() {
         let launched = call(&[
             "terminal",
             "shell",
-            "--target",
+            "--panel",
             "cli-b",
             "--rows",
             "27",
@@ -336,7 +336,7 @@ fn owned_child_fixture() {
         let stopped = call(&[
             "terminal",
             "stop",
-            "--target",
+            "--panel",
             "cli-b",
             "--discard",
             "--json",
@@ -370,15 +370,12 @@ fn owned_child_fixture() {
             );
             serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
         };
-        let before = call(
-            &["terminal", "prepare", "--target", "cli-b", "--json"],
-            true,
-        );
+        let before = call(&["terminal", "prepare", "--panel", "cli-b", "--json"], true);
         let launched = call(
             &[
                 "terminal",
                 "launch",
-                "--target",
+                "--panel",
                 "cli-b",
                 "--program",
                 "/bin/cat",
@@ -394,22 +391,19 @@ fn owned_child_fixture() {
             ],
             true,
         );
-        let refused = call(&["terminal", "stop", "--target", "cli-b", "--json"], false);
+        let refused = call(&["terminal", "stop", "--panel", "cli-b", "--json"], false);
         let stopped = call(
             &[
                 "terminal",
                 "stop",
-                "--target",
+                "--panel",
                 "cli-b",
                 "--discard",
                 "--json",
             ],
             true,
         );
-        let after = call(
-            &["terminal", "prepare", "--target", "cli-b", "--json"],
-            true,
-        );
+        let after = call(&["terminal", "prepare", "--panel", "cli-b", "--json"], true);
         fs::write(marker.with_extension("cli"), serde_json::to_vec(&serde_json::json!({"before":before,"launched":launched,"refused":refused,"stopped":stopped,"after":after})).unwrap()).unwrap();
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).unwrap();
@@ -431,18 +425,18 @@ fn owned_child_fixture() {
             );
             serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
         };
-        let before = call(&["terminal", "inspect", "--target", "cli-b", "--json"]);
+        let before = call(&["terminal", "inspect", "--panel", "cli-b", "--json"]);
         let sent = call(&[
-            "terminal", "send", "--target", "cli-b", "--text", "cli-π\n", "--json",
+            "terminal", "send", "--panel", "cli-b", "--text", "cli-π\n", "--json",
         ]);
         let bulk = "λ".repeat(8192);
         let large = call(&[
-            "terminal", "send", "--target", "cli-b", "--text", &bulk, "--json",
+            "terminal", "send", "--panel", "cli-b", "--text", &bulk, "--json",
         ]);
         let resized = call(&[
-            "terminal", "resize", "--target", "cli-b", "--rows", "29", "--cols", "93", "--json",
+            "terminal", "resize", "--panel", "cli-b", "--rows", "29", "--cols", "93", "--json",
         ]);
-        let after = call(&["terminal", "inspect", "--target", "cli-b", "--json"]);
+        let after = call(&["terminal", "inspect", "--panel", "cli-b", "--json"]);
         fs::write(
             marker.with_extension("cli"),
             serde_json::to_vec(
@@ -459,17 +453,12 @@ fn owned_child_fixture() {
             std::process::exit(72);
         });
         let executable = std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact");
-        let first = std::process::Command::new(&executable)
-            .args(["panels", "list", "--limit", "1", "--json"])
+        let listed = std::process::Command::new(&executable)
+            .args(["panel", "list", "--json"])
             .output()
             .unwrap();
-        let first_page: serde_json::Value =
-            serde_json::from_slice(&first.stdout).expect("CLI panel JSON");
-        let next = first_page["next"].as_str().expect("visible next cursor");
-        let second = std::process::Command::new(&executable)
-            .args(["panels", "list", "--after", next, "--limit", "1", "--json"])
-            .output()
-            .unwrap();
+        let panels: serde_json::Value =
+            serde_json::from_slice(&listed.stdout).expect("CLI panel JSON");
         let version = std::process::Command::new(&executable)
             .args(["version", "--json"])
             .output()
@@ -485,32 +474,32 @@ fn owned_child_fixture() {
                     .output()
                     .unwrap()
             };
-            let ambiguous = run_cli(&["panels", "get", "--json"]);
-            let rejected = run_cli(&["panels", "target", "--target", "cli-", "--json"]);
-            let set = run_cli(&["panels", "target", "--target", "cli-b", "--json"]);
-            let current = run_cli(&["panels", "current", "--json"]);
-            let get = run_cli(&["panels", "get", "--json"]);
-            let explicit = run_cli(&["panels", "get", "--target", "cli-a", "--json"]);
-            let clear = run_cli(&["panels", "target", "--clear", "--json"]);
-            let empty = run_cli(&["panels", "current", "--json"]);
-            for output in [
-                &ambiguous, &rejected, &set, &current, &get, &explicit, &clear, &empty,
-            ] {
+            let rejected = run_cli(&["panel", "set", "cli-", "--json"]);
+            let set = run_cli(&["panel", "set", "cli-b", "--json"]);
+            let current = run_cli(&["panel", "current", "--json"]);
+            let get = run_cli(&["terminal", "inspect", "--json"]);
+            let explicit = run_cli(&["terminal", "inspect", "--panel", "cli-a", "--json"]);
+            let clear = run_cli(&["panel", "clear", "--json"]);
+            let empty = run_cli(&["panel", "current", "--json"]);
+            for output in [&rejected, &set, &current, &get, &explicit, &clear, &empty] {
                 assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v1:"));
                 assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v1:"));
             }
             let decode = |o: &std::process::Output| {
                 serde_json::from_slice::<serde_json::Value>(&o.stdout).expect("target CLI JSON")
             };
-            serde_json::json!({"success":!ambiguous.status.success() && !rejected.status.success() && [&set,&current,&get,&explicit,&clear,&empty].iter().all(|o|o.status.success()),"rejected":decode(&rejected),"current":decode(&current),"get":decode(&get),"explicit":decode(&explicit),"clear":decode(&clear),"empty":decode(&empty)})
+            let success = [&set, &current, &get, &explicit, &clear, &empty]
+                .iter()
+                .all(|output| output.status.success());
+            serde_json::json!({"success":success,"rejected":{"code":rejected.status.code(),"message":String::from_utf8_lossy(&rejected.stderr)},"set":decode(&set),"current":decode(&current),"get":decode(&get),"explicit":decode(&explicit),"clear":decode(&clear),"empty":decode(&empty)})
         } else {
             serde_json::Value::Null
         };
-        for output in [&first, &second, &version, &serve] {
+        for output in [&listed, &version, &serve] {
             assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v1:"));
             assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v1:"));
         }
-        let evidence = serde_json::json!({"first":first_page,"second":serde_json::from_slice::<serde_json::Value>(&second.stdout).unwrap(),"success":first.status.success() && second.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("cannot share the host"),"targeting":targeting});
+        let evidence = serde_json::json!({"panels":panels,"success":listed.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("cannot share the host"),"targeting":targeting});
         fs::write(
             marker.with_extension("cli"),
             serde_json::to_vec(&evidence).unwrap(),
@@ -10524,9 +10513,13 @@ fn caller_targeting_uses_actual_placement_presence_and_session_owned_retry_recei
             .await,
             cate_protocol::DocumentRpcResult::Value(_)
         ));
-        assert_unresolved(
+        // A selected panel that closed is no selection.
+        assert!(target_state(&mut observer).await.target.is_none());
+        assert_resolved(
             panel_get(&mut observer, &automatic).await,
-            api::TargetFailure::Missing,
+            &automatic,
+            "target-a",
+            api::TargetSource::RecentFocus,
         );
         let Reply::Ok(value) = target_change(&mut observer, &set).await else {
             panic!("retained receipt after removal")
@@ -10796,24 +10789,26 @@ fn cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_cred
         assert_eq!(result["success"], true);
         assert_eq!(result["serve_refused"], true);
         assert_eq!(result["targeting"]["success"], true);
+        let targeting = &result["targeting"];
         assert_eq!(
-            result["targeting"]["rejected"]["outcome"]["kind"],
-            "rejected"
+            targeting["rejected"],
+            serde_json::json!({
+                "code": 1,
+                "message": "cate: cate.panel.target.set: ambiguous panel 'cli-' matches cli-a, cli-b\n",
+            })
         );
-        assert_eq!(result["targeting"]["current"]["target"], "cli-b");
-        assert_eq!(result["targeting"]["get"]["resolution"]["source"], "sticky");
+        assert_eq!(targeting["set"]["panelId"], "cli-b");
+        assert_eq!(targeting["current"]["panelId"], "cli-b");
+        let source = |of: &str| &targeting[of]["selection"]["resolution"]["source"];
+        assert_eq!(source("get"), "sticky");
+        assert_eq!(source("explicit"), "exact");
+        assert!(targeting["clear"].is_null());
+        assert!(targeting["empty"]["panelId"].is_null());
+        let rows = result["panels"].as_array().unwrap().iter();
         assert_eq!(
-            result["targeting"]["explicit"]["resolution"]["source"],
-            "exact"
+            rows.map(|row| &row["panelId"]).collect::<Vec<_>>(),
+            ["cli-a", "cli-b"]
         );
-        assert!(result["targeting"]["empty"]["target"].is_null());
-        assert_eq!(
-            result["first"]["caller"],
-            serde_json::to_value(session).unwrap()
-        );
-        assert_eq!(result["first"]["panels"][0]["id"], "cli-a");
-        assert_eq!(result["second"]["panels"][0]["id"], "cli-b");
-        assert!(result["second"]["next"].is_null());
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -11489,7 +11484,7 @@ async fn legacy_cli_socket_results(
     caller_wire_launch(&mut peer, session_id("socket-caller"), &marker).await;
     let token = captured_caller(&marker, &config).await;
     let allowed = legacy_cli_terminal_call(&config, &token, args).await;
-    let send = ["terminal", "send", "--target", "socket-t", "--text", "x"];
+    let send = ["terminal", "send", "--panel", "socket-t", "--text", "x"];
     let denied = legacy_cli_terminal_call(&config, &token, &send).await;
     let forged = CallerToken::from_bytes([31; 32]);
     let unknown = legacy_cli_terminal_call(&config, &forged, args).await;
@@ -11503,7 +11498,7 @@ async fn legacy_cli_socket_results(
 fn cli_socket_resolves_the_requested_terminal_and_refuses_control() {
     run(async {
         let (allowed, denied, unknown) =
-            legacy_cli_socket_results(&["terminal", "inspect", "--target", "socket-t", "--json"])
+            legacy_cli_socket_results(&["terminal", "inspect", "--panel", "socket-t", "--json"])
                 .await;
         assert!(
             allowed.status.success(),
@@ -11565,7 +11560,7 @@ fn every_kind_of_control_command_names_the_control_switch_that_refuses_it() {
             &["browser", "goto", "https://example.invalid"],
             &["agent", "start", "--agent", "codex", "fixture"],
             &["agent", "interrupt", "socket-t"],
-            &["terminal", "stop", "--target", "socket-t"],
+            &["terminal", "stop", "--panel", "socket-t"],
             &["terminal", "cursor"],
         ] {
             let (refused, _, _) = legacy_cli_socket_results(args).await;
@@ -11583,7 +11578,7 @@ fn every_kind_of_control_command_names_the_control_switch_that_refuses_it() {
 #[test]
 fn legacy_cli_socket_reports_unknown_caller_token_as_connection_failure() {
     run(async {
-        let (_, _, unknown) = legacy_cli_socket_results(&["panels", "list"]).await;
+        let (_, _, unknown) = legacy_cli_socket_results(&["panel", "list"]).await;
         let message = String::from_utf8_lossy(&unknown.stderr);
         assert!(unknown.stdout.is_empty());
         assert_eq!(unknown.status.code(), Some(3), "{message}");

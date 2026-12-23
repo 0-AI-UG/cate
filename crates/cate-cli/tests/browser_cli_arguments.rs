@@ -26,7 +26,7 @@ fn every_browser_subcommand_parses_before_requesting_a_terminal() {
         let output = Command::new(env!("CARGO_BIN_EXE_cate"))
             .arg("browser")
             .args(*case)
-            .args(["--json", "--target", "browser-fixture"])
+            .args(["--json", "--panel", "browser-fixture"])
             .env_clear()
             .output()
             .unwrap();

@@ -59,6 +59,8 @@ const BROWSER_CALLER_CLIENT: &str = "cate-browser-caller-owner";
 /// The author of terminal panels `cate agent start` creates; their new
 /// sessions are reserved for the agent launch.
 pub(crate) const AGENT_START_CLIENT: &str = "cate-agent-start-owner";
+/// The author of the panel changes a terminal makes through the `cate` API.
+const PANEL_CALLER_CLIENT: &str = "cate-panel-caller-owner";
 /// The author that turns a `once` relation context mode off after delivery.
 const AGENT_CONTEXT_CLIENT: &str = "cate-agent-context-owner";
 
@@ -235,6 +237,7 @@ enum Command {
         discard: bool,
         reply: oneshot::Sender<Result<(), CommandError>>,
     },
+    CallerBatch(Batch, oneshot::Sender<Result<DocumentAck, CommandError>>),
     CreateAgentPanel(
         AgentPanelPlan,
         oneshot::Sender<Result<PanelId, CommandError>>,
@@ -376,6 +379,7 @@ fn is_reserved_client(client: &ClientId) -> bool {
             | BROWSER_TITLE_CLIENT
             | BROWSER_CALLER_CLIENT
             | AGENT_START_CLIENT
+            | PANEL_CALLER_CLIENT
             | AGENT_CONTEXT_CLIENT
     )
 }
@@ -732,6 +736,13 @@ impl DocumentHandle {
     ) -> Result<PanelId, CommandError> {
         let (reply, receive) = oneshot::channel();
         self.enqueue_mutation(Command::CreateAgentPanel(plan, reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    /// Apply panel changes a terminal asked for.
+    pub(crate) async fn apply_as_caller(&self, batch: Batch) -> Result<DocumentAck, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::CallerBatch(batch, reply))?;
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
@@ -1435,6 +1446,16 @@ impl Owner {
         Ok(Some(text))
     }
 
+    fn apply_as_caller(&mut self, batch: Batch) -> Result<DocumentAck, CommandError> {
+        let mutation = DocumentMutation {
+            epoch: self.epoch.clone(),
+            base_sequence: self.state.sequence,
+            key: self.next_key(PANEL_CALLER_CLIENT)?,
+            batch,
+        };
+        self.apply(mutation, false, false, None)
+    }
+
     fn create_agent_panel(&mut self, plan: AgentPanelPlan) -> Result<PanelId, CommandError> {
         let client = ClientId::new(AGENT_START_CLIENT).expect("valid reserved client ID");
         let counter = self
@@ -1956,6 +1977,11 @@ impl Owner {
                         }
                         Some(Command::MoveEditor { panel, records, discard, reply }) => {
                             let result = self.move_editor(panel, *records, discard);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::CallerBatch(batch, reply)) => {
+                            let result = self.apply_as_caller(batch);
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
                             let _ = reply.send(result);
                         }

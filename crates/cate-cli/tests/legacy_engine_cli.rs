@@ -28,7 +28,7 @@ fn native_help_and_version_are_available_without_a_runtime() {
     let top = cate(&["--help"]);
     assert!(top.status.success());
     let top = stdout(&top);
-    for group in ["agent", "browser", "panels", "serve", "terminal", "version"] {
+    for group in ["agent", "browser", "panel", "serve", "terminal", "version"] {
         assert!(
             top.lines()
                 .any(|line| line.split_whitespace().next() == Some(group))
@@ -76,11 +76,13 @@ fn each_declared_command_renders_its_native_synopsis_and_summary() {
 fn malformed_commands_exit_with_usage_before_caller_admission() {
     let cases: &[(&[&str], &str)] = &[
         (&["not-a-command"], "not-a-command"),
-        (
-            &["panels", "unknown-panel-command"],
-            "unknown-panel-command",
-        ),
-        (&["panels", "list", "unexpected"], "unexpected"),
+        (&["panel", "unknown-panel-command"], "unknown-panel-command"),
+        (&["panel", "list", "unexpected"], "unexpected"),
+        (&["panel", "set"], "<PANEL"),
+        (&["panel", "close"], "<PANEL"),
+        (&["panel", "title"], "<TITLE>"),
+        (&["panels", "list"], "'panels'"),
+        (&["terminal", "read", "--target", "p"], "--target"),
         (&["agent", "read"], "<PANEL>"),
         (&["agent", "wait", "--wrong"], "--wrong"),
         (&["agent", "wait", "--wait-timeout"], "--wait-timeout"),
@@ -135,14 +137,14 @@ fn native_each_visible_json_option_explains_its_output() {
 #[test]
 fn native_help_wraps_long_arguments_at_sixty_columns() {
     let color = Command::new(env!("CARGO_BIN_EXE_cate"))
-        .args(["panels", "list", "--help"])
+        .args(["panel", "list", "--help"])
         .env_clear()
         .env("CLICOLOR_FORCE", "1")
         .output()
         .unwrap();
     assert!(color.status.success());
     assert!(stdout(&color).contains("\x1b[1m\x1b[4mUsage:"));
-    assert!(!stdout(&cate(&["panels", "list", "--help"])).contains('\x1b'));
+    assert!(!stdout(&cate(&["panel", "list", "--help"])).contains('\x1b'));
     let output = Command::new(env!("CARGO_BIN_EXE_cate"))
         .args(["agent", "start", "--help"])
         .env_clear()
@@ -165,10 +167,10 @@ fn native_help_wraps_long_arguments_at_sixty_columns() {
 #[test]
 fn native_usage_names_the_command_group_and_suggests_nearby_commands() {
     for (arguments, context, suggestion) in [
-        (&["panls"][..], "Usage: cate <COMMAND>", Some("'panels'")),
+        (&["panl"][..], "Usage: cate <COMMAND>", Some("'panel'")),
         (
-            &["panels", "lits"][..],
-            "Usage: cate panels <COMMAND>",
+            &["panel", "lits"][..],
+            "Usage: cate panel <COMMAND>",
             Some("'list'"),
         ),
         (&["zzzzzz"][..], "Usage: cate <COMMAND>", None),
@@ -190,9 +192,9 @@ fn native_usage_names_the_command_group_and_suggests_nearby_commands() {
             assert!(tip.is_none(), "{diagnostic}");
         }
     }
-    let missing = cate(&["panels", "get", "--target"]);
+    let missing = cate(&["panel", "set", "--panel"]);
     assert_eq!(missing.status.code(), Some(2));
-    assert!(stderr(&missing).contains("--target"));
+    assert!(stderr(&missing).contains("--panel"));
 }
 
 #[test]
@@ -576,48 +578,21 @@ mod caller {
     }
 
     #[test]
-    fn plain_native_panel_lookup_preserves_the_exact_id_and_title() {
-        use cate_model::{EpochId, PanelKind};
-        use cate_protocol::{
-            external_api::{
-                ApiPanel, Panel, PanelReply, PanelRequest, PanelResolution, TargetSource,
-            },
-            presence_rpc::PresenceCursor,
-            terminal_rpc::SessionId,
-        };
+    fn a_renamed_panel_prints_its_exact_id_and_title() {
+        use cate_protocol::external_api::{PanelTitleRequest, PanelTitled, RenamePanel};
 
-        let id = PanelId::new("p-1").unwrap();
-        let epoch = EpochId::new("panel-output").unwrap();
-        let request = PanelRequest {
-            target: Some(id.as_str().into()),
-            kind: None,
+        let request = PanelTitleRequest {
+            target: Some("p-1".into()),
+            title: "API tests".into(),
         };
-        let reply = PanelReply {
-            caller: SessionId {
-                epoch: epoch.clone(),
-                panel: PanelId::new("caller").unwrap(),
-                generation: 1,
-            },
-            sequence: 1,
-            focus: PresenceCursor { epoch, revision: 1 },
-            observed_at_ms: 10,
-            resolution: PanelResolution::Resolved {
-                panel: ApiPanel {
-                    id,
-                    kind: PanelKind::Terminal,
-                    title: "API tests".into(),
-                },
-                source: TargetSource::Exact,
-            },
+        let reply = PanelTitled {
+            panel: PanelId::new("p-1").unwrap(),
+            title: "API tests".into(),
         };
-        let output = exchange::<Panel>(
-            &["panels", "get", "--target", "p-1"],
-            &request,
-            Panel::reply(&reply).unwrap(),
-        );
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert!(output.stderr.is_empty());
-        assert_eq!(stdout(&output), "p-1\tterminal\tAPI tests\n");
+        let words = ["panel", "title", "API", "tests", "--id", "p-1"];
+        let plain = exchange::<RenamePanel>(&words, &request, RenamePanel::reply(&reply).unwrap());
+        assert!(plain.status.success(), "{}", stderr(&plain));
+        assert_eq!(stdout(&plain), "panelId  p-1\ntitle    API tests\n");
     }
 
     #[test]
@@ -795,7 +770,7 @@ mod caller {
     fn panels_list_authenticates_the_default_request_and_prints_exact_fields() {
         use cate_model::{EpochId, PanelKind};
         use cate_protocol::{
-            external_api::{ApiPanel, DEFAULT_LIMIT, Panels, PanelsReply, PanelsRequest},
+            external_api::{MAX_PANELS, PanelRow, Panels, PanelsReply, PanelsRequest},
             terminal_rpc::SessionId,
         };
 
@@ -808,33 +783,53 @@ mod caller {
             },
             epoch,
             sequence: 10,
-            panels: vec![ApiPanel {
-                id: PanelId::new("1234567890").unwrap(),
-                kind: PanelKind::Terminal,
-                title: "zsh".into(),
-            }],
+            panels: vec![
+                PanelRow {
+                    id: PanelId::new("1234567890").unwrap(),
+                    kind: PanelKind::Terminal,
+                    title: "zsh".into(),
+                    focused: true,
+                    worktree: None,
+                    file: None,
+                    url: None,
+                },
+                PanelRow {
+                    id: PanelId::new("web").unwrap(),
+                    kind: PanelKind::Browser,
+                    title: "Example".into(),
+                    focused: false,
+                    worktree: None,
+                    file: None,
+                    url: Some("https://example.com/".into()),
+                },
+            ],
             next: None,
         };
         let request = PanelsRequest {
             after: None,
-            limit: DEFAULT_LIMIT,
+            limit: MAX_PANELS,
         };
-        let text = exchange::<Panels>(
-            &["panels", "list"],
-            &request,
-            Panels::reply(&reply).unwrap(),
-        );
+        let text = exchange::<Panels>(&["panel", "list"], &request, Panels::reply(&reply).unwrap());
         assert!(text.status.success(), "{}", stderr(&text));
-        assert_eq!(stdout(&text), "1234567890\tterminal\tzsh\n");
+        assert_eq!(
+            stdout(&text),
+            "   ID          TYPE      TITLE\n\
+             *  1234567890  terminal  zsh\n   \
+             web         browser   https://example.com/\n"
+        );
         let json = exchange::<Panels>(
-            &["panels", "list", "--json"],
+            &["panel", "list", "--json"],
             &request,
             Panels::reply(&reply).unwrap(),
         );
         assert!(json.status.success(), "{}", stderr(&json));
         assert_eq!(
-            serde_json::from_slice::<PanelsReply>(&json.stdout).unwrap(),
-            reply
+            serde_json::from_slice::<serde_json::Value>(&json.stdout).unwrap(),
+            serde_json::json!([
+                {"panelId": "1234567890", "type": "terminal", "title": "zsh", "focused": true},
+                {"panelId": "web", "type": "browser", "title": "Example", "focused": false,
+                 "url": "https://example.com/"},
+            ])
         );
     }
 
@@ -1182,14 +1177,7 @@ mod caller {
             },
         };
         let output = exchange::<BrowserDrive>(
-            &[
-                "browser",
-                "click",
-                "1200",
-                "80",
-                "--target",
-                "browser-panel",
-            ],
+            &["browser", "click", "1200", "80", "--panel", "browser-panel"],
             &request,
             BrowserDrive::reply(&reply).unwrap(),
         );

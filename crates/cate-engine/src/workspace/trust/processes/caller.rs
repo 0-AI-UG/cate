@@ -160,6 +160,7 @@ mod tests {
             reason: TargetFailure::Missing,
             candidates: vec![],
             more: false,
+            message: "no panel matching 'chosen'".into(),
         };
         assert_eq!(
             credential
@@ -200,6 +201,7 @@ mod tests {
                     reason: TargetFailure::Missing,
                     candidates: vec![],
                     more: false,
+                    message: "no panel matching 'absent'".into(),
                 }),
             )
             .unwrap();

@@ -18,7 +18,7 @@ fi
 root=${0%/*}
 file=browser-upload-fixture.txt
 run_browser() {
-    "$cli" browser "$@" --target browser-cli-fixture
+    "$cli" browser "$@" --panel browser-cli-fixture
 }
 {
     /bin/cp "$root/$file" "$file"
@@ -31,7 +31,7 @@ run_browser() {
 } > "$root/browser-upload.log" 2>&1
 
 # Give the outer fixture its normal authenticated snapshot-step receipt.
-exec "$cli" browser tabs --json --target browser-cli-fixture
+exec "$cli" browser tabs --json --panel browser-cli-fixture
 "#;
 
 #[tokio::test]

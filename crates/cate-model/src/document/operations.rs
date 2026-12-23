@@ -836,6 +836,21 @@ impl Document {
         Ok(())
     }
 
+    /// The panels that go when `id` is removed: itself, then those on its
+    /// canvas. Empty for an unknown panel.
+    pub fn removed_with(&self, id: &PanelId) -> Vec<PanelId> {
+        let Some(panel) = self.panels.get(id) else {
+            return Vec::new();
+        };
+        let mut removed = vec![id.clone()];
+        if let Some(canvas) = panel.canvas.as_ref().and_then(|id| self.canvases.get(id)) {
+            for node in canvas.nodes.values() {
+                collect(&node.dock, &mut removed);
+            }
+        }
+        removed
+    }
+
     fn remove(&mut self, id: &PanelId) -> Result<(), DocumentError> {
         let panel = self.panels.remove(id).ok_or(gone("panel does not exist"))?;
         self.detach(id, None);

@@ -1747,49 +1747,36 @@ fn session_rpc_child_fixture() {
         .is_some();
     let cli = std::env::var_os("CATE_TEST_CLI").expect("injected Cargo CLI artifact");
     let output = Command::new(&cli)
-        .args(["panels", "list", "--json"])
+        .args(["panel", "list", "--json"])
         .output()
         .unwrap();
     assert!(output.status.success(), "caller CLI failed");
-    let page: cate_protocol::external_api::PanelsReply =
-        serde_json::from_slice(&output.stdout).expect("typed CLI panel page");
+    let panels: serde_json::Value = serde_json::from_slice(&output.stdout).expect("CLI panel list");
+    let own = panels[0]["panelId"].as_str().unwrap();
     let selected = Command::new(&cli)
-        .args([
-            "panels",
-            "target",
-            "--target",
-            page.panels[0].id.as_str(),
-            "--json",
-        ])
+        .args(["panel", "set", own])
         .output()
         .unwrap();
     assert!(selected.status.success(), "CLI target selection failed");
-    let selected: cate_protocol::external_api::TargetChanged =
-        serde_json::from_slice(&selected.stdout).unwrap();
-    assert_eq!(selected.state.target.as_ref(), Some(&page.panels[0].id));
+    assert_eq!(selected.stdout, format!("{own}\n").as_bytes());
     let inspected = Command::new(&cli)
-        .args(["panels", "get", "--json"])
+        .args(["panel", "current", "--json"])
         .output()
         .unwrap();
     assert!(inspected.status.success(), "CLI sticky inspection failed");
-    let inspected: cate_protocol::external_api::PanelReply =
-        serde_json::from_slice(&inspected.stdout).unwrap();
-    assert!(
-        matches!(&inspected.resolution,cate_protocol::external_api::PanelResolution::Resolved { panel,source: cate_protocol::external_api::TargetSource::Sticky } if panel.id == page.panels[0].id)
-    );
     fs::write(
         std::path::PathBuf::from(&marker).with_extension("target"),
-        serde_json::to_vec(&inspected).unwrap(),
+        &inspected.stdout,
     )
     .unwrap();
     let cleared = Command::new(cli)
-        .args(["panels", "target", "--clear", "--json"])
+        .args(["panel", "clear", "--json"])
         .output()
         .unwrap();
     assert!(cleared.status.success(), "CLI target clear failed");
     fs::write(
         std::path::PathBuf::from(&marker).with_extension("cli"),
-        serde_json::to_vec(&page).unwrap(),
+        serde_json::to_vec(&panels).unwrap(),
     )
     .unwrap();
     fs::write(&marker,serde_json::to_vec(&serde_json::json!({"pid":std::process::id(),"cwd":std::env::current_dir().unwrap(),"home":std::env::var_os("HOME").is_some(),"caller_token_valid":caller_token_valid,"caller_socket":std::env::var("CATE_SOCKET").ok()})).unwrap()).unwrap();
@@ -2063,23 +2050,13 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
             tokio::time::sleep(Duration::from_millis(5)).await;
         };
         assert_eq!(metadata["home"], false);
-        let page: cate_protocol::external_api::PanelsReply =
+        let panels: serde_json::Value =
             serde_json::from_slice(&fs::read(marker.with_extension("cli")).unwrap()).unwrap();
-        assert!(page.matches(&cate_protocol::external_api::PanelsRequest {
-            after: None,
-            limit: cate_protocol::external_api::DEFAULT_LIMIT
-        }));
-        assert_eq!(page.caller, session.id);
-        let targeted: cate_protocol::external_api::PanelReply =
+        assert_eq!(panels.as_array().unwrap().len(), 1);
+        assert_eq!(panels[0]["panelId"], session.id.panel.as_str());
+        let targeted: serde_json::Value =
             serde_json::from_slice(&fs::read(marker.with_extension("target")).unwrap()).unwrap();
-        assert_eq!(targeted.caller, session.id);
-        assert!(
-            targeted.matches(&cate_protocol::external_api::PanelRequest {
-                target: None,
-                kind: None
-            })
-        );
-        assert_eq!(page.panels.len(), 1);
+        assert_eq!(targeted["panelId"], session.id.panel.as_str());
         let after_success =
             lifecycle_call::<terminal::List>(&mut read, &mut write, &mut wire, &()).await;
         assert_eq!(after_success.epoch, catalog.epoch);

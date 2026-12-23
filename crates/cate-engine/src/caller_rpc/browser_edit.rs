@@ -48,6 +48,7 @@ impl CallerService {
             state.target.as_ref(),
             &focus,
             &request.panel_request(),
+            false,
         ) {
             Ok(api::PanelResolution::Resolved { panel, source }) => (panel, source),
             Ok(api::PanelResolution::Rejected { rejection }) => {

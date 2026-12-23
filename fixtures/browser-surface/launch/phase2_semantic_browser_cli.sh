@@ -10,13 +10,13 @@ probe() {
     shift
     pathname="$root/browser-semantic-$step"
     status=0
-    "$cli" browser "$@" --json --target browser-cli-fixture > "$pathname.out" 2> "$pathname.err" || status=$?
+    "$cli" browser "$@" --json --panel browser-cli-fixture > "$pathname.out" 2> "$pathname.err" || status=$?
     printf '%s\n' "$status" > "$pathname.exit"
 }
 
 if [ "${ax_projection:-0}" = "1" ]; then
     probe ax-projection snapshot
-    exec "$cli" browser tabs --json --target browser-cli-fixture
+    exec "$cli" browser tabs --json --panel browser-cli-fixture
 fi
 
 if [ "${durable_ids:-0}" = "1" ]; then
@@ -28,7 +28,7 @@ if [ "${durable_ids:-0}" = "1" ]; then
     probe durable-second snapshot
     probe durable-click-old click "${original:-0}"
     probe durable-click-unknown click 999
-    exec "$cli" browser tabs --json --target browser-cli-fixture
+    exec "$cli" browser tabs --json --panel browser-cli-fixture
 fi
 
 probe snapshot-with-image snapshot --screenshot
@@ -52,4 +52,4 @@ if [ "${locators:-0}" = "1" ]; then
 fi
 
 # The regular outer readiness check verifies this live caller receipt.
-exec "$cli" browser tabs --json --target browser-cli-fixture
+exec "$cli" browser tabs --json --panel browser-cli-fixture

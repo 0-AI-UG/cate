@@ -8,7 +8,7 @@ fn browser_new_tab_finishes_argument_parsing_before_requesting_a_terminal() {
             "new-tab",
             "http://127.0.0.1:49153/private-fixture",
             "--json",
-            "--target",
+            "--panel",
             "browser-cli-fixture",
         ])
         .env_clear()

@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf, process::Output, time::Durat
 use tokio::time::{Instant, sleep};
 
 struct Workspace {
-    fixture: cate_test_support::TestRun,
+    files: PathBuf,
     config: cate_engine::EngineConfig,
     token: CallerToken,
     _owner: ScreenPeer,
@@ -48,7 +48,7 @@ impl Workspace {
 
     async fn enter(&self, line: &str) {
         let line = format!("{line}\n");
-        self.ok(&["terminal", "send", "--target", "shell", "--text", &line])
+        self.ok(&["terminal", "send", "--panel", "shell", "--text", &line])
             .await;
     }
 }
@@ -126,7 +126,7 @@ fn in_workspace<F: Future<Output = ()>>(test: impl FnOnce(Workspace) -> F) {
             terminal::LaunchOutcome::Started { .. }
         ));
         test(Workspace {
-            fixture,
+            files: fixture.root().into(),
             config,
             token,
             _owner: owner,
@@ -141,18 +141,15 @@ fn in_workspace<F: Future<Output = ()>>(test: impl FnOnce(Workspace) -> F) {
 #[test]
 fn an_agent_run_outside_the_checkout_is_told_apart_and_gets_no_prompt() {
     in_workspace(|workspace| async move {
-        let elsewhere = workspace.fixture.root().join("elsewhere");
+        let elsewhere = workspace.files.join("elsewhere");
         fs::create_dir(&elsewhere).unwrap();
         fs::create_dir(workspace.root.join("inside")).unwrap();
         let list = ["agent", "list"];
         for provider in AgentProvider::ALL {
             let command = provider.definition().executable;
             // Silent, as an agent without Cate's hooks is; it shows its input.
-            std::os::unix::fs::symlink(
-                "/bin/cat",
-                workspace.fixture.root().join("bin").join(command),
-            )
-            .unwrap();
+            std::os::unix::fs::symlink("/bin/cat", workspace.files.join("bin").join(command))
+                .unwrap();
             let start = format!("cd '{}' && {command}", elsewhere.display());
             workspace.enter(&start).await;
             let listed = workspace
@@ -180,7 +177,7 @@ fn an_agent_run_outside_the_checkout_is_told_apart_and_gets_no_prompt() {
             assert!(!screen.contains("draw the scene"), "{screen}");
 
             workspace
-                .ok(&["terminal", "send", "--target", "shell", "--text", "\u{3}"])
+                .ok(&["terminal", "send", "--panel", "shell", "--text", "\u{3}"])
                 .await;
             workspace
                 .until(&list, |list| list.starts_with("(no agent runs)"))
@@ -193,5 +190,64 @@ fn an_agent_run_outside_the_checkout_is_told_apart_and_gets_no_prompt() {
         sleep(Duration::from_secs(6)).await;
         let listed = workspace.ok(&list).await;
         assert!(!listed.contains("agent-outside-workspace"), "{listed}");
+    });
+}
+
+#[test]
+fn panel_commands_list_select_rename_and_close() {
+    in_workspace(|w| async move {
+        assert_eq!(w.ok(&["panel", "current"]).await, "(no panel selected)\n");
+        assert_eq!(w.ok(&["panel", "set", "sh"]).await, "shell\n");
+        assert_eq!(w.ok(&["panel", "current"]).await, "shell\n");
+        assert_eq!(
+            w.fails(&["panel", "set", "gone"], 1).await,
+            "cate: cate.panel.target.set: no panel matching 'gone'\n"
+        );
+        assert_eq!(w.ok(&["panel", "clear"]).await, "ok\n");
+        assert_eq!(
+            w.ok(&["panel", "current", "--json"]).await,
+            "{\"panelId\":null}\n"
+        );
+
+        assert_eq!(
+            w.ok(&["panel", "title", "Build", "server", "--panel", "shell"])
+                .await,
+            "panelId  shell\ntitle    Build server\n"
+        );
+        // Without a panel it is the calling one, whatever is selected.
+        w.ok(&["panel", "set", "shell"]).await;
+        w.ok(&["panel", "title", "Mine"]).await;
+        assert_eq!(
+            w.ok(&["panel", "list"]).await,
+            "  ID      TYPE      TITLE\n  caller  terminal  Mine\n  shell   terminal  Build server\n"
+        );
+
+        w.enter("/bin/sleep 60").await;
+        w.until(&["terminal", "read", "--panel", "shell"], |screen| {
+            screen.contains("sleep 60")
+        })
+        .await;
+        sleep(Duration::from_millis(500)).await;
+        let refused = w.fails(&["panel", "close", "shell"], 1).await;
+        assert!(
+            refused.starts_with(
+                "cate: cate.panel.close: sleep is running in Build server; pass --discard to close it anyway"
+            ),
+            "{refused}"
+        );
+        assert!(w.ok(&["panel", "list"]).await.contains("shell"));
+        assert_eq!(
+            w.ok(&["panel", "close", "--panel", "shell", "--discard", "--json"])
+                .await,
+            "{\"panelIds\":[\"shell\"]}\n"
+        );
+        assert!(!w.ok(&["panel", "list"]).await.contains("shell"));
+        // The selected panel is closed: nothing is selected.
+        assert_eq!(w.ok(&["panel", "current"]).await, "(no panel selected)\n");
+        let gone = w.fails(&["panel", "close", "shell"], 1).await;
+        assert!(
+            gone.starts_with("cate: cate.panel.close: no panel matching 'shell'"),
+            "{gone}"
+        );
     });
 }

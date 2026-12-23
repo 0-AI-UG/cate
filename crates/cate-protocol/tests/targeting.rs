@@ -1,6 +1,9 @@
 use cate_model::*;
 use cate_protocol::{
-    cli_rpc::*, external_api::*, presence_rpc::PresenceCursor, terminal_rpc::SessionId,
+    cli_rpc::*,
+    external_api::{self as api, *},
+    presence_rpc::PresenceCursor,
+    terminal_rpc::SessionId,
 };
 use std::collections::BTreeMap;
 fn id(s: &str) -> PanelId {
@@ -68,6 +71,15 @@ fn request(target: Option<&str>, kind: Option<PanelKind>) -> PanelRequest {
         kind,
     }
 }
+fn resolve_panel(
+    document: &Document,
+    caller: &PanelId,
+    sticky: Option<&PanelId>,
+    focus: &FocusSnapshot,
+    request: &PanelRequest,
+) -> Result<PanelResolution, DocumentError> {
+    api::resolve_panel(document, caller, sticky, focus, request, false)
+}
 fn chosen(result: PanelResolution, expected: &str, source: TargetSource) {
     let PanelResolution::Resolved {
         panel,
@@ -131,7 +143,7 @@ fn exact_ids_precede_filtered_prefixes_and_explicit_failures_never_fall_through(
     );
 }
 #[test]
-fn sticky_targets_override_group_and_focus_and_stale_sticky_targets_fail_closed() {
+fn sticky_targets_override_group_and_focus_and_a_closed_one_is_no_selection() {
     let d = document(&[
         ("caller", PanelKind::Terminal, "g"),
         ("local", PanelKind::Browser, "g"),
@@ -161,16 +173,17 @@ fn sticky_targets_override_group_and_focus_and_stale_sticky_targets_fail_closed(
         .unwrap(),
         TargetFailure::Ineligible,
     );
-    rejected(
+    chosen(
         resolve_panel(
             &d,
             &id("caller"),
             Some(&id("removed")),
             &f,
-            &request(None, None),
+            &request(None, Some(PanelKind::Browser)),
         )
         .unwrap(),
-        TargetFailure::Missing,
+        "local",
+        TargetSource::PlacementGroup,
     );
     chosen(
         resolve_panel(
@@ -326,4 +339,121 @@ fn target_receipts_bind_caller_revision_and_control_only_callers_can_observe_the
     assert_eq!(TARGET_READ.access, ApiAccess::Read);
     assert_eq!(TARGET_CHANGE.access, ApiAccess::Read);
     assert_eq!(PANEL_GET.target, ApiTarget::Panel);
+}
+
+#[test]
+fn a_refused_target_says_what_electron_says() {
+    let d = document(&[
+        ("caller", PanelKind::Terminal, "g"),
+        ("web-a", PanelKind::Browser, "h"),
+        ("web-b", PanelKind::Browser, "h"),
+        ("notes", PanelKind::Editor, "h"),
+    ]);
+    let refusal = |sticky: Option<&str>, target, kind, explicit| {
+        let result = api::resolve_panel(
+            &d,
+            &id("caller"),
+            sticky.map(id).as_ref(),
+            &focus(&[]),
+            &request(target, kind),
+            explicit,
+        )
+        .unwrap();
+        let PanelResolution::Rejected { rejection } = result else {
+            panic!("resolved")
+        };
+        assert!(rejection.valid());
+        rejection.message
+    };
+    let terminal = Some(PanelKind::Terminal);
+    let browser = Some(PanelKind::Browser);
+    for (sticky, target, kind, explicit, message) in [
+        (
+            None,
+            Some("notes"),
+            browser,
+            false,
+            "panel-is-editor-not-browser",
+        ),
+        (
+            None,
+            Some("not"),
+            browser,
+            false,
+            "no browser panel matching 'not'",
+        ),
+        (
+            None,
+            Some("gone"),
+            browser,
+            false,
+            "no browser panel matching 'gone'",
+        ),
+        (None, Some("gone"), None, false, "no panel matching 'gone'"),
+        (
+            None,
+            Some("web"),
+            browser,
+            false,
+            "ambiguous browser panel 'web' matches web-a, web-b",
+        ),
+        (
+            None,
+            Some("web"),
+            None,
+            false,
+            "ambiguous panel 'web' matches web-a, web-b",
+        ),
+        (
+            Some("notes"),
+            None,
+            browser,
+            false,
+            "selected-panel-is-editor-not-browser",
+        ),
+        (
+            None,
+            None,
+            browser,
+            false,
+            "browser-target-required: several browser panels, pass --panel <id>",
+        ),
+        (
+            None,
+            None,
+            Some(PanelKind::Review),
+            false,
+            "no-review: no review panel is open",
+        ),
+        (
+            None,
+            None,
+            terminal,
+            true,
+            "terminal-target-required: pass --panel <id> or select one with cate panel set <id>",
+        ),
+        (
+            Some("closed"),
+            None,
+            terminal,
+            true,
+            "terminal-target-required: pass --panel <id> or select one with cate panel set <id>",
+        ),
+    ] {
+        assert_eq!(refusal(sticky, target, kind, explicit), message);
+    }
+    // Typing reaches a selected terminal.
+    chosen(
+        api::resolve_panel(
+            &d,
+            &id("caller"),
+            Some(&id("caller")),
+            &focus(&[]),
+            &request(None, terminal),
+            true,
+        )
+        .unwrap(),
+        "caller",
+        TargetSource::Sticky,
+    );
 }
