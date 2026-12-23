@@ -70,6 +70,9 @@ accent, keeping the row's text color.
 `gpui-find-options.patch` adds whole words and regular expressions to the
 editor's Find, with their captures in Replace, and names the switches for
 accessibility. A regular expression stays on its line, as in Monaco.
+`gpui-editor-edits.patch` lets the application read every selection of an
+editor and apply its own edits as one undo step, which Cate uses to toggle
+comments.
 `gpui-macos-should-quit.patch` adds `App::on_should_quit` and a defaulted
 `Platform::on_should_quit` hook. The macOS delegate answers
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple

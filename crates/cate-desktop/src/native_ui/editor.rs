@@ -18,19 +18,23 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{
             Editor, EditorState, Escape as EscapeInput, Input, InputEditsEvent, InputEvent,
-            InputState, Position, Redo, Rope, RopeExt, Undo,
+            InputState, Position, Redo, Rope, RopeExt, TabSize, Undo,
         },
     },
     div,
     prelude::*,
     px,
 };
+use indentation::Indentation;
 use std::sync::Arc;
 
+mod comments;
 #[cfg(test)]
 mod find_test;
+mod indentation;
+mod language;
 
-actions!(cate_editor, [SaveFileAs, GoToLine]);
+actions!(cate_editor, [SaveFileAs, GoToLine, ToggleComment]);
 
 const EDITOR_CONTEXT: &str = "CateEditor";
 
@@ -38,11 +42,12 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys(save_key_bindings());
 }
 
-fn save_key_bindings() -> [KeyBinding; 2] {
+fn save_key_bindings() -> [KeyBinding; 3] {
     [
         KeyBinding::new("cmd-shift-s", SaveFileAs, Some(EDITOR_CONTEXT)),
         // Legacy Monaco's Go to Line/Column.
         KeyBinding::new("ctrl-g", GoToLine, Some(EDITOR_CONTEXT)),
+        KeyBinding::new("cmd-/", ToggleComment, Some(EDITOR_CONTEXT)),
     ]
 }
 
@@ -397,6 +402,7 @@ struct EditorInput {
     state: Entity<EditorState>,
     committed: Rope,
     basis: Option<DraftBasis>,
+    indentation: Indentation,
 }
 
 impl EditorPane {
@@ -900,6 +906,26 @@ impl EditorPane {
         }
     }
 
+    fn toggle_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(input), Some(path)) = (&self.input, &self.snapshot.path) else {
+            return;
+        };
+        let language = language::detect(&file_path_label(path));
+        input.state.update(cx, |state, cx| {
+            // Not from the panel's own fields, such as Find.
+            if !state.focus_handle(cx).is_focused(window) {
+                return;
+            }
+            let selections = state.selected_ranges();
+            let text = state.text().clone();
+            if let Some(change) =
+                comments::toggle_comment(&text, language, input.indentation, &selections)
+            {
+                state.apply_edits(&change.edits, &change.selections, window, cx);
+            }
+        });
+    }
+
     fn update_draft(&mut self, state: &Entity<EditorState>, text: &Rope, cx: &mut Context<Self>) {
         if !self.can_edit() {
             return;
@@ -945,9 +971,14 @@ impl EditorPane {
         let opened = self.input.is_none();
         if opened {
             // Like legacy Monaco, Find and Replace is the editor's own panel.
+            let indentation = Indentation::guess(&Rope::from(text.as_ref()));
             let state = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .searchable(true)
+                    .tab_size(TabSize {
+                        tab_size: indentation.size,
+                        hard_tabs: indentation.tabs,
+                    })
                     .default_value(text.to_string())
             });
             let committed = state.read(cx).text().clone();
@@ -963,6 +994,7 @@ impl EditorPane {
                 state,
                 committed,
                 basis: self.snapshot.draft_basis.clone(),
+                indentation,
             });
         }
         let input = self.input.as_mut().expect("loaded file has editor state");
@@ -1211,6 +1243,10 @@ impl Render for EditorPane {
             }))
             .on_action(cx.listener(|view, _: &GoToLine, window, cx| {
                 view.open_go_to_line(window, cx);
+                cx.stop_propagation();
+            }))
+            .on_action(cx.listener(|view, _: &ToggleComment, window, cx| {
+                view.toggle_comment(window, cx);
                 cx.stop_propagation();
             }))
             .relative()

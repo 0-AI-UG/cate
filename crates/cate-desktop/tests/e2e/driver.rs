@@ -5,6 +5,7 @@
 mod browser_focus;
 mod canvas;
 mod detached;
+mod file_comment;
 mod file_copy;
 mod file_find;
 mod file_search;
