@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Terminals in the Rust runtime keep the scrollback you set, up to 10,000 lines, at any width. A terminal you scrolled back stays on its lines while output arrives.
+
 - Restart Terminal, in a terminal's tab menu and the command palette of the Rust desktop, opens a fresh shell in the terminal's checkout. It asks first when a program runs there.
 
 - When an agent or a command ends in a terminal, the Rust runtime opens a shell below its output, so the terminal stays usable. A shell you leave with `exit` stays ended.

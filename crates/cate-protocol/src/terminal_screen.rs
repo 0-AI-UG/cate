@@ -23,9 +23,12 @@ impl ScreenEncoding {
         }
     }
 }
-pub const FORMAT: u16 = 3;
-pub const MAX_HISTORY_OFFSET: u16 = 4096;
-pub const MAX_CELLS: usize = 16 * 1024;
+pub const FORMAT: u16 = 4;
+/// The most history the `terminalScrollback` setting allows. A full one takes
+/// 20 MiB in the runtime at 80 columns and 51 MiB at 200.
+pub const MAX_HISTORY_OFFSET: u16 = 10_000;
+/// One run of equal cells covers any screen.
+pub const MAX_CELLS: usize = u16::MAX as usize;
 pub const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_LINKS: usize = 256;
 pub const CELL_FLAGS: u16 = 0x7fff;
@@ -205,7 +208,7 @@ impl Metadata {
                 == self.links.len()
             && self.title.len() <= 4096
             && !self.title.chars().any(char::is_control)
-            && self.history_lines <= 4096
+            && self.history_lines <= MAX_HISTORY_OFFSET
             && u64::from(self.history_lines) <= self.scrolled_lines
             && self
                 .scrolled_lines
@@ -398,8 +401,8 @@ impl Delta {
             && self.from.terminal != 0
             && self.from.terminal == self.to.terminal
             && self.from.epoch == self.to.epoch
-            && self.from.viewport == self.to.viewport
             && self.from.viewport <= MAX_HISTORY_OFFSET
+            && self.to.viewport <= MAX_HISTORY_OFFSET
             && self.to.revision > self.from.revision
             && self.patches.len() <= MAX_CELLS
             && self.scroll.unsigned_abs() < 256
@@ -425,7 +428,7 @@ impl Delta {
             && m.title
                 .as_ref()
                 .is_none_or(|v| v.len() <= 4096 && !v.chars().any(char::is_control))
-            && m.history_lines.is_none_or(|n| n <= 4096)
+            && m.history_lines.is_none_or(|n| n <= MAX_HISTORY_OFFSET)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

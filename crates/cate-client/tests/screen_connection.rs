@@ -653,3 +653,89 @@ fn hidden_views_report_it_and_showing_one_again_replaces_the_outstanding_poll() 
     assert!(!request(&again.message).hidden);
     assert_eq!(request(&again.message).view, request(&first).view);
 }
+
+/// A person scrolls up while a program keeps writing: the request names the
+/// frame the offset was measured on, and the view follows its lines.
+#[test]
+fn scrolled_back_views_keep_their_lines_while_output_arrives() {
+    let mut c = ScreenConnection::default();
+    let a = c.attach().unwrap();
+    let view = c.open(EpochId::new("epoch").unwrap(), 7).unwrap();
+    let show = |c: &mut ScreenConnection, asked: &Message, packet: Packet| {
+        let (response, bytes) = offer(asked, packet, None);
+        c.receive(a, response).unwrap();
+        let fetch = c.take_bulk_fetch().unwrap();
+        c.complete_bulk_fetch(&fetch, bytes)
+    };
+    let mut f = frame(1);
+    f.metadata.history_lines = 10;
+    f.metadata.scrolled_lines = 10;
+    let first = next(&mut c);
+    assert_eq!(request(&first).measured_at, None);
+    show(&mut c, &first, Packet::Snapshot(f.snapshot())).unwrap();
+
+    c.set_history_offset(view, 5).unwrap();
+    let close = close_effect(&mut c);
+    c.receive(a, reply::<rpc::Close>(rpc_id(&close), &true))
+        .unwrap();
+    let fresh = next(&mut c);
+    assert_eq!(
+        (request(&fresh).history_offset, request(&fresh).measured_at),
+        (5, Some(10))
+    );
+    // Three lines arrived before the feed opened.
+    f.cursor.revision = 2;
+    f.cursor.viewport = 8;
+    f.metadata.history_lines = 13;
+    f.metadata.scrolled_lines = 13;
+    show(&mut c, &fresh, Packet::Snapshot(f.snapshot())).unwrap();
+    assert_eq!(c.requested_history_offset(view), Some(8));
+
+    // Two more arrive while it is open; the poll still names the same feed.
+    let poll = next(&mut c);
+    assert_eq!(
+        (request(&poll).history_offset, request(&poll).measured_at),
+        (5, Some(10))
+    );
+    let from = f.cursor.clone();
+    f.cursor.revision = 3;
+    f.cursor.viewport = 10;
+    show(
+        &mut c,
+        &poll,
+        Packet::Delta(Delta {
+            format: cate_protocol::terminal_screen::FORMAT,
+            from,
+            to: f.cursor.clone(),
+            scroll: 0,
+            metadata: cate_protocol::terminal_screen::MetadataPatch {
+                history_lines: Some(15),
+                scrolled_lines: Some(15),
+                ..Default::default()
+            },
+            patches: vec![],
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.requested_history_offset(view), Some(10));
+
+    // Scrolling on starts from where the lines are now.
+    assert!(c.set_history_offset(view, 5).unwrap());
+    let close = close_effect(&mut c);
+    c.receive(a, reply::<rpc::Close>(rpc_id(&close), &true))
+        .unwrap();
+    let again = next(&mut c);
+    assert_eq!(
+        (request(&again).history_offset, request(&again).measured_at),
+        (5, Some(15))
+    );
+    // A first frame elsewhere is refused.
+    f.cursor.revision = 4;
+    f.cursor.viewport = 6;
+    f.metadata.history_lines = 15;
+    f.metadata.scrolled_lines = 15;
+    assert_eq!(
+        show(&mut c, &again, Packet::Snapshot(f.snapshot())),
+        Err(Issue::MalformedReply)
+    );
+}

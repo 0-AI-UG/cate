@@ -186,11 +186,10 @@ async fn workspace_scrollback_changes_reach_the_same_live_desktop_terminal() {
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-terminal-scrollback-clamps-requested-history"]
 async fn workspace_scrollback_keeps_the_exact_configured_history_limits() {
     assert_eq!(
         workspace_scrollback_history_limits().await,
-        [2000, 5000, 500]
+        [2000, 10_000, 500]
     );
 }
 
@@ -248,7 +247,7 @@ async fn workspace_scrollback_history_limits() -> [u16; 3] {
         let mut fresh = fresh_with(Some(
             "i=0; while [ \"$i\" -lt 2100 ]; do printf 'initial\\n'; i=$((i + 1)); done; \
              printf 'first-history-ready\\n'; read -r _; \
-             i=0; while [ \"$i\" -lt 5100 ]; do printf 'expanded\\n'; i=$((i + 1)); done; \
+             i=0; while [ \"$i\" -lt 10100 ]; do printf 'expanded\\n'; i=$((i + 1)); done; \
              printf 'second-history-ready\\n'; exec /bin/cat",
         ))
         .await;
@@ -265,7 +264,7 @@ async fn workspace_scrollback_history_limits() -> [u16; 3] {
         let terminal = first.cursor.terminal;
         let attachment = views.views[&fresh.panel].id;
 
-        change_limit(&mut fresh, 5000).await;
+        change_limit(&mut fresh, 10_000).await;
         fresh
             .client
             .terminal_input(terminal, b"continue\n".to_vec())

@@ -83,11 +83,11 @@ mod tests {
     #[test]
     fn caps_fits_by_axis_cells_and_representable_pixels() {
         let fitted = fit_size(pane(10_000.0, 10_000.0), px(8.0), px(16.0), px(0.0), 1.0).unwrap();
-        assert_eq!((fitted.rows, fitted.cols), (32, 512));
-        assert_eq!(fitted.cells(), Some(MAX_CELLS));
+        assert_eq!((fitted.rows, fitted.cols), (127, 512));
+        assert!(fitted.cells().is_some_and(|cells| cells <= MAX_CELLS));
 
         let fitted = fit_size(pane(1_000.0, 30_000.0), px(8.0), px(16.0), px(0.0), 1.0).unwrap();
-        assert_eq!((fitted.rows, fitted.cols), (131, 125));
+        assert_eq!((fitted.rows, fitted.cols), (256, 125));
 
         let fitted = fit_size(pane(1_000.0, 30_000.0), px(80.0), px(16.0), px(0.0), 32.0).unwrap();
         assert_eq!((fitted.rows, fitted.cols), (127, 12));

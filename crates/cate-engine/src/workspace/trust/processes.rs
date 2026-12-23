@@ -2884,11 +2884,12 @@ impl TrustHandle {
     pub(crate) async fn terminal_frame_guarded<T: Send + 'static>(
         &self,
         id: TrustedProcessId,
-        history_offset: u16,
+        position: crate::terminal_screen::ScrollPosition,
         guard: T,
     ) -> Result<(cate_protocol::terminal_screen::Frame, Option<ExitStatus>, T), TrustedProcessError>
     {
-        self.process_work(move |inner, state| {
+        // The change that woke the viewer may still hold the worker.
+        self.process_work_with_capacity(true, move |inner, state| {
             let entry = state
                 .processes
                 .entries
@@ -2897,7 +2898,7 @@ impl TrustHandle {
             let frame = entry
                 .visible_screen()
                 .ok_or(TrustedProcessError::Unknown)?
-                .frame_at(inner._endpoint.epoch().clone(), id.0, history_offset)
+                .frame_for(inner._endpoint.epoch().clone(), id.0, position)
                 .map_err(TrustedProcessError::Projection)?;
             Ok((
                 frame,

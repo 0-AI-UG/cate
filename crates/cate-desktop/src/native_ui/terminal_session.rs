@@ -1284,7 +1284,7 @@ mod scrollback_tests {
         assert_eq!(TerminalScroll::PageDown.target(10, 7, 40), 4);
         assert_eq!(TerminalScroll::PageUp.target(4, 1, 40), 5);
         assert_eq!(TerminalScroll::Live.target(22, 7, 40), 0);
-        assert_eq!(TerminalScroll::PageUp.target(4095, 7, 5000), 4096);
+        assert_eq!(TerminalScroll::PageUp.target(9_998, 7, 10_000), 10_000);
     }
 
     #[test]
