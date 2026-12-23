@@ -8,8 +8,8 @@ use super::{
     file_drop,
     file_export::{self, ExportFile},
     files::{
-        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, below, parent_folder,
-        search_scope,
+        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, SearchOptions, below,
+        parent_folder, search_scope,
     },
     worker::BrowserCanvasDemand,
 };
@@ -1454,10 +1454,11 @@ impl FilesSession {
                 }
             }
             FilesAction::Search(request)
-                if request.scope.as_ref() == search_scope(&browser.directory) =>
+                if request.scope.as_ref() == search_scope(&browser.root) =>
             {
                 let mode = request.mode;
                 let query = request.query.clone();
+                let options = SearchOptions::of(&request);
                 if mode == SearchMode::Content && !trusted(client) {
                     client.cancel_workspace_search(self.view);
                     self.search = None;
@@ -1468,7 +1469,6 @@ impl FilesSession {
                 self.saved_search = browser
                     .root_path
                     .clone()
-                    .filter(|_| request.scope.as_ref() == search_scope(&browser.root))
                     .map(|root| (root, request.clone()));
                 let (id, error) = match client.start_workspace_search(self.view, request) {
                     Ok(id) => (Some(id), None),
@@ -1480,6 +1480,7 @@ impl FilesSession {
                 self.search = id;
                 browser.search = Some(FilesSearchSnapshot {
                     query,
+                    options,
                     ..FilesSearchSnapshot::new(mode, id, error)
                 });
                 self.retire_export(client);
@@ -2443,6 +2444,7 @@ mod tests {
                 id: Some(current),
                 mode: SearchMode::Path,
                 query: String::new(),
+                options: SearchOptions::default(),
                 matches: vec![SearchMatch {
                     path: path.clone(),
                     kind: FileEntryKind::File,
@@ -2770,6 +2772,7 @@ mod tests {
                     id: Some(search),
                     mode: SearchMode::Path,
                     query: String::new(),
+                    options: SearchOptions::default(),
                     matches: vec![SearchMatch {
                         path: path.clone(),
                         kind: FileEntryKind::File,

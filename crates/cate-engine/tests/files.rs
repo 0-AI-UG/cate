@@ -2157,7 +2157,7 @@ fn workspace_search_checks_admission_and_content_trust() {
 #[test]
 fn streaming_workspace_search_pages_results_and_withholds_them_after_revocation() {
     use cate_protocol::{
-        file_rpc::search::{Cancel, Poll, Search, SearchMode, Start},
+        file_rpc::search::{Cancel, MAX_SEARCH_BATCH_MATCHES, Poll, Search, SearchMode, Start},
         trust_rpc::TrustChange,
     };
 
@@ -2165,7 +2165,11 @@ fn streaming_workspace_search_pages_results_and_withholds_them_after_revocation(
         let (fixture, config) = config();
         let root = config.runtime.workspace();
         for sequence in 0..12 {
-            fs::write(root.join(format!("note-{sequence:02}.txt")), "needle\n").unwrap();
+            fs::write(
+                root.join(format!("note-{sequence:02}.txt")),
+                "needle\n".repeat(25),
+            )
+            .unwrap();
         }
         let external = fixture.root().join("external");
         fs::create_dir(&external).unwrap();
@@ -2189,7 +2193,7 @@ fn streaming_workspace_search_pages_results_and_withholds_them_after_revocation(
                 query: "needle".into(),
                 mode: SearchMode::Content,
                 case_sensitive: true,
-                max_matches: 16,
+                max_matches: 400,
                 scope: None,
                 excludes: Vec::new(),
                 respect_ignore: true,
@@ -2272,7 +2276,7 @@ fn streaming_workspace_search_pages_results_and_withholds_them_after_revocation(
             let batch = rpc::SearchPoll::decode_output(value).unwrap();
             assert_eq!(batch.search, start.search);
             assert_eq!(usize::from(batch.next - after), batch.matches.len());
-            assert!(batch.matches.len() <= 8);
+            assert!(batch.matches.len() <= MAX_SEARCH_BATCH_MATCHES);
             if !batch.matches.is_empty() {
                 nonempty_pages += 1;
             }
@@ -2284,7 +2288,7 @@ fn streaming_workspace_search_pages_results_and_withholds_them_after_revocation(
             }
         }
         assert!(nonempty_pages > 1);
-        assert_eq!(observed.len(), 12);
+        assert_eq!(observed.len(), 300);
         let replay = Poll {
             search: start.search,
             after: 0,

@@ -6,6 +6,7 @@ mod browser_focus;
 mod canvas;
 mod detached;
 mod file_copy;
+mod file_search;
 mod file_switch;
 mod menus;
 mod overlays;

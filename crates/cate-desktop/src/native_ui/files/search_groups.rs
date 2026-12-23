@@ -86,7 +86,8 @@ impl<K: PartialEq> SearchDismissals<K> {
                 continue;
             };
             if self.files.contains(&result.path)
-                || self.lines.contains(&(result.path.clone(), content.line))
+                || !self.lines.is_empty()
+                    && self.lines.contains(&(result.path.clone(), content.line))
             {
                 continue;
             }
@@ -101,7 +102,11 @@ impl<K: PartialEq> SearchDismissals<K> {
             });
             let group = &mut groups[group];
             group.count += 1;
-            if group.lines.iter().all(|line| line.line != content.line) {
+            if group
+                .lines
+                .last()
+                .is_none_or(|line| line.line != content.line)
+            {
                 group.lines.push(SearchLine {
                     line: content.line,
                     first: index,
@@ -110,6 +115,24 @@ impl<K: PartialEq> SearchDismissals<K> {
         }
         groups
     }
+}
+
+/// How much a content search found, once it found something.
+pub(in crate::native_ui) fn result_count(
+    groups: &[SearchGroup],
+    truncated: bool,
+) -> Option<String> {
+    let count: usize = groups.iter().map(|group| group.count).sum();
+    let plural = |count: usize| if count == 1 { "" } else { "s" };
+    (count > 0).then(|| {
+        format!(
+            "{count} result{} in {} file{}{}",
+            plural(count),
+            groups.len(),
+            plural(groups.len()),
+            if truncated { " (truncated)" } else { "" },
+        )
+    })
 }
 
 /// The accessible name of a file group header (legacy count badge).
@@ -197,6 +220,15 @@ mod tests {
         );
         assert_eq!(group_label("a.txt", 3), "a.txt, 3 matches");
         assert_eq!(group_label("b.txt", 1), "b.txt, 1 match");
+        assert_eq!(
+            result_count(&groups, true).unwrap(),
+            "4 results in 2 files (truncated)"
+        );
+        assert_eq!(
+            result_count(&groups[1..], false).unwrap(),
+            "1 result in 1 file"
+        );
+        assert_eq!(result_count(&[], false), None);
     }
 
     #[test]

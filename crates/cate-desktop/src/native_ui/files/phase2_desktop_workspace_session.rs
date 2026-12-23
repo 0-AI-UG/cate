@@ -660,8 +660,8 @@ async fn starting_a_second_search_discards_visible_rows_and_marks_it_pending() {
 
 #[tokio::test]
 async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
-    let names = (0..20)
-        .map(|index| format!("match-{index:02}.txt"))
+    let names = (0..300)
+        .map(|index| format!("match-{index:03}.txt"))
         .collect::<Vec<_>>();
     let entries = names
         .iter()
@@ -676,7 +676,7 @@ async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
             query: "match-".into(),
             mode: SearchMode::Path,
             case_sensitive: true,
-            max_matches: 32,
+            max_matches: 400,
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
@@ -723,7 +723,7 @@ async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
 async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
     let repeated_path = FilePath::UnixBytes(b"repeated.txt".to_vec());
     let unique_path = FilePath::UnixBytes(b"unique.txt".to_vec());
-    let repeated = "prefix needle\n".repeat(16);
+    let repeated = "prefix needle\n".repeat(300);
     let workspace = Workspace::start(&[
         ("repeated.txt", repeated.as_bytes()),
         ("unique.txt", b"needle\n"),
@@ -737,7 +737,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
             query: "needle".into(),
             mode: SearchMode::Content,
             case_sensitive: true,
-            max_matches: 32,
+            max_matches: 400,
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
@@ -779,7 +779,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
         .filter(|item| item.path == repeated_path)
         .collect::<Vec<_>>();
     assert_eq!(retained.first(), Some(&original));
-    assert_eq!(retained.len(), 16);
+    assert_eq!(retained.len(), 300);
 
     let groups = SearchDismissals::<()>::default().groups(&finished.matches);
     assert_eq!(groups.len(), 2);
@@ -791,7 +791,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
         .iter()
         .find(|group| group.path == unique_path)
         .unwrap();
-    assert_eq!((repeated.count, unique.count), (16, 1));
+    assert_eq!((repeated.count, unique.count), (300, 1));
     assert_eq!(unique.lines.len(), 1);
     assert_eq!(unique.lines[0].line, 1);
     assert_eq!(
@@ -800,7 +800,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
             .iter()
             .map(|line| line.line)
             .collect::<Vec<_>>(),
-        (1..=16).collect::<Vec<_>>()
+        (1..=300).collect::<Vec<_>>()
     );
     for line in &repeated.lines {
         let hit = &finished.matches[line.first];
