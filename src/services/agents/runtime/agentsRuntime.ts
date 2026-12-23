@@ -88,7 +88,11 @@ export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
   const usage: AgentUsageService = {
     summary: async (input) => (await loadUsage()).summary(input),
     refreshRates: async () => (await loadUsage()).refreshRates(),
-    limits: async (refresh) => (await loadUsage()).limits(refresh),
+    // Runs the agent CLIs in the workspace folder, where they read its config.
+    limits: async (refresh) => {
+      deps.trust.requireTrusted()
+      return (await loadUsage()).limits(refresh)
+    },
   }
 
   return {
