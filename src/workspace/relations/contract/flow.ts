@@ -8,6 +8,7 @@ import {
   findSkill,
   relationEndKey,
   relationProblem,
+  sameRelationEnd,
   type CanvasNote,
   type CanvasSkill,
   type DocChange,
@@ -120,14 +121,17 @@ export interface FlowSource extends FlowEnd {
   /** What lists call it: a panel's title, a note's first line, a skill's name. */
   name: string
   content: { panel: PanelRecord } | { note: string; author?: string } | { skill: string }
+  /** Its line brings other sources of the flow too: a list's other skills. */
+  shared: boolean
 }
 
 /** The ends of a flow that give context, in walk order: not what is gone, nor
- *  an empty note. */
+ *  an empty note. A skill reached more than once is one source, with a line of
+ *  its own before one through an area. */
 export function flowSources(flow: ContextFlow, doc: FlowDocument): FlowSource[] {
-  return flow.ends.flatMap((flowEnd): FlowSource[] => {
+  const given = flow.ends.flatMap((flowEnd): Omit<FlowSource, 'shared'>[] => {
     const { end } = flowEnd
-    const source = (name: string, content: FlowSource['content'], key = relationEndKey(end)): FlowSource[] => [{ ...flowEnd, key, name, content }]
+    const source = (name: string, content: FlowSource['content'], key = relationEndKey(end)) => [{ ...flowEnd, key, name, content }]
     switch (end.kind) {
       case 'panel': {
         const panel = doc.panel(end.id)
@@ -142,6 +146,12 @@ export function flowSources(flow: ContextFlow, doc: FlowDocument): FlowSource[] 
         return (doc.skill(end.id)?.names ?? []).flatMap((name) => source(name, { skill: name }, `${relationEndKey(end)}:${name}`))
     }
   })
+  const sources = given.filter((source) => {
+    if (!('skill' in source.content)) return true
+    const same = given.filter((other) => 'skill' in other.content && other.name === source.name)
+    return source === (same.find((other) => other.direct) ?? same[0])
+  })
+  return sources.map((source) => ({ ...source, shared: sources.some((other) => other !== source && sameRelationEnd(other.end, source.end)) }))
 }
 
 /** What a canvas lights up for the selected panels: every line their context

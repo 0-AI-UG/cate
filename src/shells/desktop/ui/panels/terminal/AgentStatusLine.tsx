@@ -13,7 +13,7 @@ import { useState } from 'react'
 import { AlertTriangle, ArrowRight, FileText, GitCompareArrows, Puzzle, StickyNote, Waypoints } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
-import { sameRelationEnd, type PanelRecord } from '@workspace/document/contract'
+import type { PanelRecord } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relations/contract'
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText, type AgentHooksIssue } from '@services/agents/contract'
 import { MenuButton, Spinner, Tooltip } from '../../kernel/interaction'
@@ -127,7 +127,7 @@ function Connections({ workspaceId, connections }: { workspaceId: string; connec
       onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}>
       {connected.map((source) => (
         <ConnectedChip key={source.key} workspaceId={workspaceId} name={source.name} content={source.content} connections={connections}
-          shared={connected.some((other) => other !== source && sameRelationEnd(other.end, source.end))}
+          shared={source.shared}
           onDisconnect={source.direct ? () => connections.disconnect(source) : undefined} />
       ))}
       {receivers.length > 0 && (

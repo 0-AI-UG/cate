@@ -45,17 +45,9 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   const current = records[panel.id] ?? panel
   const transport = relationUiPort().useContextTransport(workspaceId, current)
   const canvases = useRelationCanvases(workspaceId)
-  const connected = useMemo(() => {
-    if (!enabled) return []
-    const ends = flowSources(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in'), flowDocument({ panels: records, canvases }))
-    // The same skill placed twice reaches the agent once: one chip, with a
-    // line of its own before one through an area.
-    const skillOf = ({ content }: ConnectedEnd) => ('skill' in content ? content.skill : null)
-    return ends.filter((end, i) => {
-      const name = skillOf(end)
-      return name === null || end === (ends.find((other) => other.direct && skillOf(other) === name) ?? ends.slice(0, i + 1).find((other) => skillOf(other) === name))
-    })
-  }, [canvases, enabled, panel.id, records, relationMap])
+  const connected = useMemo(() => (enabled
+    ? flowSources(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'in'), flowDocument({ panels: records, canvases }))
+    : []), [canvases, enabled, panel.id, records, relationMap])
   const receivers = useMemo(() => (enabled
     ? flowPanels(contextFlow(panelEnd(panel.id), Object.values(relationMap), 'out'), records)
     : []), [enabled, panel.id, records, relationMap])

@@ -43,8 +43,8 @@ export async function fetchWithTimeout(fetchImpl: FetchLike, url: string, header
 
 /** Why GitHub refused, for the person who named the repo. */
 function refusal(repo: string, status: number): string {
-  if (status === 404) return `GitHub has no ${repo}, or no such branch in it, or it is private and you are not signed in to GitHub.`
-  if (status === 403 || status === 429) return 'GitHub answers no more requests for now. Sign in to GitHub or try again later.'
+  if (status === 404) return `GitHub has no ${repo}, or no such branch in it, or it is private.`
+  if (status === 403 || status === 429) return 'GitHub answers no more requests for now. Try again later.'
   return `GitHub answered ${status} for ${repo}.`
 }
 

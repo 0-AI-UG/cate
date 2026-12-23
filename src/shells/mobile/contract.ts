@@ -217,6 +217,8 @@ export interface MobileConnected {
   title: string
   /** It has a line of its own to the panel, which can disconnect it. */
   direct: boolean
+  /** Its line brings a list's other skills too: disconnecting drops them all. */
+  shared: boolean
 }
 
 /** A relation, as the app shows it. */

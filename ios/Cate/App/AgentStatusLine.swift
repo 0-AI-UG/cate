@@ -31,7 +31,7 @@ struct AgentStatusLine: View {
                                 Menu {
                                     if let from { open(from) }
                                     if source.direct {
-                                        Button("Disconnect", systemImage: "link.badge.minus", role: .destructive) {
+                                        Button(source.shared ? "Disconnect the Whole List" : "Disconnect", systemImage: "link.badge.minus", role: .destructive) {
                                             disconnect(source.end)
                                         }
                                     }

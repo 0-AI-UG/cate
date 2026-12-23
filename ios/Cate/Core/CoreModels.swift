@@ -420,6 +420,8 @@ struct Connected: Decodable, Equatable, Hashable, Identifiable {
     let title: String
     /// It has a line of its own to the panel, which can disconnect it.
     let direct: Bool
+    /// Its line brings a list's other skills too: disconnecting drops them all.
+    let shared: Bool
 
     /// A list of skills is one end with several titles.
     var id: [AnyHashable] { [end, title] }
