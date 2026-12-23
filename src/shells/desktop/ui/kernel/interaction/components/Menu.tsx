@@ -16,7 +16,6 @@ import type { ActionId, MenuAnchor } from '@kernel/interaction/contract'
 import { useFocusWhileShown, useListNavigation } from '../listNavigation'
 import { isMacKeyboard } from '../platform'
 import { useActionKeyLabel } from '../shortcuts/hooks'
-import { CollapsibleHeader } from './CollapsibleHeader'
 import { MoreButton } from './MoreButton'
 import { FloatingLayer, POPOVER_SURFACE } from './Popover'
 import { ACTION_KEYS_ATTRIBUTE } from './dialogLayers'
@@ -42,8 +41,12 @@ export interface MenuRow {
   /** The row can be dragged out of the menu: it is drawn so (`DragGrip`) and a
    *  press on it starts the drag. */
   onDrag?(event: MouseEvent): void
-  /** A right click on the row: its own menu. */
-  onMenu?(): void
+  /** The row's own menu, on a right click (at the pointer). An `expanded` row
+   *  also has a "⋯" for it (then under `anchor`). */
+  onMenu?(anchor?: MenuAnchor): void
+  /** Set on a row that opens and closes the rows under it: picking it does,
+   *  and → and ←. The caller leaves those rows out while it is closed. */
+  expanded?: boolean
 }
 
 /** A row, a separator, or content that takes no keys (a note, a control). */
@@ -61,40 +64,6 @@ export const MENU_SEPARATOR = 'mx-2 my-1 border-t border-white/[0.07]'
 export const DRAGGABLE_ROW = 'group/drag cursor-grab active:cursor-grabbing'
 export function DragGrip(): JSX.Element {
   return <GripVertical size={12} aria-hidden data-drag-grip="" className="-mx-1 shrink-0 text-muted opacity-50 group-hover/drag:opacity-100" />
-}
-
-/** The entry over a group of rows that collapses: its title and how many rows
- *  it has, or a word on what is wrong with it. The caller leaves the rows out
- *  while it is closed. With `onMenu` it has a menu of its own, on its button
- *  (then under `anchor`) or a right click. */
-export function groupHeader({ title, count, failed, open, onToggle, onMenu }: {
-  title: string
-  count?: number
-  failed?: string
-  open: boolean
-  onToggle(): void
-  onMenu?(anchor?: MenuAnchor): void
-}): MenuEntry {
-  const header = (
-    <CollapsibleHeader open={open} onToggle={onToggle} className={`${MENU_HEADING} ${failed ? '!text-danger' : ''}`}>
-      <span className="min-w-0 flex-1 truncate">{title}</span>
-      <span className="font-normal tabular-nums">{failed ?? count}</span>
-    </CollapsibleHeader>
-  )
-  return {
-    type: 'custom',
-    key: `group:${title}`,
-    node: !onMenu ? header : (
-      <div className="group/header flex items-center" onContextMenu={(event) => { event.preventDefault(); onMenu() }}>
-        <div className="min-w-0 flex-1">{header}</div>
-        <MoreButton
-          label={`${title} actions`}
-          onOpen={onMenu}
-          className="mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-secondary opacity-0 hover:bg-hover hover:text-primary focus-visible:opacity-100 group-hover/header:opacity-100"
-        />
-      </div>
-    ),
-  }
 }
 
 /** Which groups of a list the person opened or closed, against what they start
@@ -169,25 +138,34 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
     const element = document.getElementById(`${id}-${row}`)
     if (rows[row]?.submenu?.length && element) setSub({ row, rect: element.getBoundingClientRect(), focus })
   }
+  // Opening or closing a row keeps it active, though the rows under it change.
+  const toggled = useRef(false)
+  const pick = (index: number): void => {
+    if (rows[index].submenu?.length) { openSub(index, true); return }
+    toggled.current = rows[index].expanded !== undefined
+    onPick(rows[index].id)
+  }
   const nav = useListNavigation({
     count: rows.length,
     isEnabled: (index) => rows[index].enabled !== false,
     initial: initialId === undefined ? -1 : rows.findIndex((row) => row.id === initialId),
-    onPick: (index) => rows[index].submenu?.length ? openSub(index, true) : onPick(rows[index].id),
-    onRight: (index) => openSub(index, true),
-    onLeft: onBack ? () => onBack() : undefined,
+    onPick: pick,
+    onRight: (index) => rows[index].expanded === false ? pick(index) : openSub(index, true),
+    onLeft: (index) => rows[index].expanded ? pick(index) : onBack?.(),
     typeInto,
   })
 
   useFocusWhileShown(ref, autoFocus)
-  // Other rows (a search narrowed them): the first one is active.
+  // Other rows (a search narrowed them): the first one is active, past the
+  // open rows over it.
   const rowIds = rows.map((row) => row.id).join('\n')
   const shownIds = useRef(rowIds)
   useEffect(() => {
     if (rowIds === shownIds.current) return
     shownIds.current = rowIds
-    nav.setActive(rows.findIndex((row) => row.enabled !== false))
+    if (!toggled.current) nav.setActive(rows.findIndex((row) => row.enabled !== false && !row.expanded))
   }, [rowIds]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { toggled.current = false })
   useEffect(() => {
     onHighlight?.(rows[nav.active]?.id ?? null)
   }, [nav.active]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -200,7 +178,8 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
     const row = ++rowIndex
     const props = nav.rowProps(row)
     const accelerator = entry.accelerator ? acceleratorLabel(entry.accelerator) : entry.action ? keyLabel(entry.action) : null
-    return (
+    const more = entry.expanded !== undefined && entry.onMenu
+    const button = (
       <button
         key={entry.id}
         id={`${id}-${row}`}
@@ -209,6 +188,7 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         role={typeof rowRole === 'string' ? rowRole : rowRole(entry)}
         aria-checked={role === 'menu' && entry.checked !== undefined ? entry.checked : undefined}
         aria-haspopup={entry.submenu?.length ? 'menu' : undefined}
+        aria-expanded={entry.expanded}
         aria-label={entry.ariaLabel}
         onMouseEnter={() => { if (entry.enabled !== false) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
         onMouseDown={entry.onDrag}
@@ -216,12 +196,26 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         className={`${MENU_ROW} ${entry.onDrag ? DRAGGABLE_ROW : ''} ${row === nav.active ? 'bg-row-selected' : ''} ${entry.danger ? 'text-danger' : ''}`}
       >
         {entry.onDrag && <DragGrip />}
+        {entry.expanded !== undefined && <ChevronRight size={12} aria-hidden className={`shrink-0 text-muted transition-transform ${entry.expanded ? 'rotate-90' : ''}`} />}
         {entry.icon}
         <span className="min-w-0 flex-1 truncate">{entry.label}</span>
         {entry.checked && <Check size={13} className="shrink-0 text-secondary" />}
-        {accelerator && <span {...(entry.action && !entry.accelerator ? { [ACTION_KEYS_ATTRIBUTE]: entry.action } : {})} className="ml-3 shrink-0 text-[12px] text-muted">{accelerator}</span>}
+        {accelerator && <span {...(entry.action && !entry.accelerator ? { [ACTION_KEYS_ATTRIBUTE]: entry.action } : {})} className={`ml-3 shrink-0 text-[12px] text-muted ${more ? 'group-hover/more:opacity-0 group-focus-within/more:opacity-0' : ''}`}>{accelerator}</span>}
         {entry.submenu?.length ? <ChevronRight size={13} className="shrink-0 text-muted" /> : null}
       </button>
+    )
+    if (!more) return button
+    // Beside the row, not in it, so it keeps its own keys: drawn over the
+    // accelerator, before the digit.
+    return (
+      <div key={entry.id} role="none" className="group/more relative">
+        {button}
+        <MoreButton
+          label={`${entry.label} actions`}
+          onOpen={more}
+          className="absolute right-[30px] top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-secondary opacity-0 hover:bg-hover hover:text-primary focus-visible:opacity-100 group-hover/more:opacity-100"
+        />
+      </div>
     )
   }
   return (

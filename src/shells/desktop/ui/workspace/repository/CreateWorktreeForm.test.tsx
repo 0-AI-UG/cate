@@ -39,8 +39,8 @@ const props = (over: Partial<React.ComponentProps<typeof CreateWorktreeForm>> = 
 })
 const field = () => m.host.querySelector<HTMLInputElement>('input')!
 const allOptions = () => [...m.host.querySelectorAll<HTMLButtonElement>('[role="option"]')]
-/** The rows above "Back", which is always the last. */
-const options = () => allOptions().slice(0, -1)
+/** The rows above "Back", which is always the last, without those of the groups. */
+const options = () => allOptions().slice(0, -1).filter((o) => !o.hasAttribute('aria-expanded'))
 const labels = () => options().map((o) => o.textContent)
 const pick = (text: string) => act(async () => options().find((o) => o.textContent?.includes(text))!.click())
 const enter = () => act(async () => { field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
@@ -68,7 +68,8 @@ it('lists only branches and PRs without a worktree until something is typed', as
   await m.render(<CreateWorktreeForm {...props()} />)
   // PRs first, then local and remote; a remote twin is its local branch.
   expect(labels()).toEqual(['#7 Review capture', 'old-idea', 'origin/review#7', 'origin/spike'])
-  expect(options().map((o) => o.dataset.key)).toEqual(['1', '2', '3', '4'])
+  // The groups' own rows are numbered with them: 1, 3 and 5.
+  expect(options().map((o) => o.dataset.key)).toEqual(['2', '4', '6', '7'])
 })
 
 it('collapses a group, and still searches in it', async () => {
@@ -80,6 +81,19 @@ it('collapses a group, and still searches in it', async () => {
   expect(labels()).toEqual(['#7 Review capture'])
   await type('rev')
   expect(labels()).toEqual(['rev', '#7 Review capture', 'origin/review#7'])
+})
+
+it('opens and closes a group by its digit and with the arrows', async () => {
+  await m.render(<CreateWorktreeForm {...props()} />)
+  const key = (name: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })) })
+  const active = () => m.host.querySelector('[role=option][aria-selected=true]')!.textContent
+  await key('1')
+  expect(labels()).toEqual(['origin/review#7'])
+  expect(active()).toBe('Pull requests1')
+  await key('ArrowRight')
+  expect(labels()).toEqual(['#7 Review capture', 'origin/review#7'])
+  await key('ArrowLeft')
+  expect(labels()).toEqual(['origin/review#7'])
 })
 
 it('opens an existing branch or PR as it is', async () => {
@@ -180,9 +194,9 @@ it('goes back from the last row, by its digit or with Escape', async () => {
   await m.render(<CreateWorktreeForm {...p} />)
   const back = allOptions().at(-1)!
   expect(back.textContent).toBe('BackEsc')
-  expect(back.dataset.key).toBe('3')
+  expect(back.dataset.key).toBe('5')
   const key = (name: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })) })
-  await key('3')
+  await key('5')
   await key('Escape')
   expect(p.onCancel).toHaveBeenCalledTimes(2)
 })

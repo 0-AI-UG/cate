@@ -34,7 +34,7 @@ async function open(init: Parameters<typeof installFakeSkills>[1]): Promise<void
 const trigger = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Skills')!
 const menu = () => document.body.querySelector<HTMLElement>('[data-skills-menu]')
 const list = () => menu()!.querySelector<HTMLElement>('[role=listbox]')!
-const rows = () => [...menu()!.querySelectorAll<HTMLElement>('[role=option]')]
+const rows = () => [...menu()!.querySelectorAll<HTMLElement>('[role=option]:not([aria-expanded])')]
 const row = (name: string) => rows().find((r) => r.querySelector('span')?.textContent === name)!
 const names = () => rows().map((r) => r.querySelector('span')!.textContent)
 const key = (value: string, target: HTMLElement = list()) => act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })) })
@@ -149,6 +149,27 @@ it('lists the catalog by repository, closed until opened, and orders and narrows
   expect(menu()!.querySelector('[aria-label="Filter and order"]')!.getAttribute('aria-pressed')).toBe('true')
 })
 
+it('numbers the repositories: a digit opens and closes one, → and ← too, and it stays the active row', async () => {
+  await open({ index: [entry('cat/a', 'o/one', { name: 'a', stars: 9 }), entry('cat/b', 'o/two', { name: 'b' })] })
+  await add()
+  const numbered = () => [...menu()!.querySelectorAll<HTMLElement>('[role=option]')].map((r) => `${r.dataset.key} ${r.querySelector('span')!.textContent}`)
+  const activeRow = () => menu()!.querySelector('[aria-selected=true]')
+  expect(numbered()).toEqual(['1 o/one', '2 o/two', '3 Add repository…', '4 Back'])
+  await key('2')
+  expect(numbered()).toEqual(['1 o/one', '2 o/two', '3 b', '4 Add repository…', '5 Back'])
+  expect(activeRow()).toBe(group('o/two'))
+  await key('ArrowLeft')
+  expect(numbered()).toHaveLength(4)
+  await key('ArrowRight')
+  expect(names()).toContain('b')
+  // A search has its repositories open, and Enter takes its first skill.
+  await type('a')
+  await enter()
+  expect(fake.skills.install).toHaveBeenCalledWith({ skill: expect.objectContaining({ id: 'cat/a' }) })
+  await act(async () => group('o/one').click())
+  expect(names()).not.toContain('a')
+})
+
 it('draws a part of a large catalog, and goes back to the skills', async () => {
   await open({ index: Array.from({ length: 60 }, (_, i) => entry(`cat/s${i}`, 'o/r', { name: `s${i}` })) })
   await add()
@@ -196,13 +217,17 @@ it('says what a repository has before adding it, then shows it open', async () =
   await open({ index: [entry('s/x', 'o/new', { name: 'x' }), entry('cat/a', 'o/r', { name: 'a' })], preview: found(['x', false], ['y', true]) })
   await add()
   await act(async () => row('Add repository…').click())
+  // As in every list: it has the focus, and a paste goes to the field.
+  expect(document.activeElement).toBe(list())
+  await act(async () => { list().dispatchEvent(new KeyboardEvent('keydown', { key: 'v', metaKey: true, bubbles: true })) })
   expect(document.activeElement).toBe(menu()!.querySelector('input'))
   await type('https://github.com/o/new/tree/main/skills')
   await enter()
   expect(fake.skills.previewSource).toHaveBeenCalledWith({ repo: 'o/new', ref: 'main', path: 'skills' })
   expect(fake.skills.addSource).not.toHaveBeenCalled()
   expect(row('Add o/new').textContent).toContain('1 skill')
-  await act(async () => row('Add o/new').click())
+  expect(rows().map((r) => r.dataset.key)).toEqual(['1', '2'])
+  await key('1')
   expect(fake.skills.addSource).toHaveBeenCalledWith({ repo: 'o/new', ref: 'main', path: 'skills' })
   expect(names()).toEqual(['x', 'Add repository…', 'Back'])
 })
@@ -212,6 +237,7 @@ it('adds nothing when a repository has nothing new, and says what is wrong', asy
   await add()
   await act(async () => row('Add repository…').click())
   await type('nonsense')
+  expect(names()).toEqual(['Back'])
   await enter()
   expect(alert()).toContain('owner/repo')
   await type('o/new')
@@ -221,7 +247,7 @@ it('adds nothing when a repository has nothing new, and says what is wrong', asy
   await type('o/no')
   await enter()
   expect(alert()).toBe('GitHub has no o/no')
-  expect(names()).toEqual(['Back'])
+  expect(names()).toEqual(['Look up o/no', 'Back'])
   await key('Escape', document.body)
   expect(names()).toEqual(['Add repository…', 'Back'])
 })
