@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- In a terminal of the Rust desktop, a selection can reach beyond the screen: drag above or below the rows to scroll and select on, or press Cmd+A for everything. Scrolling keeps the selection.
+
 - Terminals in the Rust runtime keep the scrollback you set, up to 10,000 lines, at any width. A terminal you scrolled back stays on its lines while output arrives.
 
 - Restart Terminal, in a terminal's tab menu and the command palette of the Rust desktop, opens a fresh shell in the terminal's checkout. It asks first when a program runs there.

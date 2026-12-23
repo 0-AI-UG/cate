@@ -705,7 +705,7 @@ impl WorkspaceCanvas {
             cx.stop_propagation();
             return;
         }
-        if self.terminal_scrollback_key(event, cx) {
+        if self.terminal_select_all_key(event, cx) || self.terminal_scrollback_key(event) {
             cx.stop_propagation();
             return;
         }
@@ -930,7 +930,9 @@ impl WorkspaceCanvas {
                                 return;
                             }
                         }
-                        if !scrolling && view.start_terminal_selection(&surface, event, writable) {
+                        if !scrolling
+                            && view.start_terminal_selection(&surface, event, writable, cx)
+                        {
                             view.focus_terminal(&surface.panel, &node, window, cx);
                             cx.stop_propagation();
                         } else if writable && let Some(grid) = surface.grid.get() {
@@ -1085,7 +1087,8 @@ impl WorkspaceCanvas {
             }
             body = body
                 .relative()
-                .children(terminal_scrollback::scroll_thumb(frame, cx));
+                .children(terminal_scrollback::scroll_thumb(frame, cx))
+                .children(self.terminal_drag_capture(&surface, cx));
             let status_line =
                 self.agent_status_line(id, Some((&surface.panel, &surface.frame.cursor)), cx);
             let (area, find) = (Rc::default(), Rc::default());
