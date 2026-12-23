@@ -246,6 +246,7 @@ impl Window {
                 name: "workspace".into(),
                 read,
                 focused: None,
+                renaming: None,
             })
             .collect();
         unreported(&open).map(|(count, workspace)| (count, workspace.clone()))

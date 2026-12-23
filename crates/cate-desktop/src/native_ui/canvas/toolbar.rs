@@ -9,6 +9,7 @@
 
 use super::{
     WorkspaceCanvas, ZOOM_STEP,
+    camera::center_of,
     menu_flyout::Flyout,
     node_dock::active_panels,
     surface_picker::{creatable_surfaces, panel_opening},
@@ -827,13 +828,7 @@ impl WorkspaceCanvas {
                             return;
                         };
                         view.select_node(Some(node_id.clone()));
-                        view.center_camera(
-                            Point {
-                                x: rect.x + rect.width / 2.0,
-                                y: rect.y + rect.height / 2.0,
-                            },
-                            window,
-                        );
+                        view.move_camera(Some(center_of(rect)), None, window);
                         cx.notify();
                     }),
                 )
@@ -857,13 +852,13 @@ impl WorkspaceCanvas {
                     MouseButton::Left,
                     cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        view.navigate_minimap(map, event.position, window, cx);
+                        view.navigate_minimap(map, event.position, false, window, cx);
                     }),
                 )
                 .on_mouse_move(
                     cx.listener(move |view, event: &MouseMoveEvent, window, cx| {
                         if event.pressed_button == Some(MouseButton::Left) {
-                            view.navigate_minimap(map, event.position, window, cx);
+                            view.navigate_minimap(map, event.position, true, window, cx);
                         }
                     }),
                 )
@@ -883,16 +878,21 @@ impl WorkspaceCanvas {
         )
     }
 
+    /// A click moves the camera there; a drag has it follow the pointer.
     fn navigate_minimap(
         &mut self,
         map: Minimap,
         position: gpui_kit::Point<gpui_kit::Pixels>,
+        follow: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let local = position - self.dock_state.minimap_bounds.get().origin;
         let point = map.to_canvas(map_point(local, ui_scale(cx)));
-        self.center_camera(point, window);
+        self.move_camera(Some(point), None, window);
+        if follow {
+            self.land();
+        }
         cx.notify();
     }
 }

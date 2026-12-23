@@ -3,6 +3,7 @@ pub use appearance_preferences::AppearancePreferences;
 mod ui_state;
 pub use ui_state::DesktopUiState;
 mod canvas_preferences;
+mod canvas_wallpaper;
 pub use canvas_preferences::CanvasGridStyle;
 mod editor_preferences;
 mod general_preferences;

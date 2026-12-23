@@ -4640,9 +4640,11 @@ import Vision
                                          until: deadline, expectedValue: "")
             var expected = closedLast.state
             expected.viewport = Tabs.Viewport(preset: "mobile")
+            try await chooseBrowserMenu("Viewport")
             try await chooseBrowserMenu("Mobile")
             let mobile = try await after(closedLast, action: "viewport-mobile", expected: expected)
             // Custom keeps the current size; the open menu then edits it.
+            try await chooseBrowserMenu("Viewport")
             try await chooseBrowserMenu("Custom")
             expected.viewport = Tabs.Viewport(preset: "custom", width: 390, height: 844)
             let customKept = try await after(mobile, action: "viewport-custom-kept", expected: expected)
@@ -4655,6 +4657,7 @@ import Vision
             expected.viewport = Tabs.Viewport(preset: "custom", width: 800, height: 600)
             let custom = try await after(customKept, action: "viewport-custom", expected: expected)
             expected.viewport = nil
+            try await chooseBrowserMenu("Viewport")
             try await chooseBrowserMenu("Fit panel")
             let compact = try await after(custom, action: "viewport-compact", expected: expected)
             if try menuOpen() { try await closeBrowserMenu() }
@@ -4738,18 +4741,11 @@ import Vision
         try await awaitBookmarks([], after: "removing the bookmark with the toolbar star")
         _ = try await desktopControl("Bookmark this page", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline)
-        try await chooseBrowserMenu("Bookmarks")
-        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
-                                        failure: "the empty Bookmarks submenu did not say No bookmarks yet") {
-            guard let window = focusedWindow(app, pid: pid) else { return nil }
-            for role in [kAXMenuItemRole, kAXStaticTextRole] {
-                if try unique(in: window, pid: pid, role: role, label: "No bookmarks yet") != nil { return true }
-            }
-            return nil
-        }
+        // Without a bookmark the submenu is off.
+        try await openBrowserMenu()
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("removed.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["No bookmarks yet"])
+                                          desktop: true, expectedLabels: ["Bookmarks"])
         try await closeBrowserMenu()
 
         try await chooseBrowserMenu("Browser settings…")

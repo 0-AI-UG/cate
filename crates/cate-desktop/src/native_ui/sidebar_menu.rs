@@ -1,18 +1,23 @@
 //! The sidebar's right-click menus: a workspace row's actions, and for a
-//! panel row the panel's own menu, whose Rename edits the row in place.
+//! panel row the panel's own menu, whose Rename edits the row in place. The
+//! card of an agent that waits has a short menu of its own, which closes when
+//! the card goes.
 
 use super::{
     WorkspacesView,
-    canvas::RunRename,
-    design::{At, Menu, MenuRow, Picked, show_menu},
+    agent_threads::{CardAction, ThreadAction},
+    canvas::{PanelAction, RunRename},
+    design::{At, Menu, MenuRow, Picked, close_menu, menu_shows, show_menu},
     palette::ShellCommand,
     shell::SettingsPage,
     worker::{Request, Screen},
 };
 use cate_desktop::DesktopWorkspace;
 use cate_model::PanelId;
+use cate_protocol::agent_rpc::SourceLines;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton, Subscription, Window,
+    AnyElement, ClipboardItem, Context, Div, Entity, KeyDownEvent, MouseButton, Pixels, Point,
+    Subscription, Window,
     component::{
         Sizable,
         input::{Input, InputEvent, InputState},
@@ -21,6 +26,8 @@ use gpui_kit::{
     prelude::*,
 };
 use std::{path::PathBuf, rc::Rc};
+
+const CARD_MENU: &str = "agent-card-menu";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum MenuTarget {
@@ -38,6 +45,8 @@ pub(super) struct PanelRename {
     panel: PanelId,
     input: Entity<InputState>,
     seed: String,
+    /// The agent's card shows the field, not the panel's row.
+    in_card: bool,
     _events: Subscription,
 }
 
@@ -181,7 +190,7 @@ impl WorkspacesView {
                 let renamed = panel.clone();
                 let rename: RunRename = Rc::new(move |window, cx| {
                     let _ = view.update(cx, |view, cx| {
-                        view.begin_panel_rename(&renamed, window, cx);
+                        view.begin_panel_rename(&renamed, false, window, cx);
                     });
                 });
                 let groups = self.canvas.as_ref().map(|(_, canvas)| {
@@ -284,7 +293,107 @@ impl WorkspacesView {
         }
     }
 
-    fn begin_panel_rename(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the menu of a waiting agent's card. Its panel's own menu has the
+    /// layout and view items.
+    pub(super) fn open_card_menu(
+        &mut self,
+        workspace: &DesktopWorkspace,
+        panel: &PanelId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.threads.thread(workspace, panel) else {
+            return;
+        };
+        let act = |action| {
+            let (workspace, panel) = (workspace.clone(), panel.clone());
+            cx.listener(move |view, _: &Picked, window, cx| {
+                let action = ThreadAction::Card(workspace.clone(), panel.clone(), action);
+                view.thread_action(action, window, cx);
+                cx.notify();
+            })
+        };
+        let mut waiting = Vec::new();
+        // Only the shown workspace's runtime is asked for changed lines.
+        if self.shown_workspace() == Some(workspace)
+            && let Some(lines) = self.agent_lines(panel)
+        {
+            let label = format!(
+                "Review Changes (+{} \u{2212}{})",
+                lines.additions, lines.deletions
+            );
+            waiting.push(MenuRow::new("review", label, act(CardAction::Review)));
+        }
+        if !thread.asks {
+            let (workspace, panel) = (workspace.clone(), panel.clone());
+            let dismiss = cx.listener(move |view, _: &Picked, _, cx| {
+                view.threads.dismiss(&workspace, &panel);
+                cx.notify();
+            });
+            waiting.push(MenuRow::new("dismiss", "Dismiss", dismiss));
+        }
+        let own = vec![
+            MenuRow::new("rename", "Rename…", act(CardAction::Rename))
+                .keys(Some(PanelAction::Rename.command())),
+            MenuRow::new("close", "Close Agent", act(CardAction::Close))
+                .keys(Some(PanelAction::Close.command())),
+        ];
+        let menu = Menu {
+            id: CARD_MENU.into(),
+            label: "Agent Menu".into(),
+            groups: vec![waiting, own],
+            at: At::Pointer(at),
+        };
+        show_menu(menu, window, cx);
+        self.card_menu = Some((workspace.clone(), panel.clone()));
+    }
+
+    fn agent_lines(&self, panel: &PanelId) -> Option<&SourceLines> {
+        let entries = &self.snapshot.agent_activity.as_deref()?.activity.entries;
+        let entry = entries.iter().find(|entry| entry.session.panel == *panel)?;
+        self.snapshot.agents.changed_lines(&entry.session)
+    }
+
+    /// Closes the menu and the title field of a card that is gone: answered,
+    /// at work again, folded away or not found by the search.
+    pub(super) fn close_with_card(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let shown =
+            |workspace: &DesktopWorkspace, panel: &PanelId| self.shows_card(workspace, panel, cx);
+        let menu_lost = self
+            .card_menu
+            .as_ref()
+            .is_some_and(|(workspace, panel)| !shown(workspace, panel));
+        let rename_lost = self.panel_rename.as_ref().is_some_and(|rename| {
+            let workspace = self.shown_workspace();
+            rename.in_card && !workspace.is_some_and(|workspace| shown(workspace, &rename.panel))
+        });
+        if menu_lost {
+            self.card_menu = None;
+            cx.defer_in(window, |_, window, cx| {
+                if menu_shows(CARD_MENU, window, cx) {
+                    close_menu(window, cx);
+                }
+            });
+        }
+        if rename_lost {
+            self.panel_rename = None;
+        }
+    }
+
+    /// The panel renamed in its card, and the field.
+    pub(super) fn card_rename(&self) -> Option<(PanelId, Entity<InputState>)> {
+        let rename = self.panel_rename.as_ref().filter(|rename| rename.in_card)?;
+        Some((rename.panel.clone(), rename.input.clone()))
+    }
+
+    pub(super) fn begin_panel_rename(
+        &mut self,
+        panel: &PanelId,
+        in_card: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Screen::Workspace {
             document: Some(document),
             folder,
@@ -333,6 +442,7 @@ impl WorkspacesView {
             panel: panel.clone(),
             input,
             seed,
+            in_card,
             _events: events,
         });
         cx.notify();
@@ -365,22 +475,27 @@ impl WorkspacesView {
         let rename = self
             .panel_rename
             .as_ref()
-            .filter(|rename| &rename.panel == panel)?;
+            .filter(|rename| &rename.panel == panel && !rename.in_card)?;
         Some(
-            div()
-                .flex_1()
-                .min_w_0()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            rename_field(&rename.input)
                 .capture_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" && view.panel_rename.take().is_some() {
                         cx.stop_propagation();
                         cx.notify();
                     }
                 }))
-                .child(Input::new(&rename.input).xsmall().aria_label("Panel title"))
                 .into_any_element(),
         )
     }
+}
+
+/// The field that edits a panel's title where its menu was opened.
+pub(super) fn rename_field(input: &Entity<InputState>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(Input::new(input).xsmall().aria_label("Panel title"))
 }
 
 #[cfg(test)]

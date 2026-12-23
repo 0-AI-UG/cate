@@ -2,7 +2,10 @@ use super::{WorkspaceCanvas, panel_of_kind, surface_picker::panel_opening};
 use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
-    design::{ActiveCateTheme, Glyph, button, dialog_has_keyboard, icon, menu_open, metrics},
+    design::{
+        ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, button, dialog_has_keyboard, icon,
+        menu_open, metrics,
+    },
     editor::MarkdownWebLink,
     layout_session::PageZoom,
     shell::{OpenSettingsPage, SettingsPage},
@@ -53,17 +56,15 @@ fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u6
     }
 }
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context,
-    DevicePixels, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke,
-    MouseButton, MouseDownEvent, NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size,
-    Subscription, Window,
-    base::{Disableable, StyledExt},
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context, DevicePixels,
+    Entity, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
+    MouseDownEvent, NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size, Subscription, Window,
+    base::StyledExt,
     canvas,
     component::{
         ActiveTheme, Icon, Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
-        menu::{DropdownMenu, PopupMenuItem},
         spinner::Spinner,
     },
     div,
@@ -1791,192 +1792,155 @@ impl WorkspaceCanvas {
         let entity = cx.weak_entity();
         let panel = panel.clone();
         let epoch = self.editable_epoch().cloned();
+        let writable = epoch.is_some();
         let current = state.viewport;
         let can_open_tab = state.tabs.len() < MAX_BROWSER_TABS;
         let bookmarks = Arc::clone(&self.browser_chrome.data.bookmarks);
         let detached_workspace =
             shows::<super::detached::DetachedWindow>(window, cx).then(|| self.folder.clone());
-        Button::new(format!("browser-menu-{}", panel.as_str()))
+        let name = format!("browser-menu-{}", panel.as_str());
+        let button = Button::new(name.clone())
             .ghost()
             .small()
             .icon(Icon::default().path("icons/ellipsis-vertical.svg"))
             .tooltip("Browser menu")
-            .accessibility_label("Browser menu")
-            .disabled(epoch.is_none())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, window, cx| {
-                let tab_item = {
-                    let entity = entity.clone();
-                    let panel = panel.clone();
-                    let epoch = epoch.clone();
-                    PopupMenuItem::new("New Tab")
-                        .disabled(epoch.is_none() || !can_open_tab)
-                        .on_click(move |_, _, cx| {
-                            let _ = entity.update(cx, |view, cx| {
-                                if epoch.is_some()
-                                    && view.editable_epoch() == epoch.as_ref()
-                                    && view
-                                        .browser_state(&panel)
-                                        .is_some_and(|state| state.tabs.len() < MAX_BROWSER_TABS)
-                                {
-                                    view.edit_browser(
-                                        panel.clone(),
-                                        BrowserTabOperation::Open { url: None },
-                                    );
-                                    cx.notify();
-                                }
-                            });
-                        })
-                };
-                menu = menu.item(tab_item);
-                let bookmarks = Arc::clone(&bookmarks);
-                let bookmark_owner = entity.clone();
-                let bookmark_panel = panel.clone();
-                menu = menu.submenu("Bookmarks", window, cx, move |mut submenu, _, _| {
-                    if bookmarks.is_empty() {
-                        return submenu.label("No bookmarks yet");
-                    }
-                    for bookmark in bookmarks.iter() {
-                        let label = if bookmark.title.is_empty() {
-                            bookmark.url.clone()
-                        } else {
-                            bookmark.title.clone()
-                        };
-                        let (owner, panel, url) = (
-                            bookmark_owner.clone(),
-                            bookmark_panel.clone(),
-                            bookmark.url.clone(),
-                        );
-                        submenu =
-                            submenu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |view, cx| {
-                                    view.navigate_displayed_tab(&panel, &url);
-                                    cx.notify();
-                                });
-                            }));
-                    }
-                    submenu
-                });
-                for (label, url) in [
-                    ("History", BROWSER_HISTORY_URL),
-                    ("Passwords and autofill", BROWSER_PASSWORDS_URL),
-                ] {
-                    let entity = entity.clone();
-                    let panel = panel.clone();
-                    let epoch = epoch.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .disabled(epoch.is_none() || !can_open_tab)
-                            .on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |view, cx| {
-                                    if epoch.is_some()
-                                        && view.editable_epoch() == epoch.as_ref()
-                                        && view.browser_state(&panel).is_some_and(|state| {
-                                            state.tabs.len() < MAX_BROWSER_TABS
-                                        })
-                                    {
-                                        view.edit_browser(
-                                            panel.clone(),
-                                            BrowserTabOperation::Open {
-                                                url: Some(url.into()),
-                                            },
-                                        );
-                                        cx.notify();
-                                    }
-                                });
-                            }),
-                    );
-                }
-                let zoom_owner = entity.clone();
-                let zoom_panel = panel.clone();
-                let zoom_epoch = epoch.clone();
-                menu = menu
-                    .separator()
-                    .item(PopupMenuItem::element(move |_, cx| {
-                        browser_zoom_row(&zoom_owner, &zoom_panel, zoom_epoch.as_ref(), cx)
-                    }))
-                    .separator()
-                    .label("Viewport");
-                let custom = match current.dimensions() {
-                    Some((width, height)) => BrowserViewport::Custom { width, height },
-                    None => BrowserViewport::Custom {
-                        width: 1280,
-                        height: 800,
-                    },
-                };
-                for (label, viewport) in [
-                    ("Fit panel", BrowserViewport::Compact),
-                    ("Desktop", BrowserViewport::Desktop),
-                    ("Mobile", BrowserViewport::Mobile),
-                    ("Custom", custom),
-                ] {
-                    let entity = entity.clone();
-                    let panel = panel.clone();
-                    let epoch = epoch.clone();
-                    let checked = match viewport {
-                        BrowserViewport::Custom { .. } => {
-                            matches!(current, BrowserViewport::Custom { .. })
+            .accessibility_label("Browser menu");
+        // Edits the tabs while they are still as the menu showed them.
+        let edit = {
+            let (entity, panel, epoch) = (entity.clone(), panel.clone(), epoch.clone());
+            Rc::new(
+                move |operation: BrowserTabOperation,
+                      fits: fn(&BrowserPanelState, BrowserViewport) -> bool,
+                      cx: &mut App| {
+                    let _ = entity.update(cx, |view, cx| {
+                        if epoch.is_some()
+                            && view.editable_epoch() == epoch.as_ref()
+                            && view
+                                .browser_state(&panel)
+                                .is_some_and(|state| fits(&state, current))
+                        {
+                            view.edit_browser(panel.clone(), operation);
+                            cx.notify();
                         }
-                        preset => preset == current,
-                    };
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(checked)
-                            .disabled(epoch.is_none())
-                            .on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |view, cx| {
-                                    if epoch.is_some()
-                                        && view.editable_epoch() == epoch.as_ref()
-                                        && view
-                                            .browser_state(&panel)
-                                            .is_some_and(|state| state.viewport == current)
-                                        && viewport != current
-                                    {
-                                        view.edit_browser(
-                                            panel.clone(),
-                                            BrowserTabOperation::SetViewport {
-                                                expected: current,
-                                                viewport,
-                                            },
-                                        );
-                                        cx.notify();
-                                    }
-                                });
-                            }),
+                    });
+                },
+            )
+        };
+        MenuButton::new(button, name, "Browser menu", move |window, cx| {
+            let open_tab = |id: &'static str, label: &'static str, url: Option<&'static str>| {
+                let edit = Rc::clone(&edit);
+                MenuRow::new(id, label, move |_, _, cx| {
+                    let url = url.map(Into::into);
+                    edit(
+                        BrowserTabOperation::Open { url },
+                        |state, _| state.tabs.len() < MAX_BROWSER_TABS,
+                        cx,
                     );
-                }
-                if let Some((width, height)) = current.dimensions() {
-                    let size = BrowserSizeForm {
-                        owner: entity.clone(),
-                        panel: panel.clone(),
-                        epoch: epoch.clone(),
-                        width: cx
-                            .new(|cx| InputState::new(window, cx).default_value(width.to_string())),
-                        height: cx.new(|cx| {
-                            InputState::new(window, cx).default_value(height.to_string())
-                        }),
-                    };
-                    for input in [&size.width, &size.height] {
-                        let size = size.clone();
-                        cx.subscribe(input, move |_, _, event: &InputEvent, cx| {
-                            if matches!(event, InputEvent::PressEnter { .. }) {
-                                size.apply(cx);
-                            }
-                        })
-                        .detach();
-                    }
-                    menu = menu.item(PopupMenuItem::element(move |_, cx| size.render(cx)));
-                }
-                let settings: Box<dyn gpui_kit::Action> = match &detached_workspace {
-                    Some(folder) => Box::new(OpenDetachedBrowserSettings(folder.clone())),
-                    None => Box::new(OpenSettingsPage(SettingsPage::Browser)),
+                })
+                .enabled(can_open_tab)
+            };
+            let bookmarks = bookmarks.iter().map(|bookmark| {
+                let label = if bookmark.title.is_empty() {
+                    bookmark.url.clone()
+                } else {
+                    bookmark.title.clone()
                 };
-                menu.separator().menu_with_icon(
-                    "Browser settings…",
-                    icon(Glyph::Settings2),
-                    settings,
-                )
-            })
-            .into_any_element()
+                let (owner, panel, url) = (entity.clone(), panel.clone(), bookmark.url.clone());
+                MenuRow::new(format!("bookmark:{url}"), label, move |_, _, cx| {
+                    let _ = owner.update(cx, |view, cx| {
+                        view.navigate_displayed_tab(&panel, &url);
+                        cx.notify();
+                    });
+                })
+            });
+            let pages = vec![
+                open_tab("new-tab", "New Tab", None),
+                MenuRow::submenu("bookmarks", "Bookmarks", vec![bookmarks.collect()]),
+                open_tab("history", "History", Some(BROWSER_HISTORY_URL)),
+                open_tab(
+                    "passwords",
+                    "Passwords and autofill",
+                    Some(BROWSER_PASSWORDS_URL),
+                ),
+            ];
+
+            let (width, height) = current.dimensions().unwrap_or((1280, 800));
+            let viewports = [
+                ("Fit panel", BrowserViewport::Compact),
+                ("Desktop", BrowserViewport::Desktop),
+                ("Mobile", BrowserViewport::Mobile),
+                ("Custom", BrowserViewport::Custom { width, height }),
+            ];
+            let viewports = viewports.map(|(label, viewport)| {
+                let edit = Rc::clone(&edit);
+                let checked = match viewport {
+                    BrowserViewport::Custom { .. } => {
+                        matches!(current, BrowserViewport::Custom { .. })
+                    }
+                    preset => preset == current,
+                };
+                MenuRow::new(label, label, move |_, _, cx| {
+                    if viewport != current {
+                        edit(
+                            BrowserTabOperation::SetViewport {
+                                expected: current,
+                                viewport,
+                            },
+                            |state, shown| state.viewport == shown,
+                            cx,
+                        );
+                    }
+                })
+                .checked(checked)
+            });
+            let zoom = (entity.clone(), panel.clone(), epoch.clone());
+            let mut view = vec![
+                MenuRow::control("browser-zoom", move |_, cx| {
+                    browser_zoom_row(&zoom.0, &zoom.1, zoom.2.as_ref(), cx)
+                }),
+                MenuRow::submenu("viewport", "Viewport", vec![viewports.into()]),
+            ];
+            if current.dimensions().is_some() {
+                let mut field = |side: u16| {
+                    cx.new(|cx| InputState::new(window, cx).default_value(side.to_string()))
+                };
+                let size = BrowserSizeForm {
+                    owner: entity.clone(),
+                    panel: panel.clone(),
+                    epoch: epoch.clone(),
+                    width: field(width),
+                    height: field(height),
+                };
+                for input in [&size.width, &size.height] {
+                    let size = size.clone();
+                    cx.subscribe(input, move |_, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            size.apply(cx);
+                        }
+                    })
+                    .detach();
+                }
+                view.push(MenuRow::control("browser-size", move |_, cx| {
+                    size.render(cx)
+                }));
+            }
+            let detached = detached_workspace.clone();
+            let settings = MenuRow::new(
+                "browser-settings",
+                "Browser settings…",
+                move |_, window, cx| {
+                    let open: Box<dyn gpui_kit::Action> = match &detached {
+                        Some(folder) => Box::new(OpenDetachedBrowserSettings(folder.clone())),
+                        None => Box::new(OpenSettingsPage(SettingsPage::Browser)),
+                    };
+                    window.dispatch_action(open, cx);
+                },
+            )
+            .icon(RowIcon::Glyph(Glyph::Settings2));
+            vec![pages, view, vec![settings]]
+        })
+        .disabled(!writable)
+        .into_any_element()
     }
 
     fn browser_state(&self, panel: &PanelId) -> Option<BrowserPanelState> {
@@ -2230,10 +2194,6 @@ impl WorkspaceCanvas {
         if menu_open(window, cx)
             || dialog_has_keyboard(window, cx)
             || self.dock_state.tab_rename.is_some()
-            || window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains("PopupMenu"))
         {
             return;
         }

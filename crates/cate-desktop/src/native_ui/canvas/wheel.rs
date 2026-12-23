@@ -132,10 +132,8 @@ impl WorkspaceCanvas {
         };
         cx.stop_propagation();
         if let Some(origin) = next.and_then(|next| next.screen_to_canvas(Point { x: 0.0, y: 0.0 }))
-            && (self.origin != origin || self.zoom != zoom)
         {
-            self.origin = origin;
-            self.zoom = zoom;
+            self.set_camera(origin, zoom);
             cx.notify();
         }
     }
@@ -155,10 +153,8 @@ impl WorkspaceCanvas {
         if let Some(origin) = viewport
             .zoom_at(at, zoom)
             .and_then(|next| next.screen_to_canvas(Point { x: 0.0, y: 0.0 }))
-            && (self.origin != origin || self.zoom != zoom)
         {
-            self.origin = origin;
-            self.zoom = zoom;
+            self.set_camera(origin, zoom);
             cx.notify();
         }
     }

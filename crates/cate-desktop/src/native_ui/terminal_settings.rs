@@ -11,14 +11,11 @@ use gpui_kit::{
     Window, WindowId,
     component::{
         Sizable,
-        button::Button,
         input::{Input, InputEvent, InputState},
-        menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
     },
     div,
     prelude::*,
-    px,
 };
 use std::{
     collections::HashMap,
@@ -331,31 +328,20 @@ impl WorkspacesView {
             }
         };
         let entity = cx.entity().downgrade();
-        Button::new("terminal-font-size")
-            .outline()
-            .small()
-            .label(label(current))
-            .accessibility_label("Terminal font size")
-            .icon(design::icon(design::Glyph::ChevronDown))
-            .dropdown_menu(move |mut menu, _, _| {
-                for size in std::iter::once(0).chain(6..=MAX_TERMINAL_FONT_SIZE) {
-                    let entity = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label(size))
-                            .checked(size == current)
-                            .on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |view, cx| {
-                                    view.change_terminal_preferences(
-                                        |preferences| preferences.font_size = size,
-                                        cx,
-                                    )
-                                });
-                            }),
-                    );
-                }
-                menu.max_h(px(360.0)).scrollable(true)
-            })
-            .into_any_element()
+        let sizes = std::iter::once(0).chain(6..=MAX_TERMINAL_FONT_SIZE);
+        design::select(
+            "terminal-font-size",
+            "Terminal font size",
+            label(current),
+            current,
+            sizes.map(|size| (size, label(size).into())).collect(),
+            move |size, _, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    view.change_terminal_preferences(|preferences| preferences.font_size = size, cx)
+                });
+            },
+        )
+        .into_any_element()
     }
 
     /// Settings › Browser's "Open links" (legacy keeps `linkOpenTarget`
@@ -371,31 +357,22 @@ impl WorkspacesView {
             .find(|(target, _)| *target == current)
             .map_or("Ask each time", |(_, label)| label);
         let entity = cx.entity().downgrade();
-        Button::new("terminal-link-open-target")
-            .outline()
-            .small()
-            .label(label)
-            .accessibility_label("Open links")
-            .icon(design::icon(design::Glyph::ChevronDown))
-            .dropdown_menu(move |mut menu, _, _| {
-                for (target, label) in CHOICES {
-                    let entity = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(target == current)
-                            .on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |view, cx| {
-                                    view.change_terminal_preferences(
-                                        |preferences| preferences.link_open_target = target,
-                                        cx,
-                                    )
-                                });
-                            }),
-                    );
-                }
-                menu
-            })
-            .into_any_element()
+        design::select(
+            "terminal-link-open-target",
+            "Open links",
+            label,
+            current,
+            CHOICES.map(|(target, label)| (target, label.into())).into(),
+            move |target, _, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    view.change_terminal_preferences(
+                        |preferences| preferences.link_open_target = target,
+                        cx,
+                    )
+                });
+            },
+        )
+        .into_any_element()
     }
 }
 

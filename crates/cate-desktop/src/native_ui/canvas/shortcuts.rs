@@ -1,8 +1,8 @@
 //! Runs the canvas actions of the shared registry from key presses.
 
-use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, ZOOM_STEP, tools::CanvasTool};
+use super::{KEYBOARD_CONTEXT, WorkspaceCanvas, ZOOM_STEP, camera::center_of, tools::CanvasTool};
 use crate::native_ui::shortcuts::canvas_action;
-use cate_desktop::{CanvasArrangement, CanvasDirection, CanvasViewport};
+use cate_desktop::{CanvasArrangement, CanvasDirection};
 use cate_model::{
     Canvas, Dock, NodeId, PanelId, PanelKind, Point, Rect, interaction::CanvasAction,
 };
@@ -154,64 +154,24 @@ impl WorkspaceCanvas {
         true
     }
 
-    /// Glides the camera one step, stacking from a running glide's target
-    /// so repeated presses do not chase it (legacy `panViewport`).
+    /// Moves the camera by screen points from where it is heading, so
+    /// repeated presses add up.
     fn pan(&mut self, x: f64, y: f64, window: &Window, cx: &mut Context<Self>) {
-        let basis = self.glide_basis();
-        let (width, height) = self.scene_dimensions(window);
-        if let Some(origin) = CanvasViewport::new(basis, self.zoom, width, height)
-            .and_then(|viewport| viewport.pan_by(Point { x: -x, y: -y }))
-            .and_then(|viewport| viewport.screen_to_canvas(Point { x: 0.0, y: 0.0 }))
-        {
-            self.glide_to(origin);
-            cx.notify();
-        }
-    }
-
-    /// Moves the camera so `point` is in the middle of the scene.
-    pub(super) fn center_camera(&mut self, point: Point, window: &Window) {
-        self.center_on(
-            Rect {
-                x: point.x,
-                y: point.y,
-                width: 0.0,
-                height: 0.0,
-            },
-            window,
-        );
-    }
-
-    pub(super) fn center_on(&mut self, rect: Rect, window: &Window) {
-        if let Some(origin) = self.centered_origin(rect, window) {
-            self.origin = origin;
-        }
-    }
-
-    /// Glides the camera to centre `rect` (legacy `navigateSelect`).
-    pub(super) fn glide_on(&mut self, rect: Rect, window: &Window) {
-        if let Some(origin) = self.centered_origin(rect, window) {
-            self.glide_to(origin);
-        }
-    }
-
-    /// Centres `rect` at the current zoom (legacy `focusAndCenter`).
-    pub(super) fn go_to_rect(&mut self, rect: Rect, window: &Window) {
-        if self.fitted {
-            self.glide_on(rect, window);
-        } else {
-            // A canvas not viewed yet has no place to glide from.
-            self.center_on(rect, window);
-            self.fitted = true;
-        }
-    }
-
-    fn centered_origin(&self, rect: Rect, window: &Window) -> Option<Point> {
-        let (width, height) = self.scene_dimensions(window);
-        let origin = Point {
-            x: rect.x + (rect.width - width / self.zoom) / 2.0,
-            y: rect.y + (rect.height - height / self.zoom) / 2.0,
+        let from = self.heading(window);
+        let center = Point {
+            x: from.center.x + x / from.zoom,
+            y: from.center.y + y / from.zoom,
         };
-        CanvasViewport::new(origin, self.zoom, width, height).map(|_| origin)
+        self.move_camera(Some(center), None, window);
+        cx.notify();
+    }
+
+    /// Centres `rect` at the zoom the camera is heading for. An open
+    /// placement picker keeps the spots it shows in view.
+    pub(super) fn go_to_rect(&mut self, rect: Rect, window: &Window) {
+        if !self.placement_waits() {
+            self.move_camera(Some(center_of(rect)), None, window);
+        }
     }
 
     fn navigate(&mut self, direction: CanvasDirection, window: &Window, cx: &mut Context<Self>) {
@@ -231,7 +191,7 @@ impl WorkspaceCanvas {
         };
         let next = next.clone();
         let rect = canvas.nodes[&next].rect;
-        self.glide_on(rect, window);
+        self.go_to_rect(rect, window);
         self.select_node(Some(next));
         self.dock_state.only_selected = true;
         cx.notify();
@@ -263,7 +223,7 @@ impl WorkspaceCanvas {
         };
         let next = ids[index].clone();
         let rect = canvas.nodes[&next].rect;
-        self.glide_on(rect, window);
+        self.go_to_rect(rect, window);
         self.go_to_node(&next);
         cx.notify();
     }

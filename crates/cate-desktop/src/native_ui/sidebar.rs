@@ -832,17 +832,13 @@ impl WorkspacesView {
                         focused: (workspace == folder)
                             .then(|| self.canvas.as_ref()?.1.read(cx).focused_panel())
                             .flatten(),
+                        renaming: (workspace == folder).then(|| self.card_rename()).flatten(),
                     })
                     .collect();
                 agent_threads::render(
                     &open,
                     &query,
-                    self.snapshot.ui_state.as_ref().is_some_and(|state| {
-                        state
-                            .sidebar_tree_collapsed
-                            .iter()
-                            .any(|key| key == ATTENTION_KEY)
-                    }),
+                    self.attention_collapsed(),
                     projects,
                     move |action, window, cx| {
                         let _ =
@@ -1015,7 +1011,7 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use agent_threads::{ThreadAction, ThreadPeek, ThreadSwitch};
+        use agent_threads::{CardAction, ThreadAction, ThreadPeek, ThreadSwitch};
         match &action {
             ThreadAction::Peek(workspace, panel) => {
                 self.thread_peek_end = None;
@@ -1041,7 +1037,11 @@ impl WorkspacesView {
                 ));
             }
             ThreadAction::EndPeek => {}
-            ThreadAction::Reveal(workspace, _) | ThreadAction::AgentSettings(workspace) => {
+            // The card may go away under the pointer, which then never leaves it.
+            ThreadAction::Menu(..) => self.end_thread_peek(cx),
+            ThreadAction::Reveal(workspace, _)
+            | ThreadAction::AgentSettings(workspace)
+            | ThreadAction::Card(workspace, ..) => {
                 // An explicit choice takes over the temporary presentation.
                 self.thread_navigation = None;
                 self.thread_peek_end = None;
@@ -1088,10 +1088,55 @@ impl WorkspacesView {
                 self.thread_switch = None;
                 self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
             }
+            ThreadAction::Menu(workspace, panel, at) => {
+                self.open_card_menu(&workspace, &panel, at, window, cx);
+            }
+            ThreadAction::Card(workspace, panel, action) => {
+                self.thread_switch = None;
+                match (action, &self.canvas) {
+                    (CardAction::Rename, _) => self.begin_panel_rename(&panel, true, window, cx),
+                    (CardAction::Close, Some((_, canvas))) => {
+                        canvas.update(cx, |canvas, cx| canvas.close_panels(&[panel], window, cx));
+                    }
+                    (CardAction::Review, _) => {
+                        // Where the review goes is picked around the panel.
+                        self.reveal_panel(&workspace, &panel, window, cx);
+                        if let Some((_, canvas)) = &self.canvas {
+                            canvas.update(cx, |canvas, cx| {
+                                canvas.review_agent_changes(&panel, window, cx);
+                            });
+                        }
+                    }
+                    (CardAction::Close, None) => {}
+                }
+            }
             ThreadAction::ToggleAttention => {
                 self.toggle_tree_collapsed(ATTENTION_KEY, cx);
             }
         }
+    }
+
+    fn attention_collapsed(&self) -> bool {
+        self.snapshot.ui_state.as_ref().is_some_and(|state| {
+            let mut collapsed = state.sidebar_tree_collapsed.iter();
+            collapsed.any(|key| key == ATTENTION_KEY)
+        })
+    }
+
+    /// Whether the sidebar shows the card of this thread.
+    pub(super) fn shows_card(
+        &self,
+        workspace: &DesktopWorkspace,
+        panel: &PanelId,
+        cx: &App,
+    ) -> bool {
+        let name = self.snapshot.history.name(workspace);
+        !self.sidebar_hidden
+            && !self.attention_collapsed()
+            && self.shown_workspace().is_some()
+            && self.threads.thread(workspace, panel).is_some_and(|thread| {
+                agent_threads::matches_search(&self.sidebar_query(cx), &[&thread.title, &name])
+            })
     }
 
     fn end_thread_peek(&mut self, cx: &mut Context<Self>) {

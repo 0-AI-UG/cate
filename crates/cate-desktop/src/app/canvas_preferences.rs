@@ -1,6 +1,10 @@
+use super::canvas_wallpaper;
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// The grid this device draws behind its canvases and Welcome page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,13 +16,16 @@ pub enum CanvasGridStyle {
     None,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 struct CanvasPreferences {
     snap_to_grid: bool,
     /// Legacy `placementPicker`: new panels wait for a picked spot.
     placement_picker: bool,
     grid_style: CanvasGridStyle,
+    /// The managed copy of the canvas wallpaper, by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wallpaper: Option<String>,
 }
 
 impl Default for CanvasPreferences {
@@ -27,6 +34,7 @@ impl Default for CanvasPreferences {
             snap_to_grid: false,
             placement_picker: true,
             grid_style: CanvasGridStyle::default(),
+            wallpaper: None,
         }
     }
 }
@@ -56,6 +64,27 @@ pub(super) fn grid_style(directory: &Path) -> io::Result<CanvasGridStyle> {
 
 pub(super) fn set_grid_style(directory: &Path, style: CanvasGridStyle) -> io::Result<()> {
     edit(directory, |preferences| preferences.grid_style = style)
+}
+
+/// The image file behind this device's canvases.
+pub(super) fn wallpaper(directory: &Path) -> io::Result<Option<PathBuf>> {
+    let name = load(directory)?.wallpaper;
+    Ok(name.and_then(|name| canvas_wallpaper::path(directory, &name)))
+}
+
+/// Uses a copy of the image at `source`, or none. Earlier copies go.
+pub(super) fn set_wallpaper(
+    directory: &Path,
+    source: Option<&Path>,
+) -> io::Result<Option<PathBuf>> {
+    let name = source
+        .map(|source| canvas_wallpaper::import(directory, source))
+        .transpose()?;
+    edit(directory, |preferences| {
+        preferences.wallpaper.clone_from(&name);
+    })?;
+    canvas_wallpaper::prune(directory, name.as_deref());
+    Ok(name.and_then(|name| canvas_wallpaper::path(directory, &name)))
 }
 
 pub(super) fn toggle_snapping(directory: &Path) -> io::Result<bool> {
@@ -153,6 +182,54 @@ mod tests {
         assert!(!placement_picker(root).unwrap());
         assert!(toggle_placement_picker(root).unwrap());
         assert!(!snapping(root).unwrap());
+    }
+
+    #[test]
+    fn a_wallpaper_is_a_private_copy_and_the_only_one_kept() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        let device = root.join("device");
+        fs::create_dir(&device).unwrap();
+        fs::set_permissions(&device, fs::Permissions::from_mode(0o700)).unwrap();
+        let source = |name: &str, bytes: &[u8]| {
+            fs::write(root.join(name), bytes).unwrap();
+            root.join(name)
+        };
+        assert_eq!(wallpaper(&device).unwrap(), None);
+        let hill = source("Hill.PNG", b"hill");
+        let copy = set_wallpaper(&device, Some(&hill)).unwrap().unwrap();
+        fs::remove_file(&hill).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"hill");
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(wallpaper(&device).unwrap(), Some(copy.clone()));
+
+        // A refused image leaves the wallpaper alone.
+        assert!(set_wallpaper(&device, Some(&source("notes.txt", b"text"))).is_err());
+        assert!(set_wallpaper(&device, Some(&root.join("missing.png"))).is_err());
+        assert_eq!(wallpaper(&device).unwrap(), Some(copy.clone()));
+        assert!(copy.exists());
+
+        let lake = set_wallpaper(&device, Some(&source("lake.webp", b"lake")));
+        let lake = lake.unwrap().unwrap();
+        assert!(lake.exists() && !copy.exists());
+        assert!(toggle_snapping(&device).unwrap());
+        assert_eq!(wallpaper(&device).unwrap(), Some(lake.clone()));
+        assert_eq!(set_wallpaper(&device, None).unwrap(), None);
+        assert_eq!(wallpaper(&device).unwrap(), None);
+        assert!(!lake.exists());
+    }
+
+    #[test]
+    fn an_edited_wallpaper_setting_names_no_file_elsewhere() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        for name in ["../secret.png", "/etc/hosts", "..", ""] {
+            let settings = serde_json::json!({ "wallpaper": name });
+            let path = root.join("canvas-settings.json");
+            fs::write(&path, settings.to_string()).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(wallpaper(root).unwrap(), None, "{name}");
+        }
     }
 
     #[test]

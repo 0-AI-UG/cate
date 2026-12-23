@@ -72,8 +72,9 @@ fn answer(request: DriverRequest) -> Answer {
             x,
             y,
             clicks,
+            command,
         } => find(window)
-            .and_then(|window| input::mouse(&window, phase, button, (x, y), clicks))
+            .and_then(|window| input::mouse(&window, phase, button, (x, y), clicks, command))
             .map(|()| DriverReply::Done),
         DriverRequest::Scroll {
             window,

@@ -175,7 +175,7 @@ impl WorkspaceCanvas {
         if self.gesture_active() {
             return;
         }
-        // A press takes the camera from a running glide or inertia.
+        // A press takes the camera from a running move or inertia.
         self.stop_camera();
         let Some(viewport) = self.viewport(window) else {
             return;
@@ -300,10 +300,11 @@ impl WorkspaceCanvas {
                         .record(point_of_pixels(event.position), std::time::Instant::now());
                 }
                 let delta = event.position - *start;
-                self.origin = Point {
+                let origin = Point {
                     x: origin.x - f64::from(delta.x.as_f32()) / self.zoom,
                     y: origin.y - f64::from(delta.y.as_f32()) / self.zoom,
                 };
+                self.set_camera(origin, self.zoom);
             }
             Some(BackgroundDrag::Corner { press, moved }) => {
                 if !*moved && distance(event.position, *press) < SPAWN_THRESHOLD {

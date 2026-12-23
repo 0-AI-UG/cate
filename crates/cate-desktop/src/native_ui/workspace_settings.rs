@@ -28,7 +28,6 @@ use gpui_kit::{
         Sizable,
         button::Button,
         input::{Input, InputState},
-        menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
     },
     div,
@@ -551,39 +550,31 @@ fn choice(
         .map_or(current.to_owned(), |(_, label)| (*label).to_owned());
     let entity = cx.entity().downgrade();
     let folder = folder.clone();
-    let current = current.to_owned();
-    Button::new(id)
-        .outline()
-        .small()
-        .label(shown)
-        .accessibility_label(label)
-        .disabled(screen.saving)
-        .icon(design::icon(design::Glyph::ChevronDown))
-        .dropdown_menu(move |mut menu, _, _| {
-            for (value, label) in choices {
-                let entity = entity.clone();
-                let folder = folder.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(*label)
-                        .checked(*value == current)
-                        .on_click(move |_, _, cx| {
-                            let _ = entity.update(cx, |view, cx| {
-                                send(
-                                    view,
-                                    &folder,
-                                    WorkspaceSettingsIntent::Set {
-                                        key,
-                                        value: json!(value),
-                                    },
-                                    cx,
-                                );
-                            });
-                        }),
+    design::select(
+        id,
+        label,
+        shown,
+        current.to_owned(),
+        choices
+            .iter()
+            .map(|(value, label)| ((*value).to_owned(), (*label).into()))
+            .collect(),
+        move |value, _, cx| {
+            let _ = entity.update(cx, |view, cx| {
+                send(
+                    view,
+                    &folder,
+                    WorkspaceSettingsIntent::Set {
+                        key,
+                        value: json!(value),
+                    },
+                    cx,
                 );
-            }
-            menu
-        })
-        .into_any_element()
+            });
+        },
+    )
+    .disabled(screen.saving)
+    .into_any_element()
 }
 
 #[cfg(test)]

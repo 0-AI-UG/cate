@@ -11,6 +11,7 @@ mod browser_session;
 mod browser_tabs;
 mod browser_traversal;
 mod canvas;
+mod canvas_wallpaper;
 mod cli_settings;
 mod connection_blocker;
 mod connection_problem;
@@ -535,6 +536,8 @@ struct WorkspacesView {
     sidebar_hidden: bool,
     sidebar_width: f32,
     panel_rename: Option<sidebar_menu::PanelRename>,
+    /// The agent card whose menu was opened last.
+    card_menu: Option<(DesktopWorkspace, cate_model::PanelId)>,
     palette: Option<palette::OpenPalette>,
     /// The shown workspace's recently opened files the palette lists.
     palette_recent: palette::RecentFiles,
@@ -593,6 +596,7 @@ struct WorkspacesView {
     blocker_details_open: bool,
     /// The imported theme whose Remove theme was pressed once (Appearance).
     theme_removal: Option<String>,
+    wallpaper: canvas_wallpaper::Wallpaper,
     /// While a workspace opens: the grace after which its status card shows
     /// (legacy `GRACE_MS`), and when the current open began.
     opening_grace: Option<Task<()>>,
@@ -823,6 +827,7 @@ impl WorkspacesView {
             settings_search: None,
             sidebar_hidden: false,
             panel_rename: None,
+            card_menu: None,
             sidebar_width,
             palette: None,
             palette_recent: palette::RecentFiles::default(),
@@ -862,6 +867,7 @@ impl WorkspacesView {
             workspace_picker_open: false,
             blocker_details_open: false,
             theme_removal: None,
+            wallpaper: Default::default(),
             opening_grace: None,
             opening_started: None,
             trust_question: None,
@@ -1199,6 +1205,7 @@ impl WorkspacesView {
         let snapping = self.snapshot.canvas_snapping;
         let placement_picker = self.snapshot.canvas_placement_picker;
         let grid_style = self.snapshot.canvas_grid_style;
+        let wallpaper = self.wallpaper(cx);
         let agents = Arc::clone(&self.snapshot.agents);
         let agent_activity = self.snapshot.agent_activity.clone();
         if let Screen::Workspace {
@@ -1229,6 +1236,7 @@ impl WorkspacesView {
                     );
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_wallpaper(wallpaper.as_ref(), cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
@@ -1273,6 +1281,7 @@ impl WorkspacesView {
                     }
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_wallpaper(wallpaper.as_ref(), cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
@@ -1436,6 +1445,7 @@ impl Render for WorkspacesView {
         self.watch_threads(cx);
         self.ensure_sidebar_search(window, cx);
         self.finish_thread_switch(window, cx);
+        self.close_with_card(window, cx);
         let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
             Some(page) => self.device_settings_content(page, window, cx),
             None => None,

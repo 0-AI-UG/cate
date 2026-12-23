@@ -9,13 +9,10 @@ use gpui_kit::{
     Window,
     component::{
         Sizable,
-        button::Button,
         input::{Input, InputEvent, InputState},
-        menu::{DropdownMenu, PopupMenuItem},
     },
     div,
     prelude::*,
-    px,
 };
 
 struct Installed(EditorPreferences);
@@ -135,31 +132,22 @@ impl WorkspacesView {
 
     fn editor_font_size_select(current: u8, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
-        Button::new("editor-font-size")
-            .outline()
-            .small()
-            .label(current.to_string())
-            .accessibility_label("Editor font size")
-            .icon(design::icon(design::Glyph::ChevronDown))
-            .dropdown_menu(move |mut menu, _, _| {
-                for size in EDITOR_FONT_SIZES {
-                    let entity = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(size.to_string())
-                            .checked(size == current)
-                            .on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |view, cx| {
-                                    view.change_editor_preferences(
-                                        |preferences| preferences.font_size = size,
-                                        cx,
-                                    )
-                                });
-                            }),
-                    );
-                }
-                menu.max_h(px(360.0)).scrollable(true)
-            })
-            .into_any_element()
+        design::select(
+            "editor-font-size",
+            "Editor font size",
+            current.to_string(),
+            current,
+            EDITOR_FONT_SIZES
+                .into_iter()
+                .map(|size| (size, size.to_string().into()))
+                .collect(),
+            move |size, _, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    view.change_editor_preferences(|preferences| preferences.font_size = size, cx)
+                });
+            },
+        )
+        .into_any_element()
     }
 }
 

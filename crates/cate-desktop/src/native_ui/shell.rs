@@ -146,7 +146,16 @@ impl SettingsPage {
             Self::Terminal => &["terminal", "scrollback", "history", "lines"],
             Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
             Self::General => &["general", "quit", "warn", "confirm"],
-            Self::Appearance => &["appearance", "theme", "dark", "light", "system", "colors"],
+            Self::Appearance => &[
+                "appearance",
+                "theme",
+                "dark",
+                "light",
+                "system",
+                "colors",
+                "canvas wallpaper",
+                "background",
+            ],
             Self::Notifications => &["notifications", "alerts", "unfocused"],
             Self::Editor => &["editor", "font", "size", "family", "monospace"],
             Self::Browser => &[

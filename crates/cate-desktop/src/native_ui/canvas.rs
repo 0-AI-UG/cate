@@ -19,8 +19,8 @@ use cate_protocol::{
 };
 use gpui_kit::{
     AccessibleAction, AnyElement, AnyView, ClickEvent, Context, Entity, FocusHandle, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
-    Subscription, Task, Window,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    RenderImage, Role, Subscription, Task, Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -135,6 +135,7 @@ pub(super) struct WorkspaceCanvas {
     dock_state: window_dock::DockState,
     snap_to_grid: bool,
     grid_style: cate_desktop::CanvasGridStyle,
+    wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
     /// The agent session a Review panel filters to once it lists it; the
@@ -268,6 +269,7 @@ impl WorkspaceCanvas {
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
             grid_style: Default::default(),
+            wallpaper: None,
             placement_picker: true,
             pending_review_source: None,
             pending_review_deadline: None,
@@ -463,10 +465,9 @@ impl WorkspaceCanvas {
         if self.canvas != canvas {
             // Each canvas keeps this client's camera.
             if let Some(previous) = self.canvas.take().filter(|_| self.fitted) {
-                self.dock_state
-                    .cameras
-                    .insert(previous, (self.origin, self.zoom));
+                self.dock_state.cameras.insert(previous, self.here());
             }
+            self.stop_camera();
             let camera = canvas
                 .as_ref()
                 .and_then(|canvas| self.dock_state.cameras.get(canvas).copied());
@@ -483,16 +484,11 @@ impl WorkspaceCanvas {
             self.terminal_ime.observe(None);
             self.clear_terminal_selection();
             match camera {
-                Some((origin, zoom)) => {
-                    self.origin = origin;
-                    self.zoom = zoom;
-                    self.fitted = true;
-                }
+                Some(place) => self.return_at_once(place),
                 // A canvas this client has not viewed starts from the
                 // initial camera, not the previous canvas's.
                 None => {
-                    self.origin = Point { x: 0.0, y: 0.0 };
-                    self.zoom = 1.0;
+                    self.set_camera(Point { x: 0.0, y: 0.0 }, 1.0);
                     self.fitted = false;
                 }
             }
@@ -593,6 +589,17 @@ impl WorkspaceCanvas {
         }
     }
 
+    pub(super) fn update_wallpaper(
+        &mut self,
+        image: Option<&Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.wallpaper.as_ref() != image {
+            self.wallpaper = image.cloned();
+            cx.notify();
+        }
+    }
+
     pub fn update_snapping(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.snap_to_grid != enabled {
             self.snap_to_grid = enabled;
@@ -642,10 +649,6 @@ impl WorkspaceCanvas {
         let Some(corners) = self.canvas().and_then(canvas_bounds) else {
             return;
         };
-        self.fit_rect(window, corners);
-    }
-
-    fn fit_rect(&mut self, window: &Window, corners: Rect) {
         let (width, height) = self.scene_dimensions(window);
         let available_width = (width - 2.0 * MARGIN).max(1.0);
         let available_height = (height - 2.0 * MARGIN).max(1.0);
@@ -657,9 +660,7 @@ impl WorkspaceCanvas {
             y: corners.y + (corners.height - height / zoom) / 2.0,
         };
         if CanvasViewport::new(origin, zoom, width, height).is_some() {
-            self.origin = origin;
-            self.zoom = zoom;
-            self.fitted = true;
+            self.set_camera(origin, zoom);
         }
     }
 
@@ -1277,18 +1278,17 @@ impl WorkspaceCanvas {
             .is_ok()
     }
 
-    /// Steps from the zoom shown now, also while one is easing (legacy).
+    /// Steps from where the zoom is heading, so quick steps add up.
     fn zoom_by(&mut self, step: f64, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_zoom(self.zoom + step, window, cx);
+        self.set_zoom(self.heading(window).zoom + step, window, cx);
     }
 
-    /// Eases the zoom to `zoom` around the scene centre, like legacy
-    /// `animateZoomTo`.
+    /// Moves to `zoom` around the scene centre.
     fn set_zoom(&mut self, zoom: f64, window: &mut Window, cx: &mut Context<Self>) {
         if self.gesture_active() || self.viewport(window).is_none() {
             return;
         }
-        self.animate_zoom(zoom, window);
+        self.move_camera(None, Some(zoom), window);
         cx.notify();
     }
 }
@@ -1426,6 +1426,7 @@ impl WorkspaceCanvas {
             .overflow_hidden()
             .bg(cx.cate().app.canvas)
             .child(self.measure_scene())
+            .children(self.wallpaper.as_ref().map(super::canvas_wallpaper::layer))
             .children(grid::render(
                 self.origin,
                 self.zoom,

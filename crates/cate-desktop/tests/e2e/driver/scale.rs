@@ -34,7 +34,9 @@ fn tab_bars_and_minimap_follow_the_interface_size() {
         app.wait_for("the canvas to move", |app| {
             let terminal = app.find("AXButton", "Focus terminal")?;
             Some(body.x - terminal.x).filter(|moved| *moved > 100.0)
-        })
+        });
+        let (center, _) = app.standing_still("AXButton", "Focus terminal");
+        body.center().0 - center
     });
     // The taller tab bar leaves a slightly lower canvas to fit in the map.
     assert!(

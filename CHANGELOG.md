@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
+- The Rust desktop shows a wallpaper behind the canvas: choose an own image in Settings > Appearance. Cate keeps a private copy, and the picture stays still while the canvas pans and zooms.
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 
 - Settings › Availability in the Rust desktop names the computer the workspace runs on. On a server that does not sleep, it recommends keeping the workspace available and says nothing about staying awake.
@@ -312,9 +314,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- The Rust desktop's canvas moves in one motion: revealing a panel, zooming, fitting, the minimap and the placement picker pan and zoom together, a new target bends the running motion, quick zoom and pan steps add up, and a gesture stops it. A new panel is centred at the zoom you have, and a canvas behind another tab opens where it was sent.
+
+- Lists of values in the Rust desktop's settings and the Browser menu are Cate's own menu: the current value is marked and active when the list opens, and arrow keys, Home, End, Enter and 1 to 9 work as in every other menu. The Browser's Viewport choices are a submenu.
+
 - `docs/architecture.md` is short and says only where code belongs in the Rust workspace and which rules always hold. Tests define what Cate does. The other design and status documents are gone; setup, debugging and release steps are in `CONTRIBUTING.md`, and the retained licence texts are in `licenses/`. A test keeps it that way.
 
 ### Fixed
+
+- Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.
+
+- The panels connected to a terminal scroll sideways in its footer in the Rust desktop when they do not fit, with a plain mouse wheel too. Before, their names were cut short to fit.
 
 - Saving, pairing and updating in the Rust desktop no longer fail now and then because another program was starting at that moment.
 

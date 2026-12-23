@@ -300,7 +300,11 @@ fn inertial_canvas_pan_updates_browser_hits_through_the_last_frame() {
     let mut prior_x = node.x;
     for frame in 1..=34 {
         let running;
-        (camera, running) = motion.step(camera, release + Duration::from_millis(frame * 16));
+        (camera, running) = motion.step(
+            camera,
+            (400.0, 250.0),
+            release + Duration::from_millis(frame * 16),
+        );
         let viewport = CanvasViewport::new(camera.origin, camera.zoom, 400.0, 250.0).unwrap();
         let rect = scene_rect(viewport, node, 400.0, 250.0).unwrap();
         assert_eq!(

@@ -44561,9 +44561,8 @@
             "line": 155,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
-          "test": "a_delayed_first_camera_frame_cannot_override_a_new_pan_after_idle",
-          "gap": "canvas-delayed-motion-overrides-fresh-pan"
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_gesture_ends_the_move_under_way"
         },
         {
           "source": {
@@ -44687,8 +44686,8 @@
           "test": "viewport_keeps_the_canvas_point_under_the_zoom_anchor"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
-          "test": "another_camera_move_ends_the_motion"
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_gesture_ends_the_move_under_way"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",

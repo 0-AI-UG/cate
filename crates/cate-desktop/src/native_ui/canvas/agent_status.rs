@@ -18,15 +18,15 @@ use cate_model::{
 };
 use cate_protocol::terminal_rpc::SessionId;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, IntoElement, MouseDownEvent, Pixels, Point, Role,
-    Window,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, Hsla, IntoElement, MouseDownEvent,
+    Pixels, Point, Role, ScrollHandle, SharedString, Window, canvas,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
     },
-    div, img,
+    div, fill, img, linear_color_stop, linear_gradient, point,
     prelude::*,
-    pulsating_between,
+    pulsating_between, px, size,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -94,6 +94,71 @@ fn pending_review(
         PendingReview::Failed
     } else {
         PendingReview::Waiting
+    }
+}
+
+/// The width over which a cut-off edge fades out.
+const FADE: f32 = 28.0;
+
+/// A row that scrolls sideways when it does not fit, also with a plain wheel.
+/// Instead of a scrollbar, an edge that hides more fades into `surface`.
+#[derive(IntoElement)]
+struct SideScroll {
+    id: SharedString,
+    surface: Hsla,
+    children: Vec<AnyElement>,
+}
+
+impl SideScroll {
+    fn new(id: impl Into<SharedString>, surface: Hsla) -> Self {
+        Self {
+            id: id.into(),
+            surface,
+            children: Vec::new(),
+        }
+    }
+}
+
+impl RenderOnce for SideScroll {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = window.use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new());
+        let scroll = scroll.read(cx).clone();
+        let (position, surface) = (scroll.clone(), self.surface);
+        let fades = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let hidden = -position.offset().x;
+                let width = ui_px(FADE)
+                    .to_pixels(window.rem_size())
+                    .min(bounds.size.width);
+                let mut fade = |x, from, to| {
+                    let edge = Bounds::new(point(x, bounds.top()), size(width, bounds.size.height));
+                    let stop = |alpha, at| linear_color_stop(surface.opacity(alpha), at);
+                    let shade = linear_gradient(90.0, stop(from, 0.0), stop(to, 1.0));
+                    window.paint_quad(fill(edge, shade));
+                };
+                if hidden > px(0.5) {
+                    fade(bounds.left(), 1.0, 0.0);
+                }
+                if position.max_offset().x - hidden > px(0.5) {
+                    fade(bounds.right() - width, 0.0, 1.0);
+                }
+            },
+        );
+        div()
+            .relative()
+            .min_w_0()
+            .child(
+                div()
+                    .id(self.id)
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .overflow_x_scroll()
+                    .track_scroll(&scroll)
+                    .children(self.children),
+            )
+            .child(fades.absolute().inset_0())
     }
 }
 
@@ -222,6 +287,7 @@ impl WorkspaceCanvas {
                         },
                     )),
             );
+            let mut panels = SideScroll::new(format!("agent-status-panels-{id}"), theme.surface[1]);
             for target in &connected {
                 let Some(record) = self.document.panels.get(target) else {
                     continue;
@@ -240,9 +306,9 @@ impl WorkspaceCanvas {
                 });
                 let (owner, menu) = (panel.clone(), target.clone());
                 let inserted = reference.clone();
-                line = line.child(
+                panels.children.push(
                     div()
-                        .min_w_0()
+                        .flex_none()
                         .max_w(ui_px(160.0))
                         .on_mouse_down(
                             gpui_kit::MouseButton::Right,
@@ -273,9 +339,11 @@ impl WorkspaceCanvas {
                                     view.insert_panel_reference(panel, cursor, text);
                                 }
                             },
-                        )),
+                        ))
+                        .into_any_element(),
                 );
             }
+            line = line.child(panels);
         }
         line = line.child(div().flex_1());
         if let Some((label, tooltip)) = hooks {
@@ -527,6 +595,29 @@ impl WorkspaceCanvas {
             panel: panel.clone(),
             mode,
         });
+    }
+
+    /// Opens Review on what the agent of `panel` changed.
+    pub(in crate::native_ui) fn review_agent_changes(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.agent_activity.as_deref();
+        let session = entries.and_then(|activity| {
+            let mut entries = activity.activity.entries.iter();
+            Some(
+                entries
+                    .find(|entry| entry.session.panel == *panel)?
+                    .session
+                    .clone(),
+            )
+        });
+        if let Some(session) = session {
+            self.agent_changes_failed = None;
+            self.open_agent_changes(session, window, cx);
+        }
     }
 
     fn open_agent_changes(

@@ -3,10 +3,11 @@
 //! Down move, Home and End jump, Enter picks, 1 to 9 pick a row, Right opens
 //! a submenu, Left leaves it, Escape and Tab close. A row names the action it
 //! runs to show that action's current key. An open menu takes new content
-//! through `update_menu`. A window root draws `layer`.
+//! through `update_menu`. A window root draws `layer`. `select` is the button
+//! of a setting with a list of values (Electron `DropdownSelect`).
 
 use super::{
-    ActiveCateTheme, Glyph, icon,
+    ActiveCateTheme, Glyph, button, icon,
     list_nav::{ListKey, ListNav},
     metrics::ROW_HEIGHT,
     ui_px,
@@ -15,8 +16,9 @@ use crate::native_ui::on_press;
 use gpui_kit::{
     Action, Anchor, AnyElement, App, AsKeystroke, Bounds, Context, Entity, EntityId, FocusHandle,
     Global, Image, KeyBinding, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, NoAction,
-    Pixels, Point, Role, SharedString, Subscription, Toggled, Window, WindowId, anchored,
-    base::{Button, Selectable},
+    Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Toggled, Window, WindowId,
+    anchored,
+    base::{Button, Disableable, Selectable},
     canvas,
     component::{Sizable, button::Button as StyledButton, kbd::Kbd, tooltip::Tooltip},
     deferred, div, img, point,
@@ -27,6 +29,8 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 const MIN_WIDTH: f32 = 200.0;
 const MAX_WIDTH: f32 = 320.0;
+/// Of a list of values, which scrolls beyond it.
+const SELECT_HEIGHT: f32 = 240.0;
 /// Kept free around a menu.
 const MARGIN: f32 = 8.0;
 /// An icon before a row's label.
@@ -52,7 +56,11 @@ enum Does {
     Open(Vec<Vec<MenuRow>>),
     /// Text between the rows, which no key or pointer reaches.
     Note,
+    /// Content with controls of its own, which keep their keys.
+    Control(Rc<Draw>),
 }
+
+type Draw = dyn Fn(&mut Window, &mut App) -> AnyElement;
 
 pub(in crate::native_ui) struct MenuRow {
     id: SharedString,
@@ -113,6 +121,16 @@ impl MenuRow {
     pub fn note(label: impl Into<SharedString>) -> Self {
         let label: SharedString = label.into();
         Self::of(label.clone(), label, Does::Note).enabled(false)
+    }
+
+    /// What `draw` returns, such as a stepper or text fields. The list's keys
+    /// pass it by, and using it leaves the menu open.
+    pub fn control(
+        id: impl Into<SharedString>,
+        draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        let id: SharedString = id.into();
+        Self::of(id.clone(), id, Does::Control(Rc::new(draw))).enabled(false)
     }
 
     fn of(id: SharedString, label: SharedString, does: Does) -> Self {
@@ -218,6 +236,9 @@ pub(in crate::native_ui) struct MenuButton {
     label: SharedString,
     at: fn(Bounds<Pixels>) -> At,
     rows: Rc<Rows>,
+    disabled: bool,
+    /// It shows one of its rows, the checked one.
+    select: bool,
 }
 
 impl MenuButton {
@@ -235,7 +256,14 @@ impl MenuButton {
             label: label.into(),
             at: At::Button,
             rows: Rc::new(rows),
+            disabled: false,
+            select: false,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Lines the menu up with the button's left edge.
@@ -245,27 +273,79 @@ impl MenuButton {
     }
 }
 
+/// A button that shows a setting's value and lists the `options` under itself.
+/// `shown` is what it says now; the option equal to `current` is marked and
+/// active when the list opens.
+pub(in crate::native_ui) fn select<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    shown: impl Into<SharedString>,
+    current: T,
+    options: Vec<(T, SharedString)>,
+    pick: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> MenuButton {
+    let name = name.into();
+    let button = button(id, shown)
+        .accessibility_label(name.clone())
+        .child(icon(Glyph::ChevronDown).xsmall());
+    let pick = Rc::new(pick);
+    let mut select = MenuButton::new(button, format!("{id}-menu"), name, move |_, _| {
+        let rows = options.iter().enumerate().map(|(index, (value, label))| {
+            let (value, pick) = (value.clone(), Rc::clone(&pick));
+            let checked = value == current;
+            MenuRow::new(
+                format!("{id}-{index}"),
+                label.clone(),
+                move |_, window, cx| pick(value.clone(), window, cx),
+            )
+            .checked(checked)
+        });
+        vec![rows.collect()]
+    })
+    .start();
+    select.select = true;
+    select
+}
+
 impl RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = menu_shows(&self.id, window, cx);
         let place = Rc::new(Cell::new(Bounds::default()));
         let drawn = Rc::clone(&place);
-        let button = self.button.when(open, |button| button.selected(true));
-        let press = move |window: &mut Window, cx: &mut App| {
+        let (disabled, select) = (self.disabled, self.select);
+        let button = self
+            .button
+            .disabled(disabled)
+            .when(open, |button| button.selected(true));
+        let press = Rc::new(move |window: &mut Window, cx: &mut App| {
             cx.stop_propagation();
+            if disabled {
+                return;
+            }
             let menu = Menu {
                 id: self.id.clone(),
                 label: self.label.clone(),
                 groups: (self.rows)(window, cx),
                 at: (self.at)(place.get()),
             };
-            show_menu(menu, window, cx);
-        };
-        div().relative().child(on_press(button, press)).child(
-            canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
-                .absolute()
-                .inset_0(),
-        )
+            open_menu(menu, None, select, window, cx);
+        });
+        let down = Rc::clone(&press);
+        div()
+            .relative()
+            .when(select, |button| {
+                button.on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == "down" && !event.keystroke.modifiers.modified() {
+                        down(window, cx);
+                    }
+                })
+            })
+            .child(on_press(button, move |window, cx| press(window, cx)))
+            .child(
+                canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
     }
 }
 
@@ -299,7 +379,7 @@ pub(in crate::native_ui) fn install_menus(cx: &mut App) {
 
 /// Opens `menu` in this window in place of the one open there.
 pub(in crate::native_ui) fn show_menu(menu: Menu, window: &mut Window, cx: &mut App) {
-    open_menu(menu, None, window, cx);
+    open_menu(menu, None, false, window, cx);
 }
 
 /// Like `show_menu`, for a flyout that closes again once the pointer has left
@@ -310,10 +390,10 @@ pub(in crate::native_ui) fn show_flyout(
     window: &mut Window,
     cx: &mut App,
 ) {
-    open_menu(menu, Some(Rc::new(hover)), window, cx);
+    open_menu(menu, Some(Rc::new(hover)), false, window, cx);
 }
 
-fn open_menu(menu: Menu, hover: Option<Hover>, window: &mut Window, cx: &mut App) {
+fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window, cx: &mut App) {
     let toggled =
         menu.at.button().is_some() && open_in(window, cx).is_some_and(|open| open.at == menu.at);
     close_menu(window, cx);
@@ -328,6 +408,12 @@ fn open_menu(menu: Menu, hover: Option<Hover>, window: &mut Window, cx: &mut App
         list.in_row = matches!(at, At::AboveInRow(_));
         if list.in_row {
             list.nav.active = list.rows.iter().position(|row| row.enabled);
+        }
+        if select {
+            list.max_height = Some(SELECT_HEIGHT);
+            let current = list.rows.iter().position(|row| row.checked == Some(true));
+            list.nav.active = current.or(Some(0));
+            list.show_active();
         }
         list
     });
@@ -459,6 +545,8 @@ struct MenuList {
     hover: Option<Hover>,
     /// Its rows are icons side by side.
     in_row: bool,
+    max_height: Option<f32>,
+    scroll: ScrollHandle,
     _leaves: Subscription,
 }
 
@@ -505,6 +593,8 @@ impl MenuList {
             bounds: Rc::default(),
             hover: None,
             in_row: false,
+            max_height: None,
+            scroll: ScrollHandle::new(),
             _leaves: leaves,
         }
     }
@@ -539,11 +629,20 @@ impl MenuList {
     }
 
     fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window)
+        self.focus.contains_focused(window, cx)
             || self
                 .sub
                 .as_ref()
                 .is_some_and(|(_, sub)| sub.read(cx).has_focus(window, cx))
+    }
+
+    /// Scrolls the active row into view. The list's children are its bounds,
+    /// then the rows with a line before each group.
+    fn show_active(&self) {
+        if let Some(active) = self.nav.active {
+            let lines = self.starts.iter().filter(|start| **start <= active).count();
+            self.scroll.scroll_to_item(1 + active + lines);
+        }
     }
 
     fn covers(&self, at: Point<Pixels>, cx: &App) -> bool {
@@ -635,8 +734,13 @@ impl MenuList {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let closes = matches!(event.keystroke.key.as_str(), "escape" | "tab");
+        // A field in a row keeps its other keys.
+        if !closes && !self.focus.is_focused(window) {
+            return;
+        }
         cx.stop_propagation();
-        if matches!(event.keystroke.key.as_str(), "escape" | "tab") {
+        if closes {
             let root = open_in(window, cx).map(|open| open.list.entity_id());
             if let Some(root) = root {
                 close_later(root, window, cx);
@@ -656,6 +760,7 @@ impl MenuList {
         match self.nav.key(&keystroke, &enabled) {
             Some(ListKey::Moved) => {
                 self.close_sub(cx);
+                self.show_active();
                 cx.notify();
             }
             Some(ListKey::Pick(index)) => self.pick(index, window, cx),
@@ -707,6 +812,21 @@ impl Render for MenuList {
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(theme.text_muted)
                         .child(row.label.clone())
+                        .into_any_element(),
+                );
+                continue;
+            }
+            if let Does::Control(draw) = &row.does {
+                let draw = Rc::clone(draw);
+                rows.push(
+                    div()
+                        .id(row.id.clone())
+                        .flex_none()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(theme.text_primary)
+                        .child(draw(window, cx))
                         .into_any_element(),
                 );
                 continue;
@@ -816,7 +936,9 @@ impl Render for MenuList {
             .when(!self.in_row, |list| list.min_w(ui_px(MIN_WIDTH)))
             .max_w(ui_px(MAX_WIDTH))
             .max_h(window.viewport_size().height - px(2.0 * MARGIN))
+            .when_some(self.max_height, |list, height| list.max_h(ui_px(height)))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .occlude()
             .flex()
             .when(!self.in_row, |list| list.flex_col())
@@ -848,5 +970,37 @@ impl Render for MenuList {
                     .size_full(),
             )
             .children(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    fn library_menus(folder: &Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                library_menus(&path, found);
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                let code = fs::read_to_string(&path).unwrap();
+                for name in ["dropdown_", "Popup", ".context_"] {
+                    let menu = [name, if name == "Popup" { "Menu" } else { "menu" }].concat();
+                    if code.contains(&menu) {
+                        found.push(format!("{}: {menu}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_menu_is_cates_own_and_none_is_the_ui_librarys() {
+        let mut found = Vec::new();
+        library_menus(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut found,
+        );
+        assert!(found.is_empty(), "use show_menu or select: {found:#?}");
     }
 }

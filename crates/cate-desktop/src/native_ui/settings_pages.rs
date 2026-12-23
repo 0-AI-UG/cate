@@ -18,12 +18,10 @@ use gpui_kit::{
         ActiveTheme, Disableable, Selectable, Sizable,
         button::{Button, ButtonVariants},
         kbd::Kbd,
-        menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
     },
     div,
     prelude::*,
-    px,
 };
 
 /// Two overlapping swatches standing for a theme (legacy `OrbPair`).
@@ -180,36 +178,32 @@ impl WorkspacesView {
             .find(|theme| theme.id == current)
             .map_or_else(|| current.to_owned(), |theme| theme.name.clone());
         let entity = cx.entity().downgrade();
-        let current = current.to_owned();
-        Button::new(id)
-            .outline()
-            .small()
-            .label(name)
-            .icon(design::icon(design::Glyph::ChevronDown))
-            .dropdown_menu(move |mut menu, _, _| {
-                for theme in &themes {
-                    let entity = entity.clone();
-                    let id = theme.id.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(theme.name.clone())
-                            .checked(theme.id == current)
-                            .on_click(move |_, window, cx| {
-                                let id = id.clone();
-                                let _ = entity.update(cx, |view, cx| {
-                                    let mut choice = design::selected(cx);
-                                    if dark {
-                                        choice.system_dark = id;
-                                    } else {
-                                        choice.system_light = id;
-                                    }
-                                    view.choose_theme(choice, window, cx);
-                                });
-                            }),
-                    );
-                }
-                menu.max_h(px(360.0)).scrollable(true)
-            })
-            .into_any_element()
+        design::select(
+            id,
+            if dark {
+                "Dark appearance"
+            } else {
+                "Light appearance"
+            },
+            name,
+            current.to_owned(),
+            themes
+                .into_iter()
+                .map(|theme| (theme.id.clone(), theme.name.clone().into()))
+                .collect(),
+            move |id, window, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    let mut choice = design::selected(cx);
+                    if dark {
+                        choice.system_dark = id;
+                    } else {
+                        choice.system_light = id;
+                    }
+                    view.choose_theme(choice, window, cx);
+                });
+            },
+        )
+        .into_any_element()
     }
 
     /// This device's interface size (legacy `uiScale`).
@@ -217,30 +211,21 @@ impl WorkspacesView {
         const CHOICES: [f64; 6] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
         let percent = |scale: f64| format!("{}%", (scale * 100.0).round());
         let entity = cx.entity().downgrade();
-        Button::new("appearance-ui-scale")
-            .outline()
-            .small()
-            .label(percent(current))
-            .accessibility_label("Interface size")
-            .icon(design::icon(design::Glyph::ChevronDown))
-            .dropdown_menu(move |mut menu, _, _| {
-                for scale in CHOICES {
-                    let entity = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(percent(scale))
-                            .checked((scale - current).abs() < f64::EPSILON)
-                            .on_click(move |_, window, cx| {
-                                let _ = entity.update(cx, |view, cx| {
-                                    let mut choice = design::selected(cx);
-                                    choice.ui_scale = scale;
-                                    view.choose_theme(choice, window, cx);
-                                });
-                            }),
-                    );
-                }
-                menu
-            })
-            .into_any_element()
+        design::select(
+            "appearance-ui-scale",
+            "Interface size",
+            percent(current),
+            current,
+            CHOICES.map(|scale| (scale, percent(scale).into())).into(),
+            move |scale, window, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    let mut choice = design::selected(cx);
+                    choice.ui_scale = scale;
+                    view.choose_theme(choice, window, cx);
+                });
+            },
+        )
+        .into_any_element()
     }
 
     /// Asks for a theme JSON file and adds its themes to this device
@@ -410,6 +395,7 @@ impl WorkspacesView {
                     cx,
                 ))
             })
+            .child(self.wallpaper_setting(cx))
             .into_any_element()
     }
 
@@ -493,28 +479,19 @@ impl WorkspacesView {
             CanvasGridStyle::None => "None",
         };
         let entity = cx.weak_entity();
-        Button::new("canvas-grid-style")
-            .outline()
-            .small()
-            .label(label(current))
-            .accessibility_label("Grid style")
-            .icon(design::icon(design::Glyph::ChevronDown))
-            .dropdown_menu(move |mut menu, _, _| {
-                for style in options {
-                    let entity = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label(style))
-                            .checked(style == current)
-                            .on_click(move |_, _, cx| {
-                                let _ = entity.update(cx, |view, cx| {
-                                    view.request(Request::SetCanvasGridStyle(style), cx);
-                                });
-                            }),
-                    );
-                }
-                menu
-            })
-            .into_any_element()
+        design::select(
+            "canvas-grid-style",
+            "Grid style",
+            label(current),
+            current,
+            options.map(|style| (style, label(style).into())).into(),
+            move |style, _, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    view.request(Request::SetCanvasGridStyle(style), cx);
+                });
+            },
+        )
+        .into_any_element()
     }
 
     /// The Notifications page: this device's notification preferences.

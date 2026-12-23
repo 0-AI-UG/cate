@@ -48,6 +48,8 @@ pub enum DriverRequest {
         x: f64,
         y: f64,
         clicks: isize,
+        /// With the Command key held.
+        command: bool,
     },
     Scroll {
         window: isize,

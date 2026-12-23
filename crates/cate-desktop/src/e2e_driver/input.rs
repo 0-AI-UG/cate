@@ -77,6 +77,7 @@ pub(super) fn mouse(
     button: MouseButton,
     (x, y): (f64, f64),
     clicks: isize,
+    command: bool,
 ) -> Result<(), String> {
     let kind = match (phase, button) {
         (MousePhase::Move, _) => NSEventType::MouseMoved,
@@ -93,11 +94,16 @@ pub(super) fn mouse(
     } else {
         0.0
     };
+    let modifiers = if command {
+        NSEventModifierFlags::Command
+    } else {
+        NSEventModifierFlags::empty()
+    };
     // SAFETY: The standard constructor for a mouse event.
     let event: Option<Retained<NSEvent>> = unsafe {
         msg_send![class!(NSEvent), mouseEventWithType: kind,
             location: location,
-            modifierFlags: NSEventModifierFlags::empty(),
+            modifierFlags: modifiers,
             timestamp: now(),
             windowNumber: window.windowNumber(),
             context: std::ptr::null_mut::<AnyObject>(),
@@ -232,6 +238,7 @@ fn named(key: &str) -> Option<(u16, u64)> {
         "tab" => (48, 0),
         "space" => (49, 0),
         "backspace" => (51, 0),
+        "delete" => (117, FUNCTION),
         "escape" => (53, 0),
         "left" => (123, FUNCTION),
         "right" => (124, FUNCTION),
