@@ -182,6 +182,16 @@ impl Queue {
             .any(|item| item.state != PromptState::Failed)
     }
 
+    /// Whether the next prompt is being sent to the agent, or will be at once
+    /// when `ready`: the turn it starts, or its failure, is still to come.
+    pub(super) fn sending(&self, ready: bool) -> bool {
+        self.items.first().is_some_and(|head| match head.state {
+            PromptState::Queued => ready,
+            PromptState::Sending | PromptState::AwaitingConsumption => true,
+            PromptState::Failed => false,
+        })
+    }
+
     /// Whether the queue can hold `text`, next to the prompts other than
     /// `replaced`: every client gets the whole queue in one message.
     fn holds(&self, text: &str, replaced: Option<u64>) -> bool {
@@ -1102,7 +1112,9 @@ mod tests {
         queue.delivery = Some(Delivery::Submitted {
             deadline: Instant::now(),
         });
+        assert!(queue.sending(true) && !queue.sending(false));
         queue.state(PromptState::AwaitingConsumption);
+        assert!(queue.sending(false));
 
         assert!(matches!(
             change(&mut queue, PromptAction::Withdraw { id: first }),
@@ -1119,6 +1131,8 @@ mod tests {
         assert_eq!(queue.items[0].state, PromptState::Failed);
         assert_eq!(queue.items[1].state, PromptState::Queued);
         assert!(!queue.blocks_input());
+        // The agent shows as waiting again, whatever is queued behind it.
+        assert!(!queue.sending(true));
         let after = change(&mut queue, PromptAction::Withdraw { id: first }).unwrap();
         assert_eq!(after.prompts.len(), 1);
         assert_eq!(after.prompts[0].id, last);

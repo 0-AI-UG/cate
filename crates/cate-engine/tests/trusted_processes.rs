@@ -5285,27 +5285,26 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         )
         .await
         .unwrap();
-        let Reply::Ok(value) = timeout(Duration::from_secs(3), workspace_peer.receive(pending))
-            .await
-            .unwrap()
-        else {
-            panic!("settled activity unavailable")
-        };
-        let settled = agent::PollActivity::decode_output(value).unwrap();
-        assert_eq!(settled.entries[0].status, AgentStatus::Idle);
-        assert_eq!(
-            settled.turn_completions,
-            [agent::AgentTurnCompletion {
-                terminal: conversation.terminal.clone(),
-                sequence: 1,
-            }]
-        );
         timeout(
             Duration::from_secs(5),
             ready(&workspace.join("agent-delivered")),
         )
         .await
         .unwrap();
+        // The next prompt is being sent: no client sees the wait between the
+        // two turns.
+        assert!(
+            timeout(Duration::from_millis(500), workspace_peer.receive(pending))
+                .await
+                .is_err(),
+            "an agent showed as waiting while its prompt was being sent"
+        );
+        let Reply::Ok(value) = workspace_peer.call::<agent::Activity>(&()).await else {
+            panic!("activity unavailable while a prompt is being sent")
+        };
+        let sending = agent::Activity::decode_output(value).unwrap();
+        assert_eq!(sending.entries[0].status, AgentStatus::Running);
+        assert!(sending.turn_completions.is_empty());
         let Reply::Ok(value) =
             caller_terminal::<agent::Prompts>(&mut workspace_peer, &session).await
         else {

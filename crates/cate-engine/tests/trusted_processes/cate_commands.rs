@@ -189,7 +189,8 @@ fn an_agent_run_outside_the_checkout_is_told_apart_and_gets_no_prompt() {
         // In a folder of the checkout it is not outside.
         let inside = format!("cd '{}/inside' && codex", workspace.root.display());
         workspace.enter(&inside).await;
-        sleep(Duration::from_secs(3)).await;
+        // One scan later at the latest.
+        sleep(Duration::from_secs(6)).await;
         let listed = workspace.ok(&list).await;
         assert!(!listed.contains("agent-outside-workspace"), "{listed}");
     });
