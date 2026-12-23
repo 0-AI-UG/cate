@@ -346,12 +346,12 @@ impl WorkspaceCanvas {
             match change_file(&view, &panel, &path, cx).await {
                 Ok(()) if line.is_some() => {
                     let _ = view.update(cx, |view, _| {
-                        view.requests.try_send(Request::RevealCanvasFile {
+                        drop(view.requests.try_send(Request::RevealCanvasFile {
                             folder: view.folder.clone(),
                             panel,
                             path,
                             line,
-                        })
+                        }));
                     });
                 }
                 Ok(()) => {}
