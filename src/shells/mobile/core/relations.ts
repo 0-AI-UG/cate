@@ -41,7 +41,7 @@ export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, en
     execution: role?.execution === true,
     contextMode,
     contextModeLabel: CONTEXT_MODE_LABELS[contextMode],
-    connected: flowSources(flow('in'), flowDocument(doc)).map(({ end, name, direct }): MobileConnected => ({ end, title: name, direct })),
+    connected: flowSources(flow('in'), flowDocument(doc)).map(({ end, name, direct, shared }): MobileConnected => ({ end, title: name, direct, shared })),
     flowsTo: flowPanels(flow('out'), doc.panels).map((panel) => panel.id),
   }
 }

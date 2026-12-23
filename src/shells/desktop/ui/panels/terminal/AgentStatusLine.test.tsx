@@ -205,3 +205,17 @@ it('shows a connected skill and inserts a reference to it', () => {
   act(() => chip.click())
   expect(pasteReference).toHaveBeenCalledWith('ws', 'term', 'the skill "pdf" (.cate/skills/pdf/SKILL.md) ')
 })
+
+it('says that disconnecting a skill of a list takes the whole list', async () => {
+  emit(agent)
+  const R = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  act(() => {
+    documentStore().propose({ kind: 'batch', changes: [
+      { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
+      { kind: 'addSkill', canvasId: 'c', skill: { id: 's', names: ['pdf', 'docx'], rect: R } },
+      { kind: 'addRelation', relation: { id: 'line', from: { kind: 'skill', id: 's' }, to: { kind: 'panel', id: 'term' } } },
+    ] })
+  })
+  await rightClick(button('Insert reference to skill docx')!)
+  expect(showContextMenu.mock.lastCall![0]).toContainEqual({ id: 'disconnect', label: 'Disconnect the Whole List' })
+})

@@ -13,7 +13,7 @@
 //
 // A list with a name to type (Save As) keeps focus on the list, so its
 // digits work from the start, and names that field in `typeInto`: a
-// printable key or Backspace on the list moves focus there, where the key
+// printable key, Backspace or a paste on the list moves focus there, where it
 // lands, and ↑/↓ in it hand focus back to the list.
 
 import { useEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type RefObject } from 'react'
@@ -212,8 +212,11 @@ export function useListNavigation({
     const target = event.target as HTMLElement
     // A portaled popover's keys bubble through React, not through this list.
     if (!root.contains(target)) return
-    if (event.metaKey || event.ctrlKey || event.altKey) return
     const field = isTextEntry(target)
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      if (!field && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v') typeInto?.current?.focus({ preventScroll: true })
+      return
+    }
     if (field && !target.closest('[data-list-field]')) return
     if (!field) {
       const control = target.closest(CONTROL)

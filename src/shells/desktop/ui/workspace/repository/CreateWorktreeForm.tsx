@@ -15,7 +15,7 @@ import { errorMessage } from '@kernel/interaction'
 import { matchesSearch } from '@kernel/interaction/contract'
 import { toBranchName, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
 import { useRuntime } from '../../kernel/rpc'
-import { MENU_HEADING, MenuList, PaletteTextInput, Spinner, groupHeader, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
+import { MENU_HEADING, MenuList, PaletteTextInput, Spinner, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
 
 interface Branch { name: string; isRemote: boolean }
 
@@ -66,6 +66,8 @@ export const CreateWorktreeForm: React.FC<{
   const [branchesKnown, setBranchesKnown] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const groups = useToggledGroups(true)
+  // A search has its groups open, whichever are closed without one.
+  const searchGroups = useToggledGroups(true)
   const inputRef = useRef<HTMLInputElement>(null)
   const runtime = useRuntime(workspaceId)
   // As tall as its longest list so far: the menu grows up from the toolbar, so
@@ -146,12 +148,13 @@ export const CreateWorktreeForm: React.FC<{
     }
   }
   const heading = (text: string): MenuEntry => ({ type: 'custom', key: text, node: <div className={MENU_HEADING}>{text}</div> })
-  // A group's rows under a header that collapses them; a search looks in all.
+  // A group's rows under a row that opens and closes them; a search looks in all.
+  const shownGroups = query ? searchGroups : groups
   const group = (title: string, kind: Existing['kind']): MenuEntry[] => {
     const rows = matching.filter((e) => e.kind === kind)
     if (!rows.length) return []
-    const open = !!query || groups.isOpen(kind)
-    return [groupHeader({ title, count: rows.length, open, onToggle: () => groups.toggle(kind) }), ...(open ? rows.map(row) : [])]
+    const expanded = shownGroups.isOpen(kind)
+    return [{ id: `group:${kind}`, label: title, accelerator: String(rows.length), expanded }, ...(expanded ? rows.map(row) : [])]
   }
   const entries: MenuEntry[] = [
     ...(exact ? [heading(exact.kind === 'pr' ? 'Pull request' : 'Existing branch'), row(exact)] : branchName ? [heading(base ? `New branch from ${base}` : 'New branch'), {
@@ -182,6 +185,7 @@ export const CreateWorktreeForm: React.FC<{
   }
   const pick = (id: string) => {
     if (id === 'back') { onCancel(); return }
+    if (id.startsWith('group:')) { shownGroups.toggle(id.slice('group:'.length)); return }
     if (id === 'create' && !branchesKnown) return
     if (id === 'create') { void run(() => onSubmit(text.trim(), base), 'Couldn’t create that worktree.'); return }
     const target = existing.find((e) => e.id === id)

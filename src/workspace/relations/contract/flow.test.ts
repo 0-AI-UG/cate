@@ -71,10 +71,18 @@ describe('context flow', () => {
     doc.canvases.c.notes = { n1: { ...doc.canvases.c.notes.n1, text: ' Use pnpm\nnot npm\n', author: 'Anna' }, n2: { ...doc.canvases.c.notes.n2, text: ' \n' } }
     const flow = into('t1', [rel('n1', 't1'), rel('n2', 't1'), rel('e9', 't1'), rel('e2', 'a1.in'), rel('k1', 'a1.in'), rel('a1.in', 't1')])
     expect(flowSources(flow, flowDocument(doc))).toEqual([
-      { end: end('n1'), direct: true, key: 'note:n1', name: 'Use pnpm', content: { note: 'Use pnpm\nnot npm', author: 'Anna' } },
-      { end: end('e2'), direct: false, key: 'panel:e2', name: 'e2', content: { panel: doc.panels.e2 } },
-      { end: end('k1'), direct: false, key: 'skill:k1:pdf', name: 'pdf', content: { skill: 'pdf' } },
+      { end: end('n1'), direct: true, key: 'note:n1', name: 'Use pnpm', content: { note: 'Use pnpm\nnot npm', author: 'Anna' }, shared: false },
+      { end: end('e2'), direct: false, key: 'panel:e2', name: 'e2', content: { panel: doc.panels.e2 }, shared: false },
+      { end: end('k1'), direct: false, key: 'skill:k1:pdf', name: 'pdf', content: { skill: 'pdf' }, shared: false },
     ])
+  })
+
+  it('gives every skill of a list, and one reached twice once, by its own line', () => {
+    const doc = world()
+    doc.canvases.c.skills = { k1: { id: 'k1', names: ['pdf', 'docx', 'xlsx'], rect: rect(100, 600) }, k2: { id: 'k2', names: ['pdf'], rect: rect(400, 600) } }
+    const given = (...relations: ReturnType<typeof rel>[]) => flowSources(into('t1', relations), flowDocument(doc)).map(({ key, direct, shared }) => [key, direct, shared])
+    expect(given(rel('k1', 't1'))).toEqual([['skill:k1:pdf', true, true], ['skill:k1:docx', true, true], ['skill:k1:xlsx', true, true]])
+    expect(given(rel('k1', 'a1.in'), rel('a1.in', 't1'), rel('k2', 't1'))).toEqual([['skill:k1:docx', false, true], ['skill:k1:xlsx', false, true], ['skill:k2:pdf', true, false]])
   })
 
   it('lights up the lines to and from a selected panel, through ports', () => {

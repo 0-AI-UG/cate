@@ -8,7 +8,7 @@ import { createPromptContext, type AgentsDocument, type PromptContext, type Prom
 let panels: Record<string, PanelRecord>
 let relations: Relation[]
 let notes: Record<string, { text: string; author?: string }>
-let placed: Record<string, string>
+let placed: Record<string, string | string[]>
 let installed: Record<string, string>
 let automatic: string[]
 let references: string[]
@@ -60,7 +60,7 @@ beforeEach(() => {
     panels: () => Object.values(panels),
     relations: () => relations,
     note: (id) => notes[id] ?? null,
-    skill: (id) => (id in placed ? { names: [placed[id]] } : null),
+    skill: (id) => (id in placed ? { names: [placed[id]].flat() } : null),
     worktreePath: (id) => (id === 'wt' ? '/repo/.cate/worktrees/wt' : undefined),
     setRelationContextMode: (id, value) => { panels[id] = { ...panels[id], fields: { ...panels[id].fields, relationContextMode: value } } },
     setTitleFromAgent: () => {},
@@ -317,6 +317,12 @@ describe('skills', () => {
     relations = relations.slice(1)
     expect(context.pending('me')).toBe(false)
     expect(await context.consume('me')).toBeNull()
+  })
+
+  it('gives every skill of a list', async () => {
+    placed.one = ['pdf', 'docx']
+    installed.docx = 'Write Word files.'
+    expect(await context.consume('me')).toBe(block(PDF, 'Skill "docx" (.cate/skills/docx/SKILL.md):\nBefore work it applies to, read that file and follow it. About: Write Word files.'))
   })
 
   it('says plainly that the files are missing, and gives them once they are there', async () => {

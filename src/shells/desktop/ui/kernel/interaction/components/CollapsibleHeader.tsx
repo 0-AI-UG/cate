@@ -1,5 +1,5 @@
-// The header of a group of rows that collapses (a sidebar section, a group in
-// a menu's list): a chevron that turns, the label, and anything trailing it.
+// The header of a sidebar section that collapses (in a menu, a group is a row
+// with `expanded`, Menu.tsx): a chevron that turns, the label, and anything trailing it.
 
 import type { ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'

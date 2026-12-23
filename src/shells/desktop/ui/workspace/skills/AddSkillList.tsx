@@ -13,7 +13,7 @@ import { ensureSkill, pickedFromCatalog, type PickedSkill } from '@workspace/ski
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { useRuntime } from '../../kernel/rpc'
 import { AddRepository } from './AddRepository'
-import { IconButton, MenuList, PaletteTextInput, Spinner, groupHeader, menuAnchorOf, showMenu, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
+import { IconButton, MenuList, PaletteTextInput, Spinner, menuAnchorOf, showMenu, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
 
 /** Rows drawn of a search in a catalog of a thousand; typing finds the others. */
 const SHOWN = 50
@@ -60,6 +60,8 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
   const [addingRepo, setAddingRepo] = useState(false)
   const [filter, setFilter] = useState<SkillFilter>(NO_SKILL_FILTER)
   const toggled = useToggledGroups(false)
+  // A search and a lone repository start open.
+  const narrowed = useToggledGroups(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -123,32 +125,38 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
       } catch (err) { ui.showError(errorMessage(err, `Could not remove ${repo}.`)) }
     }
   }
+  const repoRow = (repo: string, count: number, expanded: boolean, failure?: string): MenuEntry => ({
+    id: `repo:${repo}`,
+    label: repo,
+    accelerator: failure ? 'Failed' : count.toLocaleString(),
+    danger: !!failure,
+    expanded,
+    onMenu: (anchor) => void repoMenu(repo, !!failure, anchor),
+  })
   // Added repositories with no skill in the catalog, on top: most could not be read.
   const emptyRows = (): MenuEntry[] => {
     if (!index || query || filtered) return []
     const listed = new Set(index.map((entry) => entry.source.repo.toLowerCase()))
     return sources.filter(({ repo }) => !listed.has(repo.toLowerCase())).flatMap(({ repo, error: failure }) => {
       const open = toggled.isOpen(repo)
-      return [
-        groupHeader({ title: repo, count: 0, ...(failure ? { failed: 'Failed' } : {}), open, onToggle: () => toggled.toggle(repo), onMenu: (anchor) => void repoMenu(repo, !!failure, anchor) }),
-        ...(open ? [note(`empty:${repo}`, failure ?? 'No skills here')] : []),
-      ]
+      return [repoRow(repo, 0, open, failure), ...(open ? [note(`empty:${repo}`, failure ?? 'No skills here')] : [])]
     })
   }
   // The repositories, closed until one is opened; a search looks in all and
   // draws only its first rows.
+  const groups = skillsByRepo(found)
+  const catalogGroups = query || groups.length === 1 ? narrowed : toggled
   const catalogRows = (): MenuEntry[] => {
-    const groups = skillsByRepo(found)
-    const searching = !!query
-    let room = searching ? SHOWN : Infinity
+    let room = query ? SHOWN : Infinity
+    let left = 0
     const rows = groups.flatMap(({ repo, skills: entries }): MenuEntry[] => {
-      if (room <= 0) return []
-      const open = searching || groups.length === 1 || toggled.isOpen(repo)
+      const open = catalogGroups.isOpen(repo)
       const drawn = open ? entries.slice(0, room) : []
+      if (open) left += entries.length - drawn.length
+      if (room <= 0) return []
       room -= drawn.length
-      return [groupHeader({ title: repo, count: entries.length, open, onToggle: () => toggled.toggle(repo), onMenu: (anchor) => void repoMenu(repo, false, anchor) }), ...drawn.map(row)]
+      return [repoRow(repo, entries.length, open), ...drawn.map(row)]
     })
-    const left = searching ? found.length - SHOWN : 0
     return left > 0 ? [...rows, note('more', `${left.toLocaleString()} more, type to find one`)] : rows
   }
 
@@ -162,9 +170,13 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
 
   const pick = (id: string) => {
     if (id === 'back') onBack()
-    else if (id === 'repo') setAddingRepo(true)
+    else if (id === 'add-repo') setAddingRepo(true)
     else if (id === 'retry') void load(true)
-    else if (id.startsWith('skill:')) {
+    else if (id.startsWith('repo:')) {
+      const repo = id.slice('repo:'.length)
+      const inCatalog = groups.some((group) => group.repo === repo)
+      ;(inCatalog ? catalogGroups : toggled).toggle(repo)
+    } else if (id.startsWith('skill:')) {
       const entry = found.find((e) => `skill:${e.id}` === id)
       if (entry) add(entry)
     }
@@ -196,7 +208,7 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
         entries={entries}
         tail={[
           { type: 'separator' },
-          { id: 'repo', label: 'Add repository…', icon: <Plus size={14} className="shrink-0 text-muted" /> },
+          { id: 'add-repo', label: 'Add repository…', icon: <Plus size={14} className="shrink-0 text-muted" /> },
           { id: 'back', label: 'Back', icon: <ArrowLeft size={14} className="shrink-0 text-muted" />, accelerator: 'Esc' },
         ]}
         onPick={pick}

@@ -71,9 +71,25 @@ describe('a panel\'s part in relations', () => {
       },
     }
     expect(relationFieldsOf(doc, doc.panels.b, true).connected).toEqual([
-      { end: { kind: 'note', id: 'n' }, title: 'Use pnpm', direct: true },
-      { end: { kind: 'panel', id: 'a' }, title: 'a', direct: false },
+      { end: { kind: 'note', id: 'n' }, title: 'Use pnpm', direct: true, shared: false },
+      { end: { kind: 'panel', id: 'a' }, title: 'a', direct: false, shared: false },
     ])
     expect(relationFieldsOf(doc, doc.panels.a, true).flowsTo).toEqual(['b'])
+  })
+
+  it('lists a skill reached twice once, and says which share a line', () => {
+    registerPanelDefinitions(PANEL_DEFINITIONS)
+    const rect = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+    const base = docWith(true)
+    const b = { kind: 'panel' as const, id: 'b' }
+    const doc: WorkspaceDocument = {
+      ...base,
+      canvases: { c: { ...base.canvases.c, skills: { list: { id: 'list', names: ['pdf', 'docx', 'xlsx'], rect }, one: { id: 'one', names: ['pdf'], rect } } } },
+      relations: {
+        one: { id: 'one', from: { kind: 'skill', id: 'one' }, to: b },
+        list: { id: 'list', from: { kind: 'skill', id: 'list' }, to: b },
+      },
+    }
+    expect(relationFieldsOf(doc, doc.panels.b, true).connected.map(({ title, shared }) => [title, shared])).toEqual([['pdf', false], ['docx', true], ['xlsx', true]])
   })
 })
