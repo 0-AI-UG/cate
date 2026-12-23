@@ -26,7 +26,7 @@ import { useRuntime } from '../../kernel/rpc'
 import type { MenuEntry } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import type { WorktreeMeta } from '@workspace/document/contract'
-import { pickWorktreeColor, samePath, worktreeLabel, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
+import { samePath, worktreeLabel, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
 import { showColorMenu } from './colorMenu'
 import { useRepositoryUi } from './context'
 import { prWords } from './worktreeStatuses'
@@ -236,21 +236,16 @@ export function useParallelWork(opts: {
   }, [host, runtime, setError])
 
   const updateMeta = useCallback((wt: JoinedWorktree, patch: { color?: string; label?: string }) => {
-    // A checkout git lists but the document has no metadata for yet gets it now.
-    const existing = host.worktrees.find((w) => w.id === wt.id || samePath(w.path, wt.path))
-    const base: WorktreeMeta = existing ?? {
-      id: `wt-${crypto.randomUUID()}`,
-      path: wt.path,
-      color: wt.color ?? pickWorktreeColor(host.worktrees),
-      status: 'ready',
-    }
+    const base = host.worktrees.find((w) => w.id === wt.id || samePath(w.path, wt.path))
+    // The runtime adds a checkout it finds, and gives it its color.
+    if (!base) { setError('Cate is still adding this worktree. Try again in a moment.'); return }
     const next: WorktreeMeta = { ...base, ...('color' in patch ? { color: patch.color! } : {}) }
     if ('label' in patch) {
       if (patch.label) next.label = patch.label
       else delete next.label
     }
     host.setWorktree(next)
-  }, [host])
+  }, [host, setError])
 
   const makeCallbacks = useCallback((wt: JoinedWorktree, baseRef: string | null): CardCallbacks => {
     const ui = clientUi()

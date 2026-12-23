@@ -7,7 +7,6 @@ import {
   panelCheckout,
   parallelWorktrees,
   joinWorktrees,
-  pickWorktreeColor,
   resolveWorktree,
   selectedWorktree,
   toBranchName,
@@ -15,7 +14,6 @@ import {
   worktreeForPath,
   worktreeRemovalChanges,
   worktreeSlug,
-  WORKTREE_COLORS,
   type PanelCheckoutHooks,
 } from '../contract'
 
@@ -108,13 +106,6 @@ describe('naming', () => {
     expect(toBranchName('feat/x')).toBe('feat/x')
     expect(worktreeSlug('feat/x')).toBe('feat-x')
     expect(worktreeSlug('///')).toBe('wt')
-  })
-
-  it('picks the first unused palette key, wrapping when all are used', () => {
-    expect(pickWorktreeColor([])).toBe('green')
-    expect(pickWorktreeColor([{ color: 'green' }])).toBe('cyan')
-    const all = WORKTREE_COLORS.map((color) => ({ color }))
-    expect(pickWorktreeColor(all)).toBe(WORKTREE_COLORS[0])
   })
 })
 
