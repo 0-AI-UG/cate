@@ -370,7 +370,7 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     await apply({ kind: 'addPanel', record: { id: 'ed', type: 'editor', title: 'draft.txt', fields: { filePath: draft } }, at })
     await apply({ kind: 'addArea', canvasId: 'C', area: { id: 'area', title: 'Work', rect: rect(0, 0, 800, 600) } })
     await apply({ kind: 'addNote', canvasId: 'C', note: { id: 'note', text: 'Use pnpm', rect: rect(-400, 0, 200, 120) } })
-    await apply({ kind: 'addSkill', canvasId: 'C', skill: { id: 'skill', name: 'pdf', rect: rect(-400, 300, 200, 40) } })
+    await apply({ kind: 'addSkill', canvasId: 'C', skill: { id: 'skill', names: ['pdf'], rect: rect(-400, 300, 200, 40) } })
     const port = { kind: 'area', id: 'area', port: 'in' } as const
     const agent = { kind: 'panel', id } as const
     await apply({ kind: 'addRelation', relation: { id: 'r1', from: { kind: 'note', id: 'note' }, to: port } })

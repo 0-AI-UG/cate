@@ -64,6 +64,8 @@ function render(view: CanvasViewStore) {
   act(() => root.render(<CanvasViewProvider store={view}><PanelConnectionLayer workspaceId={WS} canvasId="c" /></CanvasViewProvider>))
 }
 
+const line = () => container.querySelector('[data-panel-connection-hit]')!
+const mark = () => container.querySelector<HTMLElement>('[data-panel-relation-mark]')
 const relations = () => Object.values(documentStoreFor(WS)!.getSnapshot().relations)
 
 beforeEach(() => {
@@ -90,7 +92,7 @@ describe('PanelConnectionLayer', () => {
     expect(container.querySelector('[data-panel-connection]')).toBeNull()
   })
 
-  it('renders a user-declared relation with a midpoint control', () => {
+  it('renders a user-declared relation with a way to remove it', () => {
     const view = open(standardDocument())
     connect(WS, panelEnd('agent'), panelEnd('browser'))
     render(view)
@@ -98,9 +100,7 @@ describe('PanelConnectionLayer', () => {
     expect(path).not.toBeNull()
     expect(path?.classList.contains('cate-panel-connection')).toBe(true)
     expect(path?.classList.contains('cate-panel-connection-active')).toBe(false)
-    const zone = container.querySelector('[data-panel-relation-zone]')
-    expect(zone?.classList.contains('z-[500]')).toBe(true)
-
+    expect(mark()).not.toBeNull()
   })
 
   it('moves connections with the drag ghost and hides them away from the canvas', () => {
@@ -176,7 +176,7 @@ describe('PanelConnectionLayer', () => {
     settings.setEnabled(false)
     render(view)
     expect(container.querySelector('[data-panel-connection="relation"]')).toBeNull()
-    expect(container.querySelector('[data-panel-relation-chip]')).toBeNull()
+    expect(mark()).toBeNull()
     expect(container.querySelector('[data-panel-connection]')).toBeNull()
   })
 
@@ -195,15 +195,18 @@ describe('PanelConnectionLayer', () => {
     expect(arrow?.getAttribute('points')).toBe('400,50 392,46 392,54')
   })
 
-  it('reveals the midpoint X only while the pointer is near it, regardless of selection', () => {
+  it('shows its X on the line where the pointer is', () => {
     const view = open(standardDocument(), true, [])
     connect(WS, panelEnd('agent'), panelEnd('browser'))
     render(view)
-    const zone = container.querySelector('[data-panel-relation-zone]')!
-    const chip = container.querySelector('[data-panel-relation-chip]')!
-    expect(zone.classList.contains('group')).toBe(true)
-    expect(chip.classList.contains('opacity-0')).toBe(true)
-    expect(chip.classList.contains('group-hover:opacity-100')).toBe(true)
+    expect(mark()!.classList.contains('opacity-0')).toBe(true)
+    // The line runs straight from (200, 60) to (400, 60).
+    act(() => line().dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 250, clientY: 66 })))
+    expect(mark()!.classList.contains('opacity-100')).toBe(true)
+    expect(parseFloat(mark()!.style.left)).toBeCloseTo(250)
+    expect(parseFloat(mark()!.style.top)).toBeCloseTo(60)
+    act(() => line().dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })))
+    expect(mark()!.classList.contains('opacity-0')).toBe(true)
   })
 
   it('draws idle lines neutral and marks the ends of a lit connection as connected', () => {
@@ -268,33 +271,36 @@ describe('PanelConnectionLayer', () => {
     expect(path('a')).toBe(before)
   })
 
-  it('drags the relationship chip as a zoom-aware point on the curve, sending one op', () => {
+  it('bends a line dragged anywhere on it, zoom-aware, sending one op', () => {
     const view = open(standardDocument())
     connect(WS, panelEnd('agent'), panelEnd('browser'))
     act(() => view.getState().setZoom(2))
     render(view)
     const propose = vi.spyOn(documentStoreFor(WS)!, 'propose')
-    const chip = container.querySelector<HTMLElement>('[data-panel-relation-chip]')!
-    act(() => chip.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 600, clientY: 120 })))
-    act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 620, clientY: 130 })))
-    act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 640, clientY: 140 })))
+    const before = line().getAttribute('d')
+    act(() => line().dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 500, clientY: 120 })))
+    act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 520, clientY: 130 })))
+    act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 540, clientY: 140 })))
     expect(propose).not.toHaveBeenCalled()
-    expect(container.querySelector<HTMLElement>('[data-panel-relation-zone]')!.style.left).toBe('320px')
+    expect(line().getAttribute('d')).not.toBe(before)
     act(() => window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })))
     expect(propose).toHaveBeenCalledTimes(1)
     expect(relations()[0].waypoint).toEqual({ x: 320, y: 70 })
-    expect(container.querySelector<HTMLElement>('[data-panel-relation-zone]')!.style.left).toBe('320px')
   })
 
-  it('removes a connection with its X, without asking', () => {
+  it('removes a connection clicked anywhere on its line, or with the keyboard, without asking', () => {
     const view = open(standardDocument())
-    connect(WS, panelEnd('agent'), panelEnd('browser'))
     const showMenu = vi.fn(async () => null)
     installRelationUiPort({ showMenu })
     render(view)
-    act(() => container.querySelector<HTMLElement>('[aria-label="Remove connection"]')!.click())
-    expect(showMenu).not.toHaveBeenCalled()
+    act(() => { connect(WS, panelEnd('agent'), panelEnd('browser')) })
+    act(() => line().dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 230, clientY: 60 })))
+    act(() => window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 230, clientY: 60 })))
     expect(relations()).toEqual([])
+    act(() => { connect(WS, panelEnd('agent'), panelEnd('browser')) })
+    act(() => mark()!.click())
+    expect(relations()).toEqual([])
+    expect(showMenu).not.toHaveBeenCalled()
   })
 
   it('renders relations only while both addressed panels are visible', () => {
@@ -302,9 +308,9 @@ describe('PanelConnectionLayer', () => {
     connect(WS, panelEnd('agent'), panelEnd('browser'))
     render(view)
     expect(container.querySelector('[data-panel-connection="relation"]')).toBeNull()
-    expect(container.querySelector('[data-panel-relation-chip]')).toBeNull()
+    expect(mark()).toBeNull()
     act(() => clientStateFor(WS)!.setActiveTab('target-tabs', 'browser'))
     expect(container.querySelector('[data-panel-connection="relation"]')).not.toBeNull()
-    expect(container.querySelector('[data-panel-relation-chip]')).not.toBeNull()
+    expect(mark()).not.toBeNull()
   })
 })

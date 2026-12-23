@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { SkillRepoPreview } from '@workspace/skills/contract'
 import { entry, installFakeSkills, workspaceSkill } from '../../../../../test/skillsRuntime'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { ActionBar, ContextMenuHost } from '../../kernel/interaction'
@@ -109,10 +110,10 @@ const add = () => act(async () => row('Add skill…').click())
 it('finds a skill in the catalog, adds it and stays, placing nothing', async () => {
   await open({ installed: [workspaceSkill('pdf')], index: [entry('cat/pdf', 'o/r', { name: 'pdf' }), entry('cat/docx', 'o/r', { name: 'docx', description: 'Word files' }), entry('cat/zip', 'o/r', { name: 'zip' })] })
   await add()
-  expect(names()).toEqual(['docx', 'pdf', 'zip', 'Back'])
+  expect(names()).toEqual(['docx', 'pdf', 'zip', 'Add repository…', 'Back'])
   expect(row('pdf').textContent).toContain('Added')
   await type('word')
-  expect(names()).toEqual(['docx', 'Back'])
+  expect(names()).toEqual(['docx', 'Add repository…', 'Back'])
   await act(async () => row('docx').click())
   expect(fake.skills.install).toHaveBeenCalledWith({ skill: expect.objectContaining({ id: 'cat/docx' }) })
   await act(async () => fake.emit([workspaceSkill('pdf'), workspaceSkill('docx')]))
@@ -134,9 +135,9 @@ it('lists the catalog by repository, closed until opened, and orders and narrows
   await open({ index: [entry('cat/a', 'o/low', { name: 'a', stars: 1 }), entry('cat/b', 'o/high', { name: 'b', stars: 9 })] })
   await add()
   const repos = () => [...menu()!.querySelectorAll('[aria-expanded]')].map((b) => b.textContent).filter((text) => text?.startsWith('o/'))
-  expect([repos(), names()]).toEqual([['o/high1', 'o/low1'], ['Back']])
+  expect([repos(), names()]).toEqual([['o/high1', 'o/low1'], ['Add repository…', 'Back']])
   await act(async () => group('o/low').click())
-  expect(names()).toEqual(['a', 'Back'])
+  expect(names()).toEqual(['a', 'Add repository…', 'Back'])
   const filter = async (label: string) => {
     await act(async () => menu()!.querySelector<HTMLButtonElement>('[aria-label="Filter and order"]')!.click())
     await act(async () => [...document.body.querySelectorAll<HTMLButtonElement>('[data-context-menu] [role^=menuitem]')].find((r) => r.textContent === label)!.click())
@@ -152,27 +153,86 @@ it('draws a part of a large catalog, and goes back to the skills', async () => {
   await open({ index: Array.from({ length: 60 }, (_, i) => entry(`cat/s${i}`, 'o/r', { name: `s${i}` })) })
   await add()
   // One repository is open; a search draws its first rows.
-  expect(rows()).toHaveLength(61)
+  expect(rows()).toHaveLength(62)
   await type('s')
-  expect(rows()).toHaveLength(51)
+  expect(rows()).toHaveLength(52)
   expect(menu()!.textContent).toContain('10 more, type to find one')
   await act(async () => row('Back').click())
   expect(names()).toEqual(['Add skill…'])
 })
 
-it('adds a repository typed as owner/repo, and removes one after asking', async () => {
-  ui.confirm.mockResolvedValue(true)
-  await open({ sources: [{ id: 's1', repo: 'owner/one' }] })
+const repoAction = async (repo: string, label: string) => {
+  await act(async () => menu()!.querySelector<HTMLButtonElement>(`[aria-label="${repo} actions"]`)!.click())
+  await act(async () => [...document.body.querySelectorAll<HTMLButtonElement>('[data-context-menu] [role=menuitem]')].find((r) => r.textContent === label)!.click())
+}
+const found = (...skills: [string, boolean][]): SkillRepoPreview => ({
+  repo: 'o/new', skills: skills.map(([name, inCatalog]) => ({ name, description: '', source: { repo: 'o/new', ref: 'main', path: name }, inCatalog })),
+})
+const alert = () => menu()!.querySelector('[role=alert]')?.textContent
+const enter = () => key('Enter', menu()!.querySelector('input')!)
+
+it('removes any repository of the catalog, after asking', async () => {
+  ui.confirm.mockResolvedValueOnce(false).mockResolvedValue(true)
+  await open({ index: [entry('cur/a', 'o/curated', { provenance: 'curated' })] })
   await add()
-  await type('owner/one')
-  expect(names()).toEqual(['Repositories', 'Back'])
-  await type('https://github.com/owner/two')
-  await act(async () => row('Add repository owner/two').click())
-  expect(fake.skills.addSource).toHaveBeenCalledWith({ repo: 'owner/two' })
-  await act(async () => row('Repositories').click())
-  await act(async () => row('owner/one').click())
-  expect(ui.confirm).toHaveBeenCalled()
-  expect(fake.skills.removeSource).toHaveBeenCalledWith({ id: 's1' })
+  await repoAction('o/curated', 'Remove…')
+  expect(fake.skills.removeSource).not.toHaveBeenCalled()
+  await repoAction('o/curated', 'Remove…')
+  expect(fake.skills.removeSource).toHaveBeenCalledWith({ repo: 'o/curated' })
+  expect(fake.skills.index).toHaveBeenCalledTimes(2)
+})
+
+it('lists a repository that could not be read, saying why', async () => {
+  await open({ index: [entry('cat/a', 'o/r')], sources: [{ id: 's', repo: 'me/gone', error: 'GitHub has no me/gone' }] })
+  await add()
+  expect(group('me/gone').textContent).toBe('me/goneFailed')
+  await act(async () => group('me/gone').click())
+  expect(menu()!.textContent).toContain('GitHub has no me/gone')
+  await repoAction('me/gone', 'Try Again')
+  expect(fake.skills.index).toHaveBeenLastCalledWith({ refresh: true })
+})
+
+it('says what a repository has before adding it, then shows it open', async () => {
+  await open({ index: [entry('s/x', 'o/new', { name: 'x' }), entry('cat/a', 'o/r', { name: 'a' })], preview: found(['x', false], ['y', true]) })
+  await add()
+  await act(async () => row('Add repository…').click())
+  expect(document.activeElement).toBe(menu()!.querySelector('input'))
+  await type('https://github.com/o/new/tree/main/skills')
+  await enter()
+  expect(fake.skills.previewSource).toHaveBeenCalledWith({ repo: 'o/new', ref: 'main', path: 'skills' })
+  expect(fake.skills.addSource).not.toHaveBeenCalled()
+  expect(row('Add o/new').textContent).toContain('1 skill')
+  await act(async () => row('Add o/new').click())
+  expect(fake.skills.addSource).toHaveBeenCalledWith({ repo: 'o/new', ref: 'main', path: 'skills' })
+  expect(names()).toEqual(['x', 'Add repository…', 'Back'])
+})
+
+it('adds nothing when a repository has nothing new, and says what is wrong', async () => {
+  await open({ preview: found(['y', true]) })
+  await add()
+  await act(async () => row('Add repository…').click())
+  await type('nonsense')
+  await enter()
+  expect(alert()).toContain('owner/repo')
+  await type('o/new')
+  await enter()
+  expect(alert()).toBe('The catalog has o/new already.')
+  fake.skills.previewSource.mockRejectedValueOnce(new Error('GitHub has no o/no'))
+  await type('o/no')
+  await enter()
+  expect(alert()).toBe('GitHub has no o/no')
+  expect(names()).toEqual(['Back'])
+  await key('Escape', document.body)
+  expect(names()).toEqual(['Add repository…', 'Back'])
+})
+
+it('puts removed repositories back', async () => {
+  await open({ removed: ['o/a', 'o/b'] })
+  await add()
+  await act(async () => row('Add repository…').click())
+  await act(async () => row('Restore 2 removed').click())
+  expect(fake.skills.restoreSources).toHaveBeenCalled()
+  expect(names()).toEqual(['Add repository…', 'Back'])
 })
 
 it('offers to try again when the catalog cannot be loaded', async () => {
@@ -182,7 +242,7 @@ it('offers to try again when the catalog cannot be loaded', async () => {
   expect(menu()!.querySelector('[role=alert]')!.textContent).toBe('offline')
   await act(async () => row('Try again').click())
   expect(fake.skills.index).toHaveBeenLastCalledWith({ refresh: true })
-  expect(names()).toEqual(['docx', 'Back'])
+  expect(names()).toEqual(['docx', 'Add repository…', 'Back'])
 })
 
 it('updates and, after asking, uninstalls a skill from its row', async () => {
@@ -199,14 +259,14 @@ it('says where else an uninstall takes the skill from', async () => {
   const rect = { origin: { x: 0, y: 0 }, size: { width: 240, height: 40 } }
   const changes: DocChange[] = [
     { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
-    ...['one', 'two'].map((id): DocChange => ({ kind: 'addSkill', canvasId: 'c', skill: { id, name: 'pdf', rect } })),
+    ...['one', 'two'].map((id): DocChange => ({ kind: 'addSkill', canvasId: 'c', skill: { id, names: ['pdf'], rect } })),
   ]
   for (const change of changes) doc = applyOp(doc, change).doc
   const { detach } = attachTestWorkspace('ws', doc)
   try {
     await open({ installed: [workspaceSkill('pdf')] })
     await action('pdf', 'Uninstall…')
-    expect(ui.confirm).toHaveBeenCalledWith('Uninstall pdf? This deletes .cate/skills/pdf and removes it from the canvas, with its connections (2 places).')
+    expect(ui.confirm).toHaveBeenCalledWith('Uninstall pdf? This deletes .cate/skills/pdf and removes it from the canvas (2 places).')
     expect(fake.skills.uninstall).not.toHaveBeenCalled()
   } finally { detach() }
 })

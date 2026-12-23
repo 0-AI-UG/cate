@@ -66,8 +66,8 @@ describe('cate canvas note and area', () => {
   it('adds a skill of the workspace beside the caller, lists and removes it', async () => {
     const w = world()
     const { skillId } = await w.handlers['skill.add']({ name: 'pdf' }, w.ctx('agent')) as { skillId: string }
-    expect(w.doc().canvases[C].skills[skillId]).toMatchObject({ name: 'pdf' })
-    expect(await w.handlers['skill.list']({}, w.ctx('agent')) as CanvasSkillListRow[]).toMatchObject([{ skillId, name: 'pdf' }])
+    expect(w.doc().canvases[C].skills[skillId]).toMatchObject({ names: ['pdf'] })
+    expect(await w.handlers['skill.list']({}, w.ctx('agent')) as CanvasSkillListRow[]).toMatchObject([{ skillId, names: ['pdf'] }])
     await expect(Promise.resolve().then(() => w.handlers['skill.add']({ name: 'nope' }, w.ctx('agent')))).rejects.toThrow('no skill named nope in this workspace; it has pdf')
     await w.handlers['skill.remove']({ skillId: skillId.slice(0, 8) }, w.ctx('agent'))
     expect(w.doc().canvases[C].skills).toEqual({})

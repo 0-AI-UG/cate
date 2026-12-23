@@ -157,7 +157,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1' || process.env.CATE_LIV
           panels: () => [terminal],
           relations: () => [{ id: 'line', from: { kind: 'skill', id: 'item' }, to: { kind: 'panel', id: terminal.id } }],
           note: () => null,
-          skill: () => ({ name: 'harbor-greeting' }),
+          skill: () => ({ names: ['harbor-greeting'] }),
           worktreePath: () => undefined,
           setRelationContextMode: () => {},
           setTitleFromAgent: () => {},

@@ -28,7 +28,7 @@ vi.mock('@kernel/rpc/client', async (importOriginal) => ({
 
 import { installMockClientUi } from '../../test/clientUi'
 import { registerPanelCloseGuard } from './close'
-import { askRemoveArea, createArea, createNote, createSkill, moveArea, notePanels, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from './areas'
+import { askRemoveArea, createArea, createNote, mergeSkills, moveArea, notePanels, placeSkill, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from './areas'
 
 const C = 'c'
 const rect = (x: number, y: number, w = 100, h = 100) => ({ origin: { x, y }, size: { width: w, height: h } })
@@ -95,15 +95,36 @@ it("offers a note to its area's panels, else the canvas's, and sends its text", 
 })
 
 it('creates a skill with its line as one batch, recolors and removes it with the line', () => {
-  const id = createSkill('ws', C, { x: 0, y: 0 }, 'pdf', { kind: 'panel', id: 'in' })!
+  expect(placeSkill('ws', C, 'pdf', { point: { x: 0, y: 0 }, to: { kind: 'panel', id: 'in' } })).toBe(true)
+  const [id] = Object.keys(h.doc.canvases[C].skills)
   expect(h.proposed).toHaveLength(1)
-  expect(h.doc.canvases[C].skills[id]).toMatchObject({ id, name: 'pdf' })
+  expect(h.doc.canvases[C].skills[id]).toMatchObject({ id, names: ['pdf'] })
   expect(Object.values(h.doc.relations)).toMatchObject([{ from: { kind: 'skill', id }, to: { kind: 'panel', id: 'in' } }])
   expect(updateSkill('ws', C, id, { color: 'blue' })).toBe(true)
   expect(h.doc.canvases[C].skills[id].color).toBe('blue')
   expect(removeSkill('ws', C, id)).toBe(true)
   expect(h.doc.relations).toEqual({})
-  expect(createSkill('ws', 'no-canvas', { x: 0, y: 0 }, 'pdf')).toBeNull()
+  expect(placeSkill('ws', 'no-canvas', 'pdf', { point: { x: 0, y: 0 } })).toBe(false)
+})
+
+it('joins skills into a list, takes one out to a place or another item, each as one step', () => {
+  for (const [name, x] of [['pdf', 0], ['docx', 400], ['xlsx', 800]] as const) placeSkill('ws', C, name, { point: { x, y: 0 } })
+  const items = () => Object.values(h.doc.canvases[C].skills)
+  const [pdf, docx, xlsx] = items().map(({ id }) => id)
+  h.proposed = []
+  expect(mergeSkills('ws', docx, pdf)).toBe(true)
+  expect(placeSkill('ws', C, 'docx', { into: xlsx }, pdf)).toBe(true)
+  expect(items().map(({ names }) => names)).toEqual([['pdf'], ['xlsx', 'docx']])
+  expect(placeSkill('ws', C, 'docx', { point: { x: 100, y: 500 } }, xlsx)).toBe(true)
+  expect(items()).toMatchObject([{ names: ['pdf'] }, { names: ['xlsx'] }, { names: ['docx'], rect: { origin: { x: 100, y: 500 } } }])
+  expect(h.proposed).toHaveLength(3)
+  // Back on the list it came from: nothing to do.
+  expect(placeSkill('ws', C, 'pdf', { into: pdf }, pdf)).toBe(true)
+  expect(h.proposed).toHaveLength(3)
+  mergeSkills('ws', docx, pdf)
+  mergeSkills('ws', xlsx, pdf)
+  expect(removeSkill('ws', C, pdf, 'pdf')).toBe(true)
+  expect(h.doc.canvases[C].skills[pdf].names).toEqual(['xlsx'])
 })
 
 describe('deleting an area', () => {
@@ -113,7 +134,7 @@ describe('deleting an area', () => {
     const inner = createArea('ws', C, { x: 400, y: 400 })!
     h.doc = applyOp(h.doc, { kind: 'updateArea', canvasId: C, id: inner, patch: { rect: rect(400, 400, 400, 300) } }).doc
     createNote('ws', C, { x: 20, y: 400 })
-    createSkill('ws', C, { x: 440, y: 440 }, 'pdf', { kind: 'panel', id: 'in' })
+    placeSkill('ws', C, 'pdf', { point: { x: 440, y: 440 }, to: { kind: 'panel', id: 'in' } })
     const outside = createNote('ws', C, { x: 5000, y: 0 })!
     h.proposed = []
     return { area, inner, outside }

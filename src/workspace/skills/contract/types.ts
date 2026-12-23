@@ -43,6 +43,29 @@ export interface SkillSource {
   path?: string
 }
 
+/** A workspace source and why its repo could not be read, if so. */
+export interface SkillSourceState extends SkillSource {
+  error?: string
+}
+
+/** What the workspace changed about the catalog's repositories. */
+export interface SkillSources {
+  /** Those it added. */
+  sources: SkillSourceState[]
+  /** Those of Cate's it took out (`owner/name`). */
+  removed: string[]
+}
+
+/** What a repo holds, looked up before it becomes a source. */
+export interface SkillRepoPreview {
+  /** "owner/name". */
+  repo: string
+  stars?: number
+  updatedAt?: string
+  /** Its skills; `inCatalog` when the catalog lists one already. */
+  skills: { name: string; description: string; source: SkillSourceRef; inCatalog: boolean }[]
+}
+
 /** A skill of the workspace: in `.cate/skills/`, listed in the manifest
  *  `.cate/skills.json`, or on its way there. */
 export interface WorkspaceSkill {
@@ -110,6 +133,16 @@ export function skillPathSegments(relPath: string): string[] {
     throw new Error(`Unsafe skill file path: ${relPath}`)
   }
   return segments
+}
+
+/** The repo a person named: `owner/name`, its GitHub address, or the address of
+ *  a folder in it. Null for anything else. */
+export function parseSkillRepo(text: string): Pick<SkillSource, 'repo' | 'ref' | 'path'> | null {
+  const match = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([\w-]+\/[\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/]+)(?:\/(.+?))?)?\/?$/.exec(text.trim().replace(/[?#].*$/, ''))
+  if (!match) return null
+  const [, repo, ref, file] = match
+  const path = file?.replace(/(^|\/)SKILL\.md$/, '')
+  return { repo, ...(ref ? { ref } : {}), ...(path ? { path } : {}) }
 }
 
 /** Accepts "owner/name", a GitHub URL or "github.com/owner/name". */

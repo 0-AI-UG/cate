@@ -37,26 +37,42 @@ function parseRepo(repo) {
   return { owner, name }
 }
 
+/** A few tries: one lost answer among thousands must not cost a skill. */
+async function fetchAgain(url, headers) {
+  for (let tries = 1; ; tries++) {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) }).catch((err) => { if (tries === 3) throw err })
+    if (res && (tries === 3 || (res.status !== 429 && res.status < 500))) return res
+    await new Promise((done) => setTimeout(done, tries * 1000))
+  }
+}
+
 async function ghJson(url) {
-  const res = await fetch(url, { headers: authHeaders() })
+  const res = await fetchAgain(url, authHeaders())
   if (!res.ok) throw new Error(`GitHub ${res.status} for ${url}`)
   return res.json()
 }
 
 async function rawText(owner, name, ref, p) {
   const segs = p.split('/').map(encodeURIComponent).join('/')
-  const res = await fetch(`https://raw.githubusercontent.com/${owner}/${name}/${encodeURIComponent(ref)}/${segs}`, {
-    headers: TOKEN ? { Authorization: `Bearer ${TOKEN}`, 'User-Agent': 'Cate-skills-index' } : { 'User-Agent': 'Cate-skills-index' },
-  })
+  const res = await fetchAgain(
+    `https://raw.githubusercontent.com/${owner}/${name}/${encodeURIComponent(ref)}/${segs}`,
+    TOKEN ? { Authorization: `Bearer ${TOKEN}`, 'User-Agent': 'Cate-skills-index' } : { 'User-Agent': 'Cate-skills-index' },
+  )
   if (!res.ok) throw new Error(`raw ${res.status} for ${p}`)
   return res.text()
 }
 
-function withinBase(p, base) {
-  if (!base) return true
-  const b = base.replace(/\/+$/, '')
-  return p === `${b}/SKILL.md` || p.startsWith(`${b}/`)
+/** Whether a file is a skill of the source: under its path, and in no hidden
+ *  folder or test fixture there (a repo's own tooling, copies for one agent,
+ *  retired skills). */
+export function isSourceSkill(p, base) {
+  if (p.split('/').pop() !== 'SKILL.md' || (base && !p.startsWith(`${base}/`))) return false
+  return !p.slice(base ? base.length + 1 : 0).split('/').slice(0, -1).some((dir) => /^(\..*|tests?|fixtures|node_modules|deprecated)$/.test(dir))
 }
+
+/** SKILL.md files of a repo read at once. */
+const READS_AT_ONCE = 8
+const SOURCES_AT_ONCE = 6
 
 async function crawlSource(src) {
   const { owner, name } = parseRepo(src.repo)
@@ -67,10 +83,9 @@ async function crawlSource(src) {
     `https://api.github.com/repos/${owner}/${name}/git/trees/${encodeURIComponent(ref)}?recursive=1`,
   )
   const skillMds = (tree.tree ?? []).filter(
-    (t) => t.type === 'blob' && t.path.split('/').pop() === 'SKILL.md' && withinBase(t.path, base),
+    (t) => t.type === 'blob' && isSourceSkill(t.path, base),
   )
-  const out = []
-  for (const t of skillMds) {
+  const read = async (t) => {
     const dir = t.path.includes('/') ? t.path.slice(0, t.path.lastIndexOf('/')) : ''
     let skillName = dir.split('/').pop() || name
     let description = ''
@@ -84,7 +99,7 @@ async function crawlSource(src) {
     } catch {
       /* keep dir-derived name */
     }
-    out.push({
+    return {
       id: `${src.id}/${slugify(skillName)}`,
       name: skillName,
       description,
@@ -95,7 +110,11 @@ async function crawlSource(src) {
       updatedAt: meta?.pushed_at,
       provenance: 'curated',
       sourceId: src.id,
-    })
+    }
+  }
+  const out = []
+  for (let i = 0; i < skillMds.length; i += READS_AT_ONCE) {
+    out.push(...(await Promise.all(skillMds.slice(i, i + READS_AT_ONCE).map(read))))
   }
   return out
 }
@@ -151,11 +170,21 @@ async function localSkills(src) {
   return out
 }
 
+/** What a source gives the index: what was found, else what the last index had
+ *  of it, so a repo that failed, moved or changed its layout does not drop out
+ *  unseen. The warning shows on the workflow run. */
+export function foundOrKept(src, found, previous, error) {
+  if (found.length) return found
+  const kept = previous.filter((s) => s.sourceId === src.id)
+  console.log(`::warning title=Skill source ${src.repo}::${error ?? `no SKILL.md under "${src.path ?? ''}"`}; kept ${kept.length} skill(s) of the last index`)
+  return kept
+}
+
 const MIN_STARS = 10_000
 
 // Dedupe by id, apply the quality floors, and stamp first-party entries. Pure so
 // it can be unit-tested against the exact filter logic the index ships with.
-export function curateSkills(skills, firstPartyIds) {
+export function curateSkills(skills, firstPartyIds, trustedIds = new Set()) {
   const isFirstParty = (s) => firstPartyIds.has(s.sourceId)
   // The same skill can appear at two paths in a repo (e.g. a second copy whose
   // SKILL.md has empty frontmatter), and since the id is repo+name it collides.
@@ -173,13 +202,14 @@ export function curateSkills(skills, firstPartyIds) {
   // Quality floor: drop entries with no frontmatter description (no search
   // signal, render as broken rows) and from repos under MIN_STARS. Keeps the
   // catalog selective - only well-adopted, documented skills ship. First-party
-  // sources (Cate's own) skip the star floor, but NOT the description floor: a
+  // sources (Cate's own) and `trusted` ones (the maker of a tool publishes the
+  // skills for it) skip the star floor, but NOT the description floor: a
   // descriptionless skill renders as a broken row no matter who authored it.
   const described = deduped.filter((s) => s.description && s.description.trim())
   if (described.length !== deduped.length) {
     console.log(`Dropped ${deduped.length - described.length} entr(ies) with no description`)
   }
-  const curated = described.filter((s) => isFirstParty(s) || (s.stars ?? 0) >= MIN_STARS)
+  const curated = described.filter((s) => isFirstParty(s) || trustedIds.has(s.sourceId) || (s.stars ?? 0) >= MIN_STARS)
   if (curated.length !== described.length) {
     console.log(`Dropped ${described.length - curated.length} entr(ies) under ${MIN_STARS} stars`)
   }
@@ -193,20 +223,31 @@ export function curateSkills(skills, firstPartyIds) {
 
 async function main() {
   const { sources } = JSON.parse(await readFile(SOURCES_PATH, 'utf-8'))
-  const skills = []
-  for (const src of sources) {
+  const previous = await readFile(INDEX_PATH, 'utf-8').then((text) => JSON.parse(text).skills ?? [], () => [])
+  // `build-skills-index.mjs <source id>…` reads only those again.
+  const only = process.argv.slice(2)
+  const crawl = async (src) => {
+    if (only.length && !only.includes(src.id)) return previous.filter((s) => s.sourceId === src.id)
     try {
       const found = src.firstParty ? await localSkills(src) : await crawlSource(src)
       console.log(`${src.repo}: ${found.length} skill(s)${src.firstParty ? ' (local)' : ''}`)
-      skills.push(...found)
+      return foundOrKept(src, found, previous)
     } catch (err) {
-      console.error(`${src.repo}: ${err.message}`)
+      return foundOrKept(src, [], previous, err.message)
     }
   }
+  const bySource = new Map()
+  const queue = [...sources]
+  await Promise.all(Array.from({ length: SOURCES_AT_ONCE }, async () => {
+    for (let src = queue.shift(); src; src = queue.shift()) bySource.set(src.id, await crawl(src))
+  }))
+  const skills = sources.flatMap((src) => bySource.get(src.id))
   const firstPartyIds = new Set(sources.filter((s) => s.firstParty).map((s) => s.id))
-  const stamped = curateSkills(skills, firstPartyIds)
+  const trustedIds = new Set(sources.filter((s) => s.trusted).map((s) => s.id))
+  const stamped = curateSkills(skills, firstPartyIds, trustedIds)
   const index = { generatedAt: new Date().toISOString(), skills: stamped }
-  await writeFile(INDEX_PATH, `${JSON.stringify(index, null, 2)}\n`)
+  // A line a skill: small to fetch, and a diff shows what changed.
+  await writeFile(INDEX_PATH, `{"generatedAt":${JSON.stringify(index.generatedAt)},"skills":[\n${index.skills.map((s) => JSON.stringify(s)).join(',\n')}\n]}\n`)
   console.log(`Wrote ${stamped.length} skill(s) to ${INDEX_PATH}`)
 }
 

@@ -61,10 +61,11 @@ struct CanvasModel: Decodable, Equatable, Hashable {
         let sendTo: [String]
     }
 
-    /// A skill of the workspace on the canvas (`MobileCanvasSkill`).
+    /// A skill of the workspace on the canvas, or a list of them
+    /// (`MobileCanvasSkill`).
     struct Skill: Decodable, Equatable, Hashable, Identifiable {
         let id: String
-        let name: String
+        let names: [String]
         let rect: CanvasRect
         /// As a note's.
         let color: String?

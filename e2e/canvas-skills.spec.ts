@@ -35,7 +35,7 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     const menu = page.locator('[data-skills-menu]')
     const row = (name: string) => menu.getByRole('option').filter({ has: page.getByText(name, { exact: true }) })
     const item = (name: string) => page.locator('[data-canvas-skill-id]', { hasText: name })
-    const items = () => page.evaluate(() => window.__cateE2E!.canvasItems().skills.map((s) => s.name))
+    const items = () => page.evaluate(() => window.__cateE2E!.canvasItems().skills.map((s) => s.names.join('+')))
 
     await button.hover()
     await expect(row('release-notes')).toBeVisible()
@@ -82,7 +82,7 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     // The menu adds one from the catalog without placing it.
     await button.hover()
     await row('Add skill…').click()
-    await expect(menu.getByRole('button', { name: /0-AI-UG\/cate/ })).toBeVisible({ timeout: 20_000 })
+    await expect(menu.getByRole('button', { name: /^0-AI-UG\/cate\s*\d/ })).toBeVisible({ timeout: 20_000 })
     if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(shots, 'add-skill.png') }) }
     await page.keyboard.type('theme')
     await shot(menu, 'add-skill-search.png')
@@ -97,7 +97,55 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     await page.mouse.move(440, 420, { steps: 8 })
     await expect(menu).toHaveCount(0)
     await page.mouse.up()
-    await expect(item('cate-theme')).toHaveAttribute('data-skill-state', 'installed')
+    await expect(item('cate-theme').locator('[data-canvas-skill]')).toHaveAttribute('data-skill-state', 'installed')
+
+    // Dragged onto another skill it joins its list; dragged out of it, it is an
+    // item of its own again.
+    const drag = async (what: Locator, x: number, y: number, name?: string) => {
+      const box = (await what.boundingBox())!
+      await page.mouse.move(box.x + 60, box.y + 14)
+      await page.mouse.down()
+      await page.mouse.move(x, y, { steps: 8 })
+      if (shots && name) await page.screenshot({ path: path.join(shots, name) })
+      await page.mouse.up()
+    }
+    const target = (await item('release-notes').boundingBox())!
+    await drag(item('cate-theme'), target.x + 60, target.y + 14, 'merge-onto.png')
+    await expect.poll(items).toEqual(['release-notes+cate-theme'])
+    await expect(node.getByRole('button', { name: 'Insert reference to skill cate-theme' })).toBeVisible()
+    await page.mouse.move(400, 500)
+    if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(shots, 'skill-list.png') }) }
+    await drag(page.locator('[data-canvas-skill="cate-theme"]'), 440, 420, 'take-out.png')
+    await expect.poll(items).toEqual(['release-notes', 'cate-theme'])
+
+    // A connection goes with a click anywhere on its line.
+    const onLine = await page.locator('[data-panel-connection-hit]').first().evaluate((el) => {
+      const path = el as unknown as SVGPathElement
+      const point = path.getPointAtLength(path.getTotalLength() * 0.25).matrixTransform(path.getScreenCTM()!)
+      return { x: point.x, y: point.y }
+    })
+    await page.mouse.move(onLine.x + 3, onLine.y + 2)
+    await expect(page.locator('[data-panel-relation-mark]').first()).toHaveCSS('opacity', '1')
+    if (shots) await page.screenshot({ path: path.join(shots, 'line-x.png') })
+    await page.mouse.down()
+    await page.mouse.up()
+    await expect(page.locator('[data-panel-connection-hit]')).toHaveCount(0)
+
+    // The catalog's repositories are managed where it is listed.
+    await button.hover()
+    await row('Add skill…').click()
+    const actions = menu.getByRole('button', { name: '0-AI-UG/cate actions' })
+    await expect(actions).toBeAttached({ timeout: 20_000 })
+    await menu.getByRole('button', { name: /^0-AI-UG\/cate\s*\d/ }).hover()
+    if (shots) await shot(menu, 'skills-menu-repos.png')
+    await actions.click()
+    await expect(page.getByRole('menuitem', { name: 'Remove…' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await row('Add repository…').click()
+    await expect(menu.getByRole('textbox', { name: 'Repository' })).toBeFocused()
+    if (shots) await shot(menu, 'skills-menu-add-repo.png')
+    await page.keyboard.press('Escape')
+    await row('Back').click()
 
     // Another popup of the bar closes the pinned one.
     await button.hover()

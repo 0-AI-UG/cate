@@ -105,9 +105,21 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     const target = resolveSectionId(section, pages)
     if (!target) return
     setActiveIds(new Set([target]))
-    requestAnimationFrame(() => {
-      scrollRef.current?.querySelector(`#${sectionDomId(target)}`)?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
-    })
+    const root = scrollRef.current
+    const show = () => root?.querySelector(`#${sectionDomId(target)}`)?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
+    const frame = requestAnimationFrame(show)
+    // The pages above it grow as they load: it stays in place until the person
+    // does something here.
+    const grown = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(show)
+    if (section && root?.firstElementChild) grown?.observe(root.firstElementChild)
+    const settle = () => grown?.disconnect()
+    const acts = ['wheel', 'pointerdown', 'keydown'] as const
+    for (const act of acts) window.addEventListener(act, settle, true)
+    return () => {
+      cancelAnimationFrame(frame)
+      settle()
+      for (const act of acts) window.removeEventListener(act, settle, true)
+    }
     // Only when the request changes, not on every page registration.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section])

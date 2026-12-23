@@ -3,14 +3,12 @@
 export { PanelRelationHandle } from './PanelRelationHandle'
 export { RelationPort } from './RelationPort'
 export { relationEndAttribute, relationTargetAt } from './useConnectionDrag'
-export { PanelRelationSelector } from './PanelRelationSelector'
+export { pressRelation, RelationRemoveMark } from './RelationRemoveMark'
 export { usePanelConnections, type ConnectedEnd, type PanelConnectionsState } from './usePanelConnections'
 export { connectMenuItems, runConnectMenuItem } from './connectPanel'
 export { useCanConnectFrom } from './rules'
 export {
   connect,
-  moveRelation,
-  removeRelation,
   setRelationContextMode,
 } from './actions'
 export { useRelationUi } from './state'

@@ -12,11 +12,12 @@
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { Check, ChevronRight, GripVertical } from 'lucide-react'
-import type { ActionId } from '@kernel/interaction/contract'
+import type { ActionId, MenuAnchor } from '@kernel/interaction/contract'
 import { useFocusWhileShown, useListNavigation } from '../listNavigation'
 import { isMacKeyboard } from '../platform'
 import { useActionKeyLabel } from '../shortcuts/hooks'
 import { CollapsibleHeader } from './CollapsibleHeader'
+import { MoreButton } from './MoreButton'
 import { FloatingLayer, POPOVER_SURFACE } from './Popover'
 import { ACTION_KEYS_ATTRIBUTE } from './dialogLayers'
 
@@ -63,16 +64,35 @@ export function DragGrip(): JSX.Element {
 }
 
 /** The entry over a group of rows that collapses: its title and how many rows
- *  it has. The caller leaves the rows out while it is closed. */
-export function groupHeader({ title, count, open, onToggle }: { title: string; count: number; open: boolean; onToggle(): void }): MenuEntry {
+ *  it has, or a word on what is wrong with it. The caller leaves the rows out
+ *  while it is closed. With `onMenu` it has a menu of its own, on its button
+ *  (then under `anchor`) or a right click. */
+export function groupHeader({ title, count, failed, open, onToggle, onMenu }: {
+  title: string
+  count?: number
+  failed?: string
+  open: boolean
+  onToggle(): void
+  onMenu?(anchor?: MenuAnchor): void
+}): MenuEntry {
+  const header = (
+    <CollapsibleHeader open={open} onToggle={onToggle} className={`${MENU_HEADING} ${failed ? '!text-danger' : ''}`}>
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span className="font-normal tabular-nums">{failed ?? count}</span>
+    </CollapsibleHeader>
+  )
   return {
     type: 'custom',
     key: `group:${title}`,
-    node: (
-      <CollapsibleHeader open={open} onToggle={onToggle} className={MENU_HEADING}>
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        <span className="font-normal tabular-nums">{count}</span>
-      </CollapsibleHeader>
+    node: !onMenu ? header : (
+      <div className="group/header flex items-center" onContextMenu={(event) => { event.preventDefault(); onMenu() }}>
+        <div className="min-w-0 flex-1">{header}</div>
+        <MoreButton
+          label={`${title} actions`}
+          onOpen={onMenu}
+          className="mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-secondary opacity-0 hover:bg-hover hover:text-primary focus-visible:opacity-100 group-hover/header:opacity-100"
+        />
+      </div>
     ),
   }
 }

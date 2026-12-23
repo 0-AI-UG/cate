@@ -147,8 +147,8 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
     if (pick === 1) return { kind: 'addNote', canvasId: canvas.id, note: { id: newId(), rect: randomRect(rng), text: `n${rng.int(9)}`, ...(rng.chance(0.5) ? { author: 'x' } : {}) } }
     if (pick === 2 && areas.length) return { kind: 'updateArea', canvasId: canvas.id, id: rng.pick(areas), patch: rng.pick([{ rect: randomRect(rng) }, { title: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }, { worktreeId: null }]) }
     if (pick === 3 && notes.length) return { kind: 'updateNote', canvasId: canvas.id, id: rng.pick(notes), patch: rng.pick([{ rect: randomRect(rng) }, { text: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }]) }
-    if (pick === 5) return { kind: 'addSkill', canvasId: canvas.id, skill: { id: newId(), rect: randomRect(rng), name: `s${rng.int(3)}` } }
-    if (pick === 6 && skills.length) return { kind: 'updateSkill', canvasId: canvas.id, id: rng.pick(skills), patch: rng.pick([{ rect: randomRect(rng) }, { color: rng.chance(0.5) ? null : 'blue' }]) }
+    if (pick === 5) return { kind: 'addSkill', canvasId: canvas.id, skill: { id: newId(), rect: randomRect(rng), names: [`s${rng.int(3)}`] } }
+    if (pick === 6 && skills.length) return { kind: 'updateSkill', canvasId: canvas.id, id: rng.pick(skills), patch: rng.pick([{ rect: randomRect(rng) }, { names: [`s${rng.int(3)}`, 'more'] }, { color: rng.chance(0.5) ? null : 'blue' }]) }
     if (pick === 7) return { kind: 'removeSkill', canvasId: canvas.id, id: skills.length ? rng.pick(skills) : 'no-such-skill' }
     if (pick === 4) return { kind: 'removeArea', canvasId: canvas.id, id: areas.length ? rng.pick(areas) : 'no-such-area' }
     return { kind: 'removeNote', canvasId: canvas.id, id: notes.length ? rng.pick(notes) : 'no-such-note' }

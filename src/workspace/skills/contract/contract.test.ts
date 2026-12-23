@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ensureSkillName, parseFrontmatter, parseRepo, skillPathSegments, slugifySkillName } from '../contract'
+import { ensureSkillName, parseFrontmatter, parseRepo, parseSkillRepo, skillPathSegments, slugifySkillName } from '../contract'
 
 describe('parseFrontmatter', () => {
   it('extracts name, description and tags', () => {
@@ -104,4 +104,12 @@ describe('skillPathSegments', () => {
     expect(skillPathSegments('references/guide.md')).toEqual(['references', 'guide.md'])
     for (const bad of ['../x', '/abs', 'a//b', './a', 'C:\\x']) expect(() => skillPathSegments(bad)).toThrow('Unsafe')
   })
+})
+
+it('parseSkillRepo reads a repo, its address or a folder in it, and nothing else', () => {
+  expect(parseSkillRepo(' owner/repo ')).toEqual({ repo: 'owner/repo' })
+  expect(parseSkillRepo('https://github.com/owner/my.repo.git')).toEqual({ repo: 'owner/my.repo' })
+  expect(parseSkillRepo('github.com/owner/repo/tree/main/a/skills/?tab=readme')).toEqual({ repo: 'owner/repo', ref: 'main', path: 'a/skills' })
+  expect(parseSkillRepo('https://github.com/owner/repo/blob/main/a/SKILL.md')).toEqual({ repo: 'owner/repo', ref: 'main', path: 'a' })
+  for (const text of ['', 'owner', 'github.com/owner', 'https://gitlab.com/owner/repo', 'a/b/c']) expect(parseSkillRepo(text)).toBeNull()
 })

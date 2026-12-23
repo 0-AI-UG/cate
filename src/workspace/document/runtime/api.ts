@@ -92,7 +92,7 @@ function itemNamed<T extends { id: string }>(items: Record<string, T>, what: str
 
 export interface CanvasSkillListRow {
   skillId: string
-  name: string
+  names: string[]
   /** The title of the area it is in. */
   area?: string
 }
@@ -223,15 +223,15 @@ export function createDocumentApiHandlers(deps: DocumentApiDeps): {
         const names = deps.skillNames()
         if (!names.includes(name)) throw new RpcError('rejected', `no skill named ${name} in this workspace${names.length ? `; it has ${names.join(', ')}` : ''}`)
         const id = randomUUID()
-        document.apply({ kind: 'addSkill', canvasId: canvas.id, skill: { id, name, rect: { origin: besideCaller(doc, canvas, ctx.caller.panelId, SKILL_SIZE), size: SKILL_SIZE } } })
+        document.apply({ kind: 'addSkill', canvasId: canvas.id, skill: { id, names: [name], rect: { origin: besideCaller(doc, canvas, ctx.caller.panelId, SKILL_SIZE), size: SKILL_SIZE } } })
         return { skillId: id }
       },
       'skill.list': (_args, ctx): CanvasSkillListRow[] => {
         const canvas = callerCanvas(document.get(), ctx.caller.panelId)
         const areas = Object.values(canvas.areas)
-        return Object.values(canvas.skills).map(({ id, name, rect }) => {
+        return Object.values(canvas.skills).map(({ id, names, rect }) => {
           const area = areaOfRect(areas, rect)
-          return { skillId: id, name, ...(area ? { area: area.title } : {}) }
+          return { skillId: id, names, ...(area ? { area: area.title } : {}) }
         })
       },
       'skill.remove': ({ skillId }, ctx) => {

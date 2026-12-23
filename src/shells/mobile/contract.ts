@@ -292,10 +292,11 @@ export interface MobileCanvasNote {
   sendTo: string[]
 }
 
-/** A skill of the workspace on a canvas, drawn under the tiles. */
+/** A skill of the workspace on a canvas, or a list of them, drawn under the
+ *  tiles. */
 export interface MobileCanvasSkill {
   id: string
-  name: string
+  names: string[]
   rect: MobileCanvasRect
   /** As a note's. */
   color: string | null
@@ -769,7 +770,7 @@ export interface MobileCoreMethods {
   /** Changes a skill on a canvas: its color (null clears it) or, with
    *  `origin`, where it sits. False when the op failed. */
   'canvas.updateSkill': { params: { workspaceId: string; canvasId: string; skillId: string; color?: string | null; origin?: Point }; result: boolean }
-  /** Takes a skill off the canvas; it stays installed. */
+  /** Takes a skill, or a list of them, off the canvas; they stay installed. */
   'canvas.removeSkill': { params: { workspaceId: string; canvasId: string; skillId: string }; result: boolean }
   /** Adds an area centred on `center`, or around the nodes `around`; its
    *  id, or null. */

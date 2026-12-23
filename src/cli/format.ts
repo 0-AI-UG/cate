@@ -75,9 +75,9 @@ function noteList(value: unknown): string {
 function canvasSkillList(value: unknown): string {
   if (!Array.isArray(value)) return generic(value)
   if (value.length === 0) return '(no skills on the canvas)'
-  return table(['ID', 'AREA', 'NAME'], value.map((item) => {
+  return table(['ID', 'AREA', 'SKILLS'], value.map((item) => {
     const skill = asObject(item) ?? {}
-    return [shortId(text(skill.skillId)), text(skill.area), text(skill.name)]
+    return [shortId(text(skill.skillId)), text(skill.area), Array.isArray(skill.names) ? skill.names.join(', ') : '']
   }))
 }
 

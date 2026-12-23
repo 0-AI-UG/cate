@@ -16,6 +16,7 @@ describe('vcs.worktreeMergeTo', () => {
     await git.init()
     await git.addConfig('user.name', 'Cate Test')
     await git.addConfig('user.email', 'cate@example.test')
+    await git.addConfig('core.autocrlf', 'false')
     await fs.writeFile(path.join(root, 'shared.txt'), 'base\n')
     await git.add('shared.txt')
     await git.commit('initial')

@@ -10,8 +10,11 @@ import {
   notePanels as panelsOfNote,
   newAreaRect,
   newNoteRect,
+  addSkillNames,
+  mergeSkills as mergeSkillsChanges,
   newSkillRect,
   removeItemChange,
+  takeSkillOut,
   type AreaId,
   type AreaPatch,
   type CanvasId,
@@ -59,24 +62,49 @@ export function createNote(workspaceId: string, canvasId: CanvasId, point: Point
   return propose(workspaceId, { kind: 'addNote', canvasId, note }) ? id : null
 }
 
-/** Puts a skill on a canvas at `point`, connected to `to` when given, as one
+/** Puts a skill on a canvas: at `point`, connected to `to` when given, or in
+ *  the list of the item `into`. `from` is the item it is taken out of. One
  *  undo step. */
-export function createSkill(workspaceId: string, canvasId: CanvasId, point: Point, name: string, to?: RelationEnd): CanvasSkillId | null {
-  const id = newId()
-  const changes: DocChange[] = [
-    { kind: 'addSkill', canvasId, skill: { id, rect: newSkillRect(point), name } },
-    ...(to ? [{ kind: 'addRelation' as const, relation: { id: newId(), from: { kind: 'skill' as const, id }, to } }] : []),
-  ]
-  return propose(workspaceId, { kind: 'batch', changes }) ? id : null
+export function placeSkill(
+  workspaceId: string,
+  canvasId: CanvasId,
+  name: string,
+  at: { point: Point; to?: RelationEnd } | { into: CanvasSkillId },
+  from?: CanvasSkillId,
+): boolean {
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  if (!doc) return false
+  const changes = from ? takeSkillOut(doc, from, name) : []
+  if ('into' in at) {
+    // Back where it came from.
+    if (at.into === from) return true
+    changes.push(...addSkillNames(doc, at.into, [name]))
+  } else {
+    const id = newId()
+    changes.push({ kind: 'addSkill', canvasId, skill: { id, rect: newSkillRect(at.point), names: [name] } })
+    if (at.to) changes.push({ kind: 'addRelation', relation: { id: newId(), from: { kind: 'skill', id }, to: at.to } })
+  }
+  return changes.length === 0 || propose(workspaceId, { kind: 'batch', changes })
+}
+
+/** Joins a skill item into another: one list, one undo step. */
+export function mergeSkills(workspaceId: string, id: CanvasSkillId, into: CanvasSkillId): boolean {
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  const changes = doc ? mergeSkillsChanges(doc, id, into) : []
+  return changes.length > 0 && propose(workspaceId, { kind: 'batch', changes })
 }
 
 export function updateSkill(workspaceId: string, canvasId: CanvasId, id: CanvasSkillId, patch: SkillPatch): boolean {
   return propose(workspaceId, { kind: 'updateSkill', canvasId, id, patch })
 }
 
-/** Takes a skill off a canvas; it stays installed. */
-export function removeSkill(workspaceId: string, canvasId: CanvasId, id: CanvasSkillId): boolean {
-  return propose(workspaceId, { kind: 'removeSkill', canvasId, id })
+/** Takes a skill item off a canvas, or only the skill `name` of its list; it
+ *  stays installed. */
+export function removeSkill(workspaceId: string, canvasId: CanvasId, id: CanvasSkillId, name?: string): boolean {
+  if (name === undefined) return propose(workspaceId, removeItemChange(canvasId, 'skill', id))
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  const [change] = doc ? takeSkillOut(doc, id, name) : []
+  return !!change && propose(workspaceId, change)
 }
 
 export function updateArea(workspaceId: string, canvasId: CanvasId, id: AreaId, patch: AreaPatch): boolean {

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { dockStacks, itemsOf, pairedRelations, relationCurve, relationEndKey, type DockNode, type PanelId, type Relation, type RelationEnd, type RelationRects } from '@workspace/document/contract'
-import { panelConnectionCurvePath, type PanelConnectionCurve } from '@workspace/canvas/contract'
+import { nearestOnCurve, panelConnectionCurvePath, viewToCanvas, type PanelConnectionCurve, type Point } from '@workspace/canvas/contract'
 import { relationHighlight } from '@workspace/relations/contract'
 import {
-  PanelRelationSelector,
-  RelationCanvasProvider,
+  pressRelation,
+  RelationRemoveMark,
   useRelationUi,
   useRelationsEnabled,
 } from '../../../workspace/relations'
@@ -15,6 +15,8 @@ import type { ViewNode } from './store'
 import { useCanvasView, useCanvasViewStore } from './context'
 import { useCanvasDrag } from './dragState'
 import { liveItemRect, useItemGesture } from './items/gesture'
+import { canvasContainerFor } from './parts/dom'
+import { useCanvasUi } from './uiState'
 
 interface RenderedConnection {
   relation: Relation
@@ -22,6 +24,8 @@ interface RenderedConnection {
 }
 
 const EMPTY_RELATIONS: Relation[] = []
+/** Screen px across a line that count as on it. */
+const HIT_WIDTH = 16
 
 /** The panel each stack shows: its active tab, else its first. */
 function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, PanelId>>): PanelId[] {
@@ -41,7 +45,13 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
   const moving = useItemGesture((state) => state.moving)
   const resizing = useItemGesture((state) => state.resizing)
   const relations = useMemo(() => Object.values(relationMap), [relationMap])
-  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  /** The line under the pointer, and the pointer in canvas space. */
+  const [hover, setHover] = useState<{ id: string; at: Point } | null>(null)
+  const hoveredId = hover?.id ?? null
+  const handTool = useCanvasUi((state) => state.activeTool === 'hand')
+  // Zoomed out, a line stays as wide to hit and its mark as large. In steps, so
+  // a zoom does not draw every frame.
+  const enlarge = useCanvasView((state) => Math.max(1, Math.round(4 / state.zoomLevel) / 4))
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
   const panelRelationsEnabled = useRelationsEnabled(workspaceId)
   const ghosted = useCanvasDrag(selectGhosted)
@@ -117,9 +127,11 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
 
   if (connections.length === 0) return null
 
-  const selectors = connections.map(({ relation, curve }) => (
-    <PanelRelationSelector key={relation.id} workspaceId={workspaceId} relationId={relation.id} position={curve.midpoint} />
-  ))
+  const pointAt = (event: React.MouseEvent): Point => {
+    const box = canvasContainerFor(canvasId)?.getBoundingClientRect()
+    const { zoomLevel, viewportOffset } = canvasStore.getState()
+    return viewToCanvas({ x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) }, zoomLevel, viewportOffset)
+  }
 
   return (
     <>
@@ -133,6 +145,7 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
         {connections.map((connection) => {
           const path = panelConnectionCurvePath(connection.curve)
           const emphasized = isEmphasized(connection)
+          const follow = (event: React.MouseEvent) => { if (!event.buttons) setHover({ id: connection.relation.id, at: pointAt(event) }) }
           const color = emphasized ? 'var(--focus-blue)' : 'var(--text-muted)'
           return (
             <g key={connection.relation.id}>
@@ -141,13 +154,20 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
                 d={path}
                 fill="none"
                 stroke="transparent"
-                strokeWidth={14}
-                style={{ pointerEvents: 'stroke' }}
-                onMouseEnter={() => setHoveredId(connection.relation.id)}
-                onMouseLeave={() => setHoveredId((id) => (id === connection.relation.id ? null : id))}
+                strokeWidth={HIT_WIDTH * enlarge}
+                // Under the hand tool a press pans.
+                style={{ pointerEvents: handTool ? 'none' : 'stroke', cursor: 'pointer' }}
+                onMouseEnter={follow}
+                onMouseMove={follow}
+                onMouseLeave={() => setHover((now) => (now?.id === connection.relation.id ? null : now))}
+                onPointerDown={(event) => pressRelation(event, {
+                  workspaceId, relationId: connection.relation.id, midpoint: connection.curve.midpoint, zoom: canvasStore.getState().zoomLevel,
+                })}
                 onMouseDown={(event) => event.stopPropagation()}
                 onClick={(event) => event.stopPropagation()}
-              />
+              >
+                <title>Click to remove, drag to bend</title>
+              </path>
               <path
                 data-panel-connection="relation"
                 data-panel-relation-id={connection.relation.id}
@@ -168,7 +188,16 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
           )
         })}
       </svg>
-      <RelationCanvasProvider canvas={canvasStore}>{selectors}</RelationCanvasProvider>
+      {connections.map(({ relation, curve }) => (
+        <RelationRemoveMark
+          key={relation.id}
+          workspaceId={workspaceId}
+          relationId={relation.id}
+          at={hover?.id === relation.id ? nearestOnCurve(curve, hover.at) : curve.midpoint}
+          shown={hover?.id === relation.id && !waypointPreview[relation.id]}
+          scale={enlarge}
+        />
+      ))}
     </>
   )
 }

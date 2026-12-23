@@ -392,8 +392,8 @@ it('takes focus off the focused panel while an item is edited, so a terminal can
   expect(clientStateFor(WS)!.getSnapshot().focusedPanelId).toBe('canvas-panel')
 })
 
-const skill = { id: 's', rect: rect(300, 300, 200, 40), name: 'pdf' }
-const skillItem = () => q('[data-canvas-skill-id="s"]')!
+const skill = { id: 's', rect: rect(300, 300, 240, 40), names: ['pdf'] }
+const skillItem = () => q('[data-canvas-skill="pdf"]')!
 
 it('shows the state of a skill and installs a missing one again', async () => {
   const fake = installFakeSkills(WS, { installed: [workspaceSkill('pdf')], index: [entry('cat/pdf', 'owner/repo', { name: 'PDF' })] })
@@ -402,7 +402,7 @@ it('shows the state of a skill and installs a missing one again', async () => {
     await act(async () => {})
     expect(skillItem().textContent).toBe('pdf')
     expect(skillItem().title).toBe('pdf\n\nAbout pdf')
-    await openMenu('[data-canvas-skill-id="s"]')
+    await openMenu('[data-canvas-skill="pdf"]')
     expect(rows().map((row) => row.textContent)).toEqual(['Open SKILL.md', 'Remove from Canvas'])
     await act(async () => fake.emit([workspaceSkill('pdf', { state: 'installing' })]))
     expect(skillItem().dataset.skillState).toBe('installing')
@@ -425,7 +425,7 @@ it('moves a skill with its area, and removing it leaves it installed', async () 
     pointer('mousemove', window, 100, 40)
     pointer('mouseup', window, 100, 40)
     expect(snapshot().skills.s.rect.origin).toEqual({ x: 400, y: 340 })
-    await openMenu('[data-canvas-skill-id="s"]')
+    await openMenu('[data-canvas-skill="pdf"]')
     await click(rows().at(-1)!)
     expect(snapshot().skills).toEqual({})
     expect(fake.skills.uninstall).not.toHaveBeenCalled()
@@ -453,7 +453,7 @@ it('drops a skill where it falls, or beside the agent it falls on, connected to 
     container.append(surface)
     drag(800, 700)
     // Held by its middle (240 x 40).
-    expect(Object.values(snapshot().skills)).toMatchObject([{ name: 'pdf', rect: { origin: { x: 680, y: 680 } } }])
+    expect(Object.values(snapshot().skills)).toMatchObject([{ names: ['pdf'], rect: { origin: { x: 680, y: 680 } } }])
     const emphasis = () => canvasViewFor(WS, C)!.getState().emphasis['skill-drop']
     drag(150, 150, () => expect(emphasis()).toBeDefined())
     expect(emphasis()?.nodeIds ?? []).toHaveLength(0)
@@ -461,4 +461,44 @@ it('drops a skill where it falls, or beside the agent it falls on, connected to 
     expect(line).toMatchObject({ from: { kind: 'skill' }, to: { kind: 'panel', id: 'agent' } })
     expect(snapshot().skills[line.from.id].rect.origin).toEqual({ x: -200, y: 100 })
   } finally { stop(); fake.remove(); relations.uninstall() }
+})
+
+it('joins a skill dragged onto another into a list, and takes one dragged out of it out', async () => {
+  const fake = installFakeSkills(WS, { installed: [workspaceSkill('pdf'), workspaceSkill('docx')] })
+  const surface = container
+  surface.setAttribute('data-canvas-container', '')
+  surface.dataset.canvasId = C
+  document.elementFromPoint = () => surface
+  const stop = registerCanvasDropSurface({ workspaceId: WS, canvasId: C, getElement: () => surface, getViewport: () => ({ offset: { x: 0, y: 0 }, zoom: 1 }) })
+  surface.getBoundingClientRect = () => new DOMRect(0, 0, 2000, 2000)
+  const item = (id: string) => q(`[data-canvas-skill-id="${id}"]`)!
+  const at = (id: string, x: number, y: number) => { item(id).getBoundingClientRect = () => new DOMRect(x, y, 240, 100) }
+  const names = () => Object.values(snapshot().skills).map((s) => s.names)
+  try {
+    mount(seed({ kind: 'addSkill', canvasId: C, skill }, { kind: 'addSkill', canvasId: C, skill: { id: 'd', rect: rect(300, 600, 240, 40), names: ['docx'] } }))
+    at('s', 300, 300)
+    pointer('mousedown', item('d'), 310, 610)
+    pointer('mousemove', window, 320, 320)
+    expect(item('s').style.boxShadow).toContain('--focus-blue')
+    pointer('mouseup', window, 320, 320)
+    expect(names()).toEqual([['pdf', 'docx']])
+    expect(item('s').style.boxShadow).not.toContain('--focus-blue')
+    expect(item('s').textContent).toContain('2 skills')
+
+    // The list has the color, its skills have their own rows.
+    await openMenu('[data-canvas-skill="docx"]')
+    expect(document.querySelector('[data-context-menu] [aria-label="Color"]')).toBeNull()
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+
+    // Let go over the list it is in, it stays.
+    pointer('mousedown', q('[data-canvas-skill="docx"]')!, 320, 380)
+    pointer('mousemove', window, 340, 360)
+    pointer('mouseup', window, 340, 360)
+    expect(names()).toEqual([['pdf', 'docx']])
+    pointer('mousedown', q('[data-canvas-skill="docx"]')!, 320, 380)
+    pointer('mousemove', window, 900, 700)
+    pointer('mouseup', window, 900, 700)
+    expect(names()).toEqual([['pdf'], ['docx']])
+    expect(snapshot().skills.s.rect).toEqual(rect(300, 300, 240, 40))
+  } finally { stop(); fake.remove() }
 })

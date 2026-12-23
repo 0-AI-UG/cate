@@ -306,6 +306,7 @@ or option Cate does not need goes, and dead code goes with it.
 | Asking the person, dialogs, the clipboard | `ClientUi` (`kernel/interaction`) |
 | Changing areas, notes and skills on a canvas | `client/host` |
 | What all canvas items share | `CanvasItems` (`workspace/document`) |
+| Joining skills into one item, and taking one out | `mergeSkills`, `takeSkillOut` (`workspace/document`) |
 | What is inside an area | `areaAt`, `areaContents` (`workspace/canvas`) |
 | Who may be connected, and which way | `relationBetween` (`workspace/relations`) |
 | What context reaches a panel | `contextFlow` (`workspace/relations`) |

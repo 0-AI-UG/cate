@@ -51,9 +51,10 @@ interface Span {
   end?: number
 }
 
-/** Spans are timed in whole milliseconds (rounded down), ctimes finer. Linux stamps files with the time of its last clock tick, so a ctime can be
- *  this much older than the write (ms, for the slowest usual tick). */
-const CTIME_LAG = process.platform === 'linux' ? 10 : 0
+/** Spans are timed in whole milliseconds (rounded down), ctimes finer. Linux
+ *  and Windows stamp files with the time of their last clock tick, so a ctime
+ *  can be this much older than the write (ms, for the slowest usual tick). */
+const CTIME_LAG = { linux: 10, win32: 16 }[process.platform as string] ?? 0
 
 /**
  * Change history per checkout in `<data>/agents/changes/<sha256(cwd)>.d/`.

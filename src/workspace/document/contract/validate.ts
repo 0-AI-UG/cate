@@ -127,13 +127,16 @@ function checkNote(v: unknown): Problem {
   return null
 }
 
+const isSkillNames = (v: unknown) =>
+  Array.isArray(v) && v.length > 0 && new Set(v).size === v.length && v.every((name) => isId(name) && isText(MAX_ITEM_NAME)(name))
+
 function checkSkill(v: unknown): Problem {
   if (!isObject(v)) return 'skill is not an object'
   if (!isId(v.id)) return 'skill id is missing'
   if (!isRect(v.rect)) return 'skill rect is not a rect'
-  if (!isId(v.name) || !isText(MAX_ITEM_NAME)(v.name)) return 'skill name is not a short string'
+  if (!isSkillNames(v.names)) return 'skill names are not distinct short strings'
   if (!optional(v.color, isColor)) return 'skill color is not a color'
-  if (Object.keys(v).some((key) => !['id', 'rect', 'name', 'color'].includes(key))) return 'skill has unknown keys'
+  if (Object.keys(v).some((key) => !['id', 'rect', 'names', 'color'].includes(key))) return 'skill has unknown keys'
   return null
 }
 
@@ -164,8 +167,9 @@ function checkNotePatch(v: unknown): Problem {
 function checkSkillPatch(v: unknown): Problem {
   if (!isObject(v)) return 'patch is not an object'
   const p = v as SkillPatch
-  if (Object.keys(p).some((key) => !['rect', 'color'].includes(key))) return 'skill patch has unknown keys'
+  if (Object.keys(p).some((key) => !['rect', 'names', 'color'].includes(key))) return 'skill patch has unknown keys'
   if (!optional(p.rect, isRect)) return 'patch rect is not a rect'
+  if (!optional(p.names, isSkillNames)) return 'patch names are not distinct short strings'
   if (!optional(p.color, (x) => x === null || isColor(x))) return 'patch color is not a color'
   return null
 }

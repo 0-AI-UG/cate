@@ -3,8 +3,8 @@
 // canvas, the only way one gets there, where a line gives it to an agent.
 // Pointing at a row shows a button that opens its file and its menu (its page,
 // update, uninstall), which its keys open too; a click on the row does nothing.
-// Below: adding one from the catalog (AddSkillList), in the menu itself. The
-// subscriptions live in the menu's body, mounted only while it is open.
+// Below: adding one from the catalog (AddSkillList), in the menu itself, which
+// also has the catalog's repositories. The subscriptions live in the menu's body, mounted only while it is open.
 
 import React, { useEffect, useRef, useState, type ReactNode } from 'react'
 import { FileText, Plus, Puzzle } from 'lucide-react'
@@ -81,7 +81,7 @@ const STATE_LABEL: Partial<Record<WorkspaceSkill['state'], string>> = { failed: 
 function uninstallQuestion(workspaceId: string, name: string): string {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
   const placed = doc ? skillPlacements(doc, name).length : 0
-  const canvas = placed === 0 ? '' : ` and removes it from the canvas, with its connections (${placed === 1 ? '1 place' : `${placed} places`})`
+  const canvas = placed === 0 ? '' : ` and removes it from the canvas (${placed === 1 ? '1 place' : `${placed} places`})`
   return `Uninstall ${name}? This deletes .cate/skills/${name}${canvas}.`
 }
 

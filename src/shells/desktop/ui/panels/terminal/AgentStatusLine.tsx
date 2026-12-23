@@ -13,7 +13,7 @@ import { useState } from 'react'
 import { AlertTriangle, ArrowRight, FileText, GitCompareArrows, Puzzle, StickyNote, Waypoints } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
-import type { PanelRecord } from '@workspace/document/contract'
+import { sameRelationEnd, type PanelRecord } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relations/contract'
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText, type AgentHooksIssue } from '@services/agents/contract'
 import { MenuButton, Spinner, Tooltip } from '../../kernel/interaction'
@@ -127,6 +127,7 @@ function Connections({ workspaceId, connections }: { workspaceId: string; connec
       onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}>
       {connected.map((source) => (
         <ConnectedChip key={source.key} workspaceId={workspaceId} name={source.name} content={source.content} connections={connections}
+          shared={connected.some((other) => other !== source && sameRelationEnd(other.end, source.end))}
           onDisconnect={source.direct ? () => connections.disconnect(source) : undefined} />
       ))}
       {receivers.length > 0 && (
@@ -141,11 +142,13 @@ function Connections({ workspaceId, connections }: { workspaceId: string; connec
   )
 }
 
-function ConnectedChip({ workspaceId, name, content, connections, onDisconnect }: {
+function ConnectedChip({ workspaceId, name, content, connections, shared = false, onDisconnect }: {
   workspaceId: string
   name: string
   content: ConnectedEnd['content']
   connections: PanelConnectionsState
+  /** Its line brings other skills of the same list too. */
+  shared?: boolean
   /** Set for an end with a line of its own; one that comes through an area is
    *  disconnected there. */
   onDisconnect?: () => void
@@ -158,7 +161,7 @@ function ConnectedChip({ workspaceId, name, content, connections, onDisconnect }
     const choice = await clientUi().showContextMenu([
       { id: 'insert', label: isNote ? 'Insert text' : 'Insert reference' },
       ...(panel ? [{ id: 'reveal', label: 'Reveal panel' }] : []),
-      ...(onDisconnect ? [{ type: 'separator' as const }, { id: 'disconnect', label: 'Disconnect' }] : []),
+      ...(onDisconnect ? [{ type: 'separator' as const }, { id: 'disconnect', label: shared ? 'Disconnect the Whole List' : 'Disconnect' }] : []),
     ])
     if (choice === 'insert') connections.insert(content)
     else if (choice === 'reveal' && panel) void revealPanel(workspaceId, panel.id)
