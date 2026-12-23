@@ -1435,7 +1435,7 @@ impl TrustHandle {
         self.process_work(move |inner, state| {
             {
                 let credential =
-                    authorize_caller(inner, state, digest, Some(Some(api::TERMINAL_SEND)))
+                    authorize_caller(inner, state, digest, Some(Some(api::TERMINAL_TYPE)))
                         .map_err(CallerTargetError::Native)?;
                 if let Some((last, reply)) = &credential.control_receipt
                     && last == &request

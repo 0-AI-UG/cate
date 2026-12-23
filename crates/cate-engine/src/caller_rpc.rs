@@ -128,7 +128,7 @@ impl CallerService {
             state.target.as_ref(),
             &focus,
             request,
-            false,
+            command.arguments == api::ApiArguments::TerminalType,
         )
         .map_err(|_| error(RpcErrorCode::Internal))?;
         Ok((
@@ -673,7 +673,12 @@ impl RpcService for CallerService {
                                 &api::TerminalResolve {
                                     selector: selector.clone(),
                                 },
-                                api::TERMINAL_SEND,
+                                match request.action {
+                                    cate_protocol::terminal_rpc::TerminalAction::Input {
+                                        ..
+                                    } => api::TERMINAL_TYPE,
+                                    _ => api::TERMINAL_RESIZE,
+                                },
                             )
                             .await
                         {

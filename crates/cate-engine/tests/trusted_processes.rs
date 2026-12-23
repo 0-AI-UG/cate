@@ -426,13 +426,9 @@ fn owned_child_fixture() {
             serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
         };
         let before = call(&["terminal", "inspect", "--panel", "cli-b", "--json"]);
-        let sent = call(&[
-            "terminal", "send", "--panel", "cli-b", "--text", "cli-π\n", "--json",
-        ]);
+        let sent = call(&["terminal", "type", "--panel", "cli-b", "cli-π\n", "--json"]);
         let bulk = "λ".repeat(8192);
-        let large = call(&[
-            "terminal", "send", "--panel", "cli-b", "--text", &bulk, "--json",
-        ]);
+        let large = call(&["terminal", "type", "--panel", "cli-b", &bulk, "--json"]);
         let resized = call(&[
             "terminal", "resize", "--panel", "cli-b", "--rows", "29", "--cols", "93", "--json",
         ]);
@@ -11396,16 +11392,8 @@ fn terminal_cli_runs_inside_a_real_session_and_controls_another_owned_pty() {
             }
         }
         let result = ready(&marker.with_extension("cli")).await;
-        assert_eq!(result["sent"]["complete"], true);
-        assert_eq!(result["sent"]["accepted"], "cli-π\n".len());
-        assert_eq!(result["sent"]["uncertain"], false);
-        assert_eq!(result["large"]["complete"], true);
-        assert_eq!(result["large"]["accepted"], 16384);
-        assert_eq!(result["large"]["uncertain"], false);
-        assert_eq!(
-            result["sent"]["resource"]["session"],
-            serde_json::to_value(target).unwrap()
-        );
+        assert_eq!(result["sent"], serde_json::json!({ "panelId": "cli-b" }));
+        assert_eq!(result["large"], result["sent"]);
         assert_eq!(result["before"]["native"]["size"]["rows"], pty_size().rows);
         assert_eq!(result["resized"]["outcome"]["outcome"]["kind"], "resized");
         assert_eq!(result["after"]["native"]["size"]["rows"], 29);
@@ -11484,7 +11472,7 @@ async fn legacy_cli_socket_results(
     caller_wire_launch(&mut peer, session_id("socket-caller"), &marker).await;
     let token = captured_caller(&marker, &config).await;
     let allowed = legacy_cli_terminal_call(&config, &token, args).await;
-    let send = ["terminal", "send", "--panel", "socket-t", "--text", "x"];
+    let send = ["terminal", "type", "--panel", "socket-t", "x"];
     let denied = legacy_cli_terminal_call(&config, &token, &send).await;
     let forged = CallerToken::from_bytes([31; 32]);
     let unknown = legacy_cli_terminal_call(&config, &forged, args).await;

@@ -6,6 +6,7 @@ mod browser_page;
 mod panel;
 #[cfg(unix)]
 mod serve;
+mod terminal_input;
 
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
 const BROWSER_TAB_ARG: &str = "tab";
@@ -130,20 +131,7 @@ enum Output {
     EditorOpened(api::EditorOpened),
     ControlCursor(api::ControlCursor),
     Control(api::ControlReply),
-    Sent(SendResult),
-}
-struct SendResult {
-    cursor: api::ControlCursor,
-    resource: Option<api::TerminalResource>,
-    accepted: usize,
-    total: usize,
-    uncertain: bool,
-    error: Option<String>,
-}
-impl SendResult {
-    fn complete(&self) -> bool {
-        self.accepted == self.total && !self.uncertain && self.error.is_none()
-    }
+    Typed(cate_model::PanelId),
 }
 impl Output {
     fn success(&self) -> bool {
@@ -182,7 +170,6 @@ impl Output {
                     .iter()
                     .all(|r| Self::BrowserDrive(r.clone()).success());
             }
-            Self::Sent(r) => return r.complete(),
             Self::Control(r) => {
                 return matches!(
                     r.outcome,
@@ -250,9 +237,9 @@ impl Output {
             Self::PanelsClosed(r) => {
                 serde_json::to_string(&serde_json::json!({ "panelIds": r.panels }))
             }
-            Self::PanelTitled(r) => serde_json::to_string(
-                &serde_json::json!({ "panelId": r.panel, "title": r.title }),
-            ),
+            Self::PanelTitled(r) => {
+                serde_json::to_string(&serde_json::json!({ "panelId": r.panel, "title": r.title }))
+            }
             Self::BrowserTabs(r) => serde_json::to_string(r),
             Self::BrowserEdit(r) => serde_json::to_string(r),
             Self::BrowserDrive(r) => serde_json::to_string(r),
@@ -267,7 +254,7 @@ impl Output {
             Self::EditorOpened(r) => serde_json::to_string(r),
             Self::ControlCursor(r) => serde_json::to_string(r),
             Self::Control(r) => serde_json::to_string(r),
-            Self::Sent(r) => serde_json::to_string(&serde_json::json!({"confirmed_cursor":r.cursor,"resource":r.resource,"accepted":r.accepted,"total":r.total,"complete":r.complete(),"uncertain":r.uncertain,"error":r.error})),
+            Self::Typed(panel) => serde_json::to_string(&serde_json::json!({ "panelId": panel })),
         }
         .expect("typed output encoding")
     }
@@ -526,17 +513,7 @@ impl Output {
                 } => println!("Resized"),
                 _ => eprintln!("cate: terminal operation rejected"),
             },
-            Self::Sent(r) => {
-                println!("Accepted {} of {} bytes", r.accepted, r.total);
-                if let Some(error) = &r.error {
-                    eprintln!("cate: {error}");
-                }
-                if r.uncertain {
-                    eprintln!(
-                        "cate: current operation outcome is unknown; do not resend confirmed bytes"
-                    );
-                }
-            }
+            Self::Typed(panel) => println!("panelId  {}", panel.as_str()),
             Self::PanelList(rows) => println!("{}", panel::table(rows)),
             Self::PanelTarget(target) => println!(
                 "{}",
@@ -1083,6 +1060,9 @@ fn commands() -> Command {
                             .help("Print only the last <LINES> lines"),
                     );
             }
+            api::ApiArguments::TerminalType | api::ApiArguments::TerminalPress => {
+                command = terminal_input::arguments(command, spec.arguments);
+            }
             api::ApiArguments::EditorOpen => {
                 let position = |name: &'static str, help: &'static str| {
                     Arg::new(name)
@@ -1107,18 +1087,12 @@ fn commands() -> Command {
             }
             api::ApiArguments::None | api::ApiArguments::AgentList => {}
             api::ApiArguments::TerminalCursor => {}
-            api::ApiArguments::TerminalResolve
-            | api::ApiArguments::Send
-            | api::ApiArguments::Resize => {
+            api::ApiArguments::TerminalResolve | api::ApiArguments::Resize => {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
                         .value_name("ID_OR_PREFIX"),
                 );
-                if spec.arguments == api::ApiArguments::Send {
-                    command =
-                        command.arg(Arg::new(api::TEXT_ARG).long(api::TEXT_ARG).required(true));
-                }
                 if spec.arguments == api::ApiArguments::Resize {
                     command = command
                         .arg(
@@ -1682,7 +1656,8 @@ fn main() -> ExitCode {
         }
         api::ApiArguments::TerminalCursor => Input::ControlCursor,
         api::ApiArguments::TerminalResolve
-        | api::ApiArguments::Send
+        | api::ApiArguments::TerminalType
+        | api::ApiArguments::TerminalPress
         | api::ApiArguments::Resize => {
             let selector = args.get_one::<String>(api::TARGET_ARG).cloned();
             if selector.as_ref().is_some_and(|s| !api::valid_selector(s)) {
@@ -1693,12 +1668,14 @@ fn main() -> ExitCode {
                 api::ApiArguments::TerminalResolve => {
                     Input::Inspect(api::TerminalResolve { selector })
                 }
-                api::ApiArguments::Send => {
-                    let bytes = args
-                        .get_one::<String>(api::TEXT_ARG)
-                        .expect("required text")
-                        .as_bytes()
-                        .to_vec();
+                api::ApiArguments::TerminalType | api::ApiArguments::TerminalPress => {
+                    let bytes = match terminal_input::bytes(args, spec.arguments) {
+                        Ok(bytes) => bytes,
+                        Err(problem) => {
+                            eprintln!("cate: {}: {problem}", spec.name());
+                            return ExitCode::FAILURE;
+                        }
+                    };
                     if bytes.is_empty()
                         || bytes.len() > cate_protocol::terminal_rpc::MAX_INPUT_BYTES
                     {
@@ -2345,6 +2322,7 @@ mod native {
         }
         unreachable!("bounded stop attempts")
     }
+    /// Types `bytes` into the terminal, in as many parts as it takes them.
     async fn send(
         read: &mut Reader,
         write: &mut Writer,
@@ -2352,93 +2330,69 @@ mod native {
         selector: Option<String>,
         bytes: Vec<u8>,
     ) -> io::Result<Output> {
-        let cursor = call::<api::TerminalCursor>(read, write, next, &()).await?;
+        let mut cursor = call::<api::TerminalCursor>(read, write, next, &()).await?;
         if !cursor.valid() {
             return Err(invalid("invalid terminal cursor"));
         }
-        let mut result = SendResult {
-            cursor,
-            resource: None,
-            accepted: 0,
-            total: bytes.len(),
-            uncertain: false,
-            error: None,
-        };
         let mut target = api::TerminalTarget::Resolve { selector };
+        let mut accepted = 0;
         let mut zeros = 0;
         let deadline = Instant::now() + Duration::from_secs(10);
-        for _ in 0..32 {
-            if Instant::now() >= deadline {
-                result.error = Some("terminal send deadline".into());
-                break;
-            }
+        let problem = loop {
             let request = api::ControlRequest {
-                expected: result.cursor.clone(),
-                target: target.clone(),
+                expected: cursor,
+                target,
                 action: cate_protocol::terminal_rpc::TerminalAction::Input {
-                    bytes: bytes[result.accepted..].to_vec(),
+                    bytes: bytes[accepted..].to_vec(),
                 },
             };
-            let reply = match timeout_at(
+            let answer = timeout_at(
                 deadline,
                 call::<api::ControlTerminal>(read, write, next, &request),
             )
-            .await
-            {
-                Ok(Ok(reply)) => reply,
-                _ => {
-                    result.uncertain = true;
-                    result.error = Some("terminal result unavailable".into());
-                    break;
-                }
+            .await;
+            let reply = match answer {
+                Ok(Ok(reply)) if reply.matches(&request) => reply,
+                // A refusal of the first part says why nothing was typed.
+                Ok(Err(error)) if accepted == 0 => return Err(error),
+                _ => break "the runtime did not confirm the rest".to_owned(),
             };
-            if !reply.matches(&request) {
-                result.uncertain = true;
-                result.error = Some("invalid terminal receipt".into());
-                break;
-            }
-            result.cursor = reply.cursor;
-            result.resource = reply.resource;
+            cursor = reply.cursor;
             match reply.outcome {
                 api::ControlOutcome::Completed {
-                    outcome: cate_protocol::terminal_rpc::TerminalOutcome::Input { accepted },
+                    outcome: cate_protocol::terminal_rpc::TerminalOutcome::Input { accepted: taken },
                 } => {
-                    result.accepted += accepted as usize;
-                    if result.accepted == result.total {
-                        return Ok(Output::Sent(result));
+                    let resource = reply.resource.expect("validated input resource");
+                    accepted += taken as usize;
+                    if accepted == bytes.len() {
+                        return Ok(Output::Typed(resource.session.panel));
                     }
-                    target = api::TerminalTarget::Bound {
-                        resource: result.resource.clone().expect("validated input resource"),
-                    };
-                    if accepted == 0 {
-                        zeros += 1;
-                        if zeros >= 8 {
-                            result.error = Some("terminal input backpressure".into());
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    } else {
+                    target = api::TerminalTarget::Bound { resource };
+                    if taken > 0 {
                         zeros = 0;
+                        continue;
                     }
+                    zeros += 1;
+                    if zeros >= 8 {
+                        break "the program in the terminal does not read its input".to_owned();
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                api::ControlOutcome::Completed {
-                    outcome: cate_protocol::terminal_rpc::TerminalOutcome::Rejected { reason },
-                } => {
-                    result.uncertain =
-                        reason == cate_protocol::terminal_rpc::TerminalRejection::Internal;
-                    result.error = Some(format!("terminal input rejected ({reason:?})"));
-                    break;
-                }
-                _ => {
-                    result.error = Some("terminal target unavailable or ambiguous".into());
-                    break;
-                }
+                api::ControlOutcome::Rejected {
+                    reason: api::ControlRejection::Target { rejection },
+                } => break rejection.message,
+                _ => break "terminal-not-ready".to_owned(),
             }
-        }
-        if result.error.is_none() {
-            result.error = Some("terminal send attempt limit".into());
-        }
-        Ok(Output::Sent(result))
+        };
+        let typed = if accepted == 0 {
+            problem
+        } else {
+            format!(
+                "{problem}; {accepted} of {} bytes arrived, do not type those again",
+                bytes.len()
+            )
+        };
+        Err(io::Error::other(RejectedWithReason(typed)))
     }
     pub(super) fn query(input: Input) -> io::Result<Output> {
         let endpoint = PathBuf::from(std::env::var_os("CATE_SOCKET").ok_or_else(|| {

@@ -183,7 +183,8 @@ pub enum ApiArguments {
     Continue,
     Launch,
     Stop,
-    Send,
+    TerminalType,
+    TerminalPress,
     Resize,
     AgentSend,
     AgentList,
@@ -353,15 +354,21 @@ pub const CONTROL_CURSOR: ApiCommand = ApiCommand {
     format: ApiFormat::ControlCursor,
     arguments: ApiArguments::TerminalCursor,
 };
-pub const TERMINAL_SEND: ApiCommand = ApiCommand {
+pub const TERMINAL_TYPE: ApiCommand = ApiCommand {
     method: ControlTerminal::SPEC,
-    words: ["terminal", "send"],
-    help: "Send bounded text to a terminal with confirmed byte counts",
+    words: ["terminal", "type"],
+    help: "Type text into the terminal (no Enter is appended)",
     access: ApiAccess::Control,
     opt_in: None,
     target: ApiTarget::Terminal,
     format: ApiFormat::Control,
-    arguments: ApiArguments::Send,
+    arguments: ApiArguments::TerminalType,
+};
+pub const TERMINAL_PRESS: ApiCommand = ApiCommand {
+    words: ["terminal", "press"],
+    help: "Press keys: enter, tab, escape, backspace, space, arrows, pageup/pagedown, home, end, ctrl-<letter>",
+    arguments: ApiArguments::TerminalPress,
+    ..TERMINAL_TYPE
 };
 pub const TERMINAL_RESIZE: ApiCommand = ApiCommand {
     method: ControlTerminal::SPEC,
@@ -473,7 +480,8 @@ pub const COMMANDS: &[ApiCommand] = &[
     TERMINAL_INSPECT,
     TERMINAL_READ,
     CONTROL_CURSOR,
-    TERMINAL_SEND,
+    TERMINAL_TYPE,
+    TERMINAL_PRESS,
     TERMINAL_RESIZE,
     EDITOR_OPEN,
     AGENT_START,

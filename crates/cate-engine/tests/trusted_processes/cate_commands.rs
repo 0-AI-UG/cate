@@ -47,8 +47,9 @@ impl Workspace {
     }
 
     async fn enter(&self, line: &str) {
-        let line = format!("{line}\n");
-        self.ok(&["terminal", "send", "--panel", "shell", "--text", &line])
+        self.ok(&["terminal", "type", "--panel", "shell", "--", line])
+            .await;
+        self.ok(&["terminal", "press", "--panel", "shell", "enter"])
             .await;
     }
 }
@@ -177,7 +178,7 @@ fn an_agent_run_outside_the_checkout_is_told_apart_and_gets_no_prompt() {
             assert!(!screen.contains("draw the scene"), "{screen}");
 
             workspace
-                .ok(&["terminal", "send", "--panel", "shell", "--text", "\u{3}"])
+                .ok(&["terminal", "press", "--panel", "shell", "ctrl-c"])
                 .await;
             workspace
                 .until(&list, |list| list.starts_with("(no agent runs)"))
@@ -322,5 +323,58 @@ fn a_created_panel_opens_beside_the_calling_one() {
             .lines()
             .find(|row| row.contains(next["panelId"].as_str().unwrap()));
         assert!(row.unwrap().ends_with("Terminal 2"), "{rows}");
+    });
+}
+
+#[test]
+fn a_terminal_takes_typed_text_and_pressed_keys_only_when_it_is_named_or_selected() {
+    in_workspace(|w| async move {
+        let refused = w.fails(&["terminal", "type", "echo", "lost"], 1).await;
+        assert!(
+            refused.starts_with("cate: cate.terminal.type: terminal-target-required: pass --panel <id> or select one with cate panel set <id>"),
+            "{refused}"
+        );
+        let refused = w.fails(&["terminal", "press", "enter"], 1).await;
+        assert!(
+            refused.starts_with("cate: cate.terminal.press: terminal-target-required"),
+            "{refused}"
+        );
+        w.ok(&["panel", "set", "shell"]).await;
+        assert_eq!(
+            w.ok(&["terminal", "type", "echo", "first$((1", "+", "1))"])
+                .await,
+            "panelId  shell\n"
+        );
+        // Typed, but not entered.
+        let read = ["terminal", "read", "--panel", "shell"];
+        let screen = w.until(&read, |screen| screen.contains("1 + 1")).await;
+        assert!(!screen.contains("first2"), "{screen}");
+        assert_eq!(
+            w.fails(&["terminal", "press", "f13"], 1).await,
+            "cate: cate.terminal.press: unsupported key \"f13\"\n"
+        );
+        let pressed = ["terminal", "press", "Enter", "--json"];
+        assert_eq!(w.ok(&pressed).await, "{\"panelId\":\"shell\"}\n");
+        w.until(&read, |screen| screen.contains("first2")).await;
+        // Several keys in order: `x`, away with it, and the line runs.
+        w.ok(&["terminal", "type", "echo secondx"]).await;
+        w.ok(&["terminal", "press", "backspace", "enter"]).await;
+        w.until(&read, |screen| {
+            screen.lines().any(|line| line.trim() == "second")
+        })
+        .await;
+        // Nothing runs in a panel whose shell ended.
+        w.enter("exit").await;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let output = w.cate(&["terminal", "type", "late"]).await;
+            if String::from_utf8_lossy(&output.stderr)
+                .starts_with("cate: cate.terminal.type: terminal-not-ready")
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{output:?}");
+            sleep(Duration::from_millis(50)).await;
+        }
     });
 }

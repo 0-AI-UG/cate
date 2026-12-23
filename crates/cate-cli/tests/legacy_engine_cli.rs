@@ -88,7 +88,9 @@ fn malformed_commands_exit_with_usage_before_caller_admission() {
         (&["agent", "wait", "--wait-timeout"], "--wait-timeout"),
         (&["agent", "wait", "--wait-timeout", "abc"], "abc"),
         (&["agent", "wait", "--wait-timeout", "100"], "100"),
-        (&["terminal", "send"], "--text"),
+        (&["terminal", "type"], "<TEXT>"),
+        (&["terminal", "press"], "<KEY>"),
+        (&["terminal", "send", "--text", "x"], "'send'"),
     ];
     for (arguments, diagnostic) in cases {
         let output = cate(arguments);
