@@ -1,4 +1,4 @@
-//! The relation graph (architecture 9.7): a relation goes from its source
+//! The relation graph: a relation goes from its source
 //! panel (`from`) to its target (`to`). An execution panel's graph follows
 //! that direction through other panels and stops at the next execution
 //! panel, which it includes. Prompt context, connected editors, the terminal

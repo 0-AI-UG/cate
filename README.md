@@ -1,53 +1,69 @@
-# Cate — native Rust rewrite
+# Cate: native Rust rewrite
 
-This branch contains the bootstrap for Cate's native Rust implementation. It is
-based on `origin/main` at `4ccb5120f4e92b869bfad79887470033a30c3a4b`.
-The architecture and Rust design were carried over from the original working
-checkout, including their uncommitted edits. The current TypeScript application
-remains in the sibling `cate` checkout and in Git history.
+Cate is a workspace for people and coding agents: terminals, agents, editors,
+browsers and reviews on a shared canvas. This branch holds the native
+implementation. The Electron application is on `main`.
 
-[Architecture](docs/architecture.md) defines behavior and ownership.
-[Implementation design](docs/rust-rewrite.md) defines the Rust crates, technology
-choices and development/test contracts. [Setup status](docs/setup-status.md)
-distinguishes working bootstrap tooling from pending product integrations.
+[`docs/architecture.md`](docs/architecture.md) says where code belongs and
+which rules always hold; tests define what Cate does.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, checks, running, native tests
+and releases.
 
 ## Quick start
 
-Install [rustup](https://rustup.rs/) and the native compiler for your platform.
-The checked-in `rust-toolchain.toml` pins Rust, rustfmt, clippy and LLVM tools.
-Normal builds and the application do not use Node.
+Install [rustup](https://rustup.rs/) and your platform's native compiler, then:
 
 ```sh
-# If Rust was just installed, load its environment in this terminal:
-. "$HOME/.cargo/env"
 cargo xtask setup
 cargo xtask doctor
 cargo xtask check
 cargo xtask test
-cargo xtask build-engine
-cargo run --locked -p cate-cli -- version --json
+cargo xtask dev --native --fresh    # the macOS app with throwaway data
 ```
 
-`setup` fetches locked sources, installs pinned cargo-deny if needed, prepares the
-pinned RustSec snapshot and verifies the asset manifest. It does not install
-native SDKs or fetch unpinned viewer assets. `build` compiles the workspace
-scaffold. On Unix, the engine serves local documents with explicit paths:
+## Running the engine on a host
 
 ```sh
-cargo run --locked -p cate-engine -- serve /absolute/project --data-root /absolute/private/data
+cate-engine serve /absolute/project --data-root /absolute/private/data
 ```
 
-Keep the private data directory outside the project. The foreground process
-announces local readiness as JSON and stops cleanly on SIGINT/SIGTERM. Document
-edits support the registered stateless Surface/Canvas types. Documents containing
-unregistered resource types remain readable, and unsupported edits fail explicitly.
-Native session ownership, full domain startup and network sharing remain pending.
+Keep the data root outside the project. The process prints its readiness as
+JSON and stops cleanly on SIGINT and SIGTERM. `cate-engine inspect <project>
+--data-root <data>` prints the paths it uses, among them the workspace's
+`runtime_directory`.
 
-Machine adapters can run `cate-engine bridge ROOT --data-root PATH` to carry the
-same protocol over stdin/stdout. The bridge reuses an existing local engine or
-starts this build in a separate OS session. New engines stop after 30 seconds
-without admitted clients; `--idle-timeout-seconds` sets a different grace. SSH/WSL
-installation and host integration remain pending.
+**Restore a damaged document.** Back it up while the workspace is stopped,
+into a private directory (mode `0700`) outside project and data root. After the
+engine has set a damaged document aside, stop it and restore the copy:
 
-See [development](docs/development.md), [platform setup](docs/platform-setup.md),
-[debugging and failure artifacts](docs/debugging.md), and [contributing](CONTRIBUTING.md).
+```sh
+cate-engine backup-document <project> --data-root <data> --to <private>/document.json
+cate-engine restore-document <project> --data-root <data> --from <private>/document.json
+```
+
+**Commit without a login shell.** Commits normally use the Git setup of the
+login shell. On a host without one, put these below the data root, owned by
+the runtime's user (directories `0700`, files `0600`), and restart it:
+
+| File | Holds |
+|---|---|
+| `device/git-config` | `user.name`, `user.email`, `commit.gpgSign` and `gpg.format`; repository settings win |
+| `device/git-signing-key` | A dedicated SSH key without passphrase, for `gpg.format = ssh` |
+| `device/git-openpgp/` | A dedicated keyring; also set `user.signingkey` and an absolute `gpg.openpgp.program` |
+| `device/git-x509/` | A dedicated GpgSM keyring; also set `user.signingkey` and an absolute `gpg.x509.program` |
+
+**Set your own model prices.** `agent-usage-prices.json` (mode `0600`) in the
+`runtime_directory` replaces the downloaded prices, in USD per million tokens:
+
+```json
+{
+  "format": 1,
+  "known": {
+    "provider/example-model": {
+      "inputCostPerMillionTokens": 2,
+      "cacheReadCostPerMillionTokens": 0.25,
+      "outputCostPerMillionTokens": 8
+    }
+  }
+}
+```

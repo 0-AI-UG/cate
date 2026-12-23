@@ -1,5 +1,5 @@
-//! Saved Browser passwords. The runtime owns them (see docs/rust-rewrite.md,
-//! Browser ownership). Each login is one item behind an injected
+//! Saved Browser passwords. The runtime owns them.
+//! Each login is one item behind an injected
 //! [`PasswordVault`]: the macOS Keychain in production, an in-memory vault or a
 //! private test keychain in tests. An item's account names the browser
 //! profile, the login's exact origin and its username, so listing never reads

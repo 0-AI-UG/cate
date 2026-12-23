@@ -1,5 +1,5 @@
 //! The workspaces that run on this machine, whether a window shows them or
-//! not (architecture 7.3, 7.4). Nothing here starts a runtime.
+//! not. Nothing here starts a runtime.
 
 use super::*;
 use crate::{LocalDocumentSession, LocalReconnectSession};

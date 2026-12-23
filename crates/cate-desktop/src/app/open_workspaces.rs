@@ -1,5 +1,5 @@
 //! The workspaces a window opened and does not show. Each keeps its own
-//! connection until the person closes it or quits (architecture 7.4), so
+//! connection until the person closes it or quits, so
 //! showing another workspace never looks like leaving. Nothing here starts a
 //! runtime.
 

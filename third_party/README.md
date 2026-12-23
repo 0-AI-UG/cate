@@ -92,5 +92,5 @@ drops were ignored until the pointer really moved. It adds a unit test for a
 drop after a key press. `reports/rewrite-canvas-file-drop-modality-replay.log`
 records the archive replay.
 `cargo xtask setup` and `check` verify the full inventory and match it to the
-workspace Cargo patch paths. `docs/licenses/gpui-package-notices.json` records
+workspace Cargo patch paths. `licenses/gpui-package-notices.json` records
 the provenance and digests of supplemental desktop notices.

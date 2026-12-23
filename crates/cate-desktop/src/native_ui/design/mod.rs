@@ -1,6 +1,5 @@
 //! Cate's native design system: theme tokens, metrics, icons and the shared
-//! controls every desktop view should build from. See "Native desktop" in
-//! docs/rust-rewrite.md for usage.
+//! controls every desktop view should build from.
 
 mod controls;
 mod dialog;

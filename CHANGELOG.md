@@ -312,7 +312,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
-- `docs/architecture.md` is short and says only where code belongs in the Rust workspace and which rules always hold. Tests define what Cate does.
+- `docs/architecture.md` is short and says only where code belongs in the Rust workspace and which rules always hold. Tests define what Cate does. The other design and status documents are gone; setup, debugging and release steps are in `CONTRIBUTING.md`, and the retained licence texts are in `licenses/`.
 
 ### Fixed
 

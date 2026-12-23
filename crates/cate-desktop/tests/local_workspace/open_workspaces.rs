@@ -1,5 +1,5 @@
 //! A window stays connected to every workspace it opened until the person
-//! closes it (architecture 7.4).
+//! closes it.
 
 use super::*;
 use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces};

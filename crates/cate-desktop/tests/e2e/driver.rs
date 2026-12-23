@@ -1,6 +1,5 @@
 //! Scenarios in the real app through its in-process driver. They run while
-//! someone else uses the Mac; see docs/rust-rewrite.md for what they cannot
-//! prove.
+//! someone else uses the Mac; the driver module names what they cannot prove.
 
 mod browser_focus;
 mod canvas;

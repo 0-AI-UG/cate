@@ -1,4 +1,4 @@
-//! The sidebar's workspace sections (architecture 12.5): the ones in use,
+//! The sidebar's workspace sections: the ones in use,
 //! the ones not open, and those running on this machine that the sidebar
 //! does not list.
 

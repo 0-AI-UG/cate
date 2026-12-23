@@ -66,9 +66,8 @@ fn append_packages(
     packages: &[Package],
     reviewed: Option<&BTreeSet<(String, String)>>,
 ) -> Result {
-    let mut retained_notices: Vec<RetainedNotice> = serde_json::from_str(include_str!(
-        "../../../docs/licenses/gpui-package-notices.json"
-    ))?;
+    let mut retained_notices: Vec<RetainedNotice> =
+        serde_json::from_str(include_str!("../../../licenses/gpui-package-notices.json"))?;
     if reviewed.is_some() {
         let path = root.join("fixtures/servo-svg-alignment/host-notices.json");
         let browser_notices: Vec<RetainedNotice> = serde_json::from_slice(&fs::read(path)?)?;
@@ -235,7 +234,7 @@ fn retained_primary_notice(package: &Package) -> Option<(&'static str, &'static 
         // This published archive declares MIT and omits the notice. The
         // pinned upstream project notice was retained during source review.
         ("hexane", "1.0.0-alpha.5") => Some((
-            "docs/licenses/hexane-1.0.0-alpha.5-LICENSE-project-MIT",
+            "licenses/hexane-1.0.0-alpha.5-LICENSE-project-MIT",
             "7a06f577e39ec132eb8657abc3471f81f668ff3810a160db79b9b18a9568242b",
         )),
         _ => None,
@@ -245,11 +244,11 @@ fn retained_primary_notice(package: &Package) -> Option<(&'static str, &'static 
 fn supplemental_notices(package: &Package) -> &'static [(&'static str, &'static str)] {
     match (package.name.as_str(), package.version.as_str()) {
         ("aws-lc-sys", "0.47.0") => &[(
-            "docs/licenses/aws-lc-sys-0.47.0-FIAT-LICENSE",
+            "licenses/aws-lc-sys-0.47.0-FIAT-LICENSE",
             "43e358d7b6eb109d0f51f7b3a090fd82607965767c25fadee39e922475de2061",
         )],
         ("libsqlite3-sys", "0.40.0") => &[(
-            "docs/licenses/sqlite-3.54.1-PUBLIC-DOMAIN",
+            "licenses/sqlite-3.54.1-PUBLIC-DOMAIN",
             "5d786808d74d558b864c2d26e55c02ebdd4ab7ab3077a34d5fa7520f6ffb8519",
         )],
         _ => &[],
@@ -373,12 +372,12 @@ mod tests {
         let fixture = TestRun::new().unwrap();
         let root = fixture.root().canonicalize().unwrap();
         let vendor = root.join("third_party/gpui-kit-assets");
-        let retained = root.join("docs/licenses/gpui-kit-0.10.0-LICENSE-APACHE");
+        let retained = root.join("licenses/gpui-kit-0.10.0-LICENSE-APACHE");
         fs::create_dir_all(&vendor).unwrap();
         fs::create_dir_all(retained.parent().unwrap()).unwrap();
         fs::write(vendor.join("Cargo.toml"), "").unwrap();
         fs::write(vendor.join("LICENSE-LUCIDE"), "Bundled icon attribution").unwrap();
-        let apache = include_bytes!("../../../docs/licenses/gpui-kit-0.10.0-LICENSE-APACHE");
+        let apache = include_bytes!("../../../licenses/gpui-kit-0.10.0-LICENSE-APACHE");
         fs::write(&retained, apache).unwrap();
         let inventory = DependencyInventory {
             schema: 1,

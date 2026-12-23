@@ -200,7 +200,7 @@ fn setup() -> Result {
     fs::create_dir_all(root().join("target/dev"))?;
     fs::create_dir_all(root().join("reports"))?;
     println!(
-        "Bootstrap setup complete. Native SDK/assets integrations are pending; see docs/development.md."
+        "Bootstrap setup complete. Native SDK/assets integrations are pending; see CONTRIBUTING.md."
     );
     Ok(())
 }
@@ -317,14 +317,14 @@ fn help() {
   clean --run <id>              Remove one stopped development run\n\
   package --output-root <dir> (--derive-build-id | --build-id <id>)  Build a signed-for-testing macOS release candidate\n\
   release-gate <candidate>      Verify a candidate and require Developer ID, notarization, production key and publication\n\
-  prepare-engine-release        Stage native engine assets for offline signing; see development docs\n\
+  prepare-engine-release        Stage native engine assets for offline signing; see CONTRIBUTING.md\n\
   archive-engine-release        Assemble the native engine archive for offline signing\n\
   verify-engine-archive         Verify a signed engine archive and its staged native executables\n\
   prepare-engine-feed           Prepare a verified archive's channel entry for offline signing\n\
   verify-engine-feed            Verify a signed channel entry against its native engine archive\n\
   install-engine-archive        Verify and install a signed Unix engine archive\n\
   retire-engine-archive         Retire a Unix build using its verified archive\n\
-  verify-engine-release         Verify signed binary/metadata on its native host; see development docs\n\
+  verify-engine-release         Verify signed binary/metadata on its native host; see CONTRIBUTING.md\n\
   retire-engine-release         Retire one unused signed build from a lease-managed Unix installation root\n\
   prune-engine-releases         Retire unused signed builds while keeping the selected build and pins\n\
   architecture [--target <triple>] Validate resolved production graph and features\n\
@@ -509,9 +509,13 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         #[cfg(unix)]
         "dev" if args == ["--headless", "--fresh"] => dev::start(),
         #[cfg(target_os = "macos")]
-        "dev" if let Some((watch, trust, profile)) = dev_native_flags(args) => dev::start_native(watch, trust, profile),
+        "dev" if let Some((watch, trust, profile)) = dev_native_flags(args) => {
+            dev::start_native(watch, trust, profile)
+        }
         #[cfg(not(target_os = "macos"))]
-        "dev" if dev_native_flags(args).is_some() => Err("native development requires macOS".into()),
+        "dev" if dev_native_flags(args).is_some() => {
+            Err("native development requires macOS".into())
+        }
         #[cfg(unix)]
         "stop-dev" => dev::stop(args),
         #[cfg(unix)]
@@ -537,7 +541,9 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
                 if package_flag == "--package" && (kind == "--test" || kind == "--bin") =>
             {
                 let (features, filter) = match rest {
-                    [flag, features, filter @ ..] if flag == "--features" => (Some(features), filter),
+                    [flag, features, filter @ ..] if flag == "--features" => {
+                        (Some(features), filter)
+                    }
                     filter => (None, filter),
                 };
                 if filter.first().is_none_or(|separator| separator == "--") {
@@ -555,7 +561,9 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         #[cfg(target_os = "macos")]
         "test-native" if args == ["--desktop-terminal-ime"] => testing::terminal_ime(),
         #[cfg(not(target_os = "macos"))]
-        "test-native" if args == ["--desktop-terminal-ime"] => Err("the terminal IME probe requires macOS".into()),
+        "test-native" if args == ["--desktop-terminal-ime"] => {
+            Err("the terminal IME probe requires macOS".into())
+        }
         "coverage" => coverage::run(args),
         "test-e2e" => testing::e2e(args),
         "test-installed-agents" => testing::installed_agents(args),
@@ -567,15 +575,28 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "perf" => testing::terminal_performance(args),
         "package" => release::package(args),
         "release-gate" => release::release_gate(args),
-        "assets" if args == ["--check"] || args == ["--check", "--require-complete"] => assets::check(args.len() == 2),
-        "assets" if matches!(args, [flag, _] if flag == "--check-pdf") => assets::check_pdf(std::path::Path::new(&args[1])),
-        "inventory" if args.is_empty() || args == ["--require-complete"] => assets::inventory(!args.is_empty()),
-        "help" | "--help" | "-h" if args.is_empty() => { help(); Ok(()) }
-        "dev" | "test-native" |
-        "test-live-agents" | "test-public-sites" | "test-mobile" | "build-mobile" |
-        "update-goldens" =>
-            Err(format!("{task} is specified but not implemented in the bootstrap scaffold; see docs/setup-status.md").into()),
-        _ => Err(format!("unknown task or invalid arguments: {task} {}; use cargo xtask help", args.join(" ")).into()),
+        "assets" if args == ["--check"] || args == ["--check", "--require-complete"] => {
+            assets::check(args.len() == 2)
+        }
+        "assets" if matches!(args, [flag, _] if flag == "--check-pdf") => {
+            assets::check_pdf(std::path::Path::new(&args[1]))
+        }
+        "inventory" if args.is_empty() || args == ["--require-complete"] => {
+            assets::inventory(!args.is_empty())
+        }
+        "help" | "--help" | "-h" if args.is_empty() => {
+            help();
+            Ok(())
+        }
+        "dev" | "test-native" | "test-live-agents" | "test-public-sites" | "test-mobile"
+        | "build-mobile" | "update-goldens" => {
+            Err(format!("{task} is reserved but not implemented").into())
+        }
+        _ => Err(format!(
+            "unknown task or invalid arguments: {task} {}; use cargo xtask help",
+            args.join(" ")
+        )
+        .into()),
     }
 }
 

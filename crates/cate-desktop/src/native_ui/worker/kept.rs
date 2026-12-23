@@ -1,5 +1,5 @@
 //! The workspaces this window has open and does not show, and how it leaves
-//! workspaces (architecture 7.4).
+//! workspaces.
 
 use super::super::workspace_sections::placement_changes_at;
 use super::{super::leaving::StoppingWorkspace, *};

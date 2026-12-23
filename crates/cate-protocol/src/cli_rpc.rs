@@ -1,4 +1,4 @@
-//! The Cate API policy callers are admitted under (architecture 8 and 14).
+//! The Cate API policy callers are admitted under.
 //! `cliEnabled` turns the CLI on and `cliControlEnabled` allows control
 //! commands on top of it. A command that needs more declares an opt-in, a
 //! switch of its own that is off unless the person turns it on.

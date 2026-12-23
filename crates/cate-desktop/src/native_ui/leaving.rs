@@ -1,4 +1,4 @@
-//! What closing workspaces or quitting would end (architecture 7.4). Every
+//! What closing workspaces or quitting would end. Every
 //! runtime decides for itself whether it stops once this window leaves it;
 //! the window asks before work ends.
 

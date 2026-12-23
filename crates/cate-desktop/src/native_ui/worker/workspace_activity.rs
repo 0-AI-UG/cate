@@ -1,5 +1,5 @@
 //! The workspaces running on this machine, for the sidebar's "Running in
-//! background" (architecture 7.4).
+//! background".
 
 use super::*;
 use cate_desktop::RunningHere;

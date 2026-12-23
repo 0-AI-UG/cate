@@ -561,14 +561,14 @@
             "line": 504,
             "column": 1
           },
-          "exclusion": "The disabled legacy fixture targets and crashes a Chromium out-of-process iframe through the Electron guest debugger. The native Browser runs one isolated Servo host per workspace. Cross-origin nested-frame replacement remains tested through the native host at 203:1 (docs/rust-rewrite.md#ownership-and-process-structure)."
+          "exclusion": "The disabled legacy fixture targets and crashes a Chromium out-of-process iframe through the Electron guest debugger. The native Browser runs one isolated Servo host per workspace. Cross-origin nested-frame replacement remains tested through the native host at 203:1."
         },
         {
           "source": {
             "line": 528,
             "column": 1
           },
-          "exclusion": "The legacy fixture kills the dedicated Chromium Network Service utility process identified by Electron app metrics. The native Browser uses an isolated Servo host with a separate native recovery boundary. This Chromium process-lifecycle assertion is outside that architecture (docs/rust-rewrite.md#ownership-and-process-structure)."
+          "exclusion": "The legacy fixture kills the dedicated Chromium Network Service utility process identified by Electron app metrics. The native Browser uses an isolated Servo host with a separate native recovery boundary. This Chromium process-lifecycle assertion is outside that architecture."
         },
         {
           "source": {
@@ -2669,7 +2669,7 @@
             "line": 8,
             "column": 1
           },
-          "exclusion": "This isolated reproduction exercises an Electron BrowserWindow with a Chromium webview and CSS transform, without any Cate product behavior. The native desktop and isolated browser host replace Electron (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "This isolated reproduction exercises an Electron BrowserWindow with a Chromium webview and CSS transform, without any Cate product behavior. The native desktop and isolated browser host replace Electron."
         }
       ],
       "targets": [],
@@ -2683,7 +2683,7 @@
           "registration": "test"
         }
       ],
-      "reason": "This isolated reproduction exercises an Electron BrowserWindow with a Chromium webview and CSS transform, without any Cate product behavior. The native desktop and isolated browser host replace Electron (docs/rust-rewrite.md#technology-policy)."
+      "reason": "This isolated reproduction exercises an Electron BrowserWindow with a Chromium webview and CSS transform, without any Cate product behavior. The native desktop and isolated browser host replace Electron."
     },
     {
       "id": "e2e/electron-perf-2026-12-06.spec.ts",
@@ -7359,14 +7359,14 @@
             "line": 5,
             "column": 3
           },
-          "exclusion": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (docs/rust-rewrite.md#existing-infrastructure-replacement and fixtures/releases/linux-engine-archive.md)."
+          "exclusion": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (fixtures/releases/linux-engine-archive.md)."
         },
         {
           "source": {
             "line": 11,
             "column": 3
           },
-          "exclusion": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (docs/rust-rewrite.md#existing-infrastructure-replacement and fixtures/releases/linux-engine-archive.md)."
+          "exclusion": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (fixtures/releases/linux-engine-archive.md)."
         }
       ],
       "targets": [],
@@ -7391,7 +7391,7 @@
           "registration": "it"
         }
       ],
-      "reason": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (docs/rust-rewrite.md#existing-infrastructure-replacement and fixtures/releases/linux-engine-archive.md)."
+      "reason": "Both scenarios validate the retired Node pty.node binary against its old glibc 2.28 baseline. The native Rust engine has its own Linux archive ABI acceptance gate (fixtures/releases/linux-engine-archive.md)."
     },
     {
       "id": "scripts/macos-entitlements.test.mjs",
@@ -7456,14 +7456,14 @@
             "line": 15,
             "column": 1
           },
-          "exclusion": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling (docs/rust-rewrite.md#existing-infrastructure-replacement)."
+          "exclusion": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling."
         },
         {
           "source": {
             "line": 22,
             "column": 1
           },
-          "exclusion": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling (docs/rust-rewrite.md#existing-infrastructure-replacement)."
+          "exclusion": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling."
         }
       ],
       "targets": [],
@@ -7484,7 +7484,7 @@
           "registration": "it.skipIf"
         }
       ],
-      "reason": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling (docs/rust-rewrite.md#existing-infrastructure-replacement)."
+      "reason": "The scenarios assert Electron Builder certificate-import variables and its MacPackager keychain selection. Native macOS packaging replaces Electron Builder with codesign, notarization and stapling."
     },
     {
       "id": "scripts/passkey-packaging.test.mjs",
@@ -11622,7 +11622,7 @@
             "line": 78,
             "column": 3
           },
-          "exclusion": "The fixture seeds the retired WorkspacesFile with entries but no explicit sidebar order and derives a fallback before the next write. Native history stores sidebar membership and order together. Migration from the legacy format is outside the Clean replacement rule (docs/architecture.md#decisions and docs/rust-rewrite.md#implementation-order). Native append ordering and recency are verified separately at 52:3."
+          "exclusion": "The fixture seeds the retired WorkspacesFile with entries but no explicit sidebar order and derives a fallback before the next write. Native history stores sidebar membership and order together. Migration from the legacy format is outside the Clean replacement rule. Native append ordering and recency are verified separately at 52:3."
         },
         {
           "source": {
@@ -14153,7 +14153,7 @@
             "line": 57,
             "column": 3
           },
-          "exclusion": "This scenario uses TypeScript compile-time type assertions for a dynamically composed schema. Native Rust declarations and checked inputs replace that type-inference path (docs/rust-rewrite.md#existing-infrastructure-replacement)."
+          "exclusion": "This scenario uses TypeScript compile-time type assertions for a dynamically composed schema. Native Rust declarations and checked inputs replace that type-inference path."
         }
       ],
       "targets": [
@@ -16181,7 +16181,7 @@
             "line": 4,
             "column": 1
           },
-          "exclusion": "This scenario checks only the legacy project-relative .cate/tmp storage path and its recognizer. Native durable buffer checkpoints use private injected runtime storage (docs/rust-rewrite.md#private-durable-buffer-recovery). The untitled editor and sharing workflow is tracked separately in src/panels/editor/session.test.ts."
+          "exclusion": "This scenario checks only the legacy project-relative .cate/tmp storage path and its recognizer. Native durable buffer checkpoints use private injected runtime storage. The untitled editor and sharing workflow is tracked separately in src/panels/editor/session.test.ts."
         }
       ],
       "targets": [],
@@ -16195,7 +16195,7 @@
           "registration": "it"
         }
       ],
-      "reason": "This scenario checks only the legacy project-relative .cate/tmp storage path and its recognizer. Native durable buffer checkpoints use private injected runtime storage (docs/rust-rewrite.md#private-durable-buffer-recovery). The untitled editor and sharing workflow is tracked separately in src/panels/editor/session.test.ts."
+      "reason": "This scenario checks only the legacy project-relative .cate/tmp storage path and its recognizer. Native durable buffer checkpoints use private injected runtime storage. The untitled editor and sharing workflow is tracked separately in src/panels/editor/session.test.ts."
     },
     {
       "id": "src/panels/editor/contract/snapshot.test.ts",
@@ -19482,14 +19482,14 @@
             "line": 8,
             "column": 1
           },
-          "exclusion": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format (docs/rust-rewrite.md, Packaging). Installed engine lease and replacement recovery are tracked through the runtime installer suite."
+          "exclusion": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format. Installed engine lease and replacement recovery are tracked through the runtime installer suite."
         },
         {
           "source": {
             "line": 37,
             "column": 1
           },
-          "exclusion": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format (docs/rust-rewrite.md, Packaging). Installed engine lease and replacement recovery are tracked through the runtime installer suite."
+          "exclusion": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format. Installed engine lease and replacement recovery are tracked through the runtime installer suite."
         }
       ],
       "targets": [],
@@ -19510,7 +19510,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format (docs/rust-rewrite.md, Packaging). Installed engine lease and replacement recovery are tracked through the runtime installer suite."
+      "reason": "The release is a compiled, signed native engine. The provisional esbuild input graph and versioned JavaScript lazy-import chunks are absent from this release format. Installed engine lease and replacement recovery are tracked through the runtime installer suite."
     },
     {
       "id": "src/runtime/daemon/loadPty.test.ts",
@@ -19524,7 +19524,7 @@
             "line": 8,
             "column": 1
           },
-          "exclusion": "The rewrite uses native Rust PTYs and filesystem observation. Node addon loading and the relative imports of node-pty and @parcel/watcher in an esbuild bundle are outside the Rust runtime architecture (docs/rust-rewrite.md, runtime process and packaging)."
+          "exclusion": "The rewrite uses native Rust PTYs and filesystem observation. Node addon loading and the relative imports of node-pty and @parcel/watcher in an esbuild bundle are outside the Rust runtime architecture."
         }
       ],
       "targets": [],
@@ -19538,7 +19538,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The rewrite uses native Rust PTYs and filesystem observation. Node addon loading and the relative imports of node-pty and @parcel/watcher in an esbuild bundle are outside the Rust runtime architecture (docs/rust-rewrite.md, runtime process and packaging)."
+      "reason": "The rewrite uses native Rust PTYs and filesystem observation. Node addon loading and the relative imports of node-pty and @parcel/watcher in an esbuild bundle are outside the Rust runtime architecture."
     },
     {
       "id": "src/runtime/daemon/network.test.ts",
@@ -21411,7 +21411,7 @@
             "line": 6,
             "column": 3
           },
-          "exclusion": "This test asserts a specific JavaScript Noise duplex adapter silently drops a write after closure. The native framed writer permanently retires the stream and reports a typed I/O error (docs/rust-rewrite.md#networking-security-and-cate-connect). The equivalent retirement path is verified by write_failure_is_terminal_but_encoding_failure_is_recoverable."
+          "exclusion": "This test asserts a specific JavaScript Noise duplex adapter silently drops a write after closure. The native framed writer permanently retires the stream and reports a typed I/O error. The equivalent retirement path is verified by write_failure_is_terminal_but_encoding_failure_is_recoverable."
         }
       ],
       "targets": [],
@@ -21427,7 +21427,7 @@
           "registration": "it"
         }
       ],
-      "reason": "This test asserts a specific JavaScript Noise duplex adapter silently drops a write after closure. The native framed writer permanently retires the stream and reports a typed I/O error (docs/rust-rewrite.md#networking-security-and-cate-connect). The equivalent retirement path is verified by write_failure_is_terminal_but_encoding_failure_is_recoverable."
+      "reason": "This test asserts a specific JavaScript Noise duplex adapter silently drops a write after closure. The native framed writer permanently retires the stream and reports a typed I/O error. The equivalent retirement path is verified by write_failure_is_terminal_but_encoding_failure_is_recoverable."
     },
     {
       "id": "src/runtime/security/contract/noise.test.ts",
@@ -21441,28 +21441,28 @@
             "line": 51,
             "column": 5
           },
-          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope."
         },
         {
           "source": {
             "line": 95,
             "column": 3
           },
-          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope."
         },
         {
           "source": {
             "line": 104,
             "column": 3
           },
-          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope."
         },
         {
           "source": {
             "line": 119,
             "column": 3
           },
-          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+          "exclusion": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope."
         }
       ],
       "targets": [],
@@ -21507,7 +21507,7 @@
           "registration": "it"
         }
       ],
-      "reason": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope (docs/rust-rewrite.md#networking-security-and-cate-connect and #data-and-installation-layout)."
+      "reason": "These scenarios pin the retired Noise handshake/cipher state and its lowercase unpadded base32 wire helper. Native Direct uses QUIC/TLS and the relay uses pinned inner TLS. Runtime IDs use native hex, so those legacy protocol vectors are outside the native wire scope."
     },
     {
       "id": "src/runtime/transports/local.test.ts",
@@ -22221,21 +22221,21 @@
             "line": 62,
             "column": 3
           },
-          "exclusion": "Automatic private IPv4 candidate selection across all interfaces is replaced by the explicit managed Direct bind on one active interface described in docs/rust-rewrite.md (Native Direct listener policy)."
+          "exclusion": "Automatic private IPv4 candidate selection across all interfaces is replaced by the explicit managed Direct bind on one active interface."
         },
         {
           "source": {
             "line": 70,
             "column": 3
           },
-          "exclusion": "Automatic fallback from IPv4 to a private IPv6 candidate is outside the explicit managed Direct bind policy in docs/rust-rewrite.md. A supported IPv6 address may be selected explicitly."
+          "exclusion": "Automatic fallback from IPv4 to a private IPv6 candidate is outside the explicit managed Direct bind policy. A supported IPv6 address may be selected explicitly."
         },
         {
           "source": {
             "line": 76,
             "column": 3
           },
-          "exclusion": "The managed Direct policy in docs/rust-rewrite.md starts Off and requires an explicit active interface and address. The Electron automatic discovery list is outside that bind policy."
+          "exclusion": "The managed Direct policy starts Off and requires an explicit active interface and address. The Electron automatic discovery list is outside that bind policy."
         },
         {
           "source": {
@@ -22428,21 +22428,21 @@
             "line": 20,
             "column": 3
           },
-          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
+          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify."
         },
         {
           "source": {
             "line": 25,
             "column": 3
           },
-          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
+          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify."
         },
         {
           "source": {
             "line": 30,
             "column": 3
           },
-          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
+          "exclusion": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify."
         }
       ],
       "targets": [],
@@ -22476,7 +22476,7 @@
           "registration": "it"
         }
       ],
-      "reason": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify (docs/rust-rewrite.md#networking-security-and-cate-connect)."
+      "reason": "These cases inspect WebRTC selected ICE candidate statistics and their fallback parsing. The rewrite replaces the WebRTC data path with explicit QUIC Direct and authenticated TCP relay transports, so there is no WebRTC statistics object to classify."
     },
     {
       "id": "src/runtime/tunnel/contract/loopback.test.ts",
@@ -23581,14 +23581,14 @@
             "line": 5,
             "column": 3
           },
-          "exclusion": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows (docs/rust-rewrite.md#test-system)."
+          "exclusion": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows."
         },
         {
           "source": {
             "line": 16,
             "column": 3
           },
-          "exclusion": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows (docs/rust-rewrite.md#test-system)."
+          "exclusion": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows."
         }
       ],
       "targets": [],
@@ -23613,7 +23613,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows (docs/rust-rewrite.md#test-system)."
+      "reason": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows."
     },
     {
       "id": "src/services/agents/contract/registry.test.ts",
@@ -27135,7 +27135,7 @@
             "line": 5,
             "column": 3
           },
-          "exclusion": "This fixture pins a hash generated by the legacy tool for Codex trust metadata. The native integration reads trust from the supported Codex app-server hooks/list API and does not synthesize private trust hashes (docs/setup-status.md, Agents lane round 3)."
+          "exclusion": "This fixture pins a hash generated by the legacy tool for Codex trust metadata. The native integration reads trust from the supported Codex app-server hooks/list API and does not synthesize private trust hashes."
         }
       ],
       "targets": [],
@@ -27151,7 +27151,7 @@
           "registration": "test"
         }
       ],
-      "reason": "This fixture pins a hash generated by the legacy tool for Codex trust metadata. The native integration reads trust from the supported Codex app-server hooks/list API and does not synthesize private trust hashes (docs/setup-status.md, Agents lane round 3)."
+      "reason": "This fixture pins a hash generated by the legacy tool for Codex trust metadata. The native integration reads trust from the supported Codex app-server hooks/list API and does not synthesize private trust hashes."
     },
     {
       "id": "src/services/agents/runtime/live/hookLifecycle.config.test.ts",
@@ -30262,7 +30262,7 @@
             "line": 126,
             "column": 3
           },
-          "exclusion": "The native resume security model requires a verified workspace directory and exact confined transcript identity (docs/rust-rewrite.md, State and protocol). A fallback stamp with an empty unresolved cwd has no native authority and is outside that format."
+          "exclusion": "The native resume security model requires a verified workspace directory and exact confined transcript identity. A fallback stamp with an empty unresolved cwd has no native authority and is outside that format."
         },
         {
           "source": {
@@ -33114,7 +33114,7 @@
             "line": 4,
             "column": 1
           },
-          "exclusion": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources, per docs/rust-rewrite.md (Browser and System coverage). Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
+          "exclusion": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources. Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
         }
       ],
       "targets": [],
@@ -33135,7 +33135,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources, per docs/rust-rewrite.md (Browser and System coverage). Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
+      "reason": "The legacy assertion is specifically Chromium CDP out-of-process iframe session inheritance and removal. The Servo host replaces those CDP session IDs with native WebView resources. Observable cross-origin frame identity and detachment remain tracked in the page-observation and interaction workflows."
     },
     {
       "id": "src/services/browser/desktop/keys.test.ts",
@@ -35522,7 +35522,7 @@
             "line": 105,
             "column": 3
           },
-          "exclusion": "The Rust Browser credential policy binds fill to the authenticated requesting origin (docs/architecture.md). Filling a selected credential issued for a different sibling origin is outside that policy."
+          "exclusion": "The Rust Browser credential policy binds fill to the authenticated requesting origin. Filling a selected credential issued for a different sibling origin is outside that policy."
         },
         {
           "source": {
@@ -36282,7 +36282,7 @@
             "line": 15,
             "column": 3
           },
-          "exclusion": "The legacy launcher marker short-circuited an ambient process.env mutation. Native login capture owns an explicit per-runtime request and frozen profile without changing the service environment (docs/rust-rewrite.md#owned-login-environment-capture-design)."
+          "exclusion": "The legacy launcher marker short-circuited an ambient process.env mutation. Native login capture owns an explicit per-runtime request and frozen profile without changing the service environment."
         },
         {
           "source": {
@@ -37046,7 +37046,7 @@
             "line": 440,
             "column": 3
           },
-          "exclusion": "The legacy byte-stream viewer pauses a shared PTY, then ejects a stalled subscriber. The native design explicitly keeps other viewers live and permits coalescing intermediate display frames (docs/rust-rewrite.md#terminal-parser-dependency-review-2026-11-19). An executed native foundation test verifies the replacement behavior."
+          "exclusion": "The legacy byte-stream viewer pauses a shared PTY, then ejects a stalled subscriber. The native design explicitly keeps other viewers live and permits coalescing intermediate display frames. An executed native foundation test verifies the replacement behavior."
         },
         {
           "source": {
@@ -37885,21 +37885,21 @@
             "line": 11,
             "column": 3
           },
-          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle."
         },
         {
           "source": {
             "line": 28,
             "column": 3
           },
-          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle."
         },
         {
           "source": {
             "line": 41,
             "column": 3
           },
-          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle."
         }
       ],
       "targets": [],
@@ -37933,7 +37933,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle (docs/rust-rewrite.md#technology-policy)."
+      "reason": "The native GPUI shell has no Electron renderer process or BrowserWindow event API. This fixture exercises Electron app-renderer recovery mechanics. The separately isolated browser host has its own lifecycle."
     },
     {
       "id": "src/shells/desktop/main/crossWindowDrag.test.ts",
@@ -38463,7 +38463,7 @@
             "line": 152,
             "column": 3
           },
-          "exclusion": "This parser fixture concerns textual CONNECT authority syntax in the old Electron HTTP proxy. Servo supplies a typed destination with explicit port and the native page connector validates that contract instead (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "This parser fixture concerns textual CONNECT authority syntax in the old Electron HTTP proxy. Servo supplies a typed destination with explicit port and the native page connector validates that contract instead."
         },
         {
           "source": {
@@ -39238,7 +39238,7 @@
             "line": 99,
             "column": 3
           },
-          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal. The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         },
         {
           "source": {
@@ -39533,7 +39533,7 @@
             "line": 23,
             "column": 1
           },
-          "exclusion": "The native release tooling uses signed per-target binaries and manifests (docs/rust-rewrite.md, Packaging). The npm dist-runtime tarball path and Docker build suggestion belonged to checkout-only TypeScript tooling."
+          "exclusion": "The native release tooling uses signed per-target binaries and manifests. The npm dist-runtime tarball path and Docker build suggestion belonged to checkout-only TypeScript tooling."
         },
         {
           "source": {
@@ -39594,42 +39594,42 @@
             "line": 29,
             "column": 3
           },
-          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal. The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         },
         {
           "source": {
             "line": 35,
             "column": 3
           },
-          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal. The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         },
         {
           "source": {
             "line": 41,
             "column": 3
           },
-          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal. The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         },
         {
           "source": {
             "line": 49,
             "column": 3
           },
-          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal. The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         },
         {
           "source": {
             "line": 55,
             "column": 3
           },
-          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal. The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         },
         {
           "source": {
             "line": 60,
             "column": 3
           },
-          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal (docs/rust-rewrite.md, Packaging). The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
+          "exclusion": "Cate now uses a signed native bundle exchange and recovery journal. The Electron attempt counter and its lenient preference-record coercion are outside the native update format."
         },
         {
           "source": {
@@ -40124,7 +40124,7 @@
             "line": 5,
             "column": 3
           },
-          "exclusion": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract."
         }
       ],
       "targets": [],
@@ -40140,7 +40140,7 @@
           "registration": "it"
         }
       ],
-      "reason": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract (docs/rust-rewrite.md#technology-policy)."
+      "reason": "The cross-window Chromium WebGL context allocator was specific to Electron renderer pages. Native GPUI paints the app canvas directly, and Servo frame admission and surface ownership use a separate isolated host contract."
     },
     {
       "id": "src/shells/desktop/main/windowRegistry.test.ts",
@@ -40228,21 +40228,21 @@
             "line": 37,
             "column": 3
           },
-          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle."
         },
         {
           "source": {
             "line": 42,
             "column": 3
           },
-          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle."
         },
         {
           "source": {
             "line": 48,
             "column": 3
           },
-          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
+          "exclusion": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle."
         }
       ],
       "targets": [],
@@ -40277,7 +40277,7 @@
           "registration": "it"
         }
       ],
-      "reason": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle (docs/rust-rewrite.md#technology-policy)."
+      "reason": "These scenarios inspect Electron shell and guest preload bundle entries, sandboxed CommonJS imports, and Rollup chunk sharing. The GPUI desktop and isolated browser host have no Electron preload bundle."
     },
     {
       "id": "src/shells/desktop/renderer/menuModel.test.ts",
@@ -46320,7 +46320,7 @@
             "line": 132,
             "column": 3
           },
-          "exclusion": "This helper compares IDs on the retired Electron renderer drag-end relay. The native desktop runs without Electron (docs/rust-rewrite.md#technology-policy). Cross-window gesture cancellation and a stale completion during a subsequent native drag remain tracked separately in this workflow."
+          "exclusion": "This helper compares IDs on the retired Electron renderer drag-end relay. The native desktop runs without Electron. Cross-window gesture cancellation and a stale completion during a subsequent native drag remain tracked separately in this workflow."
         },
         {
           "source": {
@@ -49339,7 +49339,7 @@
             "line": 194,
             "column": 3
           },
-          "exclusion": "React StrictMode's deliberate first-effect destruction and Electron dom-ready event are outside the GPUI/isolated Servo architecture in docs/architecture.md §10.2. The native regression for returning to a visible tab or replacing the Canvas verifies fresh demand generation independently."
+          "exclusion": "React StrictMode's deliberate first-effect destruction and Electron dom-ready event are outside the GPUI/isolated Servo architecture. The native regression for returning to a visible tab or replacing the Canvas verifies fresh demand generation independently."
         },
         {
           "source": {
@@ -65933,14 +65933,14 @@
             "line": 104,
             "column": 3
           },
-          "exclusion": "Recoverable macOS Trash placement is outside the documented native Files Delete contract. Compatibility 213 defines native Files Delete as permanent removal, with no move to Trash (docs/rust-rewrite.md#connected-text-buffer-commands)."
+          "exclusion": "Recoverable macOS Trash placement is outside the documented native Files Delete contract. Compatibility 213 defines native Files Delete as permanent removal, with no move to Trash."
         },
         {
           "source": {
             "line": 112,
             "column": 3
           },
-          "exclusion": "Recoverable Linux Trash placement and trashinfo generation are outside the documented native Files Delete contract. Compatibility 213 defines native Files Delete as permanent removal, with no move to Trash (docs/rust-rewrite.md#connected-text-buffer-commands)."
+          "exclusion": "Recoverable Linux Trash placement and trashinfo generation are outside the documented native Files Delete contract. Compatibility 213 defines native Files Delete as permanent removal, with no move to Trash."
         },
         {
           "source": {
@@ -67359,7 +67359,7 @@
             "line": 51,
             "column": 3
           },
-          "exclusion": "The native conflict model preserves the complete draft and external revision separately on overlap instead of emitting marker text into a proposed merge. This is the explicit unresolved-conflict behavior in docs/architecture.md §9.4."
+          "exclusion": "The native conflict model preserves the complete draft and external revision separately on overlap instead of emitting marker text into a proposed merge. This is the explicit unresolved-conflict behavior."
         },
         {
           "source": {

@@ -19,7 +19,7 @@ on:
       - 'assets/manifest.json'
       - 'assets/skills/**'
       - 'assets/licenses/**'
-      - 'docs/licenses/**'
+      - 'licenses/**'
       - '.cargo/config.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'

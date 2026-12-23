@@ -1,8 +1,10 @@
 //! The in-process test driver of `cate-desktop-e2e`. It reads the app's own
 //! accessibility tree and delivers `NSEvent`s through `NSApplication`, so a
 //! test needs neither the keyboard focus nor the pointer of the person using
-//! the Mac. See docs/rust-rewrite.md, "Focus emulation and what it cannot
-//! prove".
+//! the Mac. It proves nothing about real window activation and ordering, input
+//! methods and keyboard layouts, the shared clipboard, drags to other apps,
+//! assistive tools, or the signed and sandboxed app: those need the signed
+//! native probes.
 #![allow(unsafe_code)] // AppKit messaging and method replacement.
 
 mod accessibility;

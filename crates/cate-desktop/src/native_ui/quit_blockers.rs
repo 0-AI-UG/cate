@@ -1,5 +1,5 @@
 //! What a quit asks about: workspaces that stop while work runs there
-//! (architecture 7.4) and client-local work it would cut off, such as
+//! and client-local work it would cut off, such as
 //! copying dropped files.
 
 use gpui_kit::Global;
