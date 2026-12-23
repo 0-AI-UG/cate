@@ -6,6 +6,7 @@ use tokio::sync::{Mutex, Semaphore};
 mod directory_watch;
 mod import;
 mod listings;
+mod order;
 mod path_watch;
 mod search;
 mod text;

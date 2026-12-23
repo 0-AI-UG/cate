@@ -4,6 +4,7 @@ use rustix::fs::{
 };
 use sha2::{Digest, Sha256};
 use std::{
+    cmp::Ordering,
     collections::VecDeque,
     ffi::{OsStr, OsString},
     fs::{self, File, Metadata},
@@ -643,6 +644,8 @@ impl ConfinedDirectory {
             entries: directory.entries()?,
             directory,
             pending: None,
+            order: None,
+            ordered: Vec::new(),
         };
         listing.validate()?;
         Ok(listing)
@@ -1016,6 +1019,30 @@ pub struct DirectoryListing {
     directory: Dir,
     entries: ReadDir,
     pending: Option<DirectoryEntry>,
+    order: Option<DirectoryOrder>,
+    /// Entries already read and put in order, the next one last.
+    ordered: Vec<cap_std::fs::DirEntry>,
+}
+
+/// Which entries a person's listing shows, and as what they compare.
+#[derive(Clone, Copy)]
+pub struct DirectoryOrder {
+    pub shows: fn(&OsStr, DirectoryEntryKind) -> bool,
+    pub precedes: fn((&OsStr, DirectoryEntryKind), (&OsStr, DirectoryEntryKind)) -> Ordering,
+}
+/// Larger directories are ordered in parts of this many entries.
+const ORDERED_ENTRIES: usize = 100_000;
+
+fn entry_kind(kind: cap_std::fs::FileType) -> DirectoryEntryKind {
+    if kind.is_symlink() {
+        DirectoryEntryKind::Symlink
+    } else if kind.is_dir() {
+        DirectoryEntryKind::Directory
+    } else if kind.is_file() {
+        DirectoryEntryKind::File
+    } else {
+        DirectoryEntryKind::Other
+    }
 }
 
 /// A confined directory identity and metadata baseline without an open iterator.
@@ -1120,8 +1147,37 @@ impl DirectoryListing {
         }
         Ok(())
     }
+    /// Pages come in `order` and leave out what it does not show.
+    pub fn in_order(mut self, order: DirectoryOrder) -> Self {
+        self.order = Some(order);
+        self
+    }
+
+    fn next_entry(&mut self) -> io::Result<Option<cap_std::fs::DirEntry>> {
+        let Some(order) = self.order else {
+            return self.entries.next().transpose();
+        };
+        if self.ordered.is_empty() {
+            let mut entries = Vec::new();
+            for entry in self.entries.by_ref() {
+                let entry = entry?;
+                let (name, kind) = (entry.file_name(), entry_kind(entry.file_type()?));
+                if (order.shows)(&name, kind) {
+                    entries.push((name, kind, entry));
+                }
+                if entries.len() == ORDERED_ENTRIES {
+                    break;
+                }
+            }
+            entries.sort_by(|a, b| (order.precedes)((&b.0, b.1), (&a.0, a.1)));
+            self.ordered = entries.into_iter().map(|(.., entry)| entry).collect();
+        }
+        Ok(self.ordered.pop())
+    }
+
     /// At most max_entries plus one lookahead entry is examined. Name bytes and
-    /// result count are bounded independently. Order is native enumeration order.
+    /// result count are bounded independently. Order is native enumeration order
+    /// unless the listing has its own.
     /// Metadata checks detect changes; they do not provide an atomic snapshot.
     pub fn next_page(
         &mut self,
@@ -1142,9 +1198,8 @@ impl DirectoryListing {
         let mut bytes = 0;
         loop {
             if self.pending.is_none()
-                && let Some(entry) = self.entries.next()
+                && let Some(entry) = self.next_entry()?
             {
-                let entry = entry?;
                 let kind = entry.file_type()?;
                 let identity = if kind.is_file() || kind.is_dir() || kind.is_symlink() {
                     // The entry's own metadata: a symlink is not followed.
@@ -1172,15 +1227,7 @@ impl DirectoryListing {
                 self.pending = Some(DirectoryEntry {
                     name: entry.file_name(),
                     identity,
-                    kind: if kind.is_symlink() {
-                        DirectoryEntryKind::Symlink
-                    } else if kind.is_dir() {
-                        DirectoryEntryKind::Directory
-                    } else if kind.is_file() {
-                        DirectoryEntryKind::File
-                    } else {
-                        DirectoryEntryKind::Other
-                    },
+                    kind: entry_kind(kind),
                 });
             }
             let Some(entry) = &self.pending else {

@@ -834,12 +834,8 @@ fn admitted_listed_reads_bind_source_before_capture_and_retry_immutably() {
             RpcErrorCode::Conflict,
         );
         let fresh = list(&mut owner, 3, "folder").await;
-        let link = listed_read(
-            3,
-            listed_path(&fresh, rpc::FileEntryKind::Symlink),
-            fresh.listing,
-            fresh.page,
-        );
+        assert_eq!(fresh.entries, []);
+        let link = listed_read(3, stale.path.clone(), fresh.listing, fresh.page);
         rejected(owner.call::<rpc::Read>(&link).await, RpcErrorCode::Conflict);
         let unscoped = owner.read_file(&request(3, "folder/selected", 32)).await;
         assert_eq!(
@@ -934,8 +930,16 @@ fn admitted_pdf_capture_has_a_distinct_bounded_immutable_resource() {
             owner.call::<rpc::Read>(&ordinary).await,
             RpcErrorCode::ResourceExhausted,
         );
+        // The symlink is on no page.
+        let alias = rpc::FilePdfCaptureRequest {
+            path: FilePath::Utf8("folder/alias.pdf".into()),
+            ..capture.clone()
+        };
+        rejected(
+            owner.call::<rpc::CapturePdf>(&alias).await,
+            RpcErrorCode::Conflict,
+        );
         for (name, code) in [
-            (b"alias.pdf".as_slice(), RpcErrorCode::Conflict),
             (b"invalid.pdf".as_slice(), RpcErrorCode::InvalidRequest),
             (b"report.bin".as_slice(), RpcErrorCode::InvalidRequest),
             (b"oversize.pdf".as_slice(), RpcErrorCode::ResourceExhausted),
@@ -12355,8 +12359,8 @@ fn admitted_remove_deletes_listed_entries_and_protects_drafts() {
                 RpcErrorCode::InvalidRequest,
             );
         }
-        // A listed symlink is unlinked itself, bound to its observed link;
-        // its target folder stays.
+        // A symlink is in no listing, so a listing cannot name it for removal.
+        // Its own path unlinks it; its target folder stays.
         let listed = output::<rpc::List>(
             second
                 .call::<rpc::List>(&rpc::FileListRequest {
@@ -12372,30 +12376,12 @@ fn admitted_remove_deletes_listed_entries_and_protects_drafts() {
             listing: listed.listing,
             page: listed.page,
         });
-        fs::remove_file(root.join("folder/link")).unwrap();
-        symlink(
-            fixture.root().join("outside/kept"),
-            root.join("folder/link"),
-        )
-        .unwrap();
         rejected(
             second.call::<rpc::RemoveEntry>(&link).await,
             RpcErrorCode::Conflict,
         );
         assert!(fs::symlink_metadata(root.join("folder/link")).is_ok());
-        let listed = output::<rpc::List>(
-            second
-                .call::<rpc::List>(&rpc::FileListRequest {
-                    listing: 8,
-                    path: path("folder"),
-                    after: None,
-                })
-                .await,
-        );
-        link.observed = Some(rpc::FileSourcePage {
-            listing: listed.listing,
-            page: listed.page,
-        });
+        link.observed = None;
         output::<rpc::RemoveEntry>(second.call::<rpc::RemoveEntry>(&link).await);
         assert!(fs::symlink_metadata(root.join("folder/link")).is_err());
         assert_eq!(
@@ -12635,16 +12621,8 @@ fn admitted_directory_pages_are_retry_safe_bounded_and_owned_by_the_control_sess
         };
         let root_page = decode(owner.call::<rpc::List>(&root_request).await);
         assert!(root_page.complete);
-        assert_eq!(root_page.entries.len(), 3);
-        assert_eq!(
-            root_page
-                .entries
-                .iter()
-                .find(|entry| entry.name == FilePath::UnixBytes(b"external".to_vec()))
-                .unwrap()
-                .kind,
-            FileEntryKind::Symlink
-        );
+        // The link to a directory outside is in no listing.
+        assert_eq!(root_page.entries.len(), 2);
         let name = &root_page
             .entries
             .iter()

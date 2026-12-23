@@ -18,7 +18,6 @@ fn listing(id: u64, directory: &str) -> rpc::FileListRequest {
 }
 
 #[test]
-#[ignore = "gap: file-ops-directory-listing-exclusions"]
 fn directory_listing_presents_directories_first_omits_exclusions_and_keeps_dotfiles() {
     run(async {
         let (_fixture, config) = config();
@@ -59,6 +58,50 @@ fn directory_listing_presents_directories_first_omits_exclusions_and_keeps_dotfi
             ],
             "legacy listing expects the excluded node_modules and symlink omitted, followed by ordered file entries"
         );
+    });
+}
+
+#[test]
+fn a_folder_of_several_pages_is_sorted_as_a_whole() {
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        // The disk's own order and the order of creation are both wrong here.
+        for number in (0..200).rev() {
+            fs::write(root.join(format!("a{number:03}")), []).unwrap();
+            fs::create_dir(root.join(format!("Z{number:03}"))).unwrap();
+        }
+        let expected: Vec<_> = (0..200)
+            .map(|number| {
+                (
+                    native(&format!("Z{number:03}")),
+                    rpc::FileEntryKind::Directory,
+                )
+            })
+            .chain(
+                (0..200).map(|number| (native(&format!("a{number:03}")), rpc::FileEntryKind::File)),
+            )
+            .collect();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(1), false).await;
+        let mut request = listing(1, ".");
+        let mut entries = Vec::new();
+        loop {
+            let page = ok::<rpc::List>(&mut peer, &request).await;
+            entries.extend(
+                page.entries
+                    .into_iter()
+                    .map(|entry| (entry.name, entry.kind)),
+            );
+            if page.complete {
+                break;
+            }
+            request.after = Some(page.page);
+        }
+        stop.send(()).unwrap();
+        task.await.unwrap();
+        assert_eq!(request.after, Some(3));
+        assert_eq!(entries, expected);
     });
 }
 

@@ -7,8 +7,8 @@ pub use confined_directory::{
     ConfinedAppendPin, ConfinedAppendStamp, ConfinedAppendWindow, ConfinedDirectory,
     ConfinedDirectoryPublisher, ConfinedFile, ConfinedFileWriter, ConfinedRemoval, ConfinedRename,
     ConfinedRenameFailure, DirectoryCopyLimits, DirectoryEntry, DirectoryEntryKind,
-    DirectoryListing, DirectoryObservation, DirectoryPage, FileContentVersion, FileReplacement,
-    FileReplacementState,
+    DirectoryListing, DirectoryObservation, DirectoryOrder, DirectoryPage, FileContentVersion,
+    FileReplacement, FileReplacementState,
 };
 mod random;
 pub use random::fill_random;
