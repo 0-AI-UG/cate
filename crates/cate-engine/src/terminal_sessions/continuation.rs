@@ -63,6 +63,19 @@ pub(super) fn eligible(slot: &Slot) -> bool {
                 })
             })
 }
+/// Whether the last start of a shell in place of the command was refused.
+pub(super) fn refused(slot: &Slot) -> bool {
+    slot.continuation
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .is_some_and(|r| {
+            r.kind == Kind::Shell
+                && r.reply.as_ref().is_some_and(|reply| {
+                    matches!(reply.outcome, rpc::LaunchOutcome::Rejected { .. })
+                })
+        })
+}
 struct Job {
     slot: Arc<Slot>,
     request: rpc::ContinueShellRequest,

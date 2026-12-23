@@ -958,6 +958,14 @@ impl Inner {
         let lifetime = state.processes.lifetime();
         self.process_lifetime
             .send_if_modified(|current| std::mem::replace(current, lifetime) != lifetime);
+        let exits = state
+            .processes
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.finished)
+            .fold((0, 0), |(count, _), (id, _)| (count + 1, id.0));
+        self.process_exits
+            .send_if_modified(|current| std::mem::replace(current, exits) != exits);
         if self.update_agent_activity(state) || processes_changed {
             self.agent_changes.send_replace(());
         }
@@ -2004,6 +2012,29 @@ impl TrustHandle {
             .try_lock()
             .map(|state| state.processes.entries.get(&id).map(|entry| entry.finished))
             .map_err(|_| TrustError::Capacity)
+    }
+    pub(crate) fn process_exits(&self) -> watch::Receiver<(usize, u64)> {
+        self.inner.process_exits.subscribe()
+    }
+    /// Where the retained screen of an ended terminal stands.
+    pub(crate) async fn finished_cursor(
+        &self,
+        id: TrustedProcessId,
+    ) -> Result<Option<cate_protocol::terminal_screen::Cursor>, TrustError> {
+        self.process_work(move |inner, state| {
+            let entry = state
+                .processes
+                .entries
+                .get(&id)
+                .filter(|entry| entry.finished)?;
+            Some(
+                entry
+                    .visible_screen()?
+                    .info(inner._endpoint.epoch().clone(), id.number())
+                    .cursor,
+            )
+        })
+        .await
     }
     /// The work closing the terminal would end: a live process other than a
     /// shell at its prompt. Reads the PTY's foreground now.

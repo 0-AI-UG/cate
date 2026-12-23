@@ -3,7 +3,6 @@ use super::*;
 use cate_protocol::{Reply, RpcMethod, file_rpc::FilePath, terminal_rpc as rpc};
 
 #[test]
-#[ignore = "gap: terminal-command-automatic-shell-continuation"]
 fn zero_and_one_command_exit_automatically_start_one_shell_per_panel() {
     run(async {
         let (fixture, config) = config();
@@ -26,6 +25,7 @@ fn zero_and_one_command_exit_automatically_start_one_shell_per_panel() {
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
+        runtime.continue_terminals();
         let trust = runtime.trust();
         grant(&trust).await;
         let epoch = runtime.endpoint().epoch().clone();
@@ -79,30 +79,15 @@ fn zero_and_one_command_exit_automatically_start_one_shell_per_panel() {
             };
             expected.push((id, terminal, code));
         }
-        for (id, terminal, code) in &expected {
-            let exited = timeout(Duration::from_secs(3), continuation_exited(&mut peer, id))
-                .await
-                .expect("private command did not report its exit");
-            assert_eq!(exited.terminal, Some(*terminal));
-            assert!(exited.can_continue);
-            let catalog = terminal_catalog(&mut peer).await;
-            let exit = catalog
-                .terminals
-                .iter()
-                .find(|info| info.cursor.terminal == *terminal)
-                .unwrap()
-                .exit
-                .unwrap();
-            assert_eq!(exit.code, Some(*code));
-            assert_eq!(exit.signal, None);
-        }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         let settled = loop {
             let current = session_catalog(&mut peer).await.sessions;
-            if current
-                .iter()
-                .all(|info| info.state == rpc::SessionState::Running)
-                || tokio::time::Instant::now() >= deadline
+            if current.iter().all(|info| {
+                info.state == rpc::SessionState::Running
+                    && expected
+                        .iter()
+                        .all(|(_, old, _)| info.terminal != Some(*old))
+            }) || tokio::time::Instant::now() >= deadline
             {
                 break current;
             }

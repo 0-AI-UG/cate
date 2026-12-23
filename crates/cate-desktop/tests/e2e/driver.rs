@@ -12,6 +12,7 @@ mod saving;
 mod scale;
 mod settings;
 mod shortcuts;
+mod terminal_ends;
 mod terminal_fit;
 mod windows;
 

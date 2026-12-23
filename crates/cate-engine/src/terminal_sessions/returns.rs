@@ -60,6 +60,89 @@ impl TerminalSessions {
         }
     }
 
+    /// Opens a shell in place of every command and agent that ends, for as
+    /// long as the runtime runs (Electron `followStatus`).
+    pub(crate) async fn drive_continuations(&self) {
+        let trust = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.trust.clone().filter(|_| state.continues)
+        };
+        let Some(trust) = trust else {
+            return std::future::pending().await;
+        };
+        let mut exits = trust.process_exits();
+        loop {
+            exits.borrow_and_update();
+            let again = self.continue_finished().await.is_err();
+            tokio::select! {
+                changed = exits.changed() => if changed.is_err() {
+                    return std::future::pending().await;
+                },
+                () = tokio::time::sleep(RETRY), if again => {}
+            }
+        }
+    }
+
+    /// Fails while the runtime is busy with something else.
+    async fn continue_finished(&self) -> Result<(), TerminalSessionError> {
+        let trust = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            match ready(&state) {
+                Ok(trust) => trust.clone(),
+                Err(_) => return Ok(()),
+            }
+        };
+        if !trust.current().trusted {
+            return Ok(());
+        }
+        let mut busy = false;
+        for session in self.snapshot()? {
+            let slot = {
+                let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+                state.sessions.get(&session.id.panel).cloned()
+            };
+            let Some(slot) = slot.filter(|slot| {
+                session.can_continue
+                    && slot.id == session.id
+                    && !slot.setup.load(Ordering::Acquire)
+                    && !continuation::refused(slot)
+            }) else {
+                continue;
+            };
+            let Some(process) = (match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
+                Status::Resource(process) => Some(process.id()),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let source = match trust.finished_cursor(process).await {
+                Ok(Some(source)) => source,
+                Ok(None) => continue,
+                Err(_) => {
+                    busy = true;
+                    continue;
+                }
+            };
+            let Some(operation) = session.continue_operation.checked_add(1) else {
+                continue;
+            };
+            let request = rpc::ContinueShellRequest {
+                session: session.id,
+                operation,
+                source,
+            };
+            busy |= matches!(
+                self.continue_shell(request).await,
+                Err(TerminalSessionError::Busy)
+            );
+        }
+        if busy {
+            Err(TerminalSessionError::Busy)
+        } else {
+            Ok(())
+        }
+    }
+
     /// `None` leaves no process in the terminal.
     async fn resume_returned(&self, slot: &Arc<Slot>) -> Option<()> {
         let deadline = Instant::now() + WAIT;

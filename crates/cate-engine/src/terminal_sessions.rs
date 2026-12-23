@@ -103,6 +103,8 @@ struct Slot {
     agent_reserved: AtomicBool,
     /// Undo brought the panel back and the agent that ran in it continues.
     returning: AtomicBool,
+    /// An agent's installer or sign-in, whose end Settings reads.
+    setup: AtomicBool,
 }
 impl Slot {
     fn caller(&self) -> crate::workspace::CallerScope {
@@ -130,6 +132,7 @@ impl Slot {
             restored_command: false,
             agent_reserved: AtomicBool::new(false),
             returning: AtomicBool::new(false),
+            setup: AtomicBool::new(false),
             status: Mutex::new(if unsupported {
                 Status::Unsupported
             } else {
@@ -190,6 +193,8 @@ struct State {
     busy: bool,
     stopped: bool,
     overflow: bool,
+    /// A shell follows every command and agent that ends.
+    continues: bool,
 }
 impl State {
     /// The host catalog, or the providers last discovered on the shell's PATH.
@@ -700,6 +705,16 @@ impl TerminalSessions {
             history_lines: request.terminal.history_lines,
             palette: request.terminal.palette,
         };
+        if let Some(slot) = self
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .sessions
+            .get(&wire.session.panel)
+            .filter(|slot| slot.id == wire.session)
+        {
+            slot.setup.store(true, Ordering::Release);
+        }
         self.launch_authorized_kind(wire, None, LaunchKind::Command)
             .await
     }
@@ -762,6 +777,7 @@ impl TerminalSessions {
             busy: false,
             stopped: false,
             overflow: false,
+            continues: false,
         })))
     }
     pub(crate) fn bind(&self, trust: TrustHandle, document: &Document) {
@@ -790,6 +806,9 @@ impl TerminalSessions {
             }
         }
         state.trust = Some(trust);
+    }
+    pub(crate) fn continue_automatically(&self) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).continues = true;
     }
     pub(crate) fn bind_document_handle(&self, document: crate::DocumentHandle) {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).document = Some(document);
