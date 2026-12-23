@@ -12,7 +12,8 @@ import { createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
 import { sessionCapability } from '@panels/framework/contract'
 import { MAIN_WINDOW } from '@workspace/document/contract'
-import type { AgentId } from '@services/agents/contract'
+import { vcsCapability } from '@workspace/repository/contract'
+import { AGENT_DEFS, type AgentId } from '@services/agents/contract'
 import { buildCliInstall, runCate, startCliDaemon, until, type CliDaemon } from '../../test/cliDaemon'
 import { installFakeAgents, type FakeAgents } from '../../test/fakeAgents'
 
@@ -150,16 +151,20 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(agents.prompts(agentId)).toEqual(['clean up [approve]', 'then this'])
   }, 60_000)
 
-  it('Claude Code: the first prompt waits for its folder dialog', async () => {
+  it('Claude Code: the first prompt waits for its folder dialog, which it says needs an answer', async () => {
     agents.set('claude-folder-dialog', true)
     const id = await start('claude-code', 'after the dialog')
     await until(async () => (await screen(id)).includes('Do you trust the files'), 'the dialog')
-    expect(await cate('wait', id, '--wait-timeout', '5000')).toMatchObject({ code: 1 })
+    const waited = await json<{ agents: Summary[]; timedOut: boolean }>('wait', id, '--wait-timeout', '60000')
+    expect(waited).toMatchObject({ timedOut: false, agents: [{
+      canReceivePrompt: false, blocked: expect.stringContaining('agent-integration-unconfirmed'), prompts: [{ text: 'after the dialog', state: 'queued' }],
+    }] })
     expect(agents.events('claude-code').map((entry) => entry.event)).toEqual(['launch'])
     await press(id, 'enter')
-    await ok('wait', id, '--wait-timeout', '30000')
+    await until(() => agents.prompts('claude-code').length > 0, 'the first prompt', 30_000)
     expect(agents.prompts('claude-code')).toEqual(['after the dialog'])
-  }, 60_000)
+    expect((await stateOf(id))?.blocked).toBeUndefined()
+  }, 90_000)
 
   it('Codex: says its hooks need approval, and sends the first prompt once they are approved', async () => {
     agents.set('codex-trusted', false)
@@ -270,6 +275,22 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(texts).toEqual(expect.arrayContaining(['in the worktree', 'Did: in the worktree', 'in the root', 'Did: in the root', 'long work [hold]', 'back again', 'Did: back again']))
     expect(agents.events(agentId).map((entry) => entry.event)).not.toContain('busy-input')
   }, 120_000)
+
+  it.each(ALL)('%s: opened by hand and not prompted yet, starts anew where its panel switches to', async (agentId) => {
+    const tree = await createCapabilityProxy(workspace!.client, vcsCapability).worktreeCreate({ branch: 'other' })
+    await shell('hand')
+    await type('hand', AGENT_DEFS[agentId].command)
+    await press('hand', 'enter')
+    await until(async () => (await stateOf('hand'))?.canReceivePrompt, 'the agent')
+    await workspace!.op('hand', { kind: 'switchWorktree', worktreeId: tree.id })
+    const launches = () => agents.events(agentId).filter((entry) => entry.event === 'launch')
+    await until(() => launches().length === 2, 'the agent in the worktree')
+    expect(launches()[1]).toMatchObject({ cwd: tree.path, argv: [] })
+    await until(async () => (await stateOf('hand'))?.canReceivePrompt, 'its prompt')
+    await ok('send', 'hand', 'first words')
+    await ok('wait', 'hand', '--wait-timeout', '30000')
+    expect(agents.prompts(agentId)).toEqual(['first words'])
+  }, 60_000)
 
   it('refuses a terminal whose program only just started', async () => {
     await shell('idle')

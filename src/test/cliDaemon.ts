@@ -65,11 +65,12 @@ export async function until(check: () => unknown, what: string, timeoutMs = 20_0
 
 let counter = 0
 
-/** Serves `root` as a trusted workspace, network access on loopback only. */
-export async function startCliDaemon({ root, install }: { root: string; install: string }): Promise<CliDaemon> {
+/** Serves `root` as a trusted workspace, network access on loopback only.
+ *  Cate's own data goes under `home`. */
+export async function startCliDaemon({ root, install, home = process.env.HOME! }: { root: string; install: string; home?: string }): Promise<CliDaemon> {
   const result = await serveWorkspace({
     root,
-    home: process.env.HOME!,
+    home,
     installDir: install,
     lifecycle: createLifecycleBus(),
     log: createLogger('test'),

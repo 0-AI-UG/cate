@@ -37,7 +37,7 @@ export interface TerminalSessionDeps {
   terminal: SessionTerminalService
   /** Canonical workspace root: the cwd of a terminal bound to no checkout. */
   root: string
-  /** Moves a running agent's session along with its panel. */
+  /** Takes a running agent along with its panel. */
   agents: Pick<AgentsRuntime, 'movable' | 'move'>
   /** A one-shot launch for the panel's first spawn (a started agent). */
   takeLaunch?(panelId: string): LaunchIntent | undefined
@@ -139,14 +139,13 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
       if (!path) throw new RpcError('gone', `no worktree ${worktreeId}`)
       await this.refreshCloseBlocker()
       const agent = this.deps.agents.movable(this.panelId)
-      if (!agent) this.requireIdle(discard)
+      if (!agent || (!agent.ready && !agent.resumes)) this.requireIdle(discard)
       else if (!agent.ready && !discard) {
         throw new RpcError('dirty', `${agent.agentName} is working in ${this.record.title}`, { processName: agent.agentName, resumes: true })
       }
       const from = this.checkoutCwd()
       this.bind(worktreeId, path)
-      if (agent) this.deps.agents.move(this.panelId, { from, to: path })
-      await this.respawn({ cwd: path, ...(agent ? { launch: TERMINAL_RESTORE_LAUNCH } : {}) })
+      await this.respawn({ cwd: path, ...(agent ? { launch: this.deps.agents.move(this.panelId, agent, { from, to: path }) } : {}) })
     },
   }
 

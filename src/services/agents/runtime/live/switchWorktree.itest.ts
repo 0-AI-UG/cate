@@ -3,11 +3,11 @@
 // that the old CLI process is gone when its session resumes, and that the next
 // prompt reaches the model with the old conversation and the note about the
 // move. Also that an agent opened first in a worktree, before any in the main
-// checkout, is known to Cate like any other. Every agent CLI must behave the
+// checkout, is known to Cate like any other, and that one without a
+// conversation starts anew instead of leaving a shell. Every agent CLI must behave the
 // same.
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import os from 'node:os'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { createCapabilityProxy } from '@kernel/rpc/client'
@@ -45,31 +45,25 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('terminal panel switch
   beforeAll(async () => { install = await buildCliInstall() })
   afterAll(() => rm(install, { recursive: true, force: true }))
 
-  for (const agentId of selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)) for (const opened of ['main checkout', 'worktree'] as const) {
-    test(`${agentId} opened in the ${opened} continues its session in the other`, { timeout: 120_000 }, async () => {
+  for (const agentId of selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)) for (const [opened, prompted] of [['main checkout', true], ['worktree', true], ['main checkout', false]] as const) {
+    test(`${agentId} opened in the ${opened} ${prompted ? 'continues its session' : 'and not prompted yet starts anew'} in the other`, { timeout: 120_000 }, async () => {
       // Short: a Unix socket path must fit in ~104 bytes.
       const directory = await realpath(await mkdtemp('/tmp/cate-w-'))
       const home = path.join(directory, 'h')
       const root = path.join(directory, 'w')
       const provider = await createHookMockProvider()
-      const npmCache = path.join(os.homedir(), '.npm')
-      const env: Record<string, string> = { ...cleanHookEnv(), HOME: home, SHELL: '/bin/sh' }
+      const env: Record<string, string> = { ...cleanHookEnv(), SHELL: '/bin/sh' }
       let workspace: Awaited<ReturnType<typeof startCliDaemon>> | undefined
       try {
         await mkdir(home)
         await mkdir(root)
-        // A login shell rebuilds PATH.
-        await writeFile(path.join(home, '.profile'), `export PATH='${env.PATH}'\n`)
-        // OpenCode's plugin install never ends on an empty npm cache.
-        await mkdir(npmCache, { recursive: true })
-        await symlink(npmCache, path.join(home, '.npm'))
         const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Cate Live Test', '-c', 'user.email=cate-live@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root })
         git('init', '-q')
         git('commit', '-q', '--allow-empty', '-m', 'Fixture')
         for (const key of Object.keys(process.env)) delete process.env[key]
         Object.assign(process.env, env)
 
-        workspace = await startCliDaemon({ root, install })
+        workspace = await startCliDaemon({ root, install, home })
         const { client, op, panel, screen, type, press, shell } = workspace
         await createCapabilityProxy(client, settingsCapability).set({ key: 'agentHookInjection', value: { [agentId]: 'on' } })
         const tree = await createCapabilityProxy(client, vcsCapability).worktreeCreate({ branch: 'moved' })
@@ -97,17 +91,21 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('terminal panel switch
         }
         await type(PANEL, [AGENT_DEFS[agentId].command, ...args].join(' '))
         await press(PANEL, 'enter')
-        await turn('CATE_FIRST')
+        if (prompted) await turn('CATE_FIRST')
+        else await until(async () => (await state())?.canReceivePrompt, 'the prompt of the agent')
         const own = await agentsInShells(agentId)
         expect(own).toHaveLength(1)
 
         // At its prompt: nothing to discard, so nothing is asked.
         await op(PANEL, { kind: 'switchWorktree', worktreeId: opened === 'worktree' ? null : tree.id })
-        expect(running(own[0]!), 'the old process is gone once the resume command is typed').toBe(false)
+        // Two processes must not write one session.
+        if (prompted) expect(running(own[0]!), 'the old process is gone once the resume command is typed').toBe(false)
+        else await until(() => !running(own[0]!), 'the old process ends')
         expect((await panel(PANEL))?.worktreeId ?? null).toBe(opened === 'worktree' ? null : tree.id)
 
         // A prompt sent through Cate reaches it before any hook of its own.
         await turn('CATE_SECOND')
+        if (!prompted) return
         const request = provider.inputText.find((text) => text.includes('CATE_SECOND') && text.includes('CATE_FIRST'))
         expect(request, 'the model gets the old conversation').toBeDefined()
         expect(request).toContain(`It worked in ${from} and now works in ${to}`)

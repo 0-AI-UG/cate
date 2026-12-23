@@ -390,7 +390,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     for (const term of live) {
       if (!term.alive) continue
       term.activity = activityForPid(term.pid, tree)
-      notify(activityObservers, { terminalId: term.id, panelId: term.panelId, pid: term.pid, activity: term.activity, cursorShown: term.screen.cursorShown, tree })
+      notify(activityObservers, { terminalId: term.id, panelId: term.panelId, pid: term.pid, activity: term.activity, readsInput: term.screen.readsInput, tree })
     }
     if (withCwd && scanner.cwds) {
       const byPid = await scanner.cwds(live.map((t) => t.pid)).catch(() => new Map<number, string>())

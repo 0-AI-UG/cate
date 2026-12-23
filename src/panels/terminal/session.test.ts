@@ -6,6 +6,7 @@ import type { Json, PanelRecord, WorkspaceDocument } from '@workspace/document/c
 import { createDocument } from '@workspace/document/contract'
 import { TERMINAL_RESTORE_LAUNCH, type SpawnParams, type TerminalStatus, type TerminalStatusChange } from '@services/terminal/contract'
 import type { SessionKit } from '@panels/framework/runtime'
+import type { AgentsRuntime } from '@services/agents/runtime'
 import { TerminalSession, type SessionTerminalService } from './session'
 import { createTerminalPanels } from './runtime'
 import type { TerminalSnapshot } from './contract'
@@ -93,12 +94,16 @@ const record = (fields: Record<string, Json> = {}, worktreeId?: string): PanelRe
   id: 'p1', type: 'terminal', title: 'Terminal 1', fields, ...(worktreeId ? { worktreeId } : {}),
 })
 
+type MovableAgent = NonNullable<ReturnType<AgentsRuntime['movable']>>
+const START = { kind: 'agents.start', params: { agentId: 'codex' } }
+const agent = (ready: boolean, resumes = true): MovableAgent => ({ agentId: 'codex', agentName: 'Codex', ready, resumes })
+
 /** The agents service with one agent in the panel, or none. */
-function fakeAgents(agent: { agentName: string; ready: boolean } | null = null) {
-  return { movable: vi.fn(() => agent), move: vi.fn() }
+function fakeAgents(agent: MovableAgent | null = null) {
+  return { movable: vi.fn(() => agent), move: vi.fn<AgentsRuntime['move']>(() => agent?.resumes ? TERMINAL_RESTORE_LAUNCH : START) }
 }
 
-function setup(options: { fields?: Record<string, Json>; worktreeId?: string; saved?: Json; agent?: { agentName: string; ready: boolean } } = {}) {
+function setup(options: { fields?: Record<string, Json>; worktreeId?: string; saved?: Json; agent?: MovableAgent } = {}) {
   const agents = fakeAgents(options.agent)
   const terminal = fakeTerminal()
   const k = fakeKit(record(options.fields, options.worktreeId), options.saved)
@@ -288,7 +293,7 @@ describe('TerminalSession', () => {
   })
 
   it('switches worktree with an agent at its prompt without asking, and resumes its session there', async () => {
-    const { session, terminal, agents, doc } = setup({ agent: { agentName: 'Claude Code', ready: true } })
+    const { session, terminal, agents, doc } = setup({ agent: agent(true) })
     await session.start()
     terminal.update('pty-1', { activity: { type: 'running', processName: 'claude' } })
     // Bound first: the session moves to the panel's new checkout, before its
@@ -296,9 +301,10 @@ describe('TerminalSession', () => {
     agents.move.mockImplementation(() => {
       expect(doc().panels.p1.worktreeId).toBe('wt')
       expect(terminal.closed).toEqual([])
+      return TERMINAL_RESTORE_LAUNCH
     })
     await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)
-    expect(agents.move.mock.calls).toEqual([['p1', { from: '/repo', to: '/repo/.worktrees/wt' }]])
+    expect(agents.move.mock.calls).toEqual([['p1', agent(true), { from: '/repo', to: '/repo/.worktrees/wt' }]])
     expect(terminal.closed).toEqual(['pty-1'])
     expect(terminal.spawns[1]).toMatchObject({ cwd: '/repo/.worktrees/wt', launch: TERMINAL_RESTORE_LAUNCH })
     // The old checkout's screen is not restored.
@@ -306,17 +312,17 @@ describe('TerminalSession', () => {
   })
 
   it('names both checkouts when an agent moves back to the root', async () => {
-    const { session, agents } = setup({ worktreeId: 'wt', agent: { agentName: 'Codex', ready: true } })
+    const { session, agents } = setup({ worktreeId: 'wt', agent: agent(true) })
     await session.start()
     await session.handleOp({ kind: 'switchWorktree', worktreeId: null }, opCtx)
-    expect(agents.move.mock.calls).toEqual([['p1', { from: '/repo/.worktrees/wt', to: '/repo' }]])
+    expect(agents.move.mock.calls).toEqual([['p1', agent(true), { from: '/repo/.worktrees/wt', to: '/repo' }]])
   })
 
   it('asks before it interrupts a working agent, then resumes its session', async () => {
-    const { session, terminal, agents, applied } = setup({ agent: { agentName: 'Claude Code', ready: false } })
+    const { session, terminal, agents, applied } = setup({ agent: agent(false) })
     await session.start()
     await expect(session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)).rejects.toMatchObject({
-      code: 'dirty', message: 'Claude Code is working in Terminal 1', data: { resumes: true },
+      code: 'dirty', message: 'Codex is working in Terminal 1', data: { resumes: true },
     })
     expect(applied).toEqual([])
     expect(agents.move).not.toHaveBeenCalled()
@@ -324,6 +330,25 @@ describe('TerminalSession', () => {
     await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt', discard: true }, opCtx)
     expect(agents.move).toHaveBeenCalledOnce()
     expect(terminal.spawns[1]).toMatchObject({ launch: TERMINAL_RESTORE_LAUNCH })
+  })
+
+  it('starts an agent without a conversation anew in the other worktree', async () => {
+    const { session, terminal } = setup({ agent: agent(true, false) })
+    await session.start()
+    terminal.update('pty-1', { activity: { type: 'running', processName: 'codex' } })
+    await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)
+    expect(terminal.spawns[1]).toMatchObject({ cwd: '/repo/.worktrees/wt', launch: START })
+  })
+
+  it('asks before it stops an agent whose conversation Cate does not know, and promises no more', async () => {
+    const { session, terminal } = setup({ agent: agent(false, false) })
+    await session.start()
+    terminal.update('pty-1', { activity: { type: 'running', processName: 'codex' } })
+    const refused = session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt' }, opCtx)
+    await expect(refused).rejects.toMatchObject({ code: 'dirty', data: { processName: 'codex' } })
+    await expect(refused).rejects.not.toHaveProperty('data.resumes')
+    await session.handleOp({ kind: 'switchWorktree', worktreeId: 'wt', discard: true }, opCtx)
+    expect(terminal.spawns[1]).toMatchObject({ launch: START })
   })
 
   it('looks for the agent after the fresh look at the terminal', async () => {

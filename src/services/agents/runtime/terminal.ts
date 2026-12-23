@@ -8,7 +8,7 @@
 import path from 'node:path'
 import { createJsonStateFile } from '@kernel/state/node'
 import { isRpcError } from '@kernel/rpc/contract'
-import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
+import { TERMINAL_RESTORE_LAUNCH, type LaunchIntent } from '@services/terminal/contract'
 import type { TerminalService } from '@services/terminal/runtime'
 import type { PanelRecord } from '@workspace/document/contract'
 import {
@@ -70,15 +70,19 @@ export interface TerminalAgents extends AgentTerminals {
   onExit(listener: (panelId: string, exitCode: number) => void): () => void
   /** Moving a panel's session to another checkout (`AgentsRuntime`). */
   movable(panelId: string): MovableAgent | null
-  move(panelId: string, checkouts: SessionMove): void
+  move(panelId: string, agent: MovableAgent, checkouts: SessionMove): LaunchIntent
   dispose(): void
 }
 
-/** A panel's running agent whose session can continue in another checkout. */
+/** A panel's running agent, which goes along to another checkout. */
 export interface MovableAgent {
+  agentId: AgentId
   agentName: string
   /** At its prompt: moving it interrupts nothing. */
   ready: boolean
+  /** Its session continues there. Without one (no turn yet, or Cate does not
+   *  know it) the agent starts anew. */
+  resumes: boolean
 }
 
 export interface TerminalAgentsOptions {
@@ -403,7 +407,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const opened = openTerminalAgent(scan.activity, hook.agentId, hook.agentPresent)
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
-    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.cursorShown)
+    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.readsInput)
     if (hook.endedAgentPid !== undefined || (wasPresent && !status.present(scan.terminalId))) hooks.changeAgentGone(scan.terminalId)
     if (status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId) hooksMissing(scan.terminalId, agentId)
     // An agent can come to take a prompt without a status change (a resume).
@@ -668,13 +672,15 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       return () => { resetListeners.delete(listener) }
     },
     movable(panelId) {
-      const stamp = stampsFile.get()[panelId]
       const current = state(panelId)
-      if (!current?.present || !stamp || stamp.agentId !== current.agentId || stamp.binding !== bindingOf(document.panel(panelId))
-        || !resumeCommandForAgent(stamp.agentId, stamp.sessionId, true)) return null
-      return { agentName: AGENT_DEFS[stamp.agentId].displayName, ready: agentPhase(current) === 'attention' }
+      if (!current?.present || !current.agentId) return null
+      const stamp = stampsFile.get()[panelId]
+      const resumes = !!stamp && stamp.agentId === current.agentId && stamp.binding === bindingOf(document.panel(panelId))
+        && resumeCommandForAgent(stamp.agentId, stamp.sessionId, true) !== null
+      return { agentId: current.agentId, agentName: AGENT_DEFS[current.agentId].displayName, ready: agentPhase(current) === 'attention', resumes }
     },
-    move(panelId, { from, to }) {
+    move(panelId, { agentId, resumes }, { from, to }) {
+      if (!resumes) return { kind: AGENT_LAUNCH.start, params: { agentId } }
       const terminalId = liveTerminal(panelId)
       if (terminalId) {
         const gone = presence.exited(terminalId).finally(() => { if (leaving.get(panelId) === gone) leaving.delete(panelId) })
@@ -685,6 +691,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
         // Its conversation is from where its last turn ran.
         return { ...all, [panelId]: { ...stamp, binding: bindingOf(document.panel(panelId)), moved: { from: stamp.moved?.from ?? from, to } } }
       })
+      return TERMINAL_RESTORE_LAUNCH
     },
     onExit(listener) {
       exitListeners.add(listener)

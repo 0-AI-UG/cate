@@ -18,6 +18,7 @@ import { createAgentApiHandlers, sendToAgent } from './api'
 import { agentsCapabilityImpl } from './capability'
 import { createAgentsCore, type AgentsCoreDeps } from './core'
 import { evaluateAgentCliHooks, inspectAgentCliHooks } from './hooks/readiness'
+import type { LaunchIntent } from '@services/terminal/contract'
 import { createTerminalAgents, type AgentTerminalService, type MovableAgent, type TerminalAgents } from './terminal'
 import { createAgentStarter, type AgentStartArgs, type AgentStartPorts } from './start'
 import { AGENT_SESSION_STORES } from './sessions'
@@ -46,12 +47,12 @@ export interface AgentsRuntime {
   busy(): string[]
   /** Panels an agent is present in, busy or not. */
   hosting(): string[]
-  /** The panel's running agent, when its session can continue in another
-   *  checkout; null when none runs or it cannot. */
+  /** The panel's running agent, which goes along when the panel moves to
+   *  another checkout; null when none runs. */
   movable(panelId: string): MovableAgent | null
-  /** Lets a movable agent's session continue where its panel was just bound:
-   *  the panel's next restore launch resumes it there. */
-  move(panelId: string, checkouts: { from: string; to: string }): void
+  /** Takes a movable agent to the checkout its panel was just bound to: the
+   *  launch that resumes its session there, or starts it anew. */
+  move(panelId: string, agent: MovableAgent, checkouts: { from: string; to: string }): LaunchIntent
   /** Recorded agent edits in a checkout, each with the panels that showed
    *  its session; an unchanged revision omits records. */
   changes(cwd: string, knownRevision?: string): Promise<AgentChangesSnapshot>
@@ -108,7 +109,7 @@ export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
     busy: () => core.busy(),
     hosting: () => core.hosting(),
     movable: (panelId) => terminalAgents.movable(panelId),
-    move: (panelId, checkouts) => terminalAgents.move(panelId, checkouts),
+    move: (panelId, agent, checkouts) => terminalAgents.move(panelId, agent, checkouts),
     onChanges: (listener) => core.hooks.onChanges(listener),
     cachedChanges: (cwd) => core.cachedChanges(cwd),
     changes: (cwd, knownRevision) => core.changes(cwd, knownRevision),

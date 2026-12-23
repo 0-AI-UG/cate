@@ -50,8 +50,9 @@ export interface ActivityScan {
   panelId: string | null
   pid: number
   activity: TerminalActivity
-  /** The program shows the cursor, as one reading typed text does. */
-  cursorShown: boolean
+  /** The program shows the cursor and takes pastes, as a TUI reading typed
+   *  text does. */
+  readsInput: boolean
   tree: ProcTree
 }
 

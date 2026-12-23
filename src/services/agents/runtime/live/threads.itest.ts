@@ -69,6 +69,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
         let pty: { write(data: string): void; pid: number } | null = null
         let screen = ''
         let cursorShown = true
+        let takesPastes = false
         const service: AgentTerminalService = {
           registerEnvContributor: (contributor) => add(contributors, contributor),
           registerLaunchIntent: () => () => {},
@@ -163,7 +164,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
                 if (scanning) return
                 scanning = true
                 void snapshotProcessTree().then((tree) => {
-                  const scan = { terminalId: TERMINAL, panelId: PANEL, pid: terminal.pid, activity: activityForPid(terminal.pid, tree), cursorShown, tree }
+                  const scan = { terminalId: TERMINAL, panelId: PANEL, pid: terminal.pid, activity: activityForPid(terminal.pid, tree), readsInput: cursorShown && takesPastes, tree }
                   for (const observer of activity) observer(scan)
                 }).finally(() => { scanning = false })
               }, SCAN_MS)
@@ -171,6 +172,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
             onData: (chunk) => {
               const [shows, hides] = [chunk.lastIndexOf('\x1b[?25h'), chunk.lastIndexOf('\x1b[?25l')]
               if (shows !== hides) cursorShown = shows > hides
+              if (chunk.includes('\x1b[?2004h')) takesPastes = true
               for (const observer of outputs) observer(TERMINAL, chunk)
             },
             respond: () => {

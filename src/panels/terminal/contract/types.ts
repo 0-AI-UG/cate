@@ -29,7 +29,8 @@ export type TerminalOp =
    *  unless `discard`. */
   | { kind: 'restart'; discard?: boolean }
   /** Binds the panel to another checkout (null: the root) with a fresh shell,
-   *  where a running agent's session resumes. `dirty` while an
+   *  where a running agent resumes its session, or starts anew without one.
+   *  `dirty` while an
    *  agent works (`resumes: true` when it would) or a program runs, unless
    *  `discard`. */
   | { kind: 'switchWorktree'; worktreeId: string | null; discard?: boolean }

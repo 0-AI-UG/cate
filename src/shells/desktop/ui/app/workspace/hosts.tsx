@@ -68,7 +68,12 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
       if (!doc) return false
       return (await confirmClose(workspaceId, panelsBoundTo(doc, worktreeId).map((p) => p.id))) !== null
     },
-    switchPanelWorktree: (panelId, picked) => movePanelToWorktree(workspaceId, panelId, picked, root),
+    switchPanelWorktree(panelId, picked) {
+      // The lens would dim the panel the person is moving.
+      const ui = useCanvasUi.getState()
+      if (ui.focusedWorktreeId !== picked) ui.clearWorktreeLens()
+      return movePanelToWorktree(workspaceId, panelId, picked, root)
+    },
     async openReview(request) {
       const panelId = await reviewOpener?.({ workspaceId, ...request })
       const ui = useUIStore.getState()
