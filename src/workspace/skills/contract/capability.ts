@@ -1,5 +1,5 @@
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
-import type { SkillEntry, SkillSource, SkillToInstall, WorkspaceSkills } from './types'
+import type { SkillEntry, SkillRepoPreview, SkillSources, SkillToInstall, WorkspaceSkills } from './types'
 
 /** Skills of this workspace. Installs and uninstalls write into `.cate/`, so
  *  they need trust. */
@@ -13,9 +13,19 @@ export const skillsCapability = defineCapability('skills', {
      *  Answers once its files are in place. */
     install: method<{ skill: SkillToInstall }, { name: string }>({ mutates: true }),
     uninstall: method<{ name: string }, void>({ mutates: true }),
-    listSources: method<void, SkillSource[]>(),
-    addSource: method<{ repo: string; ref?: string; path?: string }, SkillSource>({ mutates: true }),
-    removeSource: method<{ id: string }, void>({ mutates: true }),
+    /** The repositories the workspace added, each with why it could not be read,
+     *  if so, and those of Cate's it removed. */
+    listSources: method<void, SkillSources>(),
+    /** What a repo holds, before it is added. Rejects, saying why, when it
+     *  cannot be read. */
+    previewSource: method<{ repo: string; ref?: string; path?: string }, SkillRepoPreview>(),
+    /** Adds a repo to the catalog, or puts back one of Cate's that was removed. */
+    addSource: method<{ repo: string; ref?: string; path?: string }, void>({ mutates: true }),
+    /** Takes a repo out of the catalog, whoever added it. Skills installed from
+     *  it stay. */
+    removeSource: method<{ repo: string }, void>({ mutates: true }),
+    /** Puts back every repo of Cate's that was removed. */
+    restoreSources: method<void, void>({ mutates: true }),
   },
   streams: {
     /** The workspace's skills, live. */

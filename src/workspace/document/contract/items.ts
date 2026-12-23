@@ -72,9 +72,3 @@ export function canvasSpace(canvas: CanvasModel, nodes: Readonly<Record<string, 
   for (const { kind, item } of canvasItems(canvas)) space[ITEM_SPACE[kind]].push(item.rect)
   return space
 }
-
-/** Every place the workspace's canvases hold the skill `name`. */
-export function skillPlacements(doc: WorkspaceDocument, name: string): Array<{ canvasId: CanvasId; id: string }> {
-  return Object.values(doc.canvases).flatMap((canvas) =>
-    Object.values(canvas.skills).filter((skill) => skill.name === name).map(({ id }) => ({ canvasId: canvas.id, id })))
-}

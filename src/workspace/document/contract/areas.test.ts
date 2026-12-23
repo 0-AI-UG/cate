@@ -30,7 +30,7 @@ function fails(doc: Doc, change: DocChange, code: OpErrorCode): void {
 const area = (id: string, x: number, y: number, w: number, h: number, extra: Partial<CanvasArea> = {}): CanvasArea =>
   ({ id, rect: rect(x, y, w, h), title: id, ...extra })
 const note = (id: string, x: number, y: number, text = id): CanvasNote => ({ id, rect: rect(x, y, 100, 100), text })
-const skill = (id: string, x: number, y: number, name = 'pdf'): CanvasSkill => ({ id, rect: rect(x, y, 100, 100), name })
+const skill = (id: string, x: number, y: number, ...names: string[]): CanvasSkill => ({ id, rect: rect(x, y, 240, 40), names: names.length ? names : ['pdf'] })
 
 /** A canvas panel `cv` in the main window; terminals t1 at (100,100) and t2
  *  at (1100,100) on its canvas. */
@@ -57,9 +57,11 @@ describe('canvas items in the document', () => {
   it('adds, patches and removes a skill, as often as it is placed', () => {
     let doc = ok(canvasDoc(), { kind: 'addSkill', canvasId: C, skill: skill('s', 10, 10) }, { kind: 'addSkill', canvasId: C, skill: skill('again', 200, 10) })
     doc = ok(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { color: 'blue', rect: rect(5, 5, 100, 100) } })
-    expect(doc.canvases[C].skills.s).toEqual({ id: 's', name: 'pdf', color: 'blue', rect: rect(5, 5, 100, 100) })
+    // Its size is not the sender's to choose.
+    expect(doc.canvases[C].skills.s).toEqual({ id: 's', names: ['pdf'], color: 'blue', rect: rect(5, 5, 240, 40) })
     fails(doc, { kind: 'addSkill', canvasId: C, skill: skill('nameless', 0, 0, '') }, 'rejected')
-    fails(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { name: 'other' } as never }, 'rejected')
+    fails(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { names: [] } }, 'rejected')
+    fails(doc, { kind: 'updateSkill', canvasId: C, id: 's', patch: { names: ['pdf', 'pdf'] } }, 'rejected')
     fails(doc, { kind: 'removeSkill', canvasId: C, id: 'nope' }, 'gone')
     expect(Object.keys(ok(doc, { kind: 'removeSkill', canvasId: C, id: 's' }).canvases[C].skills)).toEqual(['again'])
   })
@@ -71,7 +73,7 @@ describe('canvas items in the document', () => {
       { kind: 'addArea', canvasId: C, area: area('a', 2000, 0, 800, 600) })
     const space = canvasSpace(doc.canvases[C])
     expect(Object.keys(space.nodes)).toEqual(['n1', 'n2'])
-    expect(space.solids).toEqual([rect(0, 400, 100, 100), rect(400, 400, 100, 100)])
+    expect(space.solids).toEqual([rect(0, 400, 100, 100), rect(400, 400, 240, 40)])
     expect(space.regions).toEqual([rect(2000, 0, 800, 600)])
     // The spot beside a node goes elsewhere once a skill lies there.
     const size = { width: 200, height: 100 }
@@ -242,7 +244,7 @@ describe('moving an area', () => {
     expect(moved.canvases[C].nodes.n1.rect).toEqual(rect(110, 120, 200, 100))
     expect(moved.canvases[C].nodes.n2.rect).toEqual(doc.canvases[C].nodes.n2.rect)
     expect(moved.canvases[C].notes.n.rect).toEqual(rect(1510, 520, 100, 100))
-    expect(moved.canvases[C].skills.s.rect).toEqual(rect(1010, 620, 100, 100))
+    expect(moved.canvases[C].skills.s.rect).toEqual(rect(1010, 620, 240, 40))
     expect(moved.canvases[C].notes.far.rect).toEqual(doc.canvases[C].notes.far.rect)
     expect(moveAreaChanges(doc, C, 'outer', { x: 0, y: 0 })).toEqual([])
   })

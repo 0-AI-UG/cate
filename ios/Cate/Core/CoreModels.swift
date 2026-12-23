@@ -421,7 +421,8 @@ struct Connected: Decodable, Equatable, Hashable, Identifiable {
     /// It has a line of its own to the panel, which can disconnect it.
     let direct: Bool
 
-    var id: RelationEnd { end }
+    /// A list of skills is one end with several titles.
+    var id: [AnyHashable] { [end, title] }
 }
 
 /// A relation (`MobileRelation`).

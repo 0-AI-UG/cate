@@ -33,7 +33,7 @@ function world(): WorkspaceDocument {
         nodes: Object.fromEntries(ids.map((id) => [id, { id, rect: rect(...at[id]), dock: { kind: 'stack' as const, id: `s-${id}`, panels: [id] } }])),
         areas: { a1: { id: 'a1', title: 'Outer', rect: rect(0, 0, 1000, 1000) }, a2: { id: 'a2', title: 'Inner', rect: rect(600, 600, 300, 300) } },
         notes: { n1: { id: 'n1', text: 'x', rect: rect(100, 400) }, n2: { id: 'n2', text: 'y', rect: rect(3000, 0) } },
-        skills: { k1: { id: 'k1', name: 'pdf', rect: rect(100, 600) } },
+        skills: { k1: { id: 'k1', names: ['pdf'], rect: rect(100, 600) } },
       },
     },
   }
@@ -73,7 +73,7 @@ describe('context flow', () => {
     expect(flowSources(flow, flowDocument(doc))).toEqual([
       { end: end('n1'), direct: true, key: 'note:n1', name: 'Use pnpm', content: { note: 'Use pnpm\nnot npm', author: 'Anna' } },
       { end: end('e2'), direct: false, key: 'panel:e2', name: 'e2', content: { panel: doc.panels.e2 } },
-      { end: end('k1'), direct: false, key: 'skill:k1', name: 'pdf', content: { skill: 'pdf' } },
+      { end: end('k1'), direct: false, key: 'skill:k1:pdf', name: 'pdf', content: { skill: 'pdf' } },
     ])
   })
 

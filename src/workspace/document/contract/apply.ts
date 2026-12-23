@@ -2,7 +2,7 @@
 // are shared with the input, and a failed op returns the input unchanged.
 // The runtime and every client mirror run this same function.
 
-import type { CanvasId, CanvasItemKind, CanvasItems, CanvasModel, CanvasNode } from './schema'
+import type { CanvasId, CanvasItemKind, CanvasItems, CanvasModel, CanvasNode, CanvasSkill } from './schema'
 import {
   dockPanels,
   findDockNode,
@@ -22,6 +22,7 @@ import type { CanvasDockRef, DocBatch, DocChange, DocOp, OpErrorCode, OpResult, 
 import { opChanges } from './ops'
 import { docIndex, dockOf, placementOf, sameDockRef } from './placement'
 import { liveRelations, relationPairKey, relationProblem } from './relations'
+import { skillSize } from './skills'
 import {
   MAIN_WINDOW,
   type DocWindow,
@@ -406,11 +407,18 @@ function withItems<K extends CanvasItemKind>(doc: Doc, canvas: CanvasModel, kind
   return { ...doc, canvases: { ...doc.canvases, [canvas.id]: { ...canvas, [CANVAS_ITEM_KEYS[kind]]: items } } }
 }
 
+/** An item with what follows from its other fields: a skill's size. */
+function settled<K extends CanvasItemKind>(kind: K, item: CanvasItems[K]): CanvasItems[K] {
+  if (kind !== 'skill') return item
+  const { names, rect } = item as CanvasSkill
+  return { ...item, rect: { origin: rect.origin, size: skillSize(names.length) } }
+}
+
 function addItem<K extends CanvasItemKind>(doc: Doc, canvasId: CanvasId, kind: K, item: CanvasItems[K]): Doc {
   const canvas = canvasNamed(doc, canvasId)
   // On any canvas: relations name an item by its id alone.
   if (findItem(doc, kind, item.id)) rejected(`${kind} id ${item.id} is in use`)
-  return withItems(doc, canvas, kind, { ...itemsOf(canvas, kind), [item.id]: { ...item } })
+  return withItems(doc, canvas, kind, { ...itemsOf(canvas, kind), [item.id]: settled(kind, { ...item }) })
 }
 
 /** Patch keys merge one by one; null removes an optional field. */
@@ -423,7 +431,7 @@ function patchItem<K extends CanvasItemKind>(doc: Doc, canvasId: CanvasId, kind:
     if (value === null) delete next[field]
     else if (value !== undefined) next[field] = value
   }
-  return withItems(doc, canvas, kind, { ...items, [id]: next as unknown as CanvasItems[K] })
+  return withItems(doc, canvas, kind, { ...items, [id]: settled(kind, next as unknown as CanvasItems[K]) })
 }
 
 function removeItem(doc: Doc, canvasId: CanvasId, kind: CanvasItemKind, id: string): Doc {

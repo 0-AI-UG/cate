@@ -116,13 +116,13 @@ describe('installing', () => {
     for (const id of ['one', 'two']) {
       change({ kind: 'addPanel', record: { id, type: 'canvas', title: id, canvasId: `c-${id}`, fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
       change({ kind: 'addArea', canvasId: `c-${id}`, area: { id: `area-${id}`, rect, title: 'A' } })
-      change({ kind: 'addSkill', canvasId: `c-${id}`, skill: { id: `demo-${id}`, name: 'demo', rect } })
+      change({ kind: 'addSkill', canvasId: `c-${id}`, skill: { id: `demo-${id}`, names: ['demo'], rect } })
       change({ kind: 'addRelation', relation: { id: `line-${id}`, from: { kind: 'skill', id: `demo-${id}` }, to: { kind: 'area', id: `area-${id}`, port: 'in' } } })
     }
-    change({ kind: 'addSkill', canvasId: 'c-one', skill: { id: 'other', name: 'other', rect } })
+    change({ kind: 'addSkill', canvasId: 'c-one', skill: { id: 'other', names: ['other', 'demo'], rect } })
     await service.install(demoEntry)
     await service.uninstall('demo')
-    expect(Object.values(doc.canvases).flatMap((canvas) => Object.keys(canvas.skills))).toEqual(['other'])
+    expect(Object.values(doc.canvases).flatMap((canvas) => Object.values(canvas.skills))).toMatchObject([{ id: 'other', names: ['other'] }])
     expect(doc.relations).toEqual({})
   })
 
@@ -260,14 +260,27 @@ describe('the rest', () => {
   })
 
   it('keeps workspace skill sources in the data dir', async () => {
-    const source = service.addSource('https://github.com/Foo/Bar.git', { path: 'skills' })
-    expect(source).toMatchObject({ repo: 'Foo/Bar', path: 'skills' })
-    expect(service.addSource('Foo/Bar', { path: 'skills' })).toEqual(source)
+    service.addSource('https://github.com/Foo/Bar.git', { path: 'skills' })
+    service.addSource('foo/bar', { path: 'skills' })
     expect(() => service.addSource('nope')).toThrow(RpcError)
     await service.dispose()
     const file = JSON.parse(await fs.readFile(path.join(dataDir, 'skills/sources.json'), 'utf8'))
-    expect(file.sources).toEqual([source])
-    service.removeSource(source.id)
-    expect(service.listSources()).toEqual([])
+    expect(file.sources).toEqual([{ id: expect.any(String), repo: 'Foo/Bar', path: 'skills' }])
+    await service.removeSource('foo/bar')
+    expect(await service.listSources()).toEqual({ sources: [], removed: [] })
+  })
+
+  it('removes a repo of Cate\'s, and puts it back by name or with all the others', async () => {
+    const repo = (await service.index())[0].source.repo
+    const listed = async () => (await service.index()).some((entry) => entry.source.repo === repo)
+    await service.removeSource(repo)
+    expect(await listed()).toBe(false)
+    expect((await service.listSources()).removed).toEqual([repo])
+    service.addSource(repo.toUpperCase())
+    expect(await listed()).toBe(true)
+    expect(await service.listSources()).toEqual({ sources: [], removed: [] })
+    await service.removeSource(repo)
+    service.restoreSources()
+    expect(await listed()).toBe(true)
   })
 })

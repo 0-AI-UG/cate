@@ -196,7 +196,7 @@ it('shows a connected skill and inserts a reference to it', () => {
   act(() => {
     documentStore().propose({ kind: 'batch', changes: [
       { kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } },
-      { kind: 'addSkill', canvasId: 'c', skill: { id: 's', name: 'pdf', rect: R } },
+      { kind: 'addSkill', canvasId: 'c', skill: { id: 's', names: ['pdf'], rect: R } },
       { kind: 'addRelation', relation: { id: 'line', from: { kind: 'skill', id: 's' }, to: { kind: 'panel', id: 'term' } } },
     ] })
   })

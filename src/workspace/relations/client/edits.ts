@@ -63,22 +63,22 @@ export interface RelationTarget {
   label: string
 }
 
-/** The panels and skills `end` can still be connected to. A skill placed more
- *  than once is offered once, and not while `end` has it. */
+/** The panels and skills `end` can still be connected to. Skills placed more
+ *  than once are offered once, and not while `end` has them. */
 export function relationTargets(doc: WorkspaceDocument, end: RelationEnd, roleOf: RelationRoleOf): RelationTarget[] {
   const key = relationEndKey(end)
   const connected = new Set(Object.values(doc.relations).flatMap((r) =>
     relationEndKey(r.from) === key ? [relationEndKey(r.to)] : relationEndKey(r.to) === key ? [relationEndKey(r.from)] : []))
   const free = (other: RelationEnd) => !connected.has(relationEndKey(other)) && relationBetween(doc, roleOf, end, other) !== null
   const skills = Object.values(doc.canvases).flatMap((canvas) => Object.values(canvas.skills))
-  const offered = new Set(skills.filter(({ id }) => connected.has(relationEndKey({ kind: 'skill', id }))).map(({ name }) => name))
+  const offered = new Set(skills.filter(({ id }) => connected.has(relationEndKey({ kind: 'skill', id }))).flatMap(({ names }) => names))
   return [
     ...Object.values(doc.panels).map(({ id, title }) => ({ end: panelEnd(id), label: title })).filter((target) => free(target.end)),
-    ...skills.flatMap(({ id, name }): RelationTarget[] => {
+    ...skills.flatMap(({ id, names }): RelationTarget[] => {
       const other: RelationEnd = { kind: 'skill', id }
-      if (offered.has(name) || !free(other)) return []
-      offered.add(name)
-      return [{ end: other, label: `Skill ${name}` }]
+      if (names.every((name) => offered.has(name)) || !free(other)) return []
+      for (const name of names) offered.add(name)
+      return [{ end: other, label: `${names.length > 1 ? 'Skills' : 'Skill'} ${names.join(', ')}` }]
     }),
   ]
 }

@@ -54,5 +54,15 @@ test('areas and notes are made, named and drawn on the canvas', async () => {
     await page.locator('[data-context-menu]').getByRole('button', { name: 'blue', exact: true }).click()
     await expect(page.locator('[data-context-menu]')).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().areas[0].color)).toBe('blue')
+    if (process.env.CATE_E2E_SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.CATE_E2E_SHOTS}/area.png` }) }
+
+    // Deleting an area that holds something asks what goes with it.
+    await page.getByRole('button', { name: 'Area menu' }).click()
+    await page.getByRole('menuitem', { name: 'Delete Area…' }).click()
+    await expect(page.getByRole('dialog').last()).toContainText('Delete Area Only')
+    if (process.env.CATE_E2E_SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.CATE_E2E_SHOTS}/area-delete.png` }) }
+    await page.getByRole('dialog').last().getByText('Delete Area Only').click()
+    await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().areas)).toEqual([])
+    await expect(page.locator(`[data-node-id="${nodeId}"]`).first()).toBeVisible()
   } finally { await closeApp(app, { home }) }
 })

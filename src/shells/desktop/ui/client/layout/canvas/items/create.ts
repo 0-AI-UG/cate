@@ -2,11 +2,11 @@
 // menu opened, else in the middle of the view, straight into editing their
 // text; skills where they are dropped.
 
-import { createArea, createNote, createSkill } from '@client/host'
+import { createArea, createNote, placeSkill } from '@client/host'
 import { documentStoreFor } from '@client/document'
 import { ensureSkill, type PickedSkill } from '@workspace/skills/client'
 import { CANVAS_GRID_SIZE, nudgeToFree, originCentredOn, rectsOverlap, viewToCanvas, type Point, type Size } from '@workspace/canvas/contract'
-import { AREA_SIZE, canvasNodeOf, canvasSpace, findArea, NOTE_SIZE, SKILL_SIZE, type RelationEnd } from '@workspace/document/contract'
+import { AREA_SIZE, canvasNodeOf, canvasSpace, findArea, NOTE_SIZE, SKILL_SIZE, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
 import type { CanvasViewStore } from '../store'
 import { useItemGesture } from './gesture'
 
@@ -34,16 +34,18 @@ export function addCanvasArea(workspaceId: string, canvasId: string, store: Canv
 }
 
 /** Puts a skill on the canvas where it was dropped, installing it first if
- *  needed; returns its id. Dropped on something that takes it (`to`) it goes
- *  beside that, connected to it and clear of what is there. */
-export function addCanvasSkill(workspaceId: string, canvasId: string, skill: PickedSkill, at: { point: Point } | { to: RelationEnd }): string | null {
+ *  needed. Dropped on an agent or a port (`end`) it goes beside that, connected
+ *  to it and clear of what is there; on another skill, into its list. `from`
+ *  is the list it was dragged out of. */
+export function dropCanvasSkill(workspaceId: string, canvasId: string, skill: PickedSkill, at: { point: Point; end?: RelationEnd }, from?: CanvasSkillId): boolean {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
   const canvas = doc?.canvases[canvasId]
-  if (!doc || !canvas || !ensureSkill(workspaceId, skill)) return null
-  if ('point' in at) return createSkill(workspaceId, canvasId, at.point, skill.name)
-  const { to } = at
+  if (!doc || !canvas || !ensureSkill(workspaceId, skill)) return false
+  const to = at.end
+  if (!to) return placeSkill(workspaceId, canvasId, skill.name, { point: at.point }, from)
+  if (to.kind === 'skill') return placeSkill(workspaceId, canvasId, skill.name, { into: to.id }, from)
   const beside = to.kind === 'panel' ? canvasNodeOf(doc, to.id)?.node.rect : to.kind === 'area' ? findArea(doc, to.id)?.area.rect : undefined
-  if (!beside) return null
+  if (!beside) return false
   const gap = 3 * CANVAS_GRID_SIZE
   // Context flows out of an area from what is inside it, else in from the left.
   let point = to.kind === 'area' && to.port === 'out'
@@ -52,5 +54,5 @@ export function addCanvasSkill(workspaceId: string, canvasId: string, skill: Pic
   const { nodes, solids } = canvasSpace(canvas)
   const taken = [...Object.values(nodes).map((node) => node.rect), ...solids]
   while (taken.some((rect) => rectsOverlap(rect, { origin: point, size: SKILL_SIZE }))) point = { x: point.x, y: point.y + SKILL_SIZE.height + CANVAS_GRID_SIZE }
-  return createSkill(workspaceId, canvasId, point, skill.name, to)
+  return placeSkill(workspaceId, canvasId, skill.name, { point, to }, from)
 }

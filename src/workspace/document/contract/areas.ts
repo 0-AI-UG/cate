@@ -12,10 +12,9 @@ import type { AreaId, CanvasArea, CanvasId, CanvasItem, CanvasModel, CanvasNode,
 
 type Doc = WorkspaceDocument
 
-/** The size of a new area, a new note and a skill, in canvas units. */
+/** The size of a new area and a new note, in canvas units. */
 export const AREA_SIZE = { width: 1200, height: 800 }
 export const NOTE_SIZE = { width: 240, height: 160 }
-export const SKILL_SIZE = { width: 240, height: 40 }
 /** Room an area made around nodes leaves on each side. */
 const AREA_PADDING = 40
 
@@ -29,11 +28,6 @@ export function newAreaRect(point: Point, around: readonly Rect[] = []): Rect {
 /** Where a new note goes: its top-left at `point`. */
 export function newNoteRect(point: Point): Rect {
   return { origin: snapToGrid(point), size: NOTE_SIZE }
-}
-
-/** Where a new skill goes: its top-left at `point`. */
-export function newSkillRect(point: Point): Rect {
-  return { origin: snapToGrid(point), size: SKILL_SIZE }
 }
 
 /** The panels of the area a note is in, else of its whole canvas: whom the

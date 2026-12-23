@@ -104,7 +104,7 @@ export function flowPanels(flow: ContextFlow, panels: WorkspaceDocument['panels'
 export interface FlowDocument {
   panel(id: string): PanelRecord | undefined
   note(id: string): Pick<CanvasNote, 'text' | 'author'> | null
-  skill(id: string): Pick<CanvasSkill, 'name'> | null
+  skill(id: string): Pick<CanvasSkill, 'names'> | null
 }
 
 export const flowDocument = (doc: Pick<WorkspaceDocument, 'panels' | 'canvases'>): FlowDocument => ({
@@ -115,7 +115,7 @@ export const flowDocument = (doc: Pick<WorkspaceDocument, 'panels' | 'canvases'>
 
 /** An end of a flow that has something to give. */
 export interface FlowSource extends FlowEnd {
-  /** `relationEndKey` of its end. */
+  /** One of its own among a flow's sources: an item may give several skills. */
   key: string
   /** What lists call it: a panel's title, a note's first line, a skill's name. */
   name: string
@@ -127,7 +127,7 @@ export interface FlowSource extends FlowEnd {
 export function flowSources(flow: ContextFlow, doc: FlowDocument): FlowSource[] {
   return flow.ends.flatMap((flowEnd): FlowSource[] => {
     const { end } = flowEnd
-    const source = (name: string, content: FlowSource['content']): FlowSource[] => [{ ...flowEnd, key: relationEndKey(end), name, content }]
+    const source = (name: string, content: FlowSource['content'], key = relationEndKey(end)): FlowSource[] => [{ ...flowEnd, key, name, content }]
     switch (end.kind) {
       case 'panel': {
         const panel = doc.panel(end.id)
@@ -138,10 +138,8 @@ export function flowSources(flow: ContextFlow, doc: FlowDocument): FlowSource[] 
         const text = note?.text.trim()
         return text ? source(text.split('\n')[0], { note: text, ...(note?.author ? { author: note.author } : {}) }) : []
       }
-      case 'skill': {
-        const name = doc.skill(end.id)?.name
-        return name ? source(name, { skill: name }) : []
-      }
+      case 'skill':
+        return (doc.skill(end.id)?.names ?? []).flatMap((name) => source(name, { skill: name }, `${relationEndKey(end)}:${name}`))
     }
   })
 }

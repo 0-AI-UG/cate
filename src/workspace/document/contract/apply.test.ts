@@ -361,7 +361,7 @@ describe('relations', () => {
       { kind: 'addPanel', record: { id: 'cv9', type: 'canvas', title: '', canvasId: 'c9', fields: {} }, at: { to: 'window', windowId: 'main' } },
       { kind: 'addArea', canvasId: 'c9', area: { id: 'ar', title: '', rect: at } },
       { kind: 'addNote', canvasId: 'c9', note: { id: 'no', text: 'x', rect: at } },
-      { kind: 'addSkill', canvasId: 'c9', skill: { id: 'sk', name: 'pdf', rect: at } })
+      { kind: 'addSkill', canvasId: 'c9', skill: { id: 'sk', names: ['pdf'], rect: at } })
     const note = { kind: 'note' as const, id: 'no' }
     const port = (name: 'in' | 'out') => ({ kind: 'area' as const, id: 'ar', port: name })
     const add = (id: string, from: RelationEnd, to: RelationEnd) => ({ kind: 'addRelation' as const, relation: { id, from, to } })

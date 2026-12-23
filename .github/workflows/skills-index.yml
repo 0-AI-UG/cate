@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: skills-index
@@ -27,19 +26,30 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22.22.2'
+      # A source that gives nothing keeps what the last published index had of
+      # it. Before the first publish that is the copy in the repo.
+      - name: Get the published index
+        run: |
+          if git fetch --depth=1 origin skills-index; then
+            git show FETCH_HEAD:skills-index.json > registry/skills-index.json
+          fi
       - name: Crawl sources and rebuild index
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/build-skills-index.mjs
-      # main is protected (changes must go through a PR), so we can't push the
-      # rebuilt index directly. Open/refresh a PR instead; an admin or auto-merge
-      # lands it. No-op when the crawl produced no diff.
-      - name: Open PR with updated index
-        uses: peter-evans/create-pull-request@v8
-        with:
-          add-paths: registry/skills-index.json
-          branch: skills-index-update
-          commit-message: "chore(skills): rebuild skills index"
-          title: "chore(skills): rebuild skills index"
-          body: "Automated rebuild of `registry/skills-index.json` from `registry/sources.json`."
-          author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
+      # The app reads the index from the `skills-index` branch, which holds only
+      # that file in one commit. main is protected and is not touched: its copy
+      # is what the app has until it reaches the branch.
+      - name: Publish the index
+        run: |
+          dir="$(mktemp -d)"
+          cp registry/skills-index.json "$dir/"
+          cd "$dir"
+          git init -q -b skills-index
+          git add skills-index.json
+          git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Skills index of $(date -u +%F)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)" \
+            push -f "https://github.com/$GITHUB_REPOSITORY.git" skills-index
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

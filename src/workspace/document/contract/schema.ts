@@ -90,13 +90,14 @@ export interface CanvasNote {
   author?: string
 }
 
-/** A skill on a canvas, for the agents it is connected to. Only its name is
- *  kept; its files are the workspace's (`workspace/skills`). */
+/** A skill on a canvas, or a list of them, for the agents it is connected to.
+ *  Only names are kept; the files are the workspace's (`workspace/skills`). */
 export interface CanvasSkill {
   id: CanvasSkillId
   rect: Rect
-  /** The skill's folder in `.cate/skills/`. */
-  name: string
+  /** Each skill's folder in `.cate/skills/`, in the order shown: one or more,
+   *  none twice. The size of `rect` follows how many (`skillSize`). */
+  names: string[]
   /** A worktree palette color; absent draws the default one. */
   color?: string
 }

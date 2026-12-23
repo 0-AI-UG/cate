@@ -1,25 +1,22 @@
 // The skills menu's "Add skill": one field over the catalog, by repository.
 // Picking a skill adds it to the workspace; dragging it onto the canvas adds it
 // and puts it there. The field's filter button orders the catalog and narrows
-// it. A repository typed as `owner/repo` can be added to the catalog;
-// "Repositories" lists the added ones and removes them. It looks and takes keys
-// as the worktrees menu's "New worktree" does.
+// it. The catalog's repositories are managed here too: each has a menu that
+// takes it out, and "Add repository" (AddRepository) puts one in. It looks and
+// takes keys as the worktrees menu's "New worktree" does.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Github as GithubLogo, ListFilter, Plus, Search } from 'lucide-react'
+import { ArrowLeft, ListFilter, Plus, Search } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { NO_SKILL_FILTER, RECENT_DAYS, skillCatalog, skillSearchTerms, skillsByRepo, skillSourceUrl, type SkillEntry, type SkillFilter, type SkillOrder, type SkillSource, type WorkspaceSkill } from '@workspace/skills/contract'
+import { NO_SKILL_FILTER, RECENT_DAYS, skillCatalog, skillSearchTerms, skillsByRepo, skillSourceUrl, type SkillEntry, type SkillFilter, type SkillOrder, type SkillSources, type WorkspaceSkill } from '@workspace/skills/contract'
 import { ensureSkill, pickedFromCatalog, type PickedSkill } from '@workspace/skills/client'
+import type { MenuAnchor } from '@kernel/interaction/contract'
 import { useRuntime } from '../../kernel/rpc'
+import { AddRepository } from './AddRepository'
 import { IconButton, MenuList, PaletteTextInput, Spinner, groupHeader, menuAnchorOf, showMenu, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
 
 /** Rows drawn of a search in a catalog of a thousand; typing finds the others. */
 const SHOWN = 50
-
-/** `owner/repo`, also as a GitHub address; null for anything else. */
-function repoIn(text: string): string | null {
-  return /^(?:https?:\/\/)?(?:www\.)?(?:github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(text)?.[1] ?? null
-}
 
 const ORDERS: ReadonlyArray<{ order: SkillOrder; label: string }> = [
   { order: 'stars', label: 'Most Stars' },
@@ -59,8 +56,8 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
   const runtime = useRuntime(workspaceId)
   const [text, setText] = useState('')
   const [index, setIndex] = useState<SkillEntry[] | null>(null)
-  const [sources, setSources] = useState<SkillSource[]>([])
-  const [showSources, setShowSources] = useState(false)
+  const [{ sources, removed }, setSources] = useState<SkillSources>({ sources: [], removed: [] })
+  const [addingRepo, setAddingRepo] = useState(false)
   const [filter, setFilter] = useState<SkillFilter>(NO_SKILL_FILTER)
   const toggled = useToggledGroups(false)
   const [busy, setBusy] = useState(false)
@@ -72,25 +69,20 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
   const [minHeight, setMinHeight] = useState(0)
   useLayoutEffect(() => { setMinHeight((h) => Math.max(h, boxRef.current?.offsetHeight ?? 0)) }) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const back = () => { if (showSources) setShowSources(false); else onBack() }
-  useEscapeLayer(back)
+  useEscapeLayer(onBack)
 
-  const run = async (work: () => Promise<void>, failure: string) => {
-    setBusy(true)
-    setError(null)
-    try { await work() } catch (err: unknown) { setError(errorMessage(err, failure)) } finally { setBusy(false) }
-  }
   const load = async (refresh = false) => {
     if (!runtime) return
-    const [entries, list] = await Promise.all([runtime.skills.index(refresh ? { refresh } : {}), runtime.skills.listSources()])
-    setIndex(entries)
-    setSources(list)
+    setBusy(true)
+    setError(null)
+    try {
+      setIndex(await runtime.skills.index(refresh ? { refresh } : {}))
+      setSources(await runtime.skills.listSources())
+    } catch (err: unknown) { setError(errorMessage(err, 'Couldn’t load the catalog.')) } finally { setBusy(false) }
   }
-  useEffect(() => { void run(load, 'Couldn’t load the catalog.') }, [runtime]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load() }, [runtime]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const query = text.trim()
-  const repo = repoIn(query)
-  const newRepo = repo && !sources.some((source) => source.repo.toLowerCase() === repo.toLowerCase()) ? repo : null
   const found = useMemo(() => skillCatalog(index ?? [], skillSearchTerms(query), filter, skills), [index, skills, query, filter])
   const repos = useMemo(() => [...new Set((index ?? []).map((entry) => entry.source.repo))].sort((a, b) => a.localeCompare(b)), [index])
   const filtered = !!(filter.repo || filter.recent || filter.hideAdded)
@@ -114,6 +106,35 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
     }
   }
   const add = (entry: SkillEntry) => { ensureSkill(workspaceId, pickedFromCatalog(entry)) }
+
+  const repoMenu = async (repo: string, failed: boolean, anchor?: MenuAnchor) => {
+    const ui = clientUi()
+    const choice = await showMenu([
+      ...(failed ? [{ id: 'again', label: 'Try Again' }] : []),
+      { id: 'github', label: 'Open on GitHub' },
+      { id: 'remove', label: 'Remove…', danger: true },
+    ], { label: `${repo} actions`, anchor })
+    if (choice === 'again') void load(true)
+    if (choice === 'github') ui.openExternal(`https://github.com/${repo}`)
+    if (choice === 'remove' && await ui.confirm(`Remove ${repo} from the catalog? Skills installed from it stay.`)) {
+      try {
+        await runtime?.skills.removeSource({ repo })
+        await load()
+      } catch (err) { ui.showError(errorMessage(err, `Could not remove ${repo}.`)) }
+    }
+  }
+  // Added repositories with no skill in the catalog, on top: most could not be read.
+  const emptyRows = (): MenuEntry[] => {
+    if (!index || query || filtered) return []
+    const listed = new Set(index.map((entry) => entry.source.repo.toLowerCase()))
+    return sources.filter(({ repo }) => !listed.has(repo.toLowerCase())).flatMap(({ repo, error: failure }) => {
+      const open = toggled.isOpen(repo)
+      return [
+        groupHeader({ title: repo, count: 0, ...(failure ? { failed: 'Failed' } : {}), open, onToggle: () => toggled.toggle(repo), onMenu: (anchor) => void repoMenu(repo, !!failure, anchor) }),
+        ...(open ? [note(`empty:${repo}`, failure ?? 'No skills here')] : []),
+      ]
+    })
+  }
   // The repositories, closed until one is opened; a search looks in all and
   // draws only its first rows.
   const catalogRows = (): MenuEntry[] => {
@@ -125,91 +146,86 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
       const open = searching || groups.length === 1 || toggled.isOpen(repo)
       const drawn = open ? entries.slice(0, room) : []
       room -= drawn.length
-      return [groupHeader({ title: repo, count: entries.length, open, onToggle: () => toggled.toggle(repo) }), ...drawn.map(row)]
+      return [groupHeader({ title: repo, count: entries.length, open, onToggle: () => toggled.toggle(repo), onMenu: (anchor) => void repoMenu(repo, false, anchor) }), ...drawn.map(row)]
     })
     const left = searching ? found.length - SHOWN : 0
     return left > 0 ? [...rows, note('more', `${left.toLocaleString()} more, type to find one`)] : rows
   }
 
-  const entries: MenuEntry[] = showSources
-    ? sources.map((source) => ({
-        id: `source:${source.id}`,
-        label: source.path ? `${source.repo}/${source.path}` : source.repo,
-        ariaLabel: `Remove ${source.repo}`,
-        enabled: !busy,
-        accelerator: 'Remove',
-      }))
-    : [
-        ...(newRepo ? [{ id: 'repo', label: `Add repository ${newRepo}`, enabled: !busy, icon: <Plus size={14} className="shrink-0 text-muted" /> }] : []),
-        ...catalogRows(),
-        ...(!index && busy ? [{ type: 'custom' as const, key: 'loading', node: <div className="flex justify-center py-6 text-muted"><Spinner size={16} label="Loading the catalog" /></div> }] : []),
-        ...(!index && error ? [{ id: 'retry', label: 'Try again' }] : []),
-        ...(index && !found.length && !newRepo ? [note('none', 'No skills found')] : []),
-      ]
+  const entries: MenuEntry[] = [
+    ...emptyRows(),
+    ...catalogRows(),
+    ...(!index && busy ? [{ type: 'custom' as const, key: 'loading', node: <div className="flex justify-center py-6 text-muted"><Spinner size={16} label="Loading the catalog" /></div> }] : []),
+    ...(!index && error ? [{ id: 'retry', label: 'Try again' }] : []),
+    ...(index && !found.length ? [note('none', 'No skills found')] : []),
+  ]
 
-  const pick = async (id: string) => {
-    if (id === 'back') back()
-    else if (id === 'sources') setShowSources(true)
-    else if (id === 'retry') void run(() => load(true), 'Couldn’t load the catalog.')
-    else if (id === 'repo' && newRepo) void run(async () => { await runtime?.skills.addSource({ repo: newRepo }); await load() }, 'Couldn’t add that repository.')
+  const pick = (id: string) => {
+    if (id === 'back') onBack()
+    else if (id === 'repo') setAddingRepo(true)
+    else if (id === 'retry') void load(true)
     else if (id.startsWith('skill:')) {
       const entry = found.find((e) => `skill:${e.id}` === id)
       if (entry) add(entry)
-    } else if (id.startsWith('source:')) {
-      const source = sources.find((s) => `source:${s.id}` === id)
-      if (!source || !(await clientUi().confirm(`Remove ${source.repo} from the catalog? Skills installed from it stay.`))) return
-      void run(async () => {
-        await runtime?.skills.removeSource({ id: source.id })
-        if (sources.length === 1) setShowSources(false)
-        await load()
-      }, 'Couldn’t remove that repository.')
     }
+  }
+
+  if (addingRepo && runtime) {
+    return (
+      <AddRepository
+        skills={runtime.skills}
+        removed={removed.length}
+        onDone={(repo) => {
+          setAddingRepo(false)
+          if (repo && !toggled.isOpen(repo)) toggled.toggle(repo)
+          void load()
+        }}
+        onBack={() => setAddingRepo(false)}
+      />
+    )
   }
 
   return (
     <div ref={boxRef} style={{ minHeight }} className="flex flex-col">
       <MenuList
-        key={showSources ? 'sources' : 'catalog'}
         role="listbox"
-        label={showSources ? 'Skill repositories' : 'Add skill'}
-        typeInto={showSources ? undefined : inputRef}
+        label="Add skill"
+        typeInto={inputRef}
         className="flex flex-1 flex-col px-1 pb-1"
         rowsClassName="no-scrollbar max-h-[220px] flex-1 overflow-y-auto overscroll-contain"
         entries={entries}
         tail={[
           { type: 'separator' },
-          ...(!showSources && sources.length ? [{ id: 'sources', label: 'Repositories', icon: <GithubLogo size={14} className="shrink-0 text-muted" />, accelerator: String(sources.length) }] : []),
+          { id: 'repo', label: 'Add repository…', icon: <Plus size={14} className="shrink-0 text-muted" /> },
           { id: 'back', label: 'Back', icon: <ArrowLeft size={14} className="shrink-0 text-muted" />, accelerator: 'Esc' },
         ]}
-        onPick={(id) => void pick(id)}
+        onPick={pick}
         header={(
           <div className="px-0.5 py-1.5">
-            {!showSources && (
-              <PaletteTextInput
-                ref={inputRef}
-                data-list-field=""
-                icon={busy && index ? <Spinner size={14} label="Working" /> : <Search size={14} />}
-                value={text}
-                spellCheck={false}
-                onChange={(e) => setText(e.target.value)}
-                trailing={(
-                  <IconButton
-                    label="Filter and order"
-                    size={20}
-                    tooltipPlacement="top"
-                    aria-haspopup="menu"
-                    aria-pressed={filtered}
-                    disabled={!index}
-                    className={`-mr-1 ${filtered ? 'bg-hover-strong' : ''}`}
-                    onClick={(e) => void pickFilter(filter, repos, e.currentTarget).then(setFilter)}
-                  >
-                    <ListFilter size={13} />
-                  </IconButton>
-                )}
-                placeholder="Search, or owner/repo"
-                aria-label="Find a skill, or name a repository to add"
-              />
-            )}
+            <PaletteTextInput
+              ref={inputRef}
+              data-list-field=""
+              icon={busy && index ? <Spinner size={14} label="Working" /> : <Search size={14} />}
+              value={text}
+              spellCheck={false}
+              onChange={(e) => setText(e.target.value)}
+              trailing={(
+                <IconButton
+                  label="Filter and order"
+                  size={20}
+                  tooltipPlacement="top"
+                  aria-haspopup="menu"
+                  aria-pressed={filtered}
+                  disabled={!index}
+                  className={`-mr-1 ${filtered ? 'bg-hover-strong' : ''}`}
+                  onClick={(e) => void pickFilter(filter, repos, e.currentTarget).then(setFilter)}
+                >
+                  <ListFilter size={13} />
+                </IconButton>
+              )}
+              placeholder="Search skills"
+              aria-label="Find a skill"
+            />
             {error && <div role="alert" className="px-1 pt-1.5 text-[11px] text-danger">{error}</div>}
           </div>
         )}

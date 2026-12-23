@@ -89,12 +89,12 @@ describe('canvas areas and notes for the app', () => {
 
   it('sends, moves and removes skills', async () => {
     h.doc = applyOp(h.doc, { kind: 'addArea', canvasId: C, area: { id: 'a', rect: rect(0, 0, 900, 900), title: 'API' } }).doc
-    h.doc = applyOp(h.doc, { kind: 'addSkill', canvasId: C, skill: { id: 's', name: 'pdf', rect: rect(20, 20, 200, 40), color: 'red' } }).doc
+    h.doc = applyOp(h.doc, { kind: 'addSkill', canvasId: C, skill: { id: 's', names: ['pdf'], rect: rect(20, 20, 240, 40), color: 'red' } }).doc
     const { areas, skills } = canvasItemsOf(h.doc, h.doc.canvases[C], theme)
     expect(areas[0].holds.skills).toEqual(['s'])
-    expect(skills).toEqual([{ id: 's', name: 'pdf', rect: { x: 20, y: 20, width: 200, height: 40 }, color: colorHex(worktreeColor('red', theme)!), colorKey: 'red' }])
+    expect(skills).toEqual([{ id: 's', names: ['pdf'], rect: { x: 20, y: 20, width: 240, height: 40 }, color: colorHex(worktreeColor('red', theme)!), colorKey: 'red' }])
     expect(await api['canvas.updateSkill']({ ...base, skillId: 's', color: null, origin: { x: 60, y: 80 } })).toBe(true)
-    expect(h.doc.canvases[C].skills.s).toEqual({ id: 's', name: 'pdf', rect: rect(60, 80, 200, 40) })
+    expect(h.doc.canvases[C].skills.s).toEqual({ id: 's', names: ['pdf'], rect: rect(60, 80, 240, 40) })
     expect(await api['canvas.removeSkill']({ ...base, skillId: 's' })).toBe(true)
     expect(await api['canvas.updateSkill']({ ...base, skillId: 's', color: 'red' })).toBe(false)
   })

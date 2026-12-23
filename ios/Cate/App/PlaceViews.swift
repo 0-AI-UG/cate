@@ -368,8 +368,8 @@ private struct MapArea<Actions: View>: View {
         let draw = max(s, 0.5)
         let shrink = s / draw
         RoundedRectangle(cornerRadius: TileMetrics.corner * s)
-            .fill(area.tint?.opacity(0.06) ?? .white.opacity(palette.colorScheme == .light ? 0.14 : 0.025))
-            .strokeBorder(palette.border, lineWidth: 1)
+            .fill(area.tint?.opacity(0.2) ?? .white.opacity(palette.colorScheme == .light ? 0.14 : 0.025))
+            .strokeBorder(area.tint?.opacity(0.6) ?? palette.border, lineWidth: 1)
             .frame(width: frame.width, height: frame.height)
             .offset(offset)
             .position(x: frame.midX, y: frame.midY)
@@ -478,7 +478,8 @@ private struct MapNote<Actions: View>: View {
     }
 }
 
-/// A skill on the map, under the tiles: its name and its menu, in its color.
+/// A skill on the map, or a list of them, under the tiles: the names and one
+/// menu, in its color.
 /// The map's long press moves it (`MapScroll`).
 private struct MapSkill<Actions: View>: View {
     @Environment(\.palette) private var palette
@@ -496,10 +497,11 @@ private struct MapSkill<Actions: View>: View {
         let lifted = touch.moving == skill.id
         let shape = RoundedRectangle(cornerRadius: TileMetrics.corner / 2 * draw)
         HStack(spacing: 0) {
-            Label(skill.name, systemImage: "puzzlepiece.extension")
+            VStack(alignment: .leading, spacing: TileMetrics.spacing * draw) {
+                ForEach(skill.names, id: \.self) { Label($0, systemImage: "puzzlepiece.extension").lineLimit(1) }
+            }
                 .font(.system(size: TileMetrics.text * draw))
                 .foregroundStyle(palette.textPrimary)
-                .lineLimit(1)
                 .padding(.leading, TileMetrics.padding / 2 * draw)
             Spacer(minLength: 0)
             if linkable { ConnectHandle(size: TileMetrics.skillMenu * draw) }
@@ -517,7 +519,7 @@ private struct MapSkill<Actions: View>: View {
         .frame(width: frame.width, height: frame.height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Skill")
-        .accessibilityValue(skill.name)
+        .accessibilityValue(skill.names.joined(separator: ", "))
         .scaleEffect(lifted ? 1.04 : 1)
         .shadow(color: .black.opacity(lifted ? 0.22 : 0.1), radius: lifted ? 18 : 2, y: lifted ? 8 : 1)
         .animation(.snappy(duration: 0.2), value: lifted)

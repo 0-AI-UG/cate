@@ -118,7 +118,7 @@ export const canvasApi = defineCateApi(
     'skill.remove': {
       access: 'control',
       handler: 'service',
-      summary: 'Take a skill off the canvas; it stays installed',
+      summary: 'Take a skill, or a list of them, off the canvas; it stays installed',
       args: { skillId: str.nonEmpty().pos('id').help('Skill id or unique prefix, from cate canvas skill list') },
     },
     'area.list': {

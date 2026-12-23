@@ -72,7 +72,7 @@ export function pressesItem(e: React.MouseEvent): boolean {
 function trackMove(
   e: React.MouseEvent,
   zoom: number,
-  onMove: (delta: Point, snap: boolean) => void,
+  onMove: (delta: Point, snap: boolean, client: Point) => void,
   onEnd: (keep: boolean) => void,
 ): void {
   const startX = e.clientX
@@ -81,7 +81,7 @@ function trackMove(
   const move = (ev: MouseEvent) => {
     if (!release && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return
     release ??= pinDocumentCursor('grabbing', 'canvas-item')
-    onMove({ x: (ev.clientX - startX) / zoom, y: (ev.clientY - startY) / zoom }, canvasSetting('snapToGrid') && !ev.altKey)
+    onMove({ x: (ev.clientX - startX) / zoom, y: (ev.clientY - startY) / zoom }, canvasSetting('snapToGrid') && !ev.altKey, { x: ev.clientX, y: ev.clientY })
   }
   const end = (keep: boolean) => {
     window.removeEventListener('mousemove', move)
@@ -113,20 +113,20 @@ function moveDelta(origin: Point, delta: Point, snap: boolean): Point {
 }
 
 /** Moves an item at `origin` from a press (`pressesItem`), with everything in
- *  `items` (`itemKey`). `onMove` gets the move so far; `onEnd` gets the whole
+ *  `items` (`itemKey`). `onMove` gets the move so far and the pointer; `onEnd` gets the whole
  *  move, or null when it is not kept. */
 export function startItemMove(
   e: React.MouseEvent,
   store: CanvasViewStore,
   { canvasId, origin, items }: { canvasId: string; origin: Point; items: ReadonlySet<string> },
   onEnd: (by: Point | null) => void,
-  onMove?: (by: Point) => void,
+  onMove?: (by: Point, client: Point) => void,
 ): void {
   let by: Point = { x: 0, y: 0 }
-  trackMove(e, store.getState().zoomLevel, (delta, snap) => {
+  trackMove(e, store.getState().zoomLevel, (delta, snap, client) => {
     by = moveDelta(origin, delta, snap)
     useItemGesture.setState({ moving: { canvasId, items, dx: by.x, dy: by.y } })
-    onMove?.(by)
+    onMove?.(by, client)
   }, (keep) => {
     onEnd(keep ? by : null)
     useItemGesture.setState({ moving: null })

@@ -24,7 +24,7 @@ enum CanvasModelTests {
            {"id": "t2", "text": "", "rect": {"x": 0, "y": 0, "width": 240, "height": 160},
             "color": null, "colorKey": null, "author": null, "sendTo": []}],
          "skills": [
-           {"id": "s1", "name": "pdf", "rect": {"x": 100, "y": 700, "width": 200, "height": 40}, "color": null, "colorKey": null}]}
+           {"id": "s1", "names": ["pdf"], "rect": {"x": 100, "y": 700, "width": 200, "height": 40}, "color": null, "colorKey": null}]}
         """#)
         precondition(canvas.areas.map(\.id) == ["a1", "a2"])
         let area = canvas.areas[0]
@@ -37,7 +37,7 @@ enum CanvasModelTests {
         precondition(note.text == "Use the v2 API" && note.colorKey == "cyan" && note.author == "Sam's iPhone")
         precondition(note.sendTo == ["p1"] && note.rect.rect.width == 240)
         precondition(canvas.notes[1].color == nil && canvas.notes[1].author == nil && canvas.notes[1].sendTo.isEmpty)
-        precondition(canvas.skills.map(\.name) == ["pdf"] && canvas.skills[0].rect.rect.height == 40)
+        precondition(canvas.skills.map(\.names) == [["pdf"]] && canvas.skills[0].rect.rect.height == 40)
         print("Canvas model tests passed")
     }
 }

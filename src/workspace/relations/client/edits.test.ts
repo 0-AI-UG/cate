@@ -91,7 +91,7 @@ describe('relation edits', () => {
     const store = storeWith('a', 'editor')
     const rect = { origin: { x: 0, y: 0 }, size: { width: 200, height: 40 } }
     store.propose({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'cv', canvasId: 'c', fields: {} }, at: { to: 'window', windowId: MAIN_WINDOW } })
-    for (const id of ['one', 'two']) store.propose({ kind: 'addSkill', canvasId: 'c', skill: { id, name: 'pdf', rect } })
+    for (const id of ['one', 'two']) store.propose({ kind: 'addSkill', canvasId: 'c', skill: { id, names: ['pdf'], rect } })
     const offered = (id: string) => relationTargets(store.doc, panelEnd(id), roleOf).filter((t) => t.end.kind === 'skill')
     expect(offered('a')).toEqual([{ end: { kind: 'skill', id: 'one' }, label: 'Skill pdf' }])
     expect(offered('editor')).toEqual([])

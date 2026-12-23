@@ -139,10 +139,12 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
       data-canvas-area-id={area.id}
       style={{
         position: 'absolute', left: rect.origin.x, top: rect.origin.y, width: rect.size.width, height: rect.size.height, zIndex: 10 + z,
-        border: 'var(--hairline) solid var(--border-subtle)', borderRadius: AREA_CORNER_RADIUS, pointerEvents: 'none',
+        border: `var(--hairline) solid ${color ? `color-mix(in srgb, ${color} 60%, transparent)` : 'var(--border-subtle)'}`,
+        borderRadius: AREA_CORNER_RADIUS, pointerEvents: 'none',
+        // What is behind it shows through.
         background: color
-          ? `color-mix(in srgb, ${color} 6%, var(--canvas-bg))`
-          : `color-mix(in srgb, white ${theme.type === 'dark' ? 2.5 : 14}%, var(--canvas-bg))`,
+          ? `color-mix(in srgb, ${color} 20%, transparent)`
+          : `color-mix(in srgb, color-mix(in srgb, white ${theme.type === 'dark' ? 5 : 20}%, var(--canvas-bg)) 70%, transparent)`,
       }}
     >
       <NodeResizeOverlay

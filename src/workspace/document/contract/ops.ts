@@ -102,6 +102,7 @@ export interface NotePatch {
 /** null clears an optional field. */
 export interface SkillPatch {
   rect?: Rect
+  names?: string[]
   color?: string | null
 }
 

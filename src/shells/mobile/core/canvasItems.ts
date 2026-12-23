@@ -57,7 +57,7 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
     })),
     skills: Object.values(canvas.skills).map((skill) => ({
       id: skill.id,
-      name: skill.name,
+      names: skill.names,
       rect: box(skill.rect),
       color: hex(skill.color, theme),
       colorKey: skill.color ?? null,

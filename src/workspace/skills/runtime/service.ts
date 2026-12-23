@@ -7,15 +7,17 @@ import path from 'node:path'
 import { createLogger, type Logger } from '@kernel/log/contract'
 import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
-import { removeItemChange, skillPlacements, type DocBatch, type WorkspaceDocument } from '@workspace/document/contract'
+import { takeSkillOut, skillPlacements, type DocBatch, type WorkspaceDocument } from '@workspace/document/contract'
 import {
   CATE_CLI_SKILL,
   parseFrontmatter,
+  parseRepo,
   slugifySkillName,
   type SkillEntry,
   type SkillFile,
   type SkillReference,
-  type SkillSource,
+  type SkillRepoPreview,
+  type SkillSources,
   type SkillToInstall,
   type WorkspaceSkill,
   type WorkspaceSkills,
@@ -79,6 +81,7 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
     fetch: fetchImpl,
     githubToken,
     sources: () => sources.list(),
+    removed: () => sources.removed(),
     bundled,
     indexUrl: deps.indexUrl,
     log,
@@ -273,8 +276,9 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       if (known) await installer.uninstall(name)
       else if (!failed) throw new RpcError('gone', `No skill named ${name}`)
       installs.delete(name)
-      const placed = skillPlacements(deps.document.get(), name)
-      if (placed.length) deps.document.apply({ kind: 'batch', changes: placed.map(({ canvasId, id }) => removeItemChange(canvasId, 'skill', id)) })
+      const doc = deps.document.get()
+      const placed = skillPlacements(doc, name)
+      if (placed.length) deps.document.apply({ kind: 'batch', changes: placed.flatMap(({ id }) => takeSkillOut(doc, id, name)) })
       await rescan()
       await syncCheckouts()
     },
@@ -302,23 +306,30 @@ export function createSkillsRuntime(deps: SkillsRuntimeDeps) {
       return (await registry.getMergedIndex()).filter((entry) => slugifySkillName(entry.name) !== CATE_CLI_SKILL)
     },
 
-    listSources: (): SkillSource[] => sources.list(),
+    listSources: async (): Promise<SkillSources> => ({ sources: await registry.sourceStates(), removed: sources.removed() }),
 
-    addSource(repo: string, opts?: { ref?: string; path?: string }): SkillSource {
-      let source: SkillSource
+    async previewSource(repo: string, opts?: { ref?: string; path?: string }): Promise<SkillRepoPreview> {
       try {
-        source = sources.add(repo, opts)
+        const { owner, name } = parseRepo(repo)
+        return await registry.preview({ repo: `${owner}/${name}`, ref: opts?.ref, path: opts?.path })
       } catch (err) {
         throw new RpcError('rejected', errorText(err))
       }
-      registry.refresh()
-      return source
     },
 
-    removeSource(id: string): void {
-      sources.remove(id)
-      registry.refresh()
+    addSource(repo: string, opts?: { ref?: string; path?: string }): void {
+      try {
+        sources.add(repo, opts)
+      } catch (err) {
+        throw new RpcError('rejected', errorText(err))
+      }
     },
+
+    async removeSource(repo: string): Promise<void> {
+      sources.remove(repo, await registry.isCates(repo))
+    },
+
+    restoreSources: (): void => sources.restore(),
 
     async dispose(): Promise<void> {
       listeners.clear()
@@ -335,8 +346,10 @@ export function skillsCapabilityImpl(service: SkillsRuntime): CapabilityImpl<typ
     install: ({ skill }) => service.install(skill),
     uninstall: ({ name }) => service.uninstall(name),
     listSources: () => service.listSources(),
+    previewSource: ({ repo, ref, path: subdir }) => service.previewSource(repo, { ref, path: subdir }),
     addSource: ({ repo, ref, path: subdir }) => service.addSource(repo, { ref, path: subdir }),
-    removeSource: ({ id }) => service.removeSource(id),
+    removeSource: ({ repo }) => service.removeSource(repo),
+    restoreSources: () => service.restoreSources(),
     installed(_params, sink) {
       let rev = 0
       const emit = (event: ChannelEvent<WorkspaceSkills, Partial<WorkspaceSkills>>) => sink.emit(event)

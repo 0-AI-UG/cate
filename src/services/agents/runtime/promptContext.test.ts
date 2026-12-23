@@ -60,7 +60,7 @@ beforeEach(() => {
     panels: () => Object.values(panels),
     relations: () => relations,
     note: (id) => notes[id] ?? null,
-    skill: (id) => (id in placed ? { name: placed[id] } : null),
+    skill: (id) => (id in placed ? { names: [placed[id]] } : null),
     worktreePath: (id) => (id === 'wt' ? '/repo/.cate/worktrees/wt' : undefined),
     setRelationContextMode: (id, value) => { panels[id] = { ...panels[id], fields: { ...panels[id].fields, relationContextMode: value } } },
     setTitleFromAgent: () => {},
