@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Find and Replace in the Rust desktop's Editor match whole words and regular expressions, and Replace takes captures such as `$1`.
 - Search in the Rust desktop covers the whole workspace, shows up to 2,000 results with their count, and has files to include, files to exclude and Use ignore files.
 - Copy and Paste in the Rust desktop's file tree work within one workspace, for files and folders, from the menu and with Command-C and Command-V. A copy takes a free name such as "a copy.txt".
 - The file tree in the Rust desktop lists folders first, then files, by name. It hides `.git`, `node_modules`, `.DS_Store` and similar folders, and symlinks, as Electron does.

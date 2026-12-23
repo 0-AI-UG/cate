@@ -162,7 +162,7 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
         let query = self.search_input.read(cx).value();
         let editor = self.editor.clone();
         let _ = editor.update(cx, |state, cx| {
-            state.set_search_query(query.clone(), self.session.case_insensitive, cx);
+            state.set_search(query.clone(), self.session.options(), cx);
         });
         if let Ok(session) = editor.read_with(cx, |state, _| state.search_session().clone()) {
             self.session = session;
@@ -173,6 +173,29 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
                 .update_cursor_by_offset(visible_range_offset.start);
         }
         cx.notify();
+    }
+
+    /// One of the switches in the search input.
+    fn option(
+        &self,
+        button: Button,
+        label: &'static str,
+        on: bool,
+        toggle: fn(&mut gpui_base::input::SearchSession),
+        cx: &mut Context<Self>,
+    ) -> Button {
+        button
+            .selected(on)
+            .toggled(on)
+            .xsmall()
+            .compact()
+            .text()
+            .tooltip(label)
+            .accessibility_label(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                toggle(&mut this.session);
+                this.update_search_query(None, cx);
+            }))
     }
 
     fn replaceable(&self, cx: &App) -> bool {
@@ -358,19 +381,34 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
                                 Input::new(&self.search_input)
                                     .focus_bordered(false)
                                     .suffix(
-                                        Button::new("case-insensitive")
-                                            .selected(!self.session.case_insensitive)
-                                            .toggled(!self.session.case_insensitive)
-                                            .xsmall()
-                                            .compact()
-                                            .text()
-                                            .icon(IconName::CaseSensitive)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.session.case_insensitive =
-                                                    !this.session.case_insensitive;
-                                                this.update_search_query(None, cx);
-                                                cx.notify();
-                                            })),
+                                        h_flex()
+                                            .child(
+                                                self.option(
+                                                    Button::new("case-insensitive")
+                                                        .icon(IconName::CaseSensitive),
+                                                    "Match Case",
+                                                    !self.session.case_insensitive,
+                                                    |session| {
+                                                        session.case_insensitive =
+                                                            !session.case_insensitive
+                                                    },
+                                                    cx,
+                                                ),
+                                            )
+                                            .child(self.option(
+                                                Button::new("whole-word").label("ab"),
+                                                "Match Whole Word",
+                                                self.session.whole_word,
+                                                |session| session.whole_word = !session.whole_word,
+                                                cx,
+                                            ))
+                                            .child(self.option(
+                                                Button::new("regex").label(".*"),
+                                                "Use Regular Expression",
+                                                self.session.regex,
+                                                |session| session.regex = !session.regex,
+                                                cx,
+                                            )),
                                     )
                                     .small()
                                     .w_full()

@@ -27,6 +27,9 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
+#[cfg(test)]
+mod find_test;
+
 actions!(cate_editor, [SaveFileAs, GoToLine]);
 
 const EDITOR_CONTEXT: &str = "CateEditor";
