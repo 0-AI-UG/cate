@@ -1,6 +1,6 @@
 // Change capture against a real Git checkout: what a span's tool call wrote,
 // however it wrote it, told apart from writes made outside every span.
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
@@ -9,6 +9,9 @@ import path from 'node:path'
 import { createGitHost } from '@workspace/repository/runtime'
 import { createAgentChangesStore } from './store'
 
+// Dozens of Git processes a test; Windows starts them slowly.
+vi.setConfig({ testTimeout: 30_000 })
+
 const exec = promisify(execFile)
 let directory: string
 let cwd: string
@@ -16,7 +19,9 @@ let store: ReturnType<typeof createAgentChangesStore>
 let errors: unknown[]
 /** Runs before the next snapshot reads the checkout. */
 let duringSnapshot: (() => Promise<void>) | undefined
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+/** Moves on past the clock tick files are stamped with, so what follows is
+ *  told apart from what came before. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 40))
 const write = (file: string, content: string) => writeFile(path.join(cwd, file), content)
 const call = (callId: string) => ({ sessionId: 'session', name: 'Bash', input: {}, output: null, callId })
 const git = (...args: string[]) => exec('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { cwd })
@@ -27,6 +32,7 @@ beforeEach(async () => {
   cwd = path.join(directory, 'repo')
   await mkdir(cwd)
   await git('init', '-q')
+  await git('config', 'core.autocrlf', 'false')
   await write('file.txt', 'before\n')
   await git('add', '.')
   await git('commit', '-qm', 'Initial')
@@ -155,6 +161,7 @@ async function withOther() {
   await git('add', '.')
   await git('commit', '-qm', 'Theirs')
   await git('switch', '-q', 'main')
+  await settle()
   await during(async () => {}, { terminal: 'two', id: 'baseline' })
 }
 const commitEdit = async (file = 'file.txt') => { await write(file, 'mine\n'); await git('add', file); await git('commit', '-qm', 'Mine') }
