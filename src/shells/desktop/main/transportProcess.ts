@@ -1,5 +1,5 @@
 // The transport process: a utility process holding every connection the
-// desktop client makes to a runtime (architecture 15). Main sends it a port
+// desktop client makes to a runtime. Main sends it a port
 // per dial and only brokers; the bytes run here, so a busy main never stalls
 // a workspace. What only main does it asks main for (transportProtocol.ts).
 

@@ -36,7 +36,7 @@ describe('planPlacementOn', () => {
   const docWith = (nodes: WorkspaceDocument['canvases'][string]['nodes']): WorkspaceDocument => ({
     ...createDocument(),
     panels: { cp: { id: 'cp', type: 'canvas', title: 'Canvas', fields: {}, canvasId: 'c' } },
-    canvases: { c: { id: 'c', nodes } },
+    canvases: { c: { id: 'c', nodes, areas: {}, notes: {}, skills: {} } },
   })
   const { width, height } = PANEL_DEFINITIONS.find((definition) => definition.type === 'terminal')!.defaultSize
 

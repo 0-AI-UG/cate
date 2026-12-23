@@ -6,7 +6,8 @@ import { AGENT_BOOT_MS } from './status'
 import { panelDefinition } from '@panels/definitions'
 import { createTerminalService, type ActivityScan, type EnvContributor, type LaunchResolver, type PtyProcess, type PtySpawner, type SpawnInfo } from '@services/terminal/runtime'
 import { createLogger } from '@kernel/log/contract'
-import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
+import { RpcError } from '@kernel/rpc/contract'
+import type { PanelRecord, Relation } from '@workspace/document/contract'
 import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
 import { AGENTS, AGENT_DEFS, AGENT_HOOK_SPECS, AGENT_LAUNCH, ATTACHMENTS_ONLY_PROMPT, agentLaunchCommand, agentPhase, type AgentConversation, type AgentId, type AgentStep } from '../contract'
 import { createAgentsCore, type AgentsCore } from './core'
@@ -86,13 +87,14 @@ function fakeTerminal() {
   }
 }
 
-function fakeDocument(panels: PanelRecord[], relations: PanelRelation[] = []) {
+function fakeDocument(panels: PanelRecord[], relations: Relation[] = []) {
   const modes = new Map<string, RelationContextMode>()
   const titles: Array<{ panelId: string; title: string }> = []
   const document: AgentsDocument = {
     panel: (id) => panels.find((panel) => panel.id === id),
     panels: () => panels,
     relations: () => relations,
+    note: () => null, skill: () => null,
     worktreePath: () => undefined,
     setRelationContextMode: (id, mode) => {
       modes.set(id, mode)
@@ -124,9 +126,12 @@ let doc: ReturnType<typeof fakeDocument>
 let agents: AgentsCore
 let agentTerminals: TerminalAgents
 let notifications: NotificationEvent[]
+/** Patches the stand-in Git returns, one per snapshot. */
+let snapshots: string[]
 let root: string
 let stampsFile: string
 let hookConfig: Partial<Record<AgentId, 'auto' | 'on' | 'off'>>
+let flushConnected: (panelId: string) => Promise<void>
 
 async function post(env: Record<string, string>, agentId: string, payload: Record<string, unknown>, pid?: number): Promise<string> {
   const response = await fetch(`${env.CATE_HOOK_ENDPOINT}/hook`, {
@@ -138,25 +143,31 @@ async function post(env: Record<string, string>, agentId: string, payload: Recor
 }
 
 beforeEach(() => {
+  snapshots = []
   notifications = []
   procTree = { nameByPid: new Map(), childrenByPid: new Map() }
   hookConfig = {}
+  flushConnected = async () => {}
   root = tmp('root')
   stampsFile = path.join(tmp('agents-stamps'), 'stamps.json')
   terminal = fakeTerminal()
   doc = fakeDocument([
     { id: 'term', type: 'terminal', title: 'Terminal', fields: {} },
     { id: 'browser', type: 'browser', title: 'Browser', fields: {} },
-  ], [{ id: 'r', fromPanelId: 'term', toPanelId: 'browser' }])
+  ], [{ id: 'r', from: { kind: 'panel', id: 'browser' }, to: { kind: 'panel', id: 'term' } }])
   agents = createAgentsCore({
     root,
     agentsDir: tmp('agents'),
     trust: { isTrusted: () => true, requireTrusted: () => {} },
     settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true },
     relationRole: (type) => panelDefinition(type)?.relation,
+    panelContent: async () => null,
+    flushConnected: (panelId) => flushConnected(panelId),
+    skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) },
     hostsAgent: (type) => panelDefinition(type)?.hostsAgent === true,
     document: doc.document,
     resolveCheckout: async (cwd) => cwd ?? root,
+    patchHistory: { snapshot: async () => snapshots.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() },
     snapshot: async () => procTree,
     notify: (event) => { notifications.push(event) },
     homeDir: tmp('home'),
@@ -185,6 +196,18 @@ describe('terminal agents', () => {
     await post(env, 'codex', { hook_event_name: 'UserPromptSubmit', session_id: 'approved', cwd: root })
     expect(agents.panels.state('term')?.hooksNeedApproval).toBeUndefined()
     expect(agents.panels.state('term')?.status).toBe('running')
+  })
+
+  it('ends an agent\'s running tool call for its recorded edits when the agent quits', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    const gone = vi.spyOn(agents.hooks, 'changeAgentGone')
+    procTree.nameByPid.set(1, 'codex')
+    terminal.scan('pty-1', 'term', 'codex')
+    await post(env, 'codex', { hook_event_name: 'PreToolUse', session_id: 's', tool_use_id: 'c', tool_name: 'Bash', tool_input: { command: 'sleep 9' }, cwd: root })
+    terminal.scan('pty-1', 'term', 'codex')
+    expect(gone).not.toHaveBeenCalled()
+    procTree.nameByPid.delete(1)
+    await vi.waitFor(() => { terminal.scan('pty-1', 'term'); expect(gone).toHaveBeenCalledWith('pty-1') })
   })
 
   it('says when Codex does not tell whether it runs the hooks, and holds the prompt without calling it at work', async () => {
@@ -337,6 +360,29 @@ describe('terminal agents', () => {
       await vi.waitFor(() => expect(agents.panels.state('term')?.hooksNeedApproval).toBeUndefined())
       expect(agents.panels.state('term')?.canReceivePrompt).toBe(false)
       expect(agents.panels.state('term')?.status).toBe('notRunning')
+    } finally { clock.mockRestore() }
+  })
+
+  it('checks the hooks of a silent agent again only after 15 seconds', async () => {
+    const start = Date.now()
+    let now = start
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const checkedAt: number[] = []
+    vi.spyOn(agents.hooks, 'hooksInstalled').mockImplementation(async () => { checkedAt.push(now - start); return true })
+    vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('approval-required')
+    try {
+      await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+      procTree.nameByPid.set(1, 'codex')
+      terminal.scan('pty-1', 'term', 'codex')
+      await vi.waitFor(() => expect(agents.panels.state('term')?.hooksNeedApproval).toBe(true))
+      // Each check starts by looking where the agent runs.
+      const started = vi.spyOn(terminal.service, 'cwd')
+      now = start + 14_000
+      terminal.scan('pty-1', 'term', 'codex')
+      expect(started).not.toHaveBeenCalled()
+      now = start + 16_000
+      terminal.scan('pty-1', 'term', 'codex')
+      await vi.waitFor(() => expect(checkedAt).toEqual([0, 16_000]))
     } finally { clock.mockRestore() }
   })
 
@@ -609,6 +655,10 @@ describe('terminal agents', () => {
         kind: 'runtime.warning', panelId: 'term', title: 'OpenCode could not move to the other worktree',
         body: 'Its session ses_1 is kept. database is locked',
       }])
+      // Trust taken away meanwhile: no shell either.
+      relocate.mockRejectedValueOnce(new RpcError('untrusted'))
+      await expect(restore()).rejects.toMatchObject({ code: 'untrusted' })
+      expect(notifications).toHaveLength(1)
       // The next restore tries again.
       expect(await restore()).toEqual({ input: 'opencode --session ses_1' })
       expect(relocate).toHaveBeenLastCalledWith('opencode', 'ses_1', NEW, {})
@@ -663,8 +713,9 @@ describe('terminal agents', () => {
         agentTerminals.move('term', { from: OLD, to: NEW })
         terminal.exit('pty-1', 0)
         let resolved = false
+        kill.mockClear()
         const launch = restore().then((plan) => { resolved = true; return plan })
-        await new Promise((resolve) => setTimeout(resolve, 80))
+        await vi.waitFor(() => expect(kill.mock.calls.length).toBeGreaterThan(1))
         expect(resolved).toBe(false)
         alive = false
         await expect(launch).resolves.toEqual({ input: 'claude --resume sess-1 --fork-session' })
@@ -726,6 +777,22 @@ describe('terminal agents', () => {
     const output = await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
     expect(JSON.parse(output).hookSpecificOutput.additionalContext).toContain('Browser')
     expect(doc.modes.get('term')).toBe('off')
+    await expect(sent).resolves.toEqual({ ok: true })
+  })
+
+  it('saves the connected editors before the prompt goes, and sends it even when one is in conflict', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.scan('pty-1', 'term', 'claude')
+    await post(env, 'claude-code', { hook_event_name: 'SessionStart', session_id: 'sess-1', cwd: root })
+    let refuse!: () => void
+    const flush = vi.fn((_panelId: string) => new Promise<void>((_resolve, reject) => { refuse = () => reject(new RpcError('conflict', 'Could not sync')) }))
+    flushConnected = flush
+    const sent = agentTerminals.send('term', 'hello')
+    await vi.waitFor(() => expect(flush).toHaveBeenCalledWith('term'))
+    expect(terminal.writes).toEqual([])
+    refuse()
+    await vi.waitFor(() => expect(terminal.writes.map((write) => write.data)).toEqual(['\x1b[200~hello\x1b[201~', '\r']))
+    await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
     await expect(sent).resolves.toEqual({ ok: true })
   })
 
@@ -897,7 +964,7 @@ describe('terminal agents', () => {
       }
       expect(await submit('a')).toContain('Browser')
       expect(doc.modes.size).toBe(0)
-      expect(agents.promptContext.peek('term')).toBeNull()
+      expect(agents.promptContext.pending('term')).toBe(false)
       expect(await submit('a')).toBe('')
       // The very first submit carrying the new identity must get the context.
       expect(await submit('b')).toContain('Browser')
@@ -936,7 +1003,7 @@ describe('terminal agents', () => {
   it('keeps context pending when a send is refused before a submit hook', async () => {
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     await expect(agentTerminals.send('term', 'hello')).resolves.toMatchObject({ ok: false })
-    expect(agents.promptContext.peek('term')).toContain('Browser')
+    expect(agents.promptContext.pending('term')).toBe(true)
     expect(agents.promptContext.sentAt('term')).toBeUndefined()
   })
 
@@ -985,19 +1052,23 @@ describe('terminal agents', () => {
   })
 })
 
-/** Native hook payloads for a turn start, file edit, and shell completion. */
+/** Native hook payloads for a turn start, file edit (announced first by the
+ *  CLIs that announce tool calls), and shell completion. */
 const TOOL_POSTS: Record<AgentId, {
   start: Record<string, unknown>
+  editStart?: Record<string, unknown>
   edit: (file: string) => Record<string, unknown>
   shell: (command: string) => Record<string, unknown>
 }> = {
   'claude-code': {
     start: { hook_event_name: 'UserPromptSubmit', session_id: 's' },
+    editStart: { hook_event_name: 'PreToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'Edit', tool_input: {} },
     edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'Edit', tool_input: { file_path: file, old_string: 'before', new_string: 'after' }, tool_response: {} }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'b', tool_name: 'Bash', tool_input: { command, description: 'Run it' }, tool_response: { stdout: '', stderr: '' } }),
   },
   codex: {
     start: { hook_event_name: 'UserPromptSubmit', session_id: 's', turn_id: 't' },
+    editStart: { hook_event_name: 'PreToolUse', session_id: 's', turn_id: 't', tool_use_id: 'e', tool_name: 'apply_patch', tool_input: {} },
     edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'e', tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-before\n+after\n*** End Patch` }, tool_response: 'Success.' }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'b', tool_name: 'Bash', tool_input: { command }, tool_response: '' }),
   },
@@ -1024,6 +1095,9 @@ describe('terminal agents steps', () => {
     try {
       await post(env, agentId, { ...TOOL_POSTS[agentId].start, cwd: root })
       expect(agents.panels.state('term')?.status).toBe('running')
+      const editStart = TOOL_POSTS[agentId].editStart
+      if (editStart) await post(env, agentId, editStart)
+      snapshots.push('diff --git a/target.txt b/target.txt\n--- a/target.txt\n+++ b/target.txt\n@@ -1 +1 @@\n-before\n+after\n')
       await post(env, agentId, TOOL_POSTS[agentId].edit(path.join(fs.realpathSync.native(root), 'target.txt')))
       await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith({
         term: expect.objectContaining({ status: 'running', changedLines: { additions: 1, deletions: 1 } }),
@@ -1045,7 +1119,7 @@ describe('terminal agents steps', () => {
     expect(steps.every(([, step]) => step.tool && !Number.isNaN(Date.parse(step.at)))).toBe(true)
   })
 
-  it('a call the CLI says failed is still a step, but never a recorded edit', async () => {
+  it('a call the CLI says failed is still a step', async () => {
     const steps: AgentStep[] = []
     agentTerminals.onStep((_panelId, step) => steps.push(step))
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
@@ -1053,7 +1127,6 @@ describe('terminal agents steps', () => {
     // Each CLI's own failure spelling, where it has one.
     await post(env, 'claude-code', { ...TOOL_POSTS['claude-code'].edit(file), hook_event_name: 'PostToolUseFailure', error: 'denied by the file system' })
     expect(steps.map((step) => step.subject)).toEqual(['failed.txt'])
-    await expect(agents.changes(root)).resolves.toMatchObject({ records: [] })
   })
 
   it('a post for another terminal, or without a valid token, is no step', async () => {

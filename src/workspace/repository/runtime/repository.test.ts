@@ -38,7 +38,7 @@ function fakeDocument() {
 const addPanel = (record: PanelRecord): DocChange => ({
   kind: 'addPanel',
   record,
-  at: { to: 'stack', dock: { windowId: 'main' }, stackId: 'stack-1' },
+  at: { to: 'window', windowId: 'main' },
 })
 
 const terminal = (id: string, worktreeId?: string): PanelRecord =>
@@ -128,6 +128,41 @@ describe('worktree lifecycle', () => {
     expect(left['wt-gone']).toBeUndefined()
     expect(Object.values(left).map((w) => w.path)).not.toContain(leftover)
     await expect(fs.stat(leftover)).rejects.toThrow()
+  })
+
+  test('a new branch starts at the base it was given, not at what the main checkout shows', async () => {
+    const git = simpleGit(root)
+    const base = (await git.revparse(['--abbrev-ref', 'HEAD'])).trim()
+    const start = (await git.revparse(['HEAD'])).trim()
+    await git.checkoutLocalBranch('elsewhere')
+    await fs.writeFile(path.join(root, 'README.md'), 'moved on\n')
+    await git.commit('moved on', ['README.md'])
+    const meta = await repo.createWorktree({ branch: 'feature', base })
+    expect((await simpleGit(meta.path).revparse(['HEAD'])).trim()).toBe(start)
+  })
+
+  test('an existing branch is checked out as it is, keeping its name', async () => {
+    await simpleGit(root).branch(['review/write-capture'])
+    const meta = await repo.createWorktree({ branch: 'review/write-capture', existing: true })
+    expect(meta.label).toBeUndefined()
+    expect((await simpleGit(meta.path).branchLocal()).current).toBe('review/write-capture')
+    await expect(repo.createWorktree({ branch: '--force', existing: true })).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
+  })
+
+  test('a branch only on the remote is checked out under its own name, following the remote one', async () => {
+    const git = simpleGit(root)
+    const remote = path.join(root, '..', `${path.basename(root)}-origin.git`)
+    try {
+      await git.raw(['init', '-q', '--bare', remote])
+      await git.addRemote('origin', remote)
+      await git.raw(['push', '-q', 'origin', 'HEAD:refs/heads/spike'])
+      await git.fetch('origin')
+      const meta = await repo.createWorktree({ branch: 'origin/spike', existing: true })
+      expect((await simpleGit(meta.path).branchLocal()).current).toBe('spike')
+      expect((await git.raw(['for-each-ref', '--format=%(upstream:short)', 'refs/heads/spike'])).trim()).toBe('origin/spike')
+    } finally {
+      await fs.rm(remote, { recursive: true, force: true })
+    }
   })
 
   test('a second identical create joins the running one', async () => {

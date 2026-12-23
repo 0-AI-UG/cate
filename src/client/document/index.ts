@@ -24,9 +24,11 @@ export {
   documentStoreFor,
   documentWorkspaceIds,
   clientStateFor,
+  windowLayoutsFor,
   otherClientsOf,
   subscribeDocumentStores,
   documentStoresVersion,
 } from './registry'
 
 export { loadWorkspaceViews, type WorkspaceViewsStore } from './workspaceViews'
+export type { LayoutSpot, WindowLayouts, WindowLayoutStore } from './windowLayout'

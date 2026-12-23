@@ -8,6 +8,9 @@ import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger, installLogSink } from '@kernel/log/contract'
 import { RUNTIME_STOP_DEADLINE_MS } from '@runtime/data/contract'
 import { encodePublicKey, generateKeyPair } from '@runtime/security/contract'
+import { settingsCapability } from '@kernel/settings/contract'
+import { powerCapability } from '@runtime/power/contract'
+import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { runtimeIdFor } from '@runtime/data/node'
 import { socketAnswers } from '@runtime/data/node'
 import { dialLocal } from '@runtime/transports/node'
@@ -44,10 +47,12 @@ async function start(graceMs?: number) {
   return result
 }
 
-async function connect(endpoint: string) {
+const LAPTOP = { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' } }
+
+async function connect(endpoint: string, identity = LAPTOP) {
   const client = new RpcClient({
     version: RUNTIME_VERSION,
-    identity: { client: { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' }, features: ['canvas', 'nope'] } },
+    identity: { client: { ...identity, features: ['canvas', 'nope'] } },
   })
   await client.attach(framePortOver(await dialLocal(endpoint), 'stream'))
   return { client, runtime: createCapabilityProxy(client, runtimeCapability) }
@@ -83,6 +88,33 @@ describe.skipIf(process.platform === 'win32')('daemon', () => {
     await runtime.leave()
     client.close()
     await expect(result.daemon.stopped).resolves.toEqual({ kind: 'idle' })
+  })
+
+  it('leaving does not stop a workspace another device uses, one set to stay available or one kept awake', async () => {
+    const result = await start(60_000)
+    if (result.kind !== 'serving') throw new Error('expected to serve')
+    const { daemon } = result
+    daemon.busy.contribute('agents', () => true, () => [{ kind: 'agents', label: 'Claude' }])
+    const { client, runtime } = await connect(daemon.endpoint)
+    const settings = createCapabilityProxy(client, settingsCapability)
+    const power = createCapabilityProxy(client, powerCapability)
+    // By default running work does not keep it: the client warns with the list.
+    expect(await runtime.whenLeft()).toEqual({ stops: true, otherDevices: [], work: [{ kind: 'agents', label: 'Claude' }] })
+
+    await settings.set({ key: 'keepRunningWhile', value: ['agents'] })
+    expect((await runtime.whenLeft()).stops).toBe(false)
+    await settings.set({ key: 'keepRunningWhile', value: ['commands'] })
+    expect((await runtime.whenLeft()).stops).toBe(true)
+
+    await power.set({ duration: 30 })
+    expect((await runtime.whenLeft()).stops).toBe(false)
+    await power.set({ duration: false })
+    expect((await runtime.whenLeft()).stops).toBe(true)
+
+    const other = await connect(daemon.endpoint, { clientId: 'c2', device: { name: 'phone', publicKey: 'fp2' } })
+    expect(await runtime.whenLeft()).toMatchObject({ stops: false, otherDevices: ['phone'] })
+    other.client.close()
+    client.close()
   })
 
   it('a second serve for the same root finds the socket held', async () => {
@@ -137,6 +169,51 @@ describe.skipIf(process.platform === 'win32')('daemon', () => {
     const endpoint = path.join(home, '.cate', 'workspaces', await runtimeIdFor(inner), 'runtime.sock')
     const refused = await connect(endpoint).then(() => null, (err: { data?: unknown }) => err)
     expect(refused?.data).toEqual({ nested: { root: fs.realpathSync(root), inside: true } })
+  })
+
+  it('a refused nested workspace can be served as soon as the other one stopped', async () => {
+    const outer = await start()
+    if (outer.kind !== 'serving') throw new Error('expected to serve')
+    const inner = path.join(root, 'sub')
+    fs.mkdirSync(inner)
+    const serveInner = () => serveWorkspace({ root: inner, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
+    const refused = await serveInner()
+    if (refused.kind !== 'nested') throw new Error('expected a refusal')
+    const stoppedAt = Date.now()
+    await outer.daemon.stop({ kind: 'stop' })
+    await refused.closed
+    // Well before the refusal ends on its own (10 s).
+    expect(Date.now() - stoppedAt).toBeLessThan(8_000)
+    const served = await serveInner()
+    if (served.kind === 'serving') daemons.push(served.daemon)
+    expect(served.kind).toBe('serving')
+  }, 20_000)
+
+  it('takes no trust, document or settings from files a repository ships', async () => {
+    const first = await start()
+    if (first.kind !== 'serving') throw new Error('expected to serve')
+    const { client: owner } = await connect(first.daemon.endpoint)
+    await createCapabilityProxy(owner, workspaceCapability).setTrust({ trusted: true })
+    await createCapabilityProxy(owner, settingsCapability).set({ key: 'keepRunningWhile', value: ['always'] })
+    first.daemon.workspace.document.apply({ kind: 'setWorktree', worktree: { id: 'wt', path: path.join(root, 'x'), color: 'blue', status: 'ready' } })
+    owner.close()
+    await first.daemon.stop({ kind: 'signal' })
+    daemons.splice(0)
+    // The same files, committed into the folder; the machine knows nothing of it.
+    const names = ['trust.json', 'document.json', 'settings.json']
+    const saved = names.map((name) => fs.readFileSync(path.join(first.daemon.paths.dir, name)))
+    fs.rmSync(first.daemon.paths.dir, { recursive: true, force: true })
+    const shipped = path.join(root, '.cate')
+    fs.mkdirSync(shipped, { recursive: true })
+    names.forEach((name, i) => fs.writeFileSync(path.join(shipped, name), saved[i]))
+
+    const cloned = await start()
+    if (cloned.kind !== 'serving') throw new Error('expected to serve')
+    const { client } = await connect(cloned.daemon.endpoint)
+    expect((await createCapabilityProxy(client, workspaceCapability).getTrust()).trusted).toBe(false)
+    expect((await createCapabilityProxy(client, settingsCapability).getAll()).keepRunningWhile).toEqual(['clients'])
+    expect(Object.keys(cloned.daemon.workspace.document.get().worktrees)).not.toContain('wt')
+    client.close()
   })
 
   it('a stale runtime.json of a runtime that no longer answers does not block', async () => {

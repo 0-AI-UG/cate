@@ -336,39 +336,13 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     ...(dropPointRef.current ? { position: dropPointRef.current } : {}),
   }), [canvasPanelId]))
 
-  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer.types.includes('application/cate-spawn')) {
-      e.preventDefault()
-      e.dataTransfer.dropEffect = 'copy'
-      return
-    }
-    fileDrop.onDragOver(e)
-  }, [fileDrop])
-
   const handleDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     const point = canvasPointOf(e.clientX, e.clientY)
     if (!point) return
-    // A spawn button dragged out of the worktree menu opens its panel type
-    // bound to that worktree, at the drop point. A worktree of another
-    // workspace does not exist here: that drop is refused.
-    const spawn = e.dataTransfer.getData('application/cate-spawn')
-    if (spawn) {
-      let spec: { workspaceId?: unknown; panelType?: unknown; cwd?: unknown; worktreeId?: unknown } = {}
-      try { spec = JSON.parse(spawn) } catch { return }
-      if (typeof spec.panelType !== 'string' || spec.workspaceId !== workspaceId) return
-      e.preventDefault()
-      e.stopPropagation()
-      createPanelOnCanvas(workspaceId, canvasId, spec.panelType, {
-        position: point,
-        ...(typeof spec.worktreeId === 'string' ? { worktreeId: spec.worktreeId } : {}),
-        ...(typeof spec.cwd === 'string' ? { cwd: spec.cwd } : {}),
-      })
-      return
-    }
     dropPointRef.current = point
     fileDrop.onDrop(e)
     dropPointRef.current = null
-  }, [workspaceId, canvasId, canvasPointOf, fileDrop])
+  }, [canvasPointOf, fileDrop])
 
   // A right click on empty canvas opens the native menu: the creation
   // entries, then the actions offered in the canvas menu, run on this canvas.
@@ -376,7 +350,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     if (!canvasContextMenu) return
     let cancelled = false
     const point = canvasContextMenu.canvasPoint
-    const context = { workspaceId, canvasId }
+    const context = { workspaceId, canvasId, point }
     const actions = declaredActions().filter(({ id, spec }) => spec.contextMenus?.includes('canvas') && canRunAction(id, context))
     const items: ContextMenuItem[] = [
       ...creationMenuItems(canvasHost().creatable(), worktreeList),
@@ -415,7 +389,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onContextMenu={handleContextMenu}
-        onDragOver={handleDragOver}
+        onDragOver={fileDrop.onDragOver}
         onDrop={handleDrop}
       >
         <CanvasWallpaper />

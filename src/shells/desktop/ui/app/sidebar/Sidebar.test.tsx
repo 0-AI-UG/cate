@@ -88,6 +88,29 @@ describe('Sidebar', () => {
     expect(host.querySelector('[aria-label="Open Workspace…"]')).not.toBeNull()
   })
 
+  it('a workspace closed while it keeps running is listed in the background, and stops from there', async () => {
+    let running = [{ root: '/p/served', name: 'served' }]
+    const listeners = new Set<() => void>()
+    const background = {
+      getSnapshot: () => running,
+      subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
+      refresh: async () => {},
+      stop: vi.fn(async () => { running = []; for (const l of listeners) l(); return true }),
+    }
+    installClientApp({
+      runtimeUpdates: noRuntimeUpdates,
+      workspaces: list as unknown as WorkspaceList,
+      connections: { get: () => undefined, getSnapshot: () => [], subscribe: () => () => {} } as unknown as ClientApp['connections'],
+      background: background as unknown as ClientApp['background'],
+      version: '2.1.0',
+    })
+    act(() => root.render(<Sidebar />))
+    expect(host.querySelector('[data-background-workspaces]')?.textContent).toContain('served')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Stop served"]')!.click() })
+    expect(background.stop).toHaveBeenCalledExactlyOnceWith('/p/served', expect.any(Function))
+    expect(host.querySelector('[data-background-workspaces]')).toBeNull()
+  })
+
   it('lists local and paired workspaces together with remote location context', () => {
     act(() => root.render(<Sidebar />))
     expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(3)
@@ -122,6 +145,21 @@ describe('Sidebar', () => {
     type('')
     expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(3)
     expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('true')
+  })
+
+  it('lists workspaces in use apart from those not open', () => {
+    const connection = { workspaceId: 'local:/p/cate', state: { kind: 'connected' }, getState: () => connection.state, subscribe: () => () => {} }
+    installClientApp({
+      runtimeUpdates: noRuntimeUpdates,
+      workspaces: list as unknown as WorkspaceList,
+      connections: { get: (id: string) => (id === connection.workspaceId ? connection : undefined), getSnapshot: () => [connection], subscribe: () => () => {} } as unknown as ClientApp['connections'],
+      version: '2.1.0',
+    })
+    act(() => root.render(<Sidebar />))
+    const groupOf = (name: string) => rowOf(name).closest('[role="group"]')!.getAttribute('aria-label')
+    expect(groupOf('cate')).toBe('Workspaces')
+    expect(groupOf('site')).toBe('Not open')
+    expect(groupOf('Shared')).toBe('Not open')
   })
 
   it('reorders a paired workspace across local workspaces', () => {
@@ -194,24 +232,22 @@ describe('Sidebar', () => {
 
   it('shows buttons only for registered overlay views', () => {
     act(() => root.render(<Sidebar />))
-    expect(host.querySelector('[aria-label="Skills"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Usage"]')).toBeNull()
   })
 
-  it('opens Skills from the first sidebar footer button', () => {
-    const unregister = registerOverlay('skills', () => null)
+  it('opens Repository from the first sidebar footer button', () => {
     const unregisterRepository = registerOverlay('pullRequests', () => null)
     const unregisterUsage = registerOverlay('usage', () => null)
     try {
       act(() => root.render(<Sidebar />))
-      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Skills"], [aria-label="Repository"], [aria-label="Usage"], [aria-label="Settings"]')
-      expect([...buttons].map((button) => button.ariaLabel)).toEqual(['Skills', 'Repository', 'Usage', 'Settings'])
+      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Repository"], [aria-label="Usage"], [aria-label="Settings"]')
+      expect([...buttons].map((button) => button.ariaLabel)).toEqual(['Repository', 'Usage', 'Settings'])
       act(() => buttons[0].click())
-      expect(useUIStore.getState().overlay).toEqual({ view: 'skills' })
+      expect(useUIStore.getState().overlay).toEqual({ view: 'pullRequests' })
     } finally {
       act(() => {
         unregisterUsage()
         unregisterRepository()
-        unregister()
       })
     }
   })

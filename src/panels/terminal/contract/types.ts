@@ -1,4 +1,4 @@
-// The terminal panel's session channel: snapshot and ops (architecture 11.3).
+// The terminal panel's session channel: snapshot and ops.
 // Output bytes do not travel on this channel: a view attaches to the terminal
 // service's `process.attach` with the snapshot's `ptyId` (see session.ts).
 

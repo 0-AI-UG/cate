@@ -1,8 +1,8 @@
 // The agent's status line inside the composer, based on the desktop's terminal
-// status line (`AgentStatusLine.tsx`): the panels connected to the agent's
-// panel and those they lead to (a menu lists them; each opens, and one the
-// panel connects to directly disconnects) and how their context
-// goes with its prompts and why its status does not reach Cate (a tap
+// status line (`AgentStatusLine.tsx`): the panels, notes and skills whose context
+// flows to the agent's panel and the panels its own flows to (a menu lists
+// them; a panel opens, and one with a line of its own disconnects), how that
+// context goes with its prompts, and why its status does not reach Cate (a tap
 // explains). Everything comes from the core. The
 // desktop's "insert reference" pastes into the terminal view under the line;
 // the chat has none open, so it is not offered here.
@@ -18,32 +18,45 @@ struct AgentStatusLine: View {
     @State private var explaining: AgentHooks?
 
     var body: some View {
-        let connected = connectedPanels
+        let connected = panel.connected
+        let receivers = panel.flowsTo.compactMap(other)
+        let count = connected.count + receivers.count
         HStack(spacing: 10) {
-            if !connected.isEmpty {
+            if count > 0 {
                 Menu {
-                    ForEach(connected) { other in
-                        Menu {
-                            Button("Open Panel", systemImage: "arrow.up.right") {
-                                navigate(PanelRoute(workspaceId: workspaceId, panelId: other.id))
-                            }
-                            if panel.connectsTo.contains(other.id) {
-                                Divider()
-                                Button("Disconnect", systemImage: "link.badge.minus", role: .destructive) {
-                                    disconnect(other)
+                    if !connected.isEmpty {
+                        Section("Context from") {
+                            ForEach(connected) { source in
+                                let from = source.end.kind == "panel" ? other(source.end.id) : nil
+                                Menu {
+                                    if let from { open(from) }
+                                    if source.direct {
+                                        Button("Disconnect", systemImage: "link.badge.minus", role: .destructive) {
+                                            disconnect(source.end)
+                                        }
+                                    }
+                                } label: {
+                                    Label(source.title, systemImage: from.map { PanelIcon.symbol($0.icon) } ?? (source.end.kind == "skill" ? "puzzlepiece.extension" : "note.text"))
                                 }
                             }
-                        } label: {
-                            Label(other.title, systemImage: PanelIcon.symbol(other.icon))
+                        }
+                    }
+                    if !receivers.isEmpty {
+                        Section("Flows to") {
+                            ForEach(receivers) { receiver in
+                                Menu { open(receiver) } label: {
+                                    Label(receiver.title, systemImage: PanelIcon.symbol(receiver.icon))
+                                }
+                            }
                         }
                     }
                 } label: {
                     ViewThatFits(in: .horizontal) {
-                        Label("\(connected.count) connected", systemImage: "link")
-                        Label("\(connected.count)", systemImage: "link")
+                        Label("\(count) connected", systemImage: "link")
+                        Label("\(count)", systemImage: "link")
                     }
                 }
-                .accessibilityLabel("\(connected.count) connected panels")
+                .accessibilityLabel("\(count) connections")
                 Menu {
                     Picker("Send Context", selection: Binding(get: { panel.contextMode }, set: setMode)) {
                         ForEach(core.contextModes, id: \.mode) { Text($0.label).tag($0.mode) }
@@ -75,15 +88,19 @@ struct AgentStatusLine: View {
         }
     }
 
-    /// The panels of the relation graph, in walk order.
-    private var connectedPanels: [Panel] {
-        let panels = core.workspace(workspaceId)?.panels ?? []
-        return panel.connected.compactMap { id in panels.first { $0.id == id } }
+    private func other(_ id: String) -> Panel? {
+        core.workspace(workspaceId)?.panels?.first { $0.id == id }
     }
 
-    /// Removes every relation between the agent's panel and `other`.
-    private func disconnect(_ other: Panel) {
-        let params: [String: Any] = ["workspaceId": workspaceId, "panelId": panel.id, "otherId": other.id]
+    private func open(_ other: Panel) -> some View {
+        Button("Open Panel", systemImage: "arrow.up.right") {
+            navigate(PanelRoute(workspaceId: workspaceId, panelId: other.id))
+        }
+    }
+
+    /// Removes the line from `source` to the agent's panel.
+    private func disconnect(_ source: RelationEnd) {
+        let params: [String: Any] = ["workspaceId": workspaceId, "panelId": panel.id, "source": source.params]
         Task { _ = try? await core.call("relations.disconnect", params, as: Bool.self) }
     }
 

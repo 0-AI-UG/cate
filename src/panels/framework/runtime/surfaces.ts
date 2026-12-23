@@ -1,4 +1,4 @@
-// The driving client (architecture 10.2): the runtime cannot call a client,
+// The driving client: the runtime cannot call a client,
 // so clients with a surface feature (`webview`, `pageDriver`) subscribe to
 // `surface.requests` and answer each request with `surface.reply`. A page
 // operation needs one feature (the panel definition says which); it runs on

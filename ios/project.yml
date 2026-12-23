@@ -1,4 +1,4 @@
-# The iOS shell (architecture 15, `shells/mobile`): a SwiftUI app over the
+# The iOS shell (`shells/mobile`): a SwiftUI app over the
 # client core, which runs headless in a hidden web view. Generate the Xcode
 # project with `xcodegen generate`; Cate.xcodeproj is not checked in.
 
@@ -93,11 +93,11 @@ targets:
           - CFBundleURLName: com.cate.pair
             CFBundleURLSchemes:
               - cate
-        # Same network: the LAN WebSocket and mDNS `_cate._tcp` (7.5).
+        # Same network: the LAN WebSocket and mDNS `_cate._tcp`.
         NSLocalNetworkUsageDescription: Cate connects to workspaces running on computers on your network.
         NSBonjourServices:
           - _cate._tcp
-        # Runtimes speak plain ws:// on the LAN; Noise secures every frame (7.6).
+        # Runtimes speak plain ws:// on the LAN; Noise secures every frame.
         # Browser panels load any page the session names, http:// included.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

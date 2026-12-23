@@ -1,7 +1,7 @@
-// The editor session (architecture 11.3): binds its panel to the open buffer
+// The editor session: binds its panel to the open buffer
 // of one file and owns everything around it: save and Save As, conflicts,
 // a conflict's shared diff, following a renamed file, and sharing with an agent
-// (connected editors, docs/connected-editors.md). The text itself is the
+// (connected editors). The text itself is the
 // buffer's Yjs document; views attach to it through `file.buffer`.
 
 import { randomUUID } from 'node:crypto'

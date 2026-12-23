@@ -80,6 +80,7 @@ export function relationsEnabled(workspaceId: string): boolean {
 }
 
 const EMPTY_PANELS: WorkspaceDocument['panels'] = {}
+const EMPTY_CANVASES: WorkspaceDocument['canvases'] = {}
 const EMPTY_RELATIONS: WorkspaceDocument['relations'] = {}
 
 /** Subscribes to a workspace's document and to documents and hosts coming
@@ -115,6 +116,10 @@ export function useRelationPanels(workspaceId: string): WorkspaceDocument['panel
 
 export function useRelationMap(workspaceId: string): WorkspaceDocument['relations'] {
   return useDocumentValue(workspaceId, (doc) => doc?.relations ?? EMPTY_RELATIONS)
+}
+
+export function useRelationCanvases(workspaceId: string): WorkspaceDocument['canvases'] {
+  return useDocumentValue(workspaceId, (doc) => doc?.canvases ?? EMPTY_CANVASES)
 }
 
 export function useRelationsEnabled(workspaceId: string): boolean {

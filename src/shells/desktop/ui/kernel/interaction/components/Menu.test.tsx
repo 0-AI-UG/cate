@@ -151,6 +151,41 @@ describe('a menu\'s focus', () => {
   })
 })
 
+describe('a press in a menu', () => {
+  const pressOn = (element: Element) => {
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    act(() => { element.dispatchEvent(event) })
+    return event.defaultPrevented
+  }
+  it('keeps the keys on the list, except on fields and things to drag', () => {
+    const field = { current: null as HTMLInputElement | null }
+    act(() => root.render(
+      <MenuList
+        label="Test"
+        onPick={vi.fn()}
+        typeInto={field}
+        header={<input ref={(element) => { field.current = element }} data-list-field="" />}
+        entries={[{ type: 'custom', key: 'zoom', node: <><button>+</button><span draggable>drag</span><input aria-label="Other" /></> }, { id: 'a', label: 'Alpha' }]}
+        tail={[{ id: 'back', label: 'Back' }]}
+      />,
+    ))
+    const list = host.querySelector<HTMLElement>('[role="menu"]')!
+    const plus = [...host.querySelectorAll('button')].find((b) => b.textContent === '+')!
+    // Focus lost to the page comes back with the press.
+    list.blur()
+    expect(pressOn(plus)).toBe(true)
+    expect(document.activeElement).toBe(list)
+    expect(pressOn(host.querySelector('[draggable]')!)).toBe(false)
+    expect(pressOn(host.querySelector('[aria-label="Other"]')!)).toBe(false)
+    // The list's own search keeps the typing.
+    act(() => field.current!.focus())
+    expect(pressOn(plus)).toBe(true)
+    expect(document.activeElement).toBe(field.current)
+    // The tail's rows are rows like the others.
+    expect([...host.querySelectorAll('[data-list-row]')].map((e) => e.textContent)).toEqual(['Alpha', 'Back'])
+  })
+})
+
 describe('MenuButton', () => {
   const render = (props: Partial<Parameters<typeof MenuButton>[0]> = {}) => {
     act(() => root.render(<>

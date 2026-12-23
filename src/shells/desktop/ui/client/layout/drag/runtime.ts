@@ -4,6 +4,7 @@
 
 import {
   INITIAL_RUNTIME_STATE,
+  type NewThingDrop,
   type DragEffect,
   type DragEvent,
   type DragState,
@@ -11,6 +12,11 @@ import {
 } from './types'
 
 export const initial: RuntimeState = INITIAL_RUNTIME_STATE
+
+/** Where a new thing in flight would land; null off a canvas. */
+export function newThingDrop({ target, cursor }: DragState): NewThingDrop | null {
+  return target?.kind === 'canvas-add' && cursor ? { canvasId: target.canvasId, origin: target.origin, client: cursor.client } : null
+}
 
 /** Pure reducer. Returns a new RuntimeState whose `effects` are the effects
  *  produced by this single step. Callers must drain `.effects` between calls
@@ -90,7 +96,10 @@ export function reduce(prev: RuntimeState, event: DragEvent): RuntimeState {
       }
       const effects: DragEffect[] = []
       const { source, target, panel } = prev.state
-      if (target && source && panel) {
+      if (source?.origin.kind === 'new') {
+        const at = newThingDrop(prev.state)
+        if (at) effects.push({ kind: 'create', thing: source.origin.thing, at })
+      } else if (target && source && panel) {
         effects.push({ kind: 'commit', source, target, panel })
       } else if (prev.crossWindowActive && prev.state.crossWindow) {
         effects.push({ kind: 'cross-window-cancel', drag: prev.state.crossWindow })

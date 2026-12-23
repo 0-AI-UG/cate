@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Rect } from '@workspace/canvas/contract'
 import {
   panelConnectionAnchor,
-  panelConnectionMidpoint,
+  panelConnectionCurve,
   panelConnectionPath,
   panelPlacementAtConnectionEnd,
 } from './connections'
@@ -43,12 +43,12 @@ describe('panelConnectionPath', () => {
   })
 
   it('positions horizontal UI at the midpoint of the rendered curve', () => {
-    expect(panelConnectionMidpoint(rect(0, 0), rect(300, 0))).toEqual({ x: 200, y: 40 })
+    expect(panelConnectionCurve(rect(0, 0), rect(300, 0))?.midpoint).toEqual({ x: 200, y: 40 })
   })
 
   it('routes the curve through a moved relationship waypoint', () => {
     const waypoint = { x: 180, y: 140 }
-    expect(panelConnectionMidpoint(rect(0, 0), rect(300, 0), undefined, undefined, waypoint)).toEqual(waypoint)
+    expect(panelConnectionCurve(rect(0, 0), rect(300, 0), undefined, undefined, waypoint)?.midpoint).toEqual(waypoint)
     expect(panelConnectionPath(rect(0, 0), rect(300, 0), undefined, undefined, waypoint))
       .toContain(', 180 140 C ')
   })

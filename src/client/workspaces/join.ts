@@ -1,4 +1,4 @@
-// Joining a workspace on another device (7.7, 13.2): read the scanned link or
+// Joining a workspace on another device: read the scanned link or
 // typed code, let the shell reach the runtime and pair where the device key
 // lives (the proofs bind the one-time secret to that encrypted session), then
 // record the workspace. Afterwards the device reconnects by key.

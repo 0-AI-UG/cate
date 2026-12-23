@@ -1,4 +1,4 @@
-// The `tunnel` host capability (architecture 7.9): a TCP connection to a
+// The `tunnel` host capability: a TCP connection to a
 // loopback port of the runtime's machine as a flow-controlled byte stream. It
 // backs loopback routing and never connects to another host.
 

@@ -4,17 +4,16 @@
 // on a narrow one.
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
 import { Hand, Map as MapTrifold, Minus, MousePointer2 as Cursor, Plus } from 'lucide-react'
-import { AttachedFlyout, FloatingLayer, Icon, Tooltip, useHoverIntent } from '../../../kernel/interaction'
+import { ActionBar, ActionBarFlyout, Icon, Tooltip, useActionBarFlyout } from '../../../kernel/interaction'
 import { isIconName } from '@kernel/interaction/contract'
 import { newPanelActionId } from '@client/host'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
 import { canvasHost } from './ports'
 import { createPanelOnCanvas } from './actions'
-import { canvasViewFor } from './registry'
+import { beginNewPanelDrag } from './newPanelDrag'
 import { cornerFromPoint } from './parts/corners'
-import { canvasAtPoint, canvasContainerFor } from './parts/dom'
+import { canvasContainerFor } from './parts/dom'
 import { useCanvasView, useCanvasViewStore } from './context'
 import { CanvasToolbarButton } from './CanvasToolbarButton'
 import { canvasToolbarItems, spawnFlyoutFor, subscribeCanvasToolbarItems, subscribeSpawnFlyouts, type CanvasToolbarItem } from './toolbarItems'
@@ -24,7 +23,6 @@ import { ZOOM_STEP } from './constants'
 import Minimap from './Minimap'
 import { KeepAwakeButton } from './KeepAwakeButton'
 import { ScreenshotsButton } from './ScreenshotsButton'
-import { originCentredOn } from '@workspace/canvas/contract'
 
 interface CanvasToolbarProps {
   workspaceId: string
@@ -41,7 +39,7 @@ function DefinitionIcon({ definition, size }: { definition: AnyPanelDefinition; 
 }
 
 // A new-panel button with drag-to-place: a click opens the placement picker,
-// a drag onto a canvas drops the panel centred on the cursor. Resting on it
+// a drag onto a canvas drops the panel there. Resting on it
 // shows the type's spawn flyout, when a module registered one.
 function SpawnButton({ definition, workspaceId, canvasId, placement }: {
   definition: AnyPanelDefinition
@@ -49,129 +47,32 @@ function SpawnButton({ definition, workspaceId, canvasId, placement }: {
   canvasId: string
   placement: 'top' | 'right'
 }): React.ReactElement {
-  const store = useCanvasViewStore()
-  const [ghost, setGhost] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
-  const justDragged = useRef(false)
-  const size = definition.defaultSize
   const flyout = useSyncExternalStore(subscribeSpawnFlyouts, () => spawnFlyoutFor(definition.type))
-  const wrapperRef = useRef<HTMLDivElement>(null)
-  const [flyoutAnchor, setFlyoutAnchor] = useState<DOMRect | null>(null)
   const [flyoutShown, setFlyoutShown] = useState(false)
-  // On the horizontal toolbar the flyout is a card that slides out of the bar
-  // above the button; on the compact column it floats to the left.
-  const attached = !!flyout && placement === 'top'
-
-  const hover = useHoverIntent({
-    enabled: !!flyout,
-    open: () => setFlyoutAnchor((anchor) => anchor ?? wrapperRef.current?.getBoundingClientRect() ?? null),
-    close: () => closeFlyout(),
-  })
-  const closeFlyout = () => {
-    hover.cancel()
-    setFlyoutAnchor(null)
-    setFlyoutShown(false)
-  }
-
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0) return
-    closeFlyout()
-    const startX = e.clientX
-    const startY = e.clientY
-    let moved = false
-    const onMove = (ev: MouseEvent) => {
-      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return
-      moved = true
-      const zoom = store.getState().zoomLevel
-      const w = size.width * zoom
-      const h = size.height * zoom
-      setGhost({ x: ev.clientX - w / 2, y: ev.clientY - h / 2, w, h })
-    }
-    const onUp = (ev: MouseEvent) => {
-      window.removeEventListener('mousemove', onMove, true)
-      window.removeEventListener('mouseup', onUp, true)
-      setGhost(null)
-      if (!moved) return
-      justDragged.current = true
-      const hit = canvasAtPoint(ev.clientX, ev.clientY)
-      if (!hit || hit.workspaceId !== workspaceId) return
-      // Drop onto the canvas under the cursor, which may not be this one.
-      const target = canvasViewFor(hit.workspaceId, hit.canvasId)
-      if (!target) return
-      const center = target.getState().viewToCanvas({ x: ev.clientX - hit.rect.left, y: ev.clientY - hit.rect.top })
-      createPanelOnCanvas(workspaceId, hit.canvasId, definition.type, {
-        position: originCentredOn(center, size),
-      })
-    }
-    window.addEventListener('mousemove', onMove, true)
-    window.addEventListener('mouseup', onUp, true)
-  }
+  const menu = useActionBarFlyout({ enabled: !!flyout })
 
   return (
-    <div
-      ref={wrapperRef}
-      className="flex shrink-0 items-center rounded-md"
-      onMouseEnter={hover.enter}
-      onMouseLeave={hover.leave}
-    >
+    <div {...menu.trigger} className="flex shrink-0 items-center rounded-md">
       <CanvasToolbarButton
         onClick={() => {
-          closeFlyout()
-          if (justDragged.current) { justDragged.current = false; return }
+          menu.close()
           createPanelOnCanvas(workspaceId, canvasId, definition.type)
         }}
-        onMouseDown={definition.canLiveOnCanvas ? handleMouseDown : undefined}
+        onMouseDown={(e) => { menu.close(); beginNewPanelDrag(e, workspaceId, canvasId, definition.type) }}
         action={newPanelActionId(definition.type)}
         label={`New ${definition.label.toLowerCase()}`}
         tooltipPlacement={placement}
-        tooltipSuppressed={!!flyoutAnchor && flyoutShown}
+        tooltipSuppressed={menu.open && flyoutShown}
       >
         <DefinitionIcon definition={definition} size={16} />
       </CanvasToolbarButton>
-      {attached && flyout && (
-        <AttachedFlyout
-          bar={wrapperRef.current?.closest<HTMLElement>('[data-toolbar-card]') ?? wrapperRef.current}
-          open={!!flyoutAnchor}
-          onMouseEnter={hover.cancel}
-          onMouseLeave={hover.leave}
-          className="flex justify-center p-1"
-        >
-          <flyout.Component workspaceId={workspaceId} canvasId={canvasId} side="right" onClose={closeFlyout} onShown={setFlyoutShown} />
-        </AttachedFlyout>
-      )}
-      {flyout && !attached && flyoutAnchor && (
-        <FloatingLayer
-          zIndex={90}
-          style={{ right: window.innerWidth - flyoutAnchor.left, bottom: window.innerHeight - flyoutAnchor.bottom, paddingRight: 10 }}
-          onMouseEnter={hover.cancel}
-          onMouseLeave={hover.leave}
-        >
-          <flyout.Component workspaceId={workspaceId} canvasId={canvasId} side="left" onClose={closeFlyout} onShown={setFlyoutShown} />
-        </FloatingLayer>
-      )}
-      {ghost && createPortal(
-        <div
-          style={{
-            position: 'fixed',
-            left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h,
-            borderRadius: 8,
-            border: '1.5px solid var(--drop-outline)',
-            background: 'var(--drop-fill)',
-            boxShadow: '0 12px 32px rgba(0,0,0,0.4)',
-            pointerEvents: 'none',
-            zIndex: 2147483000,
-            overflow: 'hidden',
-          }}
-        >
-          <div style={{
-            height: 22, background: 'var(--drop-fill)',
-            display: 'flex', alignItems: 'center', gap: 6, padding: '0 8px',
-            color: 'var(--text-primary)', fontSize: 11, fontWeight: 600,
-            fontFamily: 'var(--font-sans)',
-          }}>
-            <DefinitionIcon definition={definition} size={12} /> {definition.label}
+      {flyout && (
+        <ActionBarFlyout flyout={menu} bare>
+          {/* An inline row in the bar's card; a column of its own beside it. */}
+          <div className={menu.vertical ? undefined : 'flex justify-center p-1'}>
+            <flyout.Component workspaceId={workspaceId} canvasId={canvasId} side={menu.vertical ? 'left' : 'right'} onClose={menu.close} onShown={setFlyoutShown} />
           </div>
-        </div>,
-        document.body,
+        </ActionBarFlyout>
       )}
     </div>
   )
@@ -261,12 +162,11 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
   useCanvasToolbarAction('toggleCanvasToolbar', canvasPanelId, () => {
     if (!isHorizontal) setPinned((value) => !value)
   })
-  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({})
-  const expanded = pinned || Object.values(openMenus).some(Boolean)
+  const [popupOpen, setPopupOpen] = useState(false)
+  const expanded = pinned || popupOpen
   const ToolIcon = activeTool === 'hand' ? Hand : Cursor
 
   const place: 'top' | 'right' = isHorizontal ? 'top' : 'right'
-  const menuSide: 'up' | 'right' = isHorizontal ? 'up' : 'right'
   const divider = <div className={isHorizontal ? 'w-px h-3 bg-surface-5 mx-0.5 shrink-0' : 'h-px w-4 bg-surface-5 my-0.5'} />
   const renderItems = (group: CanvasToolbarItem['group']) => extraItems
     .filter((item) => item.group === group)
@@ -277,8 +177,6 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
         canvasId={canvasId}
         canvasPanelId={canvasPanelId}
         tooltipPlacement={place}
-        menuSide={menuSide}
-        onOpenChange={(open) => setOpenMenus((current) => ({ ...current, [item.id]: open }))}
       />
     ))
 
@@ -356,16 +254,16 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
     <>
       {isHorizontal ? (
         <div className="absolute inset-x-0 z-50 flex justify-center pointer-events-none" style={{ bottom: CONTROLS_BOTTOM }}>
-          <div
-            ref={horizontalCardRef}
+          <ActionBar
+            cardRef={horizontalCardRef}
             data-onboarding="toolbar"
-            data-toolbar-card
-            className="relative shrink-0 w-max pointer-events-auto rounded-xl bg-surface-1 bar-outline"
+            onOpenChange={setPopupOpen}
+            className="relative shrink-0 w-max pointer-events-auto"
           >
             <div className="flex flex-nowrap items-center gap-0.5 p-1">
               {items}
             </div>
-          </div>
+          </ActionBar>
         </div>
       ) : (
         <div className="absolute z-50 pointer-events-none" style={{ right: bottomRightInset, bottom: CONTROLS_BOTTOM }}>
@@ -384,13 +282,14 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
                 transition: 'opacity 160ms ease, transform 160ms cubic-bezier(0.16,1,0.3,1)',
               }}
             >
-              <div
-                data-toolbar-card
-                className="rounded-xl bg-surface-1 bar-outline flex flex-col-reverse items-center gap-px p-0.5"
+              <ActionBar
+                vertical
+                onOpenChange={setPopupOpen}
+                className="flex flex-col-reverse items-center gap-px p-0.5"
                 style={{ maxHeight: 'calc(100vh - 100px)', overflowY: 'auto' }}
               >
                 {items}
-              </div>
+              </ActionBar>
             </div>
             <Tooltip action="toggleCanvasToolbar" label={pinned ? 'Collapse toolbar' : 'Expand toolbar'} placement="left">
               <button

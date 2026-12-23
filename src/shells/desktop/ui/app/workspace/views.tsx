@@ -1,5 +1,5 @@
 // The workspace views the client registers into the slots other modules own:
-// the application overlays (skills, repository, usage), panel title
+// the application overlays (repository, usage), panel title
 // decorations, the tab's worktree switch, the tab bar's relation grip, canvas
 // toolbar items and spawn flyouts, the canvas and relation slots.
 
@@ -11,9 +11,12 @@ import type { AgentId } from '@services/agents/contract'
 import { pasteIntoPanel, registerPanelDecorations } from '../../client/host'
 import { registerTabAccessory } from '../../client/layout/dock'
 import {
+  beginNewPanelDrag,
+  beginSkillDrag,
   CanvasToolbarButton,
   canvasViewFor,
   inheritedCheckout,
+  openFileOnCanvas,
   placeOnCanvas,
   registerCanvasToolbarItem,
   registerSpawnFlyout,
@@ -23,7 +26,7 @@ import {
   type SpawnFlyoutProps,
 } from '../../client/layout/canvas'
 import { AgentSpawnFlyout, UsageOverview, agentContextPreview, useAgentContextTransport, useAgentPanelDecorations } from '../../services/agents'
-import { SkillsDialog } from '../../workspace/skills'
+import { SkillsToolbarMenu } from '../../workspace/skills'
 import { useWorkspaceList } from '../../client/workspaces'
 import { clientApp } from '../app'
 import {
@@ -43,10 +46,6 @@ import { registerOverlay, type OverlayViewProps } from '../overlays'
 import { useUIStore } from '../state/uiStore'
 
 // --- Overlays --------------------------------------------------------------------
-
-function SkillsOverlay({ workspaceId, onClose }: OverlayViewProps) {
-  return <SkillsDialog workspaceId={workspaceId} onClose={onClose} />
-}
 
 function RepositoryOverlay({ workspaceId, section, onClose }: OverlayViewProps) {
   const [tab, setTab] = useState<RepositoryTab>('changes')
@@ -107,16 +106,33 @@ function useShortcutTrigger(action: CanvasToolbarAction, canvasPanelId: string) 
   return box
 }
 
-function WorktreeToolbarItem({ canvasPanelId, menuSide, tooltipPlacement, onOpenChange }: CanvasToolbarItemProps) {
+function WorktreeToolbarItem({ workspaceId, canvasId, canvasPanelId, tooltipPlacement }: CanvasToolbarItemProps) {
   const box = useShortcutTrigger('openWorktreeMenu', canvasPanelId)
   return (
     <span ref={box} className="contents">
     <WorktreeToolbarMenu
       canvasPanelId={canvasPanelId}
-      menuSide={menuSide}
-      onOpenChange={onOpenChange}
-      renderTrigger={({ ref, onClick, active, icon }) => (
-        <CanvasToolbarButton ref={ref} onClick={onClick} active={active} label="Worktrees" tooltipPlacement={tooltipPlacement}>
+      onDragPanel={(e, type, wt) => beginNewPanelDrag(e, workspaceId, canvasId, type, { cwd: wt.path, worktreeId: wt.id })}
+      renderTrigger={({ onClick, active, icon }) => (
+        <CanvasToolbarButton onClick={onClick} active={active} label="Worktrees" tooltipPlacement={tooltipPlacement}>
+          {icon}
+        </CanvasToolbarButton>
+      )}
+    />
+    </span>
+  )
+}
+
+function SkillsToolbarItem({ workspaceId, canvasId, canvasPanelId, tooltipPlacement }: CanvasToolbarItemProps) {
+  const box = useShortcutTrigger('openSkillsMenu', canvasPanelId)
+  return (
+    <span ref={box} className="contents">
+    <SkillsToolbarMenu
+      workspaceId={workspaceId}
+      onOpenFile={(path) => openFileOnCanvas(workspaceId, canvasId, path)}
+      onDragSkill={(e, skill) => beginSkillDrag(e, workspaceId, canvasId, skill)}
+      renderTrigger={({ onClick, active, icon }) => (
+        <CanvasToolbarButton onClick={onClick} active={active} label="Skills" tooltipPlacement={tooltipPlacement}>
           {icon}
         </CanvasToolbarButton>
       )}
@@ -160,12 +176,12 @@ export function registerWorkspaceViews(): () => void {
   })
   const agentHost = agentHostType()
   const stops = [
-    registerOverlay('skills', SkillsOverlay),
     registerOverlay('pullRequests', RepositoryOverlay),
     registerOverlay('usage', UsageOverlay),
     registerPanelDecorations(useAgentPanelDecorations),
     registerTabAccessory(WorktreeSwitch),
     registerCanvasToolbarItem({ id: 'worktrees', group: 'tools', order: 10, Component: WorktreeToolbarItem }),
+    registerCanvasToolbarItem({ id: 'skills', group: 'tools', order: 20, Component: SkillsToolbarItem }),
     ...(agentHost ? [registerSpawnFlyout({ panelType: agentHost, Component: AgentTerminalFlyout })] : []),
   ]
   return () => {

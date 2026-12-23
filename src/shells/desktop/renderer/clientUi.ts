@@ -1,7 +1,7 @@
 // The desktop ClientUi: in-app message boxes and OS actions over the desktop
 // IPC, settings through this window's overlay, and the portable in-app save
 // dialog. Methods tied to a feature are installed only when the
-// window declares it (12.2 rule 5).
+// window declares it.
 
 import type { ClientFeature } from '@kernel/rpc/contract'
 import type { ClientUi } from '@kernel/interaction/contract'
@@ -88,6 +88,21 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
         cancelId: 2,
       })
       return response === 0 ? 'move' : response === 1 ? 'delete' : 'cancel'
+    },
+    async confirmRemoveArea({ title, panels, items }) {
+      const held = [
+        ...(panels ? [plural(panels, 'panel', 'panels')] : []),
+        ...(items ? [plural(items, 'note, skill or area', 'notes, skills and areas')] : []),
+      ].join(' and ')
+      const response = await ask({
+        type: 'warning',
+        message: `Delete the area “${title || 'Untitled'}”?`,
+        detail: `It holds ${held}.`,
+        buttons: ['Delete Area Only', 'Delete Area and Everything in It', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+      })
+      return response === 0 ? 'area' : response === 1 ? 'contents' : 'cancel'
     },
     pickSavePath: showSavePathDialog,
     async confirmImportEntries({ count, destName }) {

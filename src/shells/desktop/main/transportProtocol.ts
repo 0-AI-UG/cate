@@ -1,4 +1,4 @@
-// The messages between main and the transport process (architecture 15).
+// The messages between main and the transport process.
 // Calls go both ways: main asks the transport process to dial or pair; the
 // transport process asks main for what only main does (start a local runtime,
 // install on a machine, known-runtimes.json, withdrawing ssh prompts). A dial

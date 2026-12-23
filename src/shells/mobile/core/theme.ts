@@ -1,4 +1,4 @@
-// The active theme for the app (architecture 15): this device's Appearance
+// The active theme for the app: this device's Appearance
 // settings (`activeThemeId`, default Graphite) resolved as every client
 // resolves them (`resolveTheme`), with the app's light or dark appearance
 // standing in for the OS preference when the selection follows the system.
@@ -6,6 +6,7 @@
 // parser.
 
 import { TERMINAL_ANSI_KEYS, mergeThemeApp, resolveTheme, type Theme } from '@kernel/interaction/contract'
+import { worktreePalette } from '@workspace/repository/contract'
 import type { MobileTheme } from '../contract'
 import type { MobileClient } from './boot'
 
@@ -59,6 +60,10 @@ export function mobileThemeOf(theme: Theme): MobileTheme {
       ['selectionBackground', terminal.selectionBackground],
     ]),
     ansi: ansiOf(TERMINAL_ANSI_KEYS.map((key) => terminal[key])),
+    palette: worktreePalette(theme).flatMap(({ key, color }) => {
+      const hex = colorHex(color)
+      return hex ? [{ key, color: hex }] : []
+    }),
   }
 }
 

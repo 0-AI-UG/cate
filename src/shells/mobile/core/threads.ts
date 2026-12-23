@@ -1,4 +1,4 @@
-// Threads for the app's home (architecture 12.5): the agents of every
+// Threads for the app's home: the agents of every
 // connected workspace that wait on the person, built as every shell builds
 // them (`workspaceThreads`, `mergeThreads`), with the one warning for agents that
 // report no status, filtered by the home's search (`matchesSearch`, which also

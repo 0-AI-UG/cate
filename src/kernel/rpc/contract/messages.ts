@@ -1,4 +1,4 @@
-// Messages of the runtime protocol (architecture 7.8). Parameters are named
+// Messages of the runtime protocol. Parameters are named
 // objects, never positional arrays. A stream is a `req` whose method names a
 // declared stream: its events arrive as `evt` (and binary chunks) keyed by the
 // request id, and its `res` ends it.
@@ -9,7 +9,7 @@ export interface DeviceInfo {
   name: string
   /** The device's hex X25519 public key; '' for a connection that is no
    *  device (`cate serve`). Checked against the handshake on network
-   *  transports; the local socket's door is the machine's user (7.5). */
+   *  transports; the local socket's door is the machine's user. */
   publicKey: string
 }
 
@@ -30,7 +30,7 @@ export interface HelloMessage {
   t: 'hello'
   /** App or daemon release version, for diagnostics and updates. */
   version: string
-  /** Peers connect only when their compatibility versions match (7.10). */
+  /** Peers connect only when their compatibility versions match. */
   compatibilityVersion: number
   /** Runtime only: the build it runs (version plus a source hash). */
   build?: string

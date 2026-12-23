@@ -134,6 +134,11 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     expect(info.clients.map((c) => c.device.name)).toContain('phone')
   }, 30_000)
 
+  it('sharing through Cate Connect also serves the same network', async () => {
+    const daemon = await daemonOn(await standIn())
+    expect(daemon.network.endpoints()).toMatchObject({ sameNetwork: { port: expect.any(Number) }, cateConnect: { url: expect.any(String) } })
+  })
+
   it('forwards an agent notification to a registered device, sealed for it', async () => {
     const service = await standIn({ push: () => 'sent' })
     const daemon = await daemonOn(service)

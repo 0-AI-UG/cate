@@ -1,4 +1,4 @@
-// The client view of one canvas (architecture 5, 13.5): the document's nodes
+// The client view of one canvas: the document's nodes
 // with this client's z-order, pins, animation state and gesture previews laid
 // over them, plus viewport, zoom, selection, snap guides, the marquee and the
 // pending panel target. The selection is client state's (one per canvas):
@@ -16,7 +16,7 @@ import {
   autoLayout as autoLayoutRects,
   boundingRect,
   canvasToView as canvasToViewPoint,
-  findFreePosition,
+  newNodeRect,
   findNodeInDirection,
   nudgeToFree,
   planPlacement,
@@ -24,6 +24,7 @@ import {
   stackRects,
   tidyGridRects,
   viewToCanvas as viewToCanvasPoint,
+  type CanvasSpace,
   type Direction,
   type NodeRect,
   type PlacementCandidate,
@@ -34,6 +35,8 @@ import {
 } from '@workspace/canvas/contract'
 import type { CanvasModel } from '@workspace/document/contract'
 import {
+  canvasItems,
+  canvasSpace,
   dockPanels,
   type DocBatch,
   type DocChange,
@@ -561,6 +564,11 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       for (const n of liveNodes()) out[n.id] = n
       return out
     }
+    /** What is on the canvas now, for placing something new. */
+    const space = (): CanvasSpace => {
+      const canvas = document.getSnapshot().canvases[canvasId]
+      return canvas ? canvasSpace(canvas, liveBoxes()) : { nodes: liveBoxes(), solids: [], regions: [] }
+    }
     const selectedNodes = (): ViewNode[] => {
       const { nodes, selection } = get()
       return selection.flatMap((id) => (nodes[id] && nodes[id].animationState !== 'exiting' ? [nodes[id]] : []))
@@ -572,7 +580,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       // Where the person will be looking: a move under way counts as done.
       const camera = cameraOf(heading(), s.containerSize)
       const viewport = { offset: camera.offset, zoom: camera.zoom, containerSize: s.containerSize }
-      return planPlacement(liveBoxes(), size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, pick })
+      return planPlacement(space(), size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, pick })
     }
     const existingRects = (pending: PendingPanelTarget): Rect[] => {
       const { nodes } = get()
@@ -734,7 +742,10 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       zoomToFit() {
-        frame(liveNodes().map((n) => n.rect), 60, ZOOM_MAX)
+        // Canvas items count too: a canvas of notes alone still fits.
+        const canvas = document.getSnapshot().canvases[canvasId]
+        const items = canvas ? canvasItems(canvas).map(({ item }) => item.rect) : []
+        frame([...liveNodes().map((n) => n.rect), ...items], 60, ZOOM_MAX)
       },
 
       zoomToSelection() {
@@ -1021,14 +1032,9 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
 
       // --- Placement ---
       placeTarget(size, placeOptions = {}) {
-        const nodes = liveBoxes()
         const { position, exact } = placeOptions
-        const origin = position && exact
-          ? position
-          : position
-            ? nudgeToFree(nodes, size, position)
-            : findFreePosition(nodes, focusedNodeId(get()), size)
-        return { to: 'canvas', canvasId, nodeId: newId(), stackId: newId(), rect: { origin, size } }
+        const rect = newNodeRect(space(), size, { besideId: focusedNodeId(get()), position, exact })
+        return { to: 'canvas', canvasId, nodeId: newId(), stackId: newId(), rect }
       },
 
       placePanel(panelId, placeOptions = {}) {
@@ -1065,7 +1071,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const pending = get().pendingPanelTarget
         if (!pending || pending.availability === 'existing') return
         const desired = { x: point.x - pending.size.width / 2, y: point.y - pending.size.height / 2 }
-        const placed = nudgeToFree(liveBoxes(), pending.size, desired)
+        const placed = nudgeToFree(space(), pending.size, desired)
         const current = pending.freeGhost
         if (current && current.point.x === placed.x && current.point.y === placed.y) return
         set({ pendingPanelTarget: { ...pending, freeGhost: { point: placed, size: pending.size } } })
@@ -1075,7 +1081,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const pending = get().pendingPanelTarget
         if (!pending || pending.availability === 'existing') return null
         const desired = { x: point.x - pending.size.width / 2, y: point.y - pending.size.height / 2 }
-        return finishNewTarget(pending, nudgeToFree(liveBoxes(), pending.size, desired), pending.size)
+        return finishNewTarget(pending, nudgeToFree(space(), pending.size, desired), pending.size)
       },
 
       setPlacementHover(index) {

@@ -63,6 +63,15 @@ const settledCamera = (store: ReturnType<typeof setup>['store']) => {
 }
 
 describe('canvas view store', () => {
+  it('zooms to fit areas and notes along with the nodes', () => {
+    const { store, document } = setup()
+    store.getState().zoomToFit()
+    const nodesOnly = store.getState().zoomLevel
+    document.propose({ kind: 'addNote', canvasId: 'c1', note: { id: 'far', rect: rect(6000, 4000, 200, 100), text: '' } })
+    store.getState().zoomToFit()
+    expect(store.getState().zoomLevel).toBeLessThan(nodesOnly)
+  })
+
   it('derives nodes from the document in creation order', () => {
     const { store } = setup()
     const s = store.getState()
@@ -208,7 +217,7 @@ describe('canvas view store', () => {
     document.propose({
       kind: 'addPanel',
       record: { id: 'loose', type: 'terminal', title: 'loose', fields: {} },
-      at: { to: 'stack', dock: { windowId: 'main' }, stackId: 'main-stack' },
+      at: { to: 'window', windowId: 'main' },
     })
     const nodeId = store.getState().placePanel('loose', { size: { width: 400, height: 300 } })
     expect(nodeId).not.toBeNull()

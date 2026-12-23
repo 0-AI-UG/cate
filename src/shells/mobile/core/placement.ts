@@ -6,7 +6,7 @@
 import { panelDefinition } from '@client/host'
 import type { PanelPlacementOptions } from '@panels/framework/contract'
 import { originCentredOn, planPlacement, type Point, type Size } from '@workspace/canvas/contract'
-import type { WorkspaceDocument } from '@workspace/document/contract'
+import { canvasSpace, type WorkspaceDocument } from '@workspace/document/contract'
 import type { MobileCanvasRect, MobilePlacement, MobilePlacementPlan } from '../contract'
 
 /** The desktop's size for a type that names none. */
@@ -36,7 +36,7 @@ export function planPlacementOn(
   const size = panelDefinition(type)?.defaultSize ?? FALLBACK_SIZE
   // The visible rect as a viewport at zoom 1.
   const viewport = { offset: { x: -visible.x, y: -visible.y }, zoom: 1, containerSize: { width: visible.width, height: visible.height } }
-  const plan = planPlacement(canvas.nodes, size, viewport)
+  const plan = planPlacement(canvasSpace(canvas), size, viewport)
   return plan.kind === 'place' ? { place: rect(plan.point, plan.size) } : { pick: plan.candidates.map((c) => rect(c.point, c.size)) }
 }
 

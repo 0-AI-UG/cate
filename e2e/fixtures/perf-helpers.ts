@@ -1,4 +1,4 @@
-// Page-side lookups the perf specs share. They read the new client through the
+// Page-side lookups some specs share. They read the new client through the
 // e2e harness and the DOM: a browser panel's guest lives in the persistent
 // surface host (`[data-browser-surface="<panelId>"]`) and a terminal's PTY id
 // is in its session snapshot.
@@ -19,19 +19,6 @@ export async function installPerfHelpers(page: Page): Promise<void> {
     }
     w.__perfE2E = {
       browserWebContentsId: (panelId: string) => guestId(`[data-browser-surface="${panelId}"] webview`),
-      panelOfNode: (nodeId: string) => window.__cateE2E!.nodes().find((n) => n.id === nodeId)?.panelId ?? null,
-      async ptyIdOfNode(nodeId: string) {
-        const panelId = window.__cateE2E!.nodes().find((n) => n.id === nodeId)?.panelId
-        return panelId ? (window as unknown as { __perfE2E: { ptyId(p: string): Promise<string | null> } }).__perfE2E.ptyId(panelId) : null
-      },
-      async writeNode(nodeId: string, data: string) {
-        const panelId = window.__cateE2E!.nodes().find((n) => n.id === nodeId)?.panelId
-        if (panelId) await window.__cateE2E!.writeTerminal(panelId, data)
-      },
-      async textOfNode(nodeId: string) {
-        const panelId = window.__cateE2E!.nodes().find((n) => n.id === nodeId)?.panelId
-        return panelId ? window.__cateE2E!.terminalText(panelId) : ''
-      },
       async ptyId(panelId: string, workspaceId?: string) {
         const snap = await window.__cateE2E!.sessionSnapshot(panelId, workspaceId, 2000) as { ptyId?: string | null } | null
         return snap?.ptyId ?? null
@@ -45,10 +32,6 @@ declare global {
     __perfE2E?: {
       browserWebContentsId(panelId: string): number | null
       ptyId(panelId: string, workspaceId?: string): Promise<string | null>
-      panelOfNode(nodeId: string): string | null
-      ptyIdOfNode(nodeId: string): Promise<string | null>
-      writeNode(nodeId: string, data: string): Promise<void>
-      textOfNode(nodeId: string): Promise<string>
     }
   }
 }

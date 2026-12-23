@@ -1,4 +1,4 @@
-// services/browser desktop side (architecture 10.2): the page driver over
+// services/browser desktop side: the page driver over
 // guest webContents, guest downloads, the Chrome password import,
 // passkeys and the page bridge IPC. The desktop shell builds it once in main.
 

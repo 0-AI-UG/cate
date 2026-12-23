@@ -43,8 +43,8 @@ export function WorkspaceCanvasPage({ workspaceId }: SettingsPageProps): JSX.Ele
   return (
     <div className="flex flex-col gap-1">
       <SettingRow
-        label="Panel relations"
-        description="Connect panels and include their context in agent prompts. Existing relations are kept while off."
+        label="Context connections"
+        description="Connect panels, notes, skills and areas so their context flows into agent prompts. Existing connections are kept while off."
       >
         <Toggle
           checked={relationsEnabled}

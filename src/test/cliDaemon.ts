@@ -12,9 +12,10 @@ import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger } from '@kernel/log/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { framePortOver } from '@kernel/rpc/contract'
+import { sessionCapability } from '@panels/framework/contract'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
 import { dialLocal } from '@runtime/transports/node'
-import { MAIN_WINDOW, documentCapability, type DocOp } from '@workspace/document/contract'
+import { MAIN_WINDOW, documentCapability, type DocChange, type DocOp, type PanelRecord } from '@workspace/document/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
 import { serveWorkspace, type Daemon } from '../runtime/daemon/entry'
 import { envOutsideCate } from './outsideCate'
@@ -25,9 +26,15 @@ export interface CliDaemon {
   daemon: Daemon
   /** A connected client, as the app is one. */
   client: RpcClient
-  /** Opens a terminal panel running a shell; resolves with the environment
-   *  its CLI calls use. */
-  shell(id: string): Promise<NodeJS.ProcessEnv>
+  /** Changes the document, as this client does. */
+  apply(change: DocChange): Promise<unknown>
+  /** Runs an op on a panel's session, as its view does. */
+  op(panelId: string, op: unknown): Promise<unknown>
+  /** The panel's record in the document. */
+  panel(panelId: string): Promise<PanelRecord | undefined>
+  /** Opens a terminal panel running a shell, in a worktree or the root;
+   *  resolves with the environment its CLI calls use. */
+  shell(id: string, worktreeId?: string): Promise<NodeJS.ProcessEnv>
   screen(panelId: string): Promise<string>
   type(panelId: string, text: string): Promise<unknown>
   press(panelId: string, keys: string): Promise<unknown>
@@ -78,13 +85,9 @@ export async function startCliDaemon({ root, install }: { root: string; install:
   const screen = async (panelId: string) => ((await api.call({ method: 'cate.terminal.read', args: { panelId } })) as { text: string }).text
   const type = (panelId: string, text: string) => api.call({ method: 'cate.terminal.type', args: { panelId, text } })
   const press = (panelId: string, keys: string) => api.call({ method: 'cate.terminal.press', args: { panelId, keys } })
-  const shell = async (id: string): Promise<NodeJS.ProcessEnv> => {
-    await createCapabilityProxy(client, documentCapability).apply({ op: {
-      kind: 'addPanel',
-      record: { id, type: 'terminal', title: id, fields: {} },
-      at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
-      opId: { clientId: 'c1', counter: ++counter },
-    } as DocOp })
+  const apply = (change: DocChange) => createCapabilityProxy(client, documentCapability).apply({ op: { ...change, opId: { clientId: 'c1', counter: ++counter } } as DocOp })
+  const shell = async (id: string, worktreeId?: string): Promise<NodeJS.ProcessEnv> => {
+    await apply({ kind: 'addPanel', record: { id, type: 'terminal', title: id, fields: {}, ...(worktreeId ? { worktreeId } : {}) }, at: { to: 'window', windowId: MAIN_WINDOW } })
     await type(id, `printf '%s%s\\n' TOK= "$CATE_TOKEN"`)
     await press(id, 'enter')
     let token: string | undefined
@@ -97,5 +100,10 @@ export async function startCliDaemon({ root, install }: { root: string; install:
       CATE_TOKEN: token,
     }
   }
-  return { daemon, client, shell, screen, type, press }
+  const op = (panelId: string, value: unknown) => createCapabilityProxy(client, sessionCapability).op({ panelId, op: value })
+  const panel = async (panelId: string) => {
+    for await (const event of createCapabilityProxy(client, documentCapability).subscribe({})) if (event.kind === 'doc') return event.doc.panels[panelId]
+    throw new Error('the document did not arrive')
+  }
+  return { daemon, client, apply, op, panel, shell, screen, type, press }
 }

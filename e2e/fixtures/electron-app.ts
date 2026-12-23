@@ -65,17 +65,12 @@ export interface LaunchOptions {
   home?: string
   /** Defaults to `<home>/ud-<n>`. */
   userDataDir?: string
-  /** Show the first-run welcome and tour (a fresh userData only). Default false. */
-  firstRun?: boolean
   /** A folder to open, `true` for a new empty project, `false` for none. Default true. */
   workspace?: string | boolean
   /** Put a canvas panel in the main window (default true when a workspace opens). */
   canvas?: boolean
-  perf?: boolean
-  /** Additional Chromium switches for isolated profiling comparisons. */
+  /** Additional Chromium switches. */
   chromiumArgs?: string[]
-  /** Alternate official engine or an isolated copy for GPU-cache profiling. */
-  executablePath?: string
   /** Terminals render with xterm's DOM renderer, so their text is in the DOM. */
   domTerminals?: boolean
   env?: Record<string, string>
@@ -90,7 +85,7 @@ const homes = new WeakMap<ElectronApplication, string>()
 export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchResult> {
   const home = opts.home ?? makeHome()
   const userDataDir = opts.userDataDir ?? path.join(home, `ud-${++userDataCounter}`)
-  if (!opts.firstRun && !existsSync(path.join(userDataDir, 'ui-state.json'))) {
+  if (!existsSync(path.join(userDataDir, 'ui-state.json'))) {
     mkdirSync(userDataDir, { recursive: true })
     // This version's "What's New" counts as seen: it would open over the test.
     const { version } = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string }
@@ -105,7 +100,6 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchResult>
     CATE_E2E_USER_DATA: userDataDir,
     CATE_RUNTIME_BUNDLE: RUNTIME_BUNDLE,
     CATE_RUNTIME_NODE: process.execPath,
-    ...(opts.perf ? { CATE_PERF: '1' } : {}),
     ...opts.env,
   }
   // Playwright forces colored output while some hosts export NO_COLOR; both in
@@ -114,7 +108,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchResult>
   const electronApp = await electron.launch({
     // Reproduce packaged-only failures with the released app and engine while
     // retaining this fixture's isolated profile and runtime.
-    executablePath: opts.executablePath ?? process.env.CATE_E2E_EXECUTABLE,
+    executablePath: process.env.CATE_E2E_EXECUTABLE,
     args: [...(opts.chromiumArgs ?? []), process.env.CATE_E2E_APP_PATH ?? '.'],
     cwd: REPO_ROOT,
     env,
@@ -197,7 +191,7 @@ export function stopRuntimes(home: string): void {
 
 /** Closes the app. The HOME launchApp made itself is cleaned up with it; pass
  *  `home` to clean up one the test made (after its last app closed). */
-export async function closeApp(electronApp: ElectronApplication | undefined, opts: { home?: string; keepRuntimes?: boolean; removeHome?: boolean } = {}): Promise<void> {
+export async function closeApp(electronApp: ElectronApplication | undefined, opts: { home?: string; keepRuntimes?: boolean } = {}): Promise<void> {
   if (electronApp && !opts.home) {
     const own = homes.get(electronApp)
     if (own) opts = { ...opts, home: own }
@@ -221,7 +215,7 @@ export async function closeApp(electronApp: ElectronApplication | undefined, opt
     // The killed runtime's shells get SIGHUP and still write into HOME
     // (.zsh_history) while it is removed. The async rm retries on ENOTEMPTY;
     // rmSync ignores maxRetries on Node 22.
-    if (opts.removeHome !== false && !process.env.E2E_KEEP_HOME) await rm(opts.home, { recursive: true, force: true, maxRetries: 10 })
+    if (!process.env.E2E_KEEP_HOME) await rm(opts.home, { recursive: true, force: true, maxRetries: 10 })
   }
 }
 
@@ -242,10 +236,6 @@ export async function seedTerminal(page: Page, origin = { x: 200, y: 200 }): Pro
   // Let the entering animation settle.
   await page.waitForTimeout(300)
   return nodeId
-}
-
-export async function seedEditor(page: Page, origin = { x: 200, y: 200 }): Promise<string> {
-  return (await seedOnCanvas(page, 'editor', origin)).nodeId
 }
 
 /** Polls the runtime's screen of a terminal panel until it contains `text`. */
@@ -327,12 +317,4 @@ export async function guestEvaluate(app: ElectronApplication, urlPrefix: string,
 
 export async function guestUrls(app: ElectronApplication): Promise<string[]> {
   return app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((wc) => wc.getType() === 'webview').map((wc) => wc.getURL()))
-}
-
-/** Answers every native message box of `app` (confirmations) with button
- *  `response` (0: the first, "OK"), so flows that confirm can run headless. */
-export async function answerDialogs(app: ElectronApplication, response = 0): Promise<void> {
-  await app.evaluate(({ dialog }, response) => {
-    dialog.showMessageBox = (async () => ({ response, checkboxChecked: false })) as typeof dialog.showMessageBox
-  }, response)
 }

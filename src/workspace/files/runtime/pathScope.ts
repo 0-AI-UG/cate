@@ -1,4 +1,4 @@
-// The path scope of one workspace runtime (architecture 7.1): every path a
+// The path scope of one workspace runtime: every path a
 // capability touches must lie in the workspace root, one of its worktree
 // checkouts, a granted path, or the two folders of the workspace data clients
 // read (`screenshots/`, `browser/downloads/`). Those are read-only through the

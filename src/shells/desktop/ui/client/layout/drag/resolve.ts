@@ -13,6 +13,8 @@ export interface CanvasHit {
   canvasId: string
   rect: { left: number; top: number }
   viewport: { offset: Point; zoom: number }
+  /** The cursor is on the canvas's toolbar, not on the canvas itself. */
+  onToolbar?: boolean
 }
 
 export interface DropEnvironment {
@@ -38,6 +40,7 @@ function defaultCanvasAtCursor(client: Point): CanvasHit | null {
     canvasId: surface.canvasId,
     rect: element.getBoundingClientRect(),
     viewport: surface.getViewport(),
+    onToolbar: !!hit?.closest('[data-toolbar-card]'),
   }
 }
 
@@ -51,6 +54,12 @@ export function resolveDrop(
   panelType: string,
   { env, snap = false }: ResolveOptions,
 ): DropTarget | null {
+  // A new thing lands on a canvas, or nowhere when it is let go on the toolbar.
+  if (source.origin.kind === 'new') {
+    return cursor.insideWindow && !env.canvasAtCursor(cursor.client)?.onToolbar
+      ? resolveCanvasHit(cursor, source, grab, ghostSize, panelType, env, snap)
+      : null
+  }
   // A group moves only on its own canvas: no dock, no detach, no other canvas
   // (a canvas-add would move only the anchor and strand the others).
   const grouped = source.origin.kind === 'canvas-node' && !!source.origin.members?.length
@@ -132,7 +141,7 @@ function resolveCanvasHit(
   }
   // Anything else becomes a new node, including a tab dragged out of a node
   // of this canvas. A canvas panel cannot sit on a canvas.
-  if (!canLiveOnCanvas(panelType)) return null
+  if (source.origin.kind !== 'new' && !canLiveOnCanvas(panelType)) return null
   return { kind: 'canvas-add', workspaceId, canvasId, origin, size: ghostSize, zoom, ghostRect }
 }
 

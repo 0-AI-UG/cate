@@ -1,4 +1,4 @@
-// Agent control of one browser panel's pages (architecture 10.2): the
+// Agent control of one browser panel's pages: the
 // `cate.browser.*` page methods. Each runs on the panel's active tab, through
 // page operations on the driving client (`page.*`), and fails fast when a
 // person picks another tab meanwhile. The panel's session holds the tabs and

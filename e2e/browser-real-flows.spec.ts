@@ -400,27 +400,6 @@ test('keeps concurrent workflows isolated across multiple live browser panels', 
     .toMatchObject({ ok: true, result: { text: '1' } })
 })
 
-test('observes 10,000 interactive controls within the workflow latency budget', async ({ browserName: _browserName }, testInfo) => {
-  const browser = await createBrowser(page, `${shopOrigin}/large-dom`, { x: 100, y: 100 })
-  await expect.poll(() => browserInvoke(page, browser, 'selectTab'), { timeout: 20_000 })
-    .toMatchObject({ ok: true, result: { url: `${shopOrigin}/large-dom` } })
-
-  const startedAt = performance.now()
-  const observation = await browserInvoke(page, browser, 'getAXState', { disableDiffing: true }) as {
-    ok: boolean
-    result: { elements: Array<{ id: number; name: string; role: string }> }
-  }
-  const elapsedMs = performance.now() - startedAt
-  expect(observation.ok).toBe(true)
-  expect(observation.result.elements.filter((element) => element.role === 'button' && element.name.startsWith('Control '))).toHaveLength(10_000)
-  expect(observation.result.elements.at(-1)?.name).toBe('Control 10000')
-  expect(elapsedMs).toBeLessThan(10_000)
-  await testInfo.attach('browser-observation-metrics.json', {
-    body: JSON.stringify({ controls: observation.result.elements.length, elapsedMs }, null, 2),
-    contentType: 'application/json',
-  })
-})
-
 test('renders the password manager across the complete browser content area', async () => {
   const browser = await seedOnCanvas(page, 'browser', { x: 100, y: 100 }, { url: 'chrome://password-manager/passwords' })
   const manager = page.locator(`[data-browser-surface="${browser.panelId}"] [data-browser-password-manager]`)

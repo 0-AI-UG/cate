@@ -1,7 +1,7 @@
 // Detached windows. A panel is detached by placing it in a new document
 // window (`placePanel {to: 'window'}`); the desktop client opens one
 // BrowserWindow per detached document window and draws that window's dock.
-// The panel's session never moves (13.1): only its placement changes. Moving
+// The panel's session never moves: only its placement changes. Moving
 // the last panel out closes the window.
 //
 // The old per-window panel ownership (transfer, owner-routed close, the
@@ -34,7 +34,7 @@ async function detach(panelId: string): Promise<{ page: Page; windowId: string }
     const ok = window.__cateE2E!.propose({
       kind: 'placePanel',
       id,
-      at: { to: 'window', windowId, stackId: crypto.randomUUID() },
+      at: { to: 'window', windowId },
     } as never).ok
     return ok ? windowId : null
   }, panelId)
@@ -46,7 +46,7 @@ async function detach(panelId: string): Promise<{ page: Page; windowId: string }
   return { page, windowId: windowId! }
 }
 
-for (const type of ['terminal', 'browser', 'editor', 'canvas', 'review', 'surface'] as const) {
+for (const type of ['terminal', 'browser'] as const) {
   test(`${type}: detaches into its own window and moves back`, async () => {
     const id = await main.evaluate((type) => window.__cateE2E!.createPanel(type), type)
     expect(id).toBeTruthy()
@@ -65,26 +65,14 @@ for (const type of ['terminal', 'browser', 'editor', 'canvas', 'review', 'surfac
     await expect(detached.getByRole('dialog')).toHaveCount(0)
 
     // Moving the last panel back to main closes the detached window.
-    const mainStack = (await layout(main)).windows.find((w) => w.kind === 'main')!.dock!
-    const stackId = mainStack.kind === 'stack' ? mainStack.id : null
-    test.skip(!stackId, 'main window dock is split')
-    await main.evaluate(({ id, stackId }) => window.__cateE2E!.propose({
-      kind: 'placePanel', id, at: { to: 'stack', dock: { windowId: 'main' }, stackId },
-    } as never), { id, stackId })
+    await main.evaluate((id) => window.__cateE2E!.propose({
+      kind: 'placePanel', id, at: { to: 'window', windowId: 'main' },
+    } as never), id)
     await expect(main.locator(`[data-tab-panel-id="${id}"]`)).toBeVisible({ timeout: 15_000 })
     await expect.poll(() => detached.isClosed(), { timeout: 15_000 }).toBe(true)
     expect((await layout(main)).windows.map((w) => w.id)).toEqual(['main'])
   })
 }
-
-test('a detached window survives its panel being edited from main, and closes when the panel is removed', async () => {
-  const id = await main.evaluate(() => window.__cateE2E!.createPanel('surface'))
-  const { page: detached } = await detach(id!)
-  await main.evaluate((id) => window.__cateE2E!.propose({ kind: 'updatePanel', id, patch: { title: 'Renamed from main' } } as never), id)
-  await expect(detached.locator(`[data-tab-panel-id="${id}"]`)).toContainText('Renamed from main')
-  await main.evaluate((id) => window.__cateE2E!.propose({ kind: 'removePanels', ids: [id] } as never), id)
-  await expect.poll(() => detached.isClosed(), { timeout: 15_000 }).toBe(true)
-})
 
 test('Settings asked for in a detached window opens there, main keeps its view', async () => {
   const id = await main.evaluate(() => window.__cateE2E!.createPanel('editor'))

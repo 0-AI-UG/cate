@@ -1,4 +1,4 @@
-// Whether the runtime's machine sleeps on its own (architecture 7.4), so
+// Whether the runtime's machine sleeps on its own, so
 // settings can speak of keeping it awake or not: macOS and Windows do; Linux
 // does with a battery, a graphical session or under WSL (its Windows host
 // sleeps). A server does not.

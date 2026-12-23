@@ -1,6 +1,6 @@
 // The live change fixture against a fake model provider: the installed CLI,
 // its native edit tool, Cate's hooks and the change store are real; only the
-// model's replies are scripted. See docs/agent-hook-ci.md.
+// model's replies are scripted.
 import type { AgentId } from '../../contract'
 import { cleanHookEnv, configureHookCli } from '../live/hookCliFixture'
 import { createHookMockProvider } from '../live/hookMockProvider'

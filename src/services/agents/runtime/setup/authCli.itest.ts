@@ -1,3 +1,6 @@
+// Subscription tokens are synthetic: this proves which local credential a CLI
+// picks. Signing in with a real hosted account stays a manual check.
+
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'

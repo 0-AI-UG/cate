@@ -14,7 +14,7 @@ import type {
   BrowserUploadHeader,
 } from './types'
 
-/** The workspace's browser data (10.2): history, bookmarks, saved passwords,
+/** The workspace's browser data: history, bookmarks, saved passwords,
  *  the downloads list and uploads from the host to a client's file input. */
 export const browserDataCapability = defineCapability('browserData', {
   methods: {

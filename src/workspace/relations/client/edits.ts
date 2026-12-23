@@ -1,6 +1,6 @@
 import type { Point } from '@workspace/canvas/contract'
-import type { DocBatch, DocChange, PanelRecord, RelationSide, WorkspaceDocument } from '@workspace/document/contract'
-import { RELATION_CONTEXT_MODE_FIELD, newRelationProblem, type IsPlaceholderType, type RelationContextMode, type RelationRoleOf } from '../contract'
+import { panelEnd, relationEndKey, relationPairKey, sameRelationEnd, type DocBatch, type DocChange, type Relation, type RelationEnd, type RelationSide, type WorkspaceDocument } from '@workspace/document/contract'
+import { RELATION_CONTEXT_MODE_FIELD, relationBetween, type IsPlaceholderType, type RelationContextMode, type RelationRoleOf } from '../contract'
 
 /** The part of a document mirror the edits use (documentStoreFor fits). */
 export interface RelationDocument {
@@ -8,38 +8,33 @@ export interface RelationDocument {
   propose(change: DocChange | DocBatch): { ok: boolean }
 }
 
-/** Connects `fromPanelId` to `toPanelId`. A pair has one relation: when it
- *  is connected already, its sides are updated, and a connection the other
- *  way round is turned to this direction. */
-export function addRelation(
+/** Connects two ends the way context flows between them (`relationBetween`).
+ *  `sides`: the sides of `a` and `b` that face each other; ends connected
+ *  already move there. Answers with the relation's id, or null. */
+export function connect(
   store: RelationDocument,
   roleOf: RelationRoleOf,
-  fromPanelId: string,
-  toPanelId: string,
-  fromSide?: RelationSide,
-  toSide?: RelationSide,
+  a: RelationEnd,
+  b: RelationEnd,
+  sides?: { a: RelationSide; b: RelationSide },
   isPlaceholder?: IsPlaceholderType,
 ): string | null {
   const doc = store.getSnapshot()
-  if (newRelationProblem(doc, roleOf, fromPanelId, toPanelId, isPlaceholder)) return null
-  const existing = Object.values(doc.relations).find((r) =>
-    (r.fromPanelId === fromPanelId && r.toPanelId === toPanelId)
-    || (r.fromPanelId === toPanelId && r.toPanelId === fromPanelId))
-  if (existing && existing.fromPanelId !== fromPanelId) {
-    const turned = { ...existing, fromPanelId, toPanelId, fromSide, toSide }
-    if (!fromSide) delete turned.fromSide
-    if (!toSide) delete turned.toSide
-    const changes: DocChange[] = [{ kind: 'removeRelation', id: existing.id }, { kind: 'addRelation', relation: turned }]
-    return store.propose({ kind: 'batch', changes }).ok ? existing.id : null
+  const ends = relationBetween(doc, roleOf, a, b, isPlaceholder)
+  if (!ends) return null
+  const turned = sameRelationEnd(ends.from, b)
+  // An area's port has its own side.
+  const facing = sides && {
+    ...(ends.from.kind === 'area' ? {} : { fromSide: turned ? sides.b : sides.a }),
+    ...(ends.to.kind === 'area' ? {} : { toSide: turned ? sides.a : sides.b }),
   }
+  const pair = relationPairKey(ends)
+  const existing = Object.values(doc.relations).find((relation) => relationPairKey(relation) === pair)
   if (existing) {
-    if (!fromSide && !toSide) return existing.id
-    const patch = { fromSide: fromSide ?? null, toSide: toSide ?? null }
-    return store.propose({ kind: 'updateRelation', id: existing.id, patch }).ok ? existing.id : null
+    return !facing || store.propose({ kind: 'updateRelation', id: existing.id, patch: facing }).ok ? existing.id : null
   }
-  const id = globalThis.crypto.randomUUID()
-  const relation = { id, fromPanelId, toPanelId, ...(fromSide ? { fromSide } : {}), ...(toSide ? { toSide } : {}) }
-  return store.propose({ kind: 'addRelation', relation }).ok ? id : null
+  const relation: Relation = { id: globalThis.crypto.randomUUID(), ...ends, ...facing }
+  return store.propose({ kind: 'addRelation', relation }).ok ? relation.id : null
 }
 
 export function moveRelation(store: RelationDocument, relationId: string, waypoint: Point): void {
@@ -50,23 +45,40 @@ export function removeRelation(store: RelationDocument, relationId: string): boo
   return store.propose({ kind: 'removeRelation', id: relationId }).ok
 }
 
-/** Removes every connection between the two panels. */
-export function disconnectPanels(store: RelationDocument, panelId: string, otherId: string): void {
-  for (const relation of Object.values(store.getSnapshot().relations)) {
-    const between = (relation.fromPanelId === panelId && relation.toPanelId === otherId)
-      || (relation.fromPanelId === otherId && relation.toPanelId === panelId)
-    if (between) store.propose({ kind: 'removeRelation', id: relation.id })
-  }
+/** Removes the line from `source` into a panel. */
+export function disconnectSource(store: RelationDocument, panelId: string, source: RelationEnd): boolean {
+  const pair = relationPairKey({ from: source, to: panelEnd(panelId) })
+  const relation = Object.values(store.getSnapshot().relations).find((r) => relationPairKey(r) === pair)
+  return !!relation && removeRelation(store, relation.id)
 }
 
 export function setRelationContextMode(store: RelationDocument, panelId: string, mode: RelationContextMode): boolean {
   return store.propose({ kind: 'updatePanel', id: panelId, patch: { fields: { [RELATION_CONTEXT_MODE_FIELD]: mode } } }).ok
 }
 
-/** The panels `sourcePanelId` can connect to: those not connected to it
- *  either way round. */
-export function relationTargets(doc: WorkspaceDocument, sourcePanelId: string, roleOf: RelationRoleOf): PanelRecord[] {
+/** What a menu can offer to connect `end` to: a panel, or a skill placed on
+ *  a canvas. */
+export interface RelationTarget {
+  end: RelationEnd
+  label: string
+}
+
+/** The panels and skills `end` can still be connected to. A skill placed more
+ *  than once is offered once, and not while `end` has it. */
+export function relationTargets(doc: WorkspaceDocument, end: RelationEnd, roleOf: RelationRoleOf): RelationTarget[] {
+  const key = relationEndKey(end)
   const connected = new Set(Object.values(doc.relations).flatMap((r) =>
-    r.fromPanelId === sourcePanelId ? [r.toPanelId] : r.toPanelId === sourcePanelId ? [r.fromPanelId] : []))
-  return Object.values(doc.panels).filter((panel) => !connected.has(panel.id) && !newRelationProblem(doc, roleOf, sourcePanelId, panel.id))
+    relationEndKey(r.from) === key ? [relationEndKey(r.to)] : relationEndKey(r.to) === key ? [relationEndKey(r.from)] : []))
+  const free = (other: RelationEnd) => !connected.has(relationEndKey(other)) && relationBetween(doc, roleOf, end, other) !== null
+  const skills = Object.values(doc.canvases).flatMap((canvas) => Object.values(canvas.skills))
+  const offered = new Set(skills.filter(({ id }) => connected.has(relationEndKey({ kind: 'skill', id }))).map(({ name }) => name))
+  return [
+    ...Object.values(doc.panels).map(({ id, title }) => ({ end: panelEnd(id), label: title })).filter((target) => free(target.end)),
+    ...skills.flatMap(({ id, name }): RelationTarget[] => {
+      const other: RelationEnd = { kind: 'skill', id }
+      if (offered.has(name) || !free(other)) return []
+      offered.add(name)
+      return [{ end: other, label: `Skill ${name}` }]
+    }),
+  ]
 }

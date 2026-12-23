@@ -1,4 +1,4 @@
-// Which web hosts name the runtime's machine (architecture D10, 12.3). A
+// Which web hosts name the runtime's machine. A
 // loopback URL is always a page on the runtime's machine: it opens only in a
 // loopback-routed webview (a browser panel), never in a client's system
 // browser.

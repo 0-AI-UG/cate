@@ -1,5 +1,5 @@
-// Workspaces running on this machine that this device does not show
-// (architecture 7.3, 7.4): closed here while their work goes on, or started
+// Workspaces running on this machine that this device does not show:
+// closed here while their work goes on, or started
 // by something else (`cate serve`, another window's list). The shell lists
 // the machine's live runtimes (`ShellTransports.listLocal`, the same
 // `runtime.json` and socket check nesting uses); this keeps those whose root

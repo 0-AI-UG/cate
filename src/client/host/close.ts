@@ -1,12 +1,13 @@
 // Closing panels from generic UI (a tab's close button, Cmd+W, a window's
-// close). The view side asks the user before anything destructive (11.2 rule
-// 6): closing several panels at once asks once first (`confirmBulkClose`,
+// close). The view side asks the user before anything destructive:
+// closing several panels at once asks once first (`confirmBulkClose`,
 // every bulk close: Close All, Close Others, a multi-selection, a window),
 // then each panel type's view module's close guard runs with a session
-// handle whether or not the view is mounted. Then one `removePanels` op goes
-// to the runtime.
+// handle whether or not the view is mounted. Then one op goes to the runtime:
+// `removePanels`, with whatever goes along with the panels (an area and the
+// items in it) in the same batch, so it is one undo step.
 
-import { removalSet, type PanelId, type PanelRecord } from '@workspace/document/contract'
+import { removalSet, type DocChange, type PanelId, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
 import { clientUi } from '@kernel/interaction'
 import { isRpcError, type RpcError } from '@kernel/rpc/contract'
 import type { PrepareCloseOp } from '@panels/framework/contract'
@@ -24,8 +25,8 @@ export interface CloseGuardContext {
 }
 
 /** Resolves false to keep the panel, true to close it, `discard` to close it
- *  dropping its unsaved work (the answer travels in the removal op, 11.2
- *  rule 6). It may send session ops first (save) with the user's answer. */
+ *  dropping its unsaved work (the answer travels in the removal op).
+ *  It may send session ops first (save) with the user's answer. */
 export type CloseGuard = (context: CloseGuardContext) => Promise<boolean | 'discard'> | boolean | 'discard'
 
 /** Answers a close the panel's session refused: `blocker` is its `dirty`
@@ -126,14 +127,25 @@ export async function closePanels(workspaceId: string, ids: readonly PanelId[]):
   const known = doc ? ids.filter((id) => doc.panels[id]) : []
   if (known.length === 0) return false
   if (!(await confirmBulkClose(known.length))) return false
-  const confirmed = await confirmClose(workspaceId, known)
-  if (!confirmed) return false
+  return closeAsked(workspaceId, known)
+}
+
+/** The rest of every close once the person agreed to it as a whole: the
+ *  guards, then the one op. `along` are the changes that go with the panels,
+ *  read from the document as it is by then. */
+export async function closeAsked(workspaceId: string, ids: readonly PanelId[], along: (doc: WorkspaceDocument) => DocChange[] = () => []): Promise<boolean> {
+  const confirmed = await confirmClose(workspaceId, ids)
   const store = documentStoreFor(workspaceId)
-  const now = store?.getSnapshot()
-  const remaining = known.filter((id) => now?.panels[id])
-  if (!store || remaining.length === 0) return false
+  if (!confirmed || !store) return false
+  const now = store.getSnapshot()
+  const remaining = ids.filter((id) => now.panels[id])
   const { discard } = confirmed
-  return store.propose({ kind: 'removePanels', ids: remaining, ...(discard.length ? { discard } : {}) }).ok
+  const changes: DocChange[] = [
+    ...(remaining.length ? [{ kind: 'removePanels' as const, ids: remaining, ...(discard.length ? { discard } : {}) }] : []),
+    ...along(now),
+  ]
+  if (changes.length === 0) return false
+  return store.propose(changes.length === 1 ? changes[0] : { kind: 'batch', changes }).ok
 }
 
 export function closePanel(workspaceId: string, panelId: PanelId): Promise<boolean> {

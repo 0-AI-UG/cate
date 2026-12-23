@@ -303,14 +303,3 @@ export function panelConnectionPath(
   const curve = panelConnectionCurve(source, target, sourceSide, targetSide, waypoint)
   return curve ? panelConnectionCurvePath(curve) : null
 }
-
-/** The interior t=.5 point on the curve, used by relationship controls. */
-export function panelConnectionMidpoint(
-  source: Rect,
-  target: Rect,
-  sourceSide?: PanelConnectionSide,
-  targetSide?: PanelConnectionSide,
-  waypoint?: Point,
-): Point | null {
-  return panelConnectionCurve(source, target, sourceSide, targetSide, waypoint)?.midpoint ?? null
-}

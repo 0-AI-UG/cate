@@ -1,6 +1,6 @@
 // Browser views in the app (`browser.*`): a panel view whose pages follow the
 // session (the core's tab follower: `load` events) and report what they do,
-// as every client's pages do (10.2).
+// as every client's pages do.
 
 import { runtimeFor } from '@kernel/rpc/client'
 import { clientIdentity } from '@client/connections'

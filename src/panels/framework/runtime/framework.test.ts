@@ -178,7 +178,7 @@ const sessionFile = (panelId: string) => path.join(dir, 'sessions', `${panelId}.
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 const record = (id: string, type: PanelType, extra: Partial<PanelRecord> = {}): PanelRecord => ({ id, type, title: id, fields: {}, ...extra })
 const addTo = (id: string, type: PanelType = 'terminal', stackId = 's1'): DocChange =>
-  ({ kind: 'addPanel', record: record(id, type), at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId } })
+  ({ kind: 'addPanel', record: record(id, type), at: { to: 'window', windowId: MAIN_WINDOW } })
 
 interface World {
   document: DocumentService
@@ -279,6 +279,24 @@ describe('session host lifecycle', () => {
     w.dispose()
   })
 
+  it('keeps the same session while its panel moves to another window and onto a canvas', async () => {
+    const w = world()
+    w.document.apply(addTo('t1'))
+    await w.host.started('t1')
+    await w.host.op('t1', { kind: 'bump', by: 2 }, { clientId: null, connectionId: null })
+    const session = w.host.session('t1')
+    const canvasPanel = w.factory.createPanel('canvas')!
+    const canvas = w.document.get().panels[canvasPanel].canvasId!
+    w.document.apply({ kind: 'placePanel', id: 't1', at: { to: 'window', windowId: 'w2' } })
+    w.document.apply({ kind: 'placePanel', id: 't1', at: { to: 'canvas', canvasId: canvas, nodeId: 'n1', stackId: 'ns1', rect: { origin: { x: 0, y: 0 }, size } } })
+    expect(canvasOf(w.document.get(), 't1')).toBe(canvas)
+    expect(w.host.session('t1')).toBe(session)
+    expect(session?.isDisposed).toBe(false)
+    await expect(w.host.op('t1', { kind: 'bump', by: 1 }, { clientId: null, connectionId: null })).resolves.toBe(3)
+    expect(log.filter((line) => line.startsWith('start t1'))).toHaveLength(1)
+    w.dispose()
+  })
+
   it('refuses to replace a panel whose work would be lost unless the op discards it (undo of a surface pick)', async () => {
     const w = world()
     w.document.guardRemovals((removing, discard) => w.host.checkRemoval(removing, discard))
@@ -308,9 +326,9 @@ describe('session host lifecycle', () => {
     expect(Object.keys(w.document.get().canvases[canvas].nodes)).toHaveLength(2)
     // A canvas panel near a panel on a canvas goes next to the canvas panel.
     const nested = w.factory.createPanel('canvas', { near: onCanvas })!
-    expect(placementOf(w.document.get(), nested)?.dock).toEqual({ windowId: MAIN_WINDOW })
+    expect(placementOf(w.document.get(), nested)).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW, index: 1 })
     const detached = w.factory.createPanel('terminal', {
-      at: { to: 'window', windowId: 'w2', stackId: 'ws1' },
+      at: { to: 'window', windowId: 'w2' },
     })!
     await w.host.restore()
 
@@ -393,6 +411,26 @@ describe('session host lifecycle', () => {
     second.document.apply(addTo('t1'))
     await second.host.started('t1')
     expect(second.host.session('t1')?.snapshot()).toEqual({ count: 3, dirty: false })
+    second.dispose()
+  })
+
+  it('forgets a removed panel\'s state a day after its removal', async () => {
+    const first = world()
+    first.document.apply(addTo('t1'))
+    await first.host.op('t1', { kind: 'bump', by: 3 }, { clientId: null, connectionId: null })
+    first.document.apply({ kind: 'removePanels', ids: ['t1'] })
+    const removed = path.join(dir, 'sessions', 'removed', 't1.json')
+    await vi.waitFor(() => fs.access(removed))
+    first.dispose()
+    const old = new Date(Date.now() - 25 * 60 * 60_000)
+    await fs.utimes(removed, old, old)
+
+    const second = world()
+    await second.host.restore()
+    await vi.waitFor(() => expect(fs.access(removed)).rejects.toMatchObject({ code: 'ENOENT' }))
+    second.document.apply(addTo('t1'))
+    await second.host.started('t1')
+    expect(second.host.session('t1')?.snapshot()).toEqual({ count: 0, dirty: false })
     second.dispose()
   })
 })
@@ -486,17 +524,34 @@ describe('driving client', () => {
     await expect(w.host.op('b1', { kind: 'shot' }, { clientId: null, connectionId: null })).rejects.toMatchObject({ code: 'no-renderer' })
     w.dispose()
   })
+
+  it('a page op fails at once when the client running it goes away', async () => {
+    const w = world()
+    w.document.apply(addTo('b1', 'browser'))
+    await w.host.started('b1')
+    const driver = connect(w.server, 'd1', ['pageDriver', 'webview'])
+    await driver.ready
+    const asked = vi.fn()
+    driver.surface.requests().onEvent(asked)
+    await tick()
+    const shot = w.host.op('b1', { kind: 'shot' }, { clientId: null, connectionId: null })
+    const refused = expect(shot).rejects.toMatchObject({ code: 'no-renderer' })
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce())
+    driver.port.close('bye')
+    await refused
+    w.dispose()
+  })
 })
 
 describe('createPanel', () => {
   it('places next to the calling panel, on its canvas or in its stack, else the main window', () => {
     const w = world()
     const first = w.factory.createPanel('terminal')!
-    expect(placementOf(w.document.get(), first)?.dock).toEqual({ windowId: MAIN_WINDOW })
+    expect(placementOf(w.document.get(), first)).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW })
     expect(w.document.get().panels[first].title).toBe('Terminal 1')
     const second = w.factory.createPanel('terminal', { near: first })!
     expect(w.document.get().panels[second].title).toBe('Terminal 2')
-    expect(placementOf(w.document.get(), second)).toMatchObject({ stackId: placementOf(w.document.get(), first)!.stackId, index: 1 })
+    expect(placementOf(w.document.get(), second)).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW, index: 1 })
 
     const browser = w.factory.createPanel('browser', { url: 'https://example.com' })!
     expect(w.document.get().panels[browser].fields).toEqual({ url: 'https://example.com' })
@@ -523,7 +578,7 @@ describe('panel and canvas API handlers', () => {
     registerDocumentApi(router, {
       document: w.document,
       presence: w.presence,
-      checkRemoval: (removing, discard) => w.host.checkRemoval(removing, discard),
+      skillNames: () => [], checkRemoval: (removing, discard) => w.host.checkRemoval(removing, discard),
       createPanel: (type, request) => w.factory.createPanel(type, request),
     })
     return { ...w, router, tokens }

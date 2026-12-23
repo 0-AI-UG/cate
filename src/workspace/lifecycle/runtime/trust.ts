@@ -1,4 +1,4 @@
-// The trust gate (9.2): one decision per workspace in `<data>/trust.json`.
+// The trust gate: one decision per workspace in `<data>/trust.json`.
 // Until trusted, the runtime runs no process and applies nothing from
 // `<project>/.cate/`; every module asks this gate.
 

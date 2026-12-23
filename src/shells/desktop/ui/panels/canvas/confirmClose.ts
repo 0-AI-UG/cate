@@ -1,5 +1,5 @@
-// Closing a canvas panel removes the canvas and the panels on it
-// (architecture 9.1), so the view asks first. With another canvas left, the
+// Closing a canvas panel removes the canvas and the panels on it,
+// so the view asks first. With another canvas left, the
 // panels can move there instead.
 
 import { clientUi } from '@kernel/interaction'

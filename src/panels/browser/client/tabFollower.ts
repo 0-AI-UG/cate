@@ -1,4 +1,4 @@
-// How every client's browser pages follow the session (10.2): a page loads a
+// How every client's browser pages follow the session: a page loads a
 // tab's URL when its `nav` moves and the change did not come from this
 // client. A load made to follow the session is never reported back as a
 // navigation, only its history state, so two clients whose pages redirect a

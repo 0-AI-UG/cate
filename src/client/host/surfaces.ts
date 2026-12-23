@@ -1,4 +1,4 @@
-// The page operations this client runs for the runtime (architecture 10.2):
+// The page operations this client runs for the runtime:
 // one registry for every panel type. A view registers a handler for its
 // panel's surface; a request for a panel with no handler mounts it on demand
 // (`demandSurface`) and waits for one. A client serves only if it has a

@@ -1,4 +1,4 @@
-// Network access (architecture 7.5, 7.7), driven by the `runtimeNetwork`
+// Network access, driven by the `runtimeNetwork`
 // workspace setting: `sameNetwork` listens on a LAN port and advertises over
 // mDNS; `cateConnect` does that too and keeps a registration with Cate
 // Connect, so a device on the same network still connects directly. `off`

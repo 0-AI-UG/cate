@@ -1,4 +1,4 @@
-// Quitting leaves every workspace on purpose (architecture 7.4, 15): each
+// Quitting leaves every workspace on purpose: each
 // runtime then follows its `keepRunningWhile`, and by default one nobody else
 // uses stops. Before that the windows say which workspaces would stop while
 // work runs there, and quitting asks first; so do client-local work (a file

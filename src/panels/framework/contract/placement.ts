@@ -1,20 +1,35 @@
 // Where a new panel goes when its options name no explicit target. One rule
 // for the runtime's panel factory and client-side creation. Pure.
 
-import { findFreePosition, nudgeToFree } from '@workspace/canvas/contract'
+import { newNodeRect } from '@workspace/canvas/contract'
 import {
   MAIN_WINDOW,
+  areaWorktreeAt,
   canvasPanelOf,
-  isCanvasDock,
+  canvasSpace,
   placementOf,
-  stacksIn,
   type PlaceTarget,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
 import type { AnyPanelDefinition, PanelPlacementOptions } from './definition'
 
-/** Next to `near` (on its canvas, onto the canvas it shows, or after it in
- *  its stack), else the first stack of the main window. */
+/** A new panel's options with its target settled (`placeTargetFor`) and,
+ *  when it names no checkout of its own and lands in an area bound to a
+ *  worktree, that worktree. */
+export function settleNewPanel<O extends PanelPlacementOptions & { worktreeId?: string; cwd?: unknown }>(
+  doc: WorkspaceDocument,
+  definition: AnyPanelDefinition,
+  options: O,
+  makeId: () => string,
+): O & { at: PlaceTarget; worktreeId?: string } {
+  const at = placeTargetFor(doc, definition, options, makeId)
+  const worktreeId = options.worktreeId === undefined && options.cwd === undefined ? areaWorktreeAt(doc, at) : undefined
+  return { ...options, at, ...(worktreeId ? { worktreeId } : {}) }
+}
+
+/** Next to `near`, else the main window: at the spot recommended first on its
+ *  canvas (or the canvas it shows), or right after it in its window. One rule
+ *  for a panel a person opens and one an agent does. */
 export function placeTargetFor(
   doc: WorkspaceDocument,
   definition: AnyPanelDefinition,
@@ -28,28 +43,23 @@ export function placeTargetFor(
     const canvas = doc.canvases[canvasId]
     if (!canvas || !definition.canLiveOnCanvas) return null
     const size = placement.size ?? definition.defaultSize
-    const origin = placement.position
-      ? placement.exact ? placement.position : nudgeToFree(canvas.nodes, size, placement.position)
-      : findFreePosition(canvas.nodes, beside, size)
-    return { to: 'canvas', canvasId: canvas.id, nodeId: makeId(), stackId: makeId(), rect: { origin, size } }
+    const rect = newNodeRect(canvasSpace(canvas), size, { besideId: beside, position: placement.position, exact: placement.exact })
+    return { to: 'canvas', canvasId: canvas.id, nodeId: makeId(), stackId: makeId(), rect }
   }
   // A canvas panel as `near` means "on that canvas".
   if (nearRecord?.canvasId) {
     const target = onCanvas(nearRecord.canvasId, null)
     if (target) return target
   }
-  let near = nearId ? placementOf(doc, nearId) : null
-  let after = nearId
-  if (near && isCanvasDock(near.dock)) {
+  const near = nearId ? placementOf(doc, nearId) : null
+  if (near?.kind === 'node') {
     const target = onCanvas(near.dock.canvasId, near.dock.nodeId)
     if (target) return target
-    // A panel that cannot sit on a canvas goes next to the canvas panel.
+    // A panel that cannot sit on a canvas goes into the canvas panel's window.
     const host = canvasPanelOf(doc, near.dock.canvasId)
-    near = host ? placementOf(doc, host.id) : null
-    after = host?.id
+    const hostPlacement = host ? placementOf(doc, host.id) : null
+    if (hostPlacement?.kind === 'window') return { to: 'window', windowId: hostPlacement.windowId, after: host!.id }
   }
-  if (near) return { to: 'stack', dock: near.dock, stackId: near.stackId, after }
-  const main = { windowId: MAIN_WINDOW }
-  const first = stacksIn(doc, main)[0]
-  return first ? { to: 'stack', dock: main, stackId: first.id } : { to: 'stack', dock: main, stackId: makeId() }
+  if (near?.kind === 'window') return { to: 'window', windowId: near.windowId, after: nearId }
+  return { to: 'window', windowId: MAIN_WINDOW }
 }

@@ -1,4 +1,4 @@
-// The loopback web proxy of one workspace (architecture 12.3). A workspace's
+// The loopback web proxy of one workspace. A workspace's
 // browser partition routes every request here. Loopback hosts (decided on the
 // resolved address) go to the runtime's machine through the workspace
 // connection's `dialLoopback(port)`; every other host is reached directly, or
@@ -88,7 +88,7 @@ export interface RouteDeps {
 
 /**
  * Decides on the address, not the name: a name that resolves to loopback is
- * the runtime's machine too (D10), and the address checked is the one
+ * the runtime's machine too, and the address checked is the one
  * connected to, so a second lookup cannot rebind it. Private, link-local and
  * unique local addresses are refused unless the connection reaches the
  * client's network.

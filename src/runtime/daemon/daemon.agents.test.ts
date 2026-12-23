@@ -10,9 +10,9 @@ import path from 'node:path'
 import { installLogSink } from '@kernel/log/contract'
 import { createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
-import type { AgentId } from '@services/agents/contract'
-import { documentCapability } from '@workspace/document/contract'
 import { sessionCapability } from '@panels/framework/contract'
+import { MAIN_WINDOW } from '@workspace/document/contract'
+import type { AgentId } from '@services/agents/contract'
 import { buildCliInstall, runCate, startCliDaemon, until, type CliDaemon } from '../../test/cliDaemon'
 import { installFakeAgents, type FakeAgents } from '../../test/fakeAgents'
 
@@ -55,6 +55,15 @@ const shell = (id: string) => workspace!.shell(id)
 const screen = (panelId: string) => workspace!.screen(panelId)
 const press = (panelId: string, keys: string) => workspace!.press(panelId, keys)
 const type = (panelId: string, text: string) => workspace!.type(panelId, text)
+/** The state a panel's session publishes now. */
+const snapshot = (panelId: string) => new Promise<Record<string, unknown>>((resolve) => {
+  const sub = createCapabilityProxy(workspace!.client, sessionCapability).subscribe({ panelId })
+  sub.onEvent((event) => {
+    if (event.kind !== 'snapshot') return
+    resolve(event.snapshot)
+    sub.cancel()
+  })
+})
 const setHooks = (value: Partial<Record<AgentId, 'on' | 'off'>>) =>
   createCapabilityProxy(workspace!.client, settingsCapability).set({ key: 'agentHookInjection', value })
 
@@ -95,7 +104,8 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
       else process.env[key] = saved[key]
     }
     installLogSink(null)
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    // Async rm retries ENOTEMPTY (a late write); rmSync ignores maxRetries on Node 22.
+    await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10 })
   })
 
   it.each(ALL)('%s: start, wait, read, queue, withdraw and interrupt', async (agentId) => {
@@ -225,20 +235,15 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     const id = await start(agentId, '--new-worktree', 'side-work', 'in the worktree')
     await ok('wait', id, '--wait-timeout', '30000')
     const side = path.join(root, '.cate', 'worktrees', 'side-work')
-    const record = async () => {
-      const stream = createCapabilityProxy(workspace!.client, documentCapability).subscribe({})
-      for await (const event of stream) if (event.kind === 'doc') return event.doc.panels[id]
-      throw new Error('no document')
-    }
-    const worktreeId = (await record()).worktreeId!
+    const worktreeId = (await workspace!.panel(id))!.worktreeId!
     const launches = () => agents.events(agentId).filter((entry) => entry.event === 'launch')
     const contexts = () => agents.events(agentId).filter((entry) => entry.event === 'prompt').map((entry) => entry.context ?? '')
-    const move = (to: string | null, discard?: boolean) => createCapabilityProxy(workspace!.client, sessionCapability)
-      .op({ panelId: id, op: { kind: 'switchWorktree', worktreeId: to, ...(discard ? { discard } : {}) } })
+    const move = (to: string | null, discard?: boolean) =>
+      workspace!.op(id, { kind: 'switchWorktree', worktreeId: to, ...(discard ? { discard } : {}) })
 
     // At its prompt: nothing is asked.
     await move(null)
-    expect((await record()).worktreeId ?? null).toBeNull()
+    expect((await workspace!.panel(id))!.worktreeId ?? null).toBeNull()
     await until(() => launches().length === 2, 'the agent in the root')
     expect(launches()[1]).toMatchObject({ cwd: root, worksIn: root })
     await until(async () => (await stateOf(id))?.canReceivePrompt, 'its prompt')
@@ -321,6 +326,73 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect((await json<{ messages: { text: string }[] }>('read', id)).messages.map((message) => message.text))
       .toEqual(['only once', 'Did: only once', 'and on', 'Did: and on'])
   }, 90_000)
+
+  it('a review of an agent\'s panel lists that agent\'s edits only, also after a runtime restart', async () => {
+    fs.writeFileSync(path.join(root, 'by-hand.txt'), 'mine\n')
+    const claude = await start('claude-code', 'go [write own.txt]')
+    const codex = await start('codex', 'go [write other.txt]')
+    await ok('wait', claude, codex, '--wait-timeout', '30000')
+    const review = async (panelId: string, agentPanel?: string) => workspace!.apply({
+      kind: 'addPanel',
+      record: { id: panelId, type: 'review', title: panelId, fields: { repoPath: '', ...(agentPanel ? { request: { agentChanges: { panelId: agentPanel } } } : {}) } },
+      at: { to: 'window', windowId: MAIN_WINDOW },
+    })
+    const listed = async (panelId: string) => {
+      const { recorded } = await snapshot(panelId) as unknown as { recorded: { files: { path: string; agentId: string }[] } }
+      return recorded.files.map((file) => `${file.agentId} ${file.path}`).sort()
+    }
+    await review('scoped', claude)
+    await review('all')
+    await until(async () => (await listed('all')).length === 2, 'both edits')
+    expect(await listed('all')).toEqual(['claude-code own.txt', 'codex other.txt'])
+    expect(await listed('scoped')).toEqual(['claude-code own.txt'])
+
+    workspace!.client.close()
+    await workspace!.daemon.stop({ kind: 'update', version: 'next', installDir: install })
+    workspace = await startCliDaemon({ root, install })
+    await until(async () => (await listed('all')).length === 2, 'both edits after the restart')
+    expect(await listed('scoped')).toEqual(['claude-code own.txt'])
+  }, 90_000)
+
+  it('what is connected to an agent goes with its next prompt, once: a note through an area, a skill and an editor, whose typing is on disk', async () => {
+    const skill = path.join(root, '.cate', 'skills', 'pdf')
+    fs.mkdirSync(skill, { recursive: true })
+    fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: pdf\ndescription: Fill in PDF forms.\n---\nUse the tool.\n')
+    const draft = path.join(root, 'draft.txt')
+    fs.writeFileSync(draft, 'saved\n')
+    const id = await start('claude-code', 'first')
+    await ok('wait', id, '--wait-timeout', '30000')
+
+    const { apply } = workspace!
+    const at = { to: 'window', windowId: MAIN_WINDOW } as const
+    const rect = (x: number, y: number, width: number, height: number) => ({ origin: { x, y }, size: { width, height } })
+    await apply({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: 'Canvas', canvasId: 'C', fields: {} }, at })
+    await apply({ kind: 'addPanel', record: { id: 'ed', type: 'editor', title: 'draft.txt', fields: { filePath: draft } }, at })
+    await apply({ kind: 'addArea', canvasId: 'C', area: { id: 'area', title: 'Work', rect: rect(0, 0, 800, 600) } })
+    await apply({ kind: 'addNote', canvasId: 'C', note: { id: 'note', text: 'Use pnpm', rect: rect(-400, 0, 200, 120) } })
+    await apply({ kind: 'addSkill', canvasId: 'C', skill: { id: 'skill', name: 'pdf', rect: rect(-400, 300, 200, 40) } })
+    const port = { kind: 'area', id: 'area', port: 'in' } as const
+    const agent = { kind: 'panel', id } as const
+    await apply({ kind: 'addRelation', relation: { id: 'r1', from: { kind: 'note', id: 'note' }, to: port } })
+    await apply({ kind: 'addRelation', relation: { id: 'r2', from: port, to: agent } })
+    await apply({ kind: 'addRelation', relation: { id: 'r3', from: { kind: 'skill', id: 'skill' }, to: agent } })
+    await apply({ kind: 'addRelation', relation: { id: 'r4', from: { kind: 'panel', id: 'ed' }, to: agent } })
+    await until(async () => (await snapshot('ed')).filePath, 'the editor')
+    await createCapabilityProxy(workspace!.client, sessionCapability).op({ panelId: 'ed', op: { kind: 'setText', text: 'typed, not saved\n' } })
+
+    await ok('send', id, 'second')
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(fs.readFileSync(draft, 'utf8')).toBe('typed, not saved\n')
+    await type(id, 'third')
+    await press(id, 'enter')
+    await until(() => agents.prompts('claude-code').length === 3, 'the typed prompt')
+    const [, second, third] = agents.events('claude-code').filter((entry) => entry.event === 'prompt')
+    expect(second.context).toContain('From a note:\nUse pnpm')
+    expect(second.context).toContain('Skill "pdf" (.cate/skills/pdf/SKILL.md)')
+    expect(second.context).toContain(draft)
+    expect(third).toMatchObject({ text: 'third', context: null })
+  }, 90_000)
+
   // Seen live: a terminal opened in the checkout, then `cd elsewhere && codex`.
   // Cate inspected the hooks of the checkout, typed every prompt, and since
   // the agent ran with no Cate hooks, reported each as not taken while it

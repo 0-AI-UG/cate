@@ -19,6 +19,7 @@ import { CONTEXT_MODES, relationFieldsOf, relationsOf, type MobileRelations } fr
 import type { MobileAvailability } from './availability'
 import type { MobileThreads } from './threads'
 import { colorHex, mobileThemeOf, type MobileAppearance } from './theme'
+import { canvasItemsOf } from './canvasItems'
 
 // An app update comes from the App Store: there is nothing to press here.
 const MOBILE_ACTIONS: Partial<Record<ConnectionRemedy, MobileConnectionAction>> = {
@@ -36,12 +37,13 @@ export function connectionOf(state: ConnectionState, version: string, startsRunt
   return { kind: state.kind, title: updating ? 'Updating workspace' : status?.title ?? '', text, actions, updating, usable: connectionUsable(state, requiredUpdate, updating) }
 }
 
-function canvasOfDoc(doc: WorkspaceDocument, canvasId: string | undefined): MobileCanvas | null {
+function canvasOfDoc(doc: WorkspaceDocument, canvasId: string | undefined, theme: Theme): MobileCanvas | null {
   const canvas = canvasId ? doc.canvases[canvasId] : undefined
   if (!canvas) return null
   return {
     id: canvas.id,
     nodes: Object.values(canvas.nodes).map((node) => ({ id: node.id, rect: { x: node.rect.origin.x, y: node.rect.origin.y, width: node.rect.size.width, height: node.rect.size.height }, panels: dockPanels(node.dock) })),
+    ...canvasItemsOf(doc, canvas, theme),
   }
 }
 
@@ -64,7 +66,7 @@ function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], ro
       icon: definition?.icon ?? '',
       title: panel.title || typeLabel,
       onCanvas: canvasOf(doc, panel.id),
-      canvas: canvasOfDoc(doc, panel.canvasId),
+      canvas: canvasOfDoc(doc, panel.canvasId, theme),
       ...relationFieldsOf(doc, panel, relationsEnabled),
       detail: definition?.describe?.(panel) ?? null,
       worktreeId: panelCheckout(panel, worktrees, root, panelCheckoutHooks)?.id ?? null,

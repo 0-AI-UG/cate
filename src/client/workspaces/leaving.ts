@@ -1,4 +1,4 @@
-// What closing workspaces or quitting would end (architecture 7.4). Every
+// What closing workspaces or quitting would end. Every
 // runtime decides for itself whether it stops once this device leaves
 // (`runtime.whenLeft`: its `keepRunningWhile`, other devices, keep-awake
 // requests), wherever it runs; the client only collects the answers of the

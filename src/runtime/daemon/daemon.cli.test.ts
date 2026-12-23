@@ -97,7 +97,8 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
     process.env.HOME = saved.HOME
     process.env.SHELL = saved.SHELL
     installLogSink(null)
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    // Async rm retries ENOTEMPTY (a late write); rmSync ignores maxRetries on Node 22.
+    await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10 })
   })
 
   describe('choosing a panel', () => {
@@ -220,6 +221,12 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
       expect(contents('after.txt')).toBe('exit 130\n')
       // Nothing runs in it any more: it closes without --discard.
       await until(async () => (await cate('panel', 'close', id)).code === 0, 'the idle terminal to close')
+    }, 60_000)
+
+    it('stopping the runtime ends the programs of its terminals', async () => {
+      const port = await devServer('caller')
+      await workspace.daemon.stop({ kind: 'stop' })
+      await until(async () => !await answers(port), 'the server to end')
     }, 60_000)
 
     it('refuses to close a terminal with a running program; --discard stops the program', async () => {

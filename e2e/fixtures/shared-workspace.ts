@@ -9,7 +9,7 @@
 // Every spec runs over both. A is the machine that holds the workspace; the
 // runtime runs from `fullRuntimeInstall` (ripgrep, the `cate` CLI).
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 import type { Page } from 'playwright'
 import { networkInterfaces } from 'node:os'
 import { closeApp, launchApp, makeHome, makeProject, type LaunchResult } from './electron-app'
@@ -99,12 +99,11 @@ export async function launchSharedPair(transport: Transport, opts: SharedPairOpt
 /**
  * Quits B's app and starts it again on the same device (its userData and
  * HOME), as a person restarting Cate: B restores its workspace list and the
- * last selected workspace on its own. `before` runs while B is down.
+ * last selected workspace on its own.
  */
-export async function relaunchB(pair: SharedPair, before?: () => Promise<void>): Promise<void> {
+export async function relaunchB(pair: SharedPair): Promise<void> {
   const { home, userDataDir } = pair.b.app
   await closeApp(pair.b.app.electronApp)
-  await before?.()
   const app = await launchApp({ home, userDataDir, workspace: false, domTerminals: true })
   pair.b = { app, page: app.mainWindow, workspaceId: pair.b.workspaceId }
 }
@@ -133,28 +132,8 @@ export function describeShared(title: string, body: (pair: () => SharedPair) => 
 // Harness shorthands, each against the client's own id for the workspace.
 // -----------------------------------------------------------------------------
 
-// The canvas view's hooks are spread onto `__cateE2E` (typed by CanvasE2EHooks).
-export const nodes = (c: SharedClient) =>
-  c.page.evaluate(() => (window.__cateE2E as unknown as CanvasE2EHooks).nodes())
-
-export const nodeOf = async (c: SharedClient, nodeId: string) => (await nodes(c)).find((n) => n.id === nodeId)
-
-export const moveNode = (c: SharedClient, nodeId: string, origin: { x: number; y: number }) =>
-  c.page.evaluate(({ nodeId, origin }) => (window.__cateE2E as unknown as CanvasE2EHooks).moveNode(nodeId, origin), { nodeId, origin })
-
-export const zoom = (c: SharedClient) => c.page.evaluate(() => (window.__cateE2E as unknown as CanvasE2EHooks).zoom())
-
-export const setZoom = (c: SharedClient, value: number) =>
-  c.page.evaluate((value) => (window.__cateE2E as unknown as CanvasE2EHooks).setZoom(value), value)
-
-export const activeCanvasId = (c: SharedClient) =>
-  c.page.evaluate(() => (window.__cateE2E as unknown as CanvasE2EHooks).activeCanvas()!.canvasId)
-
 export const doc = (c: SharedClient) =>
   c.page.evaluate((ws) => window.__cateE2E!.document(ws), c.workspaceId)
-
-export const call = <T = unknown>(c: SharedClient, cap: string, method: string, params?: unknown) =>
-  c.page.evaluate(({ cap, method, params, ws }) => window.__cateE2E!.call(cap, method, params, ws), { cap, method, params, ws: c.workspaceId }) as Promise<T>
 
 export const snapshot = <T = Record<string, unknown>>(c: SharedClient, panelId: string) =>
   c.page.evaluate(({ panelId, ws }) => window.__cateE2E!.sessionSnapshot(panelId, ws), { panelId, ws: c.workspaceId }) as Promise<T | null>
@@ -169,32 +148,10 @@ export const sessionOpError = (c: SharedClient, panelId: string, op: unknown) =>
     (e: { code?: string; message?: string }) => e.code ?? e.message ?? 'error',
   ), { panelId, op, ws: c.workspaceId })
 
-/** A capability call expecting a refusal; resolves the RpcError code ('ok' when it succeeded). */
-export const callError = (c: SharedClient, cap: string, method: string, params?: unknown) =>
-  c.page.evaluate(({ cap, method, params, ws }) => window.__cateE2E!.call(cap, method, params, ws).then(
-    () => 'ok',
-    (e: { code?: string; message?: string }) => e.code ?? e.message ?? 'error',
-  ), { cap, method, params, ws: c.workspaceId })
-
-export const propose = (c: SharedClient, change: unknown) =>
-  c.page.evaluate(({ change, ws }) => window.__cateE2E!.propose(change as never, ws), { change, ws: c.workspaceId })
-
-export const terminalText = (c: SharedClient, panelId: string) =>
-  c.page.evaluate(({ panelId, ws }) => window.__cateE2E!.terminalText(panelId, ws), { panelId, ws: c.workspaceId }).catch(() => '')
-
-export const writeTerminal = (c: SharedClient, panelId: string, data: string) =>
-  c.page.evaluate(({ panelId, data, ws }) => window.__cateE2E!.writeTerminal(panelId, data, ws), { panelId, data, ws: c.workspaceId })
-
 /** Creates a panel as a canvas node on `c`'s active canvas; waits for it in both clients. */
 export async function seedShared(pair: SharedPair, from: SharedClient, type: string, origin = { x: 200, y: 200 }, options: Record<string, unknown> = {}): Promise<{ panelId: string; nodeId: string }> {
   const created = await from.page.evaluate(({ type, origin, options }) => window.__cateE2E!.createOnCanvas(type, origin, options), { type, origin, options })
   if (!created) throw new Error(`could not create ${type} on the canvas`)
   for (const c of [pair.a, pair.b]) await c.page.waitForSelector(`[data-node-id="${created.nodeId}"]`, { timeout: 20_000 })
   return created
-}
-
-/** Polls until `read` in both clients returns the same value matching `expected`. */
-export async function expectBoth<T>(pair: SharedPair, read: (c: SharedClient) => Promise<T>, expected: T, timeout = 20_000): Promise<void> {
-  await expect.poll(() => read(pair.a), { timeout }).toEqual(expected)
-  await expect.poll(() => read(pair.b), { timeout }).toEqual(expected)
 }

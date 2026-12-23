@@ -1,5 +1,7 @@
 // The dependency rules reject what they must: depcruise runs over
-// test/depcruise-fixtures, where each fixture file breaks one rule.
+// test/depcruise-fixtures, where every file named `bad*.ts` (and a panel's
+// `session.ts` or `definition.ts`) breaks one rule of .dependency-cruiser.cjs.
+// The other files there are import targets.
 
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'

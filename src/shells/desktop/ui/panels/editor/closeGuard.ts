@@ -1,6 +1,6 @@
 // Closing an editor from generic UI (a tab's close button, Cmd+W, a canvas
-// taking its panels) asks about unsaved edits first (architecture 11.2 rule
-// 6). The session decides whether they would be lost: another editor showing
+// taking its panels) asks about unsaved edits first.
+// The session decides whether they would be lost: another editor showing
 // the same buffer keeps them.
 
 import { sessionCloseGuard } from '@client/host'

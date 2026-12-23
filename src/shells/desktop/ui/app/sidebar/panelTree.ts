@@ -1,6 +1,6 @@
 // The workspace panel tree the sidebar shows, from the document: for each
 // window, its canvases (canvas panels, with the panels on each canvas nested)
-// and its top-level panels (every other tab of its dock). Detached windows
+// and its top-level panels (every other panel in it). Detached windows
 // follow the main window. Within a group, panels bound to the same worktree
 // stay together: the primary checkout first, then the others in document
 // order; otherwise document order is kept.
@@ -9,7 +9,6 @@ import { panelCheckoutHooks } from '@client/host'
 import { mainWorktree, panelCheckout, readyWorktrees } from '@workspace/repository/contract'
 import {
   MAIN_WINDOW,
-  dockPanels,
   panelsOnCanvas,
   type PanelRecord,
   type WindowId,
@@ -61,7 +60,7 @@ export function sortByWorktree(
 function windowTree(doc: WorkspaceDocument, windowId: WindowId, sort: (p: PanelRecord[]) => PanelRecord[]): WindowTree {
   const canvases: CanvasGroup[] = []
   const topLevel: PanelRecord[] = []
-  for (const id of dockPanels(doc.windows[windowId]?.dock)) {
+  for (const id of doc.windows[windowId]?.panels ?? []) {
     const record = doc.panels[id]
     if (!record) continue
     if (record.canvasId) {

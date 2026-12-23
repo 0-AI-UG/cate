@@ -7,13 +7,15 @@
 import { rect, type Rect } from '@workspace/canvas/contract'
 import {
   allStacks,
-  MAIN_WINDOW,
+  AREA_PORTS,
+  panelEnd,
   PANEL_TYPES,
   visitDock,
   type DocChange,
   type PanelRecord,
   type PanelType,
   type PlaceTarget,
+  type RelationEnd,
   type SplitSide,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
@@ -50,7 +52,7 @@ function randomRect(rng: Rng): Rect {
 }
 
 function randomTarget(doc: WorkspaceDocument, rng: Rng, newId: () => string, canvasPanel: boolean): PlaceTarget {
-  const stacks = allStacks(doc).filter(({ dock }) => !canvasPanel || !('canvasId' in dock))
+  const stacks = canvasPanel ? [] : allStacks(doc)
   const canvases = Object.keys(doc.canvases)
   const roll = rng.int(10)
   if (roll < 4 && stacks.length) {
@@ -60,20 +62,15 @@ function randomTarget(doc: WorkspaceDocument, rng: Rng, newId: () => string, can
   }
   if (roll < 6 && stacks.length) {
     const { dock } = rng.pick(stacks)
-    const tree = 'canvasId' in dock
-      ? doc.canvases[dock.canvasId].nodes[dock.nodeId].dock
-      : doc.windows[dock.windowId].dock
     const ids: string[] = []
-    visitDock(tree, (n) => { ids.push(n.id) })
+    visitDock(doc.canvases[dock.canvasId].nodes[dock.nodeId].dock, (n) => { ids.push(n.id) })
     return { to: 'split', dock, beside: rng.pick(ids), side: rng.pick(SIDES), stackId: newId(), splitId: newId() }
   }
   if (roll < 8 && canvases.length && !canvasPanel) {
     return { to: 'canvas', canvasId: rng.pick(canvases), nodeId: newId(), stackId: newId(), rect: randomRect(rng) }
   }
-  if (!doc.windows[MAIN_WINDOW].dock && rng.chance(0.7)) {
-    return { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: newId() }
-  }
-  return { to: 'window', windowId: newId(), stackId: newId() }
+  const windows = Object.keys(doc.windows)
+  return { to: 'window', windowId: rng.chance(0.6) ? rng.pick(windows) : newId() }
 }
 
 function randomRecord(rng: Rng, newId: () => string, type: PanelType): PanelRecord {
@@ -89,7 +86,6 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
   const panelIds = panels.map((p) => p.id)
   const someId = () => (panelIds.length && !rng.chance(0.05) ? rng.pick(panelIds) : 'no-such-panel')
   const splits: string[] = []
-  for (const w of Object.values(doc.windows)) visitDock(w.dock, (n) => { if (n.kind === 'split') splits.push(n.id) })
   for (const c of Object.values(doc.canvases)) {
     for (const n of Object.values(c.nodes)) visitDock(n.dock, (d) => { if (d.kind === 'split') splits.push(d.id) })
   }
@@ -140,11 +136,36 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
   if (roll < 83 && detached.length) {
     return { kind: 'closeWindow', windowId: rng.pick(detached).id }
   }
+  const allCanvases = Object.values(doc.canvases)
+  if (roll < 86 && allCanvases.length) {
+    const canvas = rng.pick(allCanvases)
+    const areas = Object.keys(canvas.areas)
+    const notes = Object.keys(canvas.notes)
+    const skills = Object.keys(canvas.skills)
+    const pick = rng.int(9)
+    if (pick === 0) return { kind: 'addArea', canvasId: canvas.id, area: { id: newId(), rect: randomRect(rng), title: `a${rng.int(9)}`, ...(worktrees.length && rng.chance(0.5) ? { worktreeId: rng.pick(worktrees).id } : {}) } }
+    if (pick === 1) return { kind: 'addNote', canvasId: canvas.id, note: { id: newId(), rect: randomRect(rng), text: `n${rng.int(9)}`, ...(rng.chance(0.5) ? { author: 'x' } : {}) } }
+    if (pick === 2 && areas.length) return { kind: 'updateArea', canvasId: canvas.id, id: rng.pick(areas), patch: rng.pick([{ rect: randomRect(rng) }, { title: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }, { worktreeId: null }]) }
+    if (pick === 3 && notes.length) return { kind: 'updateNote', canvasId: canvas.id, id: rng.pick(notes), patch: rng.pick([{ rect: randomRect(rng) }, { text: `t${rng.int(9)}` }, { color: rng.chance(0.5) ? null : 'blue' }]) }
+    if (pick === 5) return { kind: 'addSkill', canvasId: canvas.id, skill: { id: newId(), rect: randomRect(rng), name: `s${rng.int(3)}` } }
+    if (pick === 6 && skills.length) return { kind: 'updateSkill', canvasId: canvas.id, id: rng.pick(skills), patch: rng.pick([{ rect: randomRect(rng) }, { color: rng.chance(0.5) ? null : 'blue' }]) }
+    if (pick === 7) return { kind: 'removeSkill', canvasId: canvas.id, id: skills.length ? rng.pick(skills) : 'no-such-skill' }
+    if (pick === 4) return { kind: 'removeArea', canvasId: canvas.id, id: areas.length ? rng.pick(areas) : 'no-such-area' }
+    return { kind: 'removeNote', canvasId: canvas.id, id: notes.length ? rng.pick(notes) : 'no-such-note' }
+  }
   if (roll < 88) {
-    return {
-      kind: 'addRelation',
-      relation: { id: newId(), fromPanelId: someId(), toPanelId: someId() },
+    const canvas = canvases.length ? rng.pick(canvases) : undefined
+    const end = (): RelationEnd => {
+      const areas = Object.keys(canvas?.areas ?? {})
+      const notes = Object.keys(canvas?.notes ?? {})
+      const skills = Object.keys(canvas?.skills ?? {})
+      const pick = rng.int(4)
+      if (pick === 0 && areas.length) return { kind: 'area', id: rng.pick(areas), port: rng.pick([...AREA_PORTS]) }
+      if (pick === 1 && notes.length) return { kind: 'note', id: rng.pick(notes) }
+      if (pick === 2 && skills.length) return { kind: 'skill', id: rng.pick(skills) }
+      return panelEnd(someId())
     }
+    return { kind: 'addRelation', relation: { id: newId(), from: end(), to: end() } }
   }
   if (roll < 91 && relations.length) {
     return { kind: 'updateRelation', id: rng.pick(relations).id, patch: rng.chance(0.5) ? { waypoint: null } : { waypoint: { x: rng.int(99), y: 1 } } }

@@ -1,4 +1,4 @@
-// Machines the desktop shell runs commands on (architecture 7.1, 7.5): over
+// Machines the desktop shell runs commands on: over
 // the system `ssh` (so ~/.ssh/config, keys, the agent and known_hosts apply)
 // or `wsl.exe`. `createMachineProvisioner` pipes small scripts to the
 // machine's `sh -s` to browse folders, and installs this app's build by

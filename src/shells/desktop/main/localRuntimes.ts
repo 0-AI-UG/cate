@@ -1,5 +1,5 @@
 // Starting this machine's workspace runtimes: main installs the runtime and
-// spawns daemons (architecture 15); the transport process connects to the
+// spawns daemons; the transport process connects to the
 // socket it hands back.
 
 import { createLogger } from '@kernel/log/contract'

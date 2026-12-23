@@ -42,7 +42,7 @@ export function applyAgentPanelStatesChange(states: AgentPanelStates, change: Ag
   return next
 }
 
-/** The agents service (architecture 10.3). Paths are absolute paths inside
+/** The agents service. Paths are absolute paths inside
  *  the workspace root or one of its worktree checkouts. */
 export const agentsCapability = defineCapability('agents', {
   methods: {
@@ -54,8 +54,8 @@ export const agentsCapability = defineCapability('agents', {
     inspectHooks: method<{ cwd?: string }, AgentHookAgentState[]>(),
     /** The agent a panel hosts, or null. */
     panel: method<{ panelId: string }, PanelAgentState | null>(),
-    /** The relation context the panel's graph makes, exactly as it is sent,
-     *  whether or not its next prompt takes it (null: no graph). */
+    /** The context that flows to the panel, exactly as it is sent, whether or
+     *  not its next prompt takes it (null: none does). */
     previewContext: method<{ panelId: string }, string | null>(),
     /** Agents running a turn right now (closing their panels interrupts them). */
     busy: method<void, { panelIds: string[] }>(),

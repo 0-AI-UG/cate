@@ -1,7 +1,9 @@
 // Git evidence for recorded patches. The agents service owns the records and
-// their lifetime; the repository owns reading Git and matching commit evidence.
-import { lstat, readFile, readlink, stat } from 'node:fs/promises'
+// their lifetime; the repository owns reading Git, snapshotting the working
+// tree and matching commit evidence.
+import { copyFile, lstat, mkdir, readFile, readlink, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { writeJsonAtomic } from '@kernel/state/node'
 import { parseReviewPatch, type GitDiffHunk, type GitCommitSummary } from '../contract'
 
 export interface TrackedPatch {
@@ -20,6 +22,16 @@ export interface PatchEvidence {
   reverted?: boolean
 }
 export interface PatchHistory {
+  /** What changed in `cwd` since the last snapshot kept in `dir`, as one
+   *  unified patch relative to `cwd`. The first call only records the
+   *  baseline and returns '', as does a folder that is not a Git checkout. `dir` holds a private index and object store,
+   *  so the checkout's own index and objects are never written. What
+   *  Git itself put there (undoing an edit, a switch, pull, merge, rebase or
+   *  reset) is left out, commits made meanwhile are not; without a reflog
+   *  that cannot be told once HEAD moved, and all of it is in. A file too large to diff comes as a header without hunks, one Git
+   *  cannot read is skipped. When it fails, what changed is in the next one,
+   *  or the private state was broken and the next one is a new baseline. */
+  snapshot(cwd: string, dir: string): Promise<string>
   capture(cwd: string, files: Omit<TrackedPatch, 'key' | 'createdAt'>[]): Promise<string | undefined>
   reconcile(cwd: string, patches: TrackedPatch[]): Promise<Map<string, PatchEvidence>>
 }
@@ -45,7 +57,9 @@ function containsBlocks(actual: string[][], hunks: GitDiffHunk[]): boolean {
     candidate.some((_, start) => block.every((line, offset) => candidate[start + offset] === line))))
 }
 
-const DIFF_FLAGS = ['--no-ext-diff', '--no-textconv', '--no-renames']
+const DIFF_FLAGS = ['--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/']
+/** A larger file in a snapshot is listed without its lines. */
+const SNAPSHOT_FILE_MAX = '2m'
 const DIFF_BATCH_SIZE = 128
 const HISTORY_BATCH_MIN = 8
 
@@ -69,6 +83,31 @@ function diffByPath(raw: string): Map<string, string> {
   return new Map(patches.map((patch, index) => [entries[index * 2 + 1], patch + '\n']))
 }
 
+/** The sections of `patch` whose path `keep` wants. A quoted name is kept: it
+ *  is not worth decoding here. */
+function patchWhere(patch: string, keep: (name: string, deleted: boolean) => boolean): string {
+  return patch.split(/^(?=diff --git )/m).filter((section) => {
+    // Without renames the header names one path twice: `a/<path> b/<path>`.
+    const header = section.slice('diff --git '.length, section.indexOf('\n'))
+    return header.startsWith('"') || keep(header.slice(2, (header.length - 1) / 2), /^.*\ndeleted file mode /.test(section))
+  }).join('')
+}
+
+/** Where a snapshot left off: the tree it answered up to, HEAD, and how long
+ *  HEAD's reflog was. */
+interface SnapshotState { tree: string; head: string; log: number }
+interface HeadStep { commit: string; message: string }
+
+/** What moved HEAD since `previous`, oldest first; null when the reflog cannot
+ *  say (none is kept, or it was rewritten). */
+async function headSteps(logFile: string, previous: SnapshotState): Promise<HeadStep[] | null> {
+  const log = await readFile(logFile).catch(() => null)
+  if (!log || log.length < previous.log) return null
+  const lines = log.subarray(previous.log).toString('utf8').split('\n').filter(Boolean)
+  if (lines.length && !(previous.head ? lines[0].startsWith(`${previous.head} `) : /^0+ /.test(lines[0]))) return null
+  return lines.map((line) => ({ commit: line.split(' ', 2)[1], message: line.slice(line.indexOf('\t') + 1) }))
+}
+
 async function untrackedPatch(absolute: string): Promise<string> {
   try {
     const content = (await lstat(absolute)).isSymbolicLink() ? await readlink(absolute) : await readFile(absolute, 'utf8')
@@ -76,7 +115,7 @@ async function untrackedPatch(absolute: string): Promise<string> {
   } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error }
 }
 
-export function createPatchHistory(deps: { read(cwd: string, args: string[]): Promise<string> }): PatchHistory {
+export function createPatchHistory(deps: { read(cwd: string, args: string[], env?: Record<string, string>): Promise<string> }): PatchHistory {
   // One shared result per checkout. Idle polling stats the recorded paths but
   // does not reload patches or walk commit history. Concurrent callers coalesce.
   const caches = new Map<string, { key: string; result: Map<string, PatchEvidence> }>()
@@ -89,15 +128,117 @@ export function createPatchHistory(deps: { read(cwd: string, args: string[]): Pr
     if (exists) return patch
     return untrackedPatch(path.join(cwd, file.path))
   }
+  /** `patch` (from `previous` to `tree`) without the files Git itself put at
+   *  their HEAD content. */
+  const withoutMoves = async (git: (args: string[]) => Promise<string>, patch: string, previous: SnapshotState, current: string, tree: string, logFile: string) => {
+    const steps = await headSteps(logFile, previous) ?? (previous.head === current ? [] : null)
+    if (!steps) return patch
+    const names = async (args: string[]) => new Set((await git([...args, '--name-only', '-z', '--relative'])).split('\0'))
+    const differing = (from: string, to: string, ...flags: string[]) => names(['diff', ...DIFF_FLAGS, ...flags, from, to])
+    // A merge that stopped on conflicts has put the other side's files there.
+    const merging = (await git(['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => '')).trim()
+    const [fromHead, fromMerge, unversioned] = await Promise.all([
+      differing(current, tree),
+      merging ? differing(merging, tree) : null,
+      previous.head ? differing(previous.head, previous.tree, '--diff-filter=A') : null,
+    ])
+    // Commits made meanwhile hold edits, if they are still in HEAD: not
+    // switched or reset away from, or rewritten by a rebase.
+    const committed = new Set<string>()
+    for (const [index, { commit, message }] of steps.entries()) {
+      if (!/^commit\b|^\S.* \(continue\):/.test(message)) continue
+      const kept = steps.slice(index + 1).some((step) => /^(rebase|pull)\b.* \((start|pick|finish)\):/.test(step.message))
+        || await git(['merge-base', '--is-ancestor', commit, current]).then(() => true, () => false)
+      // Of a merge, only what differs from both sides: its resolved conflicts.
+      if (kept) for (const name of await names(['diff-tree', '-r', '-c', '--root', '--no-commit-id', ...DIFF_FLAGS, commit])) committed.add(name)
+    }
+    return patchWhere(patch, (name, deleted) => committed.has(name)
+      || (fromHead.has(name) && (!fromMerge || fromMerge.has(name)))
+      // HEAD never had it, so nothing of Git's removed it.
+      || (deleted && (!unversioned || unversioned.has(name))))
+  }
+  const diffBatch = (base: string, batch: string[], mode: string[], read: (args: string[]) => Promise<string>) =>
+    read(['--literal-pathspecs', 'diff', ...mode, ...DIFF_FLAGS, '--no-color', '--submodule=short', '--raw', '-z', '--patch', base, '--', ...batch]).then((raw) => {
+      const diffs = diffByPath(raw)
+      if ([...diffs.keys()].some((name) => !batch.includes(name))) throw new Error('Git diff answered for another path')
+      return diffs
+    })
+  /** `workingDiff` of many paths at once, by path. Throws when they need the
+   *  path-specific one. */
+  const workingBatch = async (cwd: string, base: string, batch: string[], read: (args: string[]) => Promise<string>) => {
+    const working = await diffBatch(base, batch, [], read)
+    const unchanged = batch.filter((file) => !working.has(file))
+    if (unchanged.length) {
+      const tracked = new Set((await read(['--literal-pathspecs', 'ls-tree', '-r', '-z', '--name-only', base, '--', ...unchanged])).split('\0'))
+      const untracked = unchanged.filter((file) => !tracked.has(file))
+      const content = await Promise.all(untracked.map((file) => untrackedPatch(path.join(cwd, file))))
+      untracked.forEach((file, index) => { if (content[index]) working.set(file, content[index]) })
+    }
+    return working
+  }
+  const forFile = (diffs: Map<string, string>, paths: string[]) => paths.map((name) => diffs.get(name) ?? '').join('')
   return {
+    async snapshot(cwd, dir) {
+      const located = await deps.read(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-path', 'index', '--git-path', 'logs/HEAD']).catch(() => '')
+      if (!located) return '' // Not a Git checkout: nothing to compare.
+      const [commonDir, checkoutIndex, logFile] = located.trim().split('\n')
+      const index = path.join(dir, 'index')
+      const objects = path.join(dir, 'objects')
+      const env = { GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(commonDir, 'objects') }
+      const git = (args: string[]) => deps.read(cwd, args, env)
+      // The tree the last snapshot answered up to: the index may be ahead of
+      // it, when the diff that followed failed.
+      const stateFile = path.join(dir, 'snapshot.json')
+      const previous = await readFile(stateFile, 'utf8').then((raw) => JSON.parse(raw) as SnapshotState).catch(() => null)
+      // Read before the tree: a commit after this is seen as a moved HEAD next time.
+      const log = await stat(logFile).then((s) => s.size, () => 0)
+      const current = await head(cwd).catch(() => '')
+      if (!previous) {
+        await rm(dir, { recursive: true, force: true })
+        await mkdir(objects, { recursive: true })
+        // Starting from the checkout's index reuses its stat cache.
+        await copyFile(checkoutIndex, index).catch(() => undefined)
+      }
+      try {
+        // Snapshots of a checkout run one at a time, so a lock is a dead one's.
+        await rm(`${index}.lock`, { force: true })
+        // Fails over any file it cannot read, having added the others.
+        await git(['add', '-A', '--ignore-errors']).catch(() => undefined)
+        const tree = (await git(['write-tree'])).trim()
+        const diff = (fileMax: string) => git(['-c', `core.bigFileThreshold=${fileMax}`, '-c', 'core.quotePath=false',
+          'diff', ...DIFF_FLAGS, '--no-color', '--submodule=short', '--relative', previous!.tree, tree])
+        let patch = previous && previous.tree !== tree ? await diff(SNAPSHOT_FILE_MAX).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error
+          return diff('1') // Too much together: only which files.
+        }) : ''
+        if (patch && current) patch = await withoutMoves(git, patch, previous!, current, tree, logFile)
+        await writeJsonAtomic(stateFile, { tree, head: current, log } satisfies SnapshotState)
+        return patch
+      } catch (error) {
+        // Broken private state never heals: without `stateFile` the next
+        // snapshot starts over.
+        if (!(await git(['cat-file', '-e', `${previous?.tree}^{tree}`]).then(() => git(['write-tree'])).then(() => true, () => false))) {
+          await rm(stateFile, { force: true })
+        }
+        throw error
+      }
+    },
     async capture(cwd, files) {
       try {
         const base = await head(cwd)
         // A baseline is valid only for files whose reported edit is currently
         // represented. Ingestion may race a commit or another agent's write.
-        for (const file of files) if (!containsBlocks(blocks(parseReviewPatch(await workingDiff(cwd, base, file))), file.hunks)) return
+        const read = (args: string[]) => deps.read(cwd, args)
+        for (let start = 0; start < files.length; start += DIFF_BATCH_SIZE) {
+          const batch = files.slice(start, start + DIFF_BATCH_SIZE)
+          const working = await workingBatch(cwd, base, [...new Set(batch.flatMap(filePaths))], read).catch(() => null)
+          for (const file of batch) {
+            const patch = working ? forFile(working, filePaths(file)) : await workingDiff(cwd, base, file)
+            if (!containsBlocks(blocks(parseReviewPatch(patch)), file.hunks)) return
+          }
+        }
         return base
-      } catch { return undefined } // Non-Git checkouts still retain agent edits.
+      } catch { return undefined } // No commit yet, or Git failed: kept without a baseline.
     },
     async reconcile(cwd, patches) {
       const running = pending.get(cwd)
@@ -127,29 +268,15 @@ export function createPatchHistory(deps: { read(cwd: string, args: string[]): Pr
         const workingPatches = new Map<string, string>()
         const stagedPatches = new Map<string, string>()
         const batched = new Set<string>()
-        const present = new Set(stamps.filter((stamp) => stamp[1] !== null).map(([file]) => file))
         for (let start = 0; start < paths.length; start += DIFF_BATCH_SIZE) {
           const batch = paths.slice(start, start + DIFF_BATCH_SIZE)
-          const diff = (mode: string[]) => read(['--literal-pathspecs', 'diff', ...mode, ...DIFF_FLAGS,
-            '--no-color', '--submodule=short', '--raw', '-z', '--patch', current, '--', ...batch]).then(diffByPath)
           try {
-            const [working, staged] = await Promise.all([diff([]), diff(['--cached'])])
-            const requested = new Set(batch)
-            if ([...working.keys(), ...staged.keys()].some((name) => !requested.has(name))) continue
-            const unchanged = batch.filter((file) => present.has(file) && !working.has(file))
-            if (unchanged.length) {
-              const tracked = new Set((await read(['--literal-pathspecs', 'ls-tree', '-r', '-z', '--name-only', current, '--', ...unchanged])).split('\0'))
-              const untracked = unchanged.filter((file) => !tracked.has(file))
-              // An unavailable working file leaves this batch on the per-file path.
-              const content = await Promise.all(untracked.map((file) => untrackedPatch(path.join(cwd, file))))
-              untracked.forEach((file, index) => { if (content[index]) working.set(file, content[index]) })
-            }
+            const [working, staged] = await Promise.all([workingBatch(cwd, current, batch, read), diffBatch(current, batch, ['--cached'], read)])
             for (const [file, patch] of working) workingPatches.set(file, patch)
             for (const [file, patch] of staged) stagedPatches.set(file, patch)
             for (const file of batch) batched.add(file)
           } catch { /* Preserve per-file evidence if this Git output cannot be batched. */ }
         }
-        const forFile = (diffs: Map<string, string>, paths: string[]) => paths.map((name) => diffs.get(name) ?? '').join('')
         let oldest = Infinity
         for (const file of patches) {
           const date = Date.parse(file.createdAt)

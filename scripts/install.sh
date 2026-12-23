@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the Cate runtime on this machine (architecture 7.1):
+# Installs the Cate runtime on this machine:
 #
 #   curl -fsSL https://github.com/0-AI-UG/cate/releases/latest/download/install.sh | sh
 #

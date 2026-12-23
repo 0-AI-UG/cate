@@ -1,5 +1,5 @@
-// Reaching a paired runtime over the network, and pairing with a new one
-// (architecture 7.5 to 7.7): same network first (known addresses and mDNS),
+// Reaching a paired runtime over the network, and pairing with a new one:
+// same network first (known addresses and mDNS),
 // then Cate Connect, then the security layer with this device's key and the
 // pinned runtime key. Portable: each shell passes its raw factories
 // (WebSocket, peer connection, mDNS lookup) and runs this where its device

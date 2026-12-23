@@ -15,10 +15,10 @@ const bounds = (x: number): Rect => ({ origin: { x, y: 100 }, size: { width: 800
 
 function fixture() {
   return buildDocument([
-    add('cv', { to: 'stack', dock: main, stackId: 's1' }, 'canvas', { canvasId: 'C' }),
+    add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
     add('onCanvas', { to: 'canvas', canvasId: 'C', nodeId: 'N', stackId: 'ns', rect: bounds(0) }),
-    add('d1', { to: 'window', windowId: 'W1', stackId: 'ws1' }),
-    add('d2', { to: 'stack', dock: { windowId: 'W1' }, stackId: 'ws1' }),
+    add('d1', { to: 'window', windowId: 'W1'}),
+    add('d2', { to: 'window', windowId: 'W1' }),
   ])
 }
 
@@ -65,7 +65,7 @@ describe('syncDetachedWindows', () => {
     const stop = syncDetachedWindows('w', fake.port)
     expect(fake.opened).toEqual([{ workspaceId: 'w', windowId: 'W1' }])
 
-    ws.remote(add('d3', { to: 'window', windowId: 'W2', stackId: 'ws2' }))
+    ws.remote(add('d3', { to: 'window', windowId: 'W2'}))
     expect(fake.opened.map((w) => w.windowId)).toEqual(['W1', 'W2'])
 
     ws.remote({ kind: 'closeWindow', windowId: 'W2' })
@@ -74,12 +74,23 @@ describe('syncDetachedWindows', () => {
     expect(fake.closed.map((w) => w.windowId)).toEqual(['W2', 'W1'])
   })
 
+  it('closes a window once its last panel closed or left it', () => {
+    ws = attachTestWorkspace('w', fixture())
+    const fake = fakePort()
+    const stop = syncDetachedWindows('w', fake.port)
+    ws.remote({ kind: 'removePanels', ids: ['d1'] })
+    expect(fake.closed).toEqual([])
+    ws.remote({ kind: 'placePanel', id: 'd2', at: { to: 'window', ...main } })
+    expect(fake.closed).toEqual([{ workspaceId: 'w', windowId: 'W1' }])
+    stop()
+  })
+
   it('opens a window this client detached where it asked; the position is never in the document', () => {
     ws = attachTestWorkspace('w', fixture())
     const fake = fakePort()
     const stop = syncDetachedWindows('w', fake.port)
     openWindowAt('w', 'W3', bounds(640))
-    ws.document.propose(add('d4', { to: 'window', windowId: 'W3', stackId: 'ws3' }))
+    ws.document.propose(add('d4', { to: 'window', windowId: 'W3'}))
     expect(fake.opened.at(-1)).toEqual({ workspaceId: 'w', windowId: 'W3', bounds: bounds(640) })
     expect(ws.confirmed().windows.W3).not.toHaveProperty('bounds')
     stop()

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
 import { apiCapability } from '@kernel/api/contract'
@@ -14,9 +14,11 @@ import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger, installLogSink } from '@kernel/log/contract'
 import { dialLocal } from '@runtime/transports/node'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
+import { vcsCapability } from '@workspace/repository/contract'
 import { MAIN_WINDOW, documentCapability, type DocOp } from '@workspace/document/contract'
 import { sessionCapability } from '@panels/framework/contract'
 import { agentsCapability } from '@services/agents/contract'
+import { notificationsCapability, type NotificationEvent } from '@workspace/notifications/contract'
 import { serveWorkspace, type Daemon } from './entry'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
 
@@ -46,7 +48,8 @@ afterEach(async () => {
   process.env.HOME = saved.HOME
   process.env.SHELL = saved.SHELL
   installLogSink(null)
-  fs.rmSync(tmp, { recursive: true, force: true })
+  // Async rm retries ENOTEMPTY (a late write); rmSync ignores maxRetries on Node 22.
+  await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10 })
 })
 
 async function connect(endpoint: string, identity: ConstructorParameters<typeof RpcClient>[0]['identity']) {
@@ -88,7 +91,7 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     await createCapabilityProxy(client, documentCapability).apply({ op: {
       kind: 'addPanel',
       record: { id: 'term-1', type: 'terminal', title: 'Terminal', fields: {} },
-      at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+      at: { to: 'window', windowId: MAIN_WINDOW },
       opId: { clientId: 'c1', counter: 1 },
     } as DocOp })
     const api = createCapabilityProxy(client, apiCapability)
@@ -117,6 +120,48 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     expect((await cli()).stdout).toBe(before.stdout)
   }, 30_000)
 
+  it('tells a client that connects later which unreadable file was reset, and where the old one went', async () => {
+    const serve = async () => {
+      const result = await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
+      if (result.kind !== 'serving') throw new Error('expected to serve')
+      return daemon = result.daemon
+    }
+    const first = await serve()
+    await first.stop({ kind: 'signal' })
+    fs.writeFileSync(first.paths.document, '{ not json')
+    const second = await serve()
+
+    const client = await connect(second.endpoint, {
+      client: { clientId: 'late', device: { name: 'laptop', publicKey: 'fp' }, features: [] },
+    })
+    const heard: NotificationEvent[] = []
+    createCapabilityProxy(client, notificationsCapability).events().onEvent((event) => { heard.push(event) })
+    const warning = await until(() => heard.find((event) => event.kind === 'runtime.warning'))
+    const backup = fs.readdirSync(path.dirname(second.paths.document))
+      .find((name) => name.startsWith('document.json') && fs.readFileSync(path.join(path.dirname(second.paths.document), name), 'utf8') === '{ not json')
+    expect(backup).toBeDefined()
+    expect(warning.body).toContain(second.paths.document)
+    expect(warning.body).toContain(backup)
+  })
+
+  it('a project opened through a symlink is the same workspace, and git works at the root it reports', async () => {
+    execFileSync('git', ['init', '-q', '-b', 'trunk'], { cwd: root })
+    fs.writeFileSync(path.join(root, 'new.txt'), 'x')
+    const link = path.join(tmp, 'link')
+    fs.symlinkSync(root, link)
+    const result = await serveWorkspace({ root: link, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
+    if (result.kind !== 'serving') throw new Error('expected to serve')
+    daemon = result.daemon
+    expect((await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })).kind).not.toBe('serving')
+    const client = await connect(daemon.endpoint, { client: { clientId: 'c1', device: { name: 'laptop', publicKey: 'fp' }, features: [] } })
+    const workspace = createCapabilityProxy(client, workspaceCapability)
+    await workspace.setTrust({ trusted: true })
+    const info = await workspace.info()
+    expect(info.root).toBe(root)
+    const status = await createCapabilityProxy(client, vcsCapability).readStatus({ cwd: info.root })
+    expect(status.files.map((file) => file.path)).toEqual(['new.txt'])
+  })
+
   it('serves the document, sessions and the cate API to clients and CLI callers', async () => {
     const result = await serveWorkspace({ root, home, lifecycle: createLifecycleBus(), log: createLogger('test') })
     if (result.kind !== 'serving') throw new Error('expected to serve')
@@ -143,7 +188,7 @@ describe.skipIf(process.platform === 'win32')('daemon workspace', () => {
     const op = {
       kind: 'addPanel',
       record: { id: 'term-1', type: 'terminal', title: 'Terminal 1', fields: {} },
-      at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
+      at: { to: 'window', windowId: MAIN_WINDOW },
       opId: { clientId: 'c1', counter: 1 },
     } as DocOp
     await expect(document.apply({ op })).resolves.toMatchObject({ status: 'applied', seq: 1 })

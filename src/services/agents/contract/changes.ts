@@ -9,7 +9,9 @@ export interface AgentChangeRecord {
   agentId: AgentId
   sessionId: string
   turnId: string
-  parentSessionId?: string
+  /** The tool the edit was made in; absent when the agent's whole turn was
+   *  the span. */
+  tool?: string
   panelIds: string[]
   /** Source titles captured with the edit, so closed panels stay identifiable. */
   panelTitles?: Record<string, string>
@@ -30,8 +32,11 @@ export interface AgentChangedFile {
   hunks: GitDiffHunk[]
   additions: number
   deletions: number
-  /** Fragments do not claim absolute file line numbers or a complete patch. */
-  coverage: 'patch' | 'fragment' | 'unavailable'
+  /** `unavailable`: changed, but its lines are unknown (binary, or too large). */
+  coverage: 'patch' | 'unavailable'
+  /** Written while another agent's span was open too, so it is recorded for
+   *  each of them. */
+  ambiguous?: true
 }
 
 /** Lines added and removed, summed over files. */
@@ -76,7 +81,7 @@ export function filterAgentChanges(records: readonly AgentChangeRecord[], filter
   return records.filter((r) =>
     (!filter.agentId || r.agentId === filter.agentId)
     && (!filter.panelId || r.panelIds.includes(filter.panelId))
-    && (!filter.sessionId || r.sessionId === filter.sessionId || r.parentSessionId === filter.sessionId)
+    && (!filter.sessionId || r.sessionId === filter.sessionId)
     && (!filter.turnId || r.turnId === filter.turnId),
   )
 }

@@ -232,18 +232,51 @@ export function normalizeRatios(ratios: readonly number[]): number[] {
   return ratios.map((r) => r / total)
 }
 
-/** Compares tabs, tree shape, ids and directions, not ratios. Presentation
- *  restore (dock-rules.md) uses it to tell a structural change from a resize. */
-export function sameDockStructure(a: DockNode | null, b: DockNode | null): boolean {
-  if (!a || !b) return a === b
-  if (a.kind !== b.kind || a.id !== b.id) return false
+/** A place in a dock tree. */
+export type DockSpot =
+  /** A tab of the stack: after `after`, first when null, last when absent or
+   *  when `after` is not in the stack. */
+  | { to: 'stack'; stackId: StackId; after?: PanelId | null }
+  /** A new stack beside the stack or split `beside`: left/top before it,
+   *  right/bottom after it. */
+  | { to: 'split'; beside: DockNodeId; side: SplitSide }
+
+/** Puts a panel at `spot`, taking it from where the tree has it. Null when the
+ *  spot is not in the tree, or is gone once the panel left. `ids.split` is
+ *  asked only when a new split node is needed, with the tree it joins. */
+export function moveInDock(
+  root: DockNode,
+  panelId: PanelId,
+  spot: DockSpot,
+  ids: { stack(): StackId; split(tree: DockNode): SplitId },
+): DockNode | null {
+  const current = stackOfPanel(root, panelId)
+  // Reordering inside its own stack never empties anything.
+  if (current && spot.to === 'stack' && current.id === spot.stackId) {
+    return spot.after === panelId ? root : insertTab(root, spot.stackId, panelId, spot.after)
+  }
+  const { dock: tree, collapsed } = removeFromDock(root, panelId)
+  if (!tree) return null
+  if (spot.to === 'stack') return findStack(tree, spot.stackId) ? insertTab(tree, spot.stackId, panelId, spot.after) : null
+  let beside = spot.beside
+  while (collapsed.has(beside)) beside = collapsed.get(beside)!
+  if (!findDockNode(tree, beside)) return null
+  const splitId = splitNeedsNode(tree, beside, spot.side) ? ids.split(tree) : ''
+  return splitBeside(tree, beside, spot.side, { kind: 'stack', id: ids.stack(), panels: [panelId] }, splitId)
+}
+
+/** Same tabs, shape, ids and ratios. */
+export function sameDockTree(a: DockNode | null, b: DockNode | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.kind !== b.kind || a.id !== b.id) return false
   if (a.kind === 'stack' && b.kind === 'stack') {
     return a.panels.length === b.panels.length && a.panels.every((id, i) => id === b.panels[i])
   }
   if (a.kind === 'split' && b.kind === 'split') {
     return a.direction === b.direction
       && a.children.length === b.children.length
-      && a.children.every((child, i) => sameDockStructure(child, b.children[i]))
+      && a.ratios.every((r, i) => r === b.ratios[i])
+      && a.children.every((child, i) => sameDockTree(child, b.children[i]))
   }
   return false
 }

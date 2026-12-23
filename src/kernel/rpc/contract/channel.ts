@@ -1,4 +1,4 @@
-// Session channels (architecture 6, 11.2, 13.4): one subscription carrying a
+// Session channels: one subscription carrying a
 // snapshot, then its changes, plus a byte stream (terminal output) or Yjs
 // updates (editor buffers) as binary chunks on the same stream, and typed ops
 // sent back. Generic: panels/framework serves it as the `session` capability

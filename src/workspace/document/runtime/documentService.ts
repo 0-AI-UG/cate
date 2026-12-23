@@ -1,4 +1,4 @@
-// The runtime side of the document (9.1): holds it in memory, applies ops one
+// The runtime side of the document: holds it in memory, applies ops one
 // at a time in arrival order, persists document.json through kernel/state
 // with the seq and the per-client op counters (so a resend after a restart is not applied twice),
 // and tells every listener about every applied op.

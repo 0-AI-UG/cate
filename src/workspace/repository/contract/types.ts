@@ -123,11 +123,22 @@ export interface GitWorktree {
 export interface WorktreeStatusResult {
   branch: string
   dirty: boolean
+  /** Against `upstream`; 0/0 without one. */
   ahead: number
   behind: number
   staged: number
   unstaged: number
   untracked: number
+  /** The branch's own upstream (`origin/x`); null when it was never published,
+   *  its remote branch is gone, or it only tracks the branch it started from. */
+  upstream: string | null
+  /** Commits on no remote branch: what publishing would send. */
+  unpublished: number
+  /** Commits that go when the branch is deleted: on no remote, tag or other
+   *  local branch. Null when they could not be counted. */
+  atRisk: number | null
+  /** Against the repository's base (`defaultBase`); null when there is none. */
+  base: { ref: string; ahead: number; behind: number } | null
 }
 
 export interface WorktreeReviewResult {
@@ -151,9 +162,15 @@ export type CreatePrResult =
 
 export interface PrStatusResult {
   number: number
+  /** OPEN, MERGED or CLOSED. */
   state: string
   url: string
   isDraft: boolean
+  /** The head commit's checks; null when it has none. */
+  checks: 'pass' | 'fail' | 'pending' | null
+  /** Commits the checkout has past the PR's head commit; null when that can't
+   *  be told (the head commit is not in this repository). */
+  ahead: number | null
 }
 
 export interface PrSummary {

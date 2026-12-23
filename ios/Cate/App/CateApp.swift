@@ -1,4 +1,4 @@
-// The iOS shell (architecture 15): native SwiftUI over the client core, which
+// The iOS shell: native SwiftUI over the client core, which
 // runs headless in a hidden web view (CoreHost). The home lists threads and
 // workspaces on one navigation stack that opens chats, workspaces and panels.
 // A pairing link (the QR code's

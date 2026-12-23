@@ -20,6 +20,8 @@ struct WorkspaceView: View {
     @State private var center: CGPoint?
     /// A new panel's type, while it waits for its spot on the canvas.
     @State private var placing: PanelChoice?
+    /// A canvas note whose text is being edited.
+    @State private var editingNote: String?
     @Environment(\.navigate) private var navigate
     /// The dock panels shown last, the one on screen last; they stay open.
     @State private var kept: [String] = []
@@ -50,7 +52,7 @@ struct WorkspaceView: View {
                     }
                     if let canvas {
                         PlaceHost(workspaceId: workspaceId) { actions in
-                            CanvasPlace(workspaceId: workspaceId, canvasPanel: canvas, actions: actions, center: $center, placing: $placing)
+                            CanvasPlace(workspaceId: workspaceId, canvasPanel: canvas, actions: actions, center: $center, placing: $placing, editingNote: $editingNote)
                         }
                         .id(canvas.id)
                     } else if panel == nil {
@@ -128,7 +130,8 @@ struct WorkspaceView: View {
                         workspaceId: workspaceId,
                         placement: placement,
                         opened: placement == nil ? { selected = $0 } : nil,
-                        pick: placement == nil ? nil : { placing = $0 }
+                        pick: placement == nil ? nil : { placing = $0 },
+                        noted: placement == nil ? nil : { editingNote = $0 }
                     )
                 }
             }

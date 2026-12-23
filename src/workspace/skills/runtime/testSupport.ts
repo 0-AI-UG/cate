@@ -1,22 +1,11 @@
-// Test helpers: the agent targets as the composition root would pass them and
-// an in-memory filesystem with real directory rename/remove semantics.
+// Test helper: an in-memory filesystem with real directory rename/remove
+// semantics.
 
-import type { SkillTarget } from '../contract'
 import type { SkillFiles } from './files'
-
-const folder = (id: string, label: string, base: string, extra: Partial<SkillTarget> = {}): SkillTarget => ({
-  id, label, baseSegments: [base, 'skills'], layout: 'folder', bundledResources: true, nameMatchesDir: false, ...extra,
-})
-
-export const TEST_TARGETS: SkillTarget[] = [
-  folder('claude-code', 'Claude Code', '.claude', { nameMatchesDir: true }),
-  folder('codex', 'Codex', '.codex'),
-  folder('opencode', 'OpenCode', '.opencode'),
-]
 
 const norm = (value: string) => value.replace(/\\/g, '/')
 
-export function memorySkillFiles(files: Map<string, string>, dirs: Set<string>, beforeRemove?: (path: string) => void): SkillFiles {
+export function memorySkillFiles(files: Map<string, string>, dirs: Set<string>): SkillFiles {
   const exists = (p: string) => dirs.has(p) || [...files.keys()].some(key => key.startsWith(`${p}/`))
   const missing = (p: string): never => { throw new Error(`ENOENT: ${p}`) }
   return {
@@ -45,7 +34,6 @@ export function memorySkillFiles(files: Map<string, string>, dirs: Set<string>, 
     },
     remove: async p => {
       p = norm(p)
-      beforeRemove?.(p)
       for (const key of [...files.keys()]) if (key === p || key.startsWith(`${p}/`)) files.delete(key)
       for (const key of [...dirs]) if (key === p || key.startsWith(`${p}/`)) dirs.delete(key)
     },

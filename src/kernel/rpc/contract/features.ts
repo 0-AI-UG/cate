@@ -1,4 +1,4 @@
-// Client features (architecture 12.2). The list is closed: adding one is a
+// Client features. The list is closed: adding one is a
 // protocol minor version, and an unknown feature in `hello` is ignored.
 
 export const CLIENT_FEATURES = [

@@ -1,5 +1,5 @@
-// Closing a terminal with a running program asks first (architecture 11.2
-// rule 6). The session decides whether a program runs (`prepareClose`
+// Closing a terminal with a running program asks first.
+// The session decides whether a program runs (`prepareClose`
 // fails `dirty`); each shell only draws the question. `cate panel close`
 // gets the same `dirty` and passes `discard` itself.
 

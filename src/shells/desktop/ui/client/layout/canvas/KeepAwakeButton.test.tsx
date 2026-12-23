@@ -7,6 +7,7 @@ import type { KeepAwakeDuration, PowerState } from '@runtime/power/contract/capa
 const h = vi.hoisted(() => ({ power: null as unknown }))
 vi.mock('../../../kernel/rpc', () => ({ useRuntime: () => ({ power: h.power }) }))
 
+import { ActionBar } from '../../../kernel/interaction'
 import { KeepAwakeButton } from './KeepAwakeButton'
 
 function fakePower() {
@@ -48,7 +49,7 @@ it('opens duration choices on hover, starts a timer, and shows remaining time', 
   document.body.appendChild(host)
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<KeepAwakeButton workspaceId="ws" tooltipPlacement="top" />))
+    await act(async () => root.render(<ActionBar><KeepAwakeButton workspaceId="ws" tooltipPlacement="top" /></ActionBar>))
     vi.useFakeTimers()
     const button = host.querySelector('button')!
     act(() => { button.focus(); vi.runAllTimers() })

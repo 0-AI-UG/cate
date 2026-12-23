@@ -1,4 +1,4 @@
-// The workspace's card for a runtime of another version (7.10). The client
+// The workspace's card for a runtime of another version. The client
 // core runs the update (`RuntimeUpdates`: updating an unused runtime without
 // asking, the update itself, its progress and the restart); this card draws
 // it: the question when the runtime is older and in use (updating ends its

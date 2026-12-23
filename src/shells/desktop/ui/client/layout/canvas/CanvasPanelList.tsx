@@ -1,5 +1,5 @@
 // A client without the `canvas` feature shows a canvas's panels as a list:
-// rendering only, no op is sent (architecture 12.2).
+// rendering only, no op is sent.
 
 import React from 'react'
 import { clientStateFor } from '@client/document'

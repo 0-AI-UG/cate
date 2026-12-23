@@ -1,6 +1,6 @@
 // The daemon's composition root: the one file that imports every module's
 // runtime side, builds the services with their deps and registers their
-// capabilities on the rpc server (architecture 7.1, conventions "Runtime
+// capabilities on the rpc server (conventions "Runtime
 // module pattern").
 //
 // The workspace, service and panel modules are built in
@@ -217,7 +217,7 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
     sameNetworkProblem: () => sameNetworkProblem(),
   })
   // Every client is a device of the workspace, whatever carried it in, and
-  // removing a device drops all its connections (7.6).
+  // removing a device drops all its connections.
   const offDeviceConnected = lifecycle.onClientConnected((client) => pairing.connected(client.device))
   const offDeviceRevoked = pairing.onRevoked((publicKey) => {
     rpc.disconnect((connection) => connection.client?.device.publicKey === publicKey, 'device removed')

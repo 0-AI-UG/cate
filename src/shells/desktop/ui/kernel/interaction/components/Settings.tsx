@@ -1,5 +1,5 @@
-// Settings form primitives shared by every slice owner's settings page
-// (section 8). The settings window provides SettingsSearchContext; outside it
+// Settings form primitives shared by every slice owner's settings page.
+// The settings window provides SettingsSearchContext; outside it
 // every row shows.
 
 import { createContext, useContext, useEffect, useId, useState } from 'react'

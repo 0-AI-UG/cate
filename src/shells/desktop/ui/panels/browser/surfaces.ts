@@ -1,5 +1,5 @@
 // Page operations for this workspace's browser panels, when this client has
-// `pageDriver` (architecture 10.2): `page.*` runs on the page the panel's
+// `pageDriver`: `page.*` runs on the page the panel's
 // mounted view has ready (`BrowserPageHost`, registered with the client
 // host's surface registry, which mounts a view on demand) through the page
 // ops.

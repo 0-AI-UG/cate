@@ -6,7 +6,7 @@
 // service runs them. Pins that every CLI is ready once open, before any hook
 // (Needs attention), goes to work at once on a prompt, and is ready again
 // once its turn ended: no wait flickers before its turn, and the turn's end
-// notifies once, after the settle time. See docs/agent-hook-ci.md.
+// notifies once, after the settle time.
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -90,12 +90,12 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           agentsDir: path.join(directory, 'agents'),
           trust: { isTrusted: () => true, requireTrusted: () => {} },
           settings: { agentHookInjection: () => config, panelRelationsEnabled: () => false },
-          relationRole: () => undefined,
+          panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) }, relationRole: () => undefined,
           hostsAgent: (type) => type === 'terminal',
           document: {
             panel: (id) => panels.find((panel) => panel.id === id),
             panels: () => panels,
-            relations: () => [],
+            relations: () => [], note: () => null, skill: () => null,
             worktreePath: () => undefined,
             setRelationContextMode: () => {},
             setTitleFromAgent: () => {},

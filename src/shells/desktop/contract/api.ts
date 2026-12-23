@@ -20,7 +20,7 @@ export interface DesktopAppInfo {
   arch: string
   isPackaged: boolean
   e2e: boolean
-  /** The features to send in `hello` (12.2). */
+  /** The features to send in `hello`. */
   features: ClientFeature[]
   /** This device, for `hello`: its name and key fingerprint. */
   device: DeviceInfo
@@ -197,7 +197,7 @@ export interface DesktopApi {
     /** Answers main before it quits: the workspaces of this window that stop
      *  once this device leaves them while work runs (`stoppingWorkspaces`). */
     onQuitPrepare(handler: () => Promise<QuitStopping[]>): () => void
-    /** Quitting is confirmed: leave every workspace on purpose (7.4). */
+    /** Quitting is confirmed: leave every workspace on purpose. */
     onQuitLeave(handler: () => Promise<void>): () => void
     /** Main asks this window to show a message (quitting, updates); the
      *  handler answers with the chosen button's index. */
@@ -212,7 +212,7 @@ export interface DesktopApi {
      *  attention. Assume attention until told otherwise. */
     onAttention(listener: (attentive: boolean) => void): () => void
   }
-  /** `settings`, `ui-state`, `boot`, `workspaces`, `known-runtimes`, `workspace-views`. */
+  /** `settings`, `ui-state`, `boot`, `workspaces`, `known-runtimes`, `workspace-views`, `window-layouts`. */
   device: DeviceStore
   windows: {
     /** Opens (or focuses) the native window for a detached document window,
@@ -331,7 +331,7 @@ export interface DesktopApi {
   web: {
     /** The workspace's browser partition, prepared for native networking or
      *  its protected proxy. This window serves any proxy loopback requests.
-     *  `reachesClientNetwork`: the connection's (12.3). */
+     *  `reachesClientNetwork`: the connection's. */
     partitionFor(workspace: { runtimeId: string; reachesClientNetwork: boolean }): Promise<string>
     release(workspace: { runtimeId: string }): Promise<void>
   }

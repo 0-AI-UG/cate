@@ -30,7 +30,7 @@ const result = await build({
   metafile: true,
 })
 
-// The core is shared logic only; UI never reaches it (architecture 3).
+// The core is shared logic only; UI never reaches it.
 const ui = Object.keys(result.metafile.inputs).filter((input) =>
   /node_modules\/(react|react-dom|lucide-react|@phosphor-icons|@xterm\/xterm|monaco-editor)\//.test(input) || input.startsWith('src/shells/desktop/'))
 if (ui.length > 0) {

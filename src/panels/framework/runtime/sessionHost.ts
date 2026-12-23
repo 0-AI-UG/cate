@@ -1,4 +1,4 @@
-// The session host (architecture 11.1, 11.2 rule 7): one session per
+// The session host: one session per
 // document panel. It follows the document: a panel added gets a session that
 // starts, a removed one is disposed (its state file set aside under
 // `sessions/removed/` for a day, so undoing the removal brings the state

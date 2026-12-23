@@ -1,5 +1,5 @@
 // The `session` capability (session channels of panel sessions) and the
-// `surface` capability (runtime -> driving client page operations, 10.2).
+// `surface` capability (runtime -> driving client page operations).
 
 import { channelStream, defineCapability, method, stream, type WireError } from '@kernel/rpc/contract'
 import type { JsonObject, PanelId } from '@workspace/document/contract'
@@ -20,7 +20,7 @@ export const sessionCapability = defineCapability('session', {
 /** The op every session answers, whatever its type: fails `dirty` (with the
  *  session's words and data) when removing this panel together with the
  *  panels in `closing` would lose its work. Changes nothing. A client's close
- *  guard sends it before asking the person (11.2 rule 6). */
+ *  guard sends it before asking the person. */
 export interface PrepareCloseOp {
   kind: 'prepareClose'
   closing?: PanelId[]

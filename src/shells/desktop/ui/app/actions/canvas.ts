@@ -10,6 +10,8 @@ import { clientStateFor, documentStoreFor } from '@client/document'
 import { closePanel, dockLeaf, focusPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
 import {
   activeCanvasId,
+  addCanvasArea,
+  addCanvasNote,
   canvasViewFor,
   focusedNodeId,
   requestCanvasToolbarAction,
@@ -36,6 +38,8 @@ export const CANVAS_ACTIONS = defineActions({
   zoomReset: { title: 'Reset Zoom', key: key('0', { command: true }), menu: { bar: 'view', group: 'zoom', order: 2 }, keys: { fromGuests: true } },
   zoomToFit: { title: 'Zoom to Fit', key: key('1', { command: true }), menu: { bar: 'view', group: 'zoom', order: 3 }, contextMenus: ['canvas'] },
   zoomToSelection: { title: 'Zoom to Selection', key: key('2', { command: true }) },
+  newNote: { title: 'New Note', contextMenus: ['canvas'] },
+  newArea: { title: 'New Area (Around Selected Panels)', contextMenus: ['canvas'] },
   focusNext: { title: 'Next Panel', key: key('\t', { control: true }), menu: { bar: 'go', group: 'panels', order: 0 } },
   focusPrevious: { title: 'Previous Panel', key: key('\t', { shift: true, control: true }), menu: { bar: 'go', group: 'panels', order: 1 } },
   autoLayout: { title: 'Auto Layout Canvas', key: key('l', { command: true, shift: true }), contextMenus: ['canvas'], keys: { yieldToText: true } },
@@ -58,6 +62,7 @@ export const CANVAS_ACTIONS = defineActions({
   selectTool: { title: 'Select Tool', key: key('1', { command: true, option: true }) },
   handTool: { title: 'Hand Tool', key: key('2', { command: true, option: true }) },
   openWorktreeMenu: { title: 'Parallel Worktrees', key: key('w', { command: true, option: true }), keys: { noRepeat: true } },
+  openSkillsMenu: { title: 'Skills', icon: 'puzzle', key: key('s', { command: true, option: true }), keys: { noRepeat: true } },
   toggleCanvasToolbar: { title: 'Expand / Collapse Canvas Toolbar', key: key('b', { command: true, option: true }), keys: { noRepeat: true } },
   toggleKeepAwake: { title: 'Toggle Keep Awake', key: key('k', { command: true, option: true }), keys: { noRepeat: true } },
 })
@@ -84,11 +89,11 @@ const canvasPanelIdOf = (canvas: ActiveCanvas): string | null => {
 }
 
 /** An action on the active canvas's view store; hidden without a canvas. */
-function onCanvas(run: (canvas: ActiveCanvas) => void | Promise<void>): ActionBinding {
+function onCanvas(run: (canvas: ActiveCanvas, context: ActionContext) => void | Promise<void>): ActionBinding {
   return {
     run: (context) => {
       const canvas = activeCanvas(context)
-      if (canvas) return run(canvas)
+      if (canvas) return run(canvas, context)
     },
     enabled: (context) => !!activeCanvas(context),
   }
@@ -137,6 +142,8 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     zoomReset: onCanvas(({ store }) => store.getState().moveCamera({ zoom: 1 })),
     zoomToFit: onCanvas(({ store }) => store.getState().zoomToFit()),
     zoomToSelection: onCanvas(({ store }) => store.getState().zoomToSelection()),
+    newNote: onCanvas((c, { point }) => { addCanvasNote(c.workspaceId, c.canvasId, c.store, point) }),
+    newArea: onCanvas((c, { point }) => { addCanvasArea(c.workspaceId, c.canvasId, c.store, point) }),
     focusNext: onCanvas(({ store }) => { const s = store.getState(); const next = s.nextNode(); if (next) s.focusAndCenter(next) }),
     focusPrevious: onCanvas(({ store }) => { const s = store.getState(); const prev = s.previousNode(); if (prev) s.focusAndCenter(prev) }),
     autoLayout: onCanvas(({ store }) => store.getState().autoLayout()),
@@ -163,6 +170,7 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     selectTool: { run: setTool('select') },
     handTool: { run: setTool('hand') },
     openWorktreeMenu: toolbar('openWorktreeMenu'),
+    openSkillsMenu: toolbar('openSkillsMenu'),
     toggleCanvasToolbar: toolbar('toggleCanvasToolbar'),
     toggleKeepAwake: {
       run: ({ workspaceId }) => toggleKeepAwake(workspaceId),

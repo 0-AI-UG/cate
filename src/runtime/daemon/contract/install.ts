@@ -1,4 +1,4 @@
-// The install layout (architecture 7.1): `~/.cate/runtime/<build>/` holds the
+// The install layout: `~/.cate/runtime/<build>/` holds the
 // daemon bundle, its Node, the `cate` CLI, bundled skills and native addons,
 // exactly as the release tarball unpacks. One dir per build, never replaced,
 // so two builds of one version (a checkout and the packaged app) install side

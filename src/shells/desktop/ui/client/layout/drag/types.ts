@@ -1,8 +1,10 @@
 // Shapes of the drag system. The runtime reducer turns DragEvents into a new
 // DragState plus DragEffects; the dispatcher (useDragOp) runs the effects.
-// A drag names panels, stacks, nodes and canvases by id in one workspace; the
-// document is the only placement state, so a drop is one document op.
+// A drag names panels, stacks, nodes and canvases by id in one workspace. A
+// window's stacks are this client's window layout; a node's are the
+// document's.
 
+import type { ReactNode } from 'react'
 import type { Point, Size } from '@workspace/canvas/contract'
 import type { DockRef, PanelId, SplitSide, StackId } from '@workspace/document/contract'
 import type { CrossWindowDrag } from './ports'
@@ -13,10 +15,32 @@ export interface DragPanel {
   title: string
 }
 
+/** Where a new thing is over, or dropped on, a canvas. */
+export interface NewThingDrop {
+  canvasId: string
+  /** The canvas-space origin its ghost previews. */
+  origin: Point
+  client: Point
+}
+
+/** Something a drop makes: a new panel, a skill. */
+export interface NewThing {
+  label: string
+  icon: ReactNode
+  /** The canvas-space size it gets. */
+  size: Size
+  /** Makes it. */
+  drop(at: NewThingDrop): void
+  /** Follows the drag, to show what a drop would do; null off a canvas and at
+   *  the end. */
+  over?(at: NewThingDrop | null): void
+}
+
 /** The thing in flight. `origin` says where it came from. */
 export interface DragSource {
   workspaceId: string
-  panelId: PanelId
+  /** Null for a new thing, which has no panel yet. */
+  panelId: PanelId | null
   origin:
     | {
         kind: 'canvas-node'
@@ -38,6 +62,11 @@ export interface DragSource {
          *  mirrors it for hit testing and the ghost. */
         kind: 'remote'
         drag: CrossWindowDrag
+      }
+    | {
+        /** Dragged out of a menu or toolbar; it lands only on a canvas. */
+        kind: 'new'
+        thing: NewThing
       }
 }
 
@@ -123,12 +152,20 @@ export type DragOpSourceSpec =
       stackId: StackId
       panelId: PanelId
     }
+  | {
+      kind: 'new'
+      workspaceId: string
+      /** The canvas it is dragged from: its zoom sizes the ghost. */
+      canvasId: string
+      thing: NewThing
+    }
 
 export type DragEvent =
   | {
       type: 'START'
       source: DragSource
-      panel: DragPanel
+      /** Null for a new thing. */
+      panel: DragPanel | null
       grab: Point
       ghostSize: Size
       ghostZoom: number
@@ -152,6 +189,7 @@ export type DragEffect =
   | { kind: 'cross-window-start'; drag: CrossWindowDrag; screen: Point }
   | { kind: 'cross-window-cancel'; drag: CrossWindowDrag }
   | { kind: 'commit'; source: DragSource; target: DropTarget; panel: DragPanel }
+  | { kind: 'create'; thing: NewThing; at: NewThingDrop }
 
 export interface RuntimeState {
   state: DragState

@@ -8,7 +8,7 @@ const linePrefix = (kind: string) => (kind === 'add' ? '+' : kind === 'delete' ?
 export function recordedReviewPrompt(records: readonly AgentChangeRecord[]): string {
   let characters = 0
   const sections = [
-    'Review only the recorded agent edits below. These are historical reported edits, not the current working-tree diff. Other agents may have changed the checkout since capture. Do not attribute unrelated Git changes to this review. Report findings without editing files. Fragments and unavailable patches are incomplete evidence; do not invent missing context.',
+    'Review only the recorded agent edits below. These are historical recorded edits, not the current working-tree diff. Other agents may have changed the checkout since capture. Do not attribute unrelated Git changes to this review. Report findings without editing files. Unavailable patches (binary files) are incomplete evidence; do not invent missing context.',
     ...records.flatMap((record) => record.files.map((file) => {
       const body = file.patch ?? file.hunks
         .map((hunk) => [hunk.header, ...hunk.lines.map((line) => `${linePrefix(line.kind)}${line.text}`)].join('\n'))

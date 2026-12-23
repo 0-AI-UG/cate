@@ -1,4 +1,4 @@
-// Agent sessions and status (architecture 2, 10.3).
+// Agent sessions and status.
 
 import { AGENT_DEFS, matchAgentDef, type AgentDef, type AgentId } from './registry'
 import type { NotificationEvent } from '@workspace/notifications/contract'

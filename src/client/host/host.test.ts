@@ -16,7 +16,7 @@ import { placeTargetFor } from '@panels/framework/contract'
 import { documentStoreFor } from '@client/document'
 import { createPanel, newId } from './createPanel'
 import { creatableDefinitions, panelDefinition, placeholderDefinition, registerPanelDefinitions } from './definitions'
-import { focusedLeafPanelId, newPanelNear } from './focus'
+import { activatePanel, focusedLeafPanelId, newPanelNear } from './focus'
 import { canMoveIntoDock, moveIntoDock } from './moveIntoDock'
 import { CANVAS_REVEAL_INTENT, endPeek, installRevealHooks, peekPanel, revealPanel } from './reveal'
 import { movePanelToWorktree } from './worktree'
@@ -28,11 +28,14 @@ const rect = { origin: { x: 0, y: 0 }, size: { width: 400, height: 300 } }
 
 function fixture() {
   return buildDocument([
-    add('cv', { to: 'stack', dock: main, stackId: 's1' }, 'canvas', { canvasId: 'C' }),
-    add('t1', { to: 'stack', dock: main, stackId: 's1' }, 'terminal', { worktreeId: 'wt' }),
+    add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'C' }),
+    add('t1', { to: 'window', ...main }, 'terminal', { worktreeId: 'wt' }),
     add('a', { to: 'canvas', canvasId: 'C', nodeId: 'N1', stackId: 'ns1', rect }),
   ])
 }
+
+/** This client's main window layout: one stack s1. */
+const S1 = { layouts: { [MAIN_WINDOW]: { kind: 'stack' as const, id: 's1', panels: ['cv', 't1'] } } }
 
 let ws: TestWorkspace | null = null
 afterEach(() => {
@@ -43,41 +46,61 @@ afterEach(() => {
 
 describe('createPanel', () => {
   it('goes after `near` in its stack, inherits its worktree, and becomes the shown, focused tab', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const id = createPanel('w', 'editor', { near: 't1' })!
     const doc = ws.confirmed()
-    expect(placementOf(doc, id)).toMatchObject({ stackId: 's1', index: 2 })
+    expect(placementOf(doc, id)).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW })
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ kind: 'stack', panels: ['cv', 't1', id] })
     expect(doc.panels[id]).toMatchObject({ type: 'editor', title: 'editor', worktreeId: 'wt' })
-    expect(ws.state.getSnapshot().activeTabs.s1).toBe(id)
+    expect(ws.state.getSnapshot().activeTabs[ws.layouts.stackOf(id)!]).toBe(id)
     expect(ws.state.getSnapshot().focusedPanelId).toBe(id)
   })
 
   it('gives a type that runs in no checkout no worktree from `near`', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const id = createPanel('w', 'browser', { near: 't1' })!
     expect(ws.confirmed().panels[id].worktreeId).toBeUndefined()
   })
 
   it('near a canvas panel or a panel on a canvas: a new node on that canvas', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const onCanvas = createPanel('w', 'terminal', { near: 'cv' })!
     const beside = createPanel('w', 'terminal', { near: 'a' })!
     const doc = ws.confirmed()
-    expect(placementOf(doc, onCanvas)?.dock).toMatchObject({ canvasId: 'C' })
-    expect(placementOf(doc, beside)?.dock).toMatchObject({ canvasId: 'C' })
+    expect(placementOf(doc, onCanvas)).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
+    expect(placementOf(doc, beside)).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
   })
 
-  it('a type that cannot live on a canvas goes after the canvas panel', () => {
+  it('at a position near a canvas panel (a dropped file): a new node at that point', () => {
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
+    const id = createPanel('w', 'editor', { near: 'cv', position: { x: 2000, y: 1000 } })!
+    const { nodes } = ws.confirmed().canvases.C
+    const node = Object.values(nodes).find((n) => n.dock.kind === 'stack' && n.dock.panels.includes(id))!
+    expect(node.rect.origin).toEqual({ x: 2000, y: 1000 })
+  })
+
+  it('a type that cannot live on a canvas goes into the canvas panel\'s window, after it on this client', () => {
     const canvas = testPanelDefinitions().find((d) => d.type === 'canvas')!
-    expect(placeTargetFor(fixture(), canvas, { near: 'a' }, newId)).toEqual({ to: 'stack', dock: main, stackId: 's1', after: 'cv' })
+    expect(placeTargetFor(fixture(), canvas, { near: 'a' }, newId)).toEqual({ to: 'window', ...main, after: 'cv' })
+    ws = attachTestWorkspace('w', buildDocument([add('t2', { to: 'window', ...main })], fixture()))
+    ws.layouts.place(MAIN_WINDOW, 't2', { to: 'split', beside: ws.layouts.stackOf('t1')!, side: 'right' })
+    const id = createPanel('w', 'canvas', { near: 'a' })!
+    expect(ws.layouts.stackOf(id)).toBe(ws.layouts.stackOf('cv'))
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ kind: 'split', children: [{ panels: ['cv', id, 't1'] }, { panels: ['t2'] }] })
   })
 
-  it('without options: the first stack of the main window, or a new one', () => {
+  it('without options: the main window, in this client\'s one stack', () => {
     ws = attachTestWorkspace('w')
     const first = createPanel('w', 'terminal')!
     const second = createPanel('w', 'terminal')!
-    const doc = ws.confirmed()
-    expect(placementOf(doc, second)?.stackId).toBe(placementOf(doc, first)?.stackId)
+    expect(ws.confirmed().windows.main.panels).toEqual([first, second])
+    expect(ws.layouts.stackOf(second)).toBe(ws.layouts.stackOf(first))
+  })
+
+  it('a spot puts the new panel there in this client\'s layout', () => {
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
+    const id = createPanel('w', 'terminal', { at: { to: 'window', ...main }, spot: { to: 'split', beside: ws.layouts.stackOf('t1')!, side: 'left' } })!
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ kind: 'split', direction: 'horizontal', children: [{ panels: [id] }, { panels: ['cv', 't1'] }] })
   })
 
   it('an unknown type creates nothing', () => {
@@ -88,22 +111,23 @@ describe('createPanel', () => {
 
 describe('moveIntoDock', () => {
   it('moves a canvas panel to right after its canvas panel, shown and focused; its emptied node goes', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     expect(canMoveIntoDock('w', 't1')).toBe(false)
     expect(moveIntoDock('w', 't1')).toBe(false)
     expect(canMoveIntoDock('w', 'a')).toBe(true)
     expect(moveIntoDock('w', 'a')).toBe(true)
     const doc = ws.confirmed()
-    expect(placementOf(doc, 'a')).toMatchObject({ dock: main, stackId: 's1', index: 1 })
+    expect(placementOf(doc, 'a')).toMatchObject({ kind: 'window', windowId: MAIN_WINDOW })
+    expect(ws.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ kind: 'stack', panels: ['cv', 'a', 't1'] })
     expect(doc.canvases.C.nodes.N1).toBeUndefined()
-    expect(ws.state.getSnapshot().activeTabs.s1).toBe('a')
+    expect(ws.state.getSnapshot().activeTabs[ws.layouts.stackOf('a')!]).toBe('a')
     expect(ws.state.getSnapshot().focusedPanelId).toBe('a')
   })
 })
 
 describe('closing', () => {
   it('asks the type guard with a session, then removes', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const guard = vi.fn().mockResolvedValue(true)
     const stop = registerPanelCloseGuard('terminal', guard)
     expect(await closePanel('w', 't1')).toBe(true)
@@ -113,7 +137,7 @@ describe('closing', () => {
   })
 
   it('closing several panels asks once first; a no keeps them all, unguarded', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const confirm = vi.fn().mockResolvedValue(false)
     installMockClientUi({ confirm })
     const guard = vi.fn().mockResolvedValue(true)
@@ -127,7 +151,7 @@ describe('closing', () => {
   })
 
   it('a declining guard keeps every panel', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     installMockClientUi({ confirm: vi.fn().mockResolvedValue(true) })
     const stop = registerPanelCloseGuard('terminal', () => false)
     expect(await closePanels('w', ['t1', 'cv'])).toBe(false)
@@ -136,7 +160,7 @@ describe('closing', () => {
   })
 
   it('closing a canvas asks for the panels on it too', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const seen: string[] = []
     const stop = registerPanelCloseGuard('terminal', ({ record }) => { seen.push(record.id); return true })
     await closePanel('w', 'cv')
@@ -146,11 +170,11 @@ describe('closing', () => {
   })
 
   it('panels a guard moved out of the close are not asked about and stay', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const seen: string[] = []
     const stopTerminal = registerPanelCloseGuard('terminal', ({ record }) => { seen.push(record.id); return true })
     const stopCanvas = registerPanelCloseGuard('canvas', ({ workspaceId }) => {
-      documentStoreFor(workspaceId)!.propose({ kind: 'placePanel', id: 'a', at: { to: 'stack', dock: main, stackId: 's1' } })
+      documentStoreFor(workspaceId)!.propose({ kind: 'placePanel', id: 'a', at: { to: 'window', ...main } })
       return true
     })
     expect(await closePanel('w', 'cv')).toBe(true)
@@ -164,7 +188,7 @@ describe('closing', () => {
 
 describe('focus and reveal', () => {
   it('a focused canvas descends into its active node', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.focus('cv')
     expect(focusedLeafPanelId('w')).toBe('cv')
     ws.state.setSelection('C', { nodes: ['N1'], active: null })
@@ -174,7 +198,7 @@ describe('focus and reveal', () => {
   })
 
   it('reveal selects the tabs up the chain, the node, and asks the canvas to centre it', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.setActiveTab('s1', 't1')
     expect(await revealPanel('w', 'a')).toBe(true)
     const state = ws.state.getSnapshot()
@@ -185,7 +209,7 @@ describe('focus and reveal', () => {
   })
 
   it('a peek shows the panel without focus, and ending it puts the tabs back', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.setActiveTab('s1', 't1')
     peekPanel('w', 'a')
     expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 'cv', ns1: 'a' }, peekedPanelId: 'a', focusedPanelId: null })
@@ -195,7 +219,7 @@ describe('focus and reveal', () => {
   })
 
   it('peeking the next panel replaces the peeked one without clearing it in between', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.setActiveTab('s1', 't1')
     peekPanel('w', 'a')
     const seen: Array<string | null> = []
@@ -206,8 +230,19 @@ describe('focus and reveal', () => {
     expect(ws.state.getSnapshot()).toMatchObject({ activeTabs: { s1: 't1' }, peekedPanelId: 't1' })
   })
 
+  it('a reveal or activation in a workspace nothing drew yet selects the tab of the saved split', async () => {
+    const layouts = { [MAIN_WINDOW]: { kind: 'split' as const, id: 'h', direction: 'horizontal' as const, ratios: [0.5, 0.5], children: [
+      { kind: 'stack' as const, id: 's1', panels: ['t1'] }, { kind: 'stack' as const, id: 's2', panels: ['t2', 'cv'] },
+    ] } }
+    ws = attachTestWorkspace('w', buildDocument([add('t2', { to: 'window', ...main })], fixture()), undefined, { layouts })
+    expect(await revealPanel('w', 'a')).toBe(true)
+    expect(ws.state.getSnapshot().activeTabs).toMatchObject({ s2: 'cv', ns1: 'a' })
+    expect(activatePanel('w', 't2')).toBe(true)
+    expect(ws.state.getSnapshot().activeTabs).toMatchObject({ s2: 't2' })
+  })
+
   it('a reveal while peeking keeps what the peek showed', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.setActiveTab('s1', 't1')
     peekPanel('w', 'a')
     expect(await revealPanel('w', 'a')).toBe(true)
@@ -216,7 +251,7 @@ describe('focus and reveal', () => {
   })
 
   it('a peek in another workspace shows it, and ending the peek goes back', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     let shown = 'other'
     const stop = installRevealHooks({ shownWorkspace: () => shown, selectWorkspace: (id) => { shown = id } })
     try {
@@ -232,7 +267,7 @@ describe('focus and reveal', () => {
   })
 
   it('a peek that ends while another workspace still opens leaves nothing of the peek before it', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.setActiveTab('s1', 't1')
     let shown = 'w'
     const stop = installRevealHooks({
@@ -253,7 +288,7 @@ describe('focus and reveal', () => {
 
 describe('movePanelToWorktree', () => {
   it('switches through the session, and again with the answer when it would stop work', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const op = vi.fn(async ({ op: sent }: { op: { discard?: boolean } }) => {
       if (!sent.discard) throw new RpcError('dirty', 'vite is running')
     })
@@ -291,7 +326,7 @@ describe('movePanelToWorktree', () => {
   })
 
   it('rebinds a panel whose type does not switch', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const id = createPanel('w', 'surface', { worktreeId: 'wt' })!
     expect(ws.confirmed().panels[id].worktreeId).toBe('wt')
     const stop = setRuntimeResolver(() => ({}) as unknown as RuntimeProxy)
@@ -324,7 +359,7 @@ describe('actions', () => {
   })
 
   it('derives a new-panel action per creatable type, in creation order', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const created: string[] = []
     const stop = registerPanelActions((type, { workspaceId }) => { created.push(type); createPanel(workspaceId!, type) })
     const ids = declaredActions().map((a) => a.id).filter((id) => id.startsWith('panel.new.'))
@@ -343,7 +378,7 @@ describe('actions', () => {
   it('panel commands run only while a panel of the type is focused', async () => {
     const terminal = panelDefinition('terminal')!
     registerPanelDefinitions([{ ...terminal, commands: [{ id: 'restart', title: 'Restart', op: { kind: 'restart' }, menu: true }] }])
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const stop = registerPanelActions(() => {})
     expect(actionSpec('panel.terminal.restart')?.menu).toEqual({ bar: 'panel', group: 'terminal', submenu: terminal.label })
     ws.state.focus('t1')
@@ -358,7 +393,7 @@ describe('actions', () => {
     const terminal = panelDefinition('terminal')!
     const find = storedShortcut('f', { command: true })
     registerPanelDefinitions([{ ...terminal, commands: [{ id: 'find', title: 'Find', key: find }] }])
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const stop = registerPanelActions(() => {})
     const views: [string, string, string][] = []
     const off = onPanelShortcut((workspaceId, panelId, action) => { views.push([workspaceId, panelId, action]); return true })
@@ -380,17 +415,27 @@ describe('actions', () => {
   })
 
   it('a new panel goes beside the focused leaf: the active node, not its canvas', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.focus('cv')
     ws.state.setSelection('C', { nodes: ['N1'], active: 'N1' })
     expect(newPanelNear('w')).toBe(focusedLeafPanelId('w'))
     expect(newPanelNear('w')).toBe('a')
   })
+
+  it('with two canvas tabs, a new panel goes on the one shown, not on the hidden one', () => {
+    ws = attachTestWorkspace('w', buildDocument([add('cv2', { to: 'window', ...main }, 'canvas', { canvasId: 'C2' })], fixture()))
+    activatePanel('w', 'cv2')
+    const onShown = createPanel('w', 'terminal', { near: newPanelNear('w')! })!
+    activatePanel('w', 'cv')
+    const onOther = createPanel('w', 'terminal', { near: newPanelNear('w')! })!
+    expect(placementOf(ws.confirmed(), onShown)).toMatchObject({ kind: 'node', dock: { canvasId: 'C2' } })
+    expect(placementOf(ws.confirmed(), onOther)).toMatchObject({ kind: 'node', dock: { canvasId: 'C' } })
+  })
 })
 
 describe('panel menus', () => {
   it('contributions, then the panel actions that can run on it, then the surface\'s items; a rename goes back to the asking surface', async () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const renamed: string[] = []
     const stopActions = registerActions(
       {
@@ -416,7 +461,7 @@ describe('panel menus', () => {
   })
 
   it('an inline rename writes only an edit of the label it started from', () => {
-    ws = attachTestWorkspace('w', fixture())
+    ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const label = ws.confirmed().panels.t1.title || 'terminal'
     expect(renamePanel('w', 't1', `  ${label} `)).toBe(false)
     expect(renamePanel('w', 't1', '   ')).toBe(false)

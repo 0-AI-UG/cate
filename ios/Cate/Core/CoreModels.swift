@@ -96,6 +96,15 @@ struct CoreTheme: Codable, Equatable {
     let terminal: [String: String]
     /// The terminal's 16 ANSI colors in order; empty when the theme has none.
     let ansi: [String]
+    /// The colors a worktree or canvas item can take (`worktreePalette`), in
+    /// menu order.
+    let palette: [Swatch]
+
+    struct Swatch: Codable, Equatable {
+        let key: String
+        /// `#rrggbbaa`.
+        let color: String
+    }
 }
 
 /// A workspace closed on this phone (`closed`).
@@ -268,6 +277,8 @@ struct Agent: Decodable, Equatable {
     /// Blocked on the person: a permission or a question.
     var needsYou: Bool { phase == "blocked" }
     var working: Bool { phase == "running" }
+    /// Its turn is over or it is blocked: waiting on the person.
+    var waiting: Bool { phase == "attention" || phase == "blocked" }
     var name: String { agentName ?? "Agent" }
 }
 
@@ -341,19 +352,18 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     /// Canvas panels: the canvas they show.
     let canvas: CanvasModel?
     let relatable: Bool
-    /// It takes prompts (a terminal): its relations go with them as
+    /// It takes prompts (a terminal): what flows to it goes with them as
     /// context.
     let execution: Bool
-    /// `auto`, `once`, `always` or `off`: when its prompts take its relations'
-    /// context.
+    /// `auto`, `once`, `always` or `off`: when its prompts take the context
+    /// that flows to it.
     let contextMode: String
     /// `contextMode` as every client names it: Auto, Next, Always, Off.
     let contextModeLabel: String
-    /// The panels of an execution panel's relation graph (ids of its
-    /// workspace's `panels`), as its prompt context names them.
-    let connected: [String]
-    /// The ids of `connected` its own relations point to.
-    let connectsTo: [String]
+    /// The panels, notes and skills whose context flows to it, through areas too.
+    let connected: [Connected]
+    /// The panels (ids of its workspace's `panels`) its own context flows to.
+    let flowsTo: [String]
     /// What it shows, in a few words: a terminal's directory, an editor's
     /// file, a browser's URL.
     let detail: String?
@@ -383,11 +393,40 @@ struct Worktree: Decodable, Equatable, Hashable, Identifiable {
     var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
 
-/// A relation between two panels (`MobileRelation`).
+/// Where a relation can start or end (`RelationEnd`): a panel, a note, a
+/// skill, or the `in` or `out` port of an area.
+struct RelationEnd: Decodable, Equatable, Hashable {
+    let kind: String
+    let id: String
+    let port: String?
+
+    static func panel(_ id: String) -> RelationEnd { RelationEnd(kind: "panel", id: id, port: nil) }
+    static func note(_ id: String) -> RelationEnd { RelationEnd(kind: "note", id: id, port: nil) }
+    static func skill(_ id: String) -> RelationEnd { RelationEnd(kind: "skill", id: id, port: nil) }
+    static func area(_ id: String, port: String) -> RelationEnd { RelationEnd(kind: "area", id: id, port: port) }
+
+    /// As the core takes it.
+    var params: [String: Any] {
+        var out: [String: Any] = ["kind": kind, "id": id]
+        if let port { out["port"] = port }
+        return out
+    }
+}
+
+/// Something whose context flows to a panel (`MobileConnected`).
+struct Connected: Decodable, Equatable, Hashable, Identifiable {
+    let end: RelationEnd
+    /// The panel's title, the note's first line, or the skill's name.
+    let title: String
+    /// It has a line of its own to the panel, which can disconnect it.
+    let direct: Bool
+
+    var id: RelationEnd { end }
+}
+
+/// A relation (`MobileRelation`).
 struct Relation: Decodable, Equatable, Hashable, Identifiable {
     let id: String
-    let fromPanelId: String
-    let toPanelId: String
     let curve: RelationCurve?
 }
 
@@ -396,12 +435,13 @@ struct Relation: Decodable, Equatable, Hashable, Identifiable {
 /// `midpoint`, its direction by `arrow`.
 struct RelationCurve: Decodable, Equatable, Hashable {
     let canvasId: String
-    let fromNodeId: String
-    let toNodeId: String
+    /// The node, note, skill or area it starts and ends at.
+    let fromId: String
+    let toId: String
     let start: CanvasPoint
     let segments: [Segment]
     let midpoint: CanvasPoint
-    /// The arrowhead at the end (the `toPanelId` side): tip, then the back
+    /// The arrowhead at the end, where its context goes: tip, then the back
     /// corners.
     let arrow: [CanvasPoint]
 
@@ -420,23 +460,6 @@ struct CanvasPoint: Decodable, Equatable, Hashable {
     var point: CGPoint { CGPoint(x: x, y: y) }
 }
 
-
-struct CanvasModel: Decodable, Equatable, Hashable {
-    struct Node: Decodable, Equatable, Hashable, Identifiable {
-        struct Rect: Decodable, Equatable, Hashable {
-            let x: Double
-            let y: Double
-            let width: Double
-            let height: Double
-        }
-        let id: String
-        let rect: Rect
-        /// The node's panels, in tree order.
-        let panels: [String]
-    }
-    let id: String
-    let nodes: [Node]
-}
 
 /// A panel type people can pick (`MobilePanelChoice`).
 struct PanelChoice: Decodable, Identifiable, Hashable {
@@ -470,23 +493,6 @@ struct Placement: Hashable {
 struct PlacementPlan: Decodable {
     let place: CanvasRect?
     let pick: [CanvasRect]?
-}
-
-/// A rect in canvas coordinates (`MobileCanvasRect`).
-struct CanvasRect: Codable, Hashable {
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-
-    init(_ rect: CGRect) {
-        x = rect.minX
-        y = rect.minY
-        width = rect.width
-        height = rect.height
-    }
-
-    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
 /// A file or folder on the runtime's machine (`MobileFileEntry`).

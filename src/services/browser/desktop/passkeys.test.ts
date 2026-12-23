@@ -65,3 +65,57 @@ it('only accepts cancellation for the calling guest’s pending request', async 
   resolve('{}')
   await pending
 })
+it('refuses a page without focus or in a hidden window, and a second request while one is open', async () => {
+  contents.isFocused = () => false
+  expect(await invoke()).toEqual({ error: 'NotAllowedError' })
+  contents.isFocused = () => true
+  mocks.owner.isVisible = () => false
+  expect(await invoke()).toEqual({ error: 'NotAllowedError' })
+  expect(mocks.request).not.toHaveBeenCalled()
+
+  mocks.owner.isVisible = () => true
+  let resolve!: (result: string) => void
+  mocks.request.mockImplementation(() => new Promise<string>((done) => { resolve = done }))
+  const pending = invoke()
+  expect(await invoke(undefined, { ...input, id: '22222222-2222-4222-8222-222222222222' })).toEqual({ error: 'NotAllowedError' })
+  expect(mocks.request).toHaveBeenCalledOnce()
+  resolve('{}')
+  await pending
+})
+it.each([
+  ['the page goes away', () => contents.emit('destroyed')],
+  ['its window closes', () => mocks.owner.emit('closed')],
+  ['the time the site allows passes', () => vi.advanceTimersByTime(5_000)],
+])('cancels the prompt when %s, and gives the page no late result', async (_when, end) => {
+  vi.useFakeTimers()
+  try {
+    let resolve!: (result: string) => void
+    mocks.request.mockImplementation(() => new Promise<string>((done) => { resolve = done }))
+    const pending = invoke(undefined, { ...input, options: { challenge: 'AQ', timeout: 5_000 } } as any)
+    expect(mocks.cancel).not.toHaveBeenCalled()
+    end()
+    expect(mocks.cancel).toHaveBeenCalledWith(input.id)
+    resolve(JSON.stringify({ id: 'AQ' }))
+    expect(await pending).toEqual({ error: 'AbortError' })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+it('offers the bridge to a page only where the system grants it, else pages keep the built-in WebAuthn', () => {
+  const offered = (senderFrame = frame) => {
+    const event = { sender: contents, senderFrame, returnValue: undefined as unknown }
+    mocks.on.mock.calls.findLast(([name]) => name === 'cate-passkeys-available')![1](event)
+    return event.returnValue
+  }
+  expect(offered()).toBe(true)
+  expect(offered({ ...frame })).toBe(false)
+  // An unsigned build: the addon loads, but macOS grants it nothing.
+  mocks.available.mockReturnValue(false)
+  expect(registerBrowserPasskeys({ isRegistered: mocks.registered })).toEqual({ available: false })
+  expect(offered()).toBe(false)
+  mocks.available.mockReturnValue(true)
+  for (const [platform, version, available] of [['darwin', '14.4', true], ['darwin', '14.3', false], ['win32', '15.0', false], ['linux', '15.0', false]] as const) {
+    vi.stubGlobal('process', { ...process, platform, getSystemVersion: () => version })
+    expect(registerBrowserPasskeys({ isRegistered: mocks.registered }), `${platform} ${version}`).toEqual({ available })
+  }
+})

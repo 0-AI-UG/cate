@@ -1,4 +1,4 @@
-// `cate serve [path] [--connect] [--json]` (architecture 7.1): shares a
+// `cate serve [path] [--connect] [--json]`: shares a
 // workspace of this machine. Through the install's `runtime.cjs bridge`, which
 // starts the workspace's runtime when nothing answers, it connects as a local
 // client and does what Share does in the app: trusts the workspace, turns

@@ -10,7 +10,7 @@
 // resolved config says approvals are manual (Codex). For CLIs with no
 // approval-reply hook, runtime PTY input (input-submit) supplies the earlier
 // resume edge on the same ordered stream. The events are authoritative, so no
-// settle timer. See docs/agent-activity.md.
+// settle timer.
 //
 // Presence stays authoritative for existence. It is hook-anchored: the pid a
 // hook post proved is registered (presence.ts) and its liveness is checked on

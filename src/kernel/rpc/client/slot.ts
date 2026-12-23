@@ -1,4 +1,4 @@
-// The runtime slot (architecture 3, 6): kernel code and everything above asks
+// The runtime slot: kernel code and everything above asks
 // for "the runtime of this workspace" here; client/connections fills it.
 
 import type { RuntimeProxy } from '../contract'

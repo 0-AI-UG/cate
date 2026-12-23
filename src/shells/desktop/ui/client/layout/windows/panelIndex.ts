@@ -1,9 +1,8 @@
 // The cross-window panel index: which window shows which panel. Derived from
-// the document, never synced (architecture 4.3).
+// the document, never synced.
 
 import {
   MAIN_WINDOW,
-  dockPanels,
   panelsInWindow,
   type DocWindow,
   type PanelId,
@@ -35,6 +34,6 @@ export function detachedWindows(doc: WorkspaceDocument): DocWindow[] {
 /** A short name for a window: its first tab's title. */
 export function windowTitle(doc: WorkspaceDocument, windowId: WindowId): string {
   if (windowId === MAIN_WINDOW) return 'Main'
-  const first = dockPanels(doc.windows[windowId]?.dock)[0]
+  const first = doc.windows[windowId]?.panels[0]
   return (first && doc.panels[first]?.title) || 'Window'
 }

@@ -1,5 +1,5 @@
 // Application overlays: modals over the workspace (settings, what's new,
-// skills, pull requests, usage). ui/app renders settings and What's New;
+// pull requests, usage). ui/app renders settings and What's New;
 // modules register their own views here, and `openOverlay({ view })` shows one.
 //
 // `ClientOverlays` is what a window mounts once: the overlay on screen, the

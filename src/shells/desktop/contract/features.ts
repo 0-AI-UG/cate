@@ -1,4 +1,4 @@
-// The client features the desktop shell declares (architecture 12.2). This is
+// The client features the desktop shell declares. This is
 // the only place the shell looks at its platform.
 
 import type { ClientFeature } from '@kernel/rpc/contract'

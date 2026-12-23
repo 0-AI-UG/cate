@@ -1,5 +1,5 @@
 // The desktop preload: the desktop IPC declared in `../contract` and nothing
-// else (architecture 15). Exposed as `window.cateDesktop`, plus the browser
+// else. Exposed as `window.cateDesktop`, plus the browser
 // page bridge as `window.cateBrowserPage`. No workspace work crosses it.
 //
 // This entry must bundle self-contained: Electron's sandboxed preload loader

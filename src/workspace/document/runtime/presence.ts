@@ -1,7 +1,7 @@
-// Presence (9.1): the connected clients, the panels each shows and focuses
+// Presence: the connected clients, the panels each shows and focuses
 // (clients report them), and which client acted last. Never persisted.
 // The kernel/api router asks it for the active panel; the panel framework
-// asks it for the driving client of a panel (10.2).
+// asks it for the driving client of a panel.
 
 import type { ClientConnection, LifecycleBus } from '@kernel/lifecycle/contract'
 import type { PanelId, PresenceClient, PresenceEvent, PresenceReport } from '../contract'

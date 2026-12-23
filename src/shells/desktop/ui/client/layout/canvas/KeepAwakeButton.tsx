@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Coffee } from 'lucide-react'
 import { mirrorChannel } from '@kernel/rpc/client'
 import { useRuntime } from '../../../kernel/rpc'
-import { AttachedFlyout, FloatingLayer, MenuList, useDismissableLayer } from '../../../kernel/interaction'
+import { ActionBarFlyout, MenuList, useActionBarFlyout } from '../../../kernel/interaction'
 import type { KeepAwakeDuration, PowerState } from '@runtime/power/contract/capability'
 import { CanvasToolbarButton } from './CanvasToolbarButton'
 
@@ -15,10 +15,6 @@ const durations = [
   { label: '1h', minutes: 60 },
   { label: '5h', minutes: 300 },
 ] as const
-
-/** Hover intent, as on the new-terminal button's agent flyout. */
-const OPEN_MS = 140
-const CLOSE_MS = 180
 
 const OFF: PowerState = { requested: false, endsAt: null, busy: false, holding: false }
 
@@ -33,39 +29,10 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
   const [state, setState] = useState<PowerState>(OFF)
   const [pending, setPending] = useState(true)
   const [error, setError] = useState(false)
-  const [anchor, setAnchor] = useState<DOMRect | null>(null)
-  const open = anchor !== null
+  const flyout = useActionBarFlyout()
+  const { open, close } = flyout
   const [now, setNow] = useState(Date.now())
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const popoverRef = useRef<HTMLDivElement>(null)
   const iconRef = useRef<HTMLSpanElement>(null)
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const clearHoverTimer = () => {
-    if (hoverTimer.current) clearTimeout(hoverTimer.current)
-    hoverTimer.current = null
-  }
-  const close = () => {
-    clearHoverTimer()
-    setAnchor(null)
-  }
-  const hoverIn = () => {
-    clearHoverTimer()
-    if (anchor) return
-    hoverTimer.current = setTimeout(() => {
-      const rect = buttonRef.current?.getBoundingClientRect()
-      if (rect) setAnchor(rect)
-    }, OPEN_MS)
-  }
-  const hoverOut = () => {
-    clearHoverTimer()
-    hoverTimer.current = setTimeout(close, CLOSE_MS)
-  }
-  useEffect(() => clearHoverTimer, [])
-  // The same column as the agent spawn flyout: up from a horizontal bar,
-  // out to the left of a vertical one.
-  const side = tooltipPlacement === 'top' ? 'up' : 'left'
-  useDismissableLayer({ open, contentRef: popoverRef, triggerRefs: [buttonRef], onDismiss: close })
-
   useEffect(() => {
     if (!power) {
       setPending(true)
@@ -117,20 +84,9 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
     { id: 'unlimited', duration: null as KeepAwakeDuration, tip: 'Keep awake unlimited', text: 'Unlimited' },
     ...(on ? [{ id: 'off', duration: false as KeepAwakeDuration, tip: 'Turn off', text: 'Turn off' }] : []),
   ]
-  // Takes focus when it opens, like every menu, and gives it back on close.
-  const menu = (
-    <MenuList
-      label="Keep awake duration"
-      // Attached to the bar it fills the card, as every attached flyout does.
-      className={side === 'up' ? 'w-full p-1' : 'min-w-[148px] p-1'}
-      entries={options.map((item) => ({ id: item.id, label: item.text, ariaLabel: item.tip, enabled: !pending }))}
-      onPick={(id) => { const item = options.find((option) => option.id === id); if (item) void select(item.duration) }}
-    />
-  )
   return (
-    <div className="flex shrink-0" onMouseEnter={hoverIn} onMouseLeave={hoverOut}>
+    <div {...flyout.trigger} className="flex shrink-0">
       <CanvasToolbarButton
-        ref={buttonRef}
         action="toggleKeepAwake"
         label={error ? 'Keep awake failed, retry' : on ? state.endsAt === null ? 'Keep awake: unlimited' : `Keep awake: ${remainingLabel(state.endsAt, now)} remaining` : 'Keep awake: off'}
         active={on || open}
@@ -147,28 +103,15 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
         </span>
         {on && <span className="absolute -top-1 -left-2 rounded-md border border-subtle bg-surface-3 px-1 text-[9px] font-semibold leading-4 text-primary whitespace-nowrap pointer-events-none" aria-hidden="true">{remainingLabel(state.endsAt, now)}</span>}
       </CanvasToolbarButton>
-      {side === 'up'
-        ? (
-          <AttachedFlyout
-            bar={buttonRef.current?.closest<HTMLElement>('[data-toolbar-card]') ?? buttonRef.current}
-            open={open}
-            onMouseEnter={clearHoverTimer}
-            onMouseLeave={hoverOut}
-          >
-            <div ref={popoverRef}>{menu}</div>
-          </AttachedFlyout>
-        )
-        : anchor && (
-          <FloatingLayer
-            ref={popoverRef}
-            zIndex={90}
-            onMouseEnter={clearHoverTimer}
-            onMouseLeave={hoverOut}
-            style={{ right: window.innerWidth - anchor.left, bottom: window.innerHeight - anchor.bottom, paddingRight: 10 }}
-          >
-            <div className="cate-spawn-flyout rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)]" style={{ transformOrigin: 'bottom right' }}>{menu}</div>
-          </FloatingLayer>
-        )}
+      <ActionBarFlyout flyout={flyout} width={148}>
+        {/* Takes focus when it opens, like every menu, and gives it back on close. */}
+        <MenuList
+          label="Keep awake duration"
+          className="w-full p-1"
+          entries={options.map((item) => ({ id: item.id, label: item.text, ariaLabel: item.tip, enabled: !pending }))}
+          onPick={(id) => { const item = options.find((option) => option.id === id); if (item) void select(item.duration) }}
+        />
+      </ActionBarFlyout>
     </div>
   )
 }

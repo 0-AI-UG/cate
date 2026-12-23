@@ -1,4 +1,4 @@
-// The client side of workspace trust (9.2): one decision per workspace, held
+// The client side of workspace trust: one decision per workspace, held
 // by its runtime. Opening an untrusted workspace asks the person once; the
 // answer is `workspace.setTrust` and applies for everyone. Declining is not
 // remembered: the caller just does not keep the workspace open.

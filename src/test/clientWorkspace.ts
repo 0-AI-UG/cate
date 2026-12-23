@@ -5,6 +5,7 @@
 import { RpcError, channel, type ChannelState, type Subscription } from '@kernel/rpc/contract'
 import { definePanel, type AnyPanelDefinition } from '@panels/framework/contract'
 import {
+  MAIN_WINDOW,
   applyOp,
   createDocument,
   createSequencer,
@@ -16,7 +17,17 @@ import {
 } from '@workspace/document/contract'
 import type { SessionHandle, WorkspaceConnection } from '@client/connections'
 import type { ConnectionLookup } from '@client/host'
-import { attachDocument, clientStateFor, documentStoreFor, type ClientStateStore, type DocumentStore } from '@client/document'
+import {
+  attachDocument,
+  clientStateFor,
+  documentStoreFor,
+  windowLayoutsFor,
+  type ClientStateStore,
+  type DocumentStore,
+  type WindowLayouts,
+  type WindowLayoutStore,
+  type WorkspaceViewsStore,
+} from '@client/document'
 
 function subscription<E>(onListen: (emit: (event: E) => void) => () => void): Subscription<E, void> {
   let stop: (() => void) | null = null
@@ -43,10 +54,14 @@ export interface TestWorkspace {
   workspaceId: string
   document: DocumentStore
   state: ClientStateStore
+  /** This client's window layouts; it arranges the main window. */
+  layouts: WindowLayoutStore
   /** The runtime's confirmed document. */
   confirmed(): WorkspaceDocument
   /** Applies a change as another client would (through the runtime). */
   remote(change: DocChange): void
+  /** The runtime refuses this client's next op, which already applied here. */
+  refuseNext(code: 'dirty' | 'gone' | 'rejected'): void
   detach(): void
 }
 
@@ -91,13 +106,17 @@ export function createTestDocumentRuntime(doc: WorkspaceDocument = createDocumen
 }
 
 /** Attaches this client to a workspace: over its own in-memory runtime made
- *  from `doc`, or over a shared `runtime` (give each client its `clientId`). */
+ *  from `doc`, or over a shared `runtime` (give each client its `clientId`).
+ *  The client arranges `arrange` (the main window by default) from the
+ *  window layouts `layouts`, as a desktop window does. */
 export function attachTestWorkspace(
   workspaceId: string,
   doc: WorkspaceDocument | TestDocumentRuntime = createDocument(),
   clientId = `test-${workspaceId}`,
+  options: { layouts?: WindowLayouts; arrange?: string[] } = {},
 ): TestWorkspace {
   const runtime = 'submit' in doc ? doc : createTestDocumentRuntime(doc)
+  let refusal: 'dirty' | 'gone' | 'rejected' | null = null
   const connection = {
     workspaceId,
     clientId,
@@ -106,6 +125,11 @@ export function attachTestWorkspace(
     runtime: {
       document: {
         apply: async ({ op }: { op: SubmittedOp }) => {
+          if (refusal) {
+            const code = refusal
+            refusal = null
+            throw new RpcError(code, 'refused')
+          }
           const result = runtime.submit(op)
           if (result.status === 'failed') throw new RpcError(result.error.code, result.error.message)
           return result.status === 'applied' ? { status: 'applied' as const, seq: result.seq } : { status: 'duplicate' as const }
@@ -115,15 +139,27 @@ export function attachTestWorkspace(
       presence: { report: async () => {}, subscribe: () => ({ onEvent: () => () => {}, cancel: () => {} }) },
     },
   } as unknown as WorkspaceConnection
-  const detach = attachDocument(connection)
+  const views: WorkspaceViewsStore = {
+    viewports: () => ({}),
+    remember: () => () => {},
+    layouts: () => options.layouts ?? {},
+    rememberLayouts: () => () => {},
+    dispose: () => {},
+  }
+  const [windowId, ...others] = options.arrange ?? [MAIN_WINDOW]
+  const detach = attachDocument(connection, views, windowId)
+  const layouts = windowLayoutsFor(workspaceId)!
+  for (const other of others) layouts.arrange(other)
   return {
     workspaceId,
     document: documentStoreFor(workspaceId)!,
     state: clientStateFor(workspaceId)!,
+    layouts,
     confirmed: () => runtime.doc,
     remote(change) {
       runtime.submit({ ...change, opId: { clientId: 'other', counter: ++remoteCounter } } as SubmittedOp)
     },
+    refuseNext(code) { refusal = code },
     detach,
   }
 }

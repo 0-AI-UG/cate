@@ -156,12 +156,14 @@ describe('notePost → presenceFor', () => {
 describe('exited', () => {
   test('waits for the registered process, also once its terminal is dropped', async () => {
     let alive = true
-    const { tracker } = makeTracker(TMUX_TREE, { alive: () => alive })
+    const isAlive = vi.fn(() => alive)
+    const { tracker } = makeTracker(TMUX_TREE, { alive: isAlive })
     await tracker.notePost(T, 'claude-code', 41)
     let gone = false
+    isAlive.mockClear()
     const exited = tracker.exited(T).then(() => { gone = true })
     tracker.drop(T)
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    await vi.waitFor(() => expect(isAlive.mock.calls.length).toBeGreaterThan(1))
     expect(gone).toBe(false)
     alive = false
     await exited

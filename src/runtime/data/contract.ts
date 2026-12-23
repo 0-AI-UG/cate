@@ -45,7 +45,7 @@ export interface RuntimeInfo {
  *  so a new daemon can wait that long for the previous one to be gone. */
 export const RUNTIME_STOP_DEADLINE_MS = 5_000
 
-// File and folder names inside ~/.cate/workspaces/<runtimeId>/ (section 7.2).
+// File and folder names inside ~/.cate/workspaces/<runtimeId>/.
 export const DATA_FILES = {
   socket: 'runtime.sock',
   runtimeInfo: 'runtime.json',

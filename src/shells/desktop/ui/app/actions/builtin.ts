@@ -22,7 +22,7 @@ import {
   type ActionBinding,
   type ActionContext,
 } from '@client/host'
-import { isWorkspaceOpen, tryClientApp } from '../app'
+import { tryClientApp } from '../app'
 import { desktopPort } from '../desktop'
 import { hasOverlay } from '../overlays'
 import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces, selectWorkspace } from '../navigation'
@@ -61,7 +61,6 @@ export const BUILTIN_ACTIONS = defineActions({
   moveIntoNewWindow: { title: 'Move Panel into New Window', menu: { bar: 'window', group: 'dock' }, contextMenus: ['panel'] },
   toggleFileExplorer: { title: 'Toggle File Explorer', key: key('x', { command: true, shift: true }), menu: { bar: 'view', group: 'panes' } },
   toggleSearch: { title: 'Find in Files', key: key('f', { command: true, shift: true }), menu: { bar: 'edit', group: 'find' } },
-  skills: { title: 'Skills…', icon: 'puzzle', key: key('s', { command: true, option: true }), contextMenus: ['workspace'] },
   openRepository: { title: 'Repository / Source Control Changes', key: key('g', { command: true, shift: true }), keys: { yieldToText: true } },
   openPullRequests: { title: 'Pull Requests', key: key('g', { command: true, option: true }) },
   openUsage: { title: 'Usage', key: key('u', { command: true, option: true }) },
@@ -182,12 +181,6 @@ export function registerBuiltinActions(): () => void {
       },
       toggleFileExplorer: focusedPanelClaim('toggleFileExplorer'),
       toggleSearch: focusedPanelClaim('toggleSearch'),
-      skills: {
-        async run({ workspaceId }) {
-          if (!workspaceId || await selectWorkspace(workspaceId)) useUIStore.getState().openOverlay({ view: 'skills' })
-        },
-        enabled: ({ workspaceId }) => hasOverlay('skills') && (!workspaceId || isWorkspaceOpen(workspaceId)),
-      },
       openRepository: overlay('pullRequests'),
       openPullRequests: overlay('pullRequests', 'pullRequests'),
       openUsage: overlay('usage'),

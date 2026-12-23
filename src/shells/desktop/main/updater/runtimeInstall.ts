@@ -1,9 +1,9 @@
-// Installs the runtime this app ships to `~/.cate/runtime/<build>/` on start
-// (architecture 7.3, 15), so starting a local workspace never waits on it. A
+// Installs the runtime this app ships to `~/.cate/runtime/<build>/` on start,
+// so starting a local workspace never waits on it. A
 // packaged app ships the tarball in its resources; a dev checkout uses the one
 // `npm run runtime:tarball` built, and falls back to the release download.
 // Either must be this app's build: a runtime of another version is updated
-// into it (architecture 7.10).
+// into it.
 
 import fs from 'node:fs'
 import path from 'node:path'

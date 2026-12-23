@@ -237,6 +237,15 @@ describe('TerminalSession', () => {
     await expect(session.handleApi!('press', { keys: 'hyper' }, ctx)).rejects.toMatchObject({ code: 'rejected' })
   })
 
+  it('gives the end of its screen as context, and nothing before it has a terminal', async () => {
+    const { session } = setup()
+    expect(await session.flowContent()).toBeNull()
+    await session.start()
+    expect(await session.flowContent()).toEqual({
+      shows: 'the end of its screen', text: 'screen of pty-1 (40)', keep: 'end', rest: 'cate terminal read --panel p1',
+    })
+  })
+
   it('reads an exited terminal but refuses input to it', async () => {
     const { session, terminal } = setup()
     await session.start()

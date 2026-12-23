@@ -1,7 +1,7 @@
 // Free-slot placement: where a new canvas node goes. Powers the interactive
 // ghost picker (recommendPlacements) and auto-placement (findFreePosition,
-// nudgeToFree). Nodes in, candidate spots out. The newest node is the last one
-// in the record (records keep insertion order).
+// nudgeToFree). What the canvas holds in, candidate spots out. The newest node
+// is the last one in the record (records keep insertion order).
 
 import type { Box, Point, Rect, Size } from './geometry'
 import {
@@ -9,6 +9,7 @@ import {
   inflateRect,
   originCentredOn,
   rectContains,
+  rectHolds,
   rectsOverlap,
   snapScalar,
   snapToGrid,
@@ -16,6 +17,30 @@ import {
 } from './geometry'
 
 type Nodes = Readonly<Record<string, Box>>
+
+/** What a canvas holds, as placement sees it (`canvasSpace` of the document
+ *  contract builds it, so every caller counts the same things). */
+export interface CanvasSpace {
+  /** Spots line up with these and take their size from them. */
+  nodes: Nodes
+  /** Other things that take their place (notes, skills): kept clear of, never
+   *  lined up with. */
+  solids: readonly Rect[]
+  /** Regions nodes lie in (areas): a spot Cate picks is inside one or outside
+   *  it, never across its edge. One a person points at may be. */
+  regions: readonly Rect[]
+}
+
+/** A region's edges, as lines nothing may lie across. */
+function edges({ origin: { x, y }, size: { width, height } }: Rect): Rect[] {
+  const line = (x: number, y: number, width: number, height: number): Rect => ({ origin: { x, y }, size: { width, height } })
+  return [line(x, y, width, 0), line(x, y + height, width, 0), line(x, y, 0, height), line(x + width, y, 0, height)]
+}
+
+const nodeRects = (nodes: Nodes): Rect[] => Object.values(nodes).map((node) => node.rect)
+
+/** What a spot Cate picks stays clear of. */
+const blockers = (space: CanvasSpace): Rect[] => [...nodeRects(space.nodes), ...space.solids, ...space.regions.flatMap(edges)]
 
 export interface Viewport {
   offset: Point
@@ -42,62 +67,83 @@ export interface PlacementPlanOptions {
   focusedNodeId?: string | null
   /** Canvas point (the pointer) that ranks the spots. */
   anchor?: Point | null
-  /** The person picks among spots when there is a choice (default true). */
+  /** The person picks among spots when there is a choice (default true); else
+   *  the best one is taken. */
   pick?: boolean
 }
 
 /**
- * How every client places a new node of `size`. An empty canvas has nothing
- * to choose between: the node goes centred where the person is looking.
+ * How every client places a new node of `size`. A canvas without nodes has
+ * nothing to choose between: the node goes centred where the person is
+ * looking, or to the nearest free spot.
  * Otherwise the person picks among the recommended spots or, with picking
- * off, it goes to the next free spot. Each point is final: apply it as is.
+ * off, it goes to the best of them. Each point is final: apply it as is.
  */
-export function planPlacement(nodes: Nodes, size: Size, viewport: Viewport, options: PlacementPlanOptions = {}): PlacementPlan {
+export function planPlacement(space: CanvasSpace, size: Size, viewport: Viewport, options: PlacementPlanOptions = {}): PlacementPlan {
   const focused = options.focusedNodeId ?? null
-  if (Object.keys(nodes).length === 0) {
+  if (Object.keys(space.nodes).length === 0) {
     const { offset, zoom, containerSize } = viewport
-    const point = containerSize.width > 0 && containerSize.height > 0
+    const centred = containerSize.width > 0 && containerSize.height > 0
       ? originCentredOn(viewToCanvas({ x: containerSize.width / 2, y: containerSize.height / 2 }, zoom, offset), size)
-      : findFreePosition(nodes, focused, size)
-    return { kind: 'place', point, size }
+      : undefined
+    return { kind: 'place', point: findFreePosition(space, focused, size, centred), size }
   }
-  if (options.pick === false) return { kind: 'place', point: findFreePosition(nodes, focused, size), size }
-  return { kind: 'pick', candidates: recommendPlacements(nodes, focused, size, viewport, options.anchor ?? null) }
+  const candidates = recommendPlacements(space, focused, size, viewport, options.anchor ?? null)
+  return options.pick === false ? { kind: 'place', ...candidates[0] } : { kind: 'pick', candidates }
+}
+
+/** The rect of a new node nobody picks a spot for, whoever opens it: at
+ *  `position` (the nearest free spot to it unless `exact`), else the spot the
+ *  picker would offer first with the node `besideId` (else the newest) in the
+ *  middle of the view. */
+export function newNodeRect(
+  space: CanvasSpace,
+  size: Size,
+  { besideId = null, position, exact }: { besideId?: string | null; position?: Point; exact?: boolean } = {},
+): Rect {
+  const { nodes } = space
+  if (position) return { origin: exact ? position : nudgeToFree(space, size, position), size }
+  const id = besideId && nodes[besideId] ? besideId : Object.keys(nodes).at(-1)
+  if (!id) return { origin: findFreePosition(space, null, size), size }
+  const { origin, size: beside } = nodes[id].rect
+  const around = { x: 2 * (size.width + PLACEMENT_GAP), y: 2 * (size.height + PLACEMENT_GAP) }
+  const viewport: Viewport = {
+    zoom: 1,
+    offset: { x: around.x - origin.x, y: around.y - origin.y },
+    containerSize: { width: beside.width + 2 * around.x, height: beside.height + 2 * around.y },
+  }
+  const best = recommendPlacements(space, id, size, viewport, null)[0]
+  return { origin: best.point, size: best.size }
 }
 
 /**
- * Find a free position for a new node that does not overlap any existing node.
- * From the reference node (focused, else most recently created) search outward
+ * Find a free position for something new that overlaps nothing on the canvas:
+ * `preferred` when it is free. Else, from the reference (the focused node, else
+ * the most recently created one, else the preferred spot) search outward
  * in all four cardinal directions, jumping past obstacles along each ray, and
  * return the slot whose center is closest to the reference's center.
  */
 export function findFreePosition(
-  nodes: Nodes,
+  space: CanvasSpace,
   focusedNodeId: string | null,
   defaultSize: Size,
   preferred?: Point,
 ): Point {
-  const nodeList = Object.values(nodes)
-  if (nodeList.length === 0) {
-    return preferred ?? { x: 100, y: 100 }
-  }
-
+  const { nodes } = space
+  const taken = blockers(space)
   const gap = PLACEMENT_GAP
   const grid = CANVAS_GRID_SIZE
   const snap = (v: number) => snapScalar(v, grid)
-
   const overlaps = (p: Point) => {
     const rect = { origin: p, size: defaultSize }
-    return nodeList.find((n) => rectsOverlap(n.rect, rect))?.rect
+    return taken.find((other) => rectsOverlap(other, rect))
   }
 
-  if (preferred) {
-    const snapped = { x: snap(preferred.x), y: snap(preferred.y) }
-    if (!overlaps(snapped)) return snapped
-  }
-
-  const reference = (focusedNodeId && nodes[focusedNodeId]) || nodeList[nodeList.length - 1]
-  const ref = reference.rect
+  const node = (focusedNodeId && nodes[focusedNodeId]) || Object.values(nodes).at(-1)
+  // With nothing to line up with, the preferred spot is taken as it is.
+  const start = node ? preferred && { x: snap(preferred.x), y: snap(preferred.y) } : preferred ?? { x: 100, y: 100 }
+  if (start && !overlaps(start)) return start
+  const ref: Rect = node ? node.rect : { origin: start!, size: defaultSize }
 
   const directions: Array<{ dx: -1 | 0 | 1; dy: -1 | 0 | 1 }> = [
     { dx: 1, dy: 0 },
@@ -145,10 +191,7 @@ export function findFreePosition(
   if (best) return { x: snap(best.x), y: snap(best.y) }
 
   // Fallback: stack below everything, aligned with the reference.
-  const maxBottom = nodeList.reduce(
-    (acc, n) => Math.max(acc, n.rect.origin.y + n.rect.size.height),
-    -Infinity,
-  )
+  const maxBottom = Math.max(...taken.map((r) => r.origin.y + r.size.height))
   return { x: snap(ref.origin.x), y: snap(maxBottom + gap) }
 }
 
@@ -322,13 +365,14 @@ function freeRectangles(area: Rect, obstacles: Rect[]): Rect[] {
  *
  *  - A focused node on screen → packs around it (ranked from its centre).
  *  - Nothing focused → packs across the viewport, ranked from the cursor.
- *  - No nodes (or panned to blank space) → a few spots centred where you're looking.
+ *  - Nothing on screen → a few spots centred where you're looking.
+ *  - In a region (an area) → the spots in it come first.
  *
  * @param anchor canvas-space point (mouse pos) used to rank spots and centre the
  *               empty-canvas case; falls back to the viewport / focused centre.
  */
 export function recommendPlacements(
-  nodes: Nodes,
+  space: CanvasSpace,
   focusedNodeId: string | null,
   size: Size,
   viewport: Viewport,
@@ -348,16 +392,27 @@ export function recommendPlacements(
   const viewCenter: Point = { x: vTL.x + viewRect.size.width / 2, y: vTL.y + viewRect.size.height / 2 }
   const onScreen = (r: Rect): boolean => hasVp && rectsOverlap(r, viewRect)
 
+  const { nodes } = space
   const nodeList = Object.values(nodes)
-  const nodeRects: Rect[] = nodeList.map((n) => n.rect)
+  const taken = blockers(space)
 
   type Raw = { point: Point; size: Size }
 
+  /** Lower is better: how far a spot is from `rankAt`, one in the smallest
+   *  region around `rankAt` before any outside it. */
+  const scoreFrom = (rankAt: Point) => {
+    const home = space.regions.filter((r) => rectHolds(r, rankAt)).sort((a, b) => a.size.width * a.size.height - b.size.width * b.size.height)[0]
+    return ({ point, size }: Raw): number =>
+      Math.hypot(point.x + size.width / 2 - rankAt.x, point.y + size.height / 2 - rankAt.y)
+      + (home && !rectContains(home, { origin: point, size }) ? 1e6 : 0)
+  }
+
   // Rank by proximity to `rankAt` (on-screen first), dedupe, and accept only spots
-  // that keep a gap to every node and to each other. Always returns ≥1.
+  // that keep a gap to everything there and to each other. Always returns ≥1.
   const finalize = (raw: Raw[], rankAt: Point): PlacementCandidate[] => {
     const clear = (rect: Rect, others: Rect[]) => !others.some((r) => rectsOverlap(inflateRect(rect, gap - 1), r))
     const seen = new Set<string>()
+    const score = scoreFrom(rankAt)
     const ranked = raw
       // Trust incoming points: the packer already positioned each spot on a guide
       // or the grid and clamped it inside its gap-carrying free rect. Re-snapping
@@ -372,21 +427,24 @@ export function recommendPlacements(
       .map((c) => {
         const rect: Rect = { origin: c.point, size: c.size }
         const vis = onScreen(rect)
-        const dist = Math.hypot(c.point.x + c.size.width / 2 - rankAt.x, c.point.y + c.size.height / 2 - rankAt.y)
-        return { rect, point: c.point, size: c.size, vis, score: (vis ? 0 : 1e9) + dist }
+        return { rect, point: c.point, size: c.size, vis, score: (vis ? 0 : 1e9) + score(c) }
       })
       .sort((a, b) => a.score - b.score)
 
     const out: PlacementCandidate[] = []
-    const taken: Rect[] = []
+    const offered: Rect[] = []
     for (const c of ranked) {
       if (out.length >= max) break
-      if (!clear(c.rect, nodeRects) || !clear(c.rect, taken)) continue
-      taken.push(c.rect)
+      if (!clear(c.rect, taken) || !clear(c.rect, offered)) continue
+      offered.push(c.rect)
       out.push({ point: c.point, size: c.size })
     }
     if (out.length === 0) {
-      const p = snapPt(findFreePosition(nodes, focusedNodeId, std))
+      // With no node in view, the nearest spot to where the person looks.
+      const near = hasVp && !nodeList.some((n) => onScreen(n.rect))
+        ? findFreePosition({ ...space, nodes: {}, solids: [...space.solids, ...nodeRects(nodes)] }, null, std, originCentredOn(rankAt, std))
+        : findFreePosition(space, focusedNodeId, std)
+      const p = snapPt(near)
       out.push({ point: p, size: std })
     }
     return out
@@ -414,13 +472,12 @@ export function recommendPlacements(
     ]
   }
 
-  if (nodeList.length === 0) {
-    const c = anchor ?? (hasVp ? viewCenter : { x: 100 + std.width / 2, y: 100 + std.height / 2 })
+  const onScreenNodes = nodeList.filter((n) => onScreen(n.rect))
+  if (nodeList.length === 0 && !hasVp) {
+    const c = anchor ?? { x: 100 + std.width / 2, y: 100 + std.height / 2 }
     return finalize(centred(c), c)
   }
-
-  const onScreenNodes = nodeList.filter((n) => onScreen(n.rect))
-  if (onScreenNodes.length === 0) {
+  if (!taken.some(onScreen)) {
     const c = anchor ?? viewCenter // panned to empty space → place where looking
     return finalize(centred(c), c)
   }
@@ -455,13 +512,13 @@ export function recommendPlacements(
   // Keep both free rectangles and placed ghosts so each choice can continue
   // the existing layout without colliding with another recommendation.
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-  const inflated = nodeRects.map((r) => inflateRect(r, gap))
-  let free = freeRectangles(area, inflated)
+  let free = freeRectangles(area, taken.map((r) => inflateRect(r, gap)))
   // Spots also mirror already-placed ghosts (not just real windows), so the
   // recommendations tile outward into a uniform grid. Grows as ghosts are placed.
-  const obstacles: Rect[] = [...inflated]
+  const obstacles: Rect[] = nodeRects(nodes).map((r) => inflateRect(r, gap))
 
   const guides = deriveGuides(nodes, gap)
+  const scoreOf = scoreFrom(rankAt)
 
   const raw: Raw[] = []
   for (let n = 0; n < max && free.length > 0; n++) {
@@ -499,7 +556,7 @@ export function recommendPlacements(
         ]
         for (const point of points) {
           if (!rectContains(f, { origin: point, size })) continue
-          const score = Math.hypot(point.x + size.width / 2 - rankAt.x, point.y + size.height / 2 - rankAt.y)
+          const score = scoreOf({ point, size })
           if (!aligned || score < aligned.score) aligned = { point, size, score }
         }
       }
@@ -553,7 +610,7 @@ export function recommendPlacements(
         x: clamp(snapAxis(rawX, w, guides.xs, SNAP_TOL, grid), ix0, ix1 - w),
         y: clamp(snapAxis(rawY, h, guides.ys, SNAP_TOL, grid), iy0, iy1 - h),
       }
-      const score = Math.hypot(point.x + w / 2 - rankAt.x, point.y + h / 2 - rankAt.y)
+      const score = scoreOf({ point, size: { width: w, height: h } })
       if (!best || score < best.score) {
         best = {
           point,
@@ -575,19 +632,20 @@ export function recommendPlacements(
 /**
  * Snap a desired top-left to the nearest grid-aligned, overlap-free position by
  * spiralling outward. Used by the free "click-anywhere" placement escape hatch
- * so a manual drop lands cleanly instead of on top of an existing node.
+ * so a manual drop lands cleanly instead of on top of what is there. The person
+ * chose the region, so its edge does not push the spot out of it.
  */
 export function nudgeToFree(
-  nodes: Nodes,
+  space: CanvasSpace,
   size: Size,
   desired: Point,
 ): Point {
   const grid = CANVAS_GRID_SIZE
   const snap = (v: number) => snapScalar(v, grid)
   const start = { x: snap(desired.x), y: snap(desired.y) }
-  const nodeList = Object.values(nodes)
+  const taken = [...nodeRects(space.nodes), ...space.solids]
   const free = (p: Point) =>
-    !nodeList.some((n) => rectsOverlap(n.rect, { origin: p, size }))
+    !taken.some((other) => rectsOverlap(other, { origin: p, size }))
   if (free(start)) return start
   for (let r = 1; r <= 25; r++) {
     for (let dy = -r; dy <= r; dy++) {

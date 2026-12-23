@@ -1,6 +1,6 @@
 // The files runtime: path scope, file operations, watching, search and open
 // buffers of one workspace, plus the `file` and `search` capability
-// implementations. Files are served while the workspace is untrusted (9.2);
+// implementations. Files are served while the workspace is untrusted;
 // only content search, which runs ripgrep, asks for trust.
 
 import fs from 'node:fs/promises'
@@ -63,7 +63,7 @@ export interface FilesRuntimeDeps {
 export interface FilesRuntime {
   readonly paths: PathScope
   readonly buffers: BufferService
-  /** The per-path write queue (13.3). Other modules writing workspace files
+  /** The per-path write queue. Other modules writing workspace files
    *  go through it too. */
   readonly lock: KeyedLock
   read(p: string): Promise<FileText>
