@@ -332,6 +332,25 @@ pub(super) struct TerminalViews {
     launch_palette: Option<LaunchPalette>,
     /// Typing the connection has no room for yet, oldest first.
     typed_ahead: VecDeque<TypedAhead>,
+    /// Grids the connection has no room for yet.
+    fits: BTreeMap<PanelId, TerminalFit>,
+}
+
+/// The grid one panel holds for a terminal.
+pub(super) struct TerminalFit {
+    epoch: cate_model::EpochId,
+    terminal: u64,
+    size: Size,
+}
+
+impl TerminalFit {
+    pub fn new(epoch: cate_model::EpochId, terminal: u64, size: Size) -> Self {
+        Self {
+            epoch,
+            terminal,
+            size,
+        }
+    }
 }
 
 /// More than this typed ahead of one answer is dropped.
@@ -361,6 +380,7 @@ impl TerminalViews {
 
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
         self.send_typed(client);
+        self.send_fits(client);
         self.discover_missing(client, wanted);
         let session = client.session();
         // A session action leaves the last catalog in place, its session
@@ -1145,29 +1165,32 @@ impl TerminalViews {
         }
     }
 
-    /// A frame that changed meanwhile asks again with its own size.
-    pub fn resize(
-        &self,
-        client: &mut LocalReconnectSession,
-        wanted: &[PanelId],
-        panel: &PanelId,
-        observed: &Cursor,
-        size: Size,
-    ) {
-        let frame = self
-            .panes
-            .get(panel)
-            .filter(|pane| pane.writable && ready(client) && wanted.contains(panel))
-            .and_then(|pane| pane.frame.as_ref())
-            .filter(|frame| {
-                frame.cursor.epoch == observed.epoch
-                    && frame.cursor.terminal == observed.terminal
-                    && frame.cursor.viewport == 0
-                    && observed.viewport == 0
-            });
-        if frame.is_some_and(|frame| frame.size != size) {
-            let _ = client.resize_terminal(observed.terminal, size);
+    /// Sizes the panel's terminal. The last fit of any client decides.
+    pub fn fit(&mut self, client: &mut LocalReconnectSession, panel: PanelId, fit: TerminalFit) {
+        self.fits.insert(panel, fit);
+        self.send_fits(client);
+    }
+
+    /// Sends fits as far as the connection takes them; a later fit of the
+    /// same panel replaces one that waits. Scrolling back does not delay it.
+    fn send_fits(&mut self, client: &mut LocalReconnectSession) {
+        if !ready(client) {
+            self.fits.clear();
+            return;
         }
+        let panes = &self.panes;
+        self.fits.retain(|panel, fit| {
+            let current = panes.get(panel).is_some_and(|pane| {
+                pane.live()
+                    && pane.session.terminal == Some(fit.terminal)
+                    && pane.session.id.epoch == fit.epoch
+            });
+            current
+                && matches!(
+                    client.resize_terminal(fit.terminal, fit.size),
+                    Err(TerminalConnectionIssue::Capacity | TerminalConnectionIssue::NotReady)
+                )
+        });
     }
 }
 

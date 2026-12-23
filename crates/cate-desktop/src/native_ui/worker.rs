@@ -37,8 +37,8 @@ use super::{
     },
     terminal_keys::TerminalInput,
     terminal_session::{
-        TerminalCopyResult, TerminalCopyScope, TerminalPanes, TerminalScroll, TerminalSearchAction,
-        TerminalViews,
+        TerminalCopyResult, TerminalCopyScope, TerminalFit, TerminalPanes, TerminalScroll,
+        TerminalSearchAction, TerminalViews,
     },
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycle, WorktreeLifecycleScreen},
 };
@@ -593,7 +593,8 @@ pub(super) enum Request {
     },
     FitTerminal {
         panel: cate_model::PanelId,
-        cursor: cate_protocol::terminal_screen::Cursor,
+        epoch: cate_model::EpochId,
+        terminal: u64,
         size: cate_protocol::terminal_screen::Size,
     },
 }
@@ -3823,11 +3824,12 @@ impl Owner {
                 }
                 Some(Request::FitTerminal {
                     panel,
-                    cursor,
+                    epoch,
+                    terminal,
                     size,
                 }) => {
                     if let Some(client) = connection.client_mut() {
-                        terminals.resize(client, wanted, &panel, &cursor, size);
+                        terminals.fit(client, panel, TerminalFit::new(epoch, terminal, size));
                     }
                 }
                 Some(Request::Repository {

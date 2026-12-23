@@ -997,15 +997,12 @@ import Vision
             }
             return size
         }
-        func requireNoUnrequestedResize() throws {
-            if let unexpected = try ptySize("terminal-fit-unexpected") {
-                throw ProbeError("window resizing unexpectedly changed the PTY grid to \(unexpected)")
-            }
-        }
-
         try DisplayState().requireInputSession()
         guard ownsWindow(), let before = screenBounds(window), before.width >= 700 else {
             throw ProbeError("the owned Cate terminal window did not expose stable geometry for resizing")
+        }
+        let baseline: [Int] = try await waitFor(until: deadline, failure: "the PTY did not take the size of its panel") {
+            try ptySize("terminal-fit-size").flatMap { $0 == [24, 80] ? nil : $0 }
         }
         var requested = CGSize(width: before.width - 100, height: before.height)
         guard let value = AXValueCreate(.cgSize, &requested) else {
@@ -1016,33 +1013,16 @@ import Vision
             throw ProbeError("the owned Cate window rejected its native resize (AXError \(status.rawValue))")
         }
         let resized: CGRect = try await waitFor(until: deadline, failure: "the owned Cate window did not resize") {
-            try requireNoUnrequestedResize()
             guard ownsWindow(), let actual = screenBounds(window), abs(actual.width - requested.width) <= 1,
                   abs(actual.height - requested.height) <= 1 else { return nil }
             return actual
         }
-        try Data().write(to: fixtureRoot.appendingPathComponent("terminal-fit-window"), options: .atomic)
-        let baseline: [Int] = try await waitFor(until: deadline, failure: "the fixture PTY did not sample the resized window") {
-            try requireNoUnrequestedResize()
-            return try ptySize("terminal-fit-unchanged")
+        let fitted: [Int] = try await waitFor(until: deadline, failure: "the PTY did not follow its narrower panel") {
+            guard let size = try ptySize("terminal-fit-size"), size[1] < baseline[1] else { return nil }
+            return size
         }
-        guard baseline == [24, 80] else {
-            throw ProbeError("window resizing did not retain the initial 24-by-80 PTY grid")
-        }
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("window-resized.png"),
-                                          until: deadline, desktop: true,
-                                          expectedLabels: ["Fixture Terminal", "CATEPTYREADY"])
-        guard ownsWindow(), screenBounds(window)?.size == resized.size else {
-            throw ProbeError("the Cate terminal window changed again before fitting the terminal")
-        }
-        try requireNoUnrequestedResize()
-        try Data().write(to: fixtureRoot.appendingPathComponent("terminal-fit-request"), options: .atomic)
-        try await fitFromTabMenu(app: app, window: window, pid: pid, until: deadline)
-        let fitted: [Int] = try await waitFor(until: deadline, failure: "Fit Terminal did not resize the real PTY") {
-            try ptySize("terminal-fit-applied")
-        }
-        guard ownsWindow(), fitted != baseline else {
-            throw ProbeError("the owned Cate window or terminal grid did not match the fit witness")
+        guard ownsWindow(), screenBounds(window)?.size == resized.size, fitted[0] == baseline[0] else {
+            throw ProbeError("the owned Cate window or terminal grid did not match the resized panel")
         }
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("terminal-fitted.png"),
                                           until: deadline, desktop: true, expectedLabels: ["CATEPTYFITTED"])

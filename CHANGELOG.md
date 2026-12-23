@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- A terminal in the Rust desktop takes the size of its panel when it is shown, and again when the panel, the font or the interface size changes or Find opens. Canvas zoom scales the picture and leaves the size alone.
+
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 
 - Settings › Availability in the Rust desktop names the computer the workspace runs on. On a server that does not sleep, it recommends keeping the workspace available and says nothing about staying awake.

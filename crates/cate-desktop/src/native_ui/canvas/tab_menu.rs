@@ -245,22 +245,18 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// The fit a terminal's shown grid asks for, while the PTY can take it.
+    /// The grid the panel holds, for its terminal.
     fn terminal_fit_request(&self, panel: &PanelId) -> Option<Request> {
         let pane = self.terminals.get(panel)?;
         let frame = pane.frame.as_ref()?;
         let surface = self.terminal_surfaces.borrow().get(panel).cloned()?;
         let size = surface.fit.get()?;
-        (pane.writable
-            && !pane.scrolling
-            && frame.cursor.viewport == 0
-            && surface.frame.cursor == frame.cursor
-            && size != frame.size)
-            .then(|| Request::FitTerminal {
-                panel: panel.clone(),
-                cursor: frame.cursor.clone(),
-                size,
-            })
+        Some(Request::FitTerminal {
+            panel: panel.clone(),
+            epoch: frame.cursor.epoch.clone(),
+            terminal: frame.cursor.terminal,
+            size,
+        })
     }
 
     /// Runs `action` on `panel`, whatever offered it.
