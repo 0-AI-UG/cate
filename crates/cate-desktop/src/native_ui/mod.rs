@@ -1183,7 +1183,11 @@ impl WorkspacesView {
             && current == folder
         {
             canvas.update(cx, |canvas, cx| {
-                if let files::FilesPlacement::Dock(line) = placement {
+                if let files::FilesPlacement::Here(line) = placement {
+                    if let Some(path) = files.pop() {
+                        canvas.open_file_in_panel(from_panel, path, line, window, cx);
+                    }
+                } else if let files::FilesPlacement::Dock(line) = placement {
                     canvas.open_files_in_dock(files, worktree, line, window, cx);
                 } else if files.len() == 1 {
                     let path = files.remove(0);

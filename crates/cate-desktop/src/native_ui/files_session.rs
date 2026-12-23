@@ -593,6 +593,30 @@ impl FilesSession {
         }
     }
 
+    /// Shows another file at the 1-based `line`. The tree and its search stay
+    /// as they are. False while the Editor cannot leave the file it has;
+    /// `given_up` is the revision of its text the person chose to lose.
+    pub fn change_file(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        path: FilePath,
+        line: Option<u32>,
+        given_up: Option<u64>,
+        editor_generation: &mut u64,
+    ) -> bool {
+        let lost = given_up.is_some() && given_up == self.editor_undelivered();
+        if !lost && !self.can_leave_editor() {
+            return false;
+        }
+        self.leave_file(client);
+        if line.is_some() {
+            self.open_canvas_at(client, path, line, editor_generation);
+        } else {
+            self.open_canvas(client, Some(path), editor_generation);
+        }
+        true
+    }
+
     pub fn open_handoff(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -710,6 +734,11 @@ impl FilesSession {
         if !self.can_leave_editor() {
             return false;
         }
+        self.leave_file(client);
+        true
+    }
+
+    fn leave_file(&mut self, client: &mut LocalReconnectSession) {
         self.retire_export(client);
         if let Some((_, editor)) = self.editor.take() {
             client.stop_editor_watch(self.view);
@@ -729,7 +758,6 @@ impl FilesSession {
             self.preview.retire(client, self.view);
         }
         self.pdf = None;
-        true
     }
 
     pub fn editor_action(

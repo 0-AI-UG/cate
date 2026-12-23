@@ -550,6 +550,8 @@ type OpenFiles = Box<dyn Fn(Vec<FilePath>, FilesPlacement, &mut Window, &mut App
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilesPlacement {
+    /// In the panel of the tree, instead of the file it shows.
+    Here(Option<u32>),
     Dock(Option<u32>),
     Canvas,
 }
@@ -1971,7 +1973,7 @@ impl FilesPane {
         cx: &mut App,
     ) {
         if self.beside_file && kind == FileEntryKind::File {
-            self.open_alongside(&path, None, window, cx);
+            self.open_here(&path, None, window, cx);
         } else {
             self.activate(parent, page, path, kind);
         }
@@ -1987,16 +1989,16 @@ impl FilesPane {
         }
     }
 
-    fn open_alongside(
-        &self,
-        path: &FilePath,
-        line: Option<u32>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        // A separate dock tab preserves the current file reference and its draft.
+    /// Like Electron, a clicked file takes the place of the one this panel
+    /// shows. Cate cannot show every document, and those get their own tab.
+    fn open_here(&self, path: &FilePath, line: Option<u32>, window: &mut Window, cx: &mut App) {
         if let (Some(open), Some(path)) = (&self.open_files, self.snapshot.local_path(path)) {
-            open(vec![path], FilesPlacement::Dock(line), window, cx);
+            let placement = if super::file_export::extension(&path).is_some() {
+                FilesPlacement::Dock(line)
+            } else {
+                FilesPlacement::Here(line)
+            };
+            open(vec![path], placement, window, cx);
         }
     }
 
@@ -2772,7 +2774,7 @@ impl FilesPane {
                 if view.beside_file
                     && let Some(result) = result.filter(|result| result.kind == FileEntryKind::File)
                 {
-                    view.open_alongside(
+                    view.open_here(
                         &result.path,
                         result.content.as_ref().map(|content| content.line),
                         window,

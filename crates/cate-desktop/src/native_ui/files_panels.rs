@@ -44,6 +44,31 @@ struct FilesPanel {
     /// The file the panel record named when its session opened.
     path: Option<FilePath>,
     renaming: Renaming,
+    /// The revision of text only the Editor has that the person chose to lose
+    /// with the file.
+    given_up: Option<u64>,
+}
+
+impl FilesPanel {
+    /// Follows the panel record to `path`. False while the Editor still sends
+    /// text of the file it shows.
+    fn change_file(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        path: &FilePath,
+        line: Option<u32>,
+        editor_generation: &mut u64,
+    ) -> bool {
+        let changed =
+            self.session
+                .change_file(client, path.clone(), line, self.given_up, editor_generation);
+        if changed {
+            self.path = Some(path.clone());
+            self.renaming = Renaming::Idle;
+            self.given_up = None;
+        }
+        changed
+    }
 }
 
 /// After Save As the panel record names the saved file. The runtime discards
@@ -363,6 +388,14 @@ impl FilesPanels {
         self.panels.get(panel)?.session.editor_undelivered()
     }
 
+    /// The person answered that the text of `undelivered` may be lost, or
+    /// with `None` is asked again.
+    pub fn give_up(&mut self, panel: &PanelId, revision: Option<u64>) {
+        if let Some(files) = self.panels.get_mut(panel) {
+            files.given_up = revision;
+        }
+    }
+
     fn stage_drafts_before_leave(&mut self, drafts: &mut Option<DraftsBeforeLeave<'_>>) {
         if let Some((pending, workspace)) = drafts {
             self.stage_editor_drafts(workspace, &pending.borrow_and_update());
@@ -553,6 +586,13 @@ impl FilesPanels {
             })
             .collect();
         for panel in stale {
+            if let Some((Some(path), binding)) = wanted.get(&panel)
+                && let Some(files) = self.panels.get_mut(&panel)
+                && &files.binding == binding
+            {
+                files.change_file(client, path, None, editor_generation);
+                continue;
+            }
             self.close(client, &panel);
         }
         for (panel, (path, binding)) in wanted {
@@ -581,6 +621,7 @@ impl FilesPanels {
                     binding,
                     path,
                     renaming: Renaming::Idle,
+                    given_up: None,
                 },
             );
         }
@@ -604,17 +645,24 @@ impl FilesPanels {
         {
             return true;
         }
+        let binding = client
+            .session()
+            .core()
+            .projection()
+            .and_then(|projection| binding(&projection.confirmed().document, &panel));
+        if handoff.as_ref().is_none_or(|proof| proof.path != path)
+            && let Some(files) = self.panels.get_mut(&panel)
+            && files.binding == binding
+            && files.path.as_ref() != Some(&path)
+        {
+            return files.change_file(client, &path, line, editor_generation);
+        }
         if self.panels.contains_key(&panel) && !self.close(client, &panel) {
             return false;
         }
         if self.panels.len() >= MAX_FILE_VIEWS {
             return false;
         }
-        let binding = client
-            .session()
-            .core()
-            .projection()
-            .and_then(|projection| binding(&projection.confirmed().document, &panel));
         let root = files_root(client, binding.as_ref().map(|(id, _)| id)).await;
         let in_workspace = root == FilesRoot::Workspace;
         let mut session = self.session(client, root);
@@ -634,6 +682,7 @@ impl FilesPanels {
                 binding,
                 path: Some(path),
                 renaming: Renaming::Idle,
+                given_up: None,
             },
         );
         true

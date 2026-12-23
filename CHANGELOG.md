@@ -388,6 +388,8 @@ Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser ar
 
 ### Changed
 
+- A click on a file in the tree or in the search results beside an open file now shows it in the same panel in the Rust desktop, after asking about unsaved text.
+
 - Shift with an arrow key moves the canvas in the Rust desktop by 120 points instead of 100, as in Electron.
 
 - Zoom to Fit in the Rust desktop enlarges small panels up to 300%, and Zoom to Selection one panel up to 150%, as in Electron. Without a selection, Zoom to Selection shows every panel.
