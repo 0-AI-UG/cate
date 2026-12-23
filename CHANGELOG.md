@@ -312,6 +312,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Lists of values in the Rust desktop's settings and the Browser menu are Cate's own menu: the current value is marked and active when the list opens, and arrow keys, Home, End, Enter and 1 to 9 work as in every other menu. The Browser's Viewport choices are a submenu.
+
 - `docs/architecture.md` is short and says only where code belongs in the Rust workspace and which rules always hold. Tests define what Cate does. The other design and status documents are gone; setup, debugging and release steps are in `CONTRIBUTING.md`, and the retained licence texts are in `licenses/`. A test keeps it that way.
 
 ### Fixed

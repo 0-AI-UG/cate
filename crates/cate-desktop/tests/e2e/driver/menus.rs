@@ -203,3 +203,52 @@ fn agents_menu_of_the_toolbar_is_used_by_pointer_and_keyboard() {
     app.wait_gone("AXMenu", "Start an agent");
     app.wait_element("AXButton", "Focus terminal");
 }
+
+#[test]
+fn browser_menu_has_submenus_a_zoom_row_and_size_fields() {
+    let mut app = App::start("browser-menu", &[], None);
+    app.click("AXButton", "Browser");
+    app.wait_active("AXTextField", "Web address");
+    app.click("AXButton", "Browser menu");
+    // No bookmark yet, and the zoom row takes no keys.
+    for item in ["New Tab", "History", "Passwords and autofill", "Viewport"] {
+        app.key("down");
+        app.wait_active("AXMenuItem", item);
+    }
+    app.click("AXButton", "Zoom in");
+    app.wait_for("the new zoom in the open menu", |app| {
+        app.find("AXButton", "Reset zoom")
+            .filter(|button| button.value == "110%")
+    });
+    app.key("right");
+    app.wait_active("AXMenuItem", "Fit panel");
+    assert_eq!(app.wait_element("AXMenuItem", "Fit panel").value, "1");
+    assert!(app.find("AXTextField", "Width").is_none());
+    app.key("down");
+    app.key("enter");
+    app.wait_gone("AXMenu", "Browser menu");
+
+    app.click("AXButton", "Browser menu");
+    let width = app.wait_element("AXTextField", "Width").center();
+    app.press_at(MouseButton::Left, width);
+    app.wait_active("AXTextField", "Width");
+    app.key("cmd-a");
+    // Digits are typed here, not picked.
+    app.text("7");
+    app.text("2");
+    app.text("1");
+    app.wait_for("the typed width", |app| {
+        app.find("AXTextField", "Width")
+            .filter(|field| field.value == "721")
+    });
+    app.key("enter");
+    app.key("escape");
+    app.wait_gone("AXMenu", "Browser menu");
+    app.click("AXButton", "Browser menu");
+    app.wait_for("the applied width", |app| {
+        app.find("AXTextField", "Width")
+            .filter(|field| field.value == "721")
+    });
+    app.click("AXMenuItem", "Browser settings…");
+    app.wait_element("AXButton", "Open links");
+}

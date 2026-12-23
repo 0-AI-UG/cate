@@ -14,7 +14,6 @@ use gpui_kit::{
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
-        menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
     },
     div,
@@ -335,27 +334,26 @@ pub(super) fn render(
         }
     };
     let pick = choose.clone();
-    let dropdown = Button::new("availability-after-closing")
-        .outline()
-        .small()
-        .label(label(current, server))
-        .accessibility_label(format!("After closing: {}", label(current, server)))
-        .disabled(screen.updating)
-        .icon(design::icon(design::Glyph::ChevronDown))
-        .dropdown_menu(move |mut menu, _, _| {
-            for choice in options(current, server) {
-                let pick = pick.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(label(Some(choice), server))
-                        .checked(Some(choice) == current)
-                        .on_click(move |_, _, cx| pick(choice, cx)),
-                );
+    let mut choices: Vec<_> = options(current, server).into_iter().map(Some).collect();
+    if current.is_none() {
+        choices.push(None);
+    }
+    let dropdown = design::select(
+        "availability-after-closing",
+        format!("After closing: {}", label(current, server)),
+        label(current, server),
+        current,
+        choices
+            .into_iter()
+            .map(|choice| (choice, label(choice, server).into()))
+            .collect(),
+        move |choice, _, cx| {
+            if let Some(choice) = choice {
+                pick(choice, cx);
             }
-            if current.is_none() {
-                menu = menu.item(PopupMenuItem::new(label(None, server)).checked(true));
-            }
-            menu
-        });
+        },
+    )
+    .disabled(screen.updating);
     let stay = choose.clone();
     let page = div()
         .flex()
