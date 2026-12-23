@@ -178,3 +178,49 @@ async fn observed_save_bytes_reconcile_cleanly_and_an_external_write_advances_th
     assert!(watch.await.unwrap_err().is_cancelled());
     assert!(reconcile.await.unwrap_err().is_cancelled());
 }
+
+/// The files of some drafts cannot be read at the next start.
+#[tokio::test]
+async fn every_draft_returns_when_the_file_of_another_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_fixture, config) = fixture();
+    let root = config.runtime.workspace();
+    let directory = Arc::new(ConfinedDirectory::open(root).unwrap());
+    let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+    let owner =
+        TextBufferOwner::new(directory.clone(), &endpoint, TextBufferOptions::default()).unwrap();
+    let files = owner.handle();
+    let mut drafts = Vec::new();
+    for (index, name) in ["folder", "gone", "kept", "locked"].into_iter().enumerate() {
+        fs::write(root.join(name), "base").unwrap();
+        let actor = TextActorId::new([index as u8 + 1; 16]).unwrap();
+        let mut draft = files.open(name.into(), actor).await.unwrap();
+        let before = draft.snapshot().unwrap();
+        let insert = format!("{name} ");
+        let edit = TextEdit {
+            expected: before.version,
+            start: 0,
+            delete_bytes: 0,
+            insert: insert.clone(),
+        };
+        draft.edit(&edit).unwrap();
+        files.merge(Arc::new(draft)).await.unwrap();
+        drafts.push((before.buffer, format!("{insert}base")));
+    }
+    drop(owner);
+    files.shutdown().await;
+    drop(endpoint);
+    fs::remove_file(root.join("folder")).unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    fs::remove_file(root.join("gone")).unwrap();
+    fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+
+    let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+    let owner = TextBufferOwner::new(directory, &endpoint, TextBufferOptions::default()).unwrap();
+    let files = owner.handle();
+    for (buffer, text) in drafts {
+        let restored = files.snapshot(buffer).await.unwrap();
+        assert_eq!(restored.text.text, text);
+        assert!(restored.dirty);
+    }
+}

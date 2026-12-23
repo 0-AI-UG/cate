@@ -322,6 +322,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.
+
+- The panels connected to a terminal scroll sideways in its footer in the Rust desktop when they do not fit, with a plain mouse wheel too. Before, their names were cut short to fit.
+
 - Saving, pairing and updating in the Rust desktop no longer fail now and then because another program was starting at that moment.
 
 - A workspace that nobody uses stops after its grace period in the Rust runtime. Before, it could wait the whole period again, several times, when the runtime read its settings at that moment.

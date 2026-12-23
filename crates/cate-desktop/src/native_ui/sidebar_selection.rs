@@ -242,7 +242,9 @@ impl WorkspacesView {
     ) -> bool {
         if !matches!(event.keystroke.key.as_str(), "delete" | "backspace")
             || event.keystroke.modifiers.modified()
+            // A title or name field has these keys, also when it is empty.
             || self.workspace_rename.is_some()
+            || self.panel_rename.is_some()
             || self.listed_selection().is_empty()
         {
             return false;

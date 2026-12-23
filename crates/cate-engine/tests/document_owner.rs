@@ -1736,6 +1736,81 @@ fn idle_watch_republishes_removed_and_replaced_documents() {
     });
 }
 
+/// Starting empty would write over a layout that is still there.
+#[test]
+fn a_document_that_cannot_be_read_stops_the_start_and_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        {
+            let running = start(&workspace, &data, "first").await;
+            let edit = mutation("first", "one", 1, 0, create("kept"));
+            running.handle.apply(edit).await.unwrap();
+            running.handle.shutdown().await.unwrap();
+            running.task.await.unwrap().unwrap();
+        }
+        let attempt = || {
+            EngineConfig::new(&workspace, &data)
+                .unwrap()
+                .acquire_local_endpoint()
+                .unwrap()
+        };
+        let endpoint = attempt();
+        let file = endpoint.paths().directory().join("document.json");
+        let saved = fs::read(&file).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(endpoint.start_document(Arc::new(Guard)).await.is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), saved);
+
+        let aside = file.with_extension("aside");
+        fs::rename(&file, &aside).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(attempt().start_document(Arc::new(Guard)).await.is_err());
+        assert!(file.is_dir());
+        fs::remove_dir(&file).unwrap();
+        fs::rename(&aside, &file).unwrap();
+        let again = start(&workspace, &data, "second").await;
+        let document = again.handle.snapshot().await.unwrap().document.clone();
+        assert!(document.panels.contains_key(&PanelId::new("kept").unwrap()));
+        again.handle.shutdown().await.unwrap();
+        again.task.await.unwrap().unwrap();
+    });
+}
+
+/// Its age counts from the start that set it aside, not from its last write.
+#[test]
+fn a_document_set_aside_is_kept_however_old_its_last_write() {
+    use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let mut directory = PathBuf::new();
+        for start in 0..2 {
+            let endpoint = EngineConfig::new(&workspace, &data)
+                .unwrap()
+                .acquire_local_endpoint()
+                .unwrap();
+            if start == 0 {
+                directory = endpoint.paths().directory().to_owned();
+                let mut file = OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(directory.join("document.json"))
+                    .unwrap();
+                file.write_all(b"{").unwrap();
+                let year = Duration::from_secs(365 * 24 * 60 * 60);
+                file.set_modified(std::time::SystemTime::now() - year)
+                    .unwrap();
+            }
+            let running = endpoint.start_document(Arc::new(Guard)).await.unwrap();
+            assert_eq!(quarantine_artifacts(&directory).len(), 1);
+            running.handle.shutdown().await.unwrap();
+            running.task.await.unwrap().unwrap();
+        }
+    });
+}
+
 #[test]
 fn startup_bounds_retained_quarantine_artifacts() {
     run(async {

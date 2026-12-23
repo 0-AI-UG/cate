@@ -224,8 +224,29 @@ impl App {
                 x,
                 y,
                 clicks,
+                command: false,
             })
             .unwrap();
+    }
+
+    fn command_click(&mut self, (x, y): (f64, f64)) {
+        let window = self.window().expect("a key window for the pointer").id;
+        for (phase, clicks) in [
+            (MousePhase::Move, 0),
+            (MousePhase::Down, 1),
+            (MousePhase::Up, 1),
+        ] {
+            let press = DriverRequest::Mouse {
+                window,
+                phase,
+                button: MouseButton::Left,
+                x,
+                y,
+                clicks,
+                command: true,
+            };
+            self.driver.send(&press).unwrap();
+        }
     }
 
     fn press_at(&mut self, button: MouseButton, at: (f64, f64)) {

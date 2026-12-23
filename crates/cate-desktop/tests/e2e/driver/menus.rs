@@ -1,6 +1,6 @@
 //! Menus used by keyboard.
 
-use super::{App, MouseButton, MousePhase};
+use super::{App, DriverRequest, MouseButton, MousePhase};
 use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
 impl App {
@@ -317,4 +317,98 @@ fn menu_of_a_waiting_agent_renames_dismisses_and_closes_with_its_card() {
     app.click("AXMenuItem", "Close Agent");
     app.click("AXButton", "Close");
     app.wait_gone("AXButton", CARD);
+}
+
+/// Backspace and Delete belong to the title field, also with nothing left to
+/// delete, and not to the selected workspace rows around it.
+#[test]
+fn deleting_in_a_panel_title_closes_no_selected_workspace() {
+    let mut app = App::start("rename-keys", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Terminal");
+    let row = app.standing_still("AXButton", "Reveal Terminal");
+    let workspace = app.wait_element("AXButton", "Workspace actions").center();
+    app.command_click((workspace.0 - 150.0, workspace.1));
+    app.press_at(MouseButton::Right, row);
+    app.click("AXMenuItem", "Rename Panel");
+    app.wait_active("AXTextField", "Panel title");
+    for key in ["backspace", "backspace", "delete"] {
+        app.key(key);
+    }
+    app.text("Built");
+    app.key("delete");
+    app.key("backspace");
+    app.wait_for("the shortened title", |app| {
+        app.find("AXTextField", "Panel title")
+            .filter(|field| field.value == "Buil")
+    });
+    app.key("enter");
+    app.wait_element("AXButton", "Reveal Buil");
+    // The row was selected: outside the field the key closes it.
+    app.command_click((workspace.0 - 150.0, workspace.1));
+    app.command_click((workspace.0 - 150.0, workspace.1));
+    app.key("backspace");
+    app.wait_gone("AXButton", "Reveal Buil");
+}
+
+/// Connected panels that do not fit scroll sideways, with a plain wheel too.
+#[test]
+fn connected_panels_of_a_terminal_scroll_sideways() {
+    let mut app = App::start("footer-scroll", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    for index in 1..=5 {
+        app.click("AXButton", "Add Files Panel");
+        app.wait_element("AXButton", "Create new files at position 1");
+        app.key("enter");
+        app.click("AXButton", "Reveal Untitled");
+        let tab = app.standing_still("AXRadioButton", "Untitled");
+        app.press_at(MouseButton::Right, tab);
+        app.click("AXMenuItem", "Rename Panel");
+        app.wait_active("AXTextField", "Panel title");
+        app.text(&format!("Connected panel number {index}"));
+        app.key("enter");
+        app.click("AXButton", "Reveal Terminal");
+        let terminal = app.standing_still("AXRadioButton", "Terminal");
+        app.press_at(MouseButton::Right, terminal);
+        app.click("AXMenuItem", "Connect to");
+        app.click("AXMenuItem", &format!("Connected panel number {index}"));
+        app.wait_element(
+            "AXButton",
+            &format!("Insert reference to Connected panel number {index}"),
+        );
+    }
+    app.click("AXButton", "Reveal Terminal");
+    app.standing_still("AXButton", "Focus terminal");
+    // The panels stand in the order of their ids.
+    let mut chips: Vec<_> = (1..=5)
+        .map(|index| {
+            let label = format!("Insert reference to Connected panel number {index}");
+            app.wait_element("AXButton", &label)
+        })
+        .collect();
+    chips.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let (first, last) = (&chips[0], &chips[4]);
+    let terminal = app.wait_element("AXButton", "Focus terminal");
+    let edge = terminal.x + terminal.width;
+    assert!(last.x + last.width > edge, "the panels do not fit");
+    let window = app.window().unwrap().id;
+    let (x, y) = first.center();
+    let notches = -1;
+    for _ in 0..30 {
+        let turn = DriverRequest::Wheel {
+            window,
+            x,
+            y,
+            notches,
+        };
+        app.driver.send(&turn).unwrap();
+    }
+    app.wait_for("the last panel to scroll into view", |app| {
+        let end = app.find("AXButton", &last.label)?;
+        (end.x + end.width <= edge).then_some(())
+    });
+    assert!(app.wait_element("AXButton", &first.label).x < first.x);
+    assert_eq!(app.wait_element("AXButton", "Focus terminal").x, terminal.x);
 }
