@@ -472,7 +472,9 @@ pub(super) enum FilesAction {
     PasteFile {
         parent: FilePath,
         page: Arc<ListedDirectory>,
-        revision: u64,
+        /// The copy the tree showed. None is the last one, which the tree may
+        /// not show yet when the keys follow each other quickly.
+        revision: Option<u64>,
     },
     ImportDropped {
         parent: FilePath,
@@ -2472,13 +2474,12 @@ impl FilesPane {
             _ => self.snapshot.root.clone(),
         };
         if self.entry_prompt.is_none()
-            && let (Some((revision, _)), Some(page)) =
-                (&self.snapshot.paste_file, &self.snapshot.page)
+            && let Some(page) = &self.snapshot.page
         {
             (self.on_action)(FilesAction::PasteFile {
                 parent: folder,
                 page: Arc::clone(page),
-                revision: *revision,
+                revision: None,
             });
         }
     }
@@ -2690,7 +2691,7 @@ impl FilesPane {
                 FilesAction::PasteFile {
                     parent,
                     page,
-                    revision: *revision,
+                    revision: Some(*revision),
                 }
             }
             RowMenuItem::Delete => return self.begin_delete(targets, cx),
@@ -2766,7 +2767,7 @@ impl FilesPane {
                     (self.on_action)(FilesAction::PasteFile {
                         parent: self.snapshot.directory.clone(),
                         page,
-                        revision: *revision,
+                        revision: Some(*revision),
                     });
                 }
                 return;

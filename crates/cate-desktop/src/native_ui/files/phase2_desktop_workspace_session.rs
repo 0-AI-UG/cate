@@ -883,7 +883,7 @@ async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
                 &owner,
                 file("."),
                 page,
-                clipboard.revision,
+                Some(clipboard.revision),
                 &mut clipboard,
             )
             .await
@@ -1430,7 +1430,7 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
                 &target_workspace,
                 file("."),
                 target_page,
-                clipboard.revision,
+                Some(clipboard.revision),
                 &mut clipboard,
             )
             .await
@@ -1522,7 +1522,7 @@ async fn unavailable_source_cannot_publish_a_copy_in_another_workspace() {
             &target_owner,
             file("."),
             destination_page,
-            clipboard.revision,
+            Some(clipboard.revision),
             &mut clipboard,
         )
         .await
@@ -1582,7 +1582,7 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
                 &target_owner,
                 file("."),
                 page,
-                1,
+                Some(1),
                 &mut clipboard,
             )
             .await
@@ -1665,7 +1665,7 @@ async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_sourc
                 &owner,
                 directory,
                 target.page.as_ref().unwrap(),
-                clipboard.revision,
+                Some(clipboard.revision),
                 &mut clipboard,
             )
             .await

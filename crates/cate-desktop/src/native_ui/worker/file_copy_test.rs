@@ -144,7 +144,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     intent: FilesIntent::Action(FilesAction::PasteFile {
                         parent: root.clone(),
                         page,
-                        revision,
+                        revision: Some(revision),
                     }),
                 };
                 requests

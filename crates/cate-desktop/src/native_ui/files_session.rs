@@ -1143,10 +1143,10 @@ impl FilesSession {
         workspace: &DesktopWorkspace,
         parent: FilePath,
         page: &Arc<ListedDirectory>,
-        revision: u64,
+        revision: Option<u64>,
         clipboard: &mut FileClipboard,
     ) -> Option<String> {
-        if clipboard.revision != revision {
+        if revision.is_some_and(|revision| revision != clipboard.revision) {
             return None;
         }
         let copied = clipboard.available_in(workspace, self.epoch.as_ref())?;
