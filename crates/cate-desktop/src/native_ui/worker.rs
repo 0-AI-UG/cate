@@ -244,6 +244,8 @@ pub(super) enum Request {
     ToggleCanvasSnapping,
     ToggleCanvasPlacementPicker,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
+    /// Uses a copy of this image behind the canvases, or none.
+    SetCanvasWallpaper(Option<PathBuf>),
     ToggleWarnBeforeQuit,
     ChangeNotificationPreference(NotificationPreferenceChange),
     /// Persist this device's theme choice (the view already shows it).
@@ -679,6 +681,8 @@ pub(super) struct Snapshot {
     /// Settings › Canvas's "Recommend where new panels go".
     pub canvas_placement_picker: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
+    /// The image file behind the canvases.
+    pub canvas_wallpaper: Option<PathBuf>,
     /// Settings › General's "Warn before quit".
     pub warn_before_quit: bool,
     pub notification_settings: Option<NotificationSettings>,
@@ -716,6 +720,7 @@ impl Snapshot {
             canvas_snapping: false,
             canvas_placement_picker: true,
             canvas_grid_style: Default::default(),
+            canvas_wallpaper: None,
             warn_before_quit: false,
             notification_settings: None,
             appearance: None,
@@ -1089,6 +1094,9 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
         });
+        publish(&updates, workspaces.canvas_wallpaper().await, |s| {
+            &mut s.canvas_wallpaper
+        });
         publish(&updates, workspaces.warn_before_quit().await, |s| {
             &mut s.warn_before_quit
         });
@@ -1181,6 +1189,10 @@ impl Owner {
         if let Ok(enabled) = workspaces.canvas_placement_picker().await {
             self.updates
                 .send_modify(|snapshot| snapshot.canvas_placement_picker = enabled);
+        }
+        if let Ok(wallpaper) = workspaces.canvas_wallpaper().await {
+            self.updates
+                .send_modify(|snapshot| snapshot.canvas_wallpaper = wallpaper);
         }
         match workspaces.canvas_grid_style().await {
             Ok(style) => self
@@ -1366,6 +1378,12 @@ impl Owner {
                     }
                     Request::SetCanvasGridStyle(style) => {
                         let notice = self.set_canvas_grid_style(workspaces, style).await;
+                        self.updates
+                            .send_modify(|snapshot| snapshot.notice = notice);
+                        continue;
+                    }
+                    Request::SetCanvasWallpaper(source) => {
+                        let notice = self.set_canvas_wallpaper(workspaces, source).await;
                         self.updates
                             .send_modify(|snapshot| snapshot.notice = notice);
                         continue;
@@ -3144,6 +3162,9 @@ impl Owner {
                 Some(Request::SetCanvasGridStyle(style)) => {
                     notice = self.set_canvas_grid_style(workspaces, style).await;
                 }
+                Some(Request::SetCanvasWallpaper(source)) => {
+                    notice = self.set_canvas_wallpaper(workspaces, source).await;
+                }
                 Some(Request::ToggleWarnBeforeQuit) => {
                     notice = self.toggle_warn_before_quit(workspaces).await;
                 }
@@ -4279,6 +4300,21 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save Canvas grid style. {error}")),
+        }
+    }
+
+    async fn set_canvas_wallpaper(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        source: Option<PathBuf>,
+    ) -> Option<String> {
+        match workspaces.set_canvas_wallpaper(source).await {
+            Ok(wallpaper) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.canvas_wallpaper = wallpaper);
+                None
+            }
+            Err(error) => Some(format!("Could not set the canvas wallpaper. {error}")),
         }
     }
 

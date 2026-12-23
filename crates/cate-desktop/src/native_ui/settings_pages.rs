@@ -395,6 +395,7 @@ impl WorkspacesView {
                     cx,
                 ))
             })
+            .child(self.wallpaper_setting(cx))
             .into_any_element()
     }
 

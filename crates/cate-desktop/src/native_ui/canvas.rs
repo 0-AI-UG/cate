@@ -19,8 +19,8 @@ use cate_protocol::{
 };
 use gpui_kit::{
     AccessibleAction, AnyElement, AnyView, ClickEvent, Context, Entity, FocusHandle, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
-    Subscription, Task, Window,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    RenderImage, Role, Subscription, Task, Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -135,6 +135,7 @@ pub(super) struct WorkspaceCanvas {
     dock_state: window_dock::DockState,
     snap_to_grid: bool,
     grid_style: cate_desktop::CanvasGridStyle,
+    wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
     /// The agent session a Review panel filters to once it lists it; the
@@ -268,6 +269,7 @@ impl WorkspaceCanvas {
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
             grid_style: Default::default(),
+            wallpaper: None,
             placement_picker: true,
             pending_review_source: None,
             pending_review_deadline: None,
@@ -583,6 +585,17 @@ impl WorkspaceCanvas {
     ) {
         if self.grid_style != style {
             self.grid_style = style;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn update_wallpaper(
+        &mut self,
+        image: Option<&Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.wallpaper.as_ref() != image {
+            self.wallpaper = image.cloned();
             cx.notify();
         }
     }
@@ -1413,6 +1426,7 @@ impl WorkspaceCanvas {
             .overflow_hidden()
             .bg(cx.cate().app.canvas)
             .child(self.measure_scene())
+            .children(self.wallpaper.as_ref().map(super::canvas_wallpaper::layer))
             .children(grid::render(
                 self.origin,
                 self.zoom,
