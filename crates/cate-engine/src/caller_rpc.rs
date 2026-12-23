@@ -912,6 +912,9 @@ impl RpcService for CallerService {
                 }
                 api::BrowserTabs::reply(&reply).unwrap_or_else(|_| error(RpcErrorCode::Internal))
             }
+            api::Call::CreatePanel(request) => {
+                agent_reply::<api::CreatePanel>(self.create_panel(request).await)
+            }
             api::Call::ClosePanel(request) => {
                 agent_reply::<api::ClosePanel>(self.close_panel(request).await)
             }

@@ -75,6 +75,7 @@ enum Input {
     PanelCurrent,
     /// The panel to select; absent clears the selection.
     PanelSelect(Option<String>),
+    PanelCreate(api::PanelCreateRequest),
     PanelClose(api::PanelCloseRequest),
     PanelTitle(api::PanelTitleRequest),
     BrowserTabs(api::BrowserTabsRequest),
@@ -117,6 +118,7 @@ enum Output {
     PanelList(Vec<api::PanelRow>),
     PanelTarget(Option<cate_model::PanelId>),
     PanelCleared,
+    PanelCreated(api::PanelCreated),
     PanelsClosed(api::PanelsClosed),
     PanelTitled(api::PanelTitled),
     BrowserTabs(api::BrowserTabsReply),
@@ -242,6 +244,9 @@ impl Output {
                 serde_json::to_string(&serde_json::json!({ "panelId": target }))
             }
             Self::PanelCleared => serde_json::to_string(&()),
+            Self::PanelCreated(r) => {
+                serde_json::to_string(&serde_json::json!({ "panelId": r.panel }))
+            }
             Self::PanelsClosed(r) => {
                 serde_json::to_string(&serde_json::json!({ "panelIds": r.panels }))
             }
@@ -540,6 +545,7 @@ impl Output {
                     .map_or("(no panel selected)", |panel| panel.as_str())
             ),
             Self::PanelCleared => println!("ok"),
+            Self::PanelCreated(r) => println!("{}", r.panel.as_str()),
             Self::PanelsClosed(r) => {
                 let ids: Vec<_> = r.panels.iter().map(|panel| panel.as_str()).collect();
                 println!("panelIds  {}", ids.join(", "));
@@ -824,6 +830,7 @@ fn commands() -> Command {
             }
             api::ApiArguments::PanelSet
             | api::ApiArguments::PanelClear
+            | api::ApiArguments::PanelCreate
             | api::ApiArguments::PanelClose
             | api::ApiArguments::PanelTitle => {
                 command = panel::arguments(command, spec.arguments);
@@ -1159,39 +1166,6 @@ fn grouped_browser_tab_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::
     argv
 }
 
-/// Legacy `cate panel create editor --file <path>` as `cate editor open
-/// <path>`. Other legacy panel types have no native command yet.
-fn panel_create_editor_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    let word = |index: usize| argv.get(index).and_then(|word| word.to_str());
-    if word(1) != Some("panel") || word(2) != Some("create") || word(3) != Some("editor") {
-        return argv;
-    }
-    let Some(flag) = (4..argv.len()).find(|&index| {
-        argv[index].to_str().is_some_and(|word| {
-            ["--file", "--path"].contains(&word)
-                || word.starts_with("--file=")
-                || word.starts_with("--path=")
-        })
-    }) else {
-        return argv;
-    };
-    let file = match argv[flag].to_str().and_then(|word| word.split_once('=')) {
-        Some((_, value)) => {
-            let value = std::ffi::OsString::from(value);
-            argv.remove(flag);
-            value
-        }
-        None if flag + 1 < argv.len() => {
-            let value = argv.remove(flag + 1);
-            argv.remove(flag);
-            value
-        }
-        None => return argv,
-    };
-    argv.splice(1..4, ["editor".into(), "open".into(), file]);
-    argv
-}
-
 /// A tab as `tab list` prints it (`t2`) or its bare number.
 fn browser_tab_handle(value: &str) -> Result<u64, String> {
     value
@@ -1204,9 +1178,8 @@ fn browser_tab_handle(value: &str) -> Result<u64, String> {
 }
 
 fn main() -> ExitCode {
-    let args = commands().get_matches_from(panel_create_editor_arguments(
-        grouped_browser_tab_arguments(std::env::args_os().collect()),
-    ));
+    let args =
+        commands().get_matches_from(grouped_browser_tab_arguments(std::env::args_os().collect()));
     let (name, matches) = args.subcommand().expect("required command");
     if name == AGENT_HOOK_COMMAND {
         return match relay_agent_hook() {
@@ -1751,11 +1724,12 @@ fn main() -> ExitCode {
         }
         api::ApiArguments::PanelSet
         | api::ApiArguments::PanelClear
+        | api::ApiArguments::PanelCreate
         | api::ApiArguments::PanelClose
         | api::ApiArguments::PanelTitle => match panel::input(args, spec.arguments) {
             Some(input) => input,
             None => {
-                eprintln!("cate: invalid target selector or title");
+                eprintln!("cate: invalid target selector, title, address or file");
                 return ExitCode::FAILURE;
             }
         },
@@ -2689,6 +2663,12 @@ mod native {
                         Ok(Output::Control(reply))
                     }
                     Input::PanelList => panel_list(&mut read, &mut write, &mut next).await,
+                    Input::PanelCreate(request) => {
+                        let reply =
+                            call::<api::CreatePanel>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::PanelCreated(reply))
+                    }
                     Input::PanelClose(request) => {
                         let reply =
                             call::<api::ClosePanel>(&mut read, &mut write, &mut next, &request)

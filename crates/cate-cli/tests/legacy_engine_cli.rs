@@ -469,7 +469,6 @@ mod caller {
         let cwd = fixture.0.canonicalize().unwrap();
         let relative = cwd.join("src/app.tsx");
         let absolute = cwd.join("absolute.ts");
-        let panel_file = cwd.join("a.md");
         let opened = EditorOpened {
             panel: PanelId::new("editor-fixture").unwrap(),
             created: true,
@@ -485,12 +484,6 @@ mod caller {
             (
                 &["editor", "open", absolute.to_str().unwrap()],
                 &absolute,
-                None,
-                None,
-            ),
-            (
-                &["panel", "create", "editor", "--file", "a.md"],
-                &panel_file,
                 None,
                 None,
             ),
@@ -575,6 +568,51 @@ mod caller {
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(output.stderr.is_empty());
         assert_eq!(stdout(&output), "{\"text\":\"hi\"}\n");
+    }
+
+    #[test]
+    fn a_created_panel_prints_its_id_and_reads_its_file_from_this_directory() {
+        use cate_protocol::{
+            external_api::{CreatePanel, PanelCreateRequest, PanelCreated},
+            file_rpc::FilePath,
+        };
+
+        let fixture = Endpoint::new();
+        let cwd = fixture.0.canonicalize().unwrap();
+        let created = PanelCreated {
+            panel: PanelId::new("panel-7").unwrap(),
+        };
+        let request = |kind: &str, url: Option<&str>, file: Option<&str>| PanelCreateRequest {
+            kind: kind.into(),
+            url: url.map(str::to_owned),
+            file: file.map(|file| FilePath::Utf8(cwd.join(file).to_str().unwrap().into())),
+        };
+        let cases: [(&[&str], PanelCreateRequest); 4] = [
+            (&["terminal"], request("terminal", None, None)),
+            (
+                &["editor", "--file", "a.md"],
+                request("editor", None, Some("a.md")),
+            ),
+            (
+                &["browser", "localhost:5173/x"],
+                request("browser", Some("http://localhost:5173/x"), None),
+            ),
+            // The runtime refuses what it does not know.
+            (&["spreadsheet"], request("spreadsheet", None, None)),
+        ];
+        for (words, request) in cases {
+            let arguments: Vec<_> = ["panel", "create"].iter().chain(words).copied().collect();
+            let output = exchange_in_fixture::<CreatePanel>(
+                &fixture,
+                &arguments,
+                &[],
+                None,
+                &request,
+                CreatePanel::reply(&created).unwrap(),
+            );
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert_eq!(stdout(&output), "panel-7\n");
+        }
     }
 
     #[test]

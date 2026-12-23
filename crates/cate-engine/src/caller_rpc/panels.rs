@@ -1,17 +1,20 @@
-//! `cate panel list|close|title`: the panels of the document, and what a
+//! `cate panel list|create|close|title`: the panels of the document, and what a
 //! terminal changes about them.
 use super::CallerService;
-use cate_model::{Batch, BrowserPanelState, Discard, Operation, Panel, PanelId, PanelKind};
+use cate_model::{
+    Batch, BrowserPanelState, Discard, Document, Operation, Panel, PanelId, PanelKind,
+    TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE,
+};
 use cate_protocol::{
     ClosingWork, DocumentCommandError as CommandError, Reply, RpcError, RpcErrorCode as Code,
-    external_api as api,
+    external_api as api, terminal_rpc as rpc,
 };
 
 pub(super) fn row(id: &PanelId, panel: &Panel, focused: Option<&PanelId>) -> api::PanelRow {
-    let file = (panel.kind == PanelKind::Editor)
-        .then(|| panel.fields.get("filePath")?.as_str())
-        .flatten()
-        .map(str::to_owned);
+    let file = panel
+        .editor_file_path()
+        .and_then(|path| super::editor_open::native_path(&path))
+        .map(|path| path.display().to_string());
     let url = (panel.kind == PanelKind::Browser)
         .then(|| BrowserPanelState::from_panel(panel).ok())
         .flatten()
@@ -51,7 +54,125 @@ fn document_error(cause: CommandError) -> RpcError {
     }
 }
 
+/// Terminals are numbered, so that a command can address one of them.
+fn terminal_title(document: &Document) -> String {
+    let base = TERMINAL_DEFINITION.default_title;
+    let last = document
+        .panels
+        .values()
+        .filter(|panel| panel.kind == PanelKind::Terminal)
+        .filter_map(|panel| {
+            let number = panel.title.strip_prefix(base)?.strip_prefix(' ')?;
+            number.trim_start().parse::<u32>().ok()
+        })
+        .max()
+        .unwrap_or_default();
+    format!("{base} {}", last.saturating_add(1))
+}
+
 impl CallerService {
+    pub(super) async fn create_panel(
+        &self,
+        request: api::PanelCreateRequest,
+    ) -> Result<api::PanelCreated, RpcError> {
+        if !request.valid() {
+            return Err(unavailable(Code::InvalidRequest));
+        }
+        let state = self
+            .trust
+            .caller_target(&self.token, api::PANEL_CREATE)
+            .await
+            .map_err(|_| unavailable(Code::Unauthorized))?;
+        let caller = state.cursor.caller.panel;
+        let could_not = || format!("could not create a {} panel", request.kind);
+        let Some((prefix, kind)) = api::PANEL_TYPES
+            .into_iter()
+            .find(|(name, _)| *name == request.kind)
+        else {
+            return Err(refused(Code::InvalidRequest, could_not()));
+        };
+        let mut worktree = None;
+        let mut panel = Panel {
+            kind,
+            title: super::agent_start::panel_definition(kind)
+                .default_title
+                .into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        };
+        match kind {
+            PanelKind::Terminal => {
+                panel
+                    .fields
+                    .insert(TERMINAL_TITLE_OVERRIDE.into(), false.into());
+            }
+            PanelKind::Editor => {
+                if let Some(file) = &request.file {
+                    let snapshot = self.document.snapshot().await.map_err(document_error)?;
+                    let (checkout, path) = self.checkout_file(&snapshot.document, file).await?;
+                    worktree = checkout;
+                    panel = super::editor_open::editor_panel(&path);
+                }
+            }
+            PanelKind::Browser => {
+                if let Some(url) = &request.url {
+                    panel.fields.insert("url".into(), url.as_str().into());
+                }
+            }
+            PanelKind::Review | PanelKind::Canvas | PanelKind::Surface => {}
+        }
+        let near = caller.clone();
+        let plan = Box::new(move |document: &Document, counter| {
+            if kind == PanelKind::Terminal {
+                panel.title = terminal_title(document);
+            }
+            super::agent_start::plan_agent_panel(
+                document, &near, None, worktree, prefix, panel, counter,
+            )
+        });
+        let created = if kind == PanelKind::Terminal {
+            self.document.create_shell_panel(plan).await
+        } else {
+            self.document.create_agent_panel(plan).await
+        }
+        .map_err(document_error)?;
+        if kind == PanelKind::Terminal {
+            self.start_shell(&caller, &created);
+        }
+        Ok(api::PanelCreated { panel: created })
+    }
+
+    /// Start the shell of the new terminal `panel` as the calling one was
+    /// started. The caller does not wait for a shell that takes long.
+    fn start_shell(&self, caller: &PanelId, panel: &PanelId) {
+        let Some(sessions) = self.sessions.clone() else {
+            return;
+        };
+        let Some((size, history_lines, palette)) = sessions.launch_viewport(caller) else {
+            return;
+        };
+        let session = sessions.snapshot().ok().and_then(|sessions| {
+            let mut ids = sessions.into_iter().map(|session| session.id);
+            ids.find(|id| id.panel == *panel)
+        });
+        let Some(session) = session else { return };
+        tokio::spawn(async move {
+            let request = rpc::ShellLaunchRequest {
+                session,
+                operation: 1,
+                size,
+                history_lines,
+                palette,
+            };
+            match sessions.launch_shell_ready(request, None).await {
+                // A client that shows the panel may have started it first.
+                Ok(_) | Err(crate::TerminalSessionError::Conflict) => {}
+                Err(cause) => eprintln!("The shell of a new terminal did not start: {cause:?}"),
+            }
+        });
+    }
+
     /// The panel `selector` names, or the calling one.
     async fn named_panel(
         &self,

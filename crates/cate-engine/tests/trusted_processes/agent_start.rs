@@ -484,10 +484,8 @@ done
             panic!("the agent panel is not on a canvas");
         };
         assert_eq!(placed, canvas);
-        assert_eq!(
-            document.canvases[&canvas].nodes[&node].rect.x,
-            40.0 + 540.0 + 24.0
-        );
+        let rect = document.canvases[&canvas].nodes[&node].rect;
+        assert_eq!((rect.x, rect.y), (40.0, 580.0));
 
         let first = workspace.join("agent-first-prompt");
         timeout(Duration::from_secs(15), async {

@@ -240,6 +240,7 @@ enum Command {
     CallerBatch(Batch, oneshot::Sender<Result<DocumentAck, CommandError>>),
     CreateAgentPanel(
         AgentPanelPlan,
+        &'static str,
         oneshot::Sender<Result<PanelId, CommandError>>,
     ),
     AgentCaption(
@@ -734,8 +735,24 @@ impl DocumentHandle {
         &self,
         plan: AgentPanelPlan,
     ) -> Result<PanelId, CommandError> {
+        self.create_panel_as(plan, AGENT_START_CLIENT).await
+    }
+
+    /// Create a terminal whose session is not reserved for an agent.
+    pub(crate) async fn create_shell_panel(
+        &self,
+        plan: AgentPanelPlan,
+    ) -> Result<PanelId, CommandError> {
+        self.create_panel_as(plan, PANEL_CALLER_CLIENT).await
+    }
+
+    async fn create_panel_as(
+        &self,
+        plan: AgentPanelPlan,
+        author: &'static str,
+    ) -> Result<PanelId, CommandError> {
         let (reply, receive) = oneshot::channel();
-        self.enqueue_mutation(Command::CreateAgentPanel(plan, reply))?;
+        self.enqueue_mutation(Command::CreateAgentPanel(plan, author, reply))?;
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
@@ -1456,22 +1473,18 @@ impl Owner {
         self.apply(mutation, false, false, None)
     }
 
-    fn create_agent_panel(&mut self, plan: AgentPanelPlan) -> Result<PanelId, CommandError> {
-        let client = ClientId::new(AGENT_START_CLIENT).expect("valid reserved client ID");
-        let counter = self
-            .state
-            .clients
-            .get(&client)
-            .copied()
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or(CommandError::LimitExceeded)?;
-        let (panel, operation) = plan(&self.state.document, counter)?;
+    fn create_agent_panel(
+        &mut self,
+        plan: AgentPanelPlan,
+        author: &str,
+    ) -> Result<PanelId, CommandError> {
+        let key = self.next_key(author)?;
+        let (panel, operation) = plan(&self.state.document, key.counter)?;
         self.apply(
             DocumentMutation {
                 epoch: self.epoch.clone(),
                 base_sequence: self.state.sequence,
-                key: OperationKey { client, counter },
+                key,
                 batch: Batch {
                     operations: vec![operation],
                     discard: Default::default(),
@@ -1985,8 +1998,8 @@ impl Owner {
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
                             let _ = reply.send(result);
                         }
-                        Some(Command::CreateAgentPanel(plan, reply)) => {
-                            let result = self.create_agent_panel(plan);
+                        Some(Command::CreateAgentPanel(plan, author, reply)) => {
+                            let result = self.create_agent_panel(plan, author);
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
                             let _ = reply.send(result);
                         }

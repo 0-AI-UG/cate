@@ -1,6 +1,42 @@
-//! `cate panel close|title`: changes a terminal makes to the workspace's
+//! `cate panel create|close|title`: changes a terminal makes to the workspace's
 //! panels. A refusal is an RPC error whose message the caller reads.
 use super::*;
+use crate::file_rpc::FilePath;
+
+/// The longest panel type a caller may name.
+pub const MAX_PANEL_TYPE_BYTES: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelCreateRequest {
+    /// The panel type's name; an unknown one is refused by name.
+    pub kind: String,
+    /// The first page of a browser panel.
+    pub url: Option<String>,
+    /// The file of an editor panel, absolute on the runtime machine.
+    pub file: Option<FilePath>,
+}
+impl PanelCreateRequest {
+    pub fn valid(&self) -> bool {
+        !self.kind.is_empty()
+            && self.kind.len() <= MAX_PANEL_TYPE_BYTES
+            && self.url.as_deref().is_none_or(valid_web_address)
+            && self.file.as_ref().is_none_or(|file| {
+                EditorOpenRequest {
+                    path: file.clone(),
+                    line: None,
+                    column: None,
+                }
+                .valid()
+            })
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelCreated {
+    pub panel: PanelId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelCloseRequest {

@@ -187,7 +187,8 @@ async fn start_with_placement(case: PlacementRequest) {
             if let Reply::Ok(value) = &reply {
                 let result = api::StartAgent::decode_output(value.clone()).unwrap();
                 let rect = panel_rect(&mut owner, &result.panel_id, &named_canvas).await;
-                assert_eq!((rect.x, rect.y), (10.0, 20.0));
+                // The panel on the canvas covers (10, 20): the nearest free spot.
+                assert_eq!((rect.x, rect.y), (-140.0, -140.0));
                 None
             } else {
                 Some((
@@ -198,8 +199,7 @@ async fn start_with_placement(case: PlacementRequest) {
         } else {
             let named = start(&mut native, &request).await;
             let named_placed = panel_rect(&mut owner, &named, &named_canvas).await;
-            assert!(named_placed.x > named_rect.x + named_rect.width);
-            assert_eq!(named_placed.y, named_rect.y);
+            assert_eq!((named_placed.x, named_placed.y), (400.0, 720.0));
             expect_prompt(&log, "Fix it").await;
 
             let default = start(
@@ -213,8 +213,7 @@ async fn start_with_placement(case: PlacementRequest) {
             )
             .await;
             let source_placed = panel_rect(&mut owner, &default, &source_canvas).await;
-            assert!(source_placed.x > source_rect.x + source_rect.width);
-            assert_eq!(source_placed.y, source_rect.y);
+            assert_eq!((source_placed.x, source_placed.y), (120.0, 640.0));
             assert_eq!(
                 panel_rect(&mut owner, &caller, &source_canvas).await,
                 source_rect

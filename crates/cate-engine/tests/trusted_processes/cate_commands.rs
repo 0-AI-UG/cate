@@ -251,3 +251,76 @@ fn panel_commands_list_select_rename_and_close() {
         );
     });
 }
+
+#[test]
+fn a_created_panel_opens_beside_the_calling_one() {
+    in_workspace(|w| async move {
+        fs::write(w.root.join("notes.md"), "").unwrap();
+        let refused = w.fails(&["panel", "create", "spreadsheet"], 1).await;
+        assert!(
+            refused
+                .starts_with("cate: cate.canvas.createPanel: could not create a spreadsheet panel"),
+            "{refused}"
+        );
+        let notes = w.root.join("notes.md");
+        let notes = notes.to_str().unwrap();
+        let missing = w.root.join("missing.md");
+        let missing = missing.to_str().unwrap();
+        let refused = w
+            .fails(&["panel", "create", "editor", "--file", missing], 1)
+            .await;
+        assert!(refused.contains("file not found"), "{refused}");
+
+        let mut created = BTreeMap::new();
+        for (kind, words) in [
+            ("editor", vec!["editor", "--file", notes]),
+            ("browser", vec!["browser", "example.invalid/page"]),
+            ("review", vec!["review"]),
+            ("canvas", vec!["canvas"]),
+            ("surface", vec!["surface"]),
+            ("terminal", vec!["terminal"]),
+        ] {
+            let arguments: Vec<_> = ["panel", "create"].into_iter().chain(words).collect();
+            let id = w.ok(&arguments).await.trim().to_owned();
+            created.insert(kind, id);
+        }
+        // Another one for the same file: only `editor open` reuses a panel.
+        let second = w.ok(&["panel", "create", "editor", "--path", notes]).await;
+        assert_ne!(second.trim(), created["editor"]);
+
+        let listed = w.ok(&["panel", "list", "--json"]).await;
+        let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+        let row = |kind: &str| {
+            let rows = listed.as_array().unwrap();
+            let row = rows.iter().find(|row| row["panelId"] == created[kind]);
+            let row = row.unwrap_or_else(|| panic!("{kind} is not listed: {listed}"));
+            assert_eq!(row["type"], kind);
+            row.clone()
+        };
+        assert_eq!(row("editor")["filePath"], "notes.md");
+        assert_eq!(row("editor")["title"], "notes.md");
+        assert_eq!(row("browser")["url"], "https://example.invalid/page");
+        assert_eq!(row("review")["title"], "Review");
+        assert_eq!(row("canvas")["title"], "Canvas");
+        assert_eq!(row("surface")["title"], "Open a surface");
+        assert_eq!(row("terminal")["title"], "Terminal 1");
+        // Its shell runs without a client that shows it.
+        let read = ["terminal", "read", "--panel", &created["terminal"]];
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let output = w.cate(&read).await;
+            if String::from_utf8_lossy(&output.stdout).contains("ready>") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no shell: {output:?}");
+            sleep(Duration::from_millis(50)).await;
+        }
+        let next = w.ok(&["panel", "create", "terminal", "--json"]).await;
+        let next: serde_json::Value = serde_json::from_str(&next).unwrap();
+        let rows = w.ok(&["panel", "list"]).await;
+        let row = rows
+            .lines()
+            .find(|row| row.contains(next["panelId"].as_str().unwrap()));
+        assert!(row.unwrap().ends_with("Terminal 2"), "{rows}");
+    });
+}

@@ -1,4 +1,4 @@
-//! `cate panel list|set|current|clear|title|close`: arguments and output as
+//! `cate panel list|set|current|clear|create|title|close`: arguments and output as
 //! Electron's `cate` has them.
 use crate::{Input, api};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
@@ -6,6 +6,9 @@ use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 const PANEL: &str = "panel-word";
 const TITLE: &str = "title";
 const DISCARD: &str = "discard";
+const TYPE: &str = "type";
+const URL: &str = "url";
+const FILE: &str = "file";
 
 pub fn arguments(command: Command, arguments: api::ApiArguments) -> Command {
     let flag = Arg::new(api::TARGET_ARG)
@@ -32,6 +35,28 @@ pub fn arguments(command: Command, arguments: api::ApiArguments) -> Command {
                     .help("Discard unsaved changes instead of failing with dirty"),
             )
         }
+        api::ApiArguments::PanelCreate => {
+            let types: Vec<_> = api::PANEL_TYPES.iter().map(|(name, _)| *name).collect();
+            command
+                .arg(
+                    Arg::new(TYPE)
+                        .value_name("TYPE")
+                        .required(true)
+                        .help(format!("The panel type: {}", types.join(", "))),
+                )
+                .arg(
+                    Arg::new(URL)
+                        .value_name("URL")
+                        .help("Browser panels: the page to open"),
+                )
+                .arg(
+                    Arg::new(FILE)
+                        .long(FILE)
+                        .visible_alias("path")
+                        .value_name("PATH")
+                        .help("Editor panels: the file to open"),
+                )
+        }
         api::ApiArguments::PanelTitle => command
             .arg(
                 Arg::new(TITLE)
@@ -48,7 +73,7 @@ pub fn arguments(command: Command, arguments: api::ApiArguments) -> Command {
     }
 }
 
-/// `None` for a selector or title no runtime takes.
+/// `None` for a selector, title, address or file no runtime takes.
 pub fn input(args: &ArgMatches, arguments: api::ApiArguments) -> Option<Input> {
     let flag = || args.get_one::<String>(api::TARGET_ARG).cloned();
     let chosen = || {
@@ -62,6 +87,20 @@ pub fn input(args: &ArgMatches, arguments: api::ApiArguments) -> Option<Input> {
             target: chosen()?,
             discard: args.get_flag(DISCARD),
         }),
+        api::ApiArguments::PanelCreate => {
+            let request = api::PanelCreateRequest {
+                kind: args.get_one::<String>(TYPE)?.clone(),
+                url: match args.get_one::<String>(URL) {
+                    Some(url) => Some(api::browser_address(url)?),
+                    None => None,
+                },
+                file: match args.get_one::<String>(FILE) {
+                    Some(file) => Some(crate::editor_request(file, None, None)?.path),
+                    None => None,
+                },
+            };
+            Input::PanelCreate(request.valid().then_some(request)?)
+        }
         api::ApiArguments::PanelTitle => {
             let words: Vec<_> = args
                 .get_many::<String>(TITLE)?

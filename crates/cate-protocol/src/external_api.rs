@@ -26,6 +26,7 @@ crate::rpc::methods! {
     include [Version: crate::api::Version];
     Panels, PANELS, "api.panels", PanelsRequest => PanelsReply, ExternalApi, 5000;
     Panel, PANEL, "api.panel", PanelRequest => PanelReply, ExternalApi, 5000;
+    CreatePanel, CREATE_PANEL, "api.panel.create", PanelCreateRequest => PanelCreated, ExternalApi, 5000;
     ClosePanel, CLOSE_PANEL, "api.panel.close", PanelCloseRequest => PanelsClosed, ExternalApi, 10000;
     RenamePanel, RENAME_PANEL, "api.panel.title", PanelTitleRequest => PanelTitled, ExternalApi, 5000;
     Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
@@ -167,6 +168,7 @@ pub enum ApiArguments {
     None,
     PanelSet,
     PanelClear,
+    PanelCreate,
     PanelClose,
     PanelTitle,
     TerminalResolve,
@@ -236,6 +238,7 @@ impl ApiCommand {
     /// The public name an error begins with (`cate.terminal.read`).
     pub fn name(&self) -> String {
         match self.words {
+            ["panel", "create"] => "cate.canvas.createPanel".into(),
             ["panel", "title"] => "cate.panel.setTitle".into(),
             ["panel", word @ ("set" | "current" | "clear")] => format!("cate.panel.target.{word}"),
             [group, word] => format!("cate.{group}.{word}"),
@@ -291,6 +294,15 @@ pub const TARGET_CLEAR: ApiCommand = ApiCommand {
     help: "Clear the selected panel",
     format: ApiFormat::Acknowledgement,
     arguments: ApiArguments::PanelClear,
+    ..PANEL_LIST
+};
+pub const PANEL_CREATE: ApiCommand = ApiCommand {
+    method: CreatePanel::SPEC,
+    words: ["panel", "create"],
+    help: "Create a panel next to the calling panel",
+    access: ApiAccess::Control,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::PanelCreate,
     ..PANEL_LIST
 };
 /// What reading one panel (`api.panel`) requires. The CLI has no command for it.
@@ -449,6 +461,7 @@ pub const COMMANDS: &[ApiCommand] = &[
     TARGET_CHANGE,
     TARGET_READ,
     TARGET_CLEAR,
+    PANEL_CREATE,
     TERMINAL_LOGIN_STATUS,
     TERMINAL_LOGIN_CAPTURE,
     TERMINAL_SHELL_PROFILE,

@@ -6,7 +6,7 @@
 //! An explicit position reveals once in the connected views of this Editor.
 use super::CallerService;
 use cate_model::{
-    EDITOR_DEFINITION, FilePath, Panel, PanelId, PanelKind, WorktreeId, WorktreeStatus,
+    Document, EDITOR_DEFINITION, FilePath, Panel, PanelId, PanelKind, WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{
     DocumentCommandError as CommandError, Reply, RpcError, RpcErrorCode as Code, RpcMethod,
@@ -34,59 +34,26 @@ impl CallerService {
             Ok(state) => state.cursor.caller.panel,
             Err(cause) => return super::auth_error(cause),
         };
-        let Some(requested) = native_path(&request.path) else {
-            return rejected(
-                Code::InvalidRequest,
-                "editor open needs an absolute path".into(),
-            );
-        };
         let snapshot = match self.document.snapshot().await {
             Ok(snapshot) => snapshot,
             Err(_) => return super::error(Code::Gone),
         };
         let document = &snapshot.document;
-        let worktrees: Vec<(WorktreeId, PathBuf)> = document
-            .worktrees
-            .iter()
-            .filter(|(_, worktree)| worktree.status == WorktreeStatus::Ready)
-            .map(|(id, worktree)| (id.clone(), PathBuf::from(&worktree.path)))
-            .collect();
-        let root = self.trust.workspace_root().to_path_buf();
-        let shown = requested.display().to_string();
-        let owner = match tokio::task::spawn_blocking(move || {
-            workspace_file(&root, &worktrees, &requested)
-        })
-        .await
-        {
-            Ok(Ok(owner)) => owner,
-            Ok(Err(problem)) => return rejected(Code::InvalidRequest, problem.message(&shown)),
-            Err(_) => return super::error(Code::Internal),
+        let (worktree, path) = match self.checkout_file(document, &request.path).await {
+            Ok(owner) => owner,
+            Err(error) => return Reply::Error(error),
         };
-        let (worktree, path) = owner;
         if let Some((panel, recorded_path)) = showing(document, &path, worktree.as_ref()) {
             return self
                 .opened_editor(panel, recorded_path, request.line, request.column, false)
                 .await;
         }
-        let Ok(value) = serde_json::to_value(&path) else {
-            return super::error(Code::Internal);
-        };
-        let title = match &path {
-            FilePath::Utf8(path) => path.rsplit('/').next().unwrap_or(path).to_owned(),
-            _ => EDITOR_DEFINITION.default_title.to_owned(),
-        };
-        let panel = Panel {
-            kind: PanelKind::Editor,
-            title,
-            canvas: None,
-            worktree: None,
-            fields: [("filePath".to_owned(), value)].into(),
-        };
+        let panel = editor_panel(&path);
         let created = self
             .document
             .create_agent_panel(Box::new(move |document, counter| {
                 super::agent_start::plan_agent_panel(
-                    document, &caller, None, worktree, panel, counter,
+                    document, &caller, None, worktree, "editor", panel, counter,
                 )
             }))
             .await;
@@ -98,6 +65,35 @@ impl CallerService {
             Err(CommandError::InvalidBatch(message)) => rejected(Code::InvalidRequest, message),
             Err(_) => rejected(Code::Gone, "the workspace document is unavailable".into()),
         }
+    }
+
+    /// The checkout holding `file` and its path there.
+    pub(super) async fn checkout_file(
+        &self,
+        document: &Document,
+        file: &FilePath,
+    ) -> Result<(Option<WorktreeId>, FilePath), RpcError> {
+        let refused = |message| RpcError {
+            code: Code::InvalidRequest,
+            message,
+        };
+        let requested = native_path(file)
+            .ok_or_else(|| refused("editor open needs an absolute path".into()))?;
+        let worktrees: Vec<(WorktreeId, PathBuf)> = document
+            .worktrees
+            .iter()
+            .filter(|(_, worktree)| worktree.status == WorktreeStatus::Ready)
+            .map(|(id, worktree)| (id.clone(), PathBuf::from(&worktree.path)))
+            .collect();
+        let root = self.trust.workspace_root().to_path_buf();
+        let shown = requested.display().to_string();
+        tokio::task::spawn_blocking(move || workspace_file(&root, &worktrees, &requested))
+            .await
+            .map_err(|_| RpcError {
+                code: Code::Internal,
+                message: api::UNAVAILABLE_MESSAGE.into(),
+            })?
+            .map_err(|problem| refused(problem.message(&shown)))
     }
 
     async fn opened_editor(
@@ -125,6 +121,21 @@ impl CallerService {
     }
 }
 
+/// A Files panel showing `path` of its checkout.
+pub(super) fn editor_panel(path: &FilePath) -> Panel {
+    let title = match path {
+        FilePath::Utf8(path) => path.rsplit('/').next().unwrap_or(path),
+        _ => EDITOR_DEFINITION.default_title,
+    };
+    Panel {
+        kind: PanelKind::Editor,
+        title: title.to_owned(),
+        canvas: None,
+        worktree: None,
+        fields: [("filePath".to_owned(), serde_json::json!(path))].into(),
+    }
+}
+
 /// The Files panel of `worktree` already showing `path`.
 fn showing(
     document: &cate_model::Document,
@@ -139,7 +150,7 @@ fn showing(
     })
 }
 
-fn native_path(path: &FilePath) -> Option<PathBuf> {
+pub(super) fn native_path(path: &FilePath) -> Option<PathBuf> {
     match path {
         FilePath::Utf8(path) => Some(PathBuf::from(path)),
         FilePath::UnixBytes(bytes) => {
