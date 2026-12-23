@@ -536,6 +536,8 @@ struct WorkspacesView {
     sidebar_hidden: bool,
     sidebar_width: f32,
     panel_rename: Option<sidebar_menu::PanelRename>,
+    /// The agent card whose menu was opened last.
+    card_menu: Option<(DesktopWorkspace, cate_model::PanelId)>,
     palette: Option<palette::OpenPalette>,
     /// The shown workspace's recently opened files the palette lists.
     palette_recent: palette::RecentFiles,
@@ -825,6 +827,7 @@ impl WorkspacesView {
             settings_search: None,
             sidebar_hidden: false,
             panel_rename: None,
+            card_menu: None,
             sidebar_width,
             palette: None,
             palette_recent: palette::RecentFiles::default(),
@@ -1442,6 +1445,7 @@ impl Render for WorkspacesView {
         self.watch_threads(cx);
         self.ensure_sidebar_search(window, cx);
         self.finish_thread_switch(window, cx);
+        self.close_with_card(window, cx);
         let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
             Some(page) => self.device_settings_content(page, window, cx),
             None => None,

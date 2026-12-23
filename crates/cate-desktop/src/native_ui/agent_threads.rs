@@ -8,6 +8,7 @@
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, metrics},
+    sidebar_menu::rename_field,
     worker::{Screen, Snapshot},
 };
 use crate::native_ui::design::ui_px;
@@ -16,10 +17,16 @@ use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
 use cate_model::{AgentProvider, AgentStatus, Document, PanelId};
 use cate_protocol::agent_rpc::ActivityEntry;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, SharedString, Window, component::tooltip::Tooltip,
-    div, img, prelude::*,
+    AnyElement, App, ElementId, Entity, IntoElement, MouseButton, Pixels, Point, SharedString,
+    Window,
+    component::{input::InputState, tooltip::Tooltip},
+    div, img,
+    prelude::*,
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 /// An agent that waits on the person.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +34,8 @@ pub(super) struct Thread {
     pub panel: PanelId,
     pub title: String,
     pub provider: AgentProvider,
+    /// It asks something and stays listed until it is answered.
+    pub asks: bool,
 }
 
 /// A workspace's threads in panel order, and how many of its agents report
@@ -61,6 +70,9 @@ pub(super) struct ThreadWatch {
     /// When each waiting agent panel may show; `None` before the first
     /// activity of a connection, whose waits are not new.
     waits: Option<BTreeMap<PanelId, Duration>>,
+    /// Threads the person dismissed: they stay away until their agent works or
+    /// asks something again. Only this window knows them.
+    dismissed: BTreeSet<PanelId>,
 }
 
 impl ThreadWatch {
@@ -82,12 +94,19 @@ impl ThreadWatch {
             };
             if activity.activity.hooks_issue(entry).is_some() {
                 read.unreported += 1;
+                self.dismissed.remove(id);
                 continue;
             }
             match entry.status {
-                AgentStatus::Running | AgentStatus::Exited => continue,
+                AgentStatus::Running | AgentStatus::Exited => {
+                    self.dismissed.remove(id);
+                    continue;
+                }
+                AgentStatus::AwaitingApproval => {
+                    self.dismissed.remove(id);
+                }
                 // An agent just opened is ready like any other.
-                AgentStatus::AwaitingApproval | AgentStatus::Idle | AgentStatus::Unknown => {}
+                AgentStatus::Idle | AgentStatus::Unknown => {}
             }
             let due = held.as_ref().map_or(now, |held| {
                 held.get(id)
@@ -95,7 +114,7 @@ impl ThreadWatch {
                     .unwrap_or_else(|| now.saturating_add(AGENT_WAIT_SETTLE))
             });
             waits.insert(id.clone(), due);
-            if due <= now {
+            if due <= now && !self.dismissed.contains(id) {
                 let title = if panel.title.trim().is_empty() {
                     entry.provider.definition().display_name
                 } else {
@@ -105,6 +124,7 @@ impl ThreadWatch {
                     panel: id.clone(),
                     title: title.to_owned(),
                     provider: entry.provider,
+                    asks: entry.status == AgentStatus::AwaitingApproval,
                 });
             }
         }
@@ -180,14 +200,28 @@ impl ThreadWatches {
     }
 
     pub(super) fn lists(&self, workspace: &DesktopWorkspace, panel: &PanelId) -> bool {
-        self.0.iter().any(|open| {
-            &open.workspace == workspace
-                && open
-                    .read
-                    .threads
-                    .iter()
-                    .any(|thread| thread.panel == *panel)
-        })
+        self.thread(workspace, panel).is_some()
+    }
+
+    pub(super) fn thread(&self, workspace: &DesktopWorkspace, panel: &PanelId) -> Option<&Thread> {
+        let open = self.0.iter().find(|open| open.workspace == *workspace)?;
+        let mut threads = open.read.threads.iter();
+        threads.find(|thread| thread.panel == *panel)
+    }
+
+    /// Takes a thread off the list, unless its agent went to work or asks
+    /// something by now.
+    pub(super) fn dismiss(&mut self, workspace: &DesktopWorkspace, panel: &PanelId) {
+        if let Some(open) = self.0.iter_mut().find(|open| open.workspace == *workspace)
+            && let Some(index) = open
+                .read
+                .threads
+                .iter()
+                .position(|thread| thread.panel == *panel && !thread.asks)
+        {
+            open.read.threads.remove(index);
+            open.watch.dismissed.insert(panel.clone());
+        }
     }
 
     /// Every open workspace's threads in the sidebar's order; a workspace it
@@ -223,8 +257,21 @@ pub(super) enum ThreadAction {
     Peek(DesktopWorkspace, PanelId),
     EndPeek,
     AgentSettings(DesktopWorkspace),
+    /// The menu of a thread's card, at the pointer.
+    Menu(DesktopWorkspace, PanelId, Point<Pixels>),
+    /// What the menu does in the thread's workspace.
+    Card(DesktopWorkspace, PanelId, CardAction),
     /// Fold or unfold "Needs attention".
     ToggleAttention,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CardAction {
+    /// Shows the lines the agent changed.
+    Review,
+    /// Edits the title in the card.
+    Rename,
+    Close,
 }
 
 pub(super) struct ThreadPeek {
@@ -277,7 +324,8 @@ impl ThreadSwitch {
     ) -> Option<Self> {
         let (ThreadAction::Reveal(to, _)
         | ThreadAction::Peek(to, _)
-        | ThreadAction::AgentSettings(to)) = action
+        | ThreadAction::AgentSettings(to)
+        | ThreadAction::Card(to, ..)) = action
         else {
             return None;
         };
@@ -351,6 +399,8 @@ pub(super) struct OpenThreads<'a> {
     pub read: &'a WorkspaceThreads,
     /// The focused panel, in the workspace this window shows.
     pub focused: Option<PanelId>,
+    /// The panel renamed in its card, and the field.
+    pub renaming: Option<(PanelId, Entity<InputState>)>,
 }
 
 /// Whether any of `texts` contains the search `query`, ignoring case and
@@ -422,7 +472,21 @@ pub(super) fn render(
         let panel = thread.panel.clone();
         let hover = act.clone();
         let (peeked, peeked_in) = (panel.clone(), workspace.clone());
+        let menu = act.clone();
+        let (menu_of, menu_in) = (panel.clone(), workspace.clone());
         let focused = entry.focused.as_ref() == Some(&panel);
+        let title = match &entry.renaming {
+            Some((renamed, input)) if *renamed == panel => rename_field(input).into_any_element(),
+            _ => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(ui_px(14.0))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(theme.text_primary)
+                .child(thread.title.clone())
+                .into_any_element(),
+        };
         div()
             .id(ElementId::Name(
                 format!("agent-thread-{index}-{}", thread.panel.as_str()).into(),
@@ -442,6 +506,14 @@ pub(super) fn render(
                 };
                 hover(action, window, cx);
             })
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                menu(
+                    ThreadAction::Menu(menu_in.clone(), menu_of.clone(), event.position),
+                    window,
+                    cx,
+                );
+            })
             .cursor_pointer()
             .on_click(move |_, window, cx| {
                 reveal(
@@ -460,16 +532,7 @@ pub(super) fn render(
                             .size(ui_px(14.0))
                             .flex_none(),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(ui_px(14.0))
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(theme.text_primary)
-                            .child(thread.title.clone()),
-                    ),
+                    .child(title),
             )
             .child(
                 div()

@@ -529,6 +529,29 @@ impl WorkspaceCanvas {
         });
     }
 
+    /// Opens Review on what the agent of `panel` changed.
+    pub(in crate::native_ui) fn review_agent_changes(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.agent_activity.as_deref();
+        let session = entries.and_then(|activity| {
+            let mut entries = activity.activity.entries.iter();
+            Some(
+                entries
+                    .find(|entry| entry.session.panel == *panel)?
+                    .session
+                    .clone(),
+            )
+        });
+        if let Some(session) = session {
+            self.agent_changes_failed = None;
+            self.open_agent_changes(session, window, cx);
+        }
+    }
+
     fn open_agent_changes(
         &mut self,
         session: SessionId,

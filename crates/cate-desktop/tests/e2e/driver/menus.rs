@@ -252,3 +252,69 @@ fn browser_menu_has_submenus_a_zoom_row_and_size_fields() {
     app.click("AXMenuItem", "Browser settings…");
     app.wait_element("AXButton", "Open links");
 }
+
+/// An agent that waits has its own short menu, which goes with its card.
+#[test]
+fn menu_of_a_waiting_agent_renames_dismisses_and_closes_with_its_card() {
+    const CARD: &str = "Terminal, project";
+    let mut app = App::start("agent-card", &[], None);
+    let root = app.fixture.root().to_owned();
+    let claude = root.join("bin/claude");
+    let done = root.join("done");
+    let script = format!(
+        "#!/bin/sh\nwhile [ ! -f {} ]; do /bin/sleep 0.05; done\n",
+        done.display()
+    );
+    fs::write(&claude, script).unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let start = |app: &mut App| {
+        let button = app.wait_element("AXButton", "Add Terminal").center();
+        let away = (button.0, button.1 - 300.0);
+        app.mouse(MousePhase::Move, MouseButton::Left, away, 0);
+        app.mouse(MousePhase::Move, MouseButton::Left, button, 0);
+        app.wait_active("AXMenuItem", "New Claude Code");
+        app.key("enter");
+        app.wait_gone("AXMenu", "Start an agent");
+    };
+    let open = |app: &mut App, card: &str| {
+        let card = app.standing_still("AXButton", card);
+        app.press_at(MouseButton::Right, card);
+        app.wait_element("AXMenu", "Agent Menu");
+    };
+    app.key("c");
+    start(&mut app);
+    open(&mut app, CARD);
+    for item in ["Dismiss", "Rename…", "Close Agent"] {
+        app.key("down");
+        app.wait_active("AXMenuItem", item);
+    }
+    assert!(app.find("AXMenuItem", "Copy Path").is_none());
+    app.key("up");
+    app.key("enter");
+    app.wait_active("AXTextField", "Panel title");
+    app.text("Reviewer");
+    app.key("enter");
+
+    // Its agent ends while the menu is open.
+    open(&mut app, "Reviewer, project");
+    fs::write(&done, "").unwrap();
+    app.wait_gone("AXMenu", "Agent Menu");
+    app.wait_gone("AXButton", "Reviewer, project");
+    fs::remove_file(&done).unwrap();
+
+    start(&mut app);
+    app.wait_element("AXButton", "Create new terminal at position 1");
+    app.key("enter");
+    open(&mut app, CARD);
+    app.click("AXMenuItem", "Dismiss");
+    app.wait_gone("AXButton", CARD);
+    app.wait_element("AXRadioButton", "Claude Code");
+
+    start(&mut app);
+    app.wait_element("AXButton", "Create new terminal at position 1");
+    app.key("enter");
+    open(&mut app, CARD);
+    app.click("AXMenuItem", "Close Agent");
+    app.click("AXButton", "Close");
+    app.wait_gone("AXButton", CARD);
+}

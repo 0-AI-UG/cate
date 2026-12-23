@@ -106,6 +106,7 @@ fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity()
             panel: panel.clone(),
             title: "Claude Code".into(),
             provider: AgentProvider::ClaudeCode,
+            asks: false,
         }]
     );
     assert!(

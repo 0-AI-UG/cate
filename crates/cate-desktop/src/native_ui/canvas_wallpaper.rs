@@ -7,10 +7,7 @@ use super::{WorkspacesView, bind_button_action, design, worker::Request};
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
 use gpui_kit::{
     AnyElement, Context, ObjectFit, PathPromptOptions, RenderImage, Window,
-    component::{
-        Selectable,
-        button::Button,
-    },
+    component::{Selectable, button::Button},
     div, img,
     prelude::*,
 };

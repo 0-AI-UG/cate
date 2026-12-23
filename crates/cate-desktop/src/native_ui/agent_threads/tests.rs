@@ -154,6 +154,39 @@ fn a_new_wait_shows_once_it_lasted_and_a_turn_within_that_time_hides_it() {
 }
 
 #[test]
+fn a_dismissed_thread_comes_back_with_its_next_wait_and_a_question_stays() {
+    let at = local("/shown");
+    let mut fixture = Fixture::new(&["asks", "done"]);
+    let mut watches = ThreadWatches::default();
+    let statuses = |done| [("asks", AgentStatus::AwaitingApproval), ("done", done)];
+    let mut read = |watches: &mut ThreadWatches, done, now| {
+        fixture.agents(&statuses(done));
+        let sources = ThreadSources {
+            document: &fixture.document,
+            activity: fixture.activity.as_ref(),
+        };
+        watches.read(Some((&at, sources)), &BTreeMap::new(), MS(now));
+    };
+    let asks = || vec!["asks".to_owned()];
+    let both = || vec!["asks".to_owned(), "done".into()];
+    let titles = |watches: &ThreadWatches| listed(watches, &[]).remove(0).1;
+
+    read(&mut watches, AgentStatus::Idle, 0);
+    for id in ["asks", "done"] {
+        watches.dismiss(&at, &panel(id));
+    }
+    assert_eq!(titles(&watches), asks());
+    read(&mut watches, AgentStatus::Idle, 5_000);
+    assert_eq!(titles(&watches), asks());
+    read(&mut watches, AgentStatus::Running, 6_000);
+    // Dismissed from a menu that opened before it went to work.
+    watches.dismiss(&at, &panel("done"));
+    read(&mut watches, AgentStatus::Idle, 7_000);
+    read(&mut watches, AgentStatus::Idle, 9_000);
+    assert_eq!(titles(&watches), both());
+}
+
+#[test]
 fn a_panel_without_an_agent_is_never_a_thread() {
     let mut fixture = Fixture::new(&["agent", "shell"]);
     fixture.agents(&[("agent", AgentStatus::Idle)]);
@@ -194,6 +227,7 @@ fn one_warning_counts_every_open_workspace_and_names_the_first() {
             name: "workspace".into(),
             read,
             focused: None,
+            renaming: None,
         })
         .collect();
     assert_eq!(unreported(&open), Some((3, &workspaces[1])));
