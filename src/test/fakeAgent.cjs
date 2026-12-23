@@ -22,7 +22,7 @@
 // the folder before its first hook), `codex-trusted` (the person approved the
 // hooks; without it codex opens its review dialog, where t approves them),
 // `codex-app-server-silent` (codex never answers a config read),
-// `slow-start` (its input and cursor come twelve seconds after the launch, and
+// `slow-start` (its input and cursor come 22 seconds after the launch, and
 // what is typed before is lost, as in opencode on a busy machine),
 // `hold-probes` (`--version` and login checks hang and leave `probe-held`).
 const fs = require('node:fs')
@@ -361,7 +361,7 @@ async function interactive() {
   process.stdin.setRawMode(true)
   process.stdin.setEncoding('utf8')
   let reading = !fs.existsSync(at('slow-start'))
-  process.stdout.write(`\x1b[?2004h${reading ? '' : '\x1b[?25l'}`)
+  if (reading) process.stdout.write('\x1b[?2004h')
   let escapes = ''
   let pasting = false
   process.stdin.on('data', (chunk) => {
@@ -387,7 +387,12 @@ async function interactive() {
   })
   process.on('SIGHUP', () => process.exit(0))
   if (!reading) {
-    await pause(12_000)
+    // As OpenCode starts: nothing drawn at first, the shell's cursor still
+    // shown, then its screen with the cursor hidden. Input is lost in both.
+    // Each outlasts two of Cate's looks at the terminal, 5 seconds apart.
+    await pause(11_000)
+    process.stdout.write('\x1b[?2004h\x1b[?25l')
+    await pause(11_000)
     reading = true
     process.stdout.write('\x1b[?25h')
   }

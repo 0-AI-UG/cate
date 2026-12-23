@@ -200,7 +200,7 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
   it('a first prompt waits for the input of a CLI that starts slowly', async () => {
     agents.set('slow-start', true)
     const id = await start('opencode', 'the task')
-    await ok('wait', id, '--wait-timeout', '30000')
+    await ok('wait', id, '--wait-timeout', '45000')
     expect(agents.prompts('opencode')).toEqual(['the task'])
   }, 60_000)
 
