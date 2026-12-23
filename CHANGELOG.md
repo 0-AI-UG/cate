@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Restart Terminal, in a terminal's tab menu and the command palette of the Rust desktop, opens a fresh shell in the terminal's checkout. It asks first when a program runs there.
+
 - When an agent or a command ends in a terminal, the Rust runtime opens a shell below its output, so the terminal stays usable. A shell you leave with `exit` stays ended.
 
 - A terminal in the Rust desktop takes the size of its panel when it is shown, and again when the panel, the font or the interface size changes or Find opens. Canvas zoom scales the picture and leaves the size alone.

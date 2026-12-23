@@ -10,7 +10,7 @@ use super::{
     canvas_close::ask_canvas,
     detached::update_in_window,
     editor_close::save_before_close,
-    terminal_close::{close_question, closes_recoverably},
+    terminal_close::{close_question, closes_recoverably, restart_question},
     worktree_tab_switch::{switch_operation, switch_question},
 };
 use crate::native_ui::worker::{CloseOutcome, Request};
@@ -206,6 +206,8 @@ enum Ending {
     Close,
     /// The terminal starts again in another checkout.
     Switch,
+    /// The terminal starts again where it is.
+    Restart,
 }
 
 impl Ending {
@@ -221,6 +223,29 @@ impl Ending {
                 "The process running in this terminal will be terminated.",
                 "Switch",
             ),
+            Self::Restart => (
+                restart_question(program),
+                "This stops the running process.",
+                "Restart",
+            ),
+        }
+    }
+
+    fn unconfirmed(self) -> &'static str {
+        match self {
+            Self::Close => "The workspace could not be reached, so the close was not confirmed.",
+            Self::Switch => "The workspace could not be reached, so the switch was not confirmed.",
+            Self::Restart => {
+                "The workspace could not be reached, so the restart was not confirmed."
+            }
+        }
+    }
+
+    fn refused(self) -> &'static str {
+        match self {
+            Self::Close => "The workspace refused the close. The panel stays open.",
+            Self::Switch => "The workspace refused the switch. The panel stays in its worktree.",
+            Self::Restart => "The workspace refused the restart. The terminal is unchanged.",
         }
     }
 }
@@ -317,9 +342,39 @@ impl WorkspaceCanvas {
         let turn = Arc::clone(&self.closes.turn);
         cx.spawn_in(window, async move |view, cx| {
             let _turn = turn.lock().await;
-            if let Err(stop) = switch(&view, &panel, target, cx).await {
+            let operation =
+                |document: &Document| switch_operation(document, &panel, target.clone());
+            if let Err(stop) = replace(&view, &panel, Ending::Switch, operation, cx).await {
                 let _ = cx.update(|window, cx| {
                     stop.show("Could not switch the worktree", window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Starts terminal `panel` again as a fresh shell in its checkout, after
+    /// asking about the program that ends with it. A panel replaced by its
+    /// own record gets a new session.
+    pub(super) fn restart_terminal(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = panel.clone();
+        let turn = Arc::clone(&self.closes.turn);
+        cx.spawn_in(window, async move |view, cx| {
+            let _turn = turn.lock().await;
+            let operation = |document: &Document| {
+                Some(Operation::ReplacePanel {
+                    id: panel.clone(),
+                    panel: document.panels.get(&panel)?.clone(),
+                })
+            };
+            if let Err(stop) = replace(&view, &panel, Ending::Restart, operation, cx).await {
+                let _ = cx.update(|window, cx| {
+                    stop.show("Could not restart the terminal", window, cx);
                 });
             }
         })
@@ -461,21 +516,21 @@ async fn run(
     ))
 }
 
-async fn switch(
+/// Sends the edit that starts `panel` again, once the person let its work go.
+async fn replace(
     view: &WeakEntity<WorkspaceCanvas>,
     panel: &PanelId,
-    target: Option<WorktreeId>,
+    ending: Ending,
+    operation: impl Fn(&Document) -> Option<Operation>,
     cx: &mut AsyncWindowContext,
 ) -> Result<(), Stop> {
     let mut answers = BTreeMap::new();
     for _ in 0..ROUNDS {
         let epoch = epoch(view, cx)?;
         let panels = std::slice::from_ref(panel);
-        let discard = ask(view, &epoch, panels, Ending::Switch, &mut answers, cx).await?;
+        let discard = ask(view, &epoch, panels, ending, &mut answers, cx).await?;
         let operation = view
-            .update(cx, |view, _| {
-                switch_operation(&view.document, panel, target.clone())
-            })
+            .update(cx, |view, _| operation(&view.document))
             .map_err(|_| Stop::Kept)?;
         let Some(operation) = operation else {
             return Ok(());
@@ -503,16 +558,12 @@ async fn switch(
             CloseOutcome::Closed => return Ok(()),
             CloseOutcome::Refused => {}
             CloseOutcome::Unconfirmed => {
-                return Err(Stop::Failed(
-                    "The workspace could not be reached, so the switch was not confirmed.",
-                ));
+                return Err(Stop::Failed(ending.unconfirmed()));
             }
         }
         cx.background_executor().timer(REFUSED_PAUSE).await;
     }
-    Err(Stop::Failed(
-        "The workspace refused the switch. The panel stays in its worktree.",
-    ))
+    Err(Stop::Failed(ending.refused()))
 }
 
 /// Asks about each program and unsaved file that removing `panels` would end

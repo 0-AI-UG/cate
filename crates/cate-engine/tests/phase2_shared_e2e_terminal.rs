@@ -22,7 +22,7 @@ use cate_client::{
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, ScreenFeedMonitor, ShellCandidate, TerminalShellProfile};
 use cate_model::{
-    Batch, CanvasId, ClientId, Dock, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
+    Batch, CanvasId, ClientId, Discard, Dock, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
     PlacementTarget, Rect, WindowId,
 };
 use cate_protocol::{
@@ -449,6 +449,29 @@ fn launched(receipt: SessionActionResult) -> u64 {
     terminal
 }
 
+/// Restart Terminal: the panel replaced by its own record, whatever it runs.
+/// Returns its new, still idle session.
+async fn restart_panel(
+    client: &mut LocalReconnectSession,
+    previous: &terminal::SessionId,
+) -> terminal::SessionId {
+    let panel = confirmed(client).document.panels[&terminal_panel()].clone();
+    client
+        .submit(Batch {
+            operations: vec![Operation::ReplacePanel {
+                id: terminal_panel(),
+                panel,
+            }],
+            discard: [(terminal_panel(), Discard::Anything)].into(),
+        })
+        .unwrap();
+    await_session(client, &terminal_panel(), |entry| {
+        entry.id != *previous && entry.state == terminal::SessionState::Idle
+    })
+    .await
+    .id
+}
+
 async fn stop_shell(
     client: &mut LocalReconnectSession,
     session: &terminal::SessionId,
@@ -709,21 +732,18 @@ async fn a_foreground_program_is_visible_to_both_and_cannot_be_stopped_without_d
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-terminal-restart-with-discard"]
 async fn a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh_pty() {
     let mut fixture = SharedTerminal::start().await;
-    assert!(
-        matches!(stop_shell(&mut fixture.b, &fixture.session, 1, true).await, terminal::StopOutcome::Stopped { terminal, .. } if terminal == fixture.terminal)
-    );
-    for client in [&mut fixture.a, &mut fixture.b] {
-        await_session(client, &terminal_panel(), |entry| {
-            entry.terminal == Some(fixture.terminal)
-                && entry.state == terminal::SessionState::Exited
-        })
-        .await;
-    }
-    let action = fixture.b.launch_terminal_shell(shell_request(&fixture.session, 2))
-        .expect("discarding the old PTY should allow a fresh shell in this panel's confirmed exited session");
+    raw_input(&mut fixture.a, fixture.terminal, b"/bin/sleep 120\r").await;
+    await_terminal(&mut fixture.b, fixture.terminal, |entry| {
+        entry.foreground.is_some()
+    })
+    .await;
+    let session = restart_panel(&mut fixture.b, &fixture.session).await;
+    let action = fixture
+        .b
+        .launch_terminal_shell(shell_request(&session, 1))
+        .unwrap();
     let next = launched(action_result(&mut fixture.b, action).await);
     assert_ne!(next, fixture.terminal);
     for client in [&mut fixture.a, &mut fixture.b] {
