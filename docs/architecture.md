@@ -107,6 +107,9 @@ Four questions place new code:
 3. Would two shells need it? Then it is in the client core, not in a view.
 4. Would it ask which platform it is on? Then it asks for a client feature.
 
+Beside the layers, `src/cli/` is the `cate` command, which imports only
+contracts and what it needs to reach the socket, and `src/test/` is test support.
+
 Outside `src/`: `ios/` (the iOS app), `native/` (native addons), `skills/`
 (skills shipped with Cate), `registry/` (the skills index), `scripts/`
 (builds and packaging), `e2e/` (section 8) and `test/` (fixtures). Unit tests

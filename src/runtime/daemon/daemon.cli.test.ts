@@ -97,7 +97,8 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
     process.env.HOME = saved.HOME
     process.env.SHELL = saved.SHELL
     installLogSink(null)
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    // Async rm retries ENOTEMPTY (a late write); rmSync ignores maxRetries on Node 22.
+    await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10 })
   })
 
   describe('choosing a panel', () => {

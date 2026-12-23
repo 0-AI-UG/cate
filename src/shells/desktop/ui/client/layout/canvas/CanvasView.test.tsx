@@ -13,6 +13,8 @@ import { openTestDocument, testRelationHost } from './testing'
 import { createCanvasE2E } from './e2e'
 import { CanvasView } from './CanvasView'
 import { CanvasPanelList } from './CanvasPanelList'
+import { clientSettingsTable } from '../../../../settings'
+import { installCanvasSettings } from './settings'
 import { FILE_REFS_MIME } from '@workspace/files/contract'
 import { installFileDropHandler } from '../drag/fileDrop'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
@@ -156,6 +158,30 @@ it('applies the first trackpad delta immediately and drops pending movement on a
   expect(document.body.classList.contains('canvas-interacting')).toBe(true)
   await frames(1)
   expect(world.style.transform).toBe('scale(1) translate(-8px, -4px)')
+})
+
+it('the wallpaper stays still while the canvas pans and zooms in front of it', async () => {
+  const values = { ...clientSettingsTable.defaults, canvasBackgroundImagePath: 'builtin:mesa' }
+  installCanvasSettings({ client: { get: (key) => values[key], subscribe: () => () => {} } })
+  const decode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'decode')
+  HTMLImageElement.prototype.decode = async () => {}
+  try {
+    act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+    await frames()
+    const wallpaper = container.querySelector<HTMLElement>('[data-canvas-wallpaper]')!
+    const world = container.querySelector<HTMLElement>('[data-canvas-world]')!
+    const before = wallpaper.outerHTML
+    act(() => canvasViewFor('ws', 'c1')!.getState().setZoomAndOffset(2, { x: 100, y: 40 }))
+    await frames()
+    expect(world.style.transform).toBe('scale(2) translate(50px, 20px)')
+    expect(container.querySelector('[data-canvas-wallpaper]')).toBe(wallpaper)
+    expect(wallpaper.outerHTML).toBe(before)
+    expect(world.contains(wallpaper)).toBe(false)
+  } finally {
+    installCanvasSettings(null)
+    if (decode) Object.defineProperty(HTMLImageElement.prototype, 'decode', decode)
+    else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).decode
+  }
 })
 
 it('Ctrl+scroll and a pinch zoom at the cursor, over a panel too, and release the canvas after', async () => {

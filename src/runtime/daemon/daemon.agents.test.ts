@@ -104,7 +104,8 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
       else process.env[key] = saved[key]
     }
     installLogSink(null)
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    // Async rm retries ENOTEMPTY (a late write); rmSync ignores maxRetries on Node 22.
+    await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10 })
   })
 
   it.each(ALL)('%s: start, wait, read, queue, withdraw and interrupt', async (agentId) => {
