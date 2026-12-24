@@ -114,7 +114,16 @@
       "status": "pending",
       "owner": "cate-desktop agent launch and cate-engine sessions",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 122,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_ends.rs",
+          "test": "an_agent_continues_by_itself_after_the_engine_restarts"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -5469,8 +5478,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
-          "test": "a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh_pty",
-          "gap": "shared-terminal-restart-with-discard"
+          "test": "a_peer_can_restart_the_same_terminal_panel_with_discard_and_get_a_fresh_pty"
         },
         {
           "source": {
@@ -6428,7 +6436,16 @@
       "id": "e2e/terminal-zoom-grid.spec.ts",
       "source_sha256": "fe887c3aa21b0be8f0620f193d8ac3c5388eed575a8c784a16f747fd8e86a2ca",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 11,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/terminal_fit.rs",
+          "test": "a_terminal_on_the_canvas_follows_its_panel_but_not_the_zoom"
+        }
+      ],
       "targets": [],
       "source_ref": "4db0a83285051fdd283fc43cc893e760901d29c5",
       "source_scenarios": [
@@ -7810,7 +7827,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "plain_native_panel_lookup_preserves_the_exact_id_and_title"
+          "test": "a_renamed_panel_prints_its_exact_id_and_title"
         },
         {
           "source": {
@@ -18442,7 +18459,24 @@
       "id": "src/runtime/daemon/daemon.cli.test.ts",
       "source_sha256": "53f2ba69de7f160b93bc2f89d59bad0beffe66cfc1316d40970be5a53c2b979b",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 130,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/cate_commands.rs",
+          "test": "a_terminal_takes_typed_text_and_pressed_keys_only_when_it_is_named_or_selected"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/cate_commands.rs",
+          "test": "panel_commands_list_select_rename_and_close"
+        }
+      ],
       "targets": [],
       "source_ref": "95968eb956d45d11f62a737b6f014da25c3cc117",
       "source_scenarios": [
@@ -33174,8 +33208,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
-          "test": "browser_press_admits_named_text_and_modified_keys",
-          "gap": "browser-press-text-and-shortcut-grammar"
+          "test": "browser_press_admits_named_text_and_modified_keys"
         },
         {
           "source": {
@@ -33183,8 +33216,7 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
-          "test": "browser_press_admits_editing_shortcuts_and_page_keys",
-          "gap": "browser-press-editing-and-page-keys"
+          "test": "browser_press_admits_editing_shortcuts_and_page_keys"
         },
         {
           "source": {
@@ -33192,8 +33224,47 @@
             "column": 1
           },
           "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
-          "test": "browser_press_distinguishes_unsupported_modifiers_from_unsupported_keys",
-          "gap": "browser-press-key-error-kinds"
+          "test": "browser_press_distinguishes_unsupported_modifiers_from_unsupported_keys"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/src/browser_data_rpc/press_key.rs",
+          "test": "a_key_is_read_with_its_modifiers"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven_press.rs",
+          "test": "keys_reach_the_page_with_the_character_they_type"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven_press.rs",
+          "test": "keys_reach_the_page_with_the_character_they_type"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven_press.rs",
+          "test": "only_the_page_keys_alone_scroll_by_a_screen"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-protocol/src/browser_data_rpc/press_key.rs",
+          "test": "a_key_is_read_with_its_modifiers"
         }
       ],
       "targets": [
@@ -34094,86 +34165,6 @@
         },
         {
           "source": {
-            "line": 56,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 107,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 123,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 136,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 160,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 181,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 190,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 305,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 364,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
-            "line": 394,
-            "column": 1
-          },
-          "path": "crates/cate-protocol/tests/phase2_page_driver_contract.rs",
-          "test": "page_driver_accepts_named_keys_and_excludes_unimplemented_semantic_operations"
-        },
-        {
-          "source": {
             "line": 346,
             "column": 1
           },
@@ -34244,6 +34235,14 @@
           },
           "path": "crates/cate-engine/tests/browser_passwords.rs",
           "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
+        },
+        {
+          "source": {
+            "line": 364,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven_press.rs",
+          "test": "keys_reach_the_page_with_the_character_they_type"
         }
       ],
       "targets": [
@@ -45225,7 +45224,16 @@
       "source_sha256": "debe249aaff14b19628dd2609ddaefa7de7f441bf3b342f610099978072cea2b",
       "status": "pending",
       "owner": "cate-desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 13,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/camera.rs",
+          "test": "a_move_starts_softly_and_never_overshoots"
+        }
+      ],
       "targets": [],
       "source_ref": "95968eb956d45d11f62a737b6f014da25c3cc117",
       "source_scenarios": [
@@ -48240,7 +48248,16 @@
       "id": "src/shells/desktop/ui/kernel/interaction/components/DropdownSelect.test.tsx",
       "source_sha256": "195d9766d9f03e1fde14ae19e881eecbb9ed44e0c3db60b1f39d9378eb5ed638",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 16,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/settings.rs",
+          "test": "a_settings_list_opens_at_its_value_and_is_used_by_keyboard"
+        }
+      ],
       "targets": [],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
@@ -48271,7 +48288,16 @@
       "id": "src/shells/desktop/ui/kernel/interaction/components/Menu.test.tsx",
       "source_sha256": "44ae75b2f788d5e26781ecbc695680c0c522dfe3c88ed298e24f9b4688e8c426",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/menus.rs",
+          "test": "files_row_menu_is_used_by_keyboard_and_gives_the_focus_back"
+        }
+      ],
       "targets": [],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
@@ -50714,6 +50740,14 @@
             "column": 3
           },
           "exclusion": "Electron main removed tree-only Files panels. The current Editor and Files surfaces have independent panel actions."
+        },
+        {
+          "source": {
+            "line": 322,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/file_switch.rs",
+          "test": "a_click_switches_the_file_in_place_and_asks_about_unsaved_text"
         }
       ],
       "targets": [
@@ -52291,7 +52325,16 @@
       "id": "src/shells/desktop/ui/panels/terminal/AgentStatusLine.test.tsx",
       "source_sha256": "4b82d29c2b96bd9990773ec991870c4b2ee4246f5a544c2eb70c986ac63f61d8",
       "status": "pending",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 134,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/menus.rs",
+          "test": "status_line_menu_of_a_connected_panel_disconnects_it"
+        }
+      ],
       "targets": [],
       "source_ref": "95968eb956d45d11f62a737b6f014da25c3cc117",
       "source_scenarios": [
@@ -52421,8 +52464,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
-          "test": "workspace_scrollback_keeps_the_exact_configured_history_limits",
-          "gap": "desktop-terminal-scrollback-clamps-requested-history"
+          "test": "workspace_scrollback_keeps_the_exact_configured_history_limits"
         },
         {
           "source": {
@@ -54461,8 +54503,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_keys.rs",
-          "test": "files_tree_routes_native_copy_and_paste_keys_to_its_own_actions",
-          "gap": "files-tree-clipboard-key-bindings"
+          "test": "files_tree_routes_native_copy_and_paste_keys_to_its_own_actions"
         },
         {
           "source": {
@@ -54478,8 +54519,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
-          "test": "same_workspace_clipboard_copies_to_the_open_folder_without_moving_source",
-          "gap": "files-copy-paste-into-folder-in-same-workspace"
+          "test": "same_workspace_clipboard_copies_to_the_open_folder_without_moving_source"
         },
         {
           "source": {
@@ -54536,6 +54576,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
           "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/file_copy.rs",
+          "test": "copy_and_paste_duplicate_files_and_folders_in_the_same_workspace"
         }
       ],
       "targets": [
@@ -55100,8 +55148,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
-          "test": "same_workspace_paste_in_the_source_folder_keeps_original_and_copy",
-          "gap": "files-paste-same-workspace-free-name"
+          "test": "same_workspace_paste_in_the_source_folder_keeps_original_and_copy"
         },
         {
           "source": {
@@ -58684,7 +58731,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/caller_rpc/agent_start.rs",
-          "test": "an_explicit_canvas_takes_the_agent_beside_its_rightmost_node"
+          "test": "an_explicit_canvas_takes_the_agent_beside_its_newest_node"
         },
         {
           "source": {
@@ -60952,8 +60999,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/shared_session.rs",
-          "test": "an_offline_peer_rejoins_the_new_pty_after_the_other_peer_restarts_it",
-          "gap": "shared-session-offline-peer-pty-replacement"
+          "test": "an_offline_peer_rejoins_the_new_pty_after_the_other_peer_restarts_it"
         },
         {
           "source": {
@@ -65864,8 +65910,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
-          "test": "directory_listing_presents_directories_first_omits_exclusions_and_keeps_dotfiles",
-          "gap": "file-ops-directory-listing-exclusions"
+          "test": "directory_listing_presents_directories_first_omits_exclusions_and_keeps_dotfiles"
         },
         {
           "source": {
@@ -65915,8 +65960,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
-          "test": "same_workspace_paste_in_the_source_folder_keeps_original_and_copy",
-          "gap": "files-paste-same-workspace-free-name"
+          "test": "same_workspace_paste_in_the_source_folder_keeps_original_and_copy"
         },
         {
           "source": {
@@ -65964,6 +66008,22 @@
           },
           "path": "crates/cate-foundation/tests/file_replacement.rs",
           "test": "committed_binary_overwrite_replaces_the_whole_file_without_leaving_a_stage"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "a_copied_entry_takes_a_free_name_and_a_folder_never_goes_into_itself"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_file_ops.rs",
+          "test": "a_copied_entry_takes_a_free_name_and_a_folder_never_goes_into_itself"
         }
       ],
       "targets": [
