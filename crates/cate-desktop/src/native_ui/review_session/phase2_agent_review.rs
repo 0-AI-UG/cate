@@ -125,7 +125,6 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
 }
 
 #[tokio::test]
-#[ignore = "gap: review-retarget-clears-local-expanded-file"]
 async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
@@ -137,27 +136,23 @@ async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file()
     settle_review(&mut review, &mut client, &panel, populated).await;
     let screen = review.screen().panel(&panel).unwrap();
     let record = &screen.page.as_ref().unwrap().records[0];
-    let source = record.source.clone();
+    let source = record.source.panel.clone();
     let file = EditDiffRequest {
         record: record.id,
         path: record.files[0].changed.path.clone(),
         page: 0,
     };
-    review.act(&mut client, &panel, ReviewAction::File(file.clone()));
+    toggle_file(&mut review, &mut client, &panel, &file);
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .open_file(&file)
-            .is_some_and(|open| open.diff.is_some())
+        screen.shown_diff(&file).is_some()
     })
     .await;
     let before = review
         .screen()
         .panel(&panel)
         .unwrap()
-        .open_file(&file)
-        .unwrap()
-        .diff
-        .clone();
+        .shown_diff(&file)
+        .cloned();
     review.act(
         &mut client,
         &panel,
@@ -168,12 +163,13 @@ async fn retargeting_review_to_its_recorded_source_preserves_the_expanded_file()
             .page
             .as_ref()
             .is_some_and(|page| page.records.len() == 1)
+            && screen.shown_diff(&file).is_some()
     })
     .await;
     let after = review.screen().panel(&panel).unwrap();
     assert_eq!(after.source.as_ref(), Some(&source));
     assert_eq!(after.page.as_ref().unwrap().records[0].id, file.record);
-    let expanded = after.open_file(&file).and_then(|open| open.diff.clone());
+    let expanded = after.shown_diff(&file).cloned();
     client.stop();
     stop_engine(runtime).await;
     assert_eq!(
@@ -212,18 +208,8 @@ async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, populated).await;
     let sources = &review.screen().panel(&panel).unwrap().sources;
-    assert!(sources.iter().all(|row| row.id.panel != source_panel));
-    let source = client
-        .session()
-        .terminal_sessions()
-        .catalog()
-        .unwrap()
-        .sessions
-        .iter()
-        .find(|session| session.id.panel == source_panel)
-        .unwrap()
-        .id
-        .clone();
+    assert!(sources.iter().all(|row| row.panel != source_panel));
+    let source = source_panel.clone();
     review.act(
         &mut client,
         &panel,
@@ -291,7 +277,7 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
     review.act(
         &mut client,
         &panel,
-        ReviewAction::Source(Some(selected.source.clone())),
+        ReviewAction::Source(Some(selected.source.panel.clone())),
     );
     settle_review(&mut review, &mut client, &panel, |screen| {
         screen
@@ -302,7 +288,7 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
     .await;
     assert_eq!(
         review.screen().panel(&panel).unwrap().source.as_ref(),
-        Some(&selected.source)
+        Some(&selected.source.panel)
     );
     client.stop();
     stop_engine(runtime).await;
@@ -340,7 +326,7 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
 
     assert_eq!(
         (source, visible_ids),
-        (Some(selected.source), vec![selected.id]),
+        (Some(selected.source.panel), vec![selected.id]),
         "native Review relaunched the same panel and durable history, but did not restore its terminal source filter"
     );
 }

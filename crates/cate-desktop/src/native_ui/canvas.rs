@@ -157,6 +157,7 @@ pub(super) struct WorkspaceCanvas {
     review_displays: super::review_session::ReviewDisplays,
     /// Review panels' open search fields (client-only, like legacy).
     review_search: BTreeMap<PanelId, review_panel::ReviewSearch>,
+    review_trees: RefCell<BTreeMap<PanelId, review_panel::ReviewTree>>,
     /// Each live Files panel's view, and whether it shows its tree.
     files_views: BTreeMap<PanelId, (AnyView, bool)>,
     files_sidebars: BTreeMap<PanelId, Entity<super::files::FilesPane>>,
@@ -287,6 +288,7 @@ impl WorkspaceCanvas {
             review,
             review_displays: Default::default(),
             review_search: BTreeMap::new(),
+            review_trees: RefCell::default(),
             files_views: BTreeMap::new(),
             files_sidebars: BTreeMap::new(),
             closes: closing::Closes::default(),

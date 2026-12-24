@@ -1,0 +1,237 @@
+//! Review over the edits that a fixture agent reports through Cate's hooks.
+
+use super::{App, Element, MouseButton, MousePhase, artifact, git};
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+
+/// Reports the files of its folder below `$HOME/agents` in order. The first
+/// agent takes the folder 1, the next one 2.
+const AGENT: &str = r#"#!/bin/sh
+if [ "${1-}" = --version ]; then exit 0; fi
+agent=1
+while ! /bin/mkdir "$HOME/agents/$agent" 2>/dev/null; do agent=$((agent + 1)); done
+cd "$HOME/agents/$agent"
+: > ready
+next=1
+while :; do
+    if [ -e "$next.json" ]; then
+        CATE_HOOK_PROVIDER=claude-code 'CLI' agent-hook < "$next.json" >> log 2>&1
+        : > "$next.sent"
+        next=$((next + 1))
+    else
+        /bin/sleep 0.05
+    fi
+done
+"#;
+
+/// One of the running fixture agents.
+struct Agent {
+    folder: PathBuf,
+    project: PathBuf,
+    session: String,
+    reports: usize,
+}
+
+impl Agent {
+    fn report(&mut self, app: &mut App, event: &str, fields: Value) {
+        self.reports += 1;
+        let mut report = json!({
+            "hook_event_name": event, "session_id": self.session, "cwd": self.project,
+        });
+        let known = report.as_object_mut().unwrap();
+        known.extend(fields.as_object().unwrap().clone());
+        let name = self.folder.join(self.reports.to_string());
+        fs::write(name.with_extension("part"), report.to_string()).unwrap();
+        fs::rename(name.with_extension("part"), name.with_extension("json")).unwrap();
+        app.wait_for("the report to be sent", |_| {
+            name.with_extension("sent").exists().then_some(())
+        });
+    }
+
+    /// Replaces `old` in the file, writes it, and reports that as Claude Code.
+    fn edit(&mut self, app: &mut App, file: &str, old: &str, new: &str) {
+        let path = self.project.join(file);
+        let before = fs::read_to_string(&path).unwrap();
+        fs::write(&path, before.replacen(old, new, 1)).unwrap();
+        let fields = json!({
+            "tool_name": "Edit",
+            "tool_use_id": format!("edit-{}", self.reports),
+            "tool_input": {"file_path": path, "old_string": old, "new_string": new},
+            "tool_response": {"originalFile": before},
+        });
+        self.report(app, "PostToolUse", fields);
+    }
+}
+
+impl App {
+    /// A canvas workspace whose Claude Code is the fixture agent.
+    fn start_for_review(name: &'static str, files: &[(&str, &str)]) -> Self {
+        let app = Self::start(name, files, None);
+        let root = app.fixture.root();
+        fs::create_dir(root.join("home/agents")).unwrap();
+        let claude = root.join("bin/claude");
+        let cli = artifact("CATE_E2E_CLI");
+        fs::write(&claude, AGENT.replace("CLI", cli.to_str().unwrap())).unwrap();
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+        app
+    }
+
+    /// Starts the fixture agent `number` in a new terminal of the canvas.
+    fn start_agent(&mut self, number: usize) -> Agent {
+        if number == 1 {
+            self.key("c");
+        }
+        let button = self.wait_element("AXButton", "Add Terminal").center();
+        // The menu of the last start may still be on its way out.
+        self.wait_for("the agents over the toolbar", |app| {
+            let away = (button.0, button.1 - 200.0);
+            app.mouse(MousePhase::Move, MouseButton::Left, away, 0);
+            std::thread::sleep(Duration::from_millis(500));
+            app.mouse(MousePhase::Move, MouseButton::Left, button, 0);
+            std::thread::sleep(Duration::from_millis(500));
+            app.find("AXMenuItem", "New Claude Code")
+                .filter(|row| row.focused)
+        });
+        self.key("enter");
+        if number > 1 {
+            self.wait_element("AXButton", "Create new terminal at position 1");
+            self.key("enter");
+        }
+        let folder = self.fixture.root().join(format!("home/agents/{number}"));
+        self.wait_for("the agent", |_| folder.join("ready").exists().then_some(()));
+        let mut agent = Agent {
+            folder,
+            project: self.project(),
+            session: format!("341e6a85-2dd3-4f97-a0d8-84{number:010}"),
+            reports: 0,
+        };
+        agent.report(self, "SessionStart", json!({}));
+        let prompt = json!({"prompt": "Change the files."});
+        agent.report(self, "UserPromptSubmit", prompt);
+        self.wait_for("the name of the agent's terminal", |app| {
+            let mut tabs = app.elements();
+            tabs.retain(|tab| tab.role == "AXRadioButton" && tab.label == "Claude Code");
+            (tabs.len() == number).then_some(())
+        });
+        agent
+    }
+
+    fn open_review(&mut self) {
+        self.click("AXButton", "Add Review Panel");
+        self.wait_element("AXButton", "Create new review at position 1");
+        self.key("enter");
+        self.wait_element("AXToolbar", "Review actions");
+    }
+
+    /// The rows that open and close, top to bottom.
+    fn review_rows(&mut self) -> Vec<Element> {
+        let elements = self.elements().into_iter();
+        elements
+            .skip_while(|element| element.label != "Review actions")
+            .filter(|row| row.label.starts_with("Expand ") || row.label.starts_with("Collapse "))
+            .collect()
+    }
+
+    /// Waits for these rows, each its name and what else it says.
+    fn wait_review_rows(&mut self, expected: &[(&str, &str)]) {
+        let mut last = Vec::new();
+        for _ in 0..100 {
+            let rows = self.review_rows().into_iter();
+            last = rows.map(|row| (row.label, row.value)).collect();
+            let same = |((name, value), expected): (&(String, String), &(&str, &str))| {
+                (name.as_str(), value.as_str()) == *expected
+            };
+            if last.len() == expected.len() && last.iter().zip(expected).all(same) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the rows of Review are {last:?}, not {expected:?}");
+    }
+
+    fn press_review_row(&mut self, index: usize) {
+        let place = |app: &mut Self| app.review_rows().get(index).map(Element::center);
+        // The camera may still be on its way to the panel.
+        let row = self.wait_for("the row to stay where it is", |app| {
+            let before = place(app)?;
+            std::thread::sleep(Duration::from_millis(100));
+            (place(app)? == before).then_some(before)
+        });
+        self.press_at(MouseButton::Left, row);
+    }
+}
+
+#[test]
+fn review_shows_edits_by_terminal_file_and_edit() {
+    let files = [("a.txt", "one\ntwo\nthree\nfour\n"), ("b.txt", "first\n")];
+    let mut app = App::start_for_review("review-tree", &files);
+    let mut first = app.start_agent(1);
+    first.edit(&mut app, "b.txt", "first\n", "1st\n");
+    first.edit(&mut app, "a.txt", "two\n", "2\n");
+    let mut second = app.start_agent(2);
+    second.edit(&mut app, "b.txt", "1st\n", "1st\n2nd\n");
+    app.open_review();
+    app.wait_text_shown("2 terminals · 2 files · 3 edits");
+    let new = ("Expand b.txt", "Uncommitted +1 −0");
+    app.wait_review_rows(&[
+        ("Collapse Claude Code", ""),
+        ("Expand a.txt", "Uncommitted +1 −1"),
+        ("Expand b.txt", "Uncommitted +1 −1"),
+        ("Collapse Claude Code", ""),
+        new,
+    ]);
+
+    // An edit that lands now shows by itself, and what is open stays open.
+    app.press_review_row(4);
+    app.wait_for("the last file to open", |app| {
+        (app.review_rows()[4].label == "Collapse b.txt").then_some(())
+    });
+    app.press_review_row(0);
+    let open = ("Collapse b.txt", new.1);
+    app.wait_review_rows(&[
+        ("Expand Claude Code", ""),
+        ("Collapse Claude Code", ""),
+        open,
+    ]);
+    first.edit(&mut app, "a.txt", "four\n", "4\nfive\n");
+    app.wait_text_shown("2 terminals · 2 files · 4 edits");
+    app.press_review_row(0);
+    let old = ("Expand b.txt", "Uncommitted +1 −1");
+    let both = ("Expand a.txt", "2 edits +3 −2");
+    let other = ("Collapse Claude Code", "");
+    app.wait_review_rows(&[other, both, old, other, open]);
+
+    // The edits of a file, newest first, each with the commit it is in.
+    app.press_review_row(1);
+    app.wait_for("the two edits", |app| {
+        (app.review_rows().len() == 7).then_some(())
+    });
+    let project = app.project();
+    git(
+        &project,
+        &["commit", "--quiet", "-m", "Count to five", "a.txt"],
+    );
+    let hash = git(&project, &["rev-parse", "--short=7", "HEAD"]);
+    let committed = format!("{} · Count to five ", hash.trim());
+    app.wait_for("the commit of the edits", |app| {
+        let rows = app.review_rows();
+        let said = |index: usize, name, lines| {
+            rows[index].label == name
+                && rows[index].value.starts_with(&committed)
+                && rows[index].value.ends_with(lines)
+        };
+        (said(2, "Expand edit 1 for a.txt", "+2 −1") && said(3, "Expand edit 2 for a.txt", "+1 −1"))
+            .then_some(())
+    });
+
+    // The diff is below its own edit.
+    let below = |app: &mut App| {
+        let rows = app.review_rows();
+        rows[3].y - rows[2].y
+    };
+    let closed = below(&mut app);
+    app.press_review_row(2);
+    app.wait_for("the diff of the edit", |app| {
+        (below(app) > 2.0 * closed).then_some(())
+    });
+}

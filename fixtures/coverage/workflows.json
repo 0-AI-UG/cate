@@ -52148,8 +52148,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/review.rs",
-          "test": "current_review_groups_matching_commits_beside_uncommitted_edits"
+          "path": "crates/cate-desktop/tests/e2e/driver/review.rs",
+          "test": "review_shows_edits_by_terminal_file_and_edit"
         }
       ]
     },

@@ -51,6 +51,7 @@ mod repository_diff;
 mod repository_session;
 mod review;
 mod review_session;
+mod review_tree;
 mod saved_passwords;
 mod settings;
 mod settings_pages;

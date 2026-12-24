@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::review_tree::RowKey;
 
 fn fixture_git(paths: &WorkspacePaths, arguments: &[&str]) -> Vec<u8> {
     let output = Command::new("/usr/bin/git")
@@ -66,12 +67,12 @@ async fn select_live_review_source(
     review: &mut ReviewSessions,
     client: &mut LocalReconnectSession,
     panel: &PanelId,
-) -> cate_protocol::terminal_rpc::SessionId {
+) -> PanelId {
     settle_review(review, client, panel, |screen| {
         screen
             .sources
             .iter()
-            .any(|source| source.id.panel.as_str() == "empty")
+            .any(|source| source.panel.as_str() == "empty")
     })
     .await;
     eprintln!("Review loaded the live fixture source");
@@ -81,9 +82,9 @@ async fn select_live_review_source(
         .unwrap()
         .sources
         .iter()
-        .find(|source| source.id.panel.as_str() == "empty")
+        .find(|source| source.panel.as_str() == "empty")
         .unwrap()
-        .id
+        .panel
         .clone();
     review.act(client, panel, ReviewAction::Source(Some(source.clone())));
     settle_review(review, client, panel, |screen| {
@@ -160,7 +161,7 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
         .unwrap();
     assert_eq!(after.cursor.revision, initial_revision + 1);
     assert_eq!(after.records.len(), 1);
-    assert_eq!(after.records[0].source, source);
+    assert_eq!(after.records[0].source.panel, source);
     assert_eq!(
         after.records[0].files[0].changed.path,
         cate_protocol::file_rpc::FilePath::Utf8("live-review.txt".into())
@@ -218,7 +219,7 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
                     .activity
                     .entries
                     .iter()
-                    .any(|entry| entry.session == source)
+                    .any(|entry| entry.session.panel == source)
                 && snapshot
                     .sessions
                     .sessions
@@ -254,10 +255,10 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
     let entries: Vec<_> = activity
         .entries
         .iter()
-        .filter(|entry| entry.session.panel == source.panel)
+        .filter(|entry| entry.session.panel == source)
         .collect();
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].session, source);
+    assert_eq!(entries[0].session.panel, source);
     assert_eq!(entries[0].provider, cate_model::AgentProvider::Codex);
 
     review.reconcile(Some(&mut client), &[], true);
@@ -268,7 +269,6 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
 
 #[tokio::test]
 async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout() {
-    use super::super::super::ReviewCommitGroup;
     use std::io::Write;
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
@@ -302,7 +302,7 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
         records
             .records
             .iter()
-            .all(|edit| edit.source == source && edit.commit().is_none())
+            .all(|edit| edit.source.panel == source && edit.commit().is_none())
     );
 
     fixture_git(
@@ -336,7 +336,7 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
             if screen.page.as_ref().is_some_and(|page| {
                 page.records.len() == 2
                     && page.records.iter().all(|edit| {
-                        edit.source == source
+                        edit.source.panel == source
                             && edit.commit().is_some_and(|commit| commit.id == hash)
                     })
             }) {
@@ -349,33 +349,6 @@ async fn desktop_review_retains_and_groups_committed_edits_from_a_clean_checkout
     .await
     .expect("the clean checkout must still qualify both historical real edits");
     let committed = review.screen().panel(&panel).unwrap().page.clone().unwrap();
-    let group = ReviewCommitGroup::for_record(&committed.records[0]).unwrap();
-    assert!(
-        committed
-            .records
-            .iter()
-            .all(|edit| ReviewCommitGroup::for_record(edit).as_ref() == Some(&group))
-    );
-    review.act(
-        &mut client,
-        &panel,
-        ReviewAction::ToggleCommit(group.clone()),
-    );
-    assert!(committed.records.iter().all(|edit| {
-        review
-            .screen()
-            .panel(&panel)
-            .unwrap()
-            .record_collapsed(edit)
-    }));
-    review.act(&mut client, &panel, ReviewAction::ToggleCommit(group));
-    assert!(committed.records.iter().all(|edit| {
-        !review
-            .screen()
-            .panel(&panel)
-            .unwrap()
-            .record_collapsed(edit)
-    }));
     client.stop();
     stop_engine(runtime).await;
 
@@ -441,18 +414,18 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
         path,
         page: 0,
     };
-    review.act(&mut client, &panel, ReviewAction::File(file.clone()));
+    toggle_file(&mut review, &mut client, &panel, &file);
     let mut shown = Vec::new();
     for page in 0..5 {
         settle_review(&mut review, &mut client, &panel, |screen| {
             screen
-                .open_file(&file)
-                .is_some_and(|open| open.page == page && open.diff.is_some())
+                .shown_diff(&file)
+                .is_some_and(|diff| diff.page == page)
         })
         .await;
         let screen = review.screen().panel(&panel).unwrap();
-        let diff = screen.open_file(&file).unwrap().diff.clone().unwrap();
-        assert_eq!((diff.page as usize, diff.pages), (page, 5));
+        let diff = screen.shown_diff(&file).unwrap().clone();
+        assert_eq!((diff.page, diff.pages), (page, 5));
         let rows = ReviewDiffRows::new(diff.fragment.as_ref().unwrap()).unwrap();
         let rows = rows.page(0);
         assert_eq!((rows.page_count, rows.rows.len()), (1, 200));
@@ -461,10 +434,9 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
         review.act(
             &mut client,
             &panel,
-            ReviewAction::Rows {
-                diff,
-                from: page,
-                to: page + 1,
+            ReviewAction::DiffPage {
+                edit: RowKey::Edit(file.record, file.path.clone()),
+                page: page + 1,
             },
         );
     }
@@ -476,9 +448,9 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
         .unwrap()
         .sources
         .iter()
-        .find(|source| source.id.panel.as_str() != "empty")
+        .find(|source| source.panel.as_str() != "empty")
         .unwrap()
-        .id
+        .panel
         .clone();
     review.act(
         &mut client,
@@ -492,7 +464,7 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
                     && page
                         .records
                         .iter()
-                        .all(|record| record.source == other_source)
+                        .all(|record| record.source.panel == other_source)
             })
     })
     .await;
@@ -510,7 +482,7 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
         screen
             .sources
             .iter()
-            .any(|source| source.id.panel.as_str() == "empty")
+            .any(|source| source.panel.as_str() == "empty")
     );
     client.stop();
     stop_engine(runtime).await;

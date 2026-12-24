@@ -83,11 +83,11 @@ fn pending_review(
     });
     if let Some((panel, screen)) = reviews
         .clone()
-        .find(|(_, screen)| screen.sources.iter().any(|row| &row.id == source))
+        .find(|(_, screen)| screen.sources.iter().any(|row| row.panel == source.panel))
     {
         return PendingReview::Listed {
             panel: panel.clone(),
-            selected: screen.source.as_ref() == Some(source),
+            selected: screen.source.as_ref() == Some(&source.panel),
         };
     }
     if reviews.any(|(_, screen)| screen.error.is_some()) {
@@ -700,7 +700,7 @@ impl WorkspaceCanvas {
         {
             self.pending_review_source = None;
             self.pending_review_deadline = None;
-            self.review_action(review.clone(), ReviewAction::Source(Some(source)));
+            self.review_action(review.clone(), ReviewAction::Source(Some(source.panel)));
             return;
         }
         match pending_review(&self.review, target.as_ref(), &source) {
@@ -708,7 +708,7 @@ impl WorkspaceCanvas {
                 self.pending_review_source = None;
                 self.pending_review_deadline = None;
                 if !selected {
-                    self.review_action(panel, ReviewAction::Source(Some(source)));
+                    self.review_action(panel, ReviewAction::Source(Some(source.panel)));
                 }
             }
             PendingReview::Failed => self.fail_pending_review_source(),
@@ -846,18 +846,16 @@ mod tests {
         let agent = session("agent", 1);
         let review = |id: &str, sources: Vec<SessionId>, error| {
             let panel = PanelId::new(id).unwrap();
-            let mut screen = ReviewScreen::default();
-            screen.panel = Some(panel.clone());
-            screen.sources = Arc::new(
-                sources
-                    .into_iter()
-                    .map(|id| ReviewSource {
-                        id,
-                        label: "Agent".into(),
-                    })
-                    .collect(),
-            );
-            screen.error = error;
+            let sources = sources.into_iter().map(|id| ReviewSource {
+                panel: id.panel,
+                label: "Agent".into(),
+            });
+            let screen = ReviewScreen {
+                panel: Some(panel.clone()),
+                sources: Arc::new(sources.collect()),
+                error,
+                ..Default::default()
+            };
             (panel, Arc::new(screen))
         };
         let screens = |panels: Vec<(PanelId, Arc<ReviewScreen>)>| ReviewScreens {

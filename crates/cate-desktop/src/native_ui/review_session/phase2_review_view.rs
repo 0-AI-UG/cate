@@ -15,25 +15,25 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     let opening = review.screen().panel(&panel).unwrap();
     assert!(opening.loading);
     assert!(opening.page.is_none());
-    assert!(opening.open.is_empty());
+    assert!(!opening.folds.any_file_open());
     assert!(opening.source.is_none());
     settle_review(&mut review, &mut client, &panel, |screen| {
         populated(screen)
             && screen
                 .sources
                 .iter()
-                .any(|row| row.id.panel.as_str() == "empty")
+                .any(|row| row.panel.as_str() == "empty")
     })
     .await;
     let initial = review.screen().panel(&panel).unwrap();
-    assert!(initial.open.is_empty());
+    assert!(initial.diffs.is_empty());
     assert!(!initial.loading);
     let empty_source = initial
         .sources
         .iter()
-        .find(|row| row.id.panel.as_str() == "empty")
+        .find(|row| row.panel.as_str() == "empty")
         .unwrap()
-        .id
+        .panel
         .clone();
     let record = initial
         .page
@@ -58,9 +58,14 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
         ]
         .into()
     );
-    let captured_source = record.source.clone();
+    let captured_source = record.source.panel.clone();
     assert_ne!(captured_source, empty_source);
-    assert!(initial.sources.iter().any(|row| row.id == captured_source));
+    assert!(
+        initial
+            .sources
+            .iter()
+            .any(|row| row.panel == captured_source)
+    );
     let file = EditDiffRequest {
         record: record.id,
         path: record.files[0].changed.path.clone(),
@@ -68,31 +73,31 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     };
     assert!(client.agent_review().take_request().is_none());
 
-    review.act(&mut client, &panel, ReviewAction::File(file.clone()));
+    toggle_file(&mut review, &mut client, &panel, &file);
     let opening_diff = review.screen().panel(&panel).unwrap();
-    assert!(opening_diff.loading);
-    assert!(opening_diff.open_file(&file).unwrap().diff.is_none());
+    assert!(!opening_diff.loading);
+    assert!(opening_diff.shown_diff(&file).is_none());
     settle_review(&mut review, &mut client, &panel, |screen| {
-        screen
-            .open_file(&file)
-            .is_some_and(|open| open.diff.is_some())
+        screen.shown_diff(&file).is_some()
     })
     .await;
     let expanded = review
         .screen()
         .panel(&panel)
         .unwrap()
-        .open_file(&file)
+        .shown_diff(&file)
         .unwrap()
         .clone();
-    assert_eq!(expanded.page, 0);
-    assert_eq!(expanded.record.source, captured_source);
-    review.act(&mut client, &panel, ReviewAction::File(file.clone()));
-    assert!(review.screen().panel(&panel).unwrap().open.is_empty());
+    assert_eq!(
+        (expanded.page, &expanded.file.changed.path),
+        (0, &file.path)
+    );
+    toggle_file(&mut review, &mut client, &panel, &file);
+    assert!(!review.screen().panel(&panel).unwrap().folds.any_file_open());
 
     review.act(&mut client, &panel, ReviewAction::Refresh);
     settle_review(&mut review, &mut client, &panel, populated).await;
-    assert!(review.screen().panel(&panel).unwrap().open.is_empty());
+    assert!(!review.screen().panel(&panel).unwrap().folds.any_file_open());
 
     review.act(
         &mut client,
@@ -103,7 +108,6 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     assert_eq!(filtering.source.as_ref(), Some(&empty_source));
     assert!(filtering.loading);
     assert!(filtering.page.is_none());
-    assert!(filtering.open.is_empty());
     settle_review(&mut review, &mut client, &panel, |screen| {
         screen
             .page
@@ -115,10 +119,9 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     assert_eq!(empty.source.as_ref(), Some(&empty_source));
     assert!(!empty.loading);
     assert!(empty.error.is_none());
-    assert!(empty.sources.iter().any(|row| row.id == captured_source));
+    assert!(empty.sources.iter().any(|row| row.panel == captured_source));
 
-    let mut stale_source = captured_source.clone();
-    stale_source.generation += 1;
+    let stale_source = PanelId::new("no-such-terminal").unwrap();
     review.act(
         &mut client,
         &panel,
@@ -142,7 +145,7 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     };
     assert_eq!(method, EditHistory::SPEC.name);
     let history = EditHistory::decode_params(params).unwrap();
-    assert_eq!(history.source.as_ref(), Some(&captured_source.panel));
+    assert_eq!(history.source.as_ref(), Some(&captured_source));
     assert!(review.screen().panel(&panel).unwrap().loading);
     // Deliver a rejected history request at the production client receipt
     // boundary, then let an explicit retry reach the real fixture runtime.
@@ -157,7 +160,7 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     let failed = review.screen().panel(&panel).unwrap();
     assert_eq!(failed.source.as_ref(), Some(&captured_source));
     assert!(!failed.loading);
-    assert!(failed.page.is_none() && failed.open.is_empty());
+    assert!(failed.page.is_none());
     assert_eq!(
         failed.error,
         Some("Could not load the recorded agent edits.")
@@ -173,13 +176,12 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
                 && page
                     .records
                     .iter()
-                    .all(|record| record.source == captured_source)
+                    .all(|record| record.source.panel == captured_source)
         })
     })
     .await;
     let filtered = review.screen().panel(&panel).unwrap();
-    assert!(filtered.open.is_empty());
-    assert!(filtered.sources.iter().any(|row| row.id == empty_source));
+    assert!(filtered.sources.iter().any(|row| row.panel == empty_source));
     client.stop();
     stop_engine(runtime).await;
 }
@@ -251,10 +253,7 @@ async fn empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_histo
     let screen = review.screen().panel(&review_panel).unwrap();
     assert!(screen.source.is_none());
     assert!(screen.page.as_ref().unwrap().records.is_empty());
-    let offered = screen
-        .sources
-        .iter()
-        .any(|source| source.id.panel == terminal);
+    let offered = screen.sources.iter().any(|source| source.panel == terminal);
     client.stop();
     stop_engine(runtime).await;
     assert!(

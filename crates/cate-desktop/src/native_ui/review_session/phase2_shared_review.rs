@@ -41,6 +41,17 @@ pub(super) async fn start_engine(fixture: &TestRun, paths: &WorkspacePaths) -> F
     runtime
 }
 
+/// Opens or closes the row of the file that `file` names.
+pub(super) fn toggle_file(
+    review: &mut ReviewSessions,
+    client: &mut LocalReconnectSession,
+    panel: &PanelId,
+    file: &EditDiffRequest,
+) {
+    let row = review.screen().panel(panel).unwrap().file_row(file);
+    review.act(client, panel, ReviewAction::Toggle(row));
+}
+
 pub(super) async fn stop_engine(mut runtime: FixtureProcess) {
     let pid = Pid::from_raw(runtime.id().try_into().unwrap()).unwrap();
     kill_process(pid, Signal::TERM).unwrap();
@@ -213,9 +224,9 @@ async fn review_source_survives_close(restore: ReviewRestore) {
     settle_review(&mut review_a, &mut a, &panel, has_source).await;
     settle_review(&mut review_b, &mut b, &panel, has_source).await;
     let source = review_a.screen().panel(&panel).unwrap().sources[0]
-        .id
+        .panel
         .clone();
-    assert_eq!(source.panel, terminal);
+    assert_eq!(source, terminal);
     review_a.act(&mut a, &panel, ReviewAction::Source(Some(source.clone())));
     settle_review(&mut review_a, &mut a, &panel, has_source).await;
     assert_eq!(
@@ -364,36 +375,28 @@ async fn opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_clien
         path: file.changed.path.clone(),
         page: 0,
     };
-    assert!(
-        review_b
-            .screen()
-            .panel(&panel)
-            .unwrap()
-            .open_file(&request)
-            .is_none()
-    );
-    review_a.act(&mut a, &panel, ReviewAction::File(request.clone()));
+    let row = review_b.screen().panel(&panel).unwrap().file_row(&request);
+    assert!(!review_b.screen().panel(&panel).unwrap().folds.is_open(&row));
+    toggle_file(&mut review_a, &mut a, &panel, &request);
     settle_review(&mut review_a, &mut a, &panel, |screen| {
-        screen
-            .open_file(&request)
-            .is_some_and(|open| open.diff.is_some())
+        screen.shown_diff(&request).is_some()
     })
     .await;
     let opened = review_a
         .screen()
         .panel(&panel)
         .unwrap()
-        .open_file(&request)
+        .shown_diff(&request)
         .unwrap();
-    assert_eq!(opened.diff.as_ref().unwrap().file, *file);
-    assert!(opened.diff.as_ref().unwrap().fragment.is_some());
+    assert_eq!(opened.file, *file);
+    assert!(opened.fragment.is_some());
 
     let revealed = timeout(WAIT, async {
         loop {
             review_b.reconcile(Some(&mut b), std::slice::from_ref(&panel), true);
             let screen = review_b.screen().panel(&panel).unwrap();
             assert!(screen.error.is_none());
-            if screen.open_file(&request).is_some() {
+            if screen.folds.is_open(&row) {
                 break;
             }
             review_b.observe(&mut b);

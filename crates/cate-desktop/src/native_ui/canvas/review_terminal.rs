@@ -16,10 +16,7 @@ use cate_model::{
     AgentProvider, Document, EpochId, NodeId, Operation, PanelId, PanelKind, Placement,
     PlacementTarget, TERMINAL_DEFINITION, WorktreeId, canvas::PlacementPlan,
 };
-use cate_protocol::{
-    agent_rpc::{EditCheckout, ReviewPromptRequest},
-    terminal_rpc::SessionId,
-};
+use cate_protocol::agent_rpc::{EditCheckout, ReviewPromptRequest};
 use gpui_kit::{Context, Window};
 
 /// A review that still needs a terminal.
@@ -124,7 +121,7 @@ impl WorkspaceCanvas {
         &mut self,
         review: &PanelId,
         provider: AgentProvider,
-        source: Option<SessionId>,
+        source: Option<PanelId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -149,7 +146,7 @@ impl WorkspaceCanvas {
             provider,
             scope: ReviewPromptRequest {
                 checkout: Some(EditCheckout::of(worktree.as_ref())),
-                source: source.map(|source| source.panel),
+                source,
             },
             worktree,
         };

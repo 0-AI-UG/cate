@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Review in the Rust desktop lists the changes by terminal, then file, then edit. Each level opens and closes, a file shows the sum of its edits, and an edit shows its commit and time. Many diffs can be open at once, and what is open stays open while new edits arrive.
 - Review in the Rust desktop records the edits of Claude Code, Codex, OpenCode and Pi alike, also those of OpenCode's sub-agents and of large files. Line counts appear only when the agent reported enough to know them.
 - Usage history in the Rust runtime also counts the sessions in the default folder of each agent, not only those of profiles with a folder of their own.
 - Review in the Rust desktop shows when an agent made an edit, whether Git still has it uncommitted or in which commit it is, with the message, and its added and removed lines. Diffs have the line numbers of the file. The whole history is kept, not the last 128 edits, and an edit may be up to 1 MiB. A change that was taken back leaves the history. Edits recorded by an earlier version stay readable.
