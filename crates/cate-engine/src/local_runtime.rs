@@ -518,7 +518,7 @@ impl LocalRuntime {
             .serve_resources(
                 devices,
                 resources,
-                Some(crate::caller_rpc::CallerAdmission::new(trust.handle(), handle.clone(), presence.clone(), service_sessions.clone(), Some(browser_data.page_operations()))),
+                Some(crate::caller_rpc::CallerAdmission::new(trust.handle(), handle.clone(), presence.clone(), service_sessions.clone(), Some(browser_data.page_operations()), text_buffers.clone())),
                 Some(direct),
                 move |client, scope| {
                     let scope = scope.map(Arc::new);

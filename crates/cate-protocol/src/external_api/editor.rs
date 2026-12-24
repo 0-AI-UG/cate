@@ -40,6 +40,26 @@ pub struct EditorOpened {
     pub created: bool,
 }
 
+/// `cate editor active`: the targeted Files panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditorActiveRequest {
+    pub target: Option<String>,
+}
+impl EditorActiveRequest {
+    pub fn valid(&self) -> bool {
+        self.target.as_deref().is_none_or(valid_selector)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditorActive {
+    pub panel: PanelId,
+    /// Absolute on the runtime machine; none while the panel shows no file.
+    pub file: Option<String>,
+    pub dirty: bool,
+}
+
 /// Splits a trailing `:line` or `:line:column` from a written file target
 /// (legacy `splitFileTarget`). A path without one is returned whole.
 pub fn split_file_target(target: &str) -> (&str, Option<u32>, Option<u32>) {

@@ -9,12 +9,16 @@ use cate_protocol::{
     ClosingWork, DocumentCommandError as CommandError, Reply, RpcError, RpcErrorCode as Code,
     external_api as api, terminal_rpc as rpc,
 };
+use std::path::Path;
 
-pub(super) fn row(id: &PanelId, panel: &Panel, focused: Option<&PanelId>) -> api::PanelRow {
-    let file = panel
-        .editor_file_path()
-        .and_then(|path| super::editor_open::native_path(&path))
-        .map(|path| path.display().to_string());
+pub(super) fn row(
+    root: &Path,
+    document: &Document,
+    id: &PanelId,
+    panel: &Panel,
+    focused: Option<&PanelId>,
+) -> api::PanelRow {
+    let file = super::editor_open::shown_file(root, document, panel);
     let url = (panel.kind == PanelKind::Browser)
         .then(|| BrowserPanelState::from_panel(panel).ok())
         .flatten()
@@ -51,6 +55,26 @@ fn document_error(cause: CommandError) -> RpcError {
         CommandError::InvalidBatch(message) => refused(Code::Conflict, message),
         CommandError::LimitExceeded => unavailable(Code::ResourceExhausted),
         _ => unavailable(Code::Gone),
+    }
+}
+
+fn resolved(resolution: api::PanelResolution) -> Result<PanelId, RpcError> {
+    match resolution {
+        api::PanelResolution::Resolved { panel, .. } => Ok(panel.id),
+        api::PanelResolution::Rejected { rejection } => Err(refused(
+            match rejection.reason {
+                api::TargetFailure::Ambiguous => Code::Conflict,
+                _ => Code::Gone,
+            },
+            rejection.message,
+        )),
+    }
+}
+
+fn selection_error(reply: Reply) -> RpcError {
+    match reply {
+        Reply::Error(error) => error,
+        Reply::Ok(_) => unavailable(Code::Internal),
     }
 }
 
@@ -183,26 +207,47 @@ impl CallerService {
             target: selector,
             kind: None,
         };
-        let (selection, cursor) =
-            self.panel_selection(&request, command)
-                .await
-                .map_err(|reply| match reply {
-                    Reply::Error(error) => error,
-                    Reply::Ok(_) => unavailable(Code::Internal),
-                })?;
+        let (selection, cursor) = self
+            .panel_selection(&request, command)
+            .await
+            .map_err(selection_error)?;
         if request.target.is_none() {
             return Ok(cursor.caller.panel);
         }
-        match selection.resolution {
-            api::PanelResolution::Resolved { panel, .. } => Ok(panel.id),
-            api::PanelResolution::Rejected { rejection } => Err(refused(
-                match rejection.reason {
-                    api::TargetFailure::Ambiguous => Code::Conflict,
-                    _ => Code::Gone,
-                },
-                rejection.message,
-            )),
+        resolved(selection.resolution)
+    }
+
+    /// The file an Editor shows and whether it holds unsaved edits.
+    pub(super) async fn active_editor(
+        &self,
+        request: api::EditorActiveRequest,
+    ) -> Result<api::EditorActive, RpcError> {
+        if !request.valid() {
+            return Err(unavailable(Code::InvalidRequest));
         }
+        let request = api::PanelRequest {
+            target: request.target,
+            kind: Some(PanelKind::Editor),
+        };
+        let (selection, _) = self
+            .panel_selection(&request, api::EDITOR_ACTIVE)
+            .await
+            .map_err(selection_error)?;
+        let id = resolved(selection.resolution)?;
+        let snapshot = self.document.snapshot().await.map_err(document_error)?;
+        let document = &snapshot.document;
+        let panel = document
+            .panels
+            .get(&id)
+            .ok_or_else(|| refused(Code::Gone, format!("panel {} is gone", id.as_str())))?;
+        let root = self.trust.workspace_root();
+        let dirty = crate::panels::buffer_path(root, document, panel)
+            .is_some_and(|path| self.texts.unsaved().contains_key(&path));
+        Ok(api::EditorActive {
+            file: super::editor_open::shown_file(root, document, panel),
+            panel: id,
+            dirty,
+        })
     }
 
     pub(super) async fn close_panel(

@@ -121,6 +121,16 @@ impl CallerService {
     }
 }
 
+/// The file `panel` shows, absolute on this machine.
+pub(super) fn shown_file(root: &Path, document: &Document, panel: &Panel) -> Option<String> {
+    let path = native_path(&panel.editor_file_path()?)?;
+    let checkout = match &panel.worktree {
+        Some(worktree) => Path::new(&document.worktrees.get(worktree)?.path),
+        None => root,
+    };
+    Some(checkout.join(path).display().to_string())
+}
+
 /// A Files panel showing `path` of its checkout.
 pub(super) fn editor_panel(path: &FilePath) -> Panel {
     let title = match path {
@@ -150,7 +160,7 @@ fn showing(
     })
 }
 
-pub(super) fn native_path(path: &FilePath) -> Option<PathBuf> {
+fn native_path(path: &FilePath) -> Option<PathBuf> {
     match path {
         FilePath::Utf8(path) => Some(PathBuf::from(path)),
         FilePath::UnixBytes(bytes) => {

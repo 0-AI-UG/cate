@@ -87,6 +87,7 @@ enum Input {
     Inspect(api::TerminalResolve),
     Read(api::TerminalReadRequest),
     EditorOpen(api::EditorOpenRequest),
+    EditorActive(api::EditorActiveRequest),
     ControlCursor,
     Send {
         selector: Option<String>,
@@ -129,6 +130,7 @@ enum Output {
     Terminal(api::TerminalInspection),
     TerminalText(api::TerminalReadReply),
     EditorOpened(api::EditorOpened),
+    EditorActive(api::EditorActive),
     ControlCursor(api::ControlCursor),
     Control(api::ControlReply),
     Typed(cate_model::PanelId),
@@ -252,6 +254,9 @@ impl Output {
             }) => serde_json::to_string(&serde_json::json!({ "text": text.text })),
             Self::TerminalText(r) => serde_json::to_string(r),
             Self::EditorOpened(r) => serde_json::to_string(r),
+            Self::EditorActive(r) => serde_json::to_string(
+                &serde_json::json!({ "panelId": r.panel, "filePath": r.file, "dirty": r.dirty }),
+            ),
             Self::ControlCursor(r) => serde_json::to_string(r),
             Self::Control(r) => serde_json::to_string(r),
             Self::Typed(panel) => serde_json::to_string(&serde_json::json!({ "panelId": panel })),
@@ -506,6 +511,12 @@ impl Output {
                 (_, None) => {}
             },
             Self::EditorOpened(r) => println!("{}", r.panel.as_str()),
+            Self::EditorActive(r) => println!(
+                "panelId   {}\nfilePath  {}\ndirty     {}",
+                r.panel.as_str(),
+                r.file.as_deref().unwrap_or("null"),
+                r.dirty
+            ),
             Self::ControlCursor(r) => println!("{}", r.sequence),
             Self::Control(r) => match &r.outcome {
                 api::ControlOutcome::Completed {
@@ -1062,6 +1073,14 @@ fn commands() -> Command {
             }
             api::ApiArguments::TerminalType | api::ApiArguments::TerminalPress => {
                 command = terminal_input::arguments(command, spec.arguments);
+            }
+            api::ApiArguments::EditorActive => {
+                command = command.arg(
+                    Arg::new(api::TARGET_ARG)
+                        .long(api::TARGET_ARG)
+                        .value_name("PANEL")
+                        .help("Editor panel: id or unique prefix"),
+                );
             }
             api::ApiArguments::EditorOpen => {
                 let position = |name: &'static str, help: &'static str| {
@@ -1653,6 +1672,16 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             Input::EditorOpen(request)
+        }
+        api::ApiArguments::EditorActive => {
+            let request = api::EditorActiveRequest {
+                target: args.get_one::<String>(api::TARGET_ARG).cloned(),
+            };
+            if !request.valid() {
+                eprintln!("cate: invalid target selector");
+                return ExitCode::FAILURE;
+            }
+            Input::EditorActive(request)
         }
         api::ApiArguments::TerminalCursor => Input::ControlCursor,
         api::ApiArguments::TerminalResolve
@@ -2574,6 +2603,12 @@ mod native {
                             call::<api::OpenEditorFile>(&mut read, &mut write, &mut next, &request)
                                 .await?;
                         Ok(Output::EditorOpened(reply))
+                    }
+                    Input::EditorActive(request) => {
+                        let reply =
+                            call::<api::ActiveEditor>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::EditorActive(reply))
                     }
                     Input::ControlCursor => {
                         let reply =

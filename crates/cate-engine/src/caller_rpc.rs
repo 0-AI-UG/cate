@@ -17,6 +17,7 @@ pub(crate) struct CallerAdmission {
     presence: crate::PresenceOwner,
     sessions: Option<crate::TerminalSessions>,
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
+    texts: crate::TextBuffers,
 }
 impl CallerAdmission {
     pub fn new(
@@ -25,6 +26,7 @@ impl CallerAdmission {
         presence: crate::PresenceOwner,
         sessions: Option<crate::TerminalSessions>,
         pages: Option<crate::browser_data_rpc::PageOperationRouter>,
+        texts: crate::TextBuffers,
     ) -> Self {
         Self {
             trust,
@@ -32,6 +34,7 @@ impl CallerAdmission {
             presence,
             sessions,
             pages,
+            texts,
         }
     }
     pub async fn admit(
@@ -73,6 +76,7 @@ impl CallerAdmission {
             presence: self.presence.clone(),
             sessions: self.sessions.clone(),
             pages: self.pages.clone(),
+            texts: self.texts.clone(),
             agent_wait: tokio::sync::Mutex::new(()),
         }))
     }
@@ -86,6 +90,7 @@ pub(crate) struct CallerService {
     presence: crate::PresenceOwner,
     sessions: Option<crate::TerminalSessions>,
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
+    texts: crate::TextBuffers,
     agent_wait: tokio::sync::Mutex<()>,
 }
 impl CallerService {
@@ -721,6 +726,9 @@ impl RpcService for CallerService {
             }
             api::Call::ReadTerminal(request) => self.read_terminal(request).await,
             api::Call::OpenEditorFile(request) => self.open_editor_file(request).await,
+            api::Call::ActiveEditor(request) => {
+                agent_reply::<api::ActiveEditor>(self.active_editor(request).await)
+            }
             api::Call::InspectTerminal(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);
@@ -1028,7 +1036,10 @@ impl RpcService for CallerService {
                 let page: Vec<_> = panels
                     .by_ref()
                     .take(usize::from(request.limit))
-                    .map(|(id, panel)| panels::row(id, panel, focused.as_ref()))
+                    .map(|(id, panel)| {
+                        let root = self.trust.workspace_root();
+                        panels::row(root, &snapshot.document, id, panel, focused.as_ref())
+                    })
                     .collect();
                 let next = panels
                     .next()

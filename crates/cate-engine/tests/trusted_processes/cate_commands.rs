@@ -5,7 +5,11 @@ use super::{
     config, create_caller_panels, grant, ready, run, session_catalog, terminal_options,
 };
 use cate_model::*;
-use cate_protocol::{CallerToken, Reply, RpcMethod, terminal_rpc as terminal};
+use cate_protocol::{
+    CallerToken, Reply, RpcMethod,
+    file_rpc::{EditText, OpenText, text},
+    terminal_rpc as terminal,
+};
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Output, time::Duration};
 use tokio::time::{Instant, sleep};
 
@@ -13,7 +17,7 @@ struct Workspace {
     files: PathBuf,
     config: cate_engine::EngineConfig,
     token: CallerToken,
-    _owner: ScreenPeer,
+    owner: tokio::sync::Mutex<ScreenPeer>,
     root: PathBuf,
 }
 
@@ -130,7 +134,7 @@ fn in_workspace<F: Future<Output = ()>>(test: impl FnOnce(Workspace) -> F) {
             files: fixture.root().into(),
             config,
             token,
-            _owner: owner,
+            owner: owner.into(),
             root,
         })
         .await;
@@ -298,7 +302,7 @@ fn a_created_panel_opens_beside_the_calling_one() {
             assert_eq!(row["type"], kind);
             row.clone()
         };
-        assert_eq!(row("editor")["filePath"], "notes.md");
+        assert_eq!(row("editor")["filePath"], notes);
         assert_eq!(row("editor")["title"], "notes.md");
         assert_eq!(row("browser")["url"], "https://example.invalid/page");
         assert_eq!(row("review")["title"], "Review");
@@ -376,5 +380,54 @@ fn a_terminal_takes_typed_text_and_pressed_keys_only_when_it_is_named_or_selecte
             assert!(Instant::now() < deadline, "{output:?}");
             sleep(Duration::from_millis(50)).await;
         }
+    });
+}
+
+#[test]
+fn the_active_editor_names_its_file_and_says_whether_it_is_saved() {
+    in_workspace(|w| async move {
+        let missing = w.fails(&["editor", "active"], 1).await;
+        assert!(
+            missing.starts_with("cate: cate.editor.active: no-editor: no editor panel is open"),
+            "{missing}"
+        );
+        let notes = w.root.join("notes.md");
+        fs::write(&notes, "one\n").unwrap();
+        let notes = notes.to_str().unwrap();
+        let panel = w.ok(&["editor", "open", notes]).await.trim().to_owned();
+        let shown =
+            |dirty: bool| format!("panelId   {panel}\nfilePath  {notes}\ndirty     {dirty}\n");
+        assert_eq!(w.ok(&["editor", "active"]).await, shown(false));
+
+        let mut owner = w.owner.lock().await;
+        let path = FilePath::Utf8("notes.md".into());
+        let Reply::Ok(opened) = owner.call::<OpenText>(&text::Open { path }).await else {
+            panic!("the file did not open");
+        };
+        let opened = OpenText::decode_output(opened).unwrap();
+        let edit = text::Edit {
+            buffer: opened.buffer,
+            edit: cate_model::TextEdit {
+                expected: opened.version,
+                start: 0,
+                delete_bytes: 0,
+                insert: "draft ".into(),
+            },
+        };
+        assert!(matches!(owner.call::<EditText>(&edit).await, Reply::Ok(_)));
+        assert_eq!(w.ok(&["editor", "active"]).await, shown(true));
+
+        let empty = w.ok(&["panel", "create", "editor"]).await;
+        let empty = empty.trim();
+        let printed = w
+            .ok(&["editor", "active", "--panel", empty, "--json"])
+            .await;
+        let printed: serde_json::Value = serde_json::from_str(&printed).unwrap();
+        assert_eq!(
+            printed,
+            serde_json::json!({ "panelId": empty, "filePath": null, "dirty": false })
+        );
+        let other = w.fails(&["editor", "active", "--panel", "shell"], 1).await;
+        assert!(other.contains("panel-is-terminal-not-editor"), "{other}");
     });
 }

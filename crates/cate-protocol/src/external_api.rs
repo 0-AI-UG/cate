@@ -42,6 +42,7 @@ crate::rpc::methods! {
     InspectTerminal, INSPECT_TERMINAL, "api.terminal.inspect", TerminalResolve => TerminalInspection, ExternalApi, 5000;
     ReadTerminal, READ_TERMINAL, "api.terminal.read", TerminalReadRequest => TerminalReadReply, ExternalApi, 5000;
     OpenEditorFile, OPEN_EDITOR_FILE, "api.editor.open", EditorOpenRequest => EditorOpened, ExternalApi, 5000;
+    ActiveEditor, ACTIVE_EDITOR, "api.editor.active", EditorActiveRequest => EditorActive, ExternalApi, 5000;
     TerminalCursor, TERMINAL_CURSOR, "api.terminal.cursor", () => ControlCursor, ExternalApi, 5000;
     ControlTerminal, CONTROL_TERMINAL, "api.terminal.control", ControlRequest => ControlReply, ExternalApi, 5000;
     ListAgents, LIST_AGENTS, "api.agent.list", () => Vec<AgentRun>, ExternalApi, 5000;
@@ -174,6 +175,7 @@ pub enum ApiArguments {
     TerminalResolve,
     TerminalRead,
     EditorOpen,
+    EditorActive,
     TerminalCursor,
     Prepare,
     ShellProfile,
@@ -344,6 +346,15 @@ pub const EDITOR_OPEN: ApiCommand = ApiCommand {
     format: ApiFormat::EditorOpened,
     arguments: ApiArguments::EditorOpen,
 };
+pub const EDITOR_ACTIVE: ApiCommand = ApiCommand {
+    method: ActiveEditor::SPEC,
+    words: ["editor", "active"],
+    help: "Print which file the target editor shows",
+    target: ApiTarget::Panel,
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::EditorActive,
+    ..PANEL_LIST
+};
 pub const CONTROL_CURSOR: ApiCommand = ApiCommand {
     method: TerminalCursor::SPEC,
     words: ["terminal", "cursor"],
@@ -484,6 +495,7 @@ pub const COMMANDS: &[ApiCommand] = &[
     TERMINAL_PRESS,
     TERMINAL_RESIZE,
     EDITOR_OPEN,
+    EDITOR_ACTIVE,
     AGENT_START,
     AGENT_TYPES,
     AGENT_SEND,

@@ -63,7 +63,9 @@ fn each_declared_command_renders_its_native_synopsis_and_summary() {
         );
         let help = stdout(&output);
         assert!(help.contains(&format!("Usage: cate {group} {action}")));
-        assert!(help.contains(spec.help), "{group} {action}: {help}");
+        // Clap wraps a long summary.
+        let unwrapped = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(unwrapped.contains(spec.help), "{group} {action}: {help}");
         assert!(help.contains("--json"), "{group} {action}: {help}");
         assert!(!help.contains('\u{1b}'));
     }
