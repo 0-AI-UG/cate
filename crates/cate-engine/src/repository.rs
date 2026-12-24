@@ -718,14 +718,26 @@ pub(crate) async fn call(
                     trust
                         .read_worktree_repository(checkout, move |repo, directory| {
                             repo.git = git;
-                            combined::read_status(repo, directory, ignore_whitespace, &cancelled)
+                            combined::read_status(
+                                repo,
+                                directory,
+                                ignore_whitespace,
+                                request.after.as_ref(),
+                                &cancelled,
+                            )
                         })
                         .await
                 }
                 None => {
                     trust
                         .read_repository(move |root| {
-                            combined::read_primary_status(root, git, ignore_whitespace, &cancelled)
+                            combined::read_primary_status(
+                                root,
+                                git,
+                                ignore_whitespace,
+                                request.after.as_ref(),
+                                &cancelled,
+                            )
                         })
                         .await
                 }

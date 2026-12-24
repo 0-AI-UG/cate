@@ -1986,9 +1986,10 @@ impl LocalDocumentSession {
     ) -> Result<bool, DocumentTransportError> {
         use cate_client::{RepositoryReviewRequest, ReviewRequestId};
         use cate_protocol::repository_rpc::{
-            ChangeArea, ChangedFile, ChangedFiles, Comparison, Diff, FilteredChangedFiles,
-            WorktreeChangedFiles, WorktreeCommitChanges, WorktreeCommitRequest,
-            WorktreeComparisonRequest, WorktreeDiff, WorktreeDiffRequest, WorktreeStatus,
+            ChangeArea, ChangedFile, ChangedFileList, ChangedFiles, Comparison, Diff,
+            FilteredChangedFiles, WorktreeChangedFiles, WorktreeCommitChanges,
+            WorktreeCommitRequest, WorktreeComparisonRequest, WorktreeDiff, WorktreeDiffRequest,
+            WorktreeStatus,
         };
 
         struct Pending<'a> {
@@ -2040,8 +2041,9 @@ impl LocalDocumentSession {
                                     )
                                     .await?
                                 } else {
-                                    self.runtime_request::<WorktreeStatus>(checkout)
-                                        .await?
+                                    let status =
+                                        self.runtime_request::<WorktreeStatus>(checkout).await?;
+                                    let files = status
                                         .changes
                                         .into_iter()
                                         .filter(|row| row.area == area)
@@ -2050,7 +2052,11 @@ impl LocalDocumentSession {
                                             previous_path: row.previous_path,
                                             kind: row.kind,
                                         })
-                                        .collect()
+                                        .collect();
+                                    ChangedFileList {
+                                        files,
+                                        truncated: status.truncated,
+                                    }
                                 }
                             }
                             Comparison::Commits { old, new } => {

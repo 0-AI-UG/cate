@@ -427,6 +427,7 @@ fn a_diff_compares_what_the_users_git_would_store() {
             &CombinedStatusRequest {
                 checkout: None,
                 ignore_whitespace: false,
+                after: None,
             },
         )
         .await
@@ -463,6 +464,7 @@ fn a_failing_filter_names_itself_and_never_hides_a_new_file() {
         let request = CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         };
         // Git has no reason to convert a file it does not know yet.
         fs::write(workspace.root.join("new.txt"), "new\n").unwrap();

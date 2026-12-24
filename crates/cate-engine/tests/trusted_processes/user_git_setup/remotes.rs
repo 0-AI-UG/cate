@@ -2,9 +2,9 @@
 //! named `ssh` on the fixture's PATH runs the server's side on this machine.
 use super::{commits::install_hook, *};
 use cate_protocol::repository_rpc::{
-    Branches, ChangeKind, CommitPreparation, CommitPreparationRequest, CreateCommit,
-    CreateCommitRequest, FetchRemote, FetchRemoteRequest, PrepareCommit, PullFastForward,
-    PullFastForwardRequest, PushBranch,
+    BranchPosition, Branches, ChangeKind, CommitPreparation, CommitPreparationRequest,
+    CreateCommit, CreateCommitRequest, FetchRemote, FetchRemoteRequest, PrepareCommit,
+    PullFastForward, PullFastForwardRequest, PushBranch,
 };
 use std::{
     io::{Read, Write},
@@ -89,6 +89,36 @@ impl Remote {
     fn ssh_ran(&self) -> bool {
         self.workspace.home.join("ssh-ran").exists()
     }
+}
+
+#[test]
+fn the_changes_list_tells_how_the_branch_stands_to_its_upstream() {
+    run(async {
+        let mut remote = Remote::start("", true).await;
+        let request = CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+            after: None,
+        };
+        let expected = |ahead, behind| BranchPosition {
+            branch: Some(FilePath::Utf8("refs/heads/main".into())),
+            ahead,
+            behind,
+        };
+        remote.commit_here(NOTES, "mine\n");
+        remote.commit_elsewhere("theirs.txt", "theirs\n");
+        let status = call::<CombinedStatus>(&mut remote.workspace.peer, &request).await;
+        assert_eq!(status.position, Some(expected(1, 0)));
+
+        call::<FetchRemote>(
+            &mut remote.workspace.peer,
+            &FetchRemoteRequest { remote: None },
+        )
+        .await;
+        let status = call::<CombinedStatus>(&mut remote.workspace.peer, &request).await;
+        assert_eq!(status.position, Some(expected(1, 1)));
+        remote.workspace.stop().await;
+    });
 }
 
 #[test]
@@ -225,6 +255,7 @@ impl Remote {
         let request = CombinedStatusRequest {
             checkout: None,
             ignore_whitespace: false,
+            after: None,
         };
         let status = call::<CombinedStatus>(&mut self.workspace.peer, &request).await;
         status

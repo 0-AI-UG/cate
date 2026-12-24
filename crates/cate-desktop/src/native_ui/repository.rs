@@ -68,6 +68,8 @@ pub(super) struct RepositorySnapshot {
     pub ignore_whitespace: bool,
     pub files: Vec<ChangedFile>,
     pub inventory_ready: bool,
+    /// The comparison has more files than `files` holds.
+    pub truncated: bool,
     pub expanded: BTreeMap<FilePath, ExpandedRepositoryFile>,
     pub images: ImagePreviews,
     pub selected: Option<FilePath>,
@@ -204,6 +206,7 @@ impl Default for RepositorySnapshot {
             ignore_whitespace: false,
             files: Vec::new(),
             inventory_ready: false,
+            truncated: false,
             expanded: BTreeMap::new(),
             images: ImagePreviews::new(),
             selected: None,
@@ -232,7 +235,11 @@ impl Default for RepositorySnapshot {
 }
 
 impl RepositorySnapshot {
-    pub(super) fn inventory_notice(&self) -> Option<&'static str> {
+    pub(super) fn inventory_notice(&self) -> Option<String> {
+        if self.truncated {
+            let files = self.files.len();
+            return Some(format!("Only the first {files} changed files are listed."));
+        }
         if !self.files.is_empty() {
             return None;
         }
@@ -247,7 +254,7 @@ impl RepositorySnapshot {
         } else {
             "Loading changed files…"
         };
-        Some(status)
+        Some(status.to_owned())
     }
 
     /// Stage All / Unstage All can start over the displayed Changes rows. The
@@ -1468,18 +1475,18 @@ impl RepositoryPane {
     /// Tells the list which rows came, went, opened or closed, and keeps the
     /// row at the top where it is.
     fn sync_file_list(&mut self) {
-        let files: Vec<_> = self
+        let files = self
             .snapshot
             .files
             .iter()
-            .map(|file| {
-                let open = self.snapshot.expanded.contains_key(&file.path);
-                (file.path.clone(), open)
-            })
-            .collect();
-        if files == self.listed {
+            .map(|file| (&file.path, self.snapshot.expanded.contains_key(&file.path)));
+        if files
+            .clone()
+            .eq(self.listed.iter().map(|(path, open)| (path, *open)))
+        {
             return;
         }
+        let files: Vec<_> = files.map(|(path, open)| (path.clone(), open)).collect();
         let top = self.file_list.logical_scroll_top();
         let same = |(old, new): &(&(FilePath, bool), &(FilePath, bool))| old == new;
         let before = self.listed.iter().zip(&files).take_while(same).count();
@@ -1493,7 +1500,10 @@ impl RepositoryPane {
             before..self.listed.len() - after,
             files.len() - after - before,
         );
-        if let Some((path, was_open)) = self.listed.get(top.item_ix)
+        if self.listed.is_empty() {
+            // The files came above the line that said they were loading.
+            self.file_list.scroll_to(ListOffset::default());
+        } else if let Some((path, was_open)) = self.listed.get(top.item_ix)
             && let Some(item_ix) = files.iter().position(|(file, _)| file == path)
         {
             let offset_in_item = if *was_open && !files[item_ix].1 {
@@ -1530,7 +1540,7 @@ impl RepositoryPane {
                         div()
                             .id("repository-inventory-status")
                             .role(Role::Label)
-                            .aria_value(status)
+                            .aria_value(status.clone())
                             .p_2()
                             .text_sm()
                             .text_color(muted)
@@ -2979,6 +2989,7 @@ mod tests {
                 }),
                 net: None,
             }],
+            ..Default::default()
         };
         let mut combined = CombinedRepository::default();
         let mut snapshot = RepositorySnapshot {

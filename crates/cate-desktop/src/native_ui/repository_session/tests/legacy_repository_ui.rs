@@ -30,7 +30,7 @@ fn collapsed_file_rejects_late_diff_while_other_file_remains_expanded() {
                     kind: ChangeKind::Modified,
                     previous_path: None,
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         )
     );
     session.publish();

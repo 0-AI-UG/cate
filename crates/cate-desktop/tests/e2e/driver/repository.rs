@@ -101,3 +101,28 @@ fn a_large_diff_is_loaded_on_demand_and_scrolls_with_the_list() {
     app.scroll_changes(-10_000_000);
     app.wait_element("AXButton", "c.txt");
 }
+
+#[test]
+fn a_change_of_hundreds_of_files_lists_every_file_with_its_counts() {
+    let mut app = App::start("repository-many", &[], None);
+    let project = app.project();
+    for index in 0..900 {
+        let lines = numbered("new", if index == 899 { 7 } else { 1 });
+        fs::write(project.join(format!("file-{index:03}.txt")), lines).unwrap();
+    }
+    app.open_changes("file-000.txt");
+    app.click("AXButton", "Changes");
+    let counted = |file: &'static str, lines: &'static str| {
+        move |app: &mut App| {
+            app.find("AXButton", file)
+                .filter(|row| row.help.contains(lines))
+        }
+    };
+    app.wait_for(
+        "the counts of the first file",
+        counted("file-000.txt", "+1"),
+    );
+    app.scroll_changes(-1_000_000);
+    app.wait_for("the counts of the last file", counted("file-899.txt", "+7"));
+    assert!(app.find("AXButton", "file-000.txt").is_none());
+}

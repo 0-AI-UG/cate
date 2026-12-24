@@ -2950,7 +2950,8 @@ fn admitted_index_rename_edits_move_both_paths_atomically() {
             let working = output::<repo::ChangedFiles>(
                 peer.call::<repo::ChangedFiles>(&repo::Comparison::Working)
                     .await,
-            );
+            )
+            .files;
             assert!(working.contains(&expected), "{working:?}");
 
             let impostor = repo::IndexEditRequest {
@@ -3005,7 +3006,8 @@ fn admitted_index_rename_edits_move_both_paths_atomically() {
             let staged = output::<repo::ChangedFiles>(
                 peer.call::<repo::ChangedFiles>(&repo::Comparison::Staged)
                     .await,
-            );
+            )
+            .files;
             assert!(staged.contains(&expected), "{staged:?}");
             edit.edit = repo::IndexEdit::Unstage;
             let unstage =
@@ -3536,7 +3538,8 @@ fn admitted_combined_diff_keeps_both_patches_when_the_net_change_cancels() {
             output::<repo::CombinedStatus>(
                 peer.call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                     checkout: None,
-                    ignore_whitespace: false
+                    ignore_whitespace: false,
+                    after: None,
                 })
                 .await
             )
@@ -3587,6 +3590,7 @@ fn admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts
             .call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                 checkout: None,
                 ignore_whitespace: false,
+                after: None,
             })
             .await
         else {
@@ -3632,6 +3636,7 @@ fn admitted_combined_inventory_retains_partly_staged_rows_and_reports_net_counts
             peer.call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                 checkout: None,
                 ignore_whitespace: false,
+                after: None,
             })
             .await,
             RpcErrorCode::Unauthorized,
@@ -3791,6 +3796,7 @@ fn admitted_combined_inventory_ignores_whitespace_without_changing_patch_inputs(
         let inventory = |ignore_whitespace| repo::CombinedStatusRequest {
             checkout: None,
             ignore_whitespace,
+            after: None,
         };
         rejected(
             peer.call::<repo::CombinedStatus>(&inventory(true)).await,
@@ -5265,6 +5271,7 @@ fn admitted_combined_diff_handles_a_staged_file_before_the_first_commit() {
             .call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                 checkout: None,
                 ignore_whitespace: false,
+                after: None,
             })
             .await
         else {
@@ -5514,7 +5521,7 @@ fn repository_status_rpc_enforces_workspace_admission_and_trust() {
         let Reply::Ok(value) = member.call::<repo::ChangedFiles>(&root_comparison).await else {
             panic!("root commit inventory is unavailable");
         };
-        let rows = repo::ChangedFiles::decode_output(value).unwrap();
+        let rows = repo::ChangedFiles::decode_output(value).unwrap().files;
         assert!(rows.is_empty(), "the initial commit has an empty tree");
         let Reply::Ok(value) = member.call::<repo::Branches>(&()).await else {
             panic!("trusted branch inventory is unavailable");
@@ -5547,7 +5554,7 @@ fn repository_status_rpc_enforces_workspace_admission_and_trust() {
             let Reply::Ok(value) = reply else {
                 panic!("trusted changed-file inventory failed: {reply:?}");
             };
-            let rows = repo::ChangedFiles::decode_output(value).unwrap();
+            let rows = repo::ChangedFiles::decode_output(value).unwrap().files;
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].path, path);
             assert_eq!(rows[0].kind, kind);
@@ -8491,6 +8498,7 @@ fn linked_repository_reads_require_the_exact_owned_checkout() {
         let combined_status = repo::CombinedStatusRequest {
             checkout: Some(selection.clone()),
             ignore_whitespace: false,
+            after: None,
         };
         rejected(
             visitor.call::<repo::CombinedStatus>(&combined_status).await,
@@ -8635,6 +8643,7 @@ fn linked_repository_reads_require_the_exact_owned_checkout() {
                 .call::<repo::CombinedStatus>(&repo::CombinedStatusRequest {
                     checkout: None,
                     ignore_whitespace: false,
+                    after: None,
                 })
                 .await,
         );

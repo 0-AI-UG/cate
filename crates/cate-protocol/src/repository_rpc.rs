@@ -44,11 +44,11 @@ crate::rpc::methods! {
     WorktreeDiff, WORKTREE_DIFF, "repository.worktreeDiff", WorktreeDiffRequest => FileDiff, Workspace, 10000;
     ApplyCommand, APPLY_COMMAND, "repository.applyCommand", ApplyCommandRequest => String, Workspace, 10000;
     CombinedDiff, COMBINED_DIFF, "repository.combinedDiff", CombinedDiffRequest => CombinedFileDiff, Workspace, 10000;
-    CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 10000;
-    ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
-    FilteredChangedFiles, FILTERED_CHANGED_FILES, "repository.filteredChangedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
-    WorktreeChangedFiles, WORKTREE_CHANGED_FILES, "repository.worktreeChangedFiles", WorktreeComparisonRequest => Vec<ChangedFile>, Workspace, 10000;
-    WorktreeCommitChanges, WORKTREE_COMMIT_CHANGES, "repository.worktreeCommitChanges", WorktreeCommitRequest => Vec<ChangedFile>, Workspace, 10000;
+    CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 30000;
+    ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => ChangedFileList, Workspace, 10000;
+    FilteredChangedFiles, FILTERED_CHANGED_FILES, "repository.filteredChangedFiles", Comparison => ChangedFileList, Workspace, 10000;
+    WorktreeChangedFiles, WORKTREE_CHANGED_FILES, "repository.worktreeChangedFiles", WorktreeComparisonRequest => ChangedFileList, Workspace, 10000;
+    WorktreeCommitChanges, WORKTREE_COMMIT_CHANGES, "repository.worktreeCommitChanges", WorktreeCommitRequest => ChangedFileList, Workspace, 10000;
     History, HISTORY, "repository.history", HistoryRequest => HistoryPage, Workspace, 10000;
     WorktreeHistory, WORKTREE_HISTORY, "repository.worktreeHistory", WorktreeHistoryRequest => HistoryPage, Workspace, 10000;
     Branches, BRANCHES, "repository.branches", () => BranchInventory, Workspace, 10000;
@@ -722,7 +722,7 @@ pub enum LinkedCheckout {
     Unverified,
 }
 
-pub const MAX_STATUS_CHANGES: usize = 512;
+pub const MAX_STATUS_CHANGES: usize = 20_000;
 pub const MAX_DIFF_SIDE_BYTES: usize = 32 * 1024;
 /// One side of a file whose comparison does not fit in a reply.
 pub const MAX_REPOSITORY_SIDE_BYTES: usize = 8 * 1024 * 1024;
@@ -744,6 +744,26 @@ pub struct RepositoryStatus {
     /// Full object ID. An unborn repository has no HEAD commit yet.
     pub head: Option<String>,
     pub changes: Vec<FileStatus>,
+    /// There are more changes than `changes` holds.
+    pub truncated: bool,
+}
+
+/// The files of one comparison.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangedFileList {
+    pub files: Vec<ChangedFile>,
+    /// There are more changes than `files` holds.
+    pub truncated: bool,
+}
+
+impl From<Vec<ChangedFile>> for ChangedFileList {
+    fn from(files: Vec<ChangedFile>) -> Self {
+        Self {
+            files,
+            truncated: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -841,28 +861,67 @@ pub struct CombinedStatusRequest {
     pub checkout: Option<WorktreeRepositorySelection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_whitespace: bool,
+    /// The `next` of the page before this one; absent for the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<StatusCursor>,
 }
 
 impl CombinedStatusRequest {
     pub fn valid(&self) -> bool {
         valid_repository_checkout(self.checkout.as_ref())
+            && self.after.as_ref().is_none_or(StatusCursor::valid)
     }
 }
 
+/// Where a page of the Changes list ended. The next page is refused once the
+/// list itself is another one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StatusCursor {
+    pub path: FilePath,
+    pub list: String,
+}
+
+impl StatusCursor {
+    pub fn valid(&self) -> bool {
+        self.path.within_limit()
+            && self.path.is_relative_file()
+            && self.list.len() == 64
+            && self.list.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+}
+
+/// How the checkout's branch stands to its upstream.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchPosition {
+    /// Full reference name; absent on a detached HEAD.
+    pub branch: Option<FilePath>,
+    /// Commits only the branch has, and only its upstream. Zero without one.
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CombinedRepositoryStatus {
     pub repository_present: bool,
     pub head: Option<String>,
+    /// Only the first page carries it.
+    pub position: Option<BranchPosition>,
     pub rows: Vec<CombinedStatusRow>,
+    /// There are more changes than Cate lists.
+    pub truncated: bool,
+    pub next: Option<StatusCursor>,
 }
 
 impl CombinedRepositoryStatus {
     pub fn valid(&self) -> bool {
         if !self.repository_present {
-            return self.head.is_none() && self.rows.is_empty();
+            return *self == Self::default();
         }
         if self.rows.len() > MAX_STATUS_CHANGES
+            || self.next.as_ref().is_some_and(|next| !next.valid())
             || self
                 .head
                 .as_deref()

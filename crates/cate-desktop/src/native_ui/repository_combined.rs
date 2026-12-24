@@ -2,9 +2,9 @@ use super::{ExpandedRepositoryFile, RepositoryIndexEdit, file_path_label};
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        ChangedFile, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
-        CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus, IndexEdit,
-        WorktreeRepositorySelection,
+        BranchPosition, ChangedFile, CombinedDiffRequest, CombinedFileDiff,
+        CombinedRepositoryStatus, CombinedStatusRow, DiffLineCounts, FileDiff, FileStatus,
+        IndexEdit, WorktreeRepositorySelection,
     },
 };
 use std::{
@@ -152,6 +152,9 @@ impl CombinedRow {
 pub(in crate::native_ui) struct CombinedRepository {
     pub rows: BTreeMap<FilePath, Arc<CombinedRow>>,
     pub inventory_net: BTreeMap<FilePath, DiffLineCounts>,
+    /// The checkout's commit and how its branch stands to its upstream.
+    pub head: Option<String>,
+    pub position: BranchPosition,
     pub staged: Option<Arc<FileDiff>>,
     pub working: Option<Arc<FileDiff>>,
     pub net: Option<DiffLineCounts>,
@@ -164,6 +167,8 @@ impl CombinedRepository {
     pub fn replace_inventory(&mut self, status: CombinedRepositoryStatus) -> Vec<ChangedFile> {
         let previous = std::mem::take(&mut self.rows);
         self.inventory_net.clear();
+        self.head = status.head;
+        self.position = status.position.unwrap_or_default();
         for CombinedStatusRow {
             index_path,
             staged,
@@ -274,6 +279,7 @@ mod tests {
                 working: Some(working.clone()),
                 net,
             }],
+            ..Default::default()
         };
         let inventory = combined.replace_inventory(status(Some(zero)));
         assert_eq!(inventory.len(), 1);

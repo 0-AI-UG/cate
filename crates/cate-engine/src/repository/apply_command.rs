@@ -93,8 +93,26 @@ fn files(
         Ok((comparison::file_path(old)?, comparison::file_path(new)?))
     };
     let Some(comparison) = comparison else {
-        return combined::read_status(read, directory, ignore_whitespace, cancelled)?
-            .rows
+        let mut rows = Vec::new();
+        let mut after = None;
+        loop {
+            let page = combined::read_status(
+                read,
+                directory,
+                ignore_whitespace,
+                after.as_ref(),
+                cancelled,
+            )?;
+            if page.truncated {
+                return Err(too_large());
+            }
+            rows.extend(page.rows);
+            after = page.next;
+            if after.is_none() {
+                break;
+            }
+        }
+        return rows
             .into_iter()
             .map(|row| {
                 let old = row.staged.and_then(|staged| staged.previous_path);
@@ -106,21 +124,25 @@ fn files(
             })
             .collect();
     };
-    status::opened_changed_files(
+    let list = status::opened_changed_files(
         read,
         directory,
         comparison.clone(),
         ignore_whitespace,
         cancelled,
-    )?
-    .into_iter()
-    .map(|file| {
-        pair(
-            file.previous_path.unwrap_or_else(|| file.path.clone()),
-            file.path,
-        )
-    })
-    .collect()
+    )?;
+    if list.truncated {
+        return Err(too_large());
+    }
+    list.files
+        .into_iter()
+        .map(|file| {
+            pair(
+                file.previous_path.unwrap_or_else(|| file.path.clone()),
+                file.path,
+            )
+        })
+        .collect()
 }
 
 fn too_large() -> RpcError {

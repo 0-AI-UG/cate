@@ -2153,6 +2153,7 @@ impl RepositorySession {
             let request = CombinedStatusRequest {
                 checkout: snapshot.checkout.clone(),
                 ignore_whitespace: snapshot.ignore_whitespace,
+                after: None,
             };
             let status = client.repository_combined_status(&request).await;
             if !self.current_connection(client) {
@@ -2226,6 +2227,7 @@ impl RepositorySession {
         let Some(combined) = &mut snapshot.combined else {
             return;
         };
+        snapshot.truncated = status.truncated;
         snapshot.files = combined.replace_inventory(status);
         self.combined_expansions.retain_keys(&combined.rows);
         if self
@@ -2373,6 +2375,7 @@ impl RepositorySession {
         }
         let selected = selected.cloned();
         let snapshot = Arc::make_mut(snapshot);
+        snapshot.truncated = self.review.truncated();
         snapshot.inventory_ready = ready;
         if snapshot.files != files {
             snapshot.files = files.to_vec();
@@ -2498,7 +2501,7 @@ mod tests {
                         kind: ChangeKind::Modified,
                         previous_path: None,
                     })
-                    .collect(),
+                    .collect::<Vec<_>>(),
             )
         );
         session.publish();
@@ -2780,6 +2783,7 @@ mod tests {
                 row("staged", true, false),
                 row("working", false, true),
             ],
+            ..Default::default()
         });
         let queued = |session: &RepositorySession| {
             session.index_all.as_ref().map(|requests| {
@@ -2815,6 +2819,7 @@ mod tests {
                 row("staged", true, false),
                 row("working", false, true),
             ],
+            ..Default::default()
         });
         session.act(RepositoryAction::IndexAll(IndexEdit::Unstage));
         assert_eq!(
@@ -2873,6 +2878,7 @@ mod tests {
                 }),
                 net: None,
             }],
+            ..Default::default()
         };
         session.accept_combined_status(status(false));
         session.act(RepositoryAction::IndexAll(IndexEdit::Stage));
@@ -2956,6 +2962,7 @@ mod tests {
                     working: Some(row(ChangeArea::Working)),
                     net: Some(net),
                 }],
+                ..Default::default()
             };
             let zero = DiffLineCounts {
                 additions: 0,
@@ -3398,6 +3405,7 @@ mod tests {
             repository_present: true,
             head: None,
             changes: vec![],
+            truncated: false,
         };
         session.observe_worktree(WorktreeWatchResult::Changed {
             cursor: cursor.clone(),

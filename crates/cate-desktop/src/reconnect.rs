@@ -1790,14 +1790,58 @@ impl LocalReconnectSession {
         Ok(target)
     }
 
+    /// Every page of the Changes list.
     pub async fn repository_combined_status(
         &mut self,
         request: &cate_protocol::repository_rpc::CombinedStatusRequest,
     ) -> Result<cate_protocol::repository_rpc::CombinedRepositoryStatus, DocumentTransportError>
     {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::CombinedStatus>(request)
-            .await
+        use cate_protocol::{RpcErrorCode, repository_rpc::CombinedStatus};
+
+        let mut attempts = 3;
+        'list: loop {
+            let mut request = request.clone();
+            let mut list = self
+                .session
+                .runtime_request::<CombinedStatus>(&request)
+                .await?;
+            while let Some(next) = list.next.take() {
+                // The runtime ends a page with one of its rows.
+                if list
+                    .rows
+                    .last()
+                    .is_some_and(|row| row.index_path > next.path)
+                    || request
+                        .after
+                        .as_ref()
+                        .is_some_and(|after| after.path >= next.path)
+                {
+                    return Err(DocumentTransportError::Controller(
+                        DocumentConnectionIssue::MalformedReply,
+                    ));
+                }
+                request.after = Some(next);
+                let page = self
+                    .session
+                    .runtime_request::<CombinedStatus>(&request)
+                    .await;
+                match page {
+                    Ok(page) => {
+                        list.rows.extend(page.rows);
+                        list.next = page.next;
+                    }
+                    // The list changed meanwhile.
+                    Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(
+                        error,
+                    ))) if error.code == RpcErrorCode::Conflict && attempts > 1 => {
+                        attempts -= 1;
+                        continue 'list;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            return Ok(list);
+        }
     }
 
     /// The prompt for reviewing the recorded edits of `request`'s scope;
@@ -1955,7 +1999,7 @@ impl LocalReconnectSession {
     pub async fn repository_changed_files(
         &mut self,
         comparison: &cate_protocol::repository_rpc::Comparison,
-    ) -> Result<Vec<cate_protocol::repository_rpc::ChangedFile>, DocumentTransportError> {
+    ) -> Result<cate_protocol::repository_rpc::ChangedFileList, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::ChangedFiles>(comparison)
             .await

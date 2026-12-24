@@ -14,7 +14,7 @@ use cate_protocol::{
 };
 use gix::{
     bstr::BStr,
-    diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics},
+    diff::blob::{Algorithm, Diff, InternedInput, diff_with_slider_heuristics},
     index::entry::{Mode, Stage},
     objs::{Kind, tree::EntryKind},
 };
@@ -372,7 +372,7 @@ pub(super) fn tree_side(
     Ok(capture_tree_side(repo, commit, path, MAX_DIFF_SIDE_BYTES)?.into_diff_side())
 }
 
-fn capture_tree_side(
+pub(super) fn capture_tree_side(
     repo: &gix::Repository,
     commit: &gix::Commit<'_>,
     path: &Path,
@@ -465,6 +465,13 @@ pub(super) enum CapturedSide {
 pub(super) type WorkingSide = CapturedSide;
 
 impl CapturedSide {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Bytes(bytes) => bytes.len(),
+            _ => 0,
+        }
+    }
+
     pub(super) fn into_diff_side(self) -> DiffSide {
         match self {
             Self::Bytes(bytes) => classify(bytes),
@@ -535,7 +542,7 @@ fn capture_stored(
     Ok(observed)
 }
 
-fn capture_working(
+pub(super) fn capture_working(
     directory: &ConfinedDirectory,
     path: &Path,
     max_bytes: usize,
@@ -578,7 +585,7 @@ pub(super) fn classify(bytes: Vec<u8>) -> DiffSide {
     text_or_binary(bytes)
 }
 
-fn text_or_binary(bytes: Vec<u8>) -> DiffSide {
+pub(super) fn text_or_binary(bytes: Vec<u8>) -> DiffSide {
     if bytes.contains(&0) {
         return DiffSide::Binary;
     }
@@ -596,9 +603,13 @@ fn diffable(side: &DiffSide) -> Option<&str> {
     }
 }
 
-pub(super) fn hunks(old: &DiffSide, new: &DiffSide) -> Option<Vec<DiffHunk>> {
+pub(super) fn line_diff(old: &DiffSide, new: &DiffSide) -> Option<Diff> {
     let input = InternedInput::new(diffable(old)?, diffable(new)?);
-    let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    Some(diff_with_slider_heuristics(Algorithm::Histogram, &input))
+}
+
+pub(super) fn hunks(old: &DiffSide, new: &DiffSide) -> Option<Vec<DiffHunk>> {
+    let diff = line_diff(old, new)?;
     let mut changes = Vec::new();
     for hunk in diff.hunks() {
         if changes.len() == MAX_DIFF_HUNKS {

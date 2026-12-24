@@ -465,6 +465,7 @@ mod tests {
                 repository_present: present,
                 head: None,
                 changes: Vec::new(),
+                truncated: false,
             },
             content: [fingerprint; 32],
         }
