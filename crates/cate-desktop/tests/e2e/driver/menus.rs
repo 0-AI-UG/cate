@@ -161,6 +161,7 @@ fn agents_menu_of_the_toolbar_is_used_by_pointer_and_keyboard() {
     let rest = |app: &mut App, at| app.mouse(MousePhase::Move, MouseButton::Left, at, 0);
     rest(&mut app, button);
     app.wait_active("AXMenuItem", "New Claude Code");
+    app.standing_still("AXMenu", "Start an agent");
     let agent = app.wait_element("AXMenuItem", "New Claude Code");
     let setup = app.wait_element("AXMenuItem", "Set up agents");
     assert_eq!(agent.y, setup.y, "the agents stand side by side");
@@ -182,7 +183,7 @@ fn agents_menu_of_the_toolbar_is_used_by_pointer_and_keyboard() {
     // It stays while the pointer is on it and goes when the pointer leaves.
     rest(&mut app, (button.0, button.1 - 300.0));
     rest(&mut app, button);
-    app.wait_element("AXMenuItem", "Set up agents");
+    app.standing_still("AXMenu", "Start an agent");
     rest(&mut app, setup.center());
     app.wait_active("AXMenuItem", "Set up agents");
     rest(&mut app, (button.0, button.1 - 300.0));
