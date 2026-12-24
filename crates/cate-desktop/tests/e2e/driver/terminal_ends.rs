@@ -1,7 +1,7 @@
 //! What a terminal does when its program ends or it starts again.
 
-use super::{App, MouseButton, MousePhase};
-use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+use super::{App, MouseButton, MousePhase, artifact};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 
 /// Like Electron: quitting an agent leaves a shell in its terminal.
 #[test]
@@ -16,15 +16,7 @@ fn a_terminal_takes_shell_commands_after_its_agent_quit() {
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
-    app.key("c");
-    let button = app.wait_element("AXButton", "Add Terminal").center();
-    app.wait_for("the agents over the toolbar", |app| {
-        app.mouse(MousePhase::Move, MouseButton::Left, button, 0);
-        std::thread::sleep(Duration::from_millis(300));
-        app.find("AXMenuItem", "New Claude Code")
-    });
-    app.wait_active("AXMenuItem", "New Claude Code");
-    app.key("enter");
+    start_claude(&mut app);
     let exists = |app: &mut App, file: &str| {
         app.wait_for(file, |_| home.join(file).exists().then_some(()));
     };
@@ -38,6 +30,87 @@ fn a_terminal_takes_shell_commands_after_its_agent_quit() {
         std::thread::sleep(Duration::from_millis(300));
         home.join("shell-ran").exists().then_some(())
     });
+}
+
+fn start_claude(app: &mut App) {
+    app.key("c");
+    let button = app.wait_element("AXButton", "Add Terminal").center();
+    app.wait_for("the agents over the toolbar", |app| {
+        app.mouse(MousePhase::Move, MouseButton::Left, button, 0);
+        std::thread::sleep(Duration::from_millis(300));
+        app.find("AXMenuItem", "New Claude Code")
+    });
+    app.wait_active("AXMenuItem", "New Claude Code");
+    app.key("enter");
+}
+
+/// Like Electron: the agent that ran when the engine died continues its
+/// session in its terminal, and takes what the person types.
+#[test]
+fn an_agent_continues_by_itself_after_the_engine_restarts() {
+    let mut app = App::start("agent-continues", &[], None);
+    let home = app.fixture.root().join("home");
+    let session = "341e6a85-2dd3-4f97-a0d8-8471ad223648";
+    let project = app.project();
+    let bucket = project
+        .to_str()
+        .unwrap()
+        .replace(|character: char| !character.is_ascii_alphanumeric(), "-");
+    let transcript = home.join(format!(".claude/projects/{bucket}/{session}.jsonl"));
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let user = serde_json::json!({
+        "type": "user", "sessionId": session, "cwd": project,
+        "uuid": "125a7d46-4cc0-4d64-a0d8-e341d229ac29", "parentUuid": null,
+        "message": {"role": "user", "content": "Keep the first prompt."}
+    });
+    fs::write(&transcript, format!("{user}\n")).unwrap();
+    for kind in ["SessionStart", "UserPromptSubmit"] {
+        let hook = serde_json::json!({
+            "hook_event_name": kind, "session_id": session,
+            "cwd": project, "transcript_path": transcript
+        });
+        fs::write(home.join(kind), hook.to_string()).unwrap();
+    }
+    let cli = Path::new(&artifact("CATE_E2E_ENGINE")).with_file_name("cate");
+    let claude = app.fixture.root().join("bin/claude");
+    fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\nif [ \"${{1-}}\" = --version ]; then exit 0; fi\n\
+             echo \"$*\" >> \"$HOME/starts\"\nif [ $# = 0 ]; then\n\
+             for hook in SessionStart UserPromptSubmit; do\n\
+             CATE_HOOK_PROVIDER=claude-code '{}' agent-hook < \"$HOME/$hook\"\ndone\nfi\n\
+             : > \"$HOME/ready-$#\"\nwhile IFS= read -r line; do echo \"$line\" >> \"$HOME/typed\"; done\n",
+            cli.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    start_claude(&mut app);
+    let runtime = app.fixture.root().to_owned();
+    app.wait_for("the session to be written down", |_| {
+        let found = std::process::Command::new("/usr/bin/find")
+            .arg(&runtime)
+            .args(["-name", "claude-resume.json"])
+            .output()
+            .unwrap();
+        (home.join("ready-0").exists() && !found.stdout.is_empty()).then_some(())
+    });
+
+    app.restart_engine();
+    app.wait_for("the agent to continue", |_| {
+        home.join("ready-2").exists().then_some(())
+    });
+    app.wait_for("the agent to take a line", |app| {
+        app.click("AXButton", "Focus terminal");
+        app.text("hello\n");
+        std::thread::sleep(Duration::from_millis(300));
+        home.join("typed").exists().then_some(())
+    });
+    assert_eq!(
+        fs::read_to_string(home.join("starts")).unwrap(),
+        format!("\n--resume {session}\n")
+    );
 }
 
 /// Like Electron: a fresh shell in the terminal's checkout. A running program

@@ -38,7 +38,8 @@ struct App {
     name: &'static str,
     driver: DriverClient,
     desktop: Child,
-    _engine: FixtureProcess,
+    engine: FixtureProcess,
+    serve: Command,
     fixture: TestRun,
 }
 
@@ -118,13 +119,7 @@ impl App {
         if let Some(script) = script {
             serve.args(["--shell-arg=-c", &format!("--shell-arg={script}")]);
         }
-        let mut engine = FixtureProcess::spawn(&mut serve).expect("launch the fixture engine");
-        tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap()
-            .block_on(engine.read_json(""))
-            .expect("fixture engine readiness");
+        let engine = start_engine(&mut serve);
 
         let mut launch = Command::new(env!("CARGO_BIN_EXE_cate-desktop-e2e"));
         launch.env_clear();
@@ -159,9 +154,16 @@ impl App {
             name,
             driver,
             desktop,
-            _engine: engine,
+            engine,
+            serve,
             fixture,
         }
+    }
+
+    /// Kills the engine and starts it again, as after a crash.
+    fn restart_engine(&mut self) {
+        self.engine.kill().unwrap();
+        self.engine = start_engine(&mut self.serve);
     }
 
     fn project(&self) -> PathBuf {
@@ -325,6 +327,17 @@ impl Drop for App {
             panic!("the desktop under test did not quit");
         }
     }
+}
+
+fn start_engine(serve: &mut Command) -> FixtureProcess {
+    let mut engine = FixtureProcess::spawn(serve).expect("launch the fixture engine");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(engine.read_json(""))
+        .expect("fixture engine readiness");
+    engine
 }
 
 fn unique(elements: &[Element], role: &str, label: &str) -> Option<Element> {

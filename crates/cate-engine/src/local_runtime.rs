@@ -372,7 +372,7 @@ impl LocalRuntime {
         }
         self.complete_explicit_start().await?;
         if let Some(terminals) = &self.terminals {
-            terminals.0.recover_agent_sources().await;
+            terminals.0.recover_agents().await;
         }
         let Self {
             document,

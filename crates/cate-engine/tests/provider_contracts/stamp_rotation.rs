@@ -171,8 +171,11 @@ async fn check_rotation(ends_old_session: bool, proves_new_session: bool) {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["transcript"]["session"], ROTATED);
     } else {
-        assert!(
-            !stamp.exists(),
+        // It had one while its first session ran.
+        let durable: Value = serde_json::from_slice(&fs::read(&stamp).unwrap()).unwrap();
+        assert_eq!(
+            durable["entries"],
+            serde_json::json!([]),
             "rotation kept a retired Claude resume stamp"
         );
     }

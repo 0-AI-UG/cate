@@ -50,7 +50,18 @@ pub(super) fn eligible(slot: &Slot) -> bool {
                     matches!(reply.outcome, rpc::LaunchOutcome::Started { .. })
                 })
         });
-    command
+    let resumed = slot
+        .continuation
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .is_some_and(|r| {
+            r.kind == Kind::ResumeAgent
+                && r.reply.as_ref().is_some_and(|reply| {
+                    matches!(reply.outcome, rpc::LaunchOutcome::Started { .. })
+                })
+        });
+    (command || resumed)
         && !slot
             .continuation
             .lock()

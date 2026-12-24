@@ -74,7 +74,7 @@ struct TranscriptProof {
 
 type DurableIdentity = ((u64, u64), std::time::SystemTime);
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AgentResumeEvidence {
     root: PathBuf,
@@ -86,6 +86,34 @@ pub(super) struct AgentResumeEvidence {
     digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pi_leaf: Option<String>,
+}
+
+/// Where the agent keeps its sessions: the folder, or for OpenCode the
+/// database, that its environment names, else its default below the home.
+fn agent_store(
+    provider: AgentProvider,
+    environment: &std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let named = |variable: &str| {
+        environment
+            .get(std::ffi::OsStr::new(variable))
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let (variable, default) = match provider {
+        AgentProvider::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude"),
+        AgentProvider::Codex => ("CODEX_HOME", ".codex"),
+        AgentProvider::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent"),
+        AgentProvider::OpenCode => ("OPENCODE_DB", ".local/share/opencode/opencode.db"),
+    };
+    named(variable)
+        .or_else(|| {
+            (provider == AgentProvider::OpenCode)
+                .then(|| named("XDG_DATA_HOME"))
+                .flatten()
+                .map(|data| data.join("opencode/opencode.db"))
+        })
+        .or_else(|| named("HOME").map(|home| home.join(default)))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -132,13 +160,12 @@ impl Transcript {
         spec: &super::TrustedProcessSpec,
         workspace: &Path,
     ) -> Option<Self> {
-        let (variable, store) = match provider {
-            AgentProvider::Codex => ("CODEX_HOME", "sessions"),
-            AgentProvider::ClaudeCode => ("CLAUDE_CONFIG_DIR", "projects"),
-            AgentProvider::OpenCode => ("OPENCODE_DB", ""),
-            AgentProvider::Pi => ("PI_CODING_AGENT_DIR", "sessions"),
+        let store = match provider {
+            AgentProvider::Codex | AgentProvider::Pi => "sessions",
+            AgentProvider::ClaudeCode => "projects",
+            AgentProvider::OpenCode => "",
         };
-        let home = Path::new(spec.environment.get(std::ffi::OsStr::new(variable))?);
+        let home = agent_store(provider, &spec.environment)?;
         if !home.is_absolute()
             || !home
                 .components()
@@ -613,6 +640,11 @@ impl Transcript {
                 self.pin_resume();
             }
         }
+        self.proven_evidence()
+    }
+
+    /// The evidence the hooks of an agent that still runs gave so far.
+    pub(super) fn proven_evidence(&self) -> Option<AgentResumeEvidence> {
         let proof = self.resume.as_ref()?;
         let source = self.source.as_ref()?;
         if self.provider == AgentProvider::Pi && source.pi_leaf == pi::Leaf::Latest {
@@ -656,13 +688,7 @@ impl Transcript {
     ) -> Option<Vec<std::ffi::OsString>> {
         let proof = self.resume.as_ref()?;
         let source = self.source.as_ref()?;
-        let variable = match self.provider {
-            AgentProvider::ClaudeCode => "CLAUDE_CONFIG_DIR",
-            AgentProvider::Codex => "CODEX_HOME",
-            AgentProvider::Pi => "PI_CODING_AGENT_DIR",
-            AgentProvider::OpenCode => "OPENCODE_DB",
-        };
-        let configured = Path::new(spec.environment.get(std::ffi::OsStr::new(variable))?);
+        let configured = agent_store(self.provider, &spec.environment)?;
         let matches_profile = match self.provider {
             AgentProvider::OpenCode => configured == self.root.join(&source.relative),
             AgentProvider::ClaudeCode => configured.join("projects") == self.root,

@@ -101,7 +101,8 @@ struct Slot {
     /// Created by `cate agent start`: only its agent may launch here, so a
     /// viewer's automatic shell start cannot take the new terminal first.
     agent_reserved: AtomicBool,
-    /// Undo brought the panel back and the agent that ran in it continues.
+    /// The panel came back, by Undo or with the runtime, and the agent that
+    /// ran in it continues.
     returning: AtomicBool,
     /// An agent's installer or sign-in, whose end Settings reads.
     setup: AtomicBool,
@@ -881,7 +882,8 @@ impl TerminalSessions {
         caller
     }
 
-    pub(crate) async fn recover_agent_sources(&self) {
+    /// `wait`: how long a checkout may take to be known.
+    pub(crate) async fn recover_agent_sources(&self, wait: std::time::Duration) {
         let Some((trust, profiles, slots)) = ({
             let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             state
@@ -913,6 +915,7 @@ impl TerminalSessions {
             return;
         }
         let mut callers = Vec::new();
+        let deadline = std::time::Instant::now() + wait;
         for slot in &slots {
             let idle = matches!(
                 *slot.status.lock().unwrap_or_else(|p| p.into_inner()),
@@ -921,7 +924,16 @@ impl TerminalSessions {
             if !idle {
                 continue;
             }
-            let Ok(binding) = self.bind_launch_worktree(slot).await else {
+            let binding = loop {
+                match self.bind_launch_worktree(slot).await {
+                    // Worktrees are read right after a start.
+                    Err(TerminalSessionError::Busy) if std::time::Instant::now() < deadline => {
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    binding => break binding,
+                }
+            };
+            let Ok(binding) = binding else {
                 continue;
             };
             let caller = self.durable_caller(slot, false).await;

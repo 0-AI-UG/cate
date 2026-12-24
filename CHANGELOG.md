@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- An agent that ran when the Rust runtime stopped, by an update, a restart or a crash, continues its session by itself: Claude Code, Codex, OpenCode and Pi.
+
 - A workspace of the Rust runtime can run 64 terminals at once instead of 8, and the desktop shows all of them.
 
 - In a terminal of the Rust desktop, a selection can reach beyond the screen: drag above or below the rows to scroll and select on, or press Cmd+A for everything. Scrolling keeps the selection.
