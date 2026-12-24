@@ -140,9 +140,9 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
 
         let profiles = PageConnectors::default();
         let nonce = [19; 32];
-        let first = profiles.lease(&profile, nonce).await.unwrap();
-        let mut survivor = profiles.lease(&profile, [20; 32]).await.unwrap();
-        let mut other_profile = profiles.lease(&neighbor, [21; 32]).await.unwrap();
+        let first = profiles.lease(&profile, nonce, false).await.unwrap();
+        let mut survivor = profiles.lease(&profile, [20; 32], false).await.unwrap();
+        let mut other_profile = profiles.lease(&neighbor, [21; 32], false).await.unwrap();
         assert_eq!(first.endpoint(), survivor.endpoint());
         assert_ne!(first.endpoint(), other_profile.endpoint());
 
@@ -177,7 +177,7 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         exchange(&mut page, &mut content, 41).await;
         exchange(&mut other_page, &mut other_content, 43).await;
 
-        let added_window = profiles.lease(&profile, [23; 32]).await.unwrap();
+        let added_window = profiles.lease(&profile, [23; 32], false).await.unwrap();
         assert_eq!(added_window.endpoint(), survivor.endpoint());
         let mut denied = connect_page(
             &added_window,
@@ -203,7 +203,7 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         assert_eq!(content.read(&mut [0]).await.unwrap(), 0);
         exchange(&mut other_page, &mut other_content, 47).await;
 
-        let mut replacement = profiles.lease(&profile, [22; 32]).await.unwrap();
+        let mut replacement = profiles.lease(&profile, [22; 32], false).await.unwrap();
         let mut stale = connect_page(
             &replacement,
             nonce,

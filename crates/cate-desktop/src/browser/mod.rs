@@ -1,3 +1,4 @@
+mod client_network;
 mod diagram;
 pub(crate) mod download_save;
 mod download_source;
@@ -474,11 +475,17 @@ pub(crate) struct BrowserHosts {
 
 impl BrowserHosts {
     /// Lease the profile's shared page connector for one window.
-    pub(crate) async fn lease_connector(&self, profile: &Path) -> io::Result<PageConnector> {
+    pub(crate) async fn lease_connector(
+        &self,
+        profile: &Path,
+        reaches_client_network: bool,
+    ) -> io::Result<PageConnector> {
         self.ensure_open()?;
         let mut nonce = [0; 32];
         cate_foundation::fill_random(&mut nonce)?;
-        self.connectors.lease(profile, nonce).await
+        self.connectors
+            .lease(profile, nonce, reaches_client_network)
+            .await
     }
 
     pub(crate) async fn open(&self, executable: &Path, directory: PathBuf) -> io::Result<u32> {

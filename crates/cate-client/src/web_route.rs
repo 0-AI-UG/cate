@@ -1,4 +1,5 @@
-//! Destination policy for the browser host's network connector.
+//! Where a page's connection goes: to the runtime's machine, to the client's
+//! own network, or nowhere.
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -10,7 +11,7 @@ const MAX_DNS_ADDRESSES: usize = 64;
 
 /// Where to open the connection for the original request URL.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Route<'url> {
+pub enum WebRoute<'url> {
     RuntimeLoopback(NonZeroU16),
     Resolve { host: &'url str, port: NonZeroU16 },
     Client(Vec<SocketAddr>),
@@ -26,24 +27,24 @@ pub enum Route<'url> {
 /// disappear when checking a truncated set.
 /// Keep the URL for HTTP authority and TLS identity. Apply this on each new
 /// connection, including redirect destinations.
-pub fn route<'url>(
+pub fn web_route<'url>(
     url: &'url Url,
     answers: Option<&[IpAddr]>,
     reaches_client_network: bool,
-) -> Route<'url> {
+) -> WebRoute<'url> {
     if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
-        return Route::Denied;
+        return WebRoute::Denied;
     }
     let Some(port) = url.port_or_known_default().and_then(NonZeroU16::new) else {
-        return Route::Denied;
+        return WebRoute::Denied;
     };
     let literal;
     let addresses = match url.host() {
-        Some(Host::Domain(host)) if is_localhost(host) => return Route::RuntimeLoopback(port),
+        Some(Host::Domain(host)) if is_localhost(host) => return WebRoute::RuntimeLoopback(port),
         Some(Host::Domain(host)) => match answers {
             Some(addresses) if addresses.len() <= MAX_DNS_ADDRESSES => addresses,
-            Some(_) => return Route::Denied,
-            None => return Route::Resolve { host, port },
+            Some(_) => return WebRoute::Denied,
+            None => return WebRoute::Resolve { host, port },
         },
         Some(Host::Ipv4(address)) => {
             literal = IpAddr::V4(address);
@@ -53,7 +54,7 @@ pub fn route<'url>(
             literal = IpAddr::V6(address);
             std::slice::from_ref(&literal)
         }
-        None => return Route::Denied,
+        None => return WebRoute::Denied,
     };
 
     let normalized = addresses.iter().map(IpAddr::to_canonical);
@@ -63,16 +64,16 @@ pub fn route<'url>(
         .clone()
         .any(|address| address.is_loopback() || address.is_unspecified())
     {
-        return Route::RuntimeLoopback(port);
+        return WebRoute::RuntimeLoopback(port);
     }
     let permitted: Vec<_> = normalized
         .filter(|address| reaches_client_network || !is_client_private(*address))
         .map(|address| SocketAddr::new(address, port.get()))
         .collect();
     if permitted.is_empty() {
-        Route::Denied
+        WebRoute::Denied
     } else {
-        Route::Client(permitted)
+        WebRoute::Client(permitted)
     }
 }
 
@@ -106,7 +107,7 @@ fn is_client_private(address: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{WebRoute as Route, web_route as route, *};
 
     #[test]
     fn normalized_web_destinations_keep_their_origin_and_port() {

@@ -185,6 +185,9 @@ pub(super) fn run_helper() -> Option<std::process::ExitCode> {
 
 /// Runs the app. `started` gets it before any window opens.
 pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Result<()> {
+    if let Err(error) = cate_foundation::raise_open_files() {
+        eprintln!("cate-desktop: the open file limit stays low: {error}");
+    }
     let executable = std::env::current_exe()?;
     let app_lease = cate_foundation::managed_app_launch(&executable)?;
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();

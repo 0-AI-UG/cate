@@ -23,10 +23,8 @@ async fn assert_private_routes_denied(connector: &mut PageConnector, nonce: &[u8
         for (scheme, destination) in [
             (1, "192.168.1.1"),
             (3, "192.168.1.1"),
+            (2, "169.254.169.254"),
             (1, "[fd00::1]"),
-            (2, "lan.test"),
-            (2, "example.test"),
-            (2, "intranet.test"),
         ] {
             let mut socket = TcpStream::connect(connector.endpoint()).await.unwrap();
             socket
@@ -52,7 +50,7 @@ async fn private_browser_destinations_are_denied_before_the_workspace_can_open_a
     let mut connector = PageConnector::bind((Ipv4Addr::LOCALHOST, 0).into(), nonce)
         .await
         .unwrap();
-    // Send literal addresses and synthetic hostnames only to the private connector.
+    // Names are left out: this connector would ask a real name server.
     assert_private_routes_denied(&mut connector, &nonce).await;
 
     timeout(Duration::from_secs(3), async {

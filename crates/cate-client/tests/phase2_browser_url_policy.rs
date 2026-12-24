@@ -1,4 +1,4 @@
-use cate_browser::routing::{Route, route};
+use cate_client::{WebRoute as Route, web_route as route};
 use std::num::NonZeroU16;
 use url::Url;
 

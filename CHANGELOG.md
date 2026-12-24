@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The Rust desktop's Browser opens public websites, with their redirects, web sockets and files from other hosts. `localhost` stays the machine of the workspace. Private addresses of this Mac's network open only in a workspace on this Mac.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
 - The Rust desktop shows a wallpaper behind the canvas: choose Headland, Mesa, Delta, Tarn, Hillside or an own image in Settings > Appearance. Of an own image Cate keeps a private copy. The picture stays still while the canvas pans and zooms, and all windows share one decoded copy.

@@ -1259,9 +1259,8 @@
             "line": 57,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_browser_public_sites.rs",
-          "test": "protected_browser_can_authorize_the_public_https_destination",
-          "gap": "public-browser-https-admission"
+          "path": "crates/cate-desktop/tests/e2e/driver/public.rs",
+          "test": "a_public_site_loads_with_its_redirects_other_hosts_and_web_sockets"
         }
       ],
       "targets": [],
@@ -15043,7 +15042,7 @@
             "line": 84,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "normalized_loopback_hosts_route_to_the_runtime_service_at_the_selected_port"
         },
         {
@@ -15235,7 +15234,7 @@
             "line": 19,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -15243,7 +15242,7 @@
             "line": 61,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -15251,7 +15250,7 @@
             "line": 136,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -15259,7 +15258,7 @@
             "line": 146,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_browser_url_policy.rs",
+          "path": "crates/cate-client/tests/phase2_browser_url_policy.rs",
           "test": "local_and_remote_file_authorities_cannot_be_routed_as_web_requests"
         },
         {
@@ -37593,7 +37592,7 @@
             "line": 5,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
           "test": "browser_default_routing_consumes_the_native_system_proxy_selection",
           "gap": "browser-system-proxy-policy"
         },
@@ -37602,7 +37601,7 @@
             "line": 9,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
           "test": "browser_routes_fixed_socks_and_per_scheme_proxies_with_host_and_cidr_bypasses",
           "gap": "browser-fixed-proxy-and-bypass-policy"
         },
@@ -37611,7 +37610,7 @@
             "line": 18,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
           "test": "browser_applies_native_pac_proxy_and_direct_results",
           "gap": "browser-pac-proxy-policy"
         },
@@ -37620,7 +37619,7 @@
             "line": 27,
             "column": 3
           },
-          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "path": "crates/cate-desktop/tests/phase2_desktop_browser_proxy_routes.rs",
           "test": "browser_proxy_userinfo_stays_out_of_the_dial_authority",
           "gap": "browser-proxy-userinfo-scoped-endpoint"
         },
@@ -38404,7 +38403,7 @@
             "line": 285,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "normalized_web_destinations_keep_their_origin_and_port"
         },
         {
@@ -38412,7 +38411,7 @@
             "line": 285,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "an_exact_domain_requires_current_answers_and_loopback_wins"
         },
         {
@@ -38420,7 +38419,7 @@
             "line": 291,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "client_fallback_only_receives_pinned_permitted_addresses"
         },
         {
@@ -38428,7 +38427,7 @@
             "line": 291,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
         },
         {
@@ -38436,7 +38435,7 @@
             "line": 300,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "client_fallback_only_receives_pinned_permitted_addresses"
         },
         {
@@ -38500,7 +38499,7 @@
             "line": 178,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "an_exact_domain_requires_current_answers_and_loopback_wins"
         },
         {
@@ -38508,7 +38507,7 @@
             "line": 276,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "normalized_web_destinations_keep_their_origin_and_port"
         },
         {
@@ -38524,7 +38523,7 @@
             "line": 169,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "a_non_loopback_request_keeps_its_http_authority_and_pins_the_checked_address"
         },
         {
@@ -39764,7 +39763,7 @@
             "line": 94,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
         },
         {
@@ -39780,7 +39779,7 @@
             "line": 52,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
         }
       ],
@@ -59969,7 +59968,7 @@
             "line": 44,
             "column": 3
           },
-          "path": "crates/cate-browser/src/routing.rs",
+          "path": "crates/cate-client/src/web_route.rs",
           "test": "only_loopback_web_urls_select_a_runtime_port"
         },
         {

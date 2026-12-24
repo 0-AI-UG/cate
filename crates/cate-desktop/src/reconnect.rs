@@ -412,6 +412,11 @@ impl LocalReconnectSession {
         dial.complete(opening);
     }
 
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) fn runs_on_this_machine(&self) -> bool {
+        matches!(self.endpoint, WorkspaceEndpoint::Local(_))
+    }
+
     pub(crate) fn identity(&self) -> &Arc<()> {
         &self.identity
     }

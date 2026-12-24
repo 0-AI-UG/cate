@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 
-use cate_browser::routing::{Route, route};
+use cate_client::{WebRoute as Route, web_route as route};
 use cate_foundation::fill_random;
 use std::{
     fs,

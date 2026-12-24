@@ -241,6 +241,9 @@ fn main() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 };
+                if let Err(error) = cate_foundation::raise_open_files() {
+                    eprintln!("cate-browser-host: the open file limit stays low: {error}");
+                }
                 surfaces = SurfaceMode::Pages(endpoint);
                 continue;
             }
