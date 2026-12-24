@@ -5,6 +5,7 @@
 #include "signing.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <mach/mach.h>
 #include <signal.h>
 #include <spawn.h>
@@ -112,6 +113,56 @@ static int private_profile(const char *path) {
     close(fd);
     errno = EACCES;
     return -1;
+}
+
+// Everything a browser host can reach. It has the system, installed fonts, its
+// own program and resources, its profile and its private connector. It cannot
+// read the person's files, start another program or open another connection.
+static const char hostPolicy[] =
+    "(version 1)\n"
+    "(deny default)\n"
+    "(import \"system.sb\")\n"
+    "(allow process-exec file-read* (literal (param \"HOST\")))\n"
+    "(allow file-read* (subpath \"/Library/Fonts\"))\n"
+    "(allow mach-lookup (global-name \"com.apple.fonts\")"
+    " (global-name \"com.apple.FontObjectsServer\"))\n"
+    "(allow iokit-open (iokit-user-client-class \"IOSurfaceRootUserClient\"))\n"
+    "(allow file-read-metadata (path-ancestors (param \"HOST\"))"
+    " (path-ancestors (param \"PROFILE\")))\n"
+    "(allow file-read* file-write* (subpath (param \"PROFILE\")))\n"
+    "(if (param \"PDF\") (allow file-read* (subpath (param \"PDF\"))))\n"
+    "(if (param \"PDF\") (allow file-read-metadata (path-ancestors (param \"PDF\"))))\n"
+    "(if (param \"DIAGRAMS\") (allow file-read* (subpath (param \"DIAGRAMS\"))))\n"
+    "(if (param \"DIAGRAMS\")"
+    " (allow file-read-metadata (path-ancestors (param \"DIAGRAMS\"))))\n"
+    "(if (param \"PORT\") (allow network-outbound"
+    " (remote tcp (string-append \"localhost:\" (param \"PORT\")))))\n";
+
+// The sandbox compares resolved paths.
+static NSString *resolved_parameter(const char *name, const char *path) {
+    char resolved[PATH_MAX];
+    if (!realpath(path, resolved)) return nil;
+    NSString *text = [NSString stringWithUTF8String:resolved];
+    return text ? [NSString stringWithFormat:@"%s=%@", name, text] : nil;
+}
+
+// The command that starts a host inside its sandbox, or nil for a missing path.
+static NSArray<NSString *> *confined_command(NSString *host, const char *profile, const char *pdf,
+                                             const char *diagrams, uint16_t port) {
+    NSMutableArray<NSString *> *command = [@[@"/usr/bin/sandbox-exec"] mutableCopy];
+    const char *paths[][2] = {
+        {"HOST", host.fileSystemRepresentation}, {"PROFILE", profile}, {"PDF", pdf},
+        {"DIAGRAMS", diagrams},
+    };
+    for (size_t index = 0; index < sizeof(paths) / sizeof(paths[0]); index++) {
+        if (!paths[index][1]) continue;
+        NSString *parameter = resolved_parameter(paths[index][0], paths[index][1]);
+        if (!parameter) return nil;
+        [command addObjectsFromArray:@[@"-D", parameter]];
+    }
+    if (port) [command addObjectsFromArray:@[@"-D", [NSString stringWithFormat:@"PORT=%u", port]]];
+    [command addObjectsFromArray:@[@"-p", @(hostPolicy), host]];
+    return command;
 }
 
 static void close_pair(int fds[2]) {
@@ -323,10 +374,14 @@ static int launch_child(char *const arguments[], int profile, int childInput, in
     if (!result) result = make_pipe(output);
     if (!result) result = make_pipe(diagnostics);
     if (!result) {
-        char *arguments[9] = {
-            (char *)browserHost.fileSystemRepresentation, "--profile", (char *)profilePath,
-        };
-        size_t argc = 3;
+        NSArray<NSString *> *confined = confined_command(
+            browserHost, profilePath, pdf, diagrams,
+            surfaceProbe ? (uint16_t)xpc_dictionary_get_uint64(request, "dial-port") : 0);
+        char *arguments[24] = {NULL};
+        size_t argc = 0;
+        for (NSString *argument in confined) arguments[argc++] = (char *)argument.UTF8String;
+        arguments[argc++] = "--profile";
+        arguments[argc++] = (char *)profilePath;
         if (pdf) {
             arguments[argc++] = "--pdf-assets";
             arguments[argc++] = (char *)pdf;
@@ -337,7 +392,7 @@ static int launch_child(char *const arguments[], int profile, int childInput, in
         }
         if (surfaceProbe) arguments[argc] = "--page-surfaces";
         PageDialEnvironment environment = {0};
-        result = dial_environment(request, surfaceProbe, &environment);
+        result = confined ? dial_environment(request, surfaceProbe, &environment) : ENOENT;
         if (!result) {
             result = launch_child(arguments, profile, input[0], output[1], diagnostics[1],
                                   endpoint, environment.entries, &_pid);

@@ -8,7 +8,13 @@ use super::{App, artifact};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use certificates::{Certificates, Kind};
 use serde_json::json;
-use std::{fs, io::Write, os::unix::fs::DirBuilderExt, path::PathBuf, time::Instant};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 use web::{Answer, Request, Web};
 
 /// What a terminal runs: it reads the page as an agent does, when asked.
@@ -23,6 +29,17 @@ struct Public {
     app: App,
     web: Web,
     heard: Vec<String>,
+}
+
+/// What a page host built for tests tries once, before it opens a page.
+fn reach(root: &Path, port: u16) -> String {
+    let home = root.join("home");
+    fs::write(home.join("secret"), "private").unwrap();
+    let home = home.display();
+    format!(
+        "read {home}/secret\nlist {home}\nwrite {home}/written\nrun /usr/bin/true\n\
+         connect 127.0.0.1:{port}\nsocket /var/run/mDNSResponder\n"
+    )
 }
 
 impl Drop for Public {
@@ -90,6 +107,7 @@ impl Public {
                     .create(&profile)
                     .unwrap();
                 fs::copy(certificates.authority(), profile.join("test-authority.pem")).unwrap();
+                fs::write(profile.join("test-reach"), reach(root, web.port())).unwrap();
             },
         );
         let web = web.unwrap();
@@ -381,7 +399,16 @@ fn the_proxy_from_settings_carries_every_page() {
                 .then_some(())
         });
         public.app.key("escape");
+        public.app.wait_for("Settings to close", |app| {
+            app.find("AXTextField", "Proxy").is_none().then_some(())
+        });
         public.app.click("AXTextField", "Web address");
+        public
+            .app
+            .wait_for("the address to take the keyboard", |app| {
+                app.find("AXTextField", "Web address")
+                    .filter(|address| address.focused)
+            });
     };
 
     set(&mut public, "https://name:word@proxy.example:3128");
@@ -405,4 +432,35 @@ fn the_proxy_from_settings_carries_every_page() {
     public.app.wait_element("AXButton", "Behind the proxy");
     let log = fs::read_to_string(public.app.fixture.root().join("desktop.log")).unwrap();
     assert!(!log.contains("word") && !log.contains(LOGIN), "{log}");
+}
+
+#[test]
+fn a_page_host_reaches_no_files_programs_or_other_connections() {
+    let mut public = Public::open("public-confined", &[("shop.example", Kind::Good)], |_| {
+        Answer::Page(
+            "<title>Shop</title><p style='font: 20px Helvetica'>Text</p><script>
+            const keep = indexedDB.open('kept');
+            keep.onsuccess = () => say('stored');
+            keep.onerror = () => say('not stored');
+            </script>"
+                .into(),
+        )
+    });
+    public.go_to("https://shop.example/");
+    // Its own profile and its connector still work.
+    public.hear("stored");
+    public.app.wait_element("AXButton", "Shop");
+    let browser = public.app.fixture.root().join("device/browser");
+    let reached = fs::read_dir(browser)
+        .unwrap()
+        .find_map(|profile| fs::read_to_string(profile.unwrap().path().join("test-reached")).ok())
+        .expect("what the page host reached");
+    assert_eq!(reached.lines().count(), 6, "{reached}");
+    assert!(
+        reached
+            .lines()
+            .all(|line| line.ends_with(": PermissionDenied")),
+        "{reached}"
+    );
+    assert!(!public.app.fixture.root().join("home/written").exists());
 }

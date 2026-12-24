@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The Rust desktop's Browser opens public websites, with their redirects, web sockets and files from other hosts. `localhost` stays the machine of the workspace. Private addresses of this Mac's network open only in a workspace on this Mac.
 - A site whose certificate has expired, belongs to another site or comes from an unknown authority does not open in the Rust desktop's Browser. The page says which it is.
 - Websites in the Rust desktop's Browser cannot lead a page to files of this Mac, and get no camera, microphone, location, clipboard or notifications.
+- On macOS the process that draws websites in the Rust desktop's Browser is confined: it cannot read files of this Mac outside of its own profile, start programs or open connections of its own.
 - Settings > Browser in the Rust desktop has the proxy setting: HTTP and HTTPS proxies with or without a login, SOCKS proxies, proxy scripts and a bypass list. Without one the Browser follows the proxy of the system. Workspaces on other machines take HTTP proxies only.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
