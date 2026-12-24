@@ -284,8 +284,9 @@ impl RepositorySnapshot {
     /// so a press is never dropped silently. A fresh raw inventory is enough:
     /// each row is prepared against the live index when the run applies it.
     pub(super) fn index_all_available(&self, edit: IndexEdit) -> bool {
+        // The rows stay while they are read again, and each is prepared
+        // against the index as it then is.
         self.index_all.is_none()
-            && self.inventory_ready
             && !self.ignore_whitespace
             && self.sources.is_none()
             && self.error.is_none()

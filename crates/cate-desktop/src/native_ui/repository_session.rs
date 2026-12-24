@@ -2591,6 +2591,8 @@ mod tests {
             ],
             ..Default::default()
         });
+        // Also while the rows are read again.
+        assert!(session.invalidate_combined());
         session.act(RepositoryAction::IndexAll(IndexEdit::Unstage));
         assert_eq!(
             queued(&session),
