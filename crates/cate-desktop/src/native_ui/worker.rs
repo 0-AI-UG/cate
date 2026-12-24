@@ -245,7 +245,7 @@ pub(super) enum Request {
     ToggleCanvasPlacementPicker,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
     /// Uses a copy of this image behind the canvases, or none.
-    SetCanvasWallpaper(Option<PathBuf>),
+    SetCanvasWallpaper(Option<cate_desktop::CanvasWallpaper>),
     ToggleWarnBeforeQuit,
     ChangeNotificationPreference(NotificationPreferenceChange),
     /// Persist this device's theme choice (the view already shows it).
@@ -683,7 +683,7 @@ pub(super) struct Snapshot {
     pub canvas_placement_picker: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
-    pub canvas_wallpaper: Option<PathBuf>,
+    pub canvas_wallpaper: Option<cate_desktop::CanvasWallpaper>,
     /// Settings › General's "Warn before quit".
     pub warn_before_quit: bool,
     pub notification_settings: Option<NotificationSettings>,
@@ -1383,8 +1383,8 @@ impl Owner {
                             .send_modify(|snapshot| snapshot.notice = notice);
                         continue;
                     }
-                    Request::SetCanvasWallpaper(source) => {
-                        let notice = self.set_canvas_wallpaper(workspaces, source).await;
+                    Request::SetCanvasWallpaper(wallpaper) => {
+                        let notice = self.set_canvas_wallpaper(workspaces, wallpaper).await;
                         self.updates
                             .send_modify(|snapshot| snapshot.notice = notice);
                         continue;
@@ -3163,8 +3163,8 @@ impl Owner {
                 Some(Request::SetCanvasGridStyle(style)) => {
                     notice = self.set_canvas_grid_style(workspaces, style).await;
                 }
-                Some(Request::SetCanvasWallpaper(source)) => {
-                    notice = self.set_canvas_wallpaper(workspaces, source).await;
+                Some(Request::SetCanvasWallpaper(wallpaper)) => {
+                    notice = self.set_canvas_wallpaper(workspaces, wallpaper).await;
                 }
                 Some(Request::ToggleWarnBeforeQuit) => {
                     notice = self.toggle_warn_before_quit(workspaces).await;
@@ -4311,9 +4311,9 @@ impl Owner {
     async fn set_canvas_wallpaper(
         &self,
         workspaces: &DesktopWorkspaces,
-        source: Option<PathBuf>,
+        wallpaper: Option<cate_desktop::CanvasWallpaper>,
     ) -> Option<String> {
-        match workspaces.set_canvas_wallpaper(source).await {
+        match workspaces.set_canvas_wallpaper(wallpaper).await {
             Ok(wallpaper) => {
                 self.updates
                     .send_modify(|snapshot| snapshot.canvas_wallpaper = wallpaper);

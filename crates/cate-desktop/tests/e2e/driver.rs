@@ -22,6 +22,7 @@ mod terminal_fit;
 mod terminal_many;
 mod terminal_selection;
 mod text_menu;
+mod wallpaper;
 mod windows;
 
 use super::artifact;
@@ -46,6 +47,7 @@ struct App {
     desktop: Child,
     engine: FixtureProcess,
     serve: Command,
+    trusted: bool,
     fixture: TestRun,
 }
 
@@ -127,41 +129,14 @@ impl App {
         }
         let engine = start_engine(&mut serve);
 
-        let mut launch = Command::new(env!("CARGO_BIN_EXE_cate-desktop-e2e"));
-        launch.env_clear();
-        let listener = DriverListener::bind(root, &mut launch).unwrap();
-        // Development control ends the app when its input closes, also when
-        // this test dies, and trusts only a project inside the data root.
-        launch
-            .env("CATE_DESKTOP_DATA_ROOT", root)
-            .env("CATE_DESKTOP_DEV_CONTROL", "1")
-            .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
-            .env("CATE_DESKTOP_RELEASE_KEY", root.join("engine-release.spki"))
-            .arg("--workspace")
-            .arg(&project)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(fs::File::create(root.join("desktop.log")).unwrap())
-            .process_group(0);
-        if trusted {
-            launch.env("CATE_DESKTOP_DEV_TRUST", "1");
-        }
-        let mut desktop = launch.spawn().expect("launch the desktop under test");
-        let driver = match listener.accept(&mut desktop) {
-            Ok(driver) => driver,
-            Err(error) => {
-                let _ = desktop.kill();
-                let _ = desktop.wait();
-                let log = fs::read_to_string(root.join("desktop.log")).unwrap_or_default();
-                panic!("the desktop did not start its driver: {error}\n{log}");
-            }
-        };
+        let (driver, desktop) = start_desktop(root, trusted);
         Self {
             name,
             driver,
             desktop,
             engine,
             serve,
+            trusted,
             fixture,
         }
     }
@@ -170,6 +145,17 @@ impl App {
     fn restart_engine(&mut self) {
         self.engine.kill().unwrap();
         self.engine = start_engine(&mut self.serve);
+    }
+
+    /// Quits the app and starts it again on the same device.
+    fn restart_desktop(&mut self) {
+        // Closing the input asks the app to quit.
+        drop(self.desktop.stdin.take());
+        self.wait_for("the desktop to quit", |app| {
+            app.desktop.try_wait().unwrap().map(drop)
+        });
+        (self.driver, self.desktop) = start_desktop(self.fixture.root(), self.trusted);
+        self.wait_element("AXButton", "Settings");
     }
 
     fn project(&self) -> PathBuf {
@@ -354,6 +340,40 @@ impl Drop for App {
             panic!("the desktop under test did not quit");
         }
     }
+}
+
+/// Launches the app on the device and workspace below `root`.
+fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
+    let mut launch = Command::new(env!("CARGO_BIN_EXE_cate-desktop-e2e"));
+    launch.env_clear();
+    let listener = DriverListener::bind(root, &mut launch).unwrap();
+    // Development control ends the app when its input closes, also when
+    // this test dies, and trusts only a project inside the data root.
+    launch
+        .env("CATE_DESKTOP_DATA_ROOT", root)
+        .env("CATE_DESKTOP_DEV_CONTROL", "1")
+        .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
+        .env("CATE_DESKTOP_RELEASE_KEY", root.join("engine-release.spki"))
+        .arg("--workspace")
+        .arg(root.join("project"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(root.join("desktop.log")).unwrap())
+        .process_group(0);
+    if trusted {
+        launch.env("CATE_DESKTOP_DEV_TRUST", "1");
+    }
+    let mut desktop = launch.spawn().expect("launch the desktop under test");
+    let driver = match listener.accept(&mut desktop) {
+        Ok(driver) => driver,
+        Err(error) => {
+            let _ = desktop.kill();
+            let _ = desktop.wait();
+            let log = fs::read_to_string(root.join("desktop.log")).unwrap_or_default();
+            panic!("the desktop did not start its driver: {error}\n{log}");
+        }
+    };
+    (driver, desktop)
 }
 
 fn start_engine(serve: &mut Command) -> FixtureProcess {

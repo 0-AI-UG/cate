@@ -4,7 +4,7 @@ mod ui_state;
 pub use ui_state::DesktopUiState;
 mod canvas_preferences;
 mod canvas_wallpaper;
-pub use canvas_preferences::CanvasGridStyle;
+pub use canvas_preferences::{CanvasGridStyle, CanvasWallpaper};
 mod editor_preferences;
 mod general_preferences;
 pub use editor_preferences::{EDITOR_FONT_SIZES, EditorPreferences};

@@ -12,6 +12,7 @@ mod capture;
 mod colors;
 mod emulation;
 mod input;
+mod pictures;
 
 pub(super) use colors::attach;
 
@@ -119,6 +120,9 @@ fn answer(request: DriverRequest) -> Answer {
         } => find(window)
             .and_then(|window| colors::drawn(&window, (x, y), (width, height)))
             .map(DriverReply::Colors),
+        DriverRequest::Pictures { window } => find(window)
+            .and_then(|window| pictures::drawn(&window))
+            .map(DriverReply::Pictures),
         DriverRequest::Capture { window } => {
             return match find(window).and_then(|window| capture::png(&window)) {
                 Ok(png) => (DriverReply::Image, Some(png)),

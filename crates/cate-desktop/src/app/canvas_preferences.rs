@@ -16,6 +16,18 @@ pub enum CanvasGridStyle {
     None,
 }
 
+const BUILTIN_PREFIX: &str = "builtin:";
+
+/// The picture behind this device's canvases.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanvasWallpaper {
+    /// One that ships with Cate, by its stable id. An id this version does not
+    /// know shows no wallpaper.
+    Builtin(String),
+    /// An own image: the file to copy when set, then the managed copy.
+    Own(PathBuf),
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 struct CanvasPreferences {
@@ -23,7 +35,7 @@ struct CanvasPreferences {
     /// Legacy `placementPicker`: new panels wait for a picked spot.
     placement_picker: bool,
     grid_style: CanvasGridStyle,
-    /// The managed copy of the canvas wallpaper, by name.
+    /// `builtin:<id>`, or the name of the managed copy of an own image.
     #[serde(skip_serializing_if = "Option::is_none")]
     wallpaper: Option<String>,
 }
@@ -66,25 +78,33 @@ pub(super) fn set_grid_style(directory: &Path, style: CanvasGridStyle) -> io::Re
     edit(directory, |preferences| preferences.grid_style = style)
 }
 
-/// The image file behind this device's canvases.
-pub(super) fn wallpaper(directory: &Path) -> io::Result<Option<PathBuf>> {
-    let name = load(directory)?.wallpaper;
-    Ok(name.and_then(|name| canvas_wallpaper::path(directory, &name)))
+pub(super) fn wallpaper(directory: &Path) -> io::Result<Option<CanvasWallpaper>> {
+    let stored = load(directory)?.wallpaper;
+    Ok(stored.and_then(|value| named(directory, &value)))
 }
 
-/// Uses a copy of the image at `source`, or none. Earlier copies go.
+fn named(directory: &Path, value: &str) -> Option<CanvasWallpaper> {
+    match value.strip_prefix(BUILTIN_PREFIX) {
+        Some(id) => Some(CanvasWallpaper::Builtin(id.into())),
+        None => canvas_wallpaper::path(directory, value).map(CanvasWallpaper::Own),
+    }
+}
+
+/// Uses this wallpaper, an own image as a copy. Earlier copies go.
 pub(super) fn set_wallpaper(
     directory: &Path,
-    source: Option<&Path>,
-) -> io::Result<Option<PathBuf>> {
-    let name = source
-        .map(|source| canvas_wallpaper::import(directory, source))
-        .transpose()?;
+    wallpaper: Option<&CanvasWallpaper>,
+) -> io::Result<Option<CanvasWallpaper>> {
+    let value = match wallpaper {
+        None => None,
+        Some(CanvasWallpaper::Builtin(id)) => Some(format!("{BUILTIN_PREFIX}{id}")),
+        Some(CanvasWallpaper::Own(source)) => Some(canvas_wallpaper::import(directory, source)?),
+    };
     edit(directory, |preferences| {
-        preferences.wallpaper.clone_from(&name);
+        preferences.wallpaper.clone_from(&value);
     })?;
-    canvas_wallpaper::prune(directory, name.as_deref());
-    Ok(name.and_then(|name| canvas_wallpaper::path(directory, &name)))
+    canvas_wallpaper::prune(directory, value.as_deref());
+    Ok(value.and_then(|value| named(directory, &value)))
 }
 
 pub(super) fn toggle_snapping(directory: &Path) -> io::Result<bool> {
@@ -197,26 +217,42 @@ mod tests {
         };
         assert_eq!(wallpaper(&device).unwrap(), None);
         let hill = source("Hill.PNG", b"hill");
-        let copy = set_wallpaper(&device, Some(&hill)).unwrap().unwrap();
+        let own = |source| set_wallpaper(&device, Some(&CanvasWallpaper::Own(source)));
+        let shown = || match wallpaper(&device).unwrap() {
+            Some(CanvasWallpaper::Own(copy)) => copy,
+            other => panic!("{other:?}"),
+        };
+        own(hill.clone()).unwrap();
+        let copy = shown();
         fs::remove_file(&hill).unwrap();
         assert_eq!(fs::read(&copy).unwrap(), b"hill");
         assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(wallpaper(&device).unwrap(), Some(copy.clone()));
 
         // A refused image leaves the wallpaper alone.
-        assert!(set_wallpaper(&device, Some(&source("notes.txt", b"text"))).is_err());
-        assert!(set_wallpaper(&device, Some(&root.join("missing.png"))).is_err());
-        assert_eq!(wallpaper(&device).unwrap(), Some(copy.clone()));
+        assert!(own(source("notes.txt", b"text")).is_err());
+        assert!(own(root.join("missing.png")).is_err());
+        assert_eq!(shown(), copy);
         assert!(copy.exists());
 
-        let lake = set_wallpaper(&device, Some(&source("lake.webp", b"lake")));
-        let lake = lake.unwrap().unwrap();
+        own(source("lake.webp", b"lake")).unwrap();
+        let lake = shown();
         assert!(lake.exists() && !copy.exists());
+        own(source("same.webp", b"lake")).unwrap();
+        assert_eq!(shown(), lake);
         assert!(toggle_snapping(&device).unwrap());
-        assert_eq!(wallpaper(&device).unwrap(), Some(lake.clone()));
+        assert_eq!(shown(), lake);
         assert_eq!(set_wallpaper(&device, None).unwrap(), None);
         assert_eq!(wallpaper(&device).unwrap(), None);
         assert!(!lake.exists());
+
+        // One that ships with Cate is stored by its id and takes the copy away.
+        own(source("lake.webp", b"lake")).unwrap();
+        let mesa = Some(CanvasWallpaper::Builtin("mesa".into()));
+        assert_eq!(set_wallpaper(&device, mesa.as_ref()).unwrap(), mesa);
+        assert_eq!(wallpaper(&device).unwrap(), mesa);
+        assert!(!lake.exists());
+        let stored = fs::read_to_string(device.join("canvas-settings.json")).unwrap();
+        assert!(stored.contains(r#""builtin:mesa""#), "{stored}");
     }
 
     #[test]

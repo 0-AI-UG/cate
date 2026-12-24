@@ -88,10 +88,25 @@ pub enum DriverRequest {
         width: f64,
         height: f64,
     },
+    /// The pictures drawn in the window, back to front.
+    Pictures {
+        window: isize,
+    },
     /// A PNG of the window as the compositor holds it.
     Capture {
         window: isize,
     },
+}
+
+/// Where a picture is drawn, in points from the top left of the window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrawnPicture {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Width and height of the shown part of the picture itself.
+    pub pixels: (i32, i32),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -135,6 +150,7 @@ pub enum DriverReply {
     Elements(Vec<Element>),
     /// Each color once, as `#rrggbbaa`.
     Colors(Vec<String>),
+    Pictures(Vec<DrawnPicture>),
     /// The PNG follows as one raw frame.
     Image,
     Failed(String),
@@ -210,7 +226,12 @@ impl DriverListener {
         let mut bytes = [0; 16];
         cate_foundation::fill_random(&mut bytes)?;
         let nonce = u128::from_be_bytes(bytes);
-        let listener = UnixListener::bind(fixture.join(SOCKET))?;
+        let socket = fixture.join(SOCKET);
+        // An app that ran here before left its socket.
+        if socket.exists() {
+            std::fs::remove_file(&socket)?;
+        }
+        let listener = UnixListener::bind(socket)?;
         listener.set_nonblocking(true)?;
         child
             .current_dir(fixture)
@@ -298,6 +319,13 @@ impl DriverClient {
             height,
         })? {
             DriverReply::Colors(colors) => Ok(colors),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn pictures(&mut self, window: isize) -> io::Result<Vec<DrawnPicture>> {
+        match self.request(&DriverRequest::Pictures { window })? {
+            DriverReply::Pictures(pictures) => Ok(pictures),
             reply => Err(unexpected(&reply)),
         }
     }

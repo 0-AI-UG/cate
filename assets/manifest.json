@@ -1368,6 +1368,86 @@
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/delta-4k-thumb.webp",
+      "sha256": "acce47e4f230a61330583e3711daf5fbef4cb7304b0f631dd4facf573095b73b",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/delta-4k-thumb.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/delta-4k.webp",
+      "sha256": "608eaebda9433bc376a0fe5f460108cb0a8af1f473887b1ffb0b01e3b7b28afd",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/delta-4k.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/headland-4k-thumb.webp",
+      "sha256": "6c2b5e75273a901be32b4793e4afcccf503a1f335171eb98e77e4ed47acaec92",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/headland-4k-thumb.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/headland-4k.webp",
+      "sha256": "0f6cd8c07705eae5ca5437e5154167abca9316a6ed5f55d1acc217ae0ee83896",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/headland-4k.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/hillside-thumb.webp",
+      "sha256": "bfb8f54b452bc68b5dba657c34c54f6a1fce5ee756d4d33f597254245a1bcb3b",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/hillside-thumb.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/hillside.webp",
+      "sha256": "29238e0b9470e8f9515ad2766afd86bc7838b4d44e13bcaf2368eb50256e3c13",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/hillside.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/mesa-4k-thumb.webp",
+      "sha256": "331691716038ea80a2e58a109f6ae564bb155ff635eaa6db2c2797d35581350b",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/mesa-4k-thumb.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/mesa-4k.webp",
+      "sha256": "222739b3deb65e9af86f7ed18efb47cd9d36c042b60409f80e409241d8b2649f",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/mesa-4k.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/tarn-4k-thumb.webp",
+      "sha256": "535507df82703d80929bd4439631e7f9ef1fabd5d2280aed957f3da2ca4202e8",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/tarn-4k-thumb.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
+    },
+    {
+      "path": "assets/wallpapers/tarn-4k.webp",
+      "sha256": "2fcbfff8a676bfff26a2cc5bce73bb4236f5cf65fc1dda08872851a64bd64294",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/src/shells/desktop/ui/client/layout/canvas/background/assets/tarn-4k.webp",
+      "license": "MIT",
+      "license_file": "assets/licenses/cate-cli-MIT.txt",
+      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
     }
   ],
   "pending": [
