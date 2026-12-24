@@ -35,21 +35,6 @@ export function worktreeSlug(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'wt'
 }
 
-/** Worktree colors are theme palette keys; each client resolves a key to its
- *  theme's color. Green first so the main checkout reads as "ok"; red last. */
-export const WORKTREE_COLORS = [
-  'green', 'cyan', 'magenta', 'yellow',
-  'brightGreen', 'brightCyan', 'brightMagenta', 'brightYellow',
-  'blue', 'brightBlue',
-  'red', 'brightRed',
-] as const
-
-export function pickWorktreeColor(existing: readonly { color: string }[]): string {
-  const used = new Set(existing.map((w) => w.color))
-  for (const c of WORKTREE_COLORS) if (!used.has(c)) return c
-  return WORKTREE_COLORS[existing.length % WORKTREE_COLORS.length]
-}
-
 interface WorktreeLike {
   id: string
   path: string

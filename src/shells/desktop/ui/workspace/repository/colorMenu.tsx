@@ -2,13 +2,9 @@
 // recolored with the same row of swatches inside their menu.
 
 import type { MenuAnchor } from '@kernel/interaction/contract'
-import { worktreeColor } from '@workspace/repository/contract'
+import { worktreePalette } from '@workspace/repository/contract'
 import { showMenu, Tooltip, type MenuEntry } from '../../kernel/interaction'
 import { useTheme } from './colors'
-
-/** The colors on offer, one a hue, so the row fits a menu's width. New
- *  worktrees may get others (`pickWorktreeColor`). */
-const CHOICES = ['red', 'yellow', 'green', 'cyan', 'blue', 'magenta'] as const
 
 function ColorSwatches({ value, onPick, clearable }: { value?: string; onPick: (key: string | null) => void; clearable: boolean }): JSX.Element {
   const theme = useTheme()
@@ -30,7 +26,7 @@ function ColorSwatches({ value, onPick, clearable }: { value?: string; onPick: (
   return (
     <div role="group" aria-label="Color" className="flex items-center gap-2 px-2 py-1.5">
       {clearable && swatch(null, 'Default', 'var(--surface-5)')}
-      {CHOICES.map((key) => swatch(key, key, worktreeColor(key, theme)))}
+      {worktreePalette(theme).map(({ key, color }) => swatch(key, key, color))}
     </div>
   )
 }

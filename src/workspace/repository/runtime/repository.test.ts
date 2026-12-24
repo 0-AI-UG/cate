@@ -316,6 +316,9 @@ describe('worktree lifecycle', () => {
     // Git for Windows lists checkouts with forward slashes.
     const paths = Object.values(document.get().worktrees).map((w) => pathKey(w.path)).sort()
     expect(paths).toEqual([root, outside].map(pathKey).sort())
+    const { color } = await repo.createWorktree({ branch: 'feature' })
+    expect([...Object.values(document.get().worktrees).map((w) => w.color)].sort()).toEqual(['blue', 'green', 'magenta'])
+    expect(color).toBe('blue')
   })
 
   test('prune drops metadata whose checkout is gone, with its panels', async () => {

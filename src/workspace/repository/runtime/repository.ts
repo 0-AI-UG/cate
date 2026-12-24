@@ -17,7 +17,6 @@ import type { DocBatch, DocChange, WorkspaceDocument, WorktreeMeta } from '@work
 import { pathKey } from '@workspace/files/contract'
 import {
   EMPTY_REPO_STATUS,
-  pickWorktreeColor,
   samePath,
   toBranchName,
   worktreeRemovalChanges,
@@ -29,6 +28,7 @@ import {
   type WorktreeRemoveResult,
   type PullRequestContext,
 } from '../contract'
+import { nextWorktreeColor } from './worktreeColor'
 import { createGitHost, type GitHost } from './git'
 import { createGithubHost, type GithubHost } from './github'
 import { createStatusMonitors, type StatusMonitors } from './statusMonitor'
@@ -231,7 +231,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       const meta: WorktreeMeta = {
         id: newId(),
         path: targetPath,
-        color: pickWorktreeColor(worktrees()),
+        color: nextWorktreeColor(worktrees()),
         ...(label ? { label } : {}),
         ...(fromPr !== undefined ? { prNumber: fromPr } : {}),
         status: 'creating',
@@ -384,7 +384,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       const added: WorktreeMeta[] = []
       for (const wt of live) {
         if (wt.isBare || [...known, ...added].some((w) => samePath(w.path, wt.path))) continue
-        added.push({ id: newId(), path: wt.path, color: pickWorktreeColor([...known, ...added]), status: 'ready' })
+        added.push({ id: newId(), path: wt.path, color: nextWorktreeColor([...known, ...added]), status: 'ready' })
       }
       await applyAll(added.map((worktree) => ({ kind: 'setWorktree', worktree })))
     })
