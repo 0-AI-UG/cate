@@ -453,7 +453,19 @@ impl RegistrationProbe {
     }
 
     async fn restart_with_fresh_identity(mut self) -> Self {
-        self.stop().await;
+        // The old runtime withdraws before its listener goes to the new one.
+        let (withdrawing, ()) = tokio::join!(
+            async { timeout(WAIT, self.listener.accept()).await.is_ok() },
+            async {
+                self.stop.take().unwrap().send(()).unwrap();
+                timeout(WAIT, &mut self.runtime)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+            }
+        );
+        assert!(withdrawing);
         Self::start_with(self.scratch, self.listener, self.signing).await
     }
 

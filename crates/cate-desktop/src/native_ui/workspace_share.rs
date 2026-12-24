@@ -79,6 +79,7 @@ impl Access {
         match mode {
             rpc::DirectNetworkMode::Off => Self::HostOnly,
             rpc::DirectNetworkMode::Direct { .. } => Self::Nearby,
+            rpc::DirectNetworkMode::Connect => Self::Anywhere,
         }
     }
 }

@@ -85,7 +85,41 @@ pub fn valid_machine_name(name: &str) -> bool {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum DirectNetworkMode {
     Off,
-    Direct { bind: SocketAddr },
+    Direct {
+        bind: SocketAddr,
+    },
+    /// From anywhere, through Cate Connect.
+    Connect,
+}
+
+/// How a runtime stands with Cate Connect.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectState {
+    /// This runtime knows no service.
+    NotSetUp,
+    /// Access from anywhere is off.
+    #[default]
+    Off,
+    Registering,
+    Registered,
+    /// The last registration failed. The runtime keeps trying.
+    Unreachable,
+}
+
+impl ConnectState {
+    /// Why nobody can join from another network right now, for people.
+    pub const fn problem(self) -> Option<&'static str> {
+        match self {
+            Self::NotSetUp => {
+                Some("Anywhere is not set up. This Cate knows no Cate Connect service.")
+            }
+            Self::Unreachable => {
+                Some("Cate Connect is unreachable. Check your internet connection.")
+            }
+            Self::Off | Self::Registering | Self::Registered => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +131,7 @@ pub struct DirectNetworkSnapshot {
     pub bound: Option<SocketAddr>,
     pub can_change: bool,
     pub unavailable: bool,
+    pub connect: ConnectState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

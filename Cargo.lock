@@ -773,6 +773,7 @@ version = "2.1.0"
 dependencies = [
  "alacritty_terminal",
  "cate-client",
+ "cate-connect",
  "cate-desktop",
  "cate-foundation",
  "cate-mobile",

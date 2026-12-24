@@ -11,10 +11,10 @@ use bytes::Bytes;
 use cate_protocol::{
     push::{ConnectPush, ConnectPushReply, ConnectPushRequest, ConnectPushResult},
     rendezvous::{
-        EndpointList, LOOKUP_PATH, MAX_BODY_BYTES, NEXT_RELAY_PATH, PUSH_PATH, PairingRouteRequest,
-        PairingTicket, REGISTER_PATH, REQUEST_PAIRING_PATH, REQUEST_RELAY_PATH,
-        RegistrationReceipt, RelayOffer, RuntimeKey, RuntimeRegistration, RuntimeRelayPoll,
-        RuntimeWithdrawal, WITHDRAW_PATH, WorkspaceLookup, WorkspaceScope,
+        ConnectService, EndpointList, LOOKUP_PATH, MAX_BODY_BYTES, NEXT_RELAY_PATH, PUSH_PATH,
+        PairingRouteRequest, PairingTicket, REGISTER_PATH, REQUEST_PAIRING_PATH,
+        REQUEST_RELAY_PATH, RegistrationReceipt, RelayOffer, RuntimeKey, RuntimeRegistration,
+        RuntimeRelayPoll, RuntimeWithdrawal, WITHDRAW_PATH, WorkspaceLookup, WorkspaceScope,
     },
 };
 use http_body_util::{BodyExt, Full, Limited};
@@ -49,6 +49,17 @@ pub fn pairing_ticket(
         .as_ref()
         .try_into()
         .expect("HMAC-SHA256 output is 32 bytes"))
+}
+
+/// The Cate Connect service this program uses: the one the environment
+/// variable `CATE_CONNECT_SERVICE` names, else the one it was built with. An
+/// empty or unreadable variable means none.
+pub fn configured_service() -> Option<ConnectService> {
+    const NAME: &str = "CATE_CONNECT_SERVICE";
+    match std::env::var_os(NAME) {
+        Some(value) => value.to_str()?.trim().parse().ok(),
+        None => option_env!("CATE_CONNECT_SERVICE")?.trim().parse().ok(),
+    }
 }
 
 /// Authenticate a signaling connection before its HTTP server reads any

@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "direct_runtime/connect.rs"]
+mod connect;
 #[path = "direct_runtime/desktop_join.rs"]
 mod desktop_join;
 #[path = "direct_runtime/device_push.rs"]

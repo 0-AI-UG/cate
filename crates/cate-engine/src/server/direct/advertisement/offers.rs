@@ -1,13 +1,13 @@
-use super::{ApprovedDevices, RelayAttachment};
+use super::{ApprovedDevices, Link, PendingPairing, REFRESH, RelayAttachment};
 use crate::server::direct::NetworkAdmission;
 use cate_protocol::{
     relay_admission::RouteId,
-    rendezvous::{EndpointList, POLL_SECONDS, WorkspaceScope},
+    rendezvous::{EndpointList, POLL_SECONDS, RelayOffer, WorkspaceScope},
 };
 use cate_transport::{DirectIdentity, open_relay_route, rendezvous::Rendezvous};
 use std::{collections::VecDeque, io, net::SocketAddr, time::Duration};
 use tokio::{
-    sync::{Notify, mpsc, watch},
+    sync::{Notify, watch},
     time::{Instant, sleep_until},
 };
 
@@ -19,9 +19,9 @@ const POLL: Duration = Duration::from_secs(POLL_SECONDS + 5);
 // minute of recent IDs without letting service traffic grow runtime state.
 const RECENT_ROUTES: usize = 64;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::server::direct) struct RelayConfig {
-    address: SocketAddr,
+    address: String,
     pin: [u8; 44],
 }
 
@@ -38,47 +38,100 @@ impl RelayConfig {
                 "invalid relay service address or pin",
             ));
         }
-        Ok(Self { address, pin })
+        Ok(Self::service(address.to_string(), pin))
+    }
+
+    pub(super) fn service(address: String, pin: [u8; 44]) -> Self {
+        Self { address, pin }
     }
 }
 
+/// `stale` hears when the service may not hold the registration. `renewed`
+/// ends a poll whose connection may be dead.
 pub(super) async fn receive(
     rendezvous: &Rendezvous,
     scope: WorkspaceScope,
     identity: &DirectIdentity,
-    relay: RelayConfig,
-    approved: watch::Receiver<ApprovedDevices>,
-    attachments: mpsc::Sender<RelayAttachment>,
-    unregistered: &Notify,
+    relay: &RelayConfig,
+    link: &Link,
+    stale: &Notify,
+    mut renewed: watch::Receiver<()>,
 ) {
     let mut recent = VecDeque::with_capacity(RECENT_ROUTES);
+    let mut pause = POLL_PAUSE;
     loop {
+        renewed.borrow_and_update();
         let started = Instant::now();
-        let polled = rendezvous.next_relay(scope, started + POLL).await;
-        // The service restarted or lost the lease.
-        if matches!(&polled, Err(error) if error.kind() == io::ErrorKind::NotFound) {
-            unregistered.notify_one();
-        }
-        if let Ok(Some(offer)) = polled
-            // No relayed pairing is offered yet.
-            && !offer.pairing
-            && remember(&mut recent, offer.route)
-            && let Some(mut admission) = approved_offer(&approved, &offer.device_key)
-            && let Ok(permit) = attachments.try_reserve()
-        {
-            let opened = tokio::select! {
-                biased;
-                _ = admission.revoked() => None,
-                result = open_relay_route(relay.address, relay.pin, identity, offer.route, Instant::now() + REQUEST) => result.ok(),
-            };
-            if let Some(stream) = opened {
-                permit.send(RelayAttachment::Multiplexed {
-                    stream: Box::new(stream),
-                    offer: Some(admission),
-                });
+        let polled = tokio::select! {
+            biased;
+            _ = renewed.changed() => {
+                pause = POLL_PAUSE;
+                continue;
+            }
+            polled = rendezvous.next_relay(scope, started + POLL) => polled,
+        };
+        match polled {
+            Ok(offer) => {
+                pause = POLL_PAUSE;
+                if let Some(offer) = offer
+                    && remember(&mut recent, offer.route)
+                {
+                    accept(offer, identity, relay, link).await;
+                }
+            }
+            // The service restarted, lost the lease or cannot be reached.
+            Err(error) => {
+                pause = if error.kind() == io::ErrorKind::NotFound {
+                    POLL_PAUSE
+                } else {
+                    (pause * 2).min(REFRESH)
+                };
+                stale.notify_one();
             }
         }
-        sleep_until(started + POLL_PAUSE).await;
+        tokio::select! {
+            () = sleep_until(started + pause) => {}
+            _ = renewed.changed() => pause = POLL_PAUSE,
+        }
+    }
+}
+
+/// Join an offered route: for a device while its grant stands, or for the
+/// guests of the invitation pending now.
+async fn accept(offer: RelayOffer, identity: &DirectIdentity, relay: &RelayConfig, link: &Link) {
+    let open = || {
+        open_relay_route(
+            &relay.address,
+            relay.pin,
+            identity,
+            offer.route,
+            Instant::now() + REQUEST,
+        )
+    };
+    if offer.pairing {
+        let pending: Option<PendingPairing> = link.pairing.borrow().clone();
+        if let Some(pending) = pending
+            && let Ok(permit) = pending.guests.try_reserve()
+            && let Ok(stream) = open().await
+        {
+            permit.send(Box::new(stream));
+        }
+        return;
+    }
+    if let Some(mut admission) = approved_offer(&link.approved, &offer.device_key)
+        && let Ok(permit) = link.attachments.try_reserve()
+    {
+        let opened = tokio::select! {
+            biased;
+            _ = admission.revoked() => None,
+            result = open() => result.ok(),
+        };
+        if let Some(stream) = opened {
+            permit.send(RelayAttachment::Multiplexed {
+                stream: Box::new(stream),
+                offer: Some(admission),
+            });
+        }
     }
 }
 
