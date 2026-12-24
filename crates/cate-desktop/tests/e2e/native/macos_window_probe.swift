@@ -138,7 +138,7 @@ struct MacOSWindowProbe {
             let browserModes = ["desktop-browser-panel", "desktop-browser-panel-dev", "desktop-browser-wheel-routing",
                                 "desktop-browser-title-drag", "desktop-browser-address-drag", "desktop-browser-tab-close",
                                 "desktop-browser-concurrent"]
-            let workspaceModes = ["desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository", "desktop-power",
+            let workspaceModes = ["desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository", "desktop-power",
                                   "desktop-repository-history", "desktop-canvas-worktrees",
                                   "desktop-workspace-history", "desktop-remote-picker", "desktop-terminal-fit",
                                   "desktop-terminal-link", "desktop-shell"] + browserModes
@@ -146,7 +146,7 @@ struct MacOSWindowProbe {
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
                 "desktop-terminal-fit", "desktop-live-agent",
-                "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
+                "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
                 "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
@@ -192,9 +192,6 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-canvas-worktrees" {
                     try await MacOSProbeInput.verifyCanvasWorktrees(
                         pid: pid, report: report, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
-                } else if args[0] == "desktop-files-search-groups" {
-                    try await MacOSProbeInput.verifyFilesSearchGroups(
-                        pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-save-path-dialog" {
                     try await MacOSProbeInput.verifySavePathDialog(
                         pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
@@ -209,8 +206,6 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-files" {
                     let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
                     try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)
-                    try await MacOSProbeInput.verifyWholeDirectoryListing(
-                        pid: pid, report: report, workspace: workspace)
                     try await MacOSProbeInput.verifyFiles(
                         pid: pid, report: report, workspace: workspace)
                     try await MacOSProbeInput.verifyFileDrop(

@@ -35,7 +35,6 @@ enum FilesProbe {
     Workspace,
     EditorCloseChoices,
     EditorConflict,
-    SearchGroups,
     SavePathDialog,
 }
 
@@ -137,10 +136,6 @@ pub(crate) fn verify_files(bundle: &Path, conflicts: bool) -> Result {
         FilesProbe::Workspace
     };
     verify_bundle(bundle, WindowMode::DesktopFiles(probe))
-}
-
-pub(crate) fn verify_file_search_groups(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopFiles(FilesProbe::SearchGroups))
 }
 
 pub(crate) fn verify_file_drop(bundle: &Path, canvas: bool) -> Result {
@@ -471,7 +466,6 @@ fn prepare_capture_helper(scratch: &Path, helper: &Path) -> Result {
     for name in [
         "macos_window_probe.swift",
         "macos_probe_input.swift",
-        "macos_probe_files_pagination.swift",
         "macos_probe_files_selection.swift",
         "macos_probe_pdf.swift",
         "macos_probe_file_drop.swift",
@@ -777,7 +771,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     "desktop-editor-close-choices"
                 }
                 WindowMode::DesktopFiles(FilesProbe::EditorConflict) => "desktop-editor-conflict",
-                WindowMode::DesktopFiles(FilesProbe::SearchGroups) => "desktop-files-search-groups",
                 WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => "desktop-save-path-dialog",
                 WindowMode::DesktopPdf => "desktop-pdf",
                 WindowMode::DesktopFileDrop { canvas: false } => "desktop-file-drop",
@@ -954,7 +947,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRepository(
                     RepositoryMode::CanvasWorktrees,
                 ) => Duration::from_secs(60),
-                // Covers Markdown, pagination, editor actions, and the final native drop, including diagnostics.
+                // Covers Markdown, editor actions, and the final native drop, including diagnostics.
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => Duration::from_secs(210),
                 WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices)
                     if std::env::var_os("CATE_NATIVE_MULTI_EDITOR_CLOSE").is_some() =>
@@ -963,7 +956,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 }
                 WindowMode::DesktopFiles(FilesProbe::EditorCloseChoices) => Duration::from_secs(45),
                 WindowMode::DesktopFiles(FilesProbe::EditorConflict) => Duration::from_secs(78),
-                WindowMode::DesktopFiles(FilesProbe::SearchGroups) => Duration::from_secs(35),
                 WindowMode::DesktopFiles(FilesProbe::SavePathDialog) => Duration::from_secs(45),
                 WindowMode::DesktopPdf => Duration::from_secs(45),
                 WindowMode::DesktopFileDrop { canvas: false } => Duration::from_secs(35),

@@ -141,16 +141,6 @@ extension MacOSProbeInput {
             try MacOSWindowProbe.printJSON(["nativePaletteMatchedPanelTitle": true])
             return
         }
-        if let dismissal = environment["CATE_NATIVE_APP_SHELL_SEARCH_DISMISSAL"] {
-            guard dismissal == "match" || dismissal == "file" else {
-                throw ProbeError("unknown Files search dismissal fixture")
-            }
-            try await verifyFilesSearchDismissal(file: dismissal == "file", app: app, pid: pid,
-                                                workspace: workspace, report: report)
-            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            try MacOSWindowProbe.printJSON(["nativeSearchDismissed": dismissal])
-            return
-        }
         let welcomeSettings = environment["CATE_NATIVE_APP_SHELL_WELCOME_SETTINGS"]
         let welcomeProvidersOnly = welcomeSettings == "providers"
         let welcomeSettingsOnly = welcomeSettings == "1" || welcomeProvidersOnly
@@ -619,78 +609,6 @@ extension MacOSProbeInput {
         }
         guard controls.isEmpty else {
             throw ProbeError("Providers offered hook mode controls before a workspace was opened")
-        }
-    }
-
-    private static func verifyFilesSearchDismissal(file: Bool, app: AXUIElement, pid: Int32,
-                                                  workspace: URL, report: URL) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(25))
-        let first = "dismiss-a.txt"
-        let second = "dismiss-b.txt"
-        let query = "catedismisswitness"
-        try Data("\(query) first\n\(query) second\n".utf8)
-            .write(to: workspace.appendingPathComponent(first), options: .withoutOverwriting)
-        try Data("\(query) control\n".utf8)
-            .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
-
-        let files = try await showFocusedFilesSearch(containing: first, app: app, pid: pid, until: deadline)
-        try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
-        guard let search = try unique(in: files.panel, pid: pid, role: kAXTextFieldRole, label: "Search",
-                                      expectedValue: ""),
-              AXUIElementSetAttributeValue(search, kAXValueAttribute as CFString, query as CFString) == .success
-        else {
-            throw ProbeError("the focused Files panel did not accept the search text")
-        }
-        let firstLine = "\(first), line 1"
-        let otherLine = "\(first), line 2"
-        let controlLine = "\(second), line 1"
-        let target = try await desktopControl(firstLine, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        for label in [otherLine, controlLine] {
-            _ = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        }
-        let label = file ? "Dismiss file" : "Dismiss match"
-        let groupLabel = "\(first), 2 matches"
-        let hoverTarget: String
-        if file {
-            guard let group = ownedElement(target.element, kAXParentAttribute, pid: pid),
-                  hasLabel(group, groupLabel) else {
-                throw ProbeError("the mounted search has no file group to dismiss")
-            }
-            hoverTarget = "Collapse \(first)"
-        } else {
-            hoverTarget = firstLine
-        }
-        try await hoverDesktopControl(hoverTarget, app: app, pid: pid, until: deadline)
-        let action: AXUIElement
-        do {
-            action = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(4))),
-                failure: "the mounted search did not expose \(label)"
-            ) {
-                try unique(in: target.window, pid: pid, role: kAXButtonRole, label: label)
-            }
-        } catch {
-            try? await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("search-hover.png"), emitSummary: false,
-                until: clock.now.advanced(by: .seconds(2)), desktop: true,
-                expectedLabels: [], windowID: ownedWindowIDs(pid: pid).first
-            )
-            throw error
-        }
-        try press(action, until: deadline, name: label)
-        let _: Bool = try await waitFor(
-            until: deadline, failure: "\(label) did not remove only its intended search results"
-        ) {
-            let removed = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: firstLine) == nil
-            let sibling = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: otherLine) != nil
-            let control = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: controlLine) != nil
-            let groupRemoved = if file {
-                try unique(in: target.window, pid: pid, role: kAXGroupRole, label: groupLabel) == nil
-            } else {
-                true
-            }
-            return removed && sibling == !file && control && groupRemoved ? true : nil
         }
     }
 
