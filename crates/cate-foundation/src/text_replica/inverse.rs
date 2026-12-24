@@ -64,6 +64,16 @@ impl TextReplica {
             }
         }
 
+        // Undo and Redo go back step by step, so the text is usually the one
+        // this change left. Its characters may be new ones by then: text that
+        // comes back is inserted again. Offsets still find them.
+        if current.text == historical && !inverse.is_empty() {
+            let edits = inverse
+                .iter()
+                .map(|splice| (splice.range.clone(), splice.restore.as_str()));
+            return self.apply_splices(&current.text, edits, Some(message));
+        }
+
         let mut edits: Vec<(Range<usize>, &str)> = Vec::new();
         for splice in &inverse {
             let expected = &historical[splice.range.clone()];

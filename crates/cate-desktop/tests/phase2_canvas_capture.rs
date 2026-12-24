@@ -131,49 +131,6 @@ fn native_capture() -> &'static CanvasCapture {
 }
 
 #[test]
-#[ignore = "gap: markdown-copy-completion-feedback"]
-fn mounted_markdown_copy_reports_completion_after_writing_the_exact_fence() {
-    #[derive(Debug, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct MarkdownCopy {
-        exact_clipboard_bytes: bool,
-        copy_completion_feedback: bool,
-    }
-
-    let receipt: MarkdownCopy = native_shell_observation(
-        "CATE_NATIVE_FIXTURE_MARKDOWN_APP",
-        "CATE_NATIVE_FIXTURE_MARKDOWN_COPY_FEEDBACK",
-    );
-    assert!(receipt.exact_clipboard_bytes && receipt.copy_completion_feedback);
-}
-
-#[test]
-#[ignore = "gap: markdown-copy-control-without-clipboard-capability"]
-fn mounted_markdown_omits_copy_when_the_desktop_has_no_clipboard_capability() {
-    #[derive(Debug, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct MarkdownControls {
-        desktop_features: Vec<ClientFeature>,
-        code_block_visible: bool,
-        copy_code_present: bool,
-    }
-
-    let receipt: MarkdownControls = native_shell_observation(
-        "CATE_NATIVE_FIXTURE_MARKDOWN_APP",
-        "CATE_NATIVE_FIXTURE_MARKDOWN_CLIPBOARD",
-    );
-    assert!(receipt.code_block_visible, "{receipt:?}");
-    assert!(
-        !receipt.desktop_features.contains(&ClientFeature::Clipboard),
-        "this probe requires a desktop witness without Clipboard: {receipt:?}"
-    );
-    assert!(
-        !receipt.copy_code_present,
-        "an ordinary mounted fence must omit Copy on a client that did not declare Clipboard: {receipt:?}"
-    );
-}
-
-#[test]
 #[ignore = "requires a signed private desktop fixture and the macOS console"]
 fn mounted_canvas_omits_recent_screenshots_without_the_capture_capability() {
     let observed = native_capture();

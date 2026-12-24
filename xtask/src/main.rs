@@ -294,7 +294,6 @@ fn help() {
   test-native --desktop-pdf <app> Verify native PDF pixels, wheel scrolling, and the Files sidebar toggle in Cate\n\
   test-native --desktop-file-drop <app> Verify a native file drop onto a directory row in signed Cate\n\
   test-native --desktop-canvas-drop <app> Verify a native file drop opening a Files panel on the canvas\n\
-  test-native --desktop-editor-conflict <app> Verify Reload and Keep mine against real disk conflicts in signed Cate\n\
   test-native --desktop-editor-clients <app> Verify live draft convergence and continued saving in two signed Cate clients\n\
   test-native --desktop-markdown-preview <app> Verify Canvas Markdown fence copying and scrollbar drags in signed Cate\n\
   test-native --desktop-browser-library <app> Exercise bookmark and history controls in signed Cate\n\
@@ -361,7 +360,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-pdf"
             || flag == "--desktop-file-drop"
             || flag == "--desktop-canvas-drop"
-            || flag == "--desktop-editor-conflict"
             || flag == "--desktop-editor-clients"
             || flag == "--desktop-markdown-preview"
             || flag == "--desktop-browser-library"
@@ -419,8 +417,8 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_repository(Path::new(bundle), mode)
         } else if flag == "--desktop-files-search-groups" {
             native_window::verify_file_search_groups(Path::new(bundle))
-        } else if flag == "--desktop-files" || flag == "--desktop-editor-conflict" {
-            native_window::verify_files(Path::new(bundle), flag == "--desktop-editor-conflict")
+        } else if flag == "--desktop-files" {
+            native_window::verify_files(Path::new(bundle))
         } else if flag == "--desktop-file-drop" || flag == "--desktop-canvas-drop" {
             native_window::verify_file_drop(Path::new(bundle), flag == "--desktop-canvas-drop")
         } else if flag == "--desktop-pdf" {

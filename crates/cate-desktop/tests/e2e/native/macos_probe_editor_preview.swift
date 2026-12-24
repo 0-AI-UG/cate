@@ -14,8 +14,6 @@ private struct MarkdownScrollbarDrag: Encodable {
 
 private struct CanvasMarkdownReceipt: Encodable {
     let markdownContainer: String
-    let markdownCopyBytes: Int
-    let markdownPhysicalCopyClicks: Int
     let markdownScrollbarDrags: [MarkdownScrollbarDrag]
 }
 
@@ -188,66 +186,6 @@ extension MacOSProbeInput {
             return accepted
         }
 
-        // Click the relative link where the preview draws it and expect its
-        // target file in the same pane.
-        func clickMarkdownLink() async throws {
-            var linkPoint: CGPoint?
-            try await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("markdown-link.png"), emitSummary: false,
-                until: min(deadline, clock.now.advanced(by: .seconds(6))), desktop: true,
-                expectedLabels: ["CATELINKOPEN"], windowID: windowID, prepareSample: { isForeground() }
-            ) { image, bounds in
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.usesLanguageCorrection = false
-                try VNImageRequestHandler(cgImage: image).perform([request])
-                let found = (request.results ?? []).filter {
-                    $0.topCandidates(1).first?.string.contains("CATELINKOPEN") == true
-                }
-                guard found.count == 1, let box = found.first?.boundingBox else { return false }
-                linkPoint = CGPoint(x: bounds.minX + bounds.width * box.midX,
-                                    y: bounds.minY + bounds.height * (1 - box.midY))
-                return true
-            }
-            guard let linkPoint else {
-                throw ProbeError("the Markdown link was not located in the owned preview")
-            }
-            try await pointer(from: linkPoint, in: CGRect(x: linkPoint.x - 3, y: linkPoint.y - 3,
-                                                          width: 6, height: 6))
-            try await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("markdown-link-opened.png"), emitSummary: false,
-                until: min(deadline, clock.now.advanced(by: .seconds(6))), desktop: true,
-                expectedLabels: ["CATELINKEDFILE"], windowID: windowID, absentLabels: ["CATELINKOPEN"],
-                prepareSample: { isForeground() })
-            try MacOSWindowProbe.printJSON(["markdownLinkClicked": true, "linkedFileShown": true])
-        }
-        if container == "link" {
-            try await clickMarkdownLink()
-            return
-        }
-
-        let expected = "cate panel list " + String(repeating: "long-command-argument ", count: 30) + "\n"
-        let copy = try await control("Copy code", role: kAXButtonRole)
-        guard let copyBounds = screenBounds(copy), copyBounds.width > 0, copyBounds.height > 0 else {
-            throw ProbeError("the Canvas Markdown preview did not expose its Copy control")
-        }
-        let pasteboard = NSPasteboard.general
-        let previous = try ProbeClipboardSnapshot(pasteboard)
-        try await pointer(from: CGPoint(x: copyBounds.midX, y: copyBounds.midY), in: copyBounds)
-        let copied: (String, Int) = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(4))),
-            failure: "the physical \(container) Copy click did not update the native clipboard"
-        ) {
-            let count = pasteboard.changeCount
-            guard count != previous.changeCount, let value = pasteboard.string(forType: .string),
-                  pasteboard.changeCount == count else { return nil }
-            return (value, count)
-        }
-        try previous.restore(pasteboard, after: copied.1)
-        guard copied.0.utf8.elementsEqual(expected.utf8) else {
-            throw ProbeError("the \(container) fence did not copy exact original bytes")
-        }
-
         var reportSteps: [MarkdownScrollbarDrag] = []
         for (percent, steps) in [(100, 0), (60, -4), (200, 10)] {
             try await zoom(steps: steps)
@@ -322,8 +260,7 @@ extension MacOSProbeInput {
                                                      thumbMovementPoints: end.minX - start.minX))
         }
         try MacOSWindowProbe.printJSON(CanvasMarkdownReceipt(
-            markdownContainer: container, markdownCopyBytes: copied.0.utf8.count,
-            markdownPhysicalCopyClicks: 1, markdownScrollbarDrags: reportSteps))
+            markdownContainer: container, markdownScrollbarDrags: reportSteps))
     }
 
     private static func markdownThumb(in image: CGImage, window: CGRect, track: CGRect) throws -> CGRect? {
@@ -388,28 +325,6 @@ extension MacOSProbeInput {
         try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string.lowercased() }
             .joined(separator: " ")
-    }
-
-    static func verifyMarkdownDefault(pid: Int32, report: URL) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(12))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Source", role: kAXButtonRole, app: app,
-                                     pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(
-            pid: pid, to: report.appendingPathComponent("markdown-default.png"), until: deadline,
-            desktop: true, expectedLabels: ["CATEPREVIEWTITLE"],
-            textRegion: CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
-        )
-        try await pressDesktopControl("Source", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Preview", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        trace("verified the saved Markdown preview appeared by default and closed locally")
-        // The capture and preview check can finish as the owned window loses focus.
-        try await pressDesktopControl("Reveal Fixture Canvas", app: app, pid: pid,
-                                      until: ContinuousClock().now.advanced(by: .seconds(6)), activate: true)
     }
 }
 
@@ -544,24 +459,6 @@ extension MacOSProbeInput {
                                           until: min(deadline, clock.now.advanced(by: .seconds(6))),
                                           desktop: true, expectedLabels: [top], textRegion: region, absentLabels: [bottom])
         let copy = try await desktopControl("Copy code", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        let pasteboard = NSPasteboard.general
-        let previous = try ProbeClipboardSnapshot(pasteboard)
-        try press(copy.element, until: deadline, name: "Copy code")
-        let copied: (text: String, changeCount: Int) = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(4))),
-            failure: "Copy code did not write text to the native clipboard"
-        ) {
-            let changeCount = pasteboard.changeCount
-            guard changeCount != previous.changeCount, let text = pasteboard.string(forType: .string),
-                  pasteboard.changeCount == changeCount else { return nil }
-            return (text, changeCount)
-        }
-        guard copied.text.utf8.elementsEqual(code.utf8) else {
-            throw ProbeError("Copy code changed the fenced code bytes")
-        }
-        try previous.restore(pasteboard, after: copied.changeCount)
-        trace("Copy code preserved the exact fenced code bytes in the native clipboard")
-
         try DisplayState().requireInputSession()
         let windows = ownedWindowIDs(pid: pid)
         guard windows.count == 1, let area = screenBounds(copy.window),

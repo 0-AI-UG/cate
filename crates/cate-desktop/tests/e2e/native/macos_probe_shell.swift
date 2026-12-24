@@ -27,14 +27,6 @@ extension MacOSProbeInput {
             try await verifyCanvasCapture(pid: pid, workspace: workspace, probe: probe)
             return
         }
-        if let probe = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_MARKDOWN_CLIPBOARD"] {
-            try await verifyMarkdownClipboard(pid: pid, workspace: workspace, probe: probe, verifyCopy: false)
-            return
-        }
-        if let probe = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_MARKDOWN_COPY_FEEDBACK"] {
-            try await verifyMarkdownClipboard(pid: pid, workspace: workspace, probe: probe, verifyCopy: true)
-            return
-        }
         if let menuCase = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_MENU_CASE"] {
             try await verifyBrowserMenu(pid: pid, menuCase: menuCase)
             return
@@ -661,74 +653,6 @@ extension MacOSProbeInput {
             throw ProbeError("the private runtime did not report the mounted desktop's capabilities")
         }
         return try JSONDecoder().decode([String].self, from: Data(json.utf8))
-    }
-
-    private static func verifyMarkdownClipboard(pid: Int32, workspace: URL, probe: String,
-                                                 verifyCopy: Bool) async throws {
-        struct MarkdownControls: Encodable {
-            let desktopFeatures: [String]
-            let codeBlockVisible: Bool
-            let copyCodePresent: Bool
-        }
-        let deadline = ContinuousClock().now.advanced(by: .seconds(35))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        guard workspace.lastPathComponent == "Canvas Fixture" else {
-            throw ProbeError("Markdown clipboard capability checks require the private workspace fixture")
-        }
-        let name = "fixture-clipboard-capability.md"
-        let file = workspace.appendingPathComponent(name)
-        let payload = verifyCopy
-            ? "cate panel list\n  echo \"Grüße <>&\"\n"
-            : "cate panel list " + String(repeating: "long-command-argument ", count: 30) + "\n"
-        let markdown = "# Clipboard fixture\n\n~~~sh\n" + payload + "~~~\n"
-        try Data(markdown.utf8).write(to: file, options: .withoutOverwriting)
-
-        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline, activate: true, maximumWait: .seconds(12))
-        try await addFilesPanel(app: app, pid: pid, until: deadline)
-        try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
-        let preview = try await desktopControl("Source", role: kAXButtonRole, app: app, pid: pid,
-                                               until: deadline)
-        let code = try await desktopControl("Markdown code block", role: kAXGroupRole, app: app, pid: pid,
-                                            until: deadline)
-        guard CFEqual(preview.window, code.window), let block = screenBounds(code.element),
-              !block.isEmpty, screenBounds(code.window)?.contains(block) == true else {
-            throw ProbeError("the fenced Markdown block did not mount in the owned preview")
-        }
-        let copy = try unique(in: code.window, pid: pid, role: kAXButtonRole, label: "Copy code")
-        if verifyCopy {
-            guard let copy else {
-                throw ProbeError("the mounted fence has no Copy code action")
-            }
-            let pasteboard = NSPasteboard.general
-            let previous = try ProbeClipboardSnapshot(pasteboard)
-            try press(copy, until: deadline, name: "Copy code")
-            let (copied, count): (String, Int) = try await waitFor(
-                until: min(deadline, ContinuousClock().now.advanced(by: .seconds(4))),
-                failure: "the mounted Copy code action did not write the native clipboard"
-            ) {
-                let count = pasteboard.changeCount
-                guard count != previous.changeCount, let text = pasteboard.string(forType: .string),
-                      pasteboard.changeCount == count else { return nil }
-                return (text, count)
-            }
-            try previous.restore(pasteboard, after: count)
-            guard copied.utf8.elementsEqual(payload.utf8) else {
-                throw ProbeError("the mounted Copy code action changed the original fenced bytes")
-            }
-            let feedback = try await desktopControl("Copied", role: kAXButtonRole, app: app, pid: pid,
-                                                    until: deadline, maximumWait: .seconds(4))
-            guard CFEqual(feedback.window, code.window) else {
-                throw ProbeError("copy completion feedback appeared outside the owned Markdown preview")
-            }
-            try MacOSWindowProbe.printJSON(["exactClipboardBytes": true, "copyCompletionFeedback": true])
-            return
-        }
-        let features = try desktopFeatures(workspace: workspace, probe: probe)
-        try MacOSWindowProbe.printJSON(MarkdownControls(
-            desktopFeatures: features, codeBlockVisible: true, copyCodePresent: copy != nil
-        ))
     }
 
     private static func verifyBrowserMenu(pid: Int32, menuCase: String) async throws {

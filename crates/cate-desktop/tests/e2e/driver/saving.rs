@@ -9,7 +9,7 @@ use std::{
 impl App {
     /// Waits until the Editor shows `text`, unsaved or not. Save is named
     /// among its shortcuts only while there is something to save.
-    fn wait_shown(&mut self, text: &str, unsaved: bool) {
+    pub(super) fn wait_shown(&mut self, text: &str, unsaved: bool) {
         self.wait_for(&format!("the Editor to show {text:?}"), |app| {
             let elements = app.elements();
             let value = |label: &str| {

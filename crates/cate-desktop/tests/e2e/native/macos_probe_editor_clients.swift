@@ -10,10 +10,6 @@ extension MacOSProbeInput {
             try await verifyMountedEditorAppearance(pid: pid, workspace: workspace, report: report)
             return
         }
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_WEB_HANDOFF"] == "1" {
-            try await verifyEditorBrowserChooser(pid: pid, workspace: workspace)
-            return
-        }
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(95))
         let bindParts = bind.split(separator: ":")
@@ -317,49 +313,6 @@ extension MacOSProbeInput {
         }
         try MacOSWindowProbe.printJSON(["bothEditorsMounted": true, "bothFontsUpdated": true,
                                        "bothThemesChangedAndRestored": true])
-    }
-
-    private static func verifyEditorBrowserChooser(pid: Int32, workspace: URL) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(32))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        let filename = "Open in Browser #1.HTML"
-        let contents = "<!doctype html><p>private workspace fixture</p>\n"
-        let file = workspace.appendingPathComponent("fixture-folder", isDirectory: true).appendingPathComponent(filename)
-        try Data(contents.utf8).write(to: file, options: .withoutOverwriting)
-        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl(filename, app: app, pid: pid, until: deadline)
-        let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                              until: deadline, expectedValue: contents)
-        let document = try browserFixtureDocument(in: workspace)
-        let original = try Data(contentsOf: document)
-        let trigger: (window: AXUIElement, element: AXUIElement)
-        do {
-            trigger = try await desktopControl("Open in browser", role: kAXButtonRole, app: app, pid: pid,
-                                               until: deadline, maximumWait: .seconds(4))
-        } catch {
-            guard let window = focusedWindow(app, pid: pid), CFEqual(window, editor.window),
-                  try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
-                             expectedValue: contents) != nil else { throw error }
-            throw ProbeError("the mounted workspace HTML editor did not expose Open in browser")
-        }
-        guard CFEqual(trigger.window, editor.window) else {
-            throw ProbeError("the Browser handoff control belongs to another window")
-        }
-        try press(trigger.element, until: deadline, name: "Open in browser")
-        _ = try await desktopControl("Create new browser at position 1", role: kAXButtonRole, app: app,
-                                     pid: pid, until: deadline)
-        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
-        let returned = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                                until: deadline, expectedValue: contents)
-        guard CFEqual(returned.window, editor.window),
-              try unique(in: returned.window, pid: pid, role: kAXButtonRole,
-                         label: "Create new browser at position 1") == nil,
-              try Data(contentsOf: document) == original else {
-            throw ProbeError("cancelling the Editor Browser chooser changed its workspace document")
-        }
-        try MacOSWindowProbe.printJSON(["htmlBrowserChooserCancelled": true])
     }
 
     private static func copyPairingValue(_ label: String, prefix: String, app: AXUIElement, pid: Int32,

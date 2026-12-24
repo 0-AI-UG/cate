@@ -91,6 +91,16 @@ impl Render for DetachedWindow {
 }
 
 impl WorkspaceCanvas {
+    /// Whether this is one of the native windows of detached panels.
+    pub(super) fn is_detached(&self, window: &Window) -> bool {
+        let shown = window.window_handle();
+        self.dock_state
+            .detached
+            .values()
+            .flatten()
+            .any(|handle| gpui_kit::AnyWindowHandle::from(*handle) == shown)
+    }
+
     /// Opens native windows for new detached document windows and closes the
     /// ones the document no longer has.
     pub(super) fn reconcile_detached_windows(&mut self, cx: &mut Context<Self>) {
