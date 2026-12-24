@@ -5980,24 +5980,24 @@
             "line": 14,
             "column": 1
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_workspace"
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_stored_canvas_opens_with_its_panels"
         },
         {
           "source": {
             "line": 19,
             "column": 1
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_workspace"
+          "path": "crates/cate-desktop/tests/e2e/driver/canvas.rs",
+          "test": "a_stored_canvas_opens_with_its_panels"
         },
         {
           "source": {
             "line": 25,
             "column": 1
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_workspace"
+          "path": "crates/cate-desktop/tests/e2e/driver.rs",
+          "test": "terminal_receives_text_control_c_and_arrows_at_the_pty"
         }
       ],
       "targets": [
@@ -10833,8 +10833,8 @@
             "line": 27,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming.rs",
-          "test": "signed_direct_join_names_the_workspace_after_the_runtime_folder",
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "a_joined_workspace_is_named_after_its_folder",
           "gap": "paired-workspace-runtime-folder-name"
         },
         {
@@ -10842,9 +10842,8 @@
             "line": 35,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming.rs",
-          "test": "signed_direct_workspace_retains_the_user_name_after_reopen",
-          "gap": "paired-workspace-explicit-name-retention"
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "a_joined_workspace_has_its_computers_name_and_keeps_its_own"
         }
       ],
       "targets": [
@@ -41421,21 +41420,27 @@
       "scenarios": [
         {
           "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "a_pairing_code_stays_while_it_is_tried_and_after_it_failed"
+        },
+        {
+          "source": {
             "line": 28,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/join_form.rs",
-          "test": "signed_join_form_uses_prefilled_code_and_selects_the_exact_workspace",
-          "gap": "signed-inline-join-prefill"
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "a_joined_workspace_has_its_computers_name_and_keeps_its_own"
         },
         {
           "source": {
             "line": 60,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/join_form.rs",
-          "test": "signed_join_form_back_closes_join_and_leaves_the_workspace_picker_available",
-          "gap": "signed-probe-takes-the-focus"
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "a_pairing_code_stays_while_it_is_tried_and_after_it_failed"
         }
       ],
       "targets": [
@@ -41831,6 +41836,30 @@
       "scenarios": [
         {
           "source": {
+            "line": 37,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "a_closed_workspace_is_recent_until_removed"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "an_open_workspace_can_be_removed_from_the_picker_too"
+        },
+        {
+          "source": {
+            "line": 80,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "a_closed_workspace_is_recent_until_removed"
+        },
+        {
+          "source": {
             "line": 80,
             "column": 1
           },
@@ -41850,8 +41879,8 @@
             "line": 73,
             "column": 1
           },
-          "path": "xtask/tests/phase4_workspace_picker_row.rs",
-          "test": "mounted_forget_action_is_beside_its_recent_workspace_below_the_heading"
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "remove_is_beside_its_recent_workspace"
         }
       ],
       "targets": [
@@ -42614,9 +42643,8 @@
             "line": 166,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/sidebar_connection.rs",
-          "test": "signed_sidebar_delete_closes_only_the_selected_rows_and_shows_the_next_workspace",
-          "gap": "desktop-sidebar-delete-selected-workspaces"
+          "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
+          "test": "closing_the_shown_workspace_with_its_neighbour_shows_the_one_left"
         },
         {
           "source": {

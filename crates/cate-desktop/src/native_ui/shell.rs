@@ -1149,7 +1149,7 @@ impl WorkspacesView {
         else {
             return palette::welcome_sections(
                 &self.snapshot.history.listed,
-                &self.snapshot.history.recent,
+                &self.snapshot.history.closed(),
             );
         };
         let files_available = document
@@ -1344,7 +1344,7 @@ impl WorkspacesView {
     /// The welcome page: the canvas backdrop with the Cate logo above one
     /// centered column with the ways in, then open and recent workspaces. A
     /// desktop that could not start says why there.
-    pub(super) fn welcome(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn welcome(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = cx.cate().app.clone();
         let welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
         let notice = self.snapshot.notice.as_ref().map(|notice| {
@@ -1357,8 +1357,9 @@ impl WorkspacesView {
                 .w_full()
                 .p_3()
                 .text_color(theme.text_primary)
-                .child(self.workspace_picker(cx))
+                .child(self.workspace_picker(window.viewport_size().height * 0.4, cx))
         });
+        const SENTENCE: &str = "An infinite canvas for your terminals, editors and browsers.";
         // Legacy welcome page: this version's notes one click away.
         let whats_new_link = welcome.then(|| {
             bind_button_action(
@@ -1402,11 +1403,12 @@ impl WorkspacesView {
                             .child(design::logo(56.0, theme.text_primary))
                             .child(
                                 div()
+                                    .id("welcome-sentence")
+                                    .role(Role::Label)
+                                    .aria_label(SENTENCE)
                                     .text_size(ui_px(TEXT_LG))
                                     .text_color(theme.text_secondary)
-                                    .child(
-                                        "An infinite canvas for your terminals, editors and browsers.",
-                                    ),
+                                    .child(SENTENCE),
                             )
                             .children(notice)
                             .children(picker)

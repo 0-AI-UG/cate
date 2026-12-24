@@ -34,7 +34,6 @@ pub(crate) enum RepositoryMode {
 enum WindowMode {
     Desktop,
     DesktopWorkspace,
-    DesktopWorkspaceHistory,
     DesktopRuntimeLifecycle,
     DesktopRemotePicker,
     DesktopWarnings,
@@ -71,10 +70,6 @@ pub(crate) fn verify_workspace(bundle: &Path) -> Result {
 
 pub(crate) fn verify_repository(bundle: &Path, mode: RepositoryMode) -> Result {
     verify_bundle(bundle, WindowMode::DesktopRepository(mode))
-}
-
-pub(crate) fn verify_workspace_history(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopWorkspaceHistory)
 }
 
 pub(crate) fn verify_runtime_lifecycle(bundle: &Path) -> Result {
@@ -476,7 +471,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         }
         WindowMode::DesktopWorkspace
         | WindowMode::DesktopBrowserPanel(_)
-        | WindowMode::DesktopWorkspaceHistory
         | WindowMode::DesktopRelations
         | WindowMode::DesktopShell
         | WindowMode::DesktopAppShell => Some(workspace::FixtureKind::Canvas),
@@ -549,8 +543,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let _console = crate::native_console::acquire()?;
             let mut preflight = tokio::process::Command::new(&helper);
             preflight.arg(match mode {
-                WindowMode::DesktopWorkspaceHistory
-                | WindowMode::DesktopRuntimeLifecycle
+                WindowMode::DesktopRuntimeLifecycle
                 | WindowMode::DesktopRemotePicker
                 | WindowMode::DesktopLiveAgent
                 | WindowMode::DesktopRepository(_)
@@ -669,7 +662,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let phase = match mode {
                 WindowMode::Desktop => "desktop-capture",
                 WindowMode::DesktopWorkspace => "desktop-workspace",
-                WindowMode::DesktopWorkspaceHistory => "desktop-workspace-history",
                 WindowMode::DesktopRuntimeLifecycle => "desktop-runtime-lifecycle",
                 WindowMode::DesktopRemotePicker => "desktop-remote-picker",
                 WindowMode::DesktopWarnings => "desktop-warnings",
@@ -718,8 +710,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             probe.arg(phase).arg(pid.to_string());
             if matches!(
                 mode,
-                WindowMode::DesktopWorkspaceHistory
-                    | WindowMode::DesktopRuntimeLifecycle
+                WindowMode::DesktopRuntimeLifecycle
                     | WindowMode::DesktopRemotePicker
                     | WindowMode::DesktopLiveAgent
                     | WindowMode::DesktopRepository(_)
@@ -748,7 +739,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopFiles
                     | WindowMode::DesktopFileDrop { .. }
                     | WindowMode::DesktopEditorClients
-                    | WindowMode::DesktopWorkspaceHistory
                     | WindowMode::DesktopBrowserLibrary
                     | WindowMode::DesktopBrowserPanel(_)
                     | WindowMode::DesktopRepository(_)
@@ -839,7 +829,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopAppShell => Duration::from_secs(300),
                 WindowMode::DesktopRuntimeMismatch => Duration::from_secs(70),
                 WindowMode::DesktopLiveAgent => Duration::from_secs(40),
-                WindowMode::DesktopWorkspaceHistory => Duration::from_secs(26),
                 WindowMode::DesktopRuntimeLifecycle => Duration::from_secs(45),
                 WindowMode::DesktopRemotePicker => Duration::from_secs(60),
                 WindowMode::DesktopWorkspace => Duration::from_secs(16),

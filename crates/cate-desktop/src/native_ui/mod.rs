@@ -581,6 +581,10 @@ struct WorkspacesView {
     screen_focus: gpui_kit::FocusHandle,
     /// The picker on the welcome screen, or in its popover.
     picker_focus: gpui_kit::FocusHandle,
+    picker_nav: design::list_nav::ListNav,
+    picker_scroll: gpui_kit::ScrollHandle,
+    /// Welcome shows since this frame, whose picker takes the keyboard.
+    welcome_is_new: bool,
     /// The Usage overlay, asked for while no workspace shows.
     empty_overlay: Option<shell::EmptyOverlay>,
     /// A workspace's canvas was not drawn yet.
@@ -861,7 +865,10 @@ impl WorkspacesView {
             sidebar_selection: Vec::new(),
             sidebar_focus: cx.focus_handle(),
             screen_focus: cx.focus_handle(),
-            picker_focus: cx.focus_handle(),
+            picker_focus: cx.focus_handle().tab_stop(true),
+            picker_nav: Default::default(),
+            picker_scroll: Default::default(),
+            welcome_is_new: false,
             empty_overlay: None,
             canvas_is_new: false,
             folded_workspaces: Vec::new(),
@@ -957,6 +964,17 @@ impl WorkspacesView {
                 if !matches!(previous, Screen::Workspace { folder: shown, .. } if shown == folder)
         ) {
             self.close_workspace_picker();
+        }
+        // So does a workspace that was joined, whatever it shows next.
+        if self.snapshot.joining && !snapshot.joining && snapshot.join_error.is_none() {
+            self.close_workspace_picker();
+        }
+        if matches!(snapshot.screen, Screen::Welcome)
+            && !matches!(self.snapshot.screen, Screen::Welcome)
+        {
+            // The page has a picker of its own.
+            self.workspace_picker_open = false;
+            self.welcome_is_new = true;
         }
         if (
             self.snapshot.screen.folder(),
@@ -1495,6 +1513,18 @@ impl Render for WorkspacesView {
         if let Some(code) = self.join_prefill.take() {
             self.open_picker_form(Some(code), window, cx);
         }
+        if std::mem::take(&mut self.welcome_is_new)
+            && self.join_form.is_none()
+            && self.machine_form.is_none()
+        {
+            self.picker_nav = design::list_nav::ListNav::at(0);
+            let focus = self.picker_focus.clone();
+            window.defer(cx, move |window, cx| {
+                if !window.has_active_prompt() && !design::dialog_has_keyboard(window, cx) {
+                    window.focus(&focus, cx);
+                }
+            });
+        }
         if !self.errors.is_empty() {
             cx.defer_in(window, Self::show_next_error);
         }
@@ -1784,7 +1814,7 @@ impl Render for WorkspacesView {
                     .main_column(cx)
                     .child(self.title_strip(cx))
                     .child(surface),
-                None => self.welcome(cx),
+                None => self.welcome(window, cx),
             };
             (self.device_overlay(device_settings, cx), main)
         };

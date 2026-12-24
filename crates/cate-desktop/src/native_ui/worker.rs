@@ -680,6 +680,8 @@ pub(super) struct Snapshot {
     pub machine_folder: Option<Arc<MachineFolderScreen>>,
     /// Why the last Join Workspace failed, for its inline field.
     pub join_error: Option<Arc<str>>,
+    /// A Join Workspace code is being tried.
+    pub joining: bool,
     pub canvas_snapping: bool,
     /// Settings › Canvas's "Recommend where new panels go".
     pub canvas_placement_picker: bool,
@@ -720,6 +722,7 @@ impl Snapshot {
             ssh_prompt: None,
             machine_folder: None,
             join_error: None,
+            joining: false,
             canvas_snapping: false,
             canvas_placement_picker: true,
             canvas_grid_style: Default::default(),
@@ -744,6 +747,7 @@ impl Snapshot {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct WorkspaceHistory {
     pub listed: Vec<DesktopWorkspace>,
+    /// Every remembered one, the last opened first.
     pub recent: Vec<DesktopWorkspace>,
     /// Names a person gave workspaces (Rename Workspace).
     pub names: Vec<(DesktopWorkspace, String)>,
@@ -754,6 +758,12 @@ pub(super) struct WorkspaceHistory {
 }
 
 impl WorkspaceHistory {
+    /// The remembered workspaces that are not in the sidebar.
+    pub fn closed(&self) -> Vec<DesktopWorkspace> {
+        let closed = |entry: &&DesktopWorkspace| !self.listed.contains(entry);
+        self.recent.iter().filter(closed).cloned().collect()
+    }
+
     /// The name a workspace row shows: the one given, else its folder's.
     pub fn name(&self, workspace: &DesktopWorkspace) -> String {
         self.names
@@ -1582,9 +1592,20 @@ impl Owner {
                 &mut drive_state,
             ))
             .await;
-            // A machine folder dialog asked over that workspace closes with it.
-            self.updates
-                .send_modify(|snapshot| snapshot.machine_folder = None);
+            // A pairing that failed says so in the picker, one that was left
+            // not at all. Once paired, a workspace fails as any other.
+            let joining = joining && self.updates.borrow().joining;
+            let failure = match &result {
+                Err(error) if joining => Some(error.to_string().into()),
+                _ => None,
+            };
+            self.updates.send_modify(|snapshot| {
+                // A machine folder dialog asked over that workspace closes with it.
+                snapshot.machine_folder = None;
+                if std::mem::take(&mut snapshot.joining) {
+                    snapshot.join_error = failure;
+                }
+            });
             let direct_history_notice = if refresh_direct_history {
                 self.refresh_history(workspaces)
                     .await
@@ -1624,9 +1645,6 @@ impl Owner {
                             Some(error.to_string()),
                         );
                     } else if joining {
-                        let failure: Arc<str> = error.to_string().into();
-                        self.updates
-                            .send_modify(|snapshot| snapshot.join_error = Some(failure));
                         self.show(Screen::Welcome, None);
                     } else if let Some(failure) = error
                         .get_ref()
@@ -1718,12 +1736,16 @@ impl Owner {
             WorkspaceOpen::Folder(proof) => proof.clone(),
             _ => None,
         };
-        self.show(
-            Screen::Opening {
-                folder: folder.clone(),
-            },
-            None,
-        );
+        // Welcome keeps its picker, with the code, until the device is paired.
+        let joining = matches!(intent, WorkspaceOpen::Join(_));
+        if !(joining && matches!(self.updates.borrow().screen, Screen::Welcome)) {
+            self.show(
+                Screen::Opening {
+                    folder: folder.clone(),
+                },
+                None,
+            );
+        }
         state.open.release(&folder).await?;
         let mut pending = Box::pin(async {
             let deadline = tokio::time::Instant::now()
@@ -1813,6 +1835,10 @@ impl Owner {
             }
         };
         drop(pending);
+        if joining {
+            self.updates
+                .send_modify(|snapshot| snapshot.joining = false);
+        }
         let mut displayed = None;
         let mut update: Option<(RuntimeUpdateControl, cate_desktop::BusyUpdatePrompt)> = None;
         let mut update_notice = None;
@@ -2770,14 +2796,13 @@ impl Owner {
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             if let Some(result) = paired {
                 pairing = None;
-                let picked = match result {
-                    Ok(picked) => picked,
-                    Err(error) => {
-                        self.updates.send_modify(|snapshot| {
-                            snapshot.join_error = Some(error.to_string().into());
-                        });
-                        continue;
-                    }
+                let failure = result.as_ref().err().map(|error| error.to_string().into());
+                self.updates.send_modify(|snapshot| {
+                    snapshot.joining = false;
+                    snapshot.join_error = failure;
+                });
+                let Ok(picked) = result else {
+                    continue;
                 };
                 if picked == folder {
                     continue;
@@ -4120,8 +4145,10 @@ impl Owner {
             .as_ref()
             .err()
             .map(|error| Arc::from(error.to_string()));
-        self.updates
-            .send_modify(|snapshot| snapshot.join_error = failure);
+        self.updates.send_modify(|snapshot| {
+            snapshot.joining = failure.is_none();
+            snapshot.join_error = failure;
+        });
         read.ok()
     }
 
@@ -4212,11 +4239,7 @@ impl Owner {
     async fn refresh_history(&self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
         let history = workspaces.history().list().await?;
         let listed = history.sidebar;
-        let recent = history
-            .recent
-            .into_iter()
-            .filter(|entry| !listed.contains(entry))
-            .collect();
+        let recent = history.recent;
         let names = workspaces.history().names().await?;
         let computers = workspaces.history().computers().await?;
         let machines = workspaces

@@ -1,17 +1,24 @@
 //! The sidebar beside every screen, and what its workspaces show.
 
 use super::{App, Command, FixtureProcess, MouseButton, MousePhase, fs, start_engine};
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 /// Another workspace beside the fixture's project, with its own engine.
-struct Beside {
-    folder: PathBuf,
-    engine: FixtureProcess,
+pub(super) struct Beside {
+    pub(super) folder: PathBuf,
+    pub(super) engine: FixtureProcess,
 }
 
 impl App {
     /// Serves a second folder, which the app does not know yet.
-    fn serve_beside(&self, name: &str) -> Beside {
+    pub(super) fn serve_beside(&self, name: &str) -> Beside {
+        self.serve_beside_with(name, &[])
+    }
+
+    pub(super) fn serve_beside_with(&self, name: &str, more: &[&OsStr]) -> Beside {
         let folder = self.fixture.root().join(name);
         fs::create_dir(&folder).unwrap();
         let project = self.project();
@@ -24,23 +31,24 @@ impl App {
                 argument
             }
         }));
+        serve.args(more);
         let engine = start_engine(&mut serve);
         Beside { folder, engine }
     }
 
     /// Picks a folder in the native panel of Open Folder.
-    fn open_folder(&mut self, folder: &Path) {
+    pub(super) fn open_folder(&mut self, folder: &Path) {
         self.click("AXButton", "Open Workspace…");
         self.click("AXButton", "Open Folder…");
         self.answer_panel("open panel Open Workspace", &[folder]);
     }
 
-    fn row(folder: &Path) -> String {
+    pub(super) fn row(folder: &Path) -> String {
         folder.display().to_string()
     }
 
     /// Trusts and opens a folder this device did not know.
-    fn trust_folder(&mut self, folder: &Path) {
+    pub(super) fn trust_folder(&mut self, folder: &Path) {
         self.open_folder(folder);
         self.wait_active("AXButton", "Don't open");
         self.click("AXButton", "Trust and open");
@@ -48,7 +56,7 @@ impl App {
     }
 
     /// Waits until the window shows this workspace's canvas.
-    fn wait_open(&mut self, folder: &Path) {
+    pub(super) fn wait_open(&mut self, folder: &Path) {
         let name = folder.file_name().unwrap().to_str().unwrap();
         let title = format!("{name} \u{b7} Cate");
         self.wait_for(&format!("{name} to show"), |app| {
@@ -58,7 +66,7 @@ impl App {
     }
 
     /// Waits until a workspace that is not shown is connected again.
-    fn wait_kept(&mut self, folder: &Path) {
+    pub(super) fn wait_kept(&mut self, folder: &Path) {
         let row = Self::row(folder);
         self.wait_for(&format!("{row} to stay connected"), |app| {
             app.find("AXButton", &row)?;
@@ -67,18 +75,19 @@ impl App {
         });
     }
 
-    fn click_row(&mut self, folder: &Path) {
+    pub(super) fn click_row(&mut self, folder: &Path) {
         self.click("AXButton", &Self::row(folder));
     }
 }
 
-/// Stops the process where it is, so what connects to it waits.
-fn pause(engine: &FixtureProcess) {
-    let paused = Command::new("/bin/kill")
-        .args(["-STOP", &engine.id().to_string()])
+/// `-STOP` holds the process where it is, so what connects to it waits;
+/// `-CONT` lets it go on.
+pub(super) fn signal(engine: &FixtureProcess, signal: &str) {
+    let sent = Command::new("/bin/kill")
+        .args([signal, &engine.id().to_string()])
         .status()
         .unwrap();
-    assert!(paused.success());
+    assert!(sent.success());
 }
 
 #[test]
@@ -124,7 +133,7 @@ fn choosing_another_workspace_leaves_the_one_that_opens() {
     assert!(app.find("AXButton", "Don't open").is_none());
 
     // A workspace that does not answer says its name and can be left too.
-    pause(&beside.engine);
+    signal(&beside.engine, "-STOP");
     app.click("AXButton", "Open Elsewhere");
     app.wait_element("AXStaticText", "Opening Elsewhere");
     app.click_row(&project);
@@ -144,7 +153,7 @@ fn an_open_workspace_shows_its_live_connection() {
     let beside = app.serve_beside("beside");
     app.trust_folder(&beside.folder);
     app.wait_kept(&project);
-    pause(&app.engine);
+    signal(&app.engine, "-STOP");
     app.click_row(&project);
     app.wait_open(&project);
 }
