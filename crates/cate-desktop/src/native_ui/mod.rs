@@ -576,7 +576,6 @@ struct WorkspacesView {
     /// The sidebar workspace list's keyboard focus (Delete closes the
     /// selection).
     sidebar_focus: gpui_kit::FocusHandle,
-    /// Has the keyboard on Welcome while nothing else has it.
     /// Has the keyboard while no workspace shows, so shortcuts work.
     screen_focus: gpui_kit::FocusHandle,
     /// The picker on the welcome screen, or in its popover.
