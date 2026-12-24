@@ -1,6 +1,6 @@
 //! The mouse for `MOUSE_PAGE` and what a page shows outside its picture for
 //! `PAGE_STATE`.
-use super::{LivePage, RenderEnvironment};
+use super::{LivePage, LoopbackRenderer, RenderEnvironment};
 use cate_protocol::browser_host::{
     PageKeyModifiers, PageMouse, PageMouseAction, PageMouseButton, PageState, ProbeFrameStatus,
 };
@@ -8,6 +8,7 @@ use servo::{
     Code, Cursor, InputEvent, Key, KeyState, KeyboardEvent, Location, Modifiers, MouseButton,
     MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NamedKey, WebView,
 };
+use std::time::{Duration, Instant};
 
 impl RenderEnvironment {
     /// Servo gives a mouse or wheel event the modifiers of the last key event
@@ -41,6 +42,29 @@ impl RenderEnvironment {
     }
 }
 
+/// A page handles its input with its next frame.
+const BUTTON_DEADLINE: Duration = Duration::from_millis(100);
+
+impl LoopbackRenderer {
+    /// Waits until the page has handled the last button event. Servo puts a
+    /// move in the place of one that still waits, even across a press between
+    /// them: a quick drag would start where it ends.
+    fn after_button(&self) {
+        let deadline = Instant::now() + BUTTON_DEADLINE;
+        while self.ready.button.get().is_some() {
+            self.servo.spin_event_loop();
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.ready.button.set(None);
+                return;
+            }
+            let _ = self
+                .events
+                .recv_timeout(remaining.min(Duration::from_millis(10)));
+        }
+    }
+}
+
 pub(super) fn modifiers(pressed: PageKeyModifiers) -> Modifiers {
     [
         (pressed.shift, Modifiers::SHIFT),
@@ -70,6 +94,7 @@ impl LivePage {
             let (action, button) =
                 match event.action {
                     PageMouseAction::Move => {
+                        renderer.after_button();
                         // A hover presses no key: only a click carries modifiers.
                         renderer.view.notify_input_event(InputEvent::MouseMove(
                             MouseMoveEvent::new(point.into()),
@@ -95,13 +120,15 @@ impl LivePage {
                 PageMouseButton::Forward => MouseButton::Forward,
             };
             renderer.hold(&renderer.view, modifiers(event.modifiers));
-            renderer
-                .view
-                .notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
-                    action,
-                    button,
-                    point.into(),
-                )));
+            let sent =
+                renderer
+                    .view
+                    .notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                        action,
+                        button,
+                        point.into(),
+                    )));
+            renderer.ready.button.set(Some(sent));
             if action == MouseButtonAction::Up {
                 renderer.hold(&renderer.view, Modifiers::empty());
             }

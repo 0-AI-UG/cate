@@ -27,6 +27,22 @@ impl Drop for Pages {
 
 impl Pages {
     fn open(name: &'static str, pages: &'static [(&'static str, &'static str)]) -> Self {
+        Self::open_with(name, pages, |app| app.click("AXButton", "Browser"))
+    }
+
+    /// The Browser stands on a canvas.
+    fn on_canvas(name: &'static str, pages: &'static [(&'static str, &'static str)]) -> Self {
+        Self::open_with(name, pages, |app| {
+            app.key("c");
+            app.click("AXButton", "Add Browser Panel");
+        })
+    }
+
+    fn open_with(
+        name: &'static str,
+        pages: &'static [(&'static str, &'static str)],
+        browser: fn(&mut App),
+    ) -> Self {
         let mut app = App::launch_program(
             artifact("CATE_E2E_PAGE_APP"),
             name,
@@ -42,7 +58,7 @@ impl Pages {
             site: Site::serve(pages),
             heard: Vec::new(),
         };
-        pages.app.click("AXButton", "Browser");
+        browser(&mut pages.app);
         pages
             .app
             .wait_for("the address field to have the keyboard", |app| {
@@ -262,4 +278,81 @@ fn a_page_gets_the_whole_mouse_and_shows_its_pointer() {
         &[(range.0 + 20.0, range.1), (range.0 + 4000.0, range.1)],
     );
     pages.hear("range 100");
+}
+
+/// Says its size in CSS pixels, how many device pixels are one, and each change.
+const SIZE_PAGE: &str = "<style>body { margin: 0; background: #1d67bb }</style>
+<button id=button style='position: fixed; right: 40px; bottom: 40px'>Press</button><script>
+    onload = onresize = () => { say(`size ${innerWidth} ${innerHeight} ${devicePixelRatio}`); place('button'); };
+    button.onclick = () => say('pressed');
+</script>";
+
+#[test]
+fn a_page_is_as_sharp_as_its_display_and_keeps_its_layout_on_a_zoomed_canvas() {
+    let mut pages = Pages::on_canvas("page-size", &[("/", SIZE_PAGE)]);
+    let size = |pages: &mut Pages| -> Vec<f64> {
+        let line = pages.hear("size ");
+        line.split(' ')
+            .skip(1)
+            .map(|n| n.parse().unwrap())
+            .collect()
+    };
+    // A page that fills its panel is laid out for a larger one, as in Electron.
+    let (picture, _) = pages.picture();
+    let display = (f64::from(picture.pixels.0) / picture.width).round();
+    let laid_out = size(&mut pages);
+    assert!(
+        (laid_out[0] - picture.width / 0.75).abs() <= 1.0,
+        "{laid_out:?} {picture:?}"
+    );
+    assert!(
+        (laid_out[1] - picture.height / 0.75).abs() <= 1.0,
+        "{laid_out:?} {picture:?}"
+    );
+    assert!(
+        (laid_out[2] - display * 0.75).abs() < 0.01,
+        "{laid_out:?} {display}"
+    );
+
+    // The canvas draws the same picture smaller. The page does not notice.
+    pages.app.click("AXButton", "Zoom Out");
+    pages.app.click("AXButton", "Zoom Out");
+    let window = pages.app.window().unwrap().id;
+    pages.app.wait_for("the canvas at 80 percent", |app| {
+        app.find("AXButton", "Reset Zoom")
+            .filter(|button| button.value == "80%")
+    });
+    pages.app.standing_still(PAGE.0, PAGE.1);
+    let (smaller, _) = pages.picture();
+    assert!(
+        smaller.width < picture.width * 0.81,
+        "{smaller:?} {picture:?}"
+    );
+    assert_eq!(smaller.pixels, picture.pixels);
+    pages.click("button");
+    pages.hear("pressed");
+    pages.heard.extend(pages.site.heard());
+    assert!(
+        !pages.heard.iter().any(|line| line.starts_with("size")),
+        "{:?}",
+        pages.heard
+    );
+    pages.app.click("AXButton", "Reset Zoom");
+    pages.app.wait_for("the canvas at 100 percent", |app| {
+        app.find("AXButton", "Reset Zoom")
+            .filter(|button| button.value == "100%")
+    });
+    pages.app.standing_still("AXButton", "Browser menu");
+
+    // A phone's size is that size in CSS pixels, drawn with all the display's.
+    pages.app.click("AXButton", "Browser menu");
+    pages.app.click("AXMenuItem", "Viewport");
+    pages.app.click("AXMenuItem", "Mobile");
+    pages.hear_exactly(&format!("size 390 844 {display}"));
+    let phone = pages.app.wait_for("the phone's picture", |app| {
+        let at = app.find(PAGE.0, PAGE.1)?;
+        let (drawn, _) = app.driver.page(window, (at.x + 5.0, at.y + 5.0)).unwrap()?;
+        (drawn.pixels.0 == (390.0 * display) as i32).then_some(drawn)
+    });
+    assert!(phone.width <= 390.5, "{phone:?}");
 }

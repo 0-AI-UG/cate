@@ -788,6 +788,11 @@ impl Transfer {
         let Some(state) = self.slots.selected_mut(&mut self.page) else {
             return ProbeFrameStatus::Stale;
         };
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        if navigation == 0 {
+            state.renderer.zoom_next_frame(zoom);
+            return ProbeFrameStatus::Ok;
+        }
         if let Some(status) = state.reject_input(navigation) {
             return status;
         }

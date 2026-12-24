@@ -102,6 +102,9 @@ struct FrameReady {
     traversal: Cell<Option<TraversalId>>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     controls: std::cell::RefCell<embedder_controls::PageControls>,
+    /// The last mouse button event the page has not handled yet.
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    button: Cell<Option<InputEventId>>,
 }
 
 impl FrameReady {
@@ -198,6 +201,9 @@ impl WebViewDelegate for FrameReady {
         result: servo::InputEventResult,
     ) {
         self.clipboard.input_handled(event, result);
+        if self.button.get() == Some(event) {
+            self.button.set(None);
+        }
         if let Some(interaction) = &self.pdf_interaction {
             interaction.input_handled(event);
         }
@@ -809,7 +815,12 @@ impl LivePage {
         ProbeFrameStatus::Ok
     }
 
-    /// Lays the page out again at `zoom` CSS pixels per device pixel, so
+    /// The next frame is laid out at this scale from the start.
+    pub(super) fn zoom_next_frame(&mut self, zoom: f32) {
+        self.zoom = Some(zoom);
+    }
+
+    /// Lays the page out again at `zoom` device pixels per CSS pixel, so
     /// zoomed pages are rasterized at the frame's resolution.
     pub(super) fn set_zoom(&mut self, requested_navigation: u64, zoom: f32) -> ProbeFrameStatus {
         let (Some(renderer), Some((navigation, _, _))) = (&self.renderer, &self.request) else {
@@ -1014,7 +1025,10 @@ impl LivePage {
             renderer.view.set_page_zoom(zoom);
         }
         let deadline = Instant::now()
-            + if self.published {
+            + if self.published && environment.view_count.get() > 1 {
+                // The other pages wait for their turn.
+                Duration::from_millis(4)
+            } else if self.published {
                 Duration::from_millis(30)
             } else {
                 DEADLINE

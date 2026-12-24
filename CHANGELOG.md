@@ -373,6 +373,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Pages in the Rust desktop's Browser are laid out in the size Electron gives them and drawn at the display's full resolution. Before, text was tiny on a Retina display, and the Mobile and Desktop sizes were blurred. They keep their layout while the canvas zooms, and their picture while a panel is resized.
+- Animations in the Rust desktop's Browser are drawn as fast as the page draws them, instead of 15 times a second.
+- A quick drag in a page of the Rust desktop's Browser starts where the button went down.
 - The Rust desktop's Browser no longer crashes now and then when it opens the first page.
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
 - Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.

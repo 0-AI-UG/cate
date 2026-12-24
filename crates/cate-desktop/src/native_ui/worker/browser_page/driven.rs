@@ -347,6 +347,7 @@ mod tests {
             generation: 4,
             width: 100,
             height: 50,
+            scale: 1000,
         }
     }
 

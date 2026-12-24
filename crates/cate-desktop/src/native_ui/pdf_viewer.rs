@@ -95,6 +95,7 @@ impl Visual {
                         generation,
                         width,
                         height,
+                        scale: 1000,
                     }
                 });
             }

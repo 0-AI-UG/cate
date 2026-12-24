@@ -297,23 +297,25 @@ impl BrowserVisual {
     fn measure(
         &mut self,
         target: &BrowserTarget,
-        dimensions: Option<(u16, u16)>,
+        page: Option<impl Into<PageSize>>,
     ) -> Option<BrowserCanvasDemand> {
+        let page = page.map(Into::into);
         if self.target.as_ref() != Some(target) {
             return None;
         }
-        if dimensions
-            != self
-                .demand
-                .as_ref()
-                .map(|demand| (demand.width, demand.height))
+        if page
+            != self.demand.as_ref().map(|demand| PageSize {
+                width: demand.width,
+                height: demand.height,
+                scale: demand.scale,
+            })
         {
             let keep_focus = self.keeps_keyboard
                 || self
                     .demand
                     .as_ref()
                     .is_some_and(|demand| self.focused_generation == Some(demand.generation));
-            self.demand = dimensions.map(|(width, height)| BrowserCanvasDemand {
+            self.demand = page.map(|page| BrowserCanvasDemand {
                 attachment: target.attachment,
                 panel: target.panel.clone(),
                 tab: target.tab,
@@ -323,8 +325,9 @@ impl BrowserVisual {
                         value.checked_add(1)
                     })
                     .expect("browser demand generation"),
-                width,
-                height,
+                width: page.width,
+                height: page.height,
+                scale: page.scale,
             });
             self.focused_generation = self
                 .demand
@@ -332,7 +335,10 @@ impl BrowserVisual {
                 .filter(|_| keep_focus)
                 .map(|demand| demand.generation);
             self.keeps_keyboard &= self.demand.is_none();
-            self.frame = None;
+            // A resized page stays in view until its next frame.
+            if self.demand.is_none() {
+                self.frame = None;
+            }
             self.autofill_offer = None;
             self.unavailable = false;
             self.pressed = None;
@@ -341,10 +347,21 @@ impl BrowserVisual {
         self.demand.clone()
     }
 
+    /// The frame of the page as it is laid out now, not one of an earlier size.
+    fn current_frame(&self) -> Option<&BrowserFrame> {
+        self.frame
+            .as_ref()
+            .filter(|frame| self.demand.as_ref() == Some(&frame.demand))
+    }
+
     fn mark_unavailable(&mut self, demand: &BrowserCanvasDemand) -> bool {
-        if self.demand.as_ref() != Some(demand) || self.frame.is_some() || self.unavailable {
+        if self.demand.as_ref() != Some(demand)
+            || self.current_frame().is_some()
+            || self.unavailable
+        {
             return false;
         }
+        self.frame = None;
         self.unavailable = true;
         true
     }
@@ -442,32 +459,81 @@ impl PageGeometry {
     }
 }
 
+/// A page's picture in device pixels, and how many of them are one CSS pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PageSize {
+    width: u16,
+    height: u16,
+    /// In thousandths, before the page's own zoom.
+    scale: u16,
+}
+
+#[cfg(test)]
+impl From<(u16, u16)> for PageSize {
+    fn from((width, height): (u16, u16)) -> Self {
+        Self {
+            width,
+            height,
+            scale: 1000,
+        }
+    }
+}
+
+/// A page that fills its panel is laid out for a larger one and drawn smaller.
+const COMPACT_SCALE: f64 = 0.75;
+
 fn physical_viewport(
     viewport: BrowserViewport,
     width: f32,
     height: f32,
-    scale: f32,
+    backing: f32,
     layout_delta: (f64, f64),
-) -> Option<(u16, u16)> {
+) -> Option<PageSize> {
     if width <= 0.0 || height <= 0.0 {
         return None;
     }
     // The tab strip and viewport controls are laid out in window points.
     // Remove only the outer panel's canvas scaling, not the chrome's height.
-    let width = (f64::from(width) + layout_delta.0) * f64::from(scale);
-    let height = (f64::from(height) + layout_delta.1) * f64::from(scale);
+    let width = f64::from(width) + layout_delta.0;
+    let height = f64::from(height) + layout_delta.1;
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
-    if let Some(dimensions) = viewport.dimensions() {
-        return Some(dimensions);
-    }
+    let (width, height, css) = match viewport.dimensions() {
+        Some((width, height)) => (f64::from(width), f64::from(height), 1.0),
+        None => (width, height, COMPACT_SCALE),
+    };
     let limit = f64::from(MAX_BROWSER_VIEWPORT_SIDE);
-    let fit = (limit / width.max(height)).min(1.0);
-    Some((
-        (width * fit).round().clamp(1.0, limit) as u16,
-        (height * fit).round().clamp(1.0, limit) as u16,
-    ))
+    let backing = f64::from(backing).min(limit / width.max(height));
+    let side = |points: f64| (points * backing).round().clamp(1.0, limit) as u16;
+    Some(PageSize {
+        width: side(width),
+        height: side(height),
+        scale: (css * backing * 1000.0).round().max(1.0) as u16,
+    })
+}
+
+/// Where a page of this viewport lies in its panel: a fixed one starts at the
+/// top left and is drawn at its own size unless the panel is smaller.
+fn page_area(
+    viewport: BrowserViewport,
+    bounds: Bounds<Pixels>,
+    layout_delta: (f64, f64),
+) -> Bounds<Pixels> {
+    let Some((width, height)) = viewport.dimensions() else {
+        return bounds;
+    };
+    let (width, height) = (f64::from(width), f64::from(height));
+    let shown = (
+        f64::from(bounds.size.width.as_f32()),
+        f64::from(bounds.size.height.as_f32()),
+    );
+    let zoom = shown.0 / (shown.0 + layout_delta.0);
+    let fit = zoom.min(shown.0 / width).min(shown.1 / height);
+    Bounds::new(
+        bounds.origin,
+        size(px((width * fit) as f32), px((height * fit) as f32)),
+    )
 }
 
 /// The Browser menu's live Zoom row, as legacy: out, reset showing the
@@ -1135,7 +1201,9 @@ impl WorkspaceCanvas {
             let frame = visual.frame.as_ref().filter(|_| current);
             (
                 frame.is_some(),
-                frame.is_some_and(|frame| frame.keyboard_input),
+                visual
+                    .current_frame()
+                    .is_some_and(|frame| current && frame.keyboard_input),
                 visual
                     .demand
                     .clone()
@@ -1152,6 +1220,7 @@ impl WorkspaceCanvas {
             )
         };
         let had_failure = failed.is_some();
+        let viewport = target.viewport;
         div()
             .id("browser-page-surface")
             .role(gpui_kit::Role::Group)
@@ -1350,8 +1419,10 @@ impl WorkspaceCanvas {
                             return None;
                         }
                         let demand = visual.measure(&target, dimensions);
-                        visual.page_bounds = dimensions.map(|(width, height)| {
-                            let page = PageGeometry::fitted(bounds, size(width, height)).bounds;
+                        visual.page_bounds = dimensions.map(|page| {
+                            let area = page_area(target.viewport, bounds, layout_delta);
+                            let page =
+                                PageGeometry::fitted(area, size(page.width, page.height)).bounds;
                             Bounds::new(
                                 Point::new(
                                     page.origin.x - bounds.origin.x,
@@ -1393,52 +1464,70 @@ impl WorkspaceCanvas {
                         let Some(frame) = &visual.frame else {
                             return;
                         };
+                        let (Some(now), true) = (&visual.demand, demand == visual.demand) else {
+                            return;
+                        };
                         let key = &frame.demand;
-                        if demand.as_ref() == Some(key) && visual.demand.as_ref() == Some(key) {
-                            let geometry =
-                                PageGeometry::fitted(bounds, size(key.width, key.height));
-                            window.paint_surface(geometry.bounds, frame.buffer.clone());
-                            if !frame.paint_traced.replace(true) {
-                                key.trace(format_args!(
-                                    "paint enqueued active={} visible={}",
-                                    window.is_window_active(),
-                                    window.is_visible()
-                                ));
-                            }
-                            if frame.wheel_input || frame.mouse || frame.keyboard_input {
-                                painted.set(Some(PaintedPage {
-                                    generation: key.generation,
-                                    geometry,
-                                    wheel_input: frame.wheel_input,
-                                    mouse: frame.mouse,
-                                    keyboard_input: frame.keyboard_input,
-                                }));
-                            }
-                            if frame.keyboard_input
-                                && window.is_window_active()
-                                && ime_focus.is_focused(window)
-                                && visual.focused_generation == Some(key.generation)
-                                && let Some(discard) =
-                                    super::terminal_ime::capture_discard(window, cx)
-                            {
-                                let anchor = visual.ime_anchor.unwrap_or(geometry.bounds.origin);
-                                let demand = key.clone();
-                                drop(visual);
-                                let owner = painting.borrow_mut().ensure_keyboard_focus();
-                                window.handle_input(
-                                    &ime_focus,
-                                    ime::Handler {
-                                        canvas: ime_canvas.clone(),
-                                        demand,
-                                        focus: ime_focus.clone(),
-                                        owner,
-                                        anchor: Bounds::new(anchor, size(px(1.0), px(18.0))),
-                                        discard,
-                                        reset: ime_reset.clone(),
-                                    },
-                                    cx,
-                                );
-                            }
+                        let area = page_area(viewport, bounds, layout_delta);
+                        let geometry = PageGeometry::fitted(area, size(now.width, now.height));
+                        if key != now {
+                            // Content keeps its size and its place while the
+                            // page is laid out for the new size.
+                            let shown = geometry.bounds;
+                            let part = |old: u16, new: u16| {
+                                f32::from(old) * f32::from(now.scale)
+                                    / (f32::from(new) * f32::from(key.scale))
+                            };
+                            let earlier = size(
+                                shown.size.width * part(key.width, now.width),
+                                shown.size.height * part(key.height, now.height),
+                            );
+                            window.paint_surface(
+                                Bounds::new(shown.origin, earlier),
+                                frame.buffer.clone(),
+                            );
+                            return;
+                        }
+                        window.paint_surface(geometry.bounds, frame.buffer.clone());
+                        if !frame.paint_traced.replace(true) {
+                            key.trace(format_args!(
+                                "paint enqueued active={} visible={}",
+                                window.is_window_active(),
+                                window.is_visible()
+                            ));
+                        }
+                        if frame.wheel_input || frame.mouse || frame.keyboard_input {
+                            painted.set(Some(PaintedPage {
+                                generation: key.generation,
+                                geometry,
+                                wheel_input: frame.wheel_input,
+                                mouse: frame.mouse,
+                                keyboard_input: frame.keyboard_input,
+                            }));
+                        }
+                        if frame.keyboard_input
+                            && window.is_window_active()
+                            && ime_focus.is_focused(window)
+                            && visual.focused_generation == Some(key.generation)
+                            && let Some(discard) = super::terminal_ime::capture_discard(window, cx)
+                        {
+                            let anchor = visual.ime_anchor.unwrap_or(geometry.bounds.origin);
+                            let demand = key.clone();
+                            drop(visual);
+                            let owner = painting.borrow_mut().ensure_keyboard_focus();
+                            window.handle_input(
+                                &ime_focus,
+                                ime::Handler {
+                                    canvas: ime_canvas.clone(),
+                                    demand,
+                                    focus: ime_focus.clone(),
+                                    owner,
+                                    anchor: Bounds::new(anchor, size(px(1.0), px(18.0))),
+                                    discard,
+                                    reset: ime_reset.clone(),
+                                },
+                                cx,
+                            );
                         }
                     },
                 )
@@ -2635,14 +2724,42 @@ mod browser_tests {
         let measured = |width, height, delta| {
             physical_viewport(BrowserViewport::Compact, width, height, 2.0, delta)
         };
-        assert_eq!(measured(798.0, 500.0, (0.0, 0.0)), Some((1596, 1000)));
-        assert_eq!(measured(398.0, 200.0, (400.0, 300.0)), Some((1596, 1000)));
-        assert_eq!(measured(5000.0, 2500.0, (0.0, 0.0)), Some((4096, 2048)));
+        let page = |width, height, scale| PageSize {
+            width,
+            height,
+            scale,
+        };
+        assert_eq!(
+            measured(798.0, 500.0, (0.0, 0.0)),
+            Some(page(1596, 1000, 1500))
+        );
+        assert_eq!(
+            measured(398.0, 200.0, (400.0, 300.0)),
+            Some(page(1596, 1000, 1500))
+        );
+        assert_eq!(
+            measured(5000.0, 2500.0, (0.0, 0.0)),
+            Some(page(4096, 2048, 614))
+        );
         assert_eq!(measured(800.0, 0.0, (0.0, 300.0)), None);
         assert_eq!(
             physical_viewport(BrowserViewport::Mobile, 300.0, 400.0, 2.0, (0.0, 0.0)),
-            Some((390, 844)),
+            Some(page(780, 1688, 2000)),
         );
+    }
+
+    #[test]
+    fn a_fixed_page_is_drawn_at_its_size_unless_its_panel_is_smaller() {
+        let area = |width, height, delta| {
+            let bounds = Bounds::new(Point::new(px(7.0), px(9.0)), size(px(width), px(height)));
+            let area = page_area(BrowserViewport::Mobile, bounds, delta);
+            assert_eq!(area.origin, bounds.origin);
+            (area.size.width.as_f32(), area.size.height.as_f32())
+        };
+        assert_eq!(area(1000.0, 900.0, (0.0, 0.0)), (390.0, 844.0));
+        // The canvas at half its size draws all of it at half its size.
+        assert_eq!(area(500.0, 450.0, (500.0, 450.0)), (195.0, 422.0));
+        assert_eq!(area(195.0, 900.0, (0.0, 0.0)), (195.0, 422.0));
     }
 
     #[test]
@@ -2732,7 +2849,7 @@ mod browser_tests {
         let latest = visual.measure(&target, Some((1000, 600))).unwrap();
         assert_eq!(visual.focused_generation, Some(latest.generation));
         assert!(visual.keyboard_focus.is_none());
-        assert!(visual.measure(&target, None).is_none());
+        assert!(visual.measure(&target, None::<PageSize>).is_none());
         assert_eq!(visual.focused_generation, None);
         let returned = visual.measure(&target, Some((1000, 600))).unwrap();
         assert_eq!(visual.focused_generation, None);
@@ -2760,7 +2877,7 @@ mod browser_tests {
         let mut visual = BrowserVisual::default();
         visual.select(Some(target.clone()));
         visual.take_keyboard();
-        assert!(visual.measure(&target, None).is_none());
+        assert!(visual.measure(&target, None::<PageSize>).is_none());
         let first = visual.measure(&target, size).unwrap();
         assert_eq!(visual.focused_generation, Some(first.generation));
 

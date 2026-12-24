@@ -16,9 +16,10 @@ use cate_model::{
 use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
     browser_host::{
-        MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS,
-        PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse, PageMouse,
-        PageMouseAction, PageMouseButton, PageState, page_zoom_millis, valid_page_key_text,
+        MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS, MAX_PAGE_SCROLL_DELTA,
+        MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, PageHistoryDirection, PageHistoryState,
+        PageKey, PageKeyPress, PageKeyUse, PageMouse, PageMouseAction, PageMouseButton, PageState,
+        page_zoom_millis, valid_page_key_text,
     },
     browser_password_rpc::SavedLogin,
     file_rpc::{FilePath, FileSourcePage},
@@ -44,7 +45,11 @@ pub(in crate::native_ui) use login_form::AutofillOffer;
 
 const PASSWORD_RPC_DEADLINE: Duration = Duration::from_secs(2);
 const COPY_DEADLINE: Duration = Duration::from_secs(5);
+/// How often a page that stands still is asked for a change.
 const FRAME_INTERVAL: Duration = Duration::from_millis(60);
+/// A page that moved this short ago is asked again at once.
+const MOVING: Duration = Duration::from_millis(250);
+const MOVING_INTERVAL: Duration = Duration::from_millis(2);
 const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
 const BUSY_RETRY_LIMIT: u8 = 8;
 /// As many as a window's request queue holds, so a slow page loses no typing.
@@ -62,6 +67,8 @@ pub(in crate::native_ui) struct BrowserCanvasDemand {
     pub generation: u64,
     pub width: u16,
     pub height: u16,
+    /// Device pixels per CSS pixel before the page's zoom, in thousandths.
+    pub scale: u16,
 }
 
 impl BrowserCanvasDemand {
@@ -534,6 +541,9 @@ struct RefreshSchedule {
     changed_only: bool,
     busy_retries: u8,
     suspended: bool,
+    moved: Option<Instant>,
+    /// Input and frames take turns, so neither holds up the other.
+    input_next: bool,
 }
 
 impl RefreshSchedule {
@@ -572,11 +582,24 @@ impl RefreshSchedule {
         if self.demand.as_ref() != Some(demand) {
             return false;
         }
+        self.input_next = true;
         match outcome {
-            PullOutcome::Frame | PullOutcome::Unchanged => {
-                self.changed_only |= matches!(outcome, PullOutcome::Frame);
+            PullOutcome::Frame => {
+                self.changed_only = true;
                 self.busy_retries = 0;
-                self.due = Some(now + FRAME_INTERVAL);
+                self.moved = Some(now);
+                self.due = Some(now);
+            }
+            PullOutcome::Unchanged => {
+                self.busy_retries = 0;
+                let moving = self.moved.is_some_and(|moved| now < moved + MOVING);
+                self.due = Some(
+                    now + if moving {
+                        MOVING_INTERVAL
+                    } else {
+                        FRAME_INTERVAL
+                    },
+                );
             }
             PullOutcome::Busy if self.busy_retries < BUSY_RETRY_LIMIT => {
                 self.busy_retries += 1;
@@ -761,9 +784,11 @@ impl PageWork {
                 }),
             });
         }
-        // An already due repaint runs between keys during sustained typing.
-        let repaint_first = self.refresh.due.is_some_and(|due| due <= now);
-        if !repaint_first && let Some(events) = self.next_mouse() {
+        if !self.refresh.input_next && self.refresh.due.is_some_and(|due| due <= now) {
+            return None;
+        }
+        self.refresh.input_next = false;
+        if let Some(events) = self.next_mouse() {
             let autofill = login_form::enabled()
                 && pdf.is_none()
                 && events
@@ -789,7 +814,7 @@ impl PageWork {
                 }),
             });
         }
-        if !repaint_first && let Some(key) = self.keys.pop_front() {
+        if let Some(key) = self.keys.pop_front() {
             let frame = key.demand.frame(generation);
             return Some(Job {
                 demand: Some(key.demand.clone()),
@@ -1915,6 +1940,13 @@ fn confirmed_zoom(
     page_zoom_millis(panel.zoom.factor())
 }
 
+fn page_scale(demand: u16, zoom: Option<u16>) -> u16 {
+    let scale = u32::from(demand) * u32::from(zoom.unwrap_or(1000)) / 1000;
+    u16::try_from(scale)
+        .unwrap_or(u16::MAX)
+        .clamp(MIN_PAGE_SCALE_MILLIS, MAX_PAGE_SCALE_MILLIS)
+}
+
 fn valid_dimensions(demand: &BrowserCanvasDemand) -> bool {
     (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.width)
         && (1..=MAX_BROWSER_VIEWPORT_SIDE).contains(&demand.height)
@@ -1969,6 +2001,8 @@ async fn pull(
 ) -> io::Result<JobOutcome> {
     let width = page.demand.width;
     let height = page.demand.height;
+    // Servo lays the page out at this scale and draws it at the frame's size.
+    let scale = page_scale(page.demand.scale, zoom);
     if !matches!(mode, PullMode::Changed) {
         page.demand.trace(format_args!(
             "pull start host={} mode={mode:?} width={width} height={height} pdf={}",
@@ -1989,20 +2023,16 @@ async fn pull(
             .await
     } else if matches!(mode, PullMode::Adopt) {
         source
-            .adopt(&launch, &frame, width, height, &page.url)
+            .adopt(&launch, &frame, width, height, scale, &page.url)
             .await
     } else {
-        // Servo lays the page out at the zoom and rasterizes it at the frame
-        // size. The slot keeps it, so only changes reach the host.
-        if let Some(zoom) = zoom {
-            source.set_zoom(&launch, &frame, zoom).await?;
-        }
         source
             .pull(
                 &launch,
                 &frame,
                 width,
                 height,
+                scale,
                 &page.url,
                 matches!(mode, PullMode::Changed),
             )
@@ -2258,11 +2288,12 @@ mod tests {
             generation: 1,
             width: 64,
             height: 64,
+            scale: 1000,
         }
     }
 
     #[test]
-    fn browser_page_refresh_waits_and_switches_to_changed_only_after_a_frame() {
+    fn browser_page_refresh_follows_a_moving_page_and_waits_for_a_still_one() {
         let now = Instant::now();
         let first = demand();
         let mut schedule = RefreshSchedule::default();
@@ -2270,9 +2301,12 @@ mod tests {
         assert_eq!(schedule.take_due(now), Some(false));
         assert_eq!(schedule.take_due(now), None);
 
+        // A moving page is asked again at once, and soon after it stood still.
         schedule.finish(&first, PullOutcome::Frame, now);
+        assert_eq!(schedule.take_due(now), Some(true));
+        schedule.finish(&first, PullOutcome::Unchanged, now);
         assert_eq!(schedule.take_due(now), None);
-        let after_frame = now + FRAME_INTERVAL;
+        let after_frame = now + MOVING;
         assert_eq!(schedule.take_due(after_frame), Some(true));
 
         schedule.finish(&first, PullOutcome::Unchanged, after_frame);

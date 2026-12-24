@@ -14,9 +14,9 @@ use cate_protocol::browser_host::{
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
     CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_CAPTURE_SIDE,
-    MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES,
-    MAX_PAGE_STATE_BYTES, MAX_PAGE_ZOOM_MILLIS, MIN_PAGE_ZOOM_MILLIS, MOUSE_PAGE, PAGE_STATE,
-    PRESS_PAGE_KEY, PageKeyPress, PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM,
+    MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS, MAX_PAGE_SCRIPT_BYTES,
+    MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_STATE_BYTES, MIN_PAGE_SCALE_MILLIS, MOUSE_PAGE,
+    PAGE_STATE, PRESS_PAGE_KEY, PageKeyPress, PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM,
     decode_copied_len,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
@@ -288,7 +288,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         navigation: u64,
         millis: u16,
     ) -> io::Result<PageScrollOutcome> {
-        if !(MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS).contains(&millis) {
+        if !(MIN_PAGE_SCALE_MILLIS..=MAX_PAGE_SCALE_MILLIS).contains(&millis) {
             return Err(invalid("invalid browser page zoom"));
         }
         let mut record = [SET_PAGE_ZOOM; 11];
@@ -1120,7 +1120,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            frames.set_page_zoom(7, 249).await.unwrap_err().kind(),
+            frames.set_page_zoom(7, 99).await.unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
         assert_eq!(

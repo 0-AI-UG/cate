@@ -72,12 +72,14 @@ impl DesktopBrowserPageSource {
             .is_some_and(|client| self.attachment.matches(client))
     }
 
+    #[expect(clippy::too_many_arguments)]
     pub async fn pull(
         &self,
         launch: &PageLaunch,
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        scale: u16,
         url: &str,
         changed_only: bool,
     ) -> io::Result<BrowserPagePull> {
@@ -91,6 +93,7 @@ impl DesktopBrowserPageSource {
                 demand,
                 width,
                 height,
+                scale,
                 url,
                 changed_only,
             )
@@ -103,10 +106,11 @@ impl DesktopBrowserPageSource {
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        scale: u16,
         url: &str,
     ) -> io::Result<BrowserPagePull> {
         self.browsers
-            .adopt_page(&self.profile, launch, demand, width, height, url)
+            .adopt_page(&self.profile, launch, demand, width, height, scale, url)
             .await
     }
 
@@ -230,19 +234,6 @@ impl DesktopBrowserPageSource {
     ) -> io::Result<PageScrollOutcome> {
         self.browsers
             .page_input(&self.profile, launch, demand, PageInput::ForceReload)
-            .await
-    }
-
-    /// Applies the panel's page zoom in thousandths when it changed.
-    /// Hosts without page controls report `Unavailable`.
-    pub async fn set_zoom(
-        &self,
-        launch: &PageLaunch,
-        demand: &FrameDemand,
-        millis: u16,
-    ) -> io::Result<PageScrollOutcome> {
-        self.browsers
-            .page_input(&self.profile, launch, demand, PageInput::Zoom(millis))
             .await
     }
 

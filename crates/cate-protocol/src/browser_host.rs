@@ -64,9 +64,11 @@ pub const GET_PAGE_FAVICON: u8 = 26;
 pub const GET_PAGE_HISTORY: u8 = 27;
 /// Web navigation followed by a one-byte traversal direction.
 pub const TRAVERSE_PAGE_HISTORY: u8 = 28;
-/// Web navigation followed by a big-endian u16 page zoom in thousandths
-/// (`MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS`). Replies with one frame
-/// status byte. The slot keeps the zoom across navigations and reloads.
+/// Web navigation followed by a big-endian u16: device pixels per CSS pixel in
+/// thousandths (`MIN_PAGE_SCALE_MILLIS..=MAX_PAGE_SCALE_MILLIS`). Replies with
+/// one frame status byte. The slot keeps the scale across navigations and
+/// reloads. Navigation 0 sets it for the slot's next frame, also before the
+/// slot has a page.
 pub const SET_PAGE_ZOOM: u8 = 29;
 /// Like `RELOAD_PAGE`, after clearing the host's in-memory HTTP cache.
 pub const FORCE_RELOAD_PAGE: u8 = 30;
@@ -136,6 +138,10 @@ impl PagePointer {
 pub const MAX_PAGE_CAPTURE_SIDE: u16 = 4096;
 pub const MIN_PAGE_ZOOM_MILLIS: u16 = 250;
 pub const MAX_PAGE_ZOOM_MILLIS: u16 = 5000;
+/// Device pixels per CSS pixel in thousandths: the zoom, the display's scale
+/// and the size the page is drawn at together.
+pub const MIN_PAGE_SCALE_MILLIS: u16 = 100;
+pub const MAX_PAGE_SCALE_MILLIS: u16 = 10_000;
 pub const MAX_PAGE_SCRIPT_BYTES: usize = 64 * 1024;
 pub const MAX_PAGE_SCRIPT_RESULT_BYTES: usize = 1024 * 1024;
 pub const MAX_PDF_COPY_BYTES: usize = 64 * 1024;
@@ -862,7 +868,7 @@ pub fn page_zoom_millis(factor: f64) -> Option<u16> {
 
 /// Decodes a `SET_PAGE_ZOOM` value into Servo's page zoom factor.
 pub fn page_zoom_factor(millis: u16) -> Option<f32> {
-    (MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS)
+    (MIN_PAGE_SCALE_MILLIS..=MAX_PAGE_SCALE_MILLIS)
         .contains(&millis)
         .then(|| f32::from(millis) / 1000.0)
 }
@@ -987,8 +993,8 @@ mod tests {
         assert_eq!(page_zoom_millis(5.1), None);
         assert_eq!(page_zoom_millis(f64::NAN), None);
         assert_eq!(page_zoom_factor(1500), Some(1.5));
-        assert_eq!(page_zoom_factor(249), None);
-        assert_eq!(page_zoom_factor(5001), None);
+        assert_eq!(page_zoom_factor(99), None);
+        assert_eq!(page_zoom_factor(10_001), None);
     }
 
     #[test]

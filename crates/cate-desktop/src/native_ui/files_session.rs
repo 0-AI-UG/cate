@@ -2736,6 +2736,7 @@ mod tests {
             generation: 1,
             width: 600,
             height: 800,
+            scale: 1000,
         };
         assert!(snapshot.matches_demand(&demand));
         assert!(!snapshot.matches_demand(&BrowserCanvasDemand {

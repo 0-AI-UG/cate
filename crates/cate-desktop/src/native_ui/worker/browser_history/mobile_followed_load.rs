@@ -108,6 +108,7 @@ async fn the_native_browser_reports_local_visits_and_does_not_publish_a_followed
             generation: navigation + 1,
             width: 640,
             height: 480,
+            scale: 1000,
         };
         let focus = NavigationFocus {
             attachment: 1,

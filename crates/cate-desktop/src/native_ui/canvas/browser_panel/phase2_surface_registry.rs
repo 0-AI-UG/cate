@@ -43,7 +43,7 @@ fn browser_geometry_follows_repeated_canvas_pan_and_zoom_with_a_fixed_guest_view
             target.viewport,
             width as f32,
             height as f32,
-            2.0,
+            1.0,
             (0.0, 0.0),
         );
         assert_eq!(visual.measure(&target, measured).as_ref(), Some(&demand));
@@ -72,7 +72,7 @@ fn hiding_a_focused_browser_retires_its_input_before_remounting_the_same_guest_s
     };
     let mut visual = BrowserVisual::default();
     visual.select(Some(target.clone()));
-    let fixed = |width, height| physical_viewport(target.viewport, width, height, 2.0, (0.0, 0.0));
+    let fixed = |width, height| physical_viewport(target.viewport, width, height, 1.0, (0.0, 0.0));
     let original = visual.measure(&target, fixed(120.0, 210.0)).unwrap();
     visual.focused_generation = Some(original.generation);
     visual.press(original.generation, PageMouseButton::Left);
@@ -183,7 +183,7 @@ fn browser_hit_geometry_moves_when_dock_siblings_change_without_restarting_the_g
             target.viewport,
             rect.width as f32,
             rect.height as f32,
-            2.0,
+            1.0,
             (0.0, 0.0),
         );
         let demand = visual.measure(&target, dimensions).unwrap();
@@ -322,7 +322,7 @@ fn inertial_canvas_pan_updates_browser_hits_through_the_last_frame() {
             target.viewport,
             rect.width as f32,
             rect.height as f32,
-            2.0,
+            1.0,
             (0.0, 0.0),
         );
         assert_eq!(visual.measure(&target, dimensions), Some(initial.clone()));
@@ -366,7 +366,11 @@ fn ten_and_twenty_five_overlapping_browser_cards_keep_independent_zoom_geometry(
                 let demand = visual
                     .measure(
                         &target,
-                        Some((preferred.width as u16, preferred.height as u16)),
+                        Some(PageSize {
+                            width: preferred.width as u16,
+                            height: preferred.height as u16,
+                            scale: 750,
+                        }),
                     )
                     .unwrap();
                 (target, node, visual, demand)
