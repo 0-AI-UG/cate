@@ -918,7 +918,9 @@ fn commands() -> Command {
                         Arg::new(api::HISTORY_ARG)
                             .long(api::HISTORY_ARG)
                             .default_value("256")
-                            .value_parser(clap::value_parser!(u16).range(0..=4096)),
+                            .value_parser(clap::value_parser!(u16).range(
+                                0..=i64::from(cate_protocol::terminal_screen::MAX_HISTORY_OFFSET),
+                            )),
                     )
                     .arg(
                         Arg::new(api::ROWS_ARG)
@@ -963,7 +965,11 @@ fn commands() -> Command {
                             Arg::new(api::HISTORY_ARG)
                                 .long(api::HISTORY_ARG)
                                 .default_value("256")
-                                .value_parser(clap::value_parser!(u16).range(0..=4096)),
+                                .value_parser(clap::value_parser!(u16).range(
+                                    0..=i64::from(
+                                        cate_protocol::terminal_screen::MAX_HISTORY_OFFSET,
+                                    ),
+                                )),
                         )
                         .arg(
                             Arg::new(api::ROWS_ARG)
