@@ -40,6 +40,33 @@ fn inverse(replica: &mut TextReplica, change: [u8; 32]) -> Result<(), E> {
 }
 
 #[test]
+fn every_typed_step_can_be_undone_and_redone_in_order() {
+    let mut a = seed("first\n").join(actor(1), limits()).unwrap();
+    let mut texts = vec!["first\n".to_owned()];
+    let mut steps = Vec::new();
+    let mut step = |a: &mut TextReplica, start, removed, text| {
+        edit(a, start, removed, text).unwrap();
+        steps.push(a.last_local_change().unwrap());
+        texts.push(a.snapshot().unwrap().text);
+    };
+    step(&mut a, 0, 6, "C");
+    step(&mut a, 1, 0, "AT");
+    step(&mut a, 3, 0, "E\n");
+    // Undone, this comes back as other characters than the typed ones.
+    step(&mut a, 1, 3, "");
+    let mut undone = Vec::new();
+    for (step, text) in steps.iter().zip(&texts).rev() {
+        inverse(&mut a, *step).unwrap();
+        undone.push(a.last_local_change().unwrap());
+        assert_eq!(&a.snapshot().unwrap().text, text);
+    }
+    for (step, text) in undone.iter().rev().zip(&texts[1..]) {
+        assert_eq!(inverse(&mut a, *step), Ok(()), "redo to {text:?}");
+        assert_eq!(&a.snapshot().unwrap().text, text);
+    }
+}
+
+#[test]
 fn participant_inverse_and_redo_preserve_peer_text_inside_the_edit() {
     let mut a = seed("ab").join(actor(1), limits()).unwrap();
     edit(&mut a, 1, 0, "界🙂").unwrap();

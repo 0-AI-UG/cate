@@ -358,6 +358,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
+
+- Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.
+
+- Copy code in a Markdown preview of the Rust desktop says Copied for a moment.
+
+- Undo and Redo in the Rust desktop's Editor go through every step. Before, Redo stopped after one step, and undoing typed text that had been deleted and restored left some of it behind.
+
 - Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.
 
 - The panels connected to a terminal scroll sideways in its footer in the Rust desktop when they do not fit, with a plain mouse wheel too. Before, their names were cut short to fit.

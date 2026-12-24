@@ -307,7 +307,8 @@ impl WorkspaceCanvas {
                     .min_h_0()
                     .overflow_hidden()
                     .when_some(body, |row, body| {
-                        row.child(div().flex_1().h_full().min_w_0().child(body))
+                        // The text, a preview or a picture fills the pane.
+                        row.child(div().flex_1().flex().flex_col().min_w_0().child(body))
                     })
                     .when_some(sidebar, |row, sidebar| {
                         row.child(

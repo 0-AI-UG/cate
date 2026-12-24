@@ -248,7 +248,8 @@ impl WorkspaceCanvas {
             return false;
         }
         let panel = self.dock_state.surface_focus.clone();
-        if panel.is_none() && !self.empty_window_shown() {
+        // Its chooser is in the main window; a detached one keeps its keys.
+        if panel.is_none() && (!self.empty_window_shown() || self.is_detached(window)) {
             return false;
         }
         if let Some(panel) = &panel

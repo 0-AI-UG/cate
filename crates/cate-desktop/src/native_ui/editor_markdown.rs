@@ -3,8 +3,8 @@ use cate_desktop::MarkdownDiagramBlock;
 use cate_protocol::browser_host::DiagramKind;
 use cate_protocol::file_rpc::{FilePath, MAX_FILE_PATH_UNITS};
 use gpui_kit::{
-    App, ClipboardItem, ImageSource, Overflow, ParentElement, SharedString, StyleRefinement,
-    Styled, Window,
+    App, ClipboardItem, Context, ElementId, ImageSource, Overflow, ParentElement, SharedString,
+    StyleRefinement, Styled, Task, Window,
     base::text::{
         MarkdownExtensions,
         editor_host::{BlockNode, CodeBlock, parse_markdown},
@@ -15,7 +15,7 @@ use gpui_kit::{
     },
     div,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]
 pub(super) struct DiagramFeedback {
@@ -41,6 +41,24 @@ impl PartialEq for DiagramFeedback {
 
 impl Eq for DiagramFeedback {}
 
+/// Whether the button of a code block says that it copied, until its timer ends.
+struct Copied(Option<Task<()>>);
+
+impl Copied {
+    fn show(&mut self, cx: &mut Context<Self>) {
+        self.0 = Some(cx.spawn(async move |copied, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1200))
+                .await;
+            let _ = copied.update(cx, |copied, cx| {
+                copied.0 = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+}
+
 pub(super) fn preview(
     text: &Arc<str>,
     images: Arc<PreviewImages>,
@@ -61,7 +79,17 @@ pub(super) fn preview(
                 |image| ImageSource::Render(Arc::clone(image)),
             )
         })
-        .code_block_actions(move |block, _, _| {
+        .code_block_actions(move |block, window, cx| {
+            let start = block.span.map_or(0, |span| span.start);
+            let copied = window.use_keyed_state(
+                ElementId::NamedInteger("copied-markdown-code".into(), start as u64),
+                cx,
+                |_, _| Copied(None),
+            );
+            let label = match copied.read(cx) {
+                Copied(Some(_)) => "Copied",
+                Copied(None) => "Copy code",
+            };
             let diagram = retained_diagram_block(&markdown, block);
             let copy = diagram
                 .as_ref()
@@ -69,11 +97,12 @@ pub(super) fn preview(
                 .or_else(|| fenced_code_payload(&markdown, block))
                 .map(|(code, ending)| {
                     Button::new("copy-markdown-code")
-                        .label("Copy code")
+                        .label(label)
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(format!(
                                 "{code}{ending}"
                             )));
+                            copied.update(cx, Copied::show);
                             cx.stop_propagation();
                         })
                 });
