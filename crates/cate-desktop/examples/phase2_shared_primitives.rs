@@ -1,12 +1,12 @@
-//! Mounts the GPUI Kit tooltip positioner and dialog stack in a private Cocoa window.
+//! Mounts GPUI Kit controls and its dialog stack in a private Cocoa window.
 
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod native {
     use gpui_kit::{
-        ActivationPolicy, AppContext as _, Bounds, Context, Half as _, IntoElement, KeyBinding,
-        KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _,
-        PlatformInput, Render, Size, Styled as _, Window, WindowBounds, WindowOptions, actions,
-        base::{Placement, ResolvedPosition, Root, TooltipPositioner},
+        ActivationPolicy, AppContext as _, Bounds, Context, IntoElement, KeyBinding, KeyDownEvent,
+        Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, PlatformInput,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, actions,
+        base::Root,
         component::{ElementExt as _, WindowExt as _, button::Button, tooltip::Tooltip},
         div, platform, point, px, size,
     };
@@ -16,53 +16,6 @@ mod native {
         rc::Rc,
         time::Duration,
     };
-
-    type PositionSamples = Rc<RefCell<Vec<Option<ResolvedPosition>>>>;
-
-    struct TooltipProbe(PositionSamples);
-
-    impl Render for TooltipProbe {
-        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let Size { width, height } = window.viewport_size();
-            let variants = [
-                (px(0.0), px(120.0), Placement::Top),
-                (width - px(24.0), px(120.0), Placement::Top),
-                (width.half(), px(0.0), Placement::Top),
-                (width.half(), height - px(24.0), Placement::Bottom),
-                (px(210.0), px(105.0), Placement::Right),
-                (
-                    if width > px(400.0) {
-                        width - px(24.0)
-                    } else {
-                        px(0.0)
-                    },
-                    px(105.0),
-                    Placement::Right,
-                ),
-            ];
-            div()
-                .size_full()
-                .children(
-                    variants
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (x, y, side))| {
-                            let samples = self.0.clone();
-                            TooltipPositioner::new(Bounds::new(
-                                point(x, y),
-                                size(px(24.0), px(24.0)),
-                            ))
-                            .placement(side)
-                            .offset(px(if index < 4 { 4.0 } else { 6.0 }))
-                            .into_element()
-                            .on_position(move |position| {
-                                samples.borrow_mut()[index] = Some(position)
-                            })
-                            .child(div().w(px(180.0)).h(px(28.0)).child("Tooltip"))
-                        }),
-                )
-        }
-    }
 
     struct Empty;
 
@@ -129,15 +82,6 @@ mod native {
                 "icons/loader-circle.svg".into(),
             ])
         }
-    }
-
-    fn rect(position: ResolvedPosition) -> Value {
-        let b = position.bounds;
-        json!({
-            "left": b.left().as_f32(), "top": b.top().as_f32(),
-            "right": b.right().as_f32(), "bottom": b.bottom().as_f32(),
-            "side": format!("{:?}", position.placement.unwrap()),
-        })
     }
 
     fn window_options() -> WindowOptions {
@@ -207,30 +151,6 @@ mod native {
                 cx.spawn(async move |cx| {
                     timer.await;
                     cx.update(|cx| cx.quit());
-                }).detach();
-                return;
-            }
-            if mode == "geometry" {
-                let samples = Rc::new(RefCell::new(vec![None; 6]));
-                let window = cx.open_window(window_options(), |_, cx| {
-                    cx.new(|_| TooltipProbe(samples.clone()))
-                }).unwrap();
-                cx.spawn(async move |cx| {
-                    executor.timer(settle).await;
-                    let before: Vec<_> = samples.borrow().iter().map(|sample| rect(sample.unwrap())).collect();
-                    let original = window.update(cx, |_, window, _| {
-                        let original = window.viewport_size();
-                        window.resize(size(px(330.0), px(350.0)));
-                        original
-                    }).unwrap();
-                    executor.timer(settle).await;
-                    let resized = window.update(cx, |_, window, _| window.viewport_size()).unwrap();
-                    let after: Vec<_> = samples.borrow().iter().map(|sample| rect(sample.unwrap())).collect();
-                    print_and_quit(cx, json!({
-                        "before": before, "after": after,
-                        "originalWidth": original.width.as_f32(), "originalHeight": original.height.as_f32(),
-                        "resizedWidth": resized.width.as_f32(), "resizedHeight": resized.height.as_f32(),
-                    }));
                 }).detach();
                 return;
             }

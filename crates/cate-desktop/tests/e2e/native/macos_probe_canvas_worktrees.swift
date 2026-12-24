@@ -982,7 +982,7 @@ extension MacOSProbeInput {
                 trace("Worktrees form AXFocusedUIElement after Tab: \(seenRole), \(seenLabel)")
                 throw error
             }
-        case "repository-branch-mouse", "repository-branch-keys", "repository-pr-mouse", "repository-pr-keys":
+        case "repository-branch-keys", "repository-pr-mouse", "repository-pr-keys":
             _ = try await create(pull: mode.hasPrefix("repository-pr-"), keyboard: mode.hasSuffix("-keys"),
                                  name: "fixture-start")
         case "repository-init":

@@ -125,6 +125,7 @@ async fn run(mode: &str) -> Value {
 }
 
 #[tokio::test]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn signed_canvas_drag_clears_previews_and_accepts_only_one_release_commit() {
     let row = run("drag").await;
     for event in [

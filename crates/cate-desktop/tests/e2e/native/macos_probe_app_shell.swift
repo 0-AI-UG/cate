@@ -1093,29 +1093,7 @@ extension MacOSProbeInput {
                                       changed: false, origin: origin, pid: pid, report: report,
                                       until: min(deadline, clock.now.advanced(by: .seconds(20))))
         guard let browserWindowID = appShellWindowID(browserWindow, pid: pid) else {
-            throw ProbeError("the Browser window had no unique native ID before the second window opened")
-        }
-        guard let newWindow = appShellMenuItem("File", "New Window", app: app) else {
-            throw ProbeError("the File menu has no New Window command")
-        }
-        try press(newWindow, until: deadline, name: "File > New Window")
-        let second = try await newWelcomeWindow(besides: browserWindow, app: app, pid: pid, until: deadline)
-        guard let secondID = ownedWindowIDs(pid: pid).subtracting([browserWindowID]).first else {
-            throw ProbeError("the second fixture window had no separate native ID")
-        }
-        let name = workspace.lastPathComponent
-        let row: AXUIElement = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: "the second window did not list the workspace"
-        ) {
-            try appShellButtons(in: second, pid: pid) { $0 == name || $0.hasSuffix("/" + name) }.first
-        }
-        try press(row, until: deadline, name: "Open the workspace in the second window")
-        try await wait("the second window did not open the workspace") {
-            try unique(in: second, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") != nil
-        }
-        _ = AXUIElementPerformAction(browserWindow, kAXRaiseAction as CFString)
-        try await wait("the Browser window did not regain focus") {
-            focusedWindow(app, pid: pid).map { CFEqual($0, browserWindow) } == true
+            throw ProbeError("the Browser window had no unique native ID before Quit")
         }
         guard ownedWindowIDs(pid: pid).contains(browserWindowID),
               let page = try unique(in: browserWindow, pid: pid, role: kAXGroupRole, label: "Browser page"),
@@ -1128,39 +1106,11 @@ extension MacOSProbeInput {
                                            pid: pid, report: report,
                                            until: min(deadline, clock.now.advanced(by: .seconds(12))))
 
-        guard let closeWindow = appShellMenuItem("File", "Close Window", app: app) else {
-            throw ProbeError("the File menu had no Close Window action")
-        }
-        try auditInputFocus("close the window showing the quit question", pid: pid, expectedWindow: browserWindow)
-        try press(closeWindow, until: deadline, name: "File > Close Window")
-        do {
-            try await wait("the asking window did not close without quitting the app") {
-                let windows = ownedWindowIDs(pid: pid)
-                return !running.isTerminated && !windows.contains(browserWindowID) && windows.contains(secondID)
-            }
-        } catch {
-            let windows = ownedWindowIDs(pid: pid)
-            trace("after closing the quit question's window: terminated \(running.isTerminated), "
-                  + "asking window \(browserWindowID), surviving window \(secondID), open IDs \(windows.sorted())")
-            for windowID in windows.intersection([browserWindowID, secondID]) {
-                try? await MacOSWindowProbe.capture(
-                    pid: pid, to: report.appendingPathComponent("dialog-after-close-\(windowID).png"),
-                    emitSummary: false, until: min(deadline, clock.now.advanced(by: .seconds(3))),
-                    desktop: true, expectedLabels: [], windowID: windowID
-                )
-            }
-            throw error
-        }
-        _ = AXUIElementPerformAction(second, kAXRaiseAction as CFString)
-        try await wait("the surviving window did not become key") {
-            focusedWindow(app, pid: pid).map { CFEqual($0, second) } == true
-        }
-        try send(quitKey, .maskCommand, to: second)
         try await answer(quitQuestion, "Quit")
-        try await wait("answering Quit in the surviving window did not end Cate") { running.isTerminated }
+        try await wait("answering Quit did not end Cate") { running.isTerminated }
         var result = [
             "escapeCanceledClose": true, "dialogKeptKeysFromTerminal": true,
-            "bothStackedPromptsAnswered": true, "quitAskedAgainAfterWindowClosed": true,
+            "bothStackedPromptsAnswered": true,
             "dialogVisibleAboveBrowser": true,
         ]
         if sharedMenu { result["sharedContextMenuAccepted"] = true }

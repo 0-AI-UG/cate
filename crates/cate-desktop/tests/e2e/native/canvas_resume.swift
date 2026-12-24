@@ -11,13 +11,10 @@ private struct ProbeFailure: Error, CustomStringConvertible {
 
 private struct PanSample: Encodable {
     let awayMs: Double
-    let scheduledDelayMs: Int
     let observedFocusToInputMs: Double
     let inputToObservedGeometryMs: Double
-    let inputToPresentedAnchorMs: Double?
     let desktopFrozenMs: Double?
     let outputStreamsStartedWhileFrozen: Int?
-    let focusedIdleMs: Double?
     let deltaY: Double
     let inputCount = 1
 }
@@ -42,7 +39,7 @@ struct CanvasResumeProbe {
 
     private static func run() async throws {
         let args = CommandLine.arguments
-        guard [7, 8].contains(args.count), let terminalCount = Int(args[6]),
+        guard args.count == 7, let terminalCount = Int(args[6]),
               AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             throw ProbeFailure("the Canvas probe needs a private fixture and native input permission")
         }
@@ -105,16 +102,7 @@ struct CanvasResumeProbe {
         let ptyLog = workspace.appendingPathComponent("canvas-pty-pids")
         try await probe.createTerminals(terminalCount, ptyLog: ptyLog)
         let initialTerminals = try probe.liveTerminals(ptyLog)
-        let browserAddress = args.count == 8 ? args[7] : nil
-        let samples: [PanSample]
-        let gestureProfiles: [NativeCanvasGesture]?
-        if args[5] == "gesture-terminals" {
-            gestureProfiles = try await probe.measureTerminalPans()
-            samples = []
-        } else {
-            gestureProfiles = nil
-            samples = try await probe.measure(args[5], root: root, browserAddress: browserAddress)
-        }
+        let samples = try await probe.measure(args[5], root: root)
         var completedRuntimeOutput: Int?
         if args[5] == "runtime-backlog" {
             let done = root.appendingPathComponent("canvas-runtime-output-done")
@@ -128,19 +116,11 @@ struct CanvasResumeProbe {
             let liveTerminals: Int
             let samples: [PanSample]
             let completedRuntimeOutput: Int?
-            let browserDOMTiles: Int?
-            let browserPainted: Bool?
-            let gestureProfiles: [NativeCanvasGesture]?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let tiles = browserAddress == nil ? nil : try Int(String(
-            contentsOf: root.appendingPathComponent("canvas-browser-ready"), encoding: .utf8
-        ))
         print(String(decoding: try encoder.encode(Evidence(mode: args[5], liveTerminals: terminalCount, samples: samples,
-                                                          completedRuntimeOutput: completedRuntimeOutput,
-                                                          browserDOMTiles: tiles, browserPainted: tiles == nil ? nil : true,
-                                                          gestureProfiles: gestureProfiles)),
+                                                          completedRuntimeOutput: completedRuntimeOutput)),
                      as: UTF8.self))
     }
 
@@ -188,81 +168,27 @@ struct CanvasResumeProbe {
         return Set(lines.compactMap { pid_t($0) }.filter { $0 > 0 && kill($0, 0) == 0 })
     }
 
-    private func measure(_ mode: String, root: URL, browserAddress: String?) async throws -> [PanSample] {
+    private func measure(_ mode: String, root: URL) async throws -> [PanSample] {
         switch mode {
-        case "browser-isolation":
-            guard controlNamed("Browser page", role: kAXGroupRole) == nil,
-                  let browserAddress, browserAddress.hasPrefix("http://127.0.0.1:") else {
-                throw ProbeFailure("the paired measurement requires a Browser-free Canvas and a private Browser origin")
-            }
-            let without = try await pan(whileAway: nil, delayMs: 0, pixels: -24,
-                                        recordPresentation: true, focusedIdle: .seconds(5))
-            try await mountBrowser(root: root)
-            let with = try await pan(whileAway: nil, delayMs: 0, pixels: 24,
-                                     recordPresentation: true, focusedIdle: .seconds(5))
-            try await verifyBrowserPixels(until: clock.now.advanced(by: .seconds(5)))
-            return [without, with]
         case "runtime-stopped":
             try announce("canvas-runtime-ready", in: root)
             try await waitForMarker("canvas-runtime-stopped", in: root)
-            let first = try await pan(whileAway: nil, delayMs: 0, pixels: -24)
-            let continued = try await pan(whileAway: nil, delayMs: 0, pixels: -24)
+            let first = try await pan(whileAway: nil, pixels: -24)
+            let continued = try await pan(whileAway: nil, pixels: -24)
             try announce("canvas-runtime-panned", in: root)
             try await waitForMarker("canvas-runtime-resumed", in: root)
             return [first, continued]
         case "runtime-backlog":
-            let control = try await pan(whileAway: nil, delayMs: 0, pixels: -24,
+            let control = try await pan(whileAway: nil, pixels: -24,
                                         freeze: Backlog(root: root, generateOutput: false))
-            let loaded = try await pan(whileAway: nil, delayMs: 0, pixels: 24,
+            let loaded = try await pan(whileAway: nil, pixels: 24,
                                        freeze: Backlog(root: root, generateOutput: true))
             return [control, loaded]
         case "return":
-            return [try await pan(whileAway: .seconds(2), delayMs: 0, pixels: -48)]
-        case "activation":
-            var samples: [PanSample] = []
-            for delay in [0, 50, 200] {
-                samples.append(try await pan(whileAway: .seconds(10), delayMs: delay, pixels: -32))
-                samples.append(try await pan(whileAway: .seconds(10), delayMs: delay, pixels: 32))
-            }
-            return samples
-        case "presented-wheel":
-            let focused = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
-            let resumed = try await pan(whileAway: .seconds(2), delayMs: 0, pixels: 48, recordPresentation: true)
-            return [focused, resumed]
-        case "idle":
-            let warm = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
-            let resumed = try await pan(whileAway: .seconds(360), delayMs: 0, pixels: 48, recordPresentation: true)
-            try await clock.sleep(for: .seconds(2))
-            let control = try await pan(whileAway: nil, delayMs: 0, pixels: -48, recordPresentation: true)
-            return [warm, resumed, control]
+            return [try await pan(whileAway: .seconds(2), pixels: -48)]
         default:
             throw ProbeFailure("unknown Canvas profile \(mode)")
         }
-    }
-
-    private func mountBrowser(root: URL) async throws {
-        let deadline = clock.now.advanced(by: .seconds(30))
-        try announce("show-canvas-browser", in: root)
-        try await waitForMarker("canvas-browser-ready", in: root, budget: .seconds(25))
-        try await verifyBrowserPixels(until: deadline)
-    }
-
-    private func verifyBrowserPixels(until deadline: ContinuousClock.Instant) async throws {
-        var lastGeometry: String = "the Browser page group was unavailable"
-        while clock.now < deadline {
-            if let scene = scene(), let page = controlNamed("Browser page", role: kAXGroupRole),
-               let region = rect(page) {
-                lastGeometry = "window \(scene.window), Browser page \(region)"
-                if scene.window.contains(region), region.width > 32, region.height > 32 {
-                    let witness = try await CanvasPresentation.browserPainted(
-                        pid: desktop.processIdentifier, window: scene.window, page: region)
-                    if witness.painted { return }
-                    lastGeometry += ", " + witness.observed
-                }
-            }
-            try await clock.sleep(for: .milliseconds(90))
-        }
-        throw ProbeFailure("the mounted native Browser never painted the private fixture palette (\(lastGeometry))")
     }
 
     private func announce(_ name: String, in root: URL) throws {
@@ -274,26 +200,6 @@ struct CanvasResumeProbe {
         let _: Bool = try await Self.wait(until: clock.now.advanced(by: budget), for: name) {
             FileManager.default.fileExists(atPath: path) ? true : nil
         }
-    }
-
-    private func measureTerminalPans() async throws -> [NativeCanvasGesture] {
-        var profiles: [NativeCanvasGesture] = []
-        for _ in 0..<2 {
-            guard foreground, let before = scene() else {
-                throw ProbeFailure("the terminal profile requires a visible owned Canvas")
-            }
-            let point = canvasPanPoint(window: before.window, anchor: before.anchor)
-            var profile = try await CanvasTerminalGestures.pan(pid: desktop.processIdentifier, window: before.window,
-                                                               point: point)
-            guard let after = scene(), CFEqual(after.element, before.element),
-                  after.window == before.window, after.toolbar == before.toolbar,
-                  after.anchor.size == before.anchor.size, abs(after.anchor.minY - before.anchor.minY) >= 8 else {
-                throw ProbeFailure("the sustained terminal gesture did not change the Canvas transform")
-            }
-            profile.netCanvasDeltaY = after.anchor.minY - before.anchor.minY
-            profiles.append(profile)
-        }
-        return profiles
     }
 
     private struct Backlog {
@@ -324,9 +230,7 @@ struct CanvasResumeProbe {
         return metadata.pbi_status
     }
 
-    private func pan(whileAway duration: Duration?, delayMs: Int, pixels: Int32,
-                     recordPresentation: Bool = false, freeze: Backlog? = nil,
-                     focusedIdle: Duration? = nil) async throws -> PanSample {
+    private func pan(whileAway duration: Duration?, pixels: Int32, freeze: Backlog? = nil) async throws -> PanSample {
         guard foreground, let before = scene(), let previous = CGEvent(source: nil)?.location else {
             throw ProbeFailure("the fixture must expose its focused Canvas before the first wheel event")
         }
@@ -343,22 +247,6 @@ struct CanvasResumeProbe {
                 _ = CGWarpMouseCursorPosition(previous)
             }
         }
-        let capture: CanvasPresentation?
-        if recordPresentation {
-            guard CGPreflightScreenCaptureAccess(),
-                  let presentation = try await CanvasPresentation.prepare(
-                      pid: desktop.processIdentifier, windowBounds: before.window) else {
-                throw ProbeFailure("the signed Canvas did not provide an owned ScreenCaptureKit window")
-            }
-            capture = presentation
-            try await presentation.start()
-            let _: Bool = try await Self.wait(until: clock.now.advanced(by: .seconds(3)), for: "the painted terminal stripe") {
-                presentation.hasBaseline ? true : nil
-            }
-            if duration != nil || focusedIdle != nil { try await presentation.stop() }
-        } else {
-            capture = nil
-        }
         var awayMs = 0.0
         if let duration {
             _ = finder.activate()
@@ -373,20 +261,7 @@ struct CanvasResumeProbe {
             }
             awayMs = Self.milliseconds(awayAt.duration(to: clock.now))
         }
-        var focusedIdleMs: Double?
-        if let focusedIdle {
-            let quietStarted = clock.now
-            try await clock.sleep(until: quietStarted.advanced(by: focusedIdle))
-            focusedIdleMs = Self.milliseconds(quietStarted.duration(to: clock.now))
-            guard foreground else {
-                throw ProbeFailure("the paired Canvas lost native focus during its quiet interval")
-            }
-        }
-        if duration != nil || focusedIdle != nil {
-            try await capture?.start()
-            if capture != nil { try await clock.sleep(for: .milliseconds(150)) }
-            if duration != nil { _ = desktop.activate() }
-        }
+        if duration != nil { _ = desktop.activate() }
         let focusedAt = try await Self.wait(until: clock.now.advanced(by: .seconds(4)), for: "the original Canvas to regain native focus") {
             self.foreground &&
                 self.attribute(self.app, kAXFocusedWindowAttribute)
@@ -394,7 +269,6 @@ struct CanvasResumeProbe {
                     .map { CFEqual($0, before.element) } == true
                 ? self.clock.now : nil
         }
-        if delayMs > 0 { try await clock.sleep(until: focusedAt.advanced(by: .milliseconds(delayMs))) }
         var suspended = false
         defer { if suspended { try? signalOwnedDesktop(SIGCONT) } }
         var frozenMs: Double?
@@ -425,7 +299,6 @@ struct CanvasResumeProbe {
         wheel.location = point
         wheel.flags = []
         let sent = clock.now
-        capture?.markInput()
         wheel.post(tap: .cghidEventTap)
         if suspended {
             try signalOwnedDesktop(SIGCONT)
@@ -441,19 +314,10 @@ struct CanvasResumeProbe {
             return current.anchor
         }
         let geometryMs = Self.milliseconds(sent.duration(to: clock.now))
-        var presentedMs: Double?
-        if let capture {
-            try await clock.sleep(for: .milliseconds(350))
-            presentedMs = try await capture.finish(deltaY: after.minY - before.anchor.minY)
-            guard presentedMs != nil else {
-                throw ProbeFailure("the native stream did not identify a displayed frame with the Canvas anchor at its moved position")
-            }
-        }
-        return PanSample(awayMs: awayMs, scheduledDelayMs: delayMs,
+        return PanSample(awayMs: awayMs,
                          observedFocusToInputMs: Self.milliseconds(focusedAt.duration(to: sent)),
-                         inputToObservedGeometryMs: geometryMs, inputToPresentedAnchorMs: presentedMs,
+                         inputToObservedGeometryMs: geometryMs,
                          desktopFrozenMs: frozenMs, outputStreamsStartedWhileFrozen: startedStreams,
-                         focusedIdleMs: focusedIdleMs,
                          deltaY: after.minY - before.anchor.minY)
     }
 

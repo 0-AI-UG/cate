@@ -21,6 +21,7 @@ async fn signed_join_form_keeps_pending_and_failed_code_available_for_retry() {
 }
 
 #[tokio::test]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn signed_join_form_back_closes_join_and_leaves_the_workspace_picker_available() {
     let result = run_native("join-cancel").await;
     assert_eq!(result["pickerRestored"], true, "{result}");

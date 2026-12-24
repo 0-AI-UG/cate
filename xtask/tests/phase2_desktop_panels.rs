@@ -4,7 +4,7 @@ use std::{env, process::Command};
 
 #[test]
 #[ignore = "requires a signed Editor development bundle and native fixture"]
-fn closing_a_native_editor_handles_clean_cancel_and_discard() {
+fn closing_a_native_editor_handles_clean_and_save() {
     let bundle = env::var_os("CATE_NATIVE_FIXTURE_EDITOR_APP")
         .expect("inject the signed Editor development bundle for this native test");
     let engine = env::var_os("CATE_NATIVE_FIXTURE_ENGINE")

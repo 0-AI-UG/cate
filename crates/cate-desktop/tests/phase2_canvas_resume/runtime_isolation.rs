@@ -162,6 +162,7 @@ pub(super) async fn exercise(
 }
 
 #[tokio::test]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn the_native_canvas_keeps_panning_while_its_owned_runtime_cannot_answer_activity() {
     let result = run("runtime-stopped", 3).await;
     assert_eq!(result["runtime"]["privateRuntimeStopped"], true);
@@ -176,6 +177,7 @@ async fn the_native_canvas_keeps_panning_while_its_owned_runtime_cannot_answer_a
 }
 
 #[tokio::test]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 async fn the_resumed_canvas_handles_the_queued_wheel_with_and_without_terminal_output() {
     let result = run("runtime-backlog", 3).await;
     let samples = result["samples"].as_array().unwrap();

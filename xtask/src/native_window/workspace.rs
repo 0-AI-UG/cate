@@ -1449,7 +1449,7 @@ int main(void) {
         } else if self.kind == FixtureKind::Canvas
             || (self.kind == FixtureKind::EmptyDock
                 && std::env::var("CATE_NATIVE_DOCK_LAYOUT_CASE")
-                    .is_ok_and(|case| case.starts_with("canvas-close-running")))
+                    .is_ok_and(|case| case == "canvas-close-running-shell-undo"))
         {
             // A runtime without a shell profile refuses every terminal launch
             // (ShellUnavailable), so a new terminal never goes live.

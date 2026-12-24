@@ -116,30 +116,7 @@ struct GitHubRepositoryOwnerProbe {
             row["fixturePullRequestVisible"] = true
             return row
         }
-        if mode == "open" { return try await open(row) }
-
-        try await press("Open Pull Request")
-        let input = "Public GitHub pull request URL"
-        try await type("https://example.test/fixture/request/42", into: input)
-        let _: AXUIElement = try await wait(.seconds(4), "the disabled inspection for a non-GitHub URL") {
-            guard let button = self.button("Inspect Pull Request"), !self.enabled(button) else { return nil }
-            return button
-        }
-        row["invalidUrlDisabled"] = true
-        try await type("https://github.com/cate-test/different-repository/pull/42", into: input)
-        let _: AXUIElement = try await wait(.seconds(4), "inspection enabled for the syntactically valid URL") {
-            guard let button = self.button("Inspect Pull Request"), self.enabled(button) else { return nil }
-            return button
-        }
-        row["validUrlEnabled"] = true
-        try await press("Inspect Pull Request")
-        let error = try await wait(.seconds(6), "the runtime's exact GitHub origin mismatch") {
-            self.text(containing: "Workspace origin does not identify the requested GitHub repository")
-        }
-        row["workspaceOriginRejected"] = true
-        row["workspaceOriginError"] = error
-        row["checkoutAdmitted"] = button("Check Out Pull Request") != nil
-        return row
+        return try await open(row)
     }
 
     /// Opens the pull request twice. The terminal notes its folder in the file

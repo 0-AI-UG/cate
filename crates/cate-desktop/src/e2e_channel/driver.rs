@@ -22,6 +22,7 @@ const REPLY_DEADLINE: Duration = Duration::from_secs(10);
 pub enum MouseButton {
     Left,
     Right,
+    Middle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,8 +49,8 @@ pub enum DriverRequest {
         x: f64,
         y: f64,
         clicks: isize,
-        /// With the Command key held.
-        command: bool,
+        /// The keys held meanwhile, such as `cmd` or `alt-shift`; none is empty.
+        held: String,
     },
     Scroll {
         window: isize,
@@ -72,7 +73,8 @@ pub enum DriverRequest {
         y: f64,
         percent: i32,
     },
-    /// One chord such as `cmd-s`, `ctrl-c`, `shift-tab` or `left`, for the key window.
+    /// One chord such as `cmd-s`, `ctrl-c`, `shift-tab`, `left`, `home` or
+    /// `pagedown`, for the key window.
     Key(String),
     /// Typed text for the key window, one key press per character.
     Text(String),
@@ -80,6 +82,21 @@ pub enum DriverRequest {
     Close {
         window: isize,
     },
+    /// Gives the window's content this size.
+    Resize {
+        window: isize,
+        width: f64,
+        height: f64,
+    },
+    /// The text on the app's own pasteboard, never the person's.
+    Clipboard,
+    /// Puts text on the app's own pasteboard, as if another app had copied it.
+    SetClipboard(String),
+    /// What the app asked of the rest of the Mac since the last time, such as
+    /// `open <url>` or `open panel <button>`. None of it happened.
+    Outside,
+    /// Answers the oldest open or save panel: with paths, or without any as Cancel.
+    AnswerPanel(Vec<String>),
     /// The colors of the letters and icons drawn in this part of the window.
     Colors {
         window: isize,
@@ -113,6 +130,9 @@ pub struct DrawnPicture {
 pub struct DriverWindow {
     pub id: isize,
     pub title: String,
+    /// The content's top left corner on the screen, from the main display's.
+    pub x: f64,
+    pub y: f64,
     pub width: f64,
     pub height: f64,
     /// Role and name of the element AppKit calls focused in this window.
@@ -129,12 +149,19 @@ pub struct Element {
     pub role: String,
     pub label: String,
     pub value: String,
+    /// Such as `AXDialog` or `AXSecureTextField`.
+    pub subrole: String,
+    /// What a tooltip or description adds.
+    pub help: String,
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
     pub focused: bool,
     pub enabled: bool,
+    /// Of a row, tab or menu item in a list with a selection.
+    pub selected: bool,
+    pub modal: bool,
 }
 
 impl Element {
@@ -148,6 +175,8 @@ pub enum DriverReply {
     Done,
     Windows(Vec<DriverWindow>),
     Elements(Vec<Element>),
+    Clipboard(String),
+    Outside(Vec<String>),
     /// Each color once, as `#rrggbbaa`.
     Colors(Vec<String>),
     Pictures(Vec<DrawnPicture>),
@@ -300,6 +329,20 @@ impl DriverClient {
     pub fn elements(&mut self, window: isize) -> io::Result<Vec<Element>> {
         match self.request(&DriverRequest::Elements { window })? {
             DriverReply::Elements(elements) => Ok(elements),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn clipboard(&mut self) -> io::Result<String> {
+        match self.request(&DriverRequest::Clipboard)? {
+            DriverReply::Clipboard(text) => Ok(text),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn outside(&mut self) -> io::Result<Vec<String>> {
+        match self.request(&DriverRequest::Outside)? {
+            DriverReply::Outside(requests) => Ok(requests),
             reply => Err(unexpected(&reply)),
         }
     }

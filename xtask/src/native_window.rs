@@ -41,10 +41,7 @@ enum FilesProbe {
 
 #[derive(Clone, Copy)]
 enum WindowMode {
-    Probe,
-    ProbeInput,
     Desktop,
-    DesktopInput,
     DesktopWorkspace,
     DesktopWorkspaceHistory,
     DesktopRuntimeLifecycle,
@@ -80,26 +77,8 @@ enum WindowMode {
     DesktopRuntimeMismatch,
 }
 
-pub(crate) fn verify(bundle: &Path, input: bool) -> Result {
-    verify_bundle(
-        bundle,
-        if input {
-            WindowMode::ProbeInput
-        } else {
-            WindowMode::Probe
-        },
-    )
-}
-
-pub(crate) fn verify_desktop(bundle: &Path, input: bool) -> Result {
-    verify_bundle(
-        bundle,
-        if input {
-            WindowMode::DesktopInput
-        } else {
-            WindowMode::Desktop
-        },
-    )
+pub(crate) fn verify_desktop(bundle: &Path) -> Result {
+    verify_bundle(bundle, WindowMode::Desktop)
 }
 
 pub(crate) fn verify_workspace(bundle: &Path, terminal: bool) -> Result {
@@ -380,39 +359,7 @@ pub(crate) fn verify_runtime_mismatch(bundle: &Path) -> Result {
 
 fn verify_bundle(bundle: &Path, mode: WindowMode) -> Result {
     let bundle = bundle.canonicalize()?;
-    let executable = bundle.join(match mode {
-        WindowMode::Desktop
-        | WindowMode::DesktopInput
-        | WindowMode::DesktopWorkspace
-        | WindowMode::DesktopWorkspaceHistory
-        | WindowMode::DesktopRuntimeLifecycle
-        | WindowMode::DesktopRemotePicker
-        | WindowMode::DesktopWarnings
-        | WindowMode::DesktopTerminal
-        | WindowMode::DesktopTerminalMouse
-        | WindowMode::DesktopTerminalLink
-        | WindowMode::DesktopTerminalKeyboard
-        | WindowMode::DesktopTerminalFit
-        | WindowMode::DesktopLiveAgent
-        | WindowMode::DesktopRepository(_)
-        | WindowMode::DesktopFiles(_)
-        | WindowMode::DesktopPdf
-        | WindowMode::DesktopFileDrop { .. }
-        | WindowMode::DesktopEditorClients
-        | WindowMode::DesktopMarkdownPreview(_)
-        | WindowMode::DesktopEngineRecovery
-        | WindowMode::DesktopPower
-        | WindowMode::DesktopSkillSources
-        | WindowMode::DesktopReview
-        | WindowMode::DesktopRelations
-        | WindowMode::DesktopDock
-        | WindowMode::DesktopShell
-        | WindowMode::DesktopAppShell
-        | WindowMode::DesktopRuntimeMismatch
-        | WindowMode::DesktopBrowserLibrary
-        | WindowMode::DesktopBrowserPanel(_) => "Contents/MacOS/cate-desktop",
-        _ => "Contents/MacOS/gpui_window_probe",
-    });
+    let executable = bundle.join("Contents/MacOS/cate-desktop");
     if !executable.is_file() {
         return Err(
             "expected a signed app bundle containing the selected desktop executable".into(),
@@ -671,10 +618,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let _console = crate::native_console::acquire()?;
             let mut preflight = tokio::process::Command::new(&helper);
             preflight.arg(match mode {
-                WindowMode::Probe => "preflight",
-                WindowMode::ProbeInput
-                | WindowMode::DesktopInput
-                | WindowMode::DesktopWorkspaceHistory
+                WindowMode::DesktopWorkspaceHistory
                 | WindowMode::DesktopRuntimeLifecycle
                 | WindowMode::DesktopRemotePicker
                 | WindowMode::DesktopTerminal
@@ -722,107 +666,71 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let mut guest = None;
             // The host's Nearby only listener, on loopback for the fixture.
             let mut same_network_bind = None;
-            match mode {
-                WindowMode::Probe | WindowMode::ProbeInput => {
-                    launch.env("CATE_NATIVE_FRAME_PROBE", "1");
-                }
-                WindowMode::Desktop
-                | WindowMode::DesktopInput
-                | WindowMode::DesktopWorkspace
-                | WindowMode::DesktopWorkspaceHistory
-                | WindowMode::DesktopRuntimeLifecycle
+            let (signer, secret) = cate_foundation::SigningKey::generate()?;
+            let key = scratch.join("engine-release.spki");
+            let data = workspace.as_ref().map_or_else(
+                || scratch.join("desktop-data"),
+                |fixture| fixture.data.clone(),
+            );
+            let engines = scratch.join("desktop-engines");
+            cate_foundation::prepare_private_directory(&data)?;
+            cate_foundation::prepare_private_directory(&engines)?;
+            seed_completed_onboarding(&data)?;
+            fs::write(&key, signer.public_key())?;
+            if let (WindowMode::DesktopEngineRecovery, Some(fixture)) = (mode, &workspace) {
+                fixture.seed_engine_recovery(report, &engines, &secret)?;
+            }
+            // Opening a file from an external checkout launches that
+            // checkout's runtime from the selected engine installation.
+            if let (
+                WindowMode::DesktopRuntimeLifecycle
                 | WindowMode::DesktopRemotePicker
-                | WindowMode::DesktopWarnings
-                | WindowMode::DesktopTerminal
-                | WindowMode::DesktopTerminalMouse
-                | WindowMode::DesktopTerminalLink
-                | WindowMode::DesktopTerminalKeyboard
-                | WindowMode::DesktopTerminalFit
-                | WindowMode::DesktopLiveAgent
-                | WindowMode::DesktopRepository(_)
-                | WindowMode::DesktopFiles(_)
-                | WindowMode::DesktopPdf
-                | WindowMode::DesktopFileDrop { .. }
-                | WindowMode::DesktopEditorClients
-                | WindowMode::DesktopMarkdownPreview(_)
-                | WindowMode::DesktopEngineRecovery
-                | WindowMode::DesktopPower
-                | WindowMode::DesktopSkillSources
-                | WindowMode::DesktopReview
-                | WindowMode::DesktopRelations
-                | WindowMode::DesktopDock
-                | WindowMode::DesktopShell
-                | WindowMode::DesktopAppShell
-                | WindowMode::DesktopRuntimeMismatch
-                | WindowMode::DesktopBrowserLibrary
-                | WindowMode::DesktopBrowserPanel(_) => {
-                    let (signer, secret) = cate_foundation::SigningKey::generate()?;
-                    let key = scratch.join("engine-release.spki");
-                    let data = workspace.as_ref().map_or_else(
-                        || scratch.join("desktop-data"),
-                        |fixture| fixture.data.clone(),
-                    );
-                    let engines = scratch.join("desktop-engines");
-                    cate_foundation::prepare_private_directory(&data)?;
-                    cate_foundation::prepare_private_directory(&engines)?;
-                    seed_completed_onboarding(&data)?;
-                    fs::write(&key, signer.public_key())?;
-                    if let (WindowMode::DesktopEngineRecovery, Some(fixture)) = (mode, &workspace) {
-                        fixture.seed_engine_recovery(report, &engines, &secret)?;
-                    }
-                    // Opening a file from an external checkout launches that
-                    // checkout's runtime from the selected engine installation.
-                    if let (
-                        WindowMode::DesktopRuntimeLifecycle
-                        | WindowMode::DesktopRemotePicker
-                        | WindowMode::DesktopRepository(RepositoryMode::Review),
-                        Some(fixture),
-                    ) = (mode, &workspace)
-                    {
-                        fixture.seed_runtime_lifecycle(report, &engines, &secret)?;
-                    }
-                    launch
+                | WindowMode::DesktopRepository(RepositoryMode::Review),
+                Some(fixture),
+            ) = (mode, &workspace)
+            {
+                fixture.seed_runtime_lifecycle(report, &engines, &secret)?;
+            }
+            launch
+                .env("CATE_DESKTOP_DATA_ROOT", data)
+                .env("CATE_DESKTOP_ENGINE_ROOT", engines)
+                .env("CATE_DESKTOP_RELEASE_KEY", &key)
+                .env_remove("CATE_DESKTOP_BUNDLED_ENGINE")
+                .env_remove("CATE_DESKTOP_LEGACY_ASSETS");
+            if let Some(fixture) = &workspace {
+                if matches!(mode, WindowMode::DesktopRemotePicker) {
+                    let (launcher, prompt_root) = fixture.remote_picker_launcher()?;
+                    launch.env("CATE_DESKTOP_SSH", launcher);
+                    launch.env("CATE_DESKTOP_SSH_PROMPT_ROOT", prompt_root);
+                } else {
+                    launch.arg("--workspace").arg(&fixture.folder);
+                }
+            }
+            if matches!(mode, WindowMode::DesktopEditorClients) {
+                let bind = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
+                    .local_addr()?
+                    .to_string();
+                launch.env("CATE_DESKTOP_SAME_NETWORK_BIND", &bind);
+                same_network_bind = Some(bind);
+                let data = scratch.join("guest-data");
+                let engines = scratch.join("guest-engines");
+                cate_foundation::prepare_private_directory(&data)?;
+                cate_foundation::prepare_private_directory(&engines)?;
+                seed_completed_onboarding(&data)?;
+                guest = Some(
+                    tokio::process::Command::new(executable)
+                        .current_dir(scratch)
                         .env("CATE_DESKTOP_DATA_ROOT", data)
                         .env("CATE_DESKTOP_ENGINE_ROOT", engines)
-                        .env("CATE_DESKTOP_RELEASE_KEY", &key)
+                        .env("CATE_DESKTOP_RELEASE_KEY", key)
                         .env_remove("CATE_DESKTOP_BUNDLED_ENGINE")
-                        .env_remove("CATE_DESKTOP_LEGACY_ASSETS");
-                    if let Some(fixture) = &workspace {
-                        if matches!(mode, WindowMode::DesktopRemotePicker) {
-                            let (launcher, prompt_root) = fixture.remote_picker_launcher()?;
-                            launch.env("CATE_DESKTOP_SSH", launcher);
-                            launch.env("CATE_DESKTOP_SSH_PROMPT_ROOT", prompt_root);
-                        } else {
-                            launch.arg("--workspace").arg(&fixture.folder);
-                        }
-                    }
-                    if matches!(mode, WindowMode::DesktopEditorClients) {
-                        let bind = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
-                            .local_addr()?
-                            .to_string();
-                        launch.env("CATE_DESKTOP_SAME_NETWORK_BIND", &bind);
-                        same_network_bind = Some(bind);
-                        let data = scratch.join("guest-data");
-                        let engines = scratch.join("guest-engines");
-                        cate_foundation::prepare_private_directory(&data)?;
-                        cate_foundation::prepare_private_directory(&engines)?;
-                        seed_completed_onboarding(&data)?;
-                        guest = Some(
-                            tokio::process::Command::new(executable)
-                                .current_dir(scratch)
-                                .env("CATE_DESKTOP_DATA_ROOT", data)
-                                .env("CATE_DESKTOP_ENGINE_ROOT", engines)
-                                .env("CATE_DESKTOP_RELEASE_KEY", key)
-                                .env_remove("CATE_DESKTOP_BUNDLED_ENGINE")
-                                .env_remove("CATE_DESKTOP_LEGACY_ASSETS")
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::null())
-                                .stderr(fs::File::create(report.join("guest.log"))?)
-                                .kill_on_drop(true)
-                                .spawn()?,
-                        );
-                    }
-                }
+                        .env_remove("CATE_DESKTOP_LEGACY_ASSETS")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(fs::File::create(report.join("guest.log"))?)
+                        .kill_on_drop(true)
+                        .spawn()?,
+                );
             }
             launch.env_remove("CATE_DESKTOP_TERMINAL_STARTUP_PROBE");
             if matches!(
@@ -845,10 +753,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let pid = child.id().expect("spawned probe PID");
             let mut probe = tokio::process::Command::new(&helper);
             let phase = match mode {
-                WindowMode::Probe => "capture",
-                WindowMode::ProbeInput => "input",
                 WindowMode::Desktop => "desktop-capture",
-                WindowMode::DesktopInput => "desktop-input",
                 WindowMode::DesktopWorkspace => "desktop-workspace",
                 WindowMode::DesktopWorkspaceHistory => "desktop-workspace-history",
                 WindowMode::DesktopRuntimeLifecycle => "desktop-runtime-lifecycle",
@@ -912,9 +817,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             probe.arg(phase).arg(pid.to_string());
             if matches!(
                 mode,
-                WindowMode::ProbeInput
-                    | WindowMode::DesktopInput
-                    | WindowMode::DesktopWorkspaceHistory
+                WindowMode::DesktopWorkspaceHistory
                     | WindowMode::DesktopRuntimeLifecycle
                     | WindowMode::DesktopRemotePicker
                     | WindowMode::DesktopTerminal
@@ -1095,7 +998,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopWorkspaceHistory => Duration::from_secs(26),
                 WindowMode::DesktopRuntimeLifecycle => Duration::from_secs(45),
                 WindowMode::DesktopRemotePicker => Duration::from_secs(60),
-                WindowMode::DesktopInput | WindowMode::DesktopWorkspace => Duration::from_secs(16),
+                WindowMode::DesktopWorkspace => Duration::from_secs(16),
                 _ => Duration::from_secs(10),
             };
             let started = std::time::Instant::now();

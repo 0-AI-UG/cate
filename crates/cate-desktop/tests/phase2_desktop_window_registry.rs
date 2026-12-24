@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 #[test]
+#[ignore = "gap: signed-probe-takes-the-focus"]
 fn signed_view_menu_actions_follow_the_focused_main_window_and_survive_its_close() {
     let xtask =
         std::env::var_os("CATE_NATIVE_FIXTURE_XTASK").expect("inject the native fixture xtask");

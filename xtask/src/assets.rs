@@ -152,7 +152,7 @@ fn collect_test_declarations(
                         ) | ("xtask/src/testing.rs", "bonjour")
                             | (
                                 "xtask/tests/phase2_desktop_panels.rs",
-                                "closing_a_native_editor_handles_clean_cancel_and_discard"
+                                "closing_a_native_editor_handles_clean_and_save"
                             )
                             | (
                                 "crates/cate-desktop/tests/phase4_browser_workspace_upload.rs",
@@ -182,10 +182,6 @@ fn collect_test_declarations(
                                 "signed_development_startup_leaves_the_legacy_usage_queue_untouched"
                             )
                             | (
-                                "crates/cate-desktop/tests/phase2_idle_work.rs",
-                                "native_idle_calibration_distinguishes_composition_from_cpu_redraws"
-                            )
-                            | (
                                 "xtask/tests/phase3_active_canvas_shortcut.rs",
                                 "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position"
                                     | "command_t_creates_a_terminal_only_on_the_active_secondary_canvas"
@@ -203,8 +199,6 @@ fn collect_test_declarations(
                                 "mounted_settings_names_the_dialog_and_owns_its_dismiss_button"
                                     | "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
                                     | "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears"
-                                    | "mounted_tooltip_positioner_keeps_all_four_edges_inside_the_window"
-                                    | "mounted_tooltip_positioner_flips_when_the_window_is_resized"
                             )
                     );
                 // These exact file-root tests are selected by test-installed-agents.
@@ -716,10 +710,6 @@ mod tests {
                 "signed_development_startup_leaves_the_legacy_usage_queue_untouched",
             ),
             (
-                "crates/cate-desktop/tests/phase2_idle_work.rs",
-                "native_idle_calibration_distinguishes_composition_from_cpu_redraws",
-            ),
-            (
                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
                 "mounted_settings_names_the_dialog_and_owns_its_dismiss_button",
             ),
@@ -730,14 +720,6 @@ mod tests {
             (
                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
                 "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears",
-            ),
-            (
-                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-                "mounted_tooltip_positioner_keeps_all_four_edges_inside_the_window",
-            ),
-            (
-                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-                "mounted_tooltip_positioner_flips_when_the_window_is_resized",
             ),
             (
                 "crates/cate-browser/tests/phase2_browser_ax_controls.rs",

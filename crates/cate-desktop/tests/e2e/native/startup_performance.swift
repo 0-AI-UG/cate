@@ -25,7 +25,7 @@ struct StartupPerformanceProbe {
     @MainActor
     private static func measureStartup() async throws {
         let arguments = CommandLine.arguments
-        guard arguments.count == 4 || arguments.count == 5 else {
+        guard arguments.count == 4 else {
             throw StartupFailure("expected the signed executable, a private fixture root, and a fixture release key")
         }
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else {
@@ -36,8 +36,7 @@ struct StartupPerformanceProbe {
         let started = clock.now
         let deadline = started.advanced(by: .seconds(15))
         let root = URL(fileURLWithPath: arguments[2], isDirectory: true)
-        let workspace = arguments.count == 5 ? URL(fileURLWithPath: arguments[4], isDirectory: true) : nil
-        let data = root.appendingPathComponent(workspace == nil ? "data" : "d", isDirectory: true)
+        let data = root.appendingPathComponent("data", isDirectory: true)
         let devices = data.appendingPathComponent("device", isDirectory: true)
         let home = root.appendingPathComponent("home", isDirectory: true)
         let engines = root.appendingPathComponent("engines", isDirectory: true)
@@ -66,13 +65,7 @@ struct StartupPerformanceProbe {
         ]
         let isolatedUsageSink = ProcessInfo.processInfo.environment["CATE_FIXTURE_STARTUP_CAPTURE_PORT"]
             .flatMap(UInt16.init).flatMap { $0 == 0 ? nil : $0 }
-        let measureHud = ProcessInfo.processInfo.environment["CATE_FIXTURE_STARTUP_MEASURE_HUD"] == "1"
-        if measureHud {
-            let profile = "(version 1) (allow default) (deny network-outbound)"
-            desktop.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-            desktop.arguments = ["-p", profile, arguments[1]]
-            environment["CATE_PERF"] = "1"
-        } else if let port = isolatedUsageSink, workspace == nil {
+        if let port = isolatedUsageSink {
             let profile = """
             (version 1)
             (allow default)
@@ -86,9 +79,6 @@ struct StartupPerformanceProbe {
             desktop.executableURL = URL(fileURLWithPath: arguments[1])
         }
         desktop.environment = environment
-        if let workspace {
-            desktop.arguments = ["--workspace", workspace.path]
-        }
         desktop.standardInput = FileHandle.nullDevice
         desktop.standardOutput = FileHandle.nullDevice
         desktop.standardError = output
@@ -106,10 +96,6 @@ struct StartupPerformanceProbe {
         let app = AXUIElementCreateApplication(pid)
         guard AXUIElementSetMessagingTimeout(app, 0.25) == .success else {
             throw StartupFailure("could not bound desktop Accessibility calls")
-        }
-        if let workspace {
-            try await measureTerminals(app: app, pid: pid, workspace: workspace)
-            return
         }
         try await wait(until: deadline, for: "painted Welcome window and Open Folder… control") {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
@@ -160,17 +146,6 @@ struct StartupPerformanceProbe {
         if isolatedUsageSink != nil {
             evidence["isolatedUsageSink"] = true
         }
-        if measureHud {
-            var hudVisible = false
-            for attempt in 0...2 {
-                try await Task.sleep(for: .milliseconds(1100))
-                hudVisible = hudVisible || contains("Cate perf", in: app) || contains("perf ⌘⌥P", in: app)
-                if attempt < 2 { try send(35, flags: [.maskCommand, .maskAlternate], to: pid) }
-            }
-            evidence["performanceRequested"] = true
-            evidence["performanceHudToggleAttempts"] = 2
-            evidence["performanceHudVisible"] = hudVisible
-        }
         let json = try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
     }
@@ -213,76 +188,6 @@ struct StartupPerformanceProbe {
         print(#"{"singleJoinForm":true}"#)
     }
 
-    private struct TerminalSample: Encodable {
-        let iteration: Int
-        let viewMs: Double
-        let ptyMs: Double
-        let interactiveMs: Double
-        let closeMs: Double
-    }
-
-    @MainActor
-    private static func measureTerminals(app: AXUIElement, pid: pid_t, workspace: URL) async throws {
-        guard CGPreflightPostEventAccess(), CGPreflightScreenCaptureAccess() else {
-            throw StartupFailure("the terminal probe needs native input and window capture permission")
-        }
-        let clock = ContinuousClock()
-        try await wait(until: clock.now.advanced(by: .seconds(15)), for: "the Canvas terminal control") {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-                _ = NSRunningApplication(processIdentifier: pid)?.activate()
-                return false
-            }
-            return onScreen(pid) && contains("Add Terminal", in: app)
-        }
-        let readiness = workspace.appendingPathComponent("phase2-ptys-ready.log")
-        let digits: [CGKeyCode] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
-        var samples: [TerminalSample] = []
-        for iteration in 0..<10 {
-            let started = clock.now
-            let deadline = started.advanced(by: .seconds(10))
-            try press("Add Terminal", in: app, pid: pid)
-            let spot = "Create new terminal at position 1"
-            let mounted = "Reveal Terminal"
-            try await wait(until: deadline, for: "terminal placement on iteration \(iteration)") {
-                contains(spot, in: app) || contains(mounted, in: app)
-            }
-            if contains(spot, in: app) {
-                try press(spot, in: app, pid: pid)
-            }
-            var viewReady: ContinuousClock.Instant?
-            var ptyReady: ContinuousClock.Instant?
-            try await wait(until: deadline, for: "terminal view and PTY on iteration \(iteration)") {
-                if viewReady == nil, contains(mounted, in: app) {
-                    viewReady = clock.now
-                }
-                let lines = (try? String(contentsOf: readiness, encoding: .utf8))?
-                    .split(whereSeparator: \.isNewline).count ?? 0
-                if ptyReady == nil, lines == iteration + 1 {
-                    ptyReady = clock.now
-                }
-                return viewReady != nil && ptyReady != nil && contains("Focus terminal", in: app)
-            }
-            guard let viewReady, let ptyReady else {
-                throw StartupFailure("missing terminal milestones on iteration \(iteration)")
-            }
-            try press("Focus terminal", in: app, pid: pid)
-            try send(digits[iteration], character: UInt16(48 + iteration), to: pid)
-            try send(36, to: pid)
-            try await waitForPaintedMarker("TERMINAL_READY_\(iteration)", pid: pid, until: deadline)
-            let interactive = clock.now
-            try send(13, flags: .maskCommand, to: pid) // macOS virtual key W
-            try await wait(until: deadline, for: "terminal closes on iteration \(iteration)") {
-                !contains(mounted, in: app) && !contains("Focus terminal", in: app) && contains("Add Terminal", in: app)
-            }
-            samples.append(TerminalSample(iteration: iteration,
-                viewMs: milliseconds(started.duration(to: viewReady)),
-                ptyMs: milliseconds(started.duration(to: ptyReady)),
-                interactiveMs: milliseconds(started.duration(to: interactive)),
-                closeMs: milliseconds(interactive.duration(to: clock.now))))
-        }
-        print(String(decoding: try JSONEncoder().encode(samples), as: UTF8.self))
-    }
-
     private static func waitForPaintedMarker(_ marker: String, pid: pid_t,
                                              until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
@@ -310,24 +215,6 @@ struct StartupPerformanceProbe {
             try await clock.sleep(for: .milliseconds(50))
         }
         throw StartupFailure("the desktop did not paint the expected text \(marker)")
-    }
-
-    @MainActor
-    private static func send(_ key: CGKeyCode, character: UInt16? = nil, flags: CGEventFlags = [],
-                             to pid: pid_t) throws {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-            throw StartupFailure("the desktop lost keyboard focus during the terminal interaction")
-        }
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
-                throw StartupFailure("could not create the native keyboard event")
-            }
-            if down, var character {
-                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
-            }
-            event.flags = flags
-            event.postToPid(pid)
-        }
     }
 
     private static func milliseconds(_ elapsed: Duration) -> Double {

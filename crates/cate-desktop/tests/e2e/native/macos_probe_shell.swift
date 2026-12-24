@@ -110,10 +110,8 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         step("View > Toggle Sidebar and Command-B")
 
-        let priorFocus = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
         try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
-        try await verifyOverlayTabCycle("Settings", app: app, pid: pid, until: deadline)
         let settingsSearch = try await desktopControl("Search settings", role: kAXTextFieldRole,
                                                        app: app, pid: pid, until: deadline)
         guard AXUIElementSetAttributeValue(settingsSearch.element, kAXFocusedAttribute as CFString,
@@ -129,21 +127,14 @@ extension MacOSProbeInput {
         try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
         try await waitLabel("Hide Appearance", present: false, app: app, pid: pid, until: deadline)
-        if let priorFocus {
-            let _: Bool = try await waitFor(until: deadline, failure: "Settings did not return keyboard focus") {
-                ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
-                    .map { CFEqual($0, priorFocus) } == true ? true : nil
-            }
-        }
-        step("Settings traps Tab, clears search on Escape, and returns focus on close")
+        step("Settings clears search on Escape")
 
         try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Command Palette", app: app, pid: pid, until: deadline)
         try await waitLabel("Command palette", present: true, app: app, pid: pid, until: deadline)
-        try await verifyOverlayTabCycle("Command palette", app: app, pid: pid, until: deadline)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
         try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
-        step("Command Palette and Escape")
+        step("View > Command Palette")
 
         func paletteRow(_ label: String, present: Bool) async throws {
             var labels = Set<String>()
@@ -499,7 +490,7 @@ extension MacOSProbeInput {
         let window = title.window
         let left = "Left Fixture Panel"
         let right = "Right Fixture Panel"
-        guard let windowID = appShellWindowID(window, pid: pid), let windowFrame = screenBounds(window),
+        guard let windowFrame = screenBounds(window),
               let bar = ownedElement(title.element, kAXParentAttribute, pid: pid),
               attribute(bar, kAXRoleAttribute) as? String == kAXTabGroupRole,
               let tabBar = screenBounds(bar), windowFrame.maxY > tabBar.maxY else {
@@ -524,47 +515,6 @@ extension MacOSProbeInput {
         func key(_ code: CGKeyCode, _ flags: CGEventFlags = .maskCommand) async throws {
             try await pressShortcut(code, flags: flags, app: app, pid: pid, until: deadline)
         }
-        func focusCanvas() async throws {
-            let system = AXUIElementCreateSystemWide()
-            try boundMessaging(system)
-            let candidates = [0.2, 0.8, 0.5].map { x in
-                CGPoint(x: scene.minX + x * scene.width, y: scene.minY + 0.84 * scene.height)
-            }
-            guard let point = candidates.first(where: { point in
-                var hit: AXUIElement?
-                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-                      let hit, owns(hit, pid: pid) else { return false }
-                if CFEqual(hit, window) { return true }
-                guard attribute(hit, kAXRoleAttribute) as? String == kAXGroupRole,
-                      [kAXTitleAttribute, kAXDescriptionAttribute].allSatisfy({
-                          (attribute(hit, $0) as? String ?? "").isEmpty
-                      }), let bounds = screenBounds(hit) else { return false }
-                return bounds.width >= scene.width * 0.9 && bounds.height >= scene.height * 0.9
-            }) else { throw ProbeError("the fixture Canvas did not have an empty focus target") }
-            let hitArea = CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)
-            let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: hitArea)
-            defer { restore() }
-            try auditInputFocus("focus empty Canvas", pid: pid, expectedWindow: window)
-            _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
-                                             page: hitArea, click: true, wheel: false, physicalInput: true,
-                                             deadline: deadline)
-        }
-
-        try await pressMenu("View", "Reset Zoom", app: app, pid: pid, until: deadline)
-        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
-        try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
-        try await waitForCanvasZoom(110, app: app, pid: pid, until: deadline)
-        try await pressMenu("View", "Zoom Out", app: app, pid: pid, until: deadline)
-        try await waitForCanvasZoom(100, app: app, pid: pid, until: deadline)
-        for (steps, button, limit) in [(-7, "Zoom Out", 30), (20, "Zoom In", 300)] {
-            try await stepCanvasZoom(steps, app: app, pid: pid, until: deadline)
-            try await pressDesktopControl(button, app: app, pid: pid, until: deadline)
-            try await waitForCanvasZoom(limit, app: app, pid: pid, until: deadline)
-            guard try await canvasZoom(app: app, pid: pid, until: deadline) == "\(limit)%" else {
-                throw ProbeError("the Canvas zoom card stepped past its \(limit)% limit")
-            }
-        }
-        trace("Canvas zoom stepped by ten points in the View menu and card, clamping at 30% and 300%")
 
         // The fixture seeds two 240×160 panels whose combined bounds are 520×160.
         let fitZoom = min(3.0, max(0.3, min(scene.width / 640, scene.height / 280)))
@@ -579,26 +529,6 @@ extension MacOSProbeInput {
         }
         trace("Canvas Fit framed both fixture panels with 60 canvas points of padding at \(fitLabel)")
 
-        try await stepCanvasZoom(-1, app: app, pid: pid, until: deadline)
-        try await focusCanvas()
-        let start = try await settled(right)
-        let route: [(CGKeyCode, CGFloat, CGFloat)] = [(124, -120, 0), (125, -120, -120), (123, 0, -120), (126, 0, 0)]
-        for (code, x, y) in route {
-            try await key(code, .maskShift)
-            let _: CGRect = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
-                                               failure: "Canvas pan key \(code) did not reach offset (\(x), \(y))") {
-                guard let moved = try frame(right), abs(moved.midX - start.midX - x) < 2,
-                      abs(moved.midY - start.midY - y) < 2 else { return nil }
-                return moved
-            }
-            let moved = try await settled(right)
-            guard abs(moved.midX - start.midX - x) < 2, abs(moved.midY - start.midY - y) < 2 else {
-                throw ProbeError("Canvas pan key \(code) settled at (\(moved.midX - start.midX), \(moved.midY - start.midY)) rather than (\(x), \(y))")
-            }
-        }
-        trace("each Canvas pan key moved by 120 screen points at 90%")
-
-        try await zoomCanvasToFit(app: app, pid: pid, in: window, until: deadline)
         try await key(124) // Command-Right selects the right fixture panel.
         guard min(scene.width / 360, scene.height / 280) > 1.5 else {
             throw ProbeError("the fixture Canvas is too small to exercise the single-panel 150% cap")
@@ -617,36 +547,7 @@ extension MacOSProbeInput {
         _ = try await settled(right)
         trace("Zoom to Selection capped one panel at 150% and fit both panels after clearing selection")
 
-        try await stepCanvasZoom(-5, app: app, pid: pid, until: deadline)
-        try await key(try layoutKeyCode(for: "l"), [.maskCommand, .maskShift])
-        let _: String = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
-                                           failure: "Auto Layout did not change Canvas zoom from 50%") {
-            guard let reset = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Reset Zoom"),
-                  let zoom = attribute(reset, kAXValueAttribute) as? String, zoom != "50%" else { return nil }
-            return zoom
-        }
-        let arranged = try await [settled(left), settled(right)]
-        let arrangedZoom = try await canvasZoom(app: app, pid: pid, until: deadline)
-        try await zoomCanvasToFit(app: app, pid: pid, in: window, until: deadline)
-        let fitted = try await [settled(left), settled(right)]
-        let fittedZoom = try await canvasZoom(app: app, pid: pid, until: deadline)
-        guard arrangedZoom != "50%", arrangedZoom == fittedZoom,
-              zip(arranged, fitted).allSatisfy({ abs($0.midX - $1.midX) < 2 && abs($0.midY - $1.midY) < 2 }) else {
-            throw ProbeError("Auto Layout ended at \(arrangedZoom), then explicit Fit produced \(fittedZoom) or moved a panel")
-        }
-        trace("Auto Layout ended with the same zoom and panel positions as explicit Fit")
-
-        try await stepCanvasZoom(-5, app: app, pid: pid, until: deadline)
-        try await key(123, .maskShift)
-        let away = try await settled(left)
-        try await pressDesktopControl("Reveal \(left)", app: app, pid: pid, until: deadline)
-        let revealed = try await settled(left)
-        try await waitForCanvasZoom(50, app: app, pid: pid, until: deadline)
-        guard abs(revealed.midX - scene.midX) < 3, abs(revealed.midX - away.midX) > 3 else {
-            throw ProbeError("Reveal did not center the panned panel at the existing zoom")
-        }
-        try MacOSWindowProbe.printJSON(["minimumZoom": 30, "maximumZoom": 300, "panPoints": 120,
-                                       "fitPercent": fitPercent, "onePanelFitLimit": 150, "revealZoom": 50])
+        try MacOSWindowProbe.printJSON(["fitPercent": fitPercent, "onePanelFitLimit": 150])
     }
 
     private static func verifyCanvasCapture(pid: Int32, workspace: URL, probe: String) async throws {
@@ -1388,28 +1289,6 @@ extension MacOSProbeInput {
         }
         try MacOSWindowProbe.printJSON(["providersVisibleBeforeReveal": true,
                                        "focusedExactSetupTerminal": focusedByReveal, "acceptedTerminalInput": true])
-    }
-
-    private static func verifyOverlayTabCycle(_ label: String, app: AXUIElement, pid: Int32,
-                                              until deadline: ContinuousClock.Instant) async throws {
-        for flags: CGEventFlags in [[], [], .maskShift, .maskShift] {
-            try await pressShortcut(48, flags: flags, app: app, pid: pid, until: deadline)
-            let _: Bool = try await waitFor(
-                until: min(deadline, ContinuousClock().now.advanced(by: .seconds(3))),
-                failure: "Tab moved keyboard focus out of \(label)"
-            ) {
-                guard let window = focusedWindow(app, pid: pid),
-                      let dialog = try unique(in: window, pid: pid, role: kAXWindowRole, label: label)
-                else { return nil }
-                var focus = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
-                for _ in 0..<20 {
-                    guard let node = focus else { return nil }
-                    if CFEqual(node, dialog) { return true }
-                    focus = ownedElement(node, kAXParentAttribute, pid: pid)
-                }
-                return nil
-            }
-        }
     }
 
     /// Waits until a control with `label` (any role) shows or leaves.

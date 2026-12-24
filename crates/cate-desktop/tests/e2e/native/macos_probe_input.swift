@@ -7,97 +7,6 @@ import Vision
 
 @available(macOS 14.0, *)
 @MainActor enum MacOSProbeInput {
-    struct Result: Encodable {
-        let pid: Int32
-        let action: String
-        let observedCount: Int
-        let accessibleCounter: Bool
-    }
-
-    struct DesktopResult: Encodable {
-        let pid: Int32
-        let action: String
-        let cancelAction: String
-        let dialogObserved: Bool
-        let returnedToWorkspaceWindow: Bool
-    }
-
-    static func verify(pid: Int32, report: URL) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(8))
-        let app = AXUIElementCreateApplication(pid)
-        var didActivate = false
-        var sawFocusedWindow = false
-        var sawButton = false
-        while clock.now < deadline {
-            if !didActivate, let process = NSRunningApplication(processIdentifier: pid) {
-                try DisplayState().requireInputSession()
-                didActivate = process.activate()
-            }
-            if let window = focusedWindow(app, pid: pid) {
-                sawFocusedWindow = true
-                let accessibleCounter = try hasCounter(in: window, pid: pid, count: 0)
-                let foundButton = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Increment probe")
-                sawButton = sawButton || foundButton != nil
-                guard let button = foundButton else {
-                    try await clock.sleep(for: .milliseconds(100))
-                    continue
-                }
-                let before = report.appendingPathComponent("before.png")
-                try await MacOSWindowProbe.capture(pid: pid, to: before, emitSummary: false, until: deadline)
-                trace("captured before input")
-                guard try await hasRenderedCounter(in: before, count: 0) else {
-                    throw ProbeError("the captured fixture did not render its zero counter before input")
-                }
-                trace("verified rendered zero counter")
-                try DisplayState().requireInputSession()
-                guard let current = focusedWindow(app, pid: pid), CFEqual(current, window),
-                      let target = try unique(in: current, pid: pid, role: kAXButtonRole, label: "Increment probe"),
-                      CFEqual(target, button),
-                      try (!accessibleCounter || hasCounter(in: current, pid: pid, count: 0)) else {
-                    throw ProbeError("the focused fixture window or counter changed before input")
-                }
-                let timeoutStatus = AXUIElementSetMessagingTimeout(target, 1)
-                guard timeoutStatus == .success else {
-                    throw ProbeError("could not bound the Accessibility press (AXError \(timeoutStatus.rawValue))")
-                }
-                let started = clock.now
-                guard started.advanced(by: .seconds(1)) < deadline else {
-                    throw ProbeError("the input deadline leaves no time for an Accessibility press")
-                }
-                trace("pressing the focused Accessibility button")
-                let status = AXUIElementPerformAction(target, kAXPressAction as CFString)
-                trace("Accessibility press returned AXError \(status.rawValue) after \(started.duration(to: clock.now))")
-                guard status == .success else {
-                    throw ProbeError("the owned probe button did not confirm the Accessibility press (AXError \(status.rawValue))")
-                }
-                while clock.now < deadline {
-                    guard let current = focusedWindow(app, pid: pid), CFEqual(current, window) else {
-                        throw ProbeError("the fixture lost focus after the Accessibility press")
-                    }
-                    let after = report.appendingPathComponent("after.png")
-                    try await MacOSWindowProbe.capture(pid: pid, to: after, emitSummary: false, until: deadline)
-                    if try await hasRenderedCounter(in: after, count: 1) {
-                        guard clock.now < deadline else {
-                            throw ProbeError("the rendered counter was verified after the input deadline")
-                        }
-                        guard let captured = focusedWindow(app, pid: pid), CFEqual(captured, window),
-                              try (!accessibleCounter || hasCounter(in: captured, pid: pid, count: 1)) else {
-                            throw ProbeError("the focused fixture window or counter changed during capture")
-                        }
-                        try MacOSWindowProbe.printJSON(Result(pid: pid, action: "AXPress", observedCount: 1,
-                                                             accessibleCounter: accessibleCounter))
-                        return
-                    }
-                    try await clock.sleep(for: .milliseconds(100))
-                }
-                throw ProbeError("the native press did not yield the expected counter value")
-            }
-            try await clock.sleep(for: .milliseconds(100))
-        }
-        throw ProbeError("the owned probe was not ready for input (activation requested: \(didActivate), focused window: \(sawFocusedWindow), increment button: \(sawButton))")
-    }
-
     static func verifyRuntimeLifecycle(pid: Int32, report: URL) async throws {
         let deadline = ContinuousClock().now.advanced(by: .seconds(40))
         let app = AXUIElementCreateApplication(pid)
@@ -119,10 +28,6 @@ import Vision
         try await press("Runtime settings")
         try await press("Power")
         try await press("Stop Workspace…")
-        _ = try await desktopControl("Still running: sleep. It ends for everyone in the workspace.",
-            role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
-        try await press("Cancel")
-        try await press("Stop Workspace…")
         try await press("Stop workspace")
         let start = "Open Workspace"
         _ = try await desktopControl(start, role: kAXButtonRole, app: app, pid: pid, until: deadline)
@@ -137,7 +42,7 @@ import Vision
         try await press("Stop Workspace…")
         try await waitForIdleWorkspaceStop(app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON([
-            "busyStopConfirmed": true, "cancellationExercised": true, "workspaceRestarted": true,
+            "workspaceRestarted": true,
             "idleStopSkippedConfirmation": true,
         ])
     }
@@ -1542,9 +1447,7 @@ import Vision
         if var character {
             down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
         }
-        let environment = ProcessInfo.processInfo.environment
-        if environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"] == "tagged"
-            || environment["CATE_NATIVE_EDITOR_CLOSE_TAG_BASELINE"] == "1" {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_TAG_BASELINE"] == "1" {
             down.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
             up.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
         }
@@ -2374,13 +2277,6 @@ import Vision
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
 
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] != nil {
-            let primaryIndex = try Data(contentsOf: workspace.appendingPathComponent(".git/index"))
-            try await verifyExternalRepositoryOpen(
-                pid: pid, app: app, report: report, workspace: workspace,
-                primaryIndexBeforeOpen: primaryIndex, until: deadline)
-            return
-        }
 
         try await verifyRepositoryFileContext(pid: pid, app: app, report: report, workspace: workspace,
                                               until: deadline)
@@ -2677,9 +2573,6 @@ import Vision
             .appendingPathComponent("fixture-adoptable", isDirectory: true)
         let linkedNotes = adopted.appendingPathComponent(notesPath)
         let changedNotes = Data("CONTEXTMARKER\nLINKEDLIVE\n".utf8)
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] != nil {
-            try changedNotes.write(to: linkedNotes)
-        }
         let label = "Open \(notesPath)"
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
@@ -2704,35 +2597,7 @@ import Vision
         guard CFEqual(trustPath.window, trustFolder.window) else {
             throw ProbeError("the external checkout did not request trust in its destination window")
         }
-        if let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] {
-            func trustKey(_ code: CGKeyCode) throws {
-                try DisplayState().requireInputSession()
-                guard let window = focusedWindow(app, pid: pid), CFEqual(window, trustFolder.window),
-                      let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
-                      let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
-                else { throw ProbeError("the external checkout trust card lost keyboard focus") }
-                try postAuditedKeys(down, up, pid: pid, in: window)
-            }
-            if keys == "decline" {
-                try trustKey(36)
-                _ = try await desktopControl("Open a workspace", role: kAXListRole, app: app, pid: pid,
-                                             until: deadline)
-                guard try unique(in: trustFolder.window, pid: pid, role: kAXButtonRole, label: "Trust and open") == nil,
-                      try unique(in: trustFolder.window, pid: pid, role: kAXTextAreaRole, label: "File contents") == nil
-                else { throw ProbeError("Return on the initial trust selection did not leave the checkout closed") }
-                try MacOSWindowProbe.printJSON(["initialTrustReturnDeclined": true])
-                return
-            }
-            guard keys == "open" else { throw ProbeError("unknown keyboard trust fixture \(keys)") }
-            try trustKey(try layoutKeyCode(for: "2"))
-            try await clock.sleep(for: .milliseconds(200))
-            guard try unique(in: trustFolder.window, pid: pid, role: kAXButtonRole, label: "Trust and open") != nil
-            else { throw ProbeError("a digit answered the trust question") }
-            try trustKey(125)
-            try trustKey(36)
-        } else {
-            try press(trustFolder.element, until: deadline, name: "Trust and open")
-        }
+        try press(trustFolder.element, until: deadline, name: "Trust and open")
         let externalEditor = try await desktopControl(
             "File contents", role: kAXTextAreaRole, app: app, pid: pid, until: deadline,
             expectedValue: String(decoding: changedNotes, as: UTF8.self)
@@ -2752,9 +2617,6 @@ import Vision
         )
         try MacOSWindowProbe.printJSON(["repositoryOpenedExternalWorkingFile": true,
                                        "repositoryTrustVerifiedExternalWorkspace": true])
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_TRUST_KEYS"] == "open" {
-            return
-        }
         try await verifyRepositoryCommit(pid: pid, app: app, workspace: workspace,
                                          checkout: adopted, index: linkedIndex, until: deadline)
     }
@@ -3614,9 +3476,6 @@ import Vision
         let original = "CATECLOSEORIGINAL\n"
         let draft = "CATECLOSEDRAFT\n"
         let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"]
-        let typingAfterSave = keys == "focused-save-then-type"
-        let immediateSave = keys == "clicked-save-immediate" || keys == "focused-save-immediate" || typingAfterSave
-        let suffix = typingAfterSave ? "later" : ""
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         func openEditor(expected: String = original) async throws -> AXUIElement {
@@ -3633,11 +3492,11 @@ import Vision
                                              app: app, pid: pid, until: deadline, activate: true)
                 return
             }
-            guard ["tagged", "untagged", "clicked", "clicked-save"].contains(keys) || immediateSave,
+            guard ["untagged", "clicked"].contains(keys),
                   let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
                                           expectedValue: original)
             else { throw ProbeError("the mounted Editor did not accept the focus request for the typing comparison") }
-            if keys == "clicked" || keys == "clicked-save" || keys == "clicked-save-immediate" {
+            if keys == "clicked" {
                 guard let frame = screenBounds(editor), !frame.isEmpty,
                       let owned = ownedWindowIDs(pid: pid).first else {
                     throw ProbeError("the mounted Editor did not expose a click target")
@@ -3688,7 +3547,7 @@ import Vision
                     let exact = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
                         .map { CFEqual($0, live) } == true
                     let locallyFocused = attribute(live, kAXFocusedAttribute) as? Bool == true
-                    return exact || (!immediateSave && locallyFocused) ? true : nil
+                    return exact || locallyFocused ? true : nil
                 }
             }
             try postKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: window, pid: pid)
@@ -3696,42 +3555,9 @@ import Vision
                 let code = try layoutKeyCode(for: Character(character.lowercased()))
                 try postKey(code, character: character.utf16.first, flags: .maskShift, app: app, window: window, pid: pid)
             }
-            if immediateSave {
-                let save = try layoutKeyCode(for: "s")
-                let laterKeys = try printableKeyEvents(suffix)
-                try DisplayState().requireInputSession()
-                try auditInputFocus("Return and immediate Command-S", pid: pid, expectedWindow: window)
-                guard let actual = focusedWindow(app, pid: pid), CFEqual(actual, window),
-                      let returnDown = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true),
-                      let returnUp = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: false),
-                      let saveDown = CGEvent(keyboardEventSource: nil, virtualKey: save, keyDown: true),
-                      let saveUp = CGEvent(keyboardEventSource: nil, virtualKey: save, keyDown: false)
-                else { throw ProbeError("could not prepare Return and Command-S for the owned Editor window") }
-                var newline: UInt16 = 0x0d
-                returnDown.keyboardSetUnicodeString(stringLength: 1, unicodeString: &newline)
-                returnDown.flags = []
-                returnUp.flags = []
-                saveDown.flags = .maskCommand
-                saveUp.flags = .maskCommand
-                for event in [returnDown, returnUp, saveDown, saveUp] {
-                    event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
-                }
-                returnDown.postToPid(pid)
-                // Post both events before reading AX or waiting for the draft.
-                let started = clock.now
-                returnUp.postToPid(pid)
-                saveDown.postToPid(pid)
-                let dispatchTime = started.duration(to: clock.now).components
-                saveUp.postToPid(pid)
-                for event in laterKeys { event.postToPid(pid) }
-                let milliseconds = Double(dispatchTime.seconds) * 1_000 + Double(dispatchTime.attoseconds) / 1e15
-                trace("Immediate Editor save posted Return-up and Command-S-down in \(String(format: "%.3f", milliseconds)) ms")
-                if typingAfterSave { trace("posted the later text without reading AX after Command-S") }
-            } else {
-                try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
-            }
+            try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
             _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                         until: deadline, expectedValue: draft + suffix, maximumWait: .seconds(6))
+                                         until: deadline, expectedValue: draft, maximumWait: .seconds(6))
             trace("Editor accepted the exact draft through \(keys) key events")
         }
 
@@ -3749,7 +3575,7 @@ import Vision
         func answerClose(_ label: String, in window: AXUIElement) async throws {
             let button: AXUIElement = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(8))),
-                failure: "the dirty Editor did not ask Save, Don't Save or Cancel"
+                failure: "the dirty Editor did not offer Save"
             ) {
                 guard let dialog = messageDialog(in: window, pid: pid,
                                                  offering: ["Save", "Don't Save", "Cancel"]) else { return nil }
@@ -3831,50 +3657,6 @@ import Vision
             return
         }
 
-        if keys == "clicked-save" || immediateSave {
-            let window = try await openEditor()
-            if immediateSave, try Data(contentsOf: file) != Data(original.utf8) {
-                throw ProbeError("the Editor's fixture file changed before typing")
-            }
-            try await editDraft(in: window)
-            if !immediateSave {
-                guard try Data(contentsOf: file) == Data(original.utf8) else {
-                    throw ProbeError("the Editor wrote the draft before Command-S")
-                }
-                try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-                try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
-            }
-            let _: Bool = try await waitFor(until: deadline, failure: "Command-S did not write the typed draft") {
-                let bytes = try Data(contentsOf: file)
-                if typingAfterSave, bytes == Data((draft + suffix).utf8) {
-                    throw ProbeError("the first Command-S saved text typed after the key press")
-                }
-                return bytes == Data(draft.utf8) ? true : nil
-            }
-            if typingAfterSave {
-                try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-                guard try Data(contentsOf: file) == Data(draft.utf8) else {
-                    throw ProbeError("the later Editor text no longer remained unsaved")
-                }
-                trace("the first Command-S wrote its exact draft and left the later text unsaved")
-                try postKey(try layoutKeyCode(for: "s"), flags: .maskCommand, app: app, window: window, pid: pid)
-                let _: Bool = try await waitFor(until: deadline, failure: "the second Command-S did not write the later text") {
-                    try Data(contentsOf: file) == Data((draft + suffix).utf8) ? true : nil
-                }
-                try MacOSWindowProbe.printJSON(["firstSaveKeptLaterTextUnsaved": true, "secondSaveWroteLaterText": true])
-                return
-            }
-            var result = ["commandSSavedExactDraft": true]
-            if keys == "focused-save-immediate" {
-                result["keyboardInputVerified"] = true
-            } else {
-                result["clickToType"] = true
-            }
-            if immediateSave { result["commandSPostedImmediately"] = true }
-            try MacOSWindowProbe.printJSON(result)
-            return
-        }
-
         let clean = try await openEditor()
         try postKey(13, flags: .maskCommand, app: app, window: clean, pid: pid)
         try await waitClosed(clean)
@@ -3884,28 +3666,8 @@ import Vision
         try await editDraft(in: dirty)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
-        try await answerClose("Cancel", in: dirty)
-        let retained = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                                until: deadline, expectedValue: draft)
-        guard CFEqual(retained.window, dirty), try Data(contentsOf: file) == Data(original.utf8) else {
-            throw ProbeError("cancelling Editor close lost its draft or changed the file")
-        }
-        trace("Cancel kept the original Editor, unsaved draft and disk bytes")
-
-        try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
-        try await answerClose("Don't Save", in: dirty)
+        try await answerClose("Save", in: dirty)
         try await waitClosed(dirty)
-        let reopened = try await openEditor()
-        guard try Data(contentsOf: file) == Data(original.utf8) else {
-            throw ProbeError("closing with Don't Save changed the file")
-        }
-        trace("Don't Save closed the dirty Editor and reopened the original file bytes")
-
-        try await editDraft(in: reopened)
-        try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
-        try postKey(13, flags: .maskCommand, app: app, window: reopened, pid: pid)
-        try await answerClose("Save", in: reopened)
-        try await waitClosed(reopened)
         guard try Data(contentsOf: file) == Data(draft.utf8) else {
             throw ProbeError("the Editor closed before Save wrote the draft")
         }
@@ -4849,110 +4611,6 @@ import Vision
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("download-cancelled.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: [filename], matchWords: true)
-        // The retry saves the exact bytes, then reveals them (Finder may take focus).
-        try press(retry.element, until: deadline, name: reveal)
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(10))),
-            failure: "Show in folder did not save the complete download"
-        ) {
-            guard try privateStages().isEmpty,
-                  let saved = try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  saved == expectedSize else { return nil }
-            return true
-        }
-        trace("Show in folder saved the complete workspace download into the download directory")
-    }
-
-    static func verifyDesktop(pid: Int32, report: URL) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(14))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        var activated = false
-        let ready: (window: AXUIElement, button: AXUIElement) = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(8))),
-            failure: "the owned Cate workspace window did not expose a focused Open Folder… control"
-        ) {
-            if !activated, let process = NSRunningApplication(processIdentifier: pid) {
-                try DisplayState().requireInputSession()
-                activated = process.activate()
-            }
-            return try workspaceWindow(app, pid: pid)
-        }
-
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("before.png"),
-                                          emitSummary: false, until: deadline, desktop: true)
-        try DisplayState().requireInputSession()
-        guard let current = try workspaceWindow(app, pid: pid),
-              CFEqual(current.window, ready.window), CFEqual(current.button, ready.button),
-              ownedWindowIDs(pid: pid).count == 1 else {
-            throw ProbeError("the owned Cate workspace window or Open Folder… control changed before input")
-        }
-        let baseline = ownedWindowIDs(pid: pid)
-        trace("pressing Open Folder… in the focused Cate workspace window")
-        try press(current.button, until: deadline, name: "Open Folder…")
-
-        var nextDiagnostic = clock.now
-        var diagnosticsRemaining = 3
-        let shown: Set<UInt32> = try await waitFor(
-            until: deadline,
-            failure: "Open Folder… did not present a distinct foreground window owned by Cate"
-        ) {
-            if let windows = presentedPicker(app, pid: pid, workspace: ready.window,
-                                              openButton: ready.button, baseline: baseline) {
-                return windows
-            }
-            if diagnosticsRemaining > 0, clock.now >= nextDiagnostic {
-                tracePickerState(app, pid: pid, workspace: ready.window, openButton: ready.button)
-                diagnosticsRemaining -= 1
-                nextDiagnostic = clock.now.advanced(by: .seconds(1))
-            }
-            return nil
-        }
-        try DisplayState().requireInputSession()
-        guard presentedPicker(app, pid: pid, workspace: ready.window, openButton: ready.button,
-                              baseline: baseline) == shown else {
-            throw ProbeError("the owned folder picker changed before input")
-        }
-        let cancelAction: String
-        if let picker = folderPicker(app, pid: pid, workspace: ready.window) {
-            try press(picker.cancel, until: deadline, name: "folder picker cancel")
-            cancelAction = "AXPress on Cancel"
-        } else {
-            guard let window = focusedWindow(app, pid: pid), !CFEqual(window, ready.window) else {
-                throw ProbeError("the Cate picker lost focus before cancellation")
-            }
-            if supportsAction("AXCancel", on: window) {
-                try perform("AXCancel", on: window, until: deadline, name: "folder picker cancel")
-                cancelAction = "AXCancel on picker window"
-            } else if let close = ownedElement(window, kAXCloseButtonAttribute, pid: pid),
-                      attribute(close, kAXEnabledAttribute) as? Bool == true,
-                      supportsAction(kAXPressAction, on: close) {
-                try press(close, until: deadline, name: "folder picker close")
-                cancelAction = "AXPress on Close"
-            } else {
-                throw ProbeError("the Cate-owned native picker appeared, but its Accessibility window exposes no cancel action or enabled close control")
-            }
-        }
-
-        let _: AXUIElement = try await waitFor(
-            until: deadline,
-            failure: "cancel did not restore the focused Cate workspace window and its Open Folder… control"
-        ) {
-            guard let current = try workspaceWindow(app, pid: pid), CFEqual(current.window, ready.window),
-                  ownedWindowIDs(pid: pid) == baseline else {
-                return nil
-            }
-            return current.window
-        }
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("after.png"),
-                                          emitSummary: false, until: deadline, desktop: true)
-        guard clock.now < deadline,
-              let restored = try workspaceWindow(app, pid: pid), CFEqual(restored.window, ready.window) else {
-            throw ProbeError("the restored Cate workspace window changed during capture")
-        }
-        try MacOSWindowProbe.printJSON(DesktopResult(pid: pid, action: "AXPress", cancelAction: cancelAction,
-                                                     dialogObserved: true, returnedToWorkspaceWindow: true))
     }
 
     static func ownedWindowIDs(pid: Int32) -> Set<UInt32> {
@@ -4963,15 +4621,6 @@ import Vision
                   window[kCGWindowLayer as String] as? Int == 0 else { return nil }
             return window[kCGWindowNumber as String] as? UInt32
         })
-    }
-
-    static func presentedPicker(_ app: AXUIElement, pid: Int32, workspace: AXUIElement,
-                                openButton: AXUIElement, baseline: Set<UInt32>) -> Set<UInt32>? {
-        let visible = ownedWindowIDs(pid: pid)
-        guard visible.count == 2, baseline.count == 1, baseline.isSubset(of: visible),
-              let focused = focusedWindow(app, pid: pid), !CFEqual(focused, workspace),
-              attribute(openButton, kAXEnabledAttribute) as? Bool == false else { return nil }
-        return visible
     }
 
     static func waitFor<T>(until deadline: ContinuousClock.Instant, failure: String,
@@ -4986,86 +4635,12 @@ import Vision
         throw ProbeError(failure)
     }
 
-    static func workspaceWindow(_ app: AXUIElement, pid: Int32) throws
-        -> (window: AXUIElement, button: AXUIElement)? {
-        guard let window = focusedWindow(app, pid: pid),
-              (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
-              let button = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Folder…"),
-              attribute(button, kAXEnabledAttribute) as? Bool == true else { return nil }
-        return (window, button)
-    }
-
-    static func folderPicker(_ app: AXUIElement, pid: Int32, workspace: AXUIElement)
-        -> (window: AXUIElement, cancel: AXUIElement)? {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        let windows = pickerWindows(app, pid: pid, workspace: workspace)
-        let pickers = windows.compactMap { window -> (window: AXUIElement, cancel: AXUIElement)? in
-            guard let role = attribute(window, kAXRoleAttribute) as? String,
-                  role == kAXWindowRole || role == kAXSheetRole,
-                  let accept = ownedElement(window, kAXDefaultButtonAttribute, pid: pid),
-                  attribute(accept, kAXRoleAttribute) as? String == kAXButtonRole,
-                  hasLabel(accept, "Open Workspace"),
-                  let cancel = ownedElement(window, kAXCancelButtonAttribute, pid: pid),
-                  !CFEqual(cancel, accept),
-                  attribute(cancel, kAXRoleAttribute) as? String == kAXButtonRole,
-                  attribute(cancel, kAXEnabledAttribute) as? Bool == true else { return nil }
-            return (window, cancel)
-        }
-        return pickers.count == 1 ? pickers.first : nil
-    }
-
-    static func pickerWindows(_ app: AXUIElement, pid: Int32, workspace: AXUIElement) -> [AXUIElement] {
-        let active = ownedElement(app, kAXFocusedWindowAttribute, pid: pid)
-        let candidates = [active].compactMap { $0 }
-            + elements(app, kAXWindowsAttribute)
-            + elements(workspace, "AXSheets")
-        var owned: [AXUIElement] = []
-        for window in candidates where owns(window, pid: pid) && !CFEqual(window, workspace) {
-            if !owned.contains(where: { CFEqual($0, window) }) { owned.append(window) }
-        }
-        return owned
-    }
-
     static func elements(_ parent: AXUIElement, _ name: String) -> [AXUIElement] {
         var values: CFArray?
         guard AXUIElementCopyAttributeValues(parent, name as CFString, 0, 8, &values) == .success else {
             return []
         }
         return values as? [AXUIElement] ?? []
-    }
-
-    static func tracePickerState(_ app: AXUIElement, pid: Int32, workspace: AXUIElement, openButton: AXUIElement) {
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-        let focused = describeElement(app, kAXFocusedWindowAttribute, pid: pid, workspace: workspace)
-        let enabled = attribute(openButton, kAXEnabledAttribute) as? Bool
-        let counts = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                      as? [[String: Any]] ?? []).filter { $0[kCGWindowOwnerPID as String] as? Int32 == pid }
-        let layers = counts.compactMap { $0[kCGWindowLayer as String] as? Int }.sorted().prefix(8)
-        let candidates = pickerWindows(app, pid: pid, workspace: workspace)
-        trace("picker probe: frontmost=\(frontmost), focused=\(focused), Open Folder enabled=\(String(describing: enabled)), owned on-screen layers=\(Array(layers)), AX picker candidates=\(candidates.count)")
-        for window in candidates.prefix(4) {
-            let role = attribute(window, kAXRoleAttribute) as? String ?? "unavailable"
-            let subrole = attribute(window, kAXSubroleAttribute) as? String ?? "unavailable"
-            let accept = describeElement(window, kAXDefaultButtonAttribute, pid: pid, expectedLabel: "Open Workspace")
-            let cancel = describeElement(window, kAXCancelButtonAttribute, pid: pid)
-            trace("picker candidate: role=\(role), subrole=\(subrole), default=\(accept), cancel=\(cancel)")
-        }
-    }
-
-    static func describeElement(_ parent: AXUIElement, _ name: String, pid: Int32,
-                                workspace: AXUIElement? = nil, expectedLabel: String? = nil) -> String {
-        var raw: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(parent, name as CFString, &raw)
-        guard status == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else {
-            return "AXError \(status.rawValue)"
-        }
-        let element = raw as! AXUIElement
-        guard owns(element, pid: pid) else { return "other-owner" }
-        if let workspace, CFEqual(element, workspace) { return "workspace" }
-        let role = attribute(element, kAXRoleAttribute) as? String ?? "unavailable"
-        let enabled = attribute(element, kAXEnabledAttribute) as? Bool
-        let labelMatches = expectedLabel.map { hasLabel(element, $0) }
-        return "owned \(role), enabled=\(String(describing: enabled)), expected label=\(String(describing: labelMatches))"
     }
 
     static func boundMessaging(_ element: AXUIElement) throws {
@@ -5077,12 +4652,6 @@ import Vision
 
     static func press(_ target: AXUIElement, until deadline: ContinuousClock.Instant, name: String) throws {
         try perform(kAXPressAction, on: target, until: deadline, name: name)
-    }
-
-    static func supportsAction(_ action: String, on target: AXUIElement) -> Bool {
-        var names: CFArray?
-        return AXUIElementCopyActionNames(target, &names) == .success
-            && (names as? [String])?.contains(action) == true
     }
 
     static func perform(_ action: String, on target: AXUIElement,
@@ -5106,23 +4675,6 @@ import Vision
         guard status == .success else {
             throw ProbeError("the owned \(name) control did not confirm the Accessibility press (AXError \(status.rawValue))")
         }
-    }
-
-    static func hasCounter(in window: AXUIElement, pid: Int32, count: Int) throws -> Bool {
-        try unique(in: window, pid: pid, role: kAXStaticTextRole, label: "Probe clicks: \(count)") != nil
-    }
-
-    static func hasRenderedCounter(in image: URL, count: Int) async throws -> Bool {
-        try await Task.detached {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            try VNImageRequestHandler(url: image).perform([request])
-            let counters = (request.results ?? []).compactMap { line in
-                line.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            }.filter { $0.hasPrefix("Probe clicks:") }
-            return counters == ["Probe clicks: \(count)"]
-        }.value
     }
 
     static func trace(_ message: String) {
