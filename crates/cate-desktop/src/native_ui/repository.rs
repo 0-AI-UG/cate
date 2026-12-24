@@ -2,7 +2,7 @@ use super::{
     bind_button_action,
     design::{self, Glyph, MenuButton, MenuRow, Tipped},
     pull_requests::{PullRequestsIntent, PullRequestsScreen},
-    repository_diff,
+    repository_diff::{self, InlineDiff},
 };
 use crate::native_ui::design::ui_px;
 use cate_protocol::{
@@ -18,19 +18,26 @@ use cate_protocol::{
 };
 use gpui_kit::{
     AccessibleAction, AnyElement, ClipboardItem, Context, Div, Entity, Hsla, ImageSource,
-    IntoElement, MouseButton, ObjectFit, Render, Role, ScrollHandle, Window,
+    IntoElement, ListAlignment, ListOffset, ListState, MouseButton, ObjectFit, Pixels, Render,
+    Role, Window,
     base::{Disableable, Selectable, StyledExt},
+    canvas,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         diff::{Diff, DiffInlineUnit, DiffMode, DiffState},
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        scroll::Scrollbar,
     },
-    div, img, point,
+    div, img, list,
     prelude::*,
     px,
 };
-use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    sync::Arc,
+};
 
 #[path = "repository_combined.rs"]
 pub(super) mod combined;
@@ -48,7 +55,9 @@ mod remote;
 
 #[path = "repository_images.rs"]
 pub(super) mod images;
-use images::{ImagePatch, ImagePreview, ImagePreviews, ImageSide};
+use images::{ImageKey, ImagePatch, ImagePreview, ImagePreviews, ImageSide, LargeText};
+
+const NO_PATCH: (ImagePatch, Option<&FileDiff>) = (ImagePatch::Comparison, None);
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct RepositorySnapshot {
@@ -488,12 +497,22 @@ pub(super) enum RepositoryTab {
     PullRequests,
 }
 
+/// What a row of the changes counts for until it is drawn.
+const ROW_HEIGHT: Pixels = px(30.0);
+
 pub(super) struct RepositoryPane {
     snapshot: Arc<RepositorySnapshot>,
     on_action: Box<dyn Fn(RepositoryAction)>,
     tab: RepositoryTab,
     diff_views: BTreeMap<FilePath, [Option<RepositoryDiffView>; 2]>,
-    diff_scroll: ScrollHandle,
+    /// The large diffs a person asked for.
+    loaded_diffs: BTreeSet<ImageKey>,
+    /// The list of changed files, one item each and one for a notice.
+    file_list: ListState,
+    /// The files `file_list` holds and whether each is open.
+    listed: Vec<(FilePath, bool)>,
+    /// The width at which rows not drawn yet last got `ROW_HEIGHT`.
+    listed_width: Option<Pixels>,
     diff_mode: DiffMode,
     word_diff: bool,
     wrap_diff: bool,
@@ -521,6 +540,10 @@ struct RepositoryCommitInput {
 
 struct RepositoryDiffView {
     source: FileDiff,
+    /// The text the source leaves out, once it is here.
+    large: Option<Arc<LargeText>>,
+    /// The diff waits for "Load large diff".
+    deferred: bool,
     state: Result<Option<Entity<DiffState>>, &'static str>,
 }
 
@@ -559,7 +582,10 @@ impl RepositoryPane {
             on_action: Box::new(on_action),
             tab,
             diff_views: BTreeMap::new(),
-            diff_scroll: ScrollHandle::new(),
+            loaded_diffs: BTreeSet::new(),
+            file_list: ListState::new(1, ListAlignment::Top, px(0.0)),
+            listed: Vec::new(),
+            listed_width: None,
             diff_mode: DiffMode::Split,
             word_diff: true,
             wrap_diff: false,
@@ -645,9 +671,10 @@ impl RepositoryPane {
             || self.snapshot.ignore_whitespace != snapshot.ignore_whitespace;
         if scope_changed {
             self.diff_views.clear();
+            self.loaded_diffs.clear();
         }
         if scope_changed {
-            self.diff_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.file_list.scroll_to(ListOffset::default());
         }
         if let Some(command) = copied_command(&self.snapshot.apply_command, &snapshot.apply_command)
         {
@@ -1438,203 +1465,246 @@ impl RepositoryPane {
         )
     }
 
-    /// Legacy single-column changes: each file row, then its diff inline
-    /// while it is expanded.
-    fn changes(&self, cx: &mut Context<Self>) -> Div {
-        let border = cx.theme().border;
+    /// Tells the list which rows came, went, opened or closed, and keeps the
+    /// row at the top where it is.
+    fn sync_file_list(&mut self) {
+        let files: Vec<_> = self
+            .snapshot
+            .files
+            .iter()
+            .map(|file| {
+                let open = self.snapshot.expanded.contains_key(&file.path);
+                (file.path.clone(), open)
+            })
+            .collect();
+        if files == self.listed {
+            return;
+        }
+        let top = self.file_list.logical_scroll_top();
+        let same = |(old, new): &(&(FilePath, bool), &(FilePath, bool))| old == new;
+        let before = self.listed.iter().zip(&files).take_while(same).count();
+        let after = self.listed[before..]
+            .iter()
+            .rev()
+            .zip(files[before..].iter().rev())
+            .take_while(same)
+            .count();
+        self.file_list.splice(
+            before..self.listed.len() - after,
+            files.len() - after - before,
+        );
+        if let Some((path, was_open)) = self.listed.get(top.item_ix)
+            && let Some(item_ix) = files.iter().position(|(file, _)| file == path)
+        {
+            let offset_in_item = if *was_open && !files[item_ix].1 {
+                px(0.0)
+            } else {
+                top.offset_in_item
+            };
+            self.file_list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item,
+            });
+        }
+        self.listed = files;
+        self.listed_width = None;
+    }
+
+    /// A list that is drawn at a new width forgets the height of every row out
+    /// of view, and would then end at the last row it has drawn.
+    fn size_file_list(&mut self) {
+        let width = Some(self.file_list.viewport_bounds().size.width);
+        if self.listed_width != width {
+            self.listed_width = width;
+            let _ = self.file_list.clone().with_uniform_item_height(ROW_HEIGHT);
+        }
+    }
+
+    /// One row of the changes, then its diff while it is open.
+    fn file_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let rows = self.snapshot.files.iter().map(|file| {
-            let combined = self.snapshot.combined.as_ref();
-            let row = combined
-                .and_then(|combined| combined.rows.get(&file.path))
-                .cloned();
-            let net = combined.and_then(|combined| combined.inventory_net.get(&file.path));
-            let label = row
-                .as_ref()
-                .map_or_else(|| file_path_label(&file.path), |row| row.label());
-            let details = row
-                .as_ref()
-                .map_or_else(|| change_label(file.kind), |row| row.area_label());
-            let tooltip = net.map(|net| {
-                format!(
-                    "{details}. Net changes +{} −{}",
-                    net.additions, net.deletions
-                )
-            });
-            let badge = change_badge(row.as_deref(), file.kind);
-            let counts = net.map(|net| (net.additions, net.deletions));
-            let path = file.path.clone();
-            let checkout = self.snapshot.checkout.clone();
-            let open = self.open_working_file_button(file, cx);
-            let expanded = self.snapshot.expanded.contains_key(&path);
-            let select = bind_button_action(
-                Button::new(format!("repository-file-{path:?}"))
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .accessibility_label(label.clone())
-                    .when_some(tooltip, |button, tooltip| button.tip(tooltip))
-                    .selected(expanded)
-                    .child(
+        let Some(file) = self.snapshot.files.get(index) else {
+            return div()
+                .when_some(self.snapshot.inventory_notice(), |end, status| {
+                    end.child(
                         div()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        design::icon(if expanded {
-                                            Glyph::ChevronDown
-                                        } else {
-                                            Glyph::ChevronRight
-                                        })
-                                        .small()
-                                        .flex_none()
-                                        .text_color(muted),
-                                    )
-                                    .child(div().min_w_0().text_ellipsis_middle().child(label)),
-                            )
-                            .when_some(badge, |row, badge| {
-                                let conflict = file.kind == ChangeKind::Conflicted;
-                                row.child(
-                                    div()
-                                        .id("repository-file-badge")
-                                        .role(Role::Label)
-                                        .aria_label(badge)
-                                        .flex_none()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(cx.theme().secondary)
-                                        .text_xs()
-                                        .text_color(if conflict {
-                                            cx.theme().warning
-                                        } else {
-                                            muted
-                                        })
-                                        .child(badge),
-                                )
-                            })
-                            .when_some(counts, |row, (additions, deletions)| {
-                                row.child(
-                                    div()
-                                        .flex_none()
-                                        .flex()
-                                        .gap_1()
-                                        .text_xs()
-                                        .child(
-                                            div()
-                                                .text_color(cx.theme().success)
-                                                .child(format!("+{additions}")),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(cx.theme().danger)
-                                                .child(format!("−{deletions}")),
-                                        ),
-                                )
-                            }),
-                    ),
-                cx,
-                move |view, _, cx| {
-                    let action = match &row {
-                        Some(row) => RepositoryAction::SelectCombined {
-                            checkout: checkout.clone(),
-                            key: path.clone(),
-                            row: Arc::clone(row),
-                        },
-                        None => RepositoryAction::Select(path.clone()),
-                    };
-                    (view.on_action)(action);
-                    cx.stop_propagation();
-                },
-            );
-            let inline = self.snapshot.expanded.get(&file.path).map(|expanded| {
-                let focus = file.path.clone();
-                let focused = self.snapshot.selected.as_ref() == Some(&file.path);
-                div()
-                    .id(format!("repository-expanded-{:?}", file.path))
-                    .h(ui_px(420.0))
-                    .flex_none()
-                    .min_w_0()
-                    .flex()
-                    .mx_1()
-                    .mb_1()
-                    .border_1()
-                    .rounded_md()
-                    .border_color(border)
-                    .overflow_hidden()
-                    // Working in a diff focuses it, which shows its index actions.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _, _| {
-                            if view.snapshot.selected.as_ref() != Some(&focus) {
-                                (view.on_action)(RepositoryAction::FocusFile(focus.clone()));
-                            }
-                        }),
+                            .id("repository-inventory-status")
+                            .role(Role::Label)
+                            .aria_value(status)
+                            .p_2()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(status),
                     )
-                    // Accessibility focuses an unfocused diff the same way.
-                    .when(!focused, |diff| {
-                        let view = cx.entity().downgrade();
-                        let focus = file.path.clone();
-                        diff.role(Role::Button)
-                            .aria_label(format!("Focus {}", file_path_label(&file.path)))
-                            .on_a11y_action(AccessibleAction::Click, move |_, _, app| {
-                                let _ = view.update(app, |view, _| {
-                                    if view.snapshot.selected.as_ref() != Some(&focus) {
-                                        (view.on_action)(RepositoryAction::FocusFile(
-                                            focus.clone(),
-                                        ));
-                                    }
-                                });
-                            })
-                    })
-                    .child(self.expanded_diff(&file.path, expanded, cx))
-            });
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
+                })
+                .into_any_element();
+        };
+        let border = cx.theme().border;
+        let combined = self.snapshot.combined.as_ref();
+        let row = combined
+            .and_then(|combined| combined.rows.get(&file.path))
+            .cloned();
+        let net = combined.and_then(|combined| combined.inventory_net.get(&file.path));
+        let label = row
+            .as_ref()
+            .map_or_else(|| file_path_label(&file.path), |row| row.label());
+        let details = row
+            .as_ref()
+            .map_or_else(|| change_label(file.kind), |row| row.area_label());
+        let tooltip = net.map(|net| {
+            format!(
+                "{details}. Net changes +{} −{}",
+                net.additions, net.deletions
+            )
+        });
+        let badge = change_badge(row.as_deref(), file.kind);
+        let counts = net.map(|net| (net.additions, net.deletions));
+        let path = file.path.clone();
+        let checkout = self.snapshot.checkout.clone();
+        let open = self.open_working_file_button(file, cx);
+        let expanded = self.snapshot.expanded.contains_key(&path);
+        let select = bind_button_action(
+            Button::new(format!("repository-file-{path:?}"))
+                .ghost()
+                .small()
+                .w_full()
+                .accessibility_label(label.clone())
+                .when_some(tooltip, |button, tooltip| button.tip(tooltip))
+                .selected(expanded)
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .items_center()
-                        .gap_1()
-                        .px_1()
-                        .child(div().flex_1().min_w_0().child(select))
-                        .children(open),
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    design::icon(if expanded {
+                                        Glyph::ChevronDown
+                                    } else {
+                                        Glyph::ChevronRight
+                                    })
+                                    .small()
+                                    .flex_none()
+                                    .text_color(muted),
+                                )
+                                .child(div().min_w_0().text_ellipsis_middle().child(label)),
+                        )
+                        .when_some(badge, |row, badge| {
+                            let conflict = file.kind == ChangeKind::Conflicted;
+                            row.child(
+                                div()
+                                    .id("repository-file-badge")
+                                    .role(Role::Label)
+                                    .aria_label(badge)
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .bg(cx.theme().secondary)
+                                    .text_xs()
+                                    .text_color(if conflict { cx.theme().warning } else { muted })
+                                    .child(badge),
+                            )
+                        })
+                        .when_some(counts, |row, (additions, deletions)| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .gap_1()
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .text_color(cx.theme().success)
+                                            .child(format!("+{additions}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(cx.theme().danger)
+                                            .child(format!("−{deletions}")),
+                                    ),
+                            )
+                        }),
+                ),
+            cx,
+            move |view, _, cx| {
+                let action = match &row {
+                    Some(row) => RepositoryAction::SelectCombined {
+                        checkout: checkout.clone(),
+                        key: path.clone(),
+                        row: Arc::clone(row),
+                    },
+                    None => RepositoryAction::Select(path.clone()),
+                };
+                (view.on_action)(action);
+                cx.stop_propagation();
+            },
+        );
+        let inline = self.snapshot.expanded.get(&file.path).map(|expanded| {
+            let focus = file.path.clone();
+            let focused = self.snapshot.selected.as_ref() == Some(&file.path);
+            div()
+                .id(format!("repository-expanded-{:?}", file.path))
+                .flex_none()
+                .min_w_0()
+                .mx_1()
+                .mb_1()
+                .border_1()
+                .rounded_md()
+                .border_color(border)
+                .overflow_hidden()
+                // Working in a diff focuses it, which shows its index actions.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _, _| {
+                        if view.snapshot.selected.as_ref() != Some(&focus) {
+                            (view.on_action)(RepositoryAction::FocusFile(focus.clone()));
+                        }
+                    }),
                 )
-                .children(inline)
+                // Accessibility focuses an unfocused diff the same way.
+                .when(!focused, |diff| {
+                    let view = cx.entity().downgrade();
+                    let focus = file.path.clone();
+                    diff.role(Role::Button)
+                        .aria_label(format!("Focus {}", file_path_label(&file.path)))
+                        .on_a11y_action(AccessibleAction::Click, move |_, _, app| {
+                            let _ = view.update(app, |view, _| {
+                                if view.snapshot.selected.as_ref() != Some(&focus) {
+                                    (view.on_action)(RepositoryAction::FocusFile(focus.clone()));
+                                }
+                            });
+                        })
+                })
+                .child(self.expanded_diff(&file.path, expanded, cx))
         });
-        let rows: Vec<_> = rows.collect();
-        let mut files_view = div()
-            .id("repository-files")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.diff_scroll)
-            .py_1()
+        div()
             .flex()
             .flex_col()
-            .children(rows);
-        if let Some(status) = self.snapshot.inventory_notice() {
-            files_view = files_view.child(
+            .w_full()
+            .child(
                 div()
-                    .id("repository-inventory-status")
-                    .role(Role::Label)
-                    .aria_value(status)
-                    .p_2()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(status),
-            );
-        }
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1()
+                    .child(div().flex_1().min_w_0().child(select))
+                    .children(open),
+            )
+            .children(inline)
+            .into_any_element()
+    }
+
+    /// Electron's single column of changes in one scrolling list. Only the rows
+    /// in view are built.
+    fn changes(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex_1()
             .min_w_0()
@@ -1642,7 +1712,42 @@ impl RepositoryPane {
             .flex()
             .flex_col()
             .child(self.render_diff_controls(cx))
-            .child(files_view)
+            .child(
+                div()
+                    .id("repository-files")
+                    .role(Role::Group)
+                    .aria_label("Changed files")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list(
+                            self.file_list.clone(),
+                            cx.processor(|view, index, _, cx| view.file_row(index, cx)),
+                        )
+                        .size_full()
+                        .py_1(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(Scrollbar::vertical(&self.file_list)),
+                    )
+                    .child(
+                        canvas(
+                            {
+                                let view = cx.entity();
+                                move |_, _, cx| {
+                                    view.update(cx, |view, _| view.size_file_list());
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
+            )
     }
 
     fn index_edit_button(&self, path: &FilePath, cx: &Context<Self>) -> Option<Button> {
@@ -1875,9 +1980,7 @@ impl RepositoryPane {
                 )
             });
         div()
-            .flex_1()
             .min_w_0()
-            .min_h_0()
             .flex()
             .flex_col()
             .child(
@@ -1963,9 +2066,7 @@ impl RepositoryPane {
         ];
         div()
             .id("repository-combined-diff")
-            .flex_1()
             .min_w_0()
-            .min_h_0()
             .flex()
             .flex_col()
             .child(
@@ -2064,8 +2165,6 @@ impl RepositoryPane {
                                 });
                         div()
                             .id(format!("repository-combined-patch-{heading}"))
-                            .flex_1()
-                            .min_h_0()
                             .min_w_0()
                             .flex()
                             .flex_col()
@@ -2147,18 +2246,29 @@ impl RepositoryPane {
         let ignore_whitespace = self.snapshot.ignore_whitespace;
         let sync = |view: &mut Option<RepositoryDiffView>,
                     source: Option<&FileDiff>,
+                    large: Option<&Arc<LargeText>>,
+                    loaded: bool,
                     cx: &mut Context<Self>| {
             let Some(source) = source else {
                 *view = None;
                 return;
             };
-            if view.as_ref().is_some_and(|view| &view.source == source) {
+            let deferred = large.is_some_and(|large| large.diff.deferred && !loaded);
+            if view.as_ref().is_some_and(|view| {
+                &view.source == source && view.large.as_ref() == large && view.deferred == deferred
+            }) {
                 return;
             }
-            let state = repository_diff::prepare(source, ignore_whitespace).map(|file| {
+            let file = match large {
+                Some(_) if deferred => Ok(None),
+                Some(large) => large.diff.file.clone(),
+                None => repository_diff::prepare(source, ignore_whitespace),
+            };
+            let state = file.map(|file| {
                 file.map(|file| {
                     cx.new(|cx| {
                         DiffState::new([file], cx)
+                            .with_outer_scroll()
                             .with_mode(mode)
                             .with_context_lines(context_lines)
                             .with_min_collapsed_lines(1)
@@ -2168,23 +2278,38 @@ impl RepositoryPane {
             });
             *view = Some(RepositoryDiffView {
                 source: source.clone(),
+                large: large.cloned(),
+                deferred,
                 state,
             });
         };
         let expanded = &self.snapshot.expanded;
         self.diff_views
             .retain(|path, _| expanded.contains_key(path));
+        self.loaded_diffs
+            .retain(|(path, _)| expanded.contains_key(path));
         for (path, file) in expanded {
             let sources = match file {
-                ExpandedRepositoryFile::Diff(diff) => [Some(diff.as_ref()), None],
-                ExpandedRepositoryFile::Combined(diff) => {
-                    [diff.staged.as_ref(), diff.working.as_ref()]
+                ExpandedRepositoryFile::Diff(diff) => {
+                    [(ImagePatch::Comparison, Some(diff.as_ref())), NO_PATCH]
                 }
-                ExpandedRepositoryFile::Loading | ExpandedRepositoryFile::Failed => [None, None],
+                ExpandedRepositoryFile::Combined(diff) => [
+                    (ImagePatch::Staged, diff.staged.as_ref()),
+                    (ImagePatch::Working, diff.working.as_ref()),
+                ],
+                ExpandedRepositoryFile::Loading | ExpandedRepositoryFile::Failed => {
+                    [NO_PATCH, NO_PATCH]
+                }
             };
             let views = self.diff_views.entry(path.clone()).or_default();
-            for (view, source) in views.iter_mut().zip(sources) {
-                sync(view, source, cx);
+            for (view, (patch, source)) in views.iter_mut().zip(sources) {
+                let key = (path.clone(), patch);
+                let large = match self.snapshot.images.get(&key) {
+                    Some(ImagePreview::Text(large)) => Some(large),
+                    _ => None,
+                };
+                let loaded = self.loaded_diffs.contains(&key);
+                sync(view, source, large, loaded, cx);
             }
         }
     }
@@ -2215,17 +2340,42 @@ impl RepositoryPane {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let preview = self.snapshot.images.get(&(path.clone(), patch))?;
+        let muted = cx.theme().muted_foreground;
+        match preview {
+            ImagePreview::LoadingText => return Some(diff_message("Loading diff…", muted)),
+            ImagePreview::TextUnavailable => return Some(diff_message("Diff unavailable", muted)),
+            ImagePreview::Text(large)
+                if large.diff.deferred && !self.loaded_diffs.contains(&(path.clone(), patch)) =>
+            {
+                let key = (path.clone(), patch);
+                return Some(
+                    div()
+                        .p_4()
+                        .child(bind_button_action(
+                            Button::new(format!("repository-load-large-diff-{key:?}"))
+                                .label("Load large diff"),
+                            cx,
+                            move |view, _, cx| {
+                                view.loaded_diffs.insert(key.clone());
+                                cx.stop_propagation();
+                                cx.notify();
+                            },
+                        ))
+                        .into_any_element(),
+                );
+            }
+            ImagePreview::Text(_) => return None,
+            ImagePreview::Loading | ImagePreview::Ready(_) | ImagePreview::Unavailable => {}
+        }
         let labels = match comparison {
             Comparison::Staged => ["HEAD image", "Index image"],
             Comparison::Working => ["Index image", "Working Tree image"],
             Comparison::Commit { .. } => ["Parent image", "Commit image"],
             Comparison::Commits { .. } => ["Before image", "After image"],
         };
-        let muted = cx.theme().muted_foreground;
         Some(
             div()
-                .flex_1()
-                .min_h_0()
+                .h(ui_px(360.0))
                 .min_w_0()
                 .flex()
                 .gap_3()
@@ -2243,7 +2393,7 @@ impl RepositoryPane {
                                     .into_any_element()
                             }
                         },
-                        ImagePreview::Unavailable => diff_message("Image unavailable", muted),
+                        _ => diff_message("Image unavailable", muted),
                     };
                     div()
                         .flex_1()
@@ -2275,7 +2425,10 @@ impl RepositoryPane {
         muted: Hsla,
     ) -> AnyElement {
         match view.map(|view| &view.state) {
-            Some(Ok(Some(state))) => self.render_diff_contents(state).into_any_element(),
+            Some(Ok(Some(state))) => {
+                InlineDiff::new(state, &self.file_list, self.render_diff_contents(state))
+                    .into_any_element()
+            }
             Some(Ok(None)) if ignore_whitespace => {
                 diff_message("No text changes when ignoring whitespace", muted)
             }
@@ -2293,9 +2446,6 @@ impl RepositoryPane {
             .header_visible(false)
             .syntax_highlight(false)
             .soft_wrap(self.wrap_diff)
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
     }
 
     /// Legacy comparison header: Collapse all, then the Display menu's
@@ -2398,6 +2548,7 @@ impl RepositoryPane {
 
 impl Render for RepositoryPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_file_list();
         self.sync_diff_view(cx);
         self.sync_commit_input(window, cx);
         self.sync_branch_input(window, cx);

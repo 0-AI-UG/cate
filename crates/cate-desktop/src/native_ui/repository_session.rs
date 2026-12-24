@@ -6,7 +6,7 @@ use super::repository::{
     branch_cleanup_candidates,
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
-    images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages},
+    images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages, TextComparison},
     worktrees::{PullRequestForm, WorktreeView, can_adopt, can_review, pull_request_intent},
 };
 use cate_client::{DocumentConnectionId, DocumentConnectionIssue, RepositoryReview};
@@ -293,11 +293,24 @@ impl RepositorySession {
                            path: &FilePath,
                            previous_path: Option<&FilePath>,
                            diff: &FileDiff| {
-            if (is_repository_image(path) || previous_path.is_some_and(is_repository_image))
-                && [&diff.old, &diff.new]
+            let sides = [&diff.old, &diff.new];
+            let image = is_repository_image(path) || previous_path.is_some_and(is_repository_image);
+            let wants = if image {
+                sides
                     .into_iter()
                     .any(|side| matches!(side, DiffSide::Binary | DiffSide::TooLarge))
-            {
+            } else {
+                // Text beyond the limits of the ordinary comparison: a large
+                // side, or more changes than it carries.
+                let text = |side: &DiffSide| {
+                    matches!(
+                        side,
+                        DiffSide::Missing | DiffSide::Text { .. } | DiffSide::TooLarge
+                    )
+                };
+                diff.hunks.is_none() && sides.into_iter().all(text)
+            };
+            if wants {
                 wanted.insert(
                     (key.clone(), patch),
                     ImageRequest {
@@ -307,6 +320,9 @@ impl RepositorySession {
                             path: path.clone(),
                             previous_path: previous_path.cloned(),
                         },
+                        text: (!image).then_some(TextComparison {
+                            ignore_whitespace: snapshot.ignore_whitespace,
+                        }),
                     },
                 );
             }

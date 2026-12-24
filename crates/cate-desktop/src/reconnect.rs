@@ -983,12 +983,12 @@ impl LocalReconnectSession {
     ) -> Result<cate_client::FileReadId, cate_client::FileConnectionIssue> {
         self.session.read_handoff_file_owned(proof, max_bytes)
     }
-    pub fn read_repository_images_owned(
+    pub fn read_repository_sides_owned(
         &mut self,
         checkout: Option<cate_protocol::repository_rpc::WorktreeRepositorySelection>,
         diff: cate_protocol::repository_rpc::DiffRequest,
     ) -> Result<cate_client::FileReadId, cate_client::FileConnectionIssue> {
-        self.session.read_repository_images_owned(checkout, diff)
+        self.session.read_repository_sides_owned(checkout, diff)
     }
     pub fn take_file_result_for(
         &mut self,

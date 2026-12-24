@@ -26,6 +26,7 @@ mod outside;
 mod overlays;
 mod questions;
 mod relations;
+mod repository;
 mod saving;
 mod scale;
 mod settings;

@@ -1,8 +1,6 @@
 use crate::{
     BulkHandle,
-    repository_rpc::{
-        DiffRequest, WorktreeRepositorySelection, is_repository_image, valid_repository_checkout,
-    },
+    repository_rpc::{DiffRequest, WorktreeRepositorySelection, valid_repository_checkout},
 };
 pub use cate_model::{FilePath, MAX_FILE_PATH_UNITS};
 use serde::{Deserialize, Serialize};
@@ -29,7 +27,7 @@ crate::rpc::methods! {
     Read, READ, "files.read", FileReadRequest => BulkHandle, Workspace, 10000;
     ReadWorktree, READ_WORKTREE, "files.readWorktree", WorktreeFileReadRequest => BulkHandle, Workspace, 10000;
     ReadHandoff, READ_HANDOFF, "files.readHandoff", HandoffFileReadRequest => BulkHandle, Workspace, 10000;
-    ReadRepositoryImages, READ_REPOSITORY_IMAGES, "files.readRepositoryImages", RepositoryImageReadRequest => BulkHandle, Workspace, 10000;
+    ReadRepositorySides, READ_REPOSITORY_SIDES, "files.readRepositorySides", RepositorySidesReadRequest => BulkHandle, Workspace, 30000;
     CapturePdf, CAPTURE_PDF, "files.pdf.capture", FilePdfCaptureRequest => BulkHandle, Workspace, 10000;
     Release, RELEASE, "files.release", BulkHandle => bool, Workspace, 1000;
     List, LIST, "files.list", FileListRequest => FileListPage, Workspace, 10000;
@@ -328,25 +326,19 @@ impl HandoffFileReadRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RepositoryImageReadRequest {
+pub struct RepositorySidesReadRequest {
     pub read: u64,
     pub checkout: Option<WorktreeRepositorySelection>,
     pub diff: DiffRequest,
 }
 
-impl RepositoryImageReadRequest {
+impl RepositorySidesReadRequest {
     pub fn valid(&self) -> bool {
         let valid_path = |path: &FilePath| path.within_limit() && path.is_relative_file();
         self.read != 0
             && valid_repository_checkout(self.checkout.as_ref())
             && valid_path(&self.diff.path)
             && self.diff.previous_path.as_ref().is_none_or(valid_path)
-            && (is_repository_image(&self.diff.path)
-                || self
-                    .diff
-                    .previous_path
-                    .as_ref()
-                    .is_some_and(is_repository_image))
     }
 }
 

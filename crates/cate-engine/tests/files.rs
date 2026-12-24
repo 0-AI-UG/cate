@@ -9228,11 +9228,9 @@ fn commit_repository_image(root: &Path) -> String {
 
 #[test]
 fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
-    use RepositoryImageSide::{Bytes, Missing, Unavailable};
+    use RepositorySide::{Bytes, Missing, Unavailable};
     use cate_protocol::{
-        repository_rpc::{
-            self as repo, Comparison, DiffRequest, RepositoryImagePair, RepositoryImageSide,
-        },
+        repository_rpc::{self as repo, Comparison, DiffRequest, RepositorySide, RepositorySides},
         trust_rpc::TrustChange,
     };
 
@@ -9267,7 +9265,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
         let trust = runtime.trust();
         let (stop, task) = serve(runtime);
         let mut peer = Peer::open(&config, Some(111), false).await;
-        let mut input = rpc::RepositoryImageReadRequest {
+        let mut input = rpc::RepositorySidesReadRequest {
             read: 1,
             checkout: None,
             diff: DiffRequest {
@@ -9277,7 +9275,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
             },
         };
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
         trust
@@ -9289,7 +9287,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
             .unwrap();
         let mut visitor = Peer::open(&config, None, false).await;
         rejected(
-            visitor.call::<rpc::ReadRepositoryImages>(&input).await,
+            visitor.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
 
@@ -9329,17 +9327,17 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
         assert_eq!(diff.old, repo::DiffSide::Binary);
         assert_eq!(diff.new, repo::DiffSide::Binary);
         assert!(diff.hunks.is_none());
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        assert!(handle.descriptor.length <= u64::from(repo::MAX_REPOSITORY_IMAGE_BULK_BYTES));
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        assert!(handle.descriptor.length <= u64::from(repo::MAX_REPOSITORY_SIDES_BULK_BYTES));
         let pair_bytes = download(&config, 111, handle.clone()).await.unwrap();
-        let pair = RepositoryImagePair::decode(&pair_bytes).unwrap();
+        let pair = RepositorySides::decode(&pair_bytes).unwrap();
         assert_eq!(pair.old, Bytes(green.clone()));
         assert_eq!(pair.new, Bytes(blue));
 
         fs::write(&path, &green).unwrap();
         ok::<repo::Status>(&mut peer, &()).await;
         assert_eq!(
-            ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await,
+            ok::<rpc::ReadRepositorySides>(&mut peer, &input).await,
             handle
         );
         assert_eq!(
@@ -9349,7 +9347,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
         assert!(peer.release(&handle).await);
         assert!(!peer.release(&handle).await);
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Conflict,
         );
         rejected(
@@ -9360,10 +9358,9 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
 
         input.read += 1;
         input.diff.comparison = Comparison::Staged;
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        let pair =
-            RepositoryImagePair::decode(&download(&config, 111, handle.clone()).await.unwrap())
-                .unwrap();
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair = RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
+            .unwrap();
         assert_eq!(pair.old, Bytes(red.clone()));
         assert_eq!(pair.new, Bytes(green.clone()));
         assert!(peer.release(&handle).await);
@@ -9416,22 +9413,34 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
                 path: FilePath::Utf8(path.into()),
                 previous_path: previous.map(|path| FilePath::Utf8(path.into())),
             };
-            let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
+            let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
             let pair =
-                RepositoryImagePair::decode(&download(&config, 111, handle.clone()).await.unwrap())
+                RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
                     .unwrap();
             assert_eq!((pair.old, pair.new), (old, new));
             assert!(peer.release(&handle).await);
         }
 
         input.read += 1;
-        for invalid in ["../outside.png", "outside.txt"] {
-            input.diff.path = FilePath::Utf8(invalid.into());
-            rejected(
-                peer.call::<rpc::ReadRepositoryImages>(&input).await,
-                RpcErrorCode::InvalidRequest,
-            );
-        }
+        input.diff.path = FilePath::Utf8("../outside.png".into());
+        rejected(
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
+            RpcErrorCode::InvalidRequest,
+        );
+
+        // Text that does not fit in a reply comes the same way.
+        let text = "a line\n".repeat(repo::MAX_DIFF_SIDE_BYTES);
+        fs::write(root.join("long.txt"), &text).unwrap();
+        input.diff = DiffRequest {
+            comparison: Comparison::Working,
+            path: FilePath::Utf8("long.txt".into()),
+            previous_path: None,
+        };
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair = RepositorySides::decode(&download(&config, 111, handle.clone()).await.unwrap())
+            .unwrap();
+        assert_eq!((pair.old, pair.new), (Missing, Bytes(text.into_bytes())));
+        assert!(peer.release(&handle).await);
         drop((visitor, peer, trust));
         stop.send(()).unwrap();
         task.await.unwrap();
@@ -9441,7 +9450,7 @@ fn repository_image_reads_capture_exact_comparison_sides_and_retire_bulk() {
 #[test]
 fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() {
     use cate_protocol::{repository_rpc as repo, trust_rpc::TrustChange};
-    use repo::RepositoryImageSide::{Bytes, Missing, Unavailable};
+    use repo::RepositorySide::{Bytes, Missing, Unavailable};
 
     run(async {
         let (fixture, config) = config();
@@ -9490,7 +9499,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             registration: worktree.registration,
             observation: worktree.observation.unwrap(),
         };
-        let mut input = rpc::RepositoryImageReadRequest {
+        let mut input = rpc::RepositorySidesReadRequest {
             read: 1,
             checkout: Some(checkout.clone()),
             diff: repo::DiffRequest {
@@ -9500,7 +9509,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             },
         };
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
         ok::<repo::AdoptWorktree>(
@@ -9511,7 +9520,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             },
         )
         .await;
-        let forged = rpc::RepositoryImageReadRequest {
+        let forged = rpc::RepositorySidesReadRequest {
             checkout: Some(repo::WorktreeRepositorySelection {
                 observation: "f".repeat(64),
                 ..checkout
@@ -9519,28 +9528,26 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             ..input.clone()
         };
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&forged).await,
+            peer.call::<rpc::ReadRepositorySides>(&forged).await,
             RpcErrorCode::Conflict,
         );
 
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        let pair = repo::RepositoryImagePair::decode(
-            &download(&config, 112, handle.clone()).await.unwrap(),
-        )
-        .unwrap();
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair =
+            repo::RepositorySides::decode(&download(&config, 112, handle.clone()).await.unwrap())
+                .unwrap();
         assert_eq!((pair.old, pair.new), (Missing, Unavailable));
         assert!(peer.release(&handle).await);
 
         input.read += 1;
         input.diff.path = FilePath::Utf8("preview.png".into());
-        let handle = ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await;
-        let pair = repo::RepositoryImagePair::decode(
-            &download(&config, 112, handle.clone()).await.unwrap(),
-        )
-        .unwrap();
+        let handle = ok::<rpc::ReadRepositorySides>(&mut peer, &input).await;
+        let pair =
+            repo::RepositorySides::decode(&download(&config, 112, handle.clone()).await.unwrap())
+                .unwrap();
         assert_eq!((pair.old, pair.new), (Bytes(green), Bytes(blue)));
         assert_eq!(
-            ok::<rpc::ReadRepositoryImages>(&mut peer, &input).await,
+            ok::<rpc::ReadRepositorySides>(&mut peer, &input).await,
             handle
         );
         trust
@@ -9551,7 +9558,7 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
             .await
             .unwrap();
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Unauthorized,
         );
         trust
@@ -9567,12 +9574,12 @@ fn linked_repository_image_reads_require_owned_checkout_and_revalidate_replay() 
         fs::copy(parked.join(".git"), linked.join(".git")).unwrap();
         fs::write(&linked_file, red).unwrap();
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Conflict,
         );
         input.read += 1;
         rejected(
-            peer.call::<rpc::ReadRepositoryImages>(&input).await,
+            peer.call::<rpc::ReadRepositorySides>(&input).await,
             RpcErrorCode::Conflict,
         );
         assert!(peer.release(&handle).await);

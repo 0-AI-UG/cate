@@ -10,8 +10,7 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         ChangeArea, ChangeKind, ChangedFile, Comparison, DiffSide, FileStatus, MAX_DIFF_SIDE_BYTES,
-        MAX_REPOSITORY_IMAGE_BYTES, MAX_STATUS_CHANGES, RepositoryStatus, comparison_line_chars,
-        is_repository_image,
+        MAX_STATUS_CHANGES, RepositoryStatus, comparison_line_chars,
     },
 };
 use gix::{
@@ -34,7 +33,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    io,
     ops::ControlFlow,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::Path,
@@ -532,7 +530,6 @@ fn content_stamp(
         if cancelled.load(Ordering::Relaxed) {
             return Err(cancelled_error());
         }
-        let raster = is_repository_image(path);
         let path = crate::workspace::native_path(path.clone()).map_err(|_| unverifiable())?;
         hash_bytes(&mut hash, path.as_os_str().as_bytes());
         match comparison::capture_working_side(directory, &path)? {
@@ -541,17 +538,11 @@ fn content_stamp(
                 hash_bytes(&mut hash, &bytes);
             }
             WorkingSide::Missing => hash.update([1]),
+            // Its metadata stands for the content.
             WorkingSide::TooLarge => {
                 hash.update([2]);
-                // Image previews have a larger read bound than text diffs. Track
-                // changes to eligible images without loading their bytes here.
-                if raster {
-                    match directory.unaliased_read_version(&path, MAX_REPOSITORY_IMAGE_BYTES as u64)
-                    {
-                        Ok(version) => hash.update(version),
-                        Err(cause) if cause.kind() == io::ErrorKind::InvalidData => {}
-                        Err(_) => return Err(unverifiable()),
-                    }
+                if let Ok(version) = directory.unaliased_read_version(&path, u64::MAX) {
+                    hash.update(version);
                 }
             }
             WorkingSide::Unsupported => hash.update([3]),

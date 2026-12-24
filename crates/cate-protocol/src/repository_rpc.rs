@@ -724,8 +724,11 @@ pub enum LinkedCheckout {
 
 pub const MAX_STATUS_CHANGES: usize = 512;
 pub const MAX_DIFF_SIDE_BYTES: usize = 32 * 1024;
+/// One side of a file whose comparison does not fit in a reply.
+pub const MAX_REPOSITORY_SIDE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_REPOSITORY_SIDES_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_SIDE_BYTES)) as u32;
+/// A larger image shows no preview.
 pub const MAX_REPOSITORY_IMAGE_BYTES: usize = 512 * 1024;
-pub const MAX_REPOSITORY_IMAGE_BULK_BYTES: u32 = (2 * (5 + MAX_REPOSITORY_IMAGE_BYTES)) as u32;
 pub const MAX_DIFF_HUNKS: usize = 512;
 
 /// The significant characters of one LF-delimited line in Ignore Whitespace mode.
@@ -1062,29 +1065,29 @@ pub fn is_repository_image(path: &FilePath) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RepositoryImageSide {
+pub enum RepositorySide {
     Missing,
     Unavailable,
     Bytes(Vec<u8>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepositoryImagePair {
-    pub old: RepositoryImageSide,
-    pub new: RepositoryImageSide,
+pub struct RepositorySides {
+    pub old: RepositorySide,
+    pub new: RepositorySide,
 }
 
-impl RepositoryImagePair {
+impl RepositorySides {
     /// A bulk body contains the old side followed by the new side. Each side
-    /// starts with a tag. Image bytes follow a little-endian length.
+    /// starts with a tag. File bytes follow a little-endian length.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let mut body = Vec::new();
         for side in [&self.old, &self.new] {
             match side {
-                RepositoryImageSide::Missing => body.push(0),
-                RepositoryImageSide::Unavailable => body.push(1),
-                RepositoryImageSide::Bytes(bytes) => {
-                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&bytes.len()) {
+                RepositorySide::Missing => body.push(0),
+                RepositorySide::Unavailable => body.push(1),
+                RepositorySide::Bytes(bytes) => {
+                    if bytes.len() > MAX_REPOSITORY_SIDE_BYTES {
                         return None;
                     }
                     body.push(2);
@@ -1097,26 +1100,26 @@ impl RepositoryImagePair {
     }
 
     pub fn decode(mut body: &[u8]) -> Option<Self> {
-        fn side(body: &mut &[u8]) -> Option<RepositoryImageSide> {
+        fn side(body: &mut &[u8]) -> Option<RepositorySide> {
             let (&tag, rest) = body.split_first()?;
             *body = rest;
             match tag {
-                0 => Some(RepositoryImageSide::Missing),
-                1 => Some(RepositoryImageSide::Unavailable),
+                0 => Some(RepositorySide::Missing),
+                1 => Some(RepositorySide::Unavailable),
                 2 => {
                     let (size, rest) = body.split_at_checked(4)?;
                     let size = u32::from_le_bytes(size.try_into().ok()?) as usize;
-                    if !(1..=MAX_REPOSITORY_IMAGE_BYTES).contains(&size) {
+                    if size > MAX_REPOSITORY_SIDE_BYTES {
                         return None;
                     }
                     let (image, rest) = rest.split_at_checked(size)?;
                     *body = rest;
-                    Some(RepositoryImageSide::Bytes(image.to_vec()))
+                    Some(RepositorySide::Bytes(image.to_vec()))
                 }
                 _ => None,
             }
         }
-        if body.len() > MAX_REPOSITORY_IMAGE_BULK_BYTES as usize {
+        if body.len() > MAX_REPOSITORY_SIDES_BULK_BYTES as usize {
             return None;
         }
         let old = side(&mut body)?;

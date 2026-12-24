@@ -91,6 +91,7 @@ impl RepositoryReview {
         }
         let refresh_files =
             !same_epoch || previous.is_some_and(|old| old.status != revision.status);
+        let had_revision = previous.is_some();
         self.revision = Some(revision);
 
         if self.comparison.is_none()
@@ -102,7 +103,8 @@ impl RepositoryReview {
         {
             return false;
         }
-        if !same_epoch {
+        // The first revision says nothing about files that were just listed.
+        if !same_epoch && had_revision {
             self.files.clear();
         }
         self.invalidate_working_comparison(refresh_files)

@@ -268,3 +268,14 @@ fn bounds_cached_and_pending_diffs_and_recovers_from_failed_requests() {
     assert!(!review.is_expanded(&first));
     assert_eq!(diff_request(&mut review).1.path, path(&names[1]));
 }
+
+#[test]
+fn a_row_opens_while_the_first_revision_lists_the_files_again() {
+    let mut review = RepositoryReview::default();
+    open_comparison(&mut review, Comparison::Working, vec![changed("a.txt")]);
+    assert!(review.observe_revision(revision("a", 1, 1)));
+    assert!(review.expand(&path("a.txt")));
+    let id = inventory_request(&mut review, &Comparison::Working);
+    assert!(review.complete_changed_files(id, vec![changed("a.txt")]));
+    assert!(review.is_expanded(&path("a.txt")));
+}

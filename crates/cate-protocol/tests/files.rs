@@ -58,24 +58,23 @@ fn file_contracts_preserve_native_encodings_and_bound_requests() {
 #[test]
 fn repository_image_pair_bounds_both_sides_and_rejects_trailing_bytes() {
     use cate_protocol::repository_rpc::{
-        MAX_REPOSITORY_IMAGE_BULK_BYTES, MAX_REPOSITORY_IMAGE_BYTES, RepositoryImagePair,
-        RepositoryImageSide,
+        MAX_REPOSITORY_SIDE_BYTES, MAX_REPOSITORY_SIDES_BULK_BYTES, RepositorySide, RepositorySides,
     };
 
-    let mut pair = RepositoryImagePair {
-        old: RepositoryImageSide::Bytes(vec![1; MAX_REPOSITORY_IMAGE_BYTES]),
-        new: RepositoryImageSide::Bytes(vec![2; MAX_REPOSITORY_IMAGE_BYTES]),
+    let mut pair = RepositorySides {
+        old: RepositorySide::Bytes(vec![1; MAX_REPOSITORY_SIDE_BYTES]),
+        new: RepositorySide::Bytes(vec![2; MAX_REPOSITORY_SIDE_BYTES]),
     };
     let body = pair.encode().unwrap();
-    assert_eq!(body.len(), MAX_REPOSITORY_IMAGE_BULK_BYTES as usize);
-    assert_eq!(RepositoryImagePair::decode(&body), Some(pair.clone()));
-    assert!(RepositoryImagePair::decode(&body[..body.len() - 1]).is_none());
-    pair.new = RepositoryImageSide::Missing;
+    assert_eq!(body.len(), MAX_REPOSITORY_SIDES_BULK_BYTES as usize);
+    assert_eq!(RepositorySides::decode(&body), Some(pair.clone()));
+    assert!(RepositorySides::decode(&body[..body.len() - 1]).is_none());
+    pair.new = RepositorySide::Missing;
     let mut body = pair.encode().unwrap();
-    assert_eq!(RepositoryImagePair::decode(&body), Some(pair.clone()));
+    assert_eq!(RepositorySides::decode(&body), Some(pair.clone()));
     body.push(0);
-    assert!(RepositoryImagePair::decode(&body).is_none());
-    pair.old = RepositoryImageSide::Bytes(vec![1; MAX_REPOSITORY_IMAGE_BYTES + 1]);
+    assert!(RepositorySides::decode(&body).is_none());
+    pair.old = RepositorySide::Bytes(vec![1; MAX_REPOSITORY_SIDE_BYTES + 1]);
     assert!(pair.encode().is_none());
 }
 

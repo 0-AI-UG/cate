@@ -1512,12 +1512,12 @@ impl LocalDocumentSession {
     ) -> Result<FileReadId, FileConnectionIssue> {
         self.files.read_handoff_owned(proof, max_bytes)
     }
-    pub(crate) fn read_repository_images_owned(
+    pub(crate) fn read_repository_sides_owned(
         &mut self,
         checkout: Option<cate_protocol::repository_rpc::WorktreeRepositorySelection>,
         diff: cate_protocol::repository_rpc::DiffRequest,
     ) -> Result<FileReadId, FileConnectionIssue> {
-        self.files.read_repository_images_owned(checkout, diff)
+        self.files.read_repository_sides_owned(checkout, diff)
     }
     pub(crate) fn read_file_owned_with_source(
         &mut self,
