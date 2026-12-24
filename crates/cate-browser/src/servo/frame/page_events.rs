@@ -149,6 +149,7 @@ impl LivePage {
         renderer.servo.spin_event_loop();
         Ok(PageState {
             cursor: cursor_name(renderer.view.cursor()).into(),
+            request: renderer.ready.controls.borrow().request(),
         })
     }
 }

@@ -1,17 +1,17 @@
 use super::SurfaceMode;
 use cate_protocol::browser_host::{
-    ADOPT_PAGE_FRAME, ANSWER_PAGE_DIALOG, ANSWER_PAGE_FILES, CAPTURE_PAGE, CLICK_PAGE,
-    CLICK_PDF_LINK, COPY_PDF_TEXT, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, GET_PAGE_FAVICON,
-    GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_FILE_NAME_BYTES, MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES,
-    MAX_PAGE_KEY_TEXT_BYTES, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCRIPT_BYTES,
-    MAX_PAGE_SCRIPT_RESULT_BYTES, MOUSE_PAGE, OPEN_PAGE_SLOT, PAGE_CLICK_BYTES, PAGE_CONTROL,
-    PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES, PAGE_MOUSE_BYTES, PAGE_SCROLL_BYTES,
-    PAGE_SLOT_BYTES, PAGE_STATE, PDF_ORIGIN_BYTES, POINTER_PAGE, PRESS_PAGE_KEY, PROBE_SURFACE,
-    PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME, PULL_PDF_FRAME,
-    PULL_PROBE_FRAME, PageClickRequest, PageFrameRequest, PageHistoryDirection, PageKey,
-    PageKeyHeader, PageMouse, PagePointer, PageScrollRequest, ProbeFrameStatus,
-    RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE, SELECT_PAGE_SLOT,
-    SELECT_PDF_TEXT, SET_PAGE_ZOOM, TRAVERSE_PAGE_HISTORY,
+    ADOPT_PAGE_FRAME, ANSWER_PAGE_DIALOG, ANSWER_PAGE_FILES, ANSWER_PAGE_REQUEST, CAPTURE_PAGE,
+    CLICK_PAGE, CLICK_PDF_LINK, COPY_PDF_TEXT, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE,
+    GET_PAGE_FAVICON, GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_FILE_NAME_BYTES,
+    MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES, MAX_PAGE_KEY_TEXT_BYTES, MAX_PAGE_MOUSE_EVENTS,
+    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MOUSE_PAGE, OPEN_PAGE_SLOT,
+    PAGE_CLICK_BYTES, PAGE_CONTROL, PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES,
+    PAGE_MOUSE_BYTES, PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES, PAGE_STATE, PDF_ORIGIN_BYTES,
+    POINTER_PAGE, PRESS_PAGE_KEY, PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME,
+    PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageAnswer, PageClickRequest,
+    PageFrameRequest, PageHistoryDirection, PageKey, PageKeyHeader, PageMouse, PagePointer,
+    PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT,
+    SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, TRAVERSE_PAGE_HISTORY,
 };
 use std::{
     cell::RefCell,
@@ -223,6 +223,7 @@ impl Transfer {
                     | ANSWER_PAGE_FILES
                     | MOUSE_PAGE
                     | PAGE_STATE
+                    | ANSWER_PAGE_REQUEST
                     | GET_PAGE_HISTORY
                     | GET_PAGE_FAVICON
                     | TRAVERSE_PAGE_HISTORY
@@ -371,6 +372,7 @@ impl Transfer {
                 | ANSWER_PAGE_FILES
                 | MOUSE_PAGE
                 | PAGE_STATE
+                | ANSWER_PAGE_REQUEST
         ) {
             return self.control_page_controls(profile, opcode, input, output);
         }
@@ -861,6 +863,7 @@ impl Transfer {
             Files(Vec<(String, Vec<u8>)>),
             Mouse(Vec<PageMouse>),
             State,
+            Answer(PageAnswer),
         }
         let request = match opcode {
             POINTER_PAGE => {
@@ -890,6 +893,17 @@ impl Transfer {
                 Request::Mouse(events)
             }
             PAGE_STATE => Request::State,
+            ANSWER_PAGE_REQUEST => {
+                let length = be_u32(input)? as usize;
+                if length > MAX_PAGE_ANSWER_BYTES {
+                    return Err(invalid("invalid page answer length"));
+                }
+                let mut json = vec![0; length];
+                input.read_exact(&mut json)?;
+                Request::Answer(
+                    serde_json::from_slice(&json).map_err(|_| invalid("invalid page answer"))?,
+                )
+            }
             PAGE_CONTROL => {
                 let mut clear = [0];
                 input.read_exact(&mut clear)?;
@@ -961,6 +975,7 @@ impl Transfer {
         {
             let status = match request {
                 Request::Mouse(events) => state.renderer.mouse(navigation, &events),
+                Request::Answer(answer) => state.renderer.answer(navigation, answer),
                 Request::State => {
                     return match state.renderer.state(navigation) {
                         Result::Ok(state) => {

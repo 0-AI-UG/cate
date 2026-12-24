@@ -87,8 +87,8 @@ mod browser_tabs;
 #[cfg(test)]
 mod canvas_editor_test;
 pub(super) use browser_page::{
-    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePressed,
-    PageStroke,
+    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePicked,
+    PagePressed, PageStroke,
 };
 #[cfg(test)]
 mod canvas_drop_test;
@@ -324,6 +324,13 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
         event: cate_protocol::browser_host::PageMouse,
+    },
+    /// What the person chose for the request `id` of a page.
+    BrowserPageAnswer {
+        folder: DesktopWorkspace,
+        demand: BrowserCanvasDemand,
+        id: u64,
+        picked: PagePicked,
     },
     BrowserAutofill {
         folder: DesktopWorkspace,
@@ -3560,6 +3567,14 @@ impl Owner {
                         &demand,
                     );
                     browser_pages.mouse(connection, current, demand, event);
+                }
+                Some(Request::BrowserPageAnswer {
+                    folder: requested,
+                    demand,
+                    id,
+                    picked,
+                }) if requested == folder => {
+                    browser_pages.answer(demand, id, picked);
                 }
                 Some(Request::BrowserAutofill {
                     folder: requested,

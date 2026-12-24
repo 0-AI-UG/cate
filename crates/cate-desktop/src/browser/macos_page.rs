@@ -385,6 +385,8 @@ pub(crate) enum PageInput {
     /// Give the pending file chooser these files (none dismisses it).
     Files(Vec<(String, Vec<u8>)>),
     Mouse(Vec<PageMouse>),
+    /// What the person chose for a request of the page.
+    Answer(cate_protocol::browser_host::PageAnswer),
 }
 
 /// A page read that returns data. Hosts without page controls report
@@ -872,6 +874,7 @@ impl BrowserHost {
         &mut self,
         launch: &PageLaunch,
         demand: &FrameDemand,
+        displayed_only: bool,
     ) -> io::Result<Result<(u64, RendererStatus), PageScrollOutcome>> {
         let HostProcess::Page(process) = &self.process else {
             return Ok(Err(PageScrollOutcome::Stale));
@@ -879,7 +882,9 @@ impl BrowserHost {
         let (slot, current) = if let Some(page) = process.retained.matching(launch, demand) {
             (
                 Some(page.id),
-                page.navigation.as_ref().filter(|_| page.displayed),
+                page.navigation
+                    .as_ref()
+                    .filter(|_| page.displayed || !displayed_only),
             )
         } else {
             if !process.launch.matches(launch) {
@@ -921,7 +926,12 @@ impl BrowserHost {
         demand: &FrameDemand,
         input: PageInput,
     ) -> io::Result<PageScrollOutcome> {
-        let (navigation, renderer) = match self.select_page_input(launch, demand).await? {
+        // A page may ask before it has drawn, or while it has another size.
+        let displayed_only = !matches!(input, PageInput::Answer(_) | PageInput::Files(_));
+        let (navigation, renderer) = match self
+            .select_page_input(launch, demand, displayed_only)
+            .await?
+        {
             Ok(selected) => selected,
             Err(status) => return Ok(status),
         };
@@ -966,6 +976,9 @@ impl BrowserHost {
             PageInput::Mouse(events) if renderer.supports_page_events() => {
                 control.mouse_page(navigation, &events).await
             }
+            PageInput::Answer(answer) if renderer.supports_page_events() => {
+                control.answer_page_request(navigation, &answer).await
+            }
             PageInput::Files(files) if renderer.supports_page_controls() => {
                 control.answer_page_files(navigation, &files).await
             }
@@ -979,7 +992,7 @@ impl BrowserHost {
         demand: &FrameDemand,
         query: PageQuery,
     ) -> io::Result<Result<PageAnswer, PageScrollOutcome>> {
-        let (navigation, renderer) = match self.select_page_input(launch, demand).await? {
+        let (navigation, renderer) = match self.select_page_input(launch, demand, true).await? {
             Ok(selected) => selected,
             Err(status) => return Ok(Err(status)),
         };
@@ -1354,7 +1367,8 @@ impl BrowserHosts {
         let Some(id) = id else {
             return Ok(PageObservations::default());
         };
-        let Ok((navigation, renderer)) = host.select_page_input(launch, demand).await? else {
+        let Ok((navigation, renderer)) = host.select_page_input(launch, demand, false).await?
+        else {
             return Ok(PageObservations::default());
         };
         if !renderer.supports_page_slots() {
@@ -1427,7 +1441,7 @@ impl BrowserHosts {
         {
             return Ok(PdfInteractionOutcome::Stale);
         }
-        let Ok((navigation, renderer)) = host.select_page_input(launch, demand).await? else {
+        let Ok((navigation, renderer)) = host.select_page_input(launch, demand, true).await? else {
             return Ok(PdfInteractionOutcome::Stale);
         };
         if !renderer.supports_pdf_frames() {

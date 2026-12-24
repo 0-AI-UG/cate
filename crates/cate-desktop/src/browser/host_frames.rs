@@ -13,11 +13,11 @@ use cate_protocol::browser_host::{
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
-    CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, MAX_PAGE_CAPTURE_SIDE,
-    MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS, MAX_PAGE_SCRIPT_BYTES,
-    MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_STATE_BYTES, MIN_PAGE_SCALE_MILLIS, MOUSE_PAGE,
-    PAGE_STATE, PRESS_PAGE_KEY, PageKeyPress, PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM,
-    decode_copied_len,
+    ANSWER_PAGE_REQUEST, CAPTURE_PAGE, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE,
+    MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CAPTURE_SIDE, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
+    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_STATE_BYTES,
+    MIN_PAGE_SCALE_MILLIS, MOUSE_PAGE, PAGE_STATE, PRESS_PAGE_KEY, PageAnswer, PageKeyPress,
+    PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM, decode_copied_len,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
@@ -441,6 +441,24 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
             .transpose()
     }
 
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn answer_page_request(
+        &mut self,
+        navigation: u64,
+        answer: &PageAnswer,
+    ) -> io::Result<PageScrollOutcome> {
+        let json = serde_json::to_vec(answer)?;
+        if json.len() > MAX_PAGE_ANSWER_BYTES {
+            return Err(invalid("invalid browser page answer"));
+        }
+        let mut record = vec![ANSWER_PAGE_REQUEST];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.extend_from_slice(&(json.len() as u32).to_be_bytes());
+        record.extend_from_slice(&json);
+        self.page_action(&record, "browser page answer deadline")
+            .await
+    }
+
     /// Hands the page these mouse events in order.
     #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
     pub(crate) async fn mouse_page(
@@ -755,7 +773,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
                         ProbeFrameStatus::Unchanged
                             if matches!(
                                 opcode,
-                                PULL_CHANGED_PAGE_FRAME | PULL_CHANGED_PDF_FRAME
+                                PULL_PAGE_FRAME | PULL_CHANGED_PAGE_FRAME | PULL_CHANGED_PDF_FRAME
                             ) =>
                         {
                             Ok(PullResponse::Unchanged)

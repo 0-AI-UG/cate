@@ -3,15 +3,15 @@
 //! one. Escape answers with the cancel button.
 
 use super::design::{
-    self, ActiveCateTheme, digit_of, kbd,
+    self, ActiveCateTheme, kbd,
     list_nav::{ListKey, ListNav},
     metrics::{DIALOG_TOP, RADIUS_DIALOG, TEXT_MD, TEXT_TITLE, TEXT_XS},
     ui_px,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    AnyWindowHandle, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global,
     KeyDownEvent, PromptButton, PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle,
-    Role, SharedString, Window, div, prelude::*, relative,
+    Role, SharedString, Stateful, Window, div, prelude::*, relative,
 };
 
 const WIDTH: f32 = 380.0;
@@ -150,6 +150,44 @@ fn show_again(covered: Entity<MessageDialog>, window: &mut Window, cx: &mut App)
     }
 }
 
+/// A key and what it does, for the foot of a dialog.
+pub(super) fn key_hint(key: &str, label: SharedString, cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(ui_px(6.0))
+        .child(kbd(key.to_owned(), cx))
+        .child(label)
+}
+
+/// One answer of a dialog, with its digit.
+pub(super) fn answer_row(
+    index: usize,
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = &cx.cate().app;
+    let label = label.into();
+    div()
+        .id(("message-button", index))
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(ui_px(design::metrics::RADIUS))
+        .px_2()
+        .py_1()
+        .text_size(ui_px(TEXT_MD))
+        .text_color(theme.text_primary)
+        .cursor_pointer()
+        .when(active, |row| row.bg(theme.hover).aria_active_descendant())
+        .child(div().flex_1().truncate().child(label))
+        .children((index < 9).then(|| kbd((index + 1).to_string(), cx)))
+}
+
 impl Render for MessageDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Something behind the dialog took focus (a panel that opened, say):
@@ -163,16 +201,8 @@ impl Render for MessageDialog {
             });
         }
         let theme = cx.cate().app.clone();
-        let enabled = vec![true; self.buttons.len()];
         let cancel = cancel_index(&self.buttons);
-        let hint = |key: &str, label: SharedString, cx: &App| {
-            div()
-                .flex()
-                .items_center()
-                .gap(ui_px(6.0))
-                .child(kbd(key.to_owned(), cx))
-                .child(label)
-        };
+        let hint = key_hint;
         let several = self.buttons.len() > 1;
         let hints = div()
             .flex()
@@ -200,42 +230,29 @@ impl Render for MessageDialog {
                     .map(|(_, button)| hint("Esc", button.label().clone(), cx)),
             );
         let rows = self.buttons.iter().enumerate().map(|(index, button)| {
-            div()
-                .id(("message-button", index))
-                .role(Role::Button)
-                .aria_label(button.label().clone())
-                .w_full()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded(ui_px(design::metrics::RADIUS))
-                .px_2()
-                .py_1()
-                .text_size(ui_px(TEXT_MD))
-                .text_color(theme.text_primary)
-                .cursor_pointer()
-                .when(self.nav.active == Some(index), |row| {
-                    row.bg(theme.hover).aria_active_descendant()
+            answer_row(
+                index,
+                button.label().clone(),
+                self.nav.active == Some(index),
+                cx,
+            )
+            // Read with the first button, so the question is heard.
+            .when(!self.moved && self.nav.active == Some(index), |row| {
+                row.aria_description(match &self.detail {
+                    Some(detail) => format!("{}. {detail}", self.message),
+                    None => self.message.to_string(),
                 })
-                // Read with the first button, so the question is heard.
-                .when(!self.moved && self.nav.active == Some(index), |row| {
-                    row.aria_description(match &self.detail {
-                        Some(detail) => format!("{}. {detail}", self.message),
-                        None => self.message.to_string(),
-                    })
-                })
-                .on_mouse_move(cx.listener(move |view, _, _, cx| {
-                    if view.nav.active != Some(index) {
-                        view.nav.active = Some(index);
-                        cx.notify();
-                    }
-                }))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.answer(index, window, cx);
-                }))
-                .child(div().flex_1().truncate().child(button.label().clone()))
-                .children(digit_of(index, &enabled).map(|digit| kbd(digit.to_string(), cx)))
+            })
+            .on_mouse_move(cx.listener(move |view, _, _, cx| {
+                if view.nav.active != Some(index) {
+                    view.nav.active = Some(index);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                cx.stop_propagation();
+                view.answer(index, window, cx);
+            }))
         });
         div()
             .id("message-dialog")

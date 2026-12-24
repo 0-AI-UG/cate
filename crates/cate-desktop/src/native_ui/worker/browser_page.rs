@@ -16,10 +16,11 @@ use cate_model::{
 use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
     browser_host::{
-        MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS, MAX_PAGE_SCROLL_DELTA,
-        MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, PageHistoryDirection, PageHistoryState,
-        PageKey, PageKeyPress, PageKeyUse, PageMouse, PageMouseAction, PageMouseButton, PageState,
-        page_zoom_millis, valid_page_key_text,
+        MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
+        MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, PageAnswer,
+        PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse, PageMouse,
+        PageMouseAction, PageMouseButton, PageReply, PageState, page_zoom_millis,
+        valid_page_key_text,
     },
     browser_password_rpc::SavedLogin,
     file_rpc::{FilePath, FileSourcePage},
@@ -29,6 +30,7 @@ use std::{
     fmt,
     future::pending,
     io::{self, Write},
+    path::PathBuf,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -36,6 +38,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    io::AsyncReadExt,
     sync::{mpsc, oneshot},
     task::JoinHandle,
     time::{Instant, sleep_until, timeout},
@@ -55,6 +58,7 @@ const BUSY_RETRY_LIMIT: u8 = 8;
 /// As many as a window's request queue holds, so a slow page loses no typing.
 const MAX_PENDING_KEYS: usize = 1024;
 const MAX_PENDING_MOUSE: usize = 1024;
+const MAX_PENDING_ANSWERS: usize = 16;
 /// Between attempts while the host still shows a frame or handles a press.
 const BUSY_KEY_RETRY: Duration = Duration::from_millis(15);
 
@@ -219,6 +223,7 @@ struct PageWork {
     refresh: RefreshSchedule,
     wheel: Option<Wheel>,
     mouse: VecDeque<QueuedMouse>,
+    answers: VecDeque<QueuedAnswer>,
     /// Keys and mouse events reach the page in the order they came.
     inputs: u64,
     autofill_offer: Option<AutofillOffer>,
@@ -250,6 +255,8 @@ pub(super) enum JobOutcome {
     Input(PageScrollOutcome),
     /// A key, which comes back when the host was busy.
     Key(PageScrollOutcome, Option<Box<QueuedKey>>),
+    /// An answer to a page, which comes back when the host was busy.
+    Asked(Option<QueuedAnswer>),
     /// Mouse events, which come back when the host was busy.
     Mouse(PageScrollOutcome, Vec<QueuedMouse>),
     Focused(Option<(String, login_form::ObservedForm)>),
@@ -420,6 +427,72 @@ struct PendingFill {
     offer: AutofillOffer,
     login: SavedLogin,
     password: Option<zeroize::Zeroizing<String>>,
+}
+
+/// What a person chose for a request of a page.
+#[derive(Clone)]
+pub(in crate::native_ui) enum PagePicked {
+    Reply(PageReply),
+    Files(Vec<PathBuf>),
+}
+
+pub(super) struct QueuedAnswer {
+    demand: BrowserCanvasDemand,
+    id: u64,
+    picked: PagePicked,
+}
+
+impl QueuedAnswer {
+    /// The page may have another size by now.
+    fn matches(&self, demand: &BrowserCanvasDemand) -> bool {
+        (&self.demand.panel, self.demand.tab, self.demand.navigation)
+            == (&demand.panel, demand.tab, demand.navigation)
+    }
+
+    async fn send(
+        self,
+        source: &DesktopBrowserPageSource,
+        launch: &PageLaunch,
+        frame: &FrameDemand,
+    ) -> io::Result<JobOutcome> {
+        let answer = |reply| PageAnswer { id: self.id, reply };
+        let outcome = match &self.picked {
+            PagePicked::Reply(reply) => source.answer(launch, frame, answer(reply.clone())).await?,
+            PagePicked::Files(paths) => match read_files(paths).await {
+                Ok(files) => source.answer_files(launch, frame, files).await?,
+                Err(_) => {
+                    source
+                        .answer(launch, frame, answer(PageReply::Dismiss))
+                        .await?
+                }
+            },
+        };
+        if outcome == PageScrollOutcome::Busy {
+            tokio::time::sleep(BUSY_KEY_RETRY).await;
+            return Ok(JobOutcome::Asked(Some(self)));
+        }
+        Ok(JobOutcome::Asked(None))
+    }
+}
+
+/// The chosen files, never more than a page may get.
+async fn read_files(paths: &[PathBuf]) -> io::Result<Vec<(String, Vec<u8>)>> {
+    let mut files = Vec::new();
+    let mut room = MAX_PAGE_FILES_BYTES;
+    for path in paths.iter().take(MAX_PAGE_FILES) {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(io::ErrorKind::InvalidFilename)?;
+        let mut bytes = Vec::new();
+        let file = tokio::fs::File::open(path).await?;
+        file.take(room as u64 + 1).read_to_end(&mut bytes).await?;
+        room = room
+            .checked_sub(bytes.len())
+            .ok_or(io::ErrorKind::FileTooLarge)?;
+        files.push((name.to_owned(), bytes));
+    }
+    Ok(files)
 }
 
 pub(super) struct QueuedKey {
@@ -670,6 +743,7 @@ impl PageWork {
         self.wheel = self.wheel.take().filter(|wheel| wheel.matches(demand, url));
         self.mouse.retain(|event| event.matches(demand, url));
         self.keys.retain(|key| key.matches(demand, url));
+        self.answers.retain(|answer| answer.matches(demand));
         self.reload = self
             .reload
             .take()
@@ -697,6 +771,7 @@ impl PageWork {
         }
         self.wheel = None;
         self.mouse.clear();
+        self.answers.clear();
         self.keys.clear();
         self.pdf_actions.clear();
         self.autofill_offer = None;
@@ -714,6 +789,15 @@ impl PageWork {
         current: &BrowserCanvasDemand,
         pdf: Option<&Arc<DesktopPdfPreview>>,
     ) -> Option<Job> {
+        // A page that asks something may not have drawn yet.
+        if let Some(answer) = self.answers.pop_front() {
+            let (source, launch) = (Arc::clone(&host.source), host.connector.page_launch());
+            let frame = current.frame(generation);
+            return Some(Job {
+                demand: Some(current.clone()),
+                task: tokio::spawn(async move { answer.send(&source, &launch, &frame).await }),
+            });
+        }
         if !self.refresh.changed_only {
             return None;
         }
@@ -1291,6 +1375,14 @@ impl BrowserPages {
         }
     }
 
+    pub(super) fn answer(&mut self, demand: BrowserCanvasDemand, id: u64, picked: PagePicked) {
+        if let Some(work) = self.pages.get_mut(&demand.panel)
+            && work.answers.len() < MAX_PENDING_ANSWERS
+        {
+            work.answers.push_back(QueuedAnswer { demand, id, picked });
+        }
+    }
+
     fn input_url(
         &self,
         connection: &DesktopWorkspaceConnection,
@@ -1678,6 +1770,16 @@ impl BrowserPages {
                             && work.navigation.is_none()
                         {
                             key.retry(&mut work.keys);
+                        }
+                    }
+                    Ok(JobOutcome::Asked(busy)) => {
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                        {
+                            if let Some(answer) = busy {
+                                work.answers.push_front(answer);
+                            }
+                            work.refresh.due = Some(Instant::now());
                         }
                     }
                     Ok(JobOutcome::Mouse(PageScrollOutcome::Busy, events)) => {

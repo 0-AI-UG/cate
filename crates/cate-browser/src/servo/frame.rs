@@ -312,7 +312,7 @@ fn evaluate_script(renderer: &LoopbackRenderer, script: &str) -> Result<String, 
                 .map_err(|_| ProbeFrameStatus::Unavailable);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if remaining.is_zero() || renderer.ready.controls.borrow().holds_script() {
             return Err(ProbeFrameStatus::Busy);
         }
         let _ = renderer
@@ -988,6 +988,8 @@ impl LivePage {
                 {
                     self.offered = None;
                     renderer.ready.traversal.set(None);
+                    // Its dialog would keep the page from being left.
+                    renderer.ready.controls.borrow_mut().clear();
                     if pdf.is_none()
                         && renderer.ready.pdf.is_none()
                         && url.scheme() != "about"
@@ -1024,14 +1026,16 @@ impl LivePage {
         {
             renderer.view.set_page_zoom(zoom);
         }
+        // A page that loads or stands still must not hold up the others.
+        let returns = mode == PageFrameMode::Changed && self.published
+            || mode != PageFrameMode::Adopt && renderer.ready.pdf.is_none();
         let deadline = Instant::now()
-            + if self.published && environment.view_count.get() > 1 {
-                // The other pages wait for their turn.
-                Duration::from_millis(4)
-            } else if self.published {
-                Duration::from_millis(30)
-            } else {
+            + if !returns {
                 DEADLINE
+            } else if environment.view_count.get() > 1 {
+                Duration::from_millis(4)
+            } else {
+                Duration::from_millis(30)
             };
         loop {
             renderer.servo.spin_event_loop();
@@ -1149,7 +1153,7 @@ impl LivePage {
                 .events
                 .recv_timeout(remaining.min(Duration::from_millis(50)));
         }
-        if self.published && mode == PageFrameMode::Changed {
+        if returns {
             return Ok(PageFrameOutcome::Unchanged);
         }
         Err(io::Error::new(

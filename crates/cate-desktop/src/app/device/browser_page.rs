@@ -177,6 +177,17 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    pub async fn answer(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        answer: cate_protocol::browser_host::PageAnswer,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Answer(answer))
+            .await
+    }
+
     pub async fn mouse(
         &self,
         launch: &PageLaunch,

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Pages in the Rust desktop's Browser can ask: alert, confirm and prompt appear over the page, dropdowns, colors and dates as a menu, and files with the Mac's file panel. Only the page waits. A page opens a menu or the file panel only right after a click or key in it.
 - Pages in the Rust desktop's Browser get the whole mouse: hover, right and middle click, clicks with Command, Shift, Option and Control, double and triple click, and dragging to select text or move a slider. The pointer takes the shape the page asks for.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
@@ -373,6 +374,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- A page with an alert or an invalid form field no longer ends the page host of the Rust desktop's Browser, and page text cannot reach the host's private stream. A page that loads slowly no longer holds up the other pages.
 - Pages in the Rust desktop's Browser are laid out in the size Electron gives them and drawn at the display's full resolution. Before, text was tiny on a Retina display, and the Mobile and Desktop sizes were blurred. They keep their layout while the canvas zooms, and their picture while a panel is resized.
 - Animations in the Rust desktop's Browser are drawn as fast as the page draws them, instead of 15 times a second.
 - A quick drag in a page of the Rust desktop's Browser starts where the button went down.

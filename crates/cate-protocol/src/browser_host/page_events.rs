@@ -10,6 +10,11 @@ pub const MOUSE_PAGE: u8 = 38;
 /// Web navigation. Ok is followed by a big-endian u32 length and a `PageState`
 /// as JSON. Part of the page events level.
 pub const PAGE_STATE: u8 = 39;
+/// Web navigation, a big-endian u32 length and a `PageAnswer` as JSON. Replies
+/// with one frame status byte; `Stale` when the page no longer waits for that
+/// request. Part of the page events level.
+pub const ANSWER_PAGE_REQUEST: u8 = 40;
+pub const MAX_PAGE_ANSWER_BYTES: usize = 64 * 1024;
 pub const MAX_PAGE_MOUSE_EVENTS: usize = 64;
 pub const PAGE_MOUSE_BYTES: usize = 7;
 pub const MAX_PAGE_STATE_BYTES: usize = 1024 * 1024;
@@ -92,11 +97,135 @@ impl PageMouse {
 pub struct PageState {
     /// The CSS name of the pointer shape.
     pub cursor: String,
+    pub request: Option<PageRequest>,
+}
+
+pub const MAX_PAGE_MESSAGE_CHARS: usize = 10_000;
+pub const MAX_PAGE_CHOICES: usize = 1000;
+pub const MAX_PAGE_CHOICE_CHARS: usize = 150;
+
+/// What a page asks the person for. It waits until it gets a `PageAnswer`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageRequest {
+    /// Another one for each request of a page.
+    pub id: u64,
+    pub ask: PageAsk,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PageAsk {
+    Alert {
+        message: String,
+    },
+    Confirm {
+        message: String,
+    },
+    Prompt {
+        message: String,
+        text: String,
+    },
+    Files {
+        multiple: bool,
+    },
+    Select {
+        at: PageArea,
+        choices: Vec<PageChoice>,
+        multiple: bool,
+    },
+    Color {
+        at: PageArea,
+        /// `#rrggbb`.
+        value: String,
+    },
+    /// The value of a date field, `yyyy-mm-dd` with `Thh:mm` for its time, or
+    /// empty.
+    Date {
+        at: PageArea,
+        value: String,
+        time: bool,
+    },
+}
+
+/// Part of the page in physical page pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// An option of a dropdown, or without an `id` the heading of a group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageChoice {
+    pub id: Option<u32>,
+    pub label: String,
+    pub enabled: bool,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageAnswer {
+    pub id: u64,
+    pub reply: PageReply,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageReply {
+    /// Cancel, or closed without a choice.
+    Dismiss,
+    Accept,
+    /// The text of a prompt, the `#rrggbb` of a color or the value of a date.
+    Text(String),
+    Choose(Vec<u32>),
+}
+
+/// Text from a page for a label or message: bounded, without control
+/// characters except line breaks and tabs.
+pub fn page_text(text: &str, limit: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .take(limit)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_largest_dropdown_of_a_page_fits_its_state() {
+        let label = page_text(&"\u{0}\"\u{1F600}".repeat(400), MAX_PAGE_CHOICE_CHARS);
+        assert_eq!(label.chars().count(), MAX_PAGE_CHOICE_CHARS);
+        let choice = PageChoice {
+            id: Some(u32::MAX),
+            label,
+            enabled: false,
+            selected: false,
+        };
+        let at = PageArea {
+            x: i32::MIN,
+            y: i32::MIN,
+            width: i32::MAX,
+            height: i32::MAX,
+        };
+        let state = PageState {
+            cursor: "vertical-text".into(),
+            request: Some(PageRequest {
+                id: u64::MAX,
+                ask: PageAsk::Select {
+                    at,
+                    choices: vec![choice; MAX_PAGE_CHOICES],
+                    multiple: false,
+                },
+            }),
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.len() <= MAX_PAGE_STATE_BYTES);
+        assert_eq!(serde_json::from_str::<PageState>(&json).unwrap(), state);
+    }
 
     #[test]
     fn mouse_events_keep_their_button_modifiers_and_place() {

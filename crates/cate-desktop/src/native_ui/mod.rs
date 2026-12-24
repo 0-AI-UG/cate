@@ -668,7 +668,7 @@ impl WorkspacesView {
                         worker::BrowserUpdate::State { demand, state } => {
                             if let Some((_, canvas)) = &view.canvas {
                                 canvas.update(cx, |canvas, cx| {
-                                    canvas.browser_page_state(&demand, state, cx)
+                                    canvas.browser_page_state(&demand, state, window, cx)
                                 });
                             }
                         }

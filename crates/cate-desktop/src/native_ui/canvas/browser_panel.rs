@@ -37,6 +37,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u64>) {
@@ -78,6 +79,7 @@ mod browser_data;
 mod ime;
 mod page_mouse;
 mod page_presses;
+mod page_requests;
 pub(super) use browser_data::BrowserChrome;
 use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
 use page_mouse::MousePage;
@@ -247,6 +249,13 @@ struct BrowserVisual {
     ime_anchor: Option<Point<Pixels>>,
     autofill_offer: Option<AutofillOffer>,
     page_bounds: Option<Bounds<Pixels>>,
+    /// Where the page was drawn last in its window.
+    drawn: Rc<Cell<Option<PageGeometry>>>,
+    asked: Option<page_requests::Asked>,
+    /// The last request of the page that got its answer.
+    answered: Option<u64>,
+    /// When the person last clicked or typed in the page.
+    acted: Option<Instant>,
 }
 
 struct BrowserFrame {
@@ -282,6 +291,9 @@ impl BrowserVisual {
             self.keeps_keyboard = false;
             self.pressed = None;
             self.state = PageState::default();
+            self.drawn.set(None);
+            self.asked = None;
+            self.acted = None;
             self.retire_keyboard_focus();
         }
     }
@@ -1165,6 +1177,7 @@ impl WorkspaceCanvas {
         surface: &BrowserSurface,
         node: Option<NodeId>,
         layout_delta: (f64, f64),
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let measuring = Rc::clone(&surface.visual);
@@ -1220,6 +1233,7 @@ impl WorkspaceCanvas {
             )
         };
         let had_failure = failed.is_some();
+        let asked = self.render_page_request(&target.panel, target.tab, window, cx);
         let viewport = target.viewport;
         div()
             .id("browser-page-surface")
@@ -1260,6 +1274,7 @@ impl WorkspaceCanvas {
                         return;
                     }
                 }
+                key_visual.borrow_mut().act();
                 key_visual.borrow_mut().ime.expect_option(None);
                 if key_visual.borrow().ime.composing()
                     && !stroke.modifiers.control
@@ -1489,6 +1504,7 @@ impl WorkspaceCanvas {
                             return;
                         }
                         window.paint_surface(geometry.bounds, frame.buffer.clone());
+                        visual.drawn.set(Some(geometry));
                         if !frame.paint_traced.replace(true) {
                             key.trace(format_args!(
                                 "paint enqueued active={} visible={}",
@@ -1535,6 +1551,7 @@ impl WorkspaceCanvas {
                 .inset_0(),
             )
             .children(autofill)
+            .children(asked)
             .into_any_element()
     }
 
@@ -1799,7 +1816,14 @@ impl WorkspaceCanvas {
                             .then(|| {
                                 let surface = self.browser_surface.in_window(panel, window)?;
                                 let target = self.browser_target(panel)?;
-                                Some(self.browser_page(target, surface, node, layout_delta, cx))
+                                Some(self.browser_page(
+                                    target,
+                                    surface,
+                                    node,
+                                    layout_delta,
+                                    window,
+                                    cx,
+                                ))
                             })
                             .flatten(),
                     },

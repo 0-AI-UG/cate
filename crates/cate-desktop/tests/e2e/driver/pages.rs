@@ -125,6 +125,13 @@ impl Pages {
         assert_eq!(said, line);
     }
 
+    fn gone(&mut self, role: &str, label: &str) {
+        self.app
+            .wait_for(&format!("no {role} named {label}"), |app| {
+                app.find(role, label).is_none().then_some(())
+            });
+    }
+
     fn move_to(&mut self, at: (f64, f64)) {
         self.app.mouse(MousePhase::Move, MouseButton::Left, at, 0);
     }
@@ -355,4 +362,96 @@ fn a_page_is_as_sharp_as_its_display_and_keeps_its_layout_on_a_zoomed_canvas() {
         (drawn.pixels.0 == (390.0 * display) as i32).then_some(drawn)
     });
     assert!(phone.width <= 390.5, "{phone:?}");
+}
+
+/// Asks for everything a page can ask a person for, and says each answer.
+const ASKING_PAGE: &str = "<style>body { margin: 8px; background: #1d67bb } button, select, input { width: 90px; height: 30px }</style>
+<button id=tell>alert</button><button id=ask>confirm</button><button id=write>prompt</button>
+<select id=pick><option value=one>One<option value=two disabled>Two<optgroup label=Others><option value=three>Three</optgroup></select>
+<input type=color id=color value='#112233'><input type=date id=date value=2026-03-10>
+<input type=file id=file><button id=later>later</button><form id=form><input id=empty required><button id=send>send</button></form><script>
+    tell.onclick = () => { alert('Saved'); say('told'); };
+    ask.onclick = () => say('confirmed ' + confirm('Delete it?'));
+    write.onclick = () => say('wrote ' + prompt('Your name', 'Nobody'));
+    pick.onchange = () => say('picked ' + pick.value);
+    color.onchange = () => say('color ' + color.value);
+    date.onchange = () => say('date ' + date.value);
+    file.onchange = async () => say('file ' + file.files[0].name + ' ' + await file.files[0].text());
+    file.oncancel = () => say('no file');
+    later.onclick = () => setTimeout(() => { file.click(); setTimeout(() => say('asked later'), 1000); }, 6000);
+    empty.oninvalid = () => say('empty');
+    onload = () => { for (const name of ['tell', 'ask', 'write', 'pick', 'color', 'date', 'file', 'later', 'send']) place(name); };
+</script>";
+
+#[test]
+fn a_page_asks_with_dialogs_menus_and_the_file_panel() {
+    let mut pages = Pages::open("page-asks", &[("/", ASKING_PAGE)]);
+    let site = pages.site.url("").trim_end_matches('/').to_owned();
+    let says = format!("{site} says");
+    let [tell, ask, write, pick, color, date, file, later, send] = [
+        "tell", "ask", "write", "pick", "color", "date", "file", "later", "send",
+    ]
+    .map(|name| pages.place(name));
+
+    // The page stands still behind its dialog, the rest of Cate does not.
+    pages.app.press_at(MouseButton::Left, tell);
+    pages.app.wait_element("AXWindow", &says);
+    pages.app.wait_element("AXStaticText", "Saved");
+    pages.app.click("AXButton", "Open New Tab");
+    pages.gone("AXWindow", &says);
+    pages.app.click("AXButton", "127.0.0.1");
+    pages.app.wait_element("AXWindow", &says);
+    pages.app.click("AXButton", "OK");
+    pages.hear("told");
+
+    pages.app.press_at(MouseButton::Left, ask);
+    pages.app.wait_element("AXStaticText", "Delete it?");
+    pages.app.key("escape");
+    pages.hear_exactly("confirmed false");
+    pages.app.press_at(MouseButton::Left, write);
+    pages
+        .app
+        .wait_for("the answer field to have the keyboard", |app| {
+            app.find("AXTextField", "Answer")
+                .filter(|field| field.focused)
+        });
+    pages.app.text("Ada");
+    pages.app.wait_for("the typed answer", |app| {
+        app.find("AXTextField", "Answer")
+            .filter(|field| field.value == "Ada")
+    });
+    pages.app.key("enter");
+    pages.hear_exactly("wrote Ada");
+
+    pages.app.press_at(MouseButton::Left, pick);
+    pages.app.wait_element("AXMenuItem", "Three");
+    assert!(!pages.app.find("AXMenuItem", "Two").unwrap().enabled);
+    pages.app.click("AXMenuItem", "Three");
+    pages.hear_exactly("picked three");
+    // Closed without a choice, the page keeps the old one and goes on.
+    pages.app.press_at(MouseButton::Left, pick);
+    pages.app.wait_element("AXMenuItem", "One");
+    pages.app.key("escape");
+    pages.gone("AXMenuItem", "One");
+
+    pages.app.press_at(MouseButton::Left, color);
+    pages.app.click("AXButton", "#2f9e44");
+    pages.hear_exactly("color #2f9e44");
+    pages.app.press_at(MouseButton::Left, date);
+    pages.app.click("AXButton", "March 24, 2026");
+    pages.hear_exactly("date 2026-03-24");
+
+    let note = pages.app.fixture.root().join("note.txt");
+    std::fs::write(&note, "hello").unwrap();
+    pages.app.press_at(MouseButton::Left, file);
+    pages.app.answer_panel("open panel Open", &[&note]);
+    pages.hear_exactly("file note.txt hello");
+    // Servo prints about an invalid field, which once ended the page host.
+    pages.app.press_at(MouseButton::Left, send);
+    pages.hear("empty");
+    // A page cannot open the panel by itself.
+    pages.app.press_at(MouseButton::Left, later);
+    pages.hear("asked later");
+    pages.app.press_at(MouseButton::Left, tell);
+    pages.app.wait_element("AXStaticText", "Saved");
 }

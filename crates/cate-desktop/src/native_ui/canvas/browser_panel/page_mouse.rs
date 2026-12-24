@@ -253,6 +253,7 @@ impl WorkspaceCanvas {
             visual.autofill_offer = None;
             visual.focused_generation = Some(page.generation);
             visual.ime_anchor = Some(event.position);
+            visual.act();
         }
         on.focus.focus(window, cx);
         if page.keyboard_input {
@@ -304,19 +305,25 @@ impl WorkspaceCanvas {
     pub fn browser_page_state(
         &mut self,
         demand: &BrowserCanvasDemand,
-        state: PageState,
+        mut state: PageState,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let target = self.browser_target(&demand.panel);
-        if let Some(surface) = self.browser_surface.0.get(&demand.panel) {
+        let Some(surface) = self.browser_surface.0.get(&demand.panel) else {
+            return;
+        };
+        let request = state.request.take();
+        {
             let mut visual = surface.visual.borrow_mut();
-            if visual.target == target
-                && visual.demand.as_ref() == Some(demand)
-                && visual.state != state
-            {
+            if visual.target != target || visual.demand.as_ref() != Some(demand) {
+                return;
+            }
+            if visual.state != state {
                 visual.state = state;
                 cx.notify();
             }
         }
+        self.page_asks(demand, request, window, cx);
     }
 }
