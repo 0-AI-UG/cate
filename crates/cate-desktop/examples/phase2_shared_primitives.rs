@@ -1,23 +1,16 @@
-//! Mounts GPUI Kit controls and its dialog stack in a private Cocoa window.
+//! Mounts GPUI Kit controls in a private Cocoa window.
 
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod native {
     use gpui_kit::{
-        ActivationPolicy, AppContext as _, Bounds, Context, IntoElement, KeyBinding, KeyDownEvent,
-        Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, PlatformInput,
-        Render, Styled as _, Window, WindowBounds, WindowOptions, actions,
+        ActivationPolicy, AppContext as _, Bounds, Context, IntoElement, KeyBinding,
+        ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, actions,
         base::Root,
-        component::{ElementExt as _, WindowExt as _, button::Button, tooltip::Tooltip},
+        component::{ElementExt as _, button::Button, tooltip::Tooltip},
         div, platform, point, px, size,
     };
     use serde_json::{Value, json};
-    use std::{
-        cell::{Cell, RefCell},
-        rc::Rc,
-        time::Duration,
-    };
-
-    struct Empty;
+    use std::{cell::Cell, rc::Rc, time::Duration};
 
     actions!(shared_primitives, [OpenFixtureTerminal]);
 
@@ -35,12 +28,6 @@ mod native {
                     .child(self.tooltip.clone())
                     .on_prepaint(move |bounds, _, _| width.set(bounds.size.width.as_f32())),
             )
-        }
-    }
-
-    impl Render for Empty {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child("Shared controls fixture")
         }
     }
 
@@ -94,17 +81,6 @@ mod native {
         }
     }
 
-    fn escape(window: &mut Window, cx: &mut gpui_kit::App) {
-        window.dispatch_event(
-            PlatformInput::KeyDown(KeyDownEvent {
-                keystroke: Keystroke::parse("escape").unwrap(),
-                is_held: false,
-                prefer_character_input: false,
-            }),
-            cx,
-        );
-    }
-
     pub fn run(mode: String) {
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(8));
@@ -154,75 +130,7 @@ mod native {
                 }).detach();
                 return;
             }
-
-            let window = cx.open_window(window_options(), |window, cx| {
-                let empty = cx.new(|_| Empty);
-                cx.new(|cx| Root::new(empty, window, cx))
-            }).unwrap();
-            let canceled = Rc::new(RefCell::new(Vec::new()));
-            let backdrop = Rc::new(Cell::new(false));
-            cx.spawn(async move |cx| {
-                let first = canceled.clone();
-                let second = canceled.clone();
-                let (parent_focus, child_focus) = cx.update_window(window.into(), |_, window, cx| {
-                    window.open_dialog(cx, move |dialog, _, _| {
-                        let first = first.clone();
-                        dialog.title("Parent").child("Parent contents")
-                            .on_cancel(move |_, _, _| { first.borrow_mut().push("parent"); true })
-                    });
-                    let parent_focus = window.focused(cx).expect("parent dialog focus");
-                    window.open_dialog(cx, move |dialog, _, _| {
-                        let second = second.clone();
-                        dialog.title("Child").child(Button::new("child-action").label("Child action"))
-                            .on_cancel(move |_, _, _| { second.borrow_mut().push("child"); true })
-                    });
-                    (parent_focus, window.focused(cx).expect("child dialog focus"))
-                }).unwrap();
-                executor.timer(settle).await;
-                let child_owned_focus = cx.update_window(window.into(), |_, window, cx| {
-                    let owns = child_focus != parent_focus && child_focus.contains_focused(window, cx);
-                    escape(window, cx);
-                    owns
-                }).unwrap();
-                executor.timer(settle).await;
-                let after_first = canceled.borrow().clone();
-                let (parent_remained, parent_recovered_focus) = cx.update_window(window.into(), |_, window, cx| {
-                    let parent_remained = window.has_active_dialog(cx);
-                    let parent_recovered_focus = parent_focus.contains_focused(window, cx);
-                    escape(window, cx);
-                    (parent_remained, parent_recovered_focus)
-                }).unwrap();
-                executor.timer(settle).await;
-                let after_second = canceled.borrow().clone();
-                let dismissed_on_escape = cx.update_window(window.into(), |_, window, cx| {
-                    let dismissed = !window.has_active_dialog(cx);
-                    let backdrop = backdrop.clone();
-                    window.open_dialog(cx, move |dialog, _, _| {
-                        let backdrop = backdrop.clone();
-                        dialog.title("Outside").child("Outside dismissal fixture")
-                            .on_cancel(move |_, _, _| { backdrop.set(true); true })
-                    });
-                    dismissed
-                }).unwrap();
-                executor.timer(settle).await;
-                cx.update_window(window.into(), |_, window, cx| {
-                    let position = point(px(12.0), window.viewport_size().height - px(20.0));
-                    window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent {
-                        button: MouseButton::Left, position, click_count: 1, ..Default::default()
-                    }), cx);
-                    window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left, position, click_count: 1, ..Default::default()
-                    }), cx);
-                }).unwrap();
-                executor.timer(settle).await;
-                let dismissed_on_outside = cx.update_window(window.into(), |_, window, cx| !window.has_active_dialog(cx)).unwrap();
-                print_and_quit(cx, json!({
-                    "afterFirst": after_first, "parentRemained": parent_remained,
-                    "childOwnedFocus": child_owned_focus, "parentRecoveredFocus": parent_recovered_focus,
-                    "afterSecond": after_second, "dismissedOnEscape": dismissed_on_escape,
-                    "dismissedOnOutside": dismissed_on_outside, "outsideCancel": backdrop.get(),
-                }));
-            }).detach();
+            panic!("no such fixture mode: {mode}");
         });
     }
 

@@ -697,7 +697,6 @@ import Vision
             try postKey(119, character: end, flags: .maskShift, app: app, window: window, pid: pid)
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("terminal-scrollback-back.png"),
                                               until: deadline, desktop: true, expectedLabels: ["CATELIVE"], matchWords: true)
-            try await verifyTerminalScrollbackSettings(app: app, window: window, pid: pid, until: deadline)
             try await pressDesktopControl("Focus terminal", app: app, pid: pid, until: deadline)
             try postKey(3, character: 0x66, flags: .maskCommand, app: app, window: window, pid: pid)
             _ = try await desktopControl("Terminal search text", role: kAXTextFieldRole, app: app,
@@ -751,9 +750,7 @@ import Vision
             try await verifySecondLaunchKeepsFirst(app: app, window: window, pid: pid, report: report,
                                                    until: deadline)
             try MacOSWindowProbe.printJSON(["keyboardFindOpened": true, "keyboardFindNext": true,
-                                           "keyboardFindPrevious": true, "escapeRestoredTerminalFocus": true,
-                                           "workspaceScrollbackApplied": true, "workspaceScrollbackReset": true,
-                                           "sameTerminalAfterScrollbackSettings": true])
+                                           "keyboardFindPrevious": true, "escapeRestoredTerminalFocus": true])
         }
         guard let actual = focusedWindow(app, pid: pid), CFEqual(actual, window) else {
             throw ProbeError("the Cate terminal window changed while verifying input")
@@ -834,53 +831,6 @@ import Vision
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("second-launch.png"),
                                           until: deadline, desktop: true, expectedLabels: ["CATEPTYREADY"])
         try MacOSWindowProbe.printJSON(["secondLaunchKeptFirstTerminal": samples.count])
-    }
-
-    private static func verifyTerminalScrollbackSettings(app: AXUIElement, window: AXUIElement, pid: Int32,
-                                                         until deadline: ContinuousClock.Instant) async throws {
-        let windows = ownedWindowIDs(pid: pid)
-        let fieldLabel = "Scrollback lines"
-        let launchDefault = "Using each terminal’s launch default."
-
-        func control(_ label: String, role: String, expectedValue: String? = nil) async throws -> AXUIElement {
-            let target = try await desktopControl(label, role: role, app: app, pid: pid,
-                                                  until: deadline, expectedValue: expectedValue)
-            guard CFEqual(target.window, window), windows.count == 1, ownedWindowIDs(pid: pid) == windows else {
-                throw ProbeError("the terminal workspace window changed while checking \(label)")
-            }
-            return target.element
-        }
-
-        func press(_ label: String) async throws {
-            let target = try await control(label, role: kAXButtonRole)
-            try Self.press(target, until: deadline, name: label)
-        }
-
-        try await press("Settings")
-        try await press("Tools settings")
-        try await press("Terminal Settings")
-        _ = try await control(launchDefault, role: kAXStaticTextRole)
-        let field = try await control(fieldLabel, role: kAXTextFieldRole)
-        let original = attribute(field, kAXValueAttribute) as? String ?? ""
-        let limit = original == "500" ? "501" : "500"
-        try await replaceDesktopText(fieldLabel, role: kAXTextFieldRole, from: original, to: limit,
-                                     app: app, pid: pid, until: deadline)
-        try await press("Apply Scrollback")
-        _ = try await control("Workspace history limit: \(limit) lines.", role: kAXStaticTextRole)
-        _ = try await control(fieldLabel, role: kAXTextFieldRole, expectedValue: limit)
-        try await press("Use Launch Default")
-        _ = try await control(launchDefault, role: kAXStaticTextRole)
-        _ = try await control(fieldLabel, role: kAXTextFieldRole, expectedValue: original)
-        try await press("Hide Terminal Settings")
-        let _: Bool = try await waitFor(
-            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(5))),
-            failure: "terminal settings did not return to the same active workspace window"
-        ) {
-            guard let current = focusedWindow(app, pid: pid), CFEqual(current, window),
-                  ownedWindowIDs(pid: pid) == windows,
-                  try unique(in: current, pid: pid, role: kAXTextFieldRole, label: fieldLabel) == nil else { return nil }
-            return true
-        }
     }
 
     private static func verifyTerminalFit(app: AXUIElement, window: AXUIElement, pid: Int32,

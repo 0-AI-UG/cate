@@ -138,7 +138,7 @@ struct MacOSWindowProbe {
             let browserModes = ["desktop-browser-panel", "desktop-browser-panel-dev", "desktop-browser-wheel-routing",
                                 "desktop-browser-title-drag", "desktop-browser-address-drag", "desktop-browser-tab-close",
                                 "desktop-browser-concurrent"]
-            let workspaceModes = ["desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository", "desktop-power",
+            let workspaceModes = ["desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository",
                                   "desktop-repository-history", "desktop-canvas-worktrees",
                                   "desktop-workspace-history", "desktop-remote-picker", "desktop-terminal-fit",
                                   "desktop-terminal-link", "desktop-shell"] + browserModes
@@ -147,7 +147,7 @@ struct MacOSWindowProbe {
                ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
                 "desktop-terminal-fit", "desktop-live-agent",
                 "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
-                "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
+                "desktop-review", "desktop-relations", "desktop-dock", "desktop-warnings",
                 "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
                browserModes.contains(mode),
@@ -251,14 +251,6 @@ struct MacOSWindowProbe {
                         verifyTitleDrag: mode == "desktop-browser-title-drag")
                 } else if args[0] == "desktop-engine-recovery" {
                     try await MacOSProbeInput.verifyEngineRecovery(pid: pid, report: report)
-                } else if args[0] == "desktop-power" {
-                    guard let enginePID = Int32(args[3]), enginePID > 0 else {
-                        throw ProbeError("the power probe requires its fixture engine PID")
-                    }
-                    try await MacOSProbeInput.verifyWorkspacePower(pid: pid, enginePID: enginePID, report: report)
-                } else if args[0] == "desktop-skill-sources" {
-                    try await exerciseSkillSources(pid: pid, report: report,
-                        until: ContinuousClock().now.advanced(by: .seconds(30)))
                 } else if args[0] == "desktop-review" {
                     try await MacOSProbeInput.verifyReview(pid: pid, source: args[3],
                         workspace: URL(fileURLWithPath: args[4], isDirectory: true), report: report)

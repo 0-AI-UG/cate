@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import Foundation
-import Vision
 
 /// The app shell: the menu bar (legacy order and keys), its items and
 /// shortcuts driving the sidebar, Settings, palette, What's New, canvas
@@ -43,16 +42,6 @@ extension MacOSProbeInput {
             try await verifyPasswordImportSettings(pid: pid, workspace: workspace, report: report,
                                                    source: URL(fileURLWithPath: source, isDirectory: true))
             return
-        }
-        switch ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_LAUNCHER"] {
-        case "1":
-            try await verifyEmptyAgentLauncher(pid: pid, report: report)
-            return
-        case "setup-navigation":
-            try await verifySetupNavigation(pid: pid, workspace: workspace)
-            return
-        default:
-            break
         }
         let deadline = ContinuousClock().now.advanced(by: .seconds(110))
         let app = AXUIElementCreateApplication(pid)
@@ -110,25 +99,6 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         step("View > Toggle Sidebar and Command-B")
 
-        try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
-        let settingsSearch = try await desktopControl("Search settings", role: kAXTextFieldRole,
-                                                       app: app, pid: pid, until: deadline)
-        guard AXUIElementSetAttributeValue(settingsSearch.element, kAXFocusedAttribute as CFString,
-                                           kCFBooleanTrue) == .success else {
-            throw ProbeError("Settings search did not accept native focus")
-        }
-        try await pressShortcut(try layoutKeyCode(for: "z"), flags: [], app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Search settings", role: kAXTextFieldRole, app: app, pid: pid,
-                                     until: deadline, expectedValue: "z")
-        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Search settings", role: kAXTextFieldRole, app: app, pid: pid,
-                                     until: deadline, expectedValue: "")
-        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
-        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Appearance", present: false, app: app, pid: pid, until: deadline)
-        step("Settings clears search on Escape")
-
         try await waitLabel("Command palette", present: false, app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Command Palette", app: app, pid: pid, until: deadline)
         try await waitLabel("Command palette", present: true, app: app, pid: pid, until: deadline)
@@ -181,45 +151,7 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         step("Command Palette filters its commands and Return closes it and runs the selection")
 
-
-        // Legacy navigation: only the shown page's group lists its pages.
-        // The device Tools group holds Editor, Browser (Open links) and
-        // Shortcuts; General holds Updates.
-        try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Runtime settings", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Power", present: false, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Device Tools settings", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Editor Settings", present: true, app: app, pid: pid, until: deadline)
-        _ = try await labelled("Editor font size", app: app, pid: pid, until: deadline)
-        _ = try await labelled("Editor font family", app: app, pid: pid, until: deadline)
-        try await waitLabel("Appearance", present: false, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Browser Settings", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Browser Settings", present: true, app: app, pid: pid, until: deadline)
-        _ = try await labelled("Open links", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Search settings", role: kAXTextFieldRole, from: "", to: "rename panel",
-                                     app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Shortcuts", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Shortcuts", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Rename Panel shortcut ⌘R", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Zoom In shortcut ⌘=", present: false, app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Search settings", role: kAXTextFieldRole, from: "rename panel", to: "",
-                                     app: app, pid: pid, until: deadline)
-        try await waitLabel("Quit Cate shortcut ⌘Q", present: false, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Show all 53 shortcuts", app: app, pid: pid, until: deadline)
-        try await waitLabel("Select All Panels shortcut ⌘A", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Delete Selected Panels shortcut ⌫", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Zoom In shortcut ⌘=", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Quit Cate shortcut ⌘Q", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Command Palette shortcut ⌘K", present: true, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Device General settings", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Notifications", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Notifications", present: true, app: app, pid: pid, until: deadline)
-        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Notifications", present: false, app: app, pid: pid, until: deadline)
-        step("Settings navigation, Editor, Browser, Shortcuts and Notifications")
-
-        // Settings › General: Warn before quit, then Command-Q asks first.
+        // Settings › General: Warn before quit.
         try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("General", app: app, pid: pid, until: deadline)
         let warn = try await labelled("Warn before quit", app: app, pid: pid, until: deadline)
@@ -240,15 +172,8 @@ extension MacOSProbeInput {
                 return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: "Cancel")
             }
         }
-        try await pressShortcut(12, app: app, pid: pid, until: deadline) // Command-Q
-        try press(try await quitQuestionCancel("Command-Q"), until: deadline, name: "Cancel")
-        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline,
-                                     activate: true)
-        guard kill(pid, 0) == 0 else { throw ProbeError("Cancel on the quit question still quit Cate") }
-        step("Settings › General Warn before quit and the Command-Q question")
-
         // A system quit request (the quit Apple Event that Dock Quit sends)
-        // asks the same question; Cancel keeps Cate running.
+        // asks "Quit Cate?"; Cancel keeps Cate running.
         guard let running = NSRunningApplication(processIdentifier: pid), running.terminate() else {
             throw ProbeError("could not send Cate the quit Apple Event")
         }
@@ -382,35 +307,8 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(22))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        let canvas = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
-                                              until: deadline, activate: true)
-        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
-        let dialog = try await desktopControl("Settings", role: kAXWindowRole, app: app, pid: pid,
-                                              until: deadline)
-        let close = try await desktopControl("Hide Appearance", role: kAXButtonRole,
-                                             app: app, pid: pid, until: deadline)
-        func parent(of element: AXUIElement) -> AXUIElement? {
-            guard let raw = attribute(element, kAXParentAttribute),
-                  CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
-            return (raw as! AXUIElement)
-        }
-        var ancestor = parent(of: close.element)
-        var belongsToDialog = false
-        for _ in 0..<32 {
-            guard let element = ancestor, owns(element, pid: pid) else { break }
-            if CFEqual(element, dialog.element) {
-                belongsToDialog = true
-                break
-            }
-            ancestor = parent(of: element)
-        }
-        let role = attribute(dialog.element, kAXRoleAttribute) as? String ?? ""
-        let subrole = attribute(dialog.element, kAXSubroleAttribute) as? String ?? ""
-        let modal = attribute(dialog.element, kAXModalAttribute) as? Bool ?? false
-        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Appearance", present: false, app: app, pid: pid, until: deadline)
-        let returned = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
-                                                until: deadline)
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
         let button = try await desktopControl("Hand Tool", role: kAXButtonRole, app: app, pid: pid,
                                               until: deadline)
         guard let windowID = ownedWindowIDs(pid: pid).first, let bounds = screenBounds(button.element),
@@ -460,12 +358,6 @@ extension MacOSProbeInput {
         try await ContinuousClock().sleep(for: .milliseconds(750))
         let tooltipOnHover = tooltip() != nil
         struct SharedSurface: Encodable {
-            let dialogRole: String
-            let dialogSubrole: String
-            let dialogLabel = "Settings"
-            let modal: Bool
-            let ownedDismissButton: Bool
-            let returnedToOriginalWindow: Bool
             let buttonFocused: Bool
             let tabPresses: Int
             let tooltipOnFocus: Bool
@@ -473,9 +365,7 @@ extension MacOSProbeInput {
             let tooltipOnHover: Bool
         }
         try MacOSWindowProbe.printJSON(SharedSurface(
-            dialogRole: role, dialogSubrole: subrole, modal: modal, ownedDismissButton: belongsToDialog,
-            returnedToOriginalWindow: CFEqual(canvas.window, returned.window), buttonFocused: buttonFocused,
-            tabPresses: tabPresses, tooltipOnFocus: tooltipOnFocus, tooltipAfterEscape: tooltipAfterEscape,
+            buttonFocused: buttonFocused, tabPresses: tabPresses, tooltipOnFocus: tooltipOnFocus, tooltipAfterEscape: tooltipAfterEscape,
             tooltipOnHover: tooltipOnHover
         ))
     }
@@ -1058,237 +948,6 @@ extension MacOSProbeInput {
         try await waitFor(until: deadline, failure: "no control is labelled \(label)") {
             try labelledNow(label, app: app, pid: pid)
         }
-    }
-
-    private static func verifyEmptyAgentLauncher(pid: Int32, report: URL) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(32))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        let names = ["Claude Code", "Codex", "OpenCode", "Pi"]
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PROVIDER_CONTROLS"] == "1" {
-            _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Agents settings", app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Agents", app: app, pid: pid, until: deadline)
-            try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
-            try await verifyCompactProviderControls(names, app: app, pid: pid, report: report, until: deadline)
-            return
-        }
-        let previous = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
-        defer { _ = CGWarpMouseCursorPosition(previous) }
-        let menu = try await desktopControl("Start an agent", role: kAXMenuRole, app: app, pid: pid,
-                                            until: deadline)
-        let setup: AXUIElement = try await waitFor(
-            until: deadline, failure: "the empty launcher did not hand the keyboard to Set up agents"
-        ) {
-            guard let item = try unique(in: menu.element, pid: pid, role: kAXMenuItemRole, label: "Set up agents"),
-                  attribute(item, kAXEnabledAttribute) as? Bool == true,
-                  let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
-                  CFEqual(item, focused) else { return nil }
-            return item
-        }
-        for name in names {
-            guard try unique(in: menu.element, pid: pid, role: kAXMenuItemRole, label: "New \(name)") == nil else {
-                throw ProbeError("the private fixture unexpectedly offered \(name)")
-            }
-        }
-        guard try unique(in: menu.element, pid: pid, role: kAXMenuItemRole, label: "API provider") == nil,
-              let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid), CFEqual(focused, setup) else {
-            throw ProbeError("the launcher offered an unconfigured provider or lost keyboard focus")
-        }
-        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Start an agent", present: false, app: app, pid: pid, until: deadline)
-        try MacOSWindowProbe.printJSON([
-            "launcherOpenedOnHover": true, "setupEnabledForEmptyLauncher": true,
-            "offeredUnconfiguredProvider": false, "openedProviders": true, "dismissedLauncher": true
-        ])
-    }
-
-    /// The Providers card gives each of the agent rows an
-    /// adjacent Auto/On/Off control with no repeated identity inside it.
-    private static func verifyCompactProviderControls(_ providers: [String], app: AXUIElement, pid: Int32,
-                                                      report: URL, until deadline: ContinuousClock.Instant) async throws {
-        let clock = ContinuousClock()
-        let modes = ["Auto", "On", "Off"]
-        let capture = report.appendingPathComponent("compact-provider-controls.png")
-        var observedModes: [String: Int] = [:]
-        let columns: [[CGRect]]
-        do {
-            columns = try await waitFor(
-                until: deadline, failure: "Providers did not expose the groups of hook mode controls"
-            ) {
-                guard let window = focusedWindow(app, pid: pid) else { return nil }
-                var pending = [window]
-                var seen = Set<AXUIElement>()
-                var buttons: [String: [CGRect]] = [:]
-                while let element = pending.popLast() {
-                    guard owns(element, pid: pid), seen.insert(element).inserted else { continue }
-                    guard seen.count < 4096 else {
-                        throw ProbeError("Providers Accessibility tree exceeded its read budget")
-                    }
-                    let role = attribute(element, kAXRoleAttribute) as? String
-                    let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
-                    if [kAXButtonRole, kAXRadioButtonRole, kAXCheckBoxRole].contains(role ?? ""),
-                       let mode = modes.first(where: { hasLabel(element, $0) }),
-                       let rect = screenBounds(element), !rect.isEmpty {
-                        guard children.allSatisfy({ child in
-                            attribute(child, kAXRoleAttribute) as? String != kAXImageRole
-                                && !providers.contains(where: { hasLabel(child, $0) })
-                        }) else {
-                            throw ProbeError("a hook mode control repeats its provider's identity")
-                        }
-                        buttons[mode, default: []].append(rect)
-                    }
-                    pending.append(contentsOf: children)
-                }
-                observedModes = buttons.mapValues(\.count)
-                guard modes.allSatisfy({ buttons[$0]?.count == providers.count }) else { return nil }
-                return modes.map { mode in buttons[mode, default: []].sorted { $0.midY < $1.midY } }
-            }
-        } catch {
-            trace("mounted Provider modes: \(observedModes)")
-            try? await MacOSWindowProbe.capture(pid: pid, to: capture, emitSummary: false,
-                                               until: clock.now.advanced(by: .seconds(4)),
-                                               desktop: true, expectedLabels: [])
-            throw error
-        }
-        for index in providers.indices {
-            let (auto, on, off) = (columns[0][index], columns[1][index], columns[2][index])
-            guard abs(auto.midY - on.midY) <= 1, abs(on.midY - off.midY) <= 1,
-                  auto.maxX <= on.minX, on.maxX <= off.minX else {
-                throw ProbeError("a hook mode group did not occupy one compact row")
-            }
-        }
-        trace("mounted Provider modes: \(observedModes)")
-        func verifyCaptions(_ expected: [String], in capture: URL) async throws -> Int {
-            try await MacOSWindowProbe.capture(pid: pid, to: capture, emitSummary: false,
-                                               until: clock.now.advanced(by: .seconds(12)),
-                                               desktop: true, expectedLabels: expected)
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            try VNImageRequestHandler(url: capture, options: [:]).perform([request])
-            let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            let names = Dictionary(uniqueKeysWithValues: expected.map { name in
-                (name, lines.count { line in
-                    line == name || line.hasPrefix(name + " ") || line.hasSuffix(" " + name)
-                })
-            })
-            guard names.values.allSatisfy({ $0 == 1 }) else {
-                throw ProbeError("Providers repeated a visible provider caption: \(names)")
-            }
-            return names.values.reduce(0, +)
-        }
-        let first = try await verifyCaptions(Array(providers.prefix(3)), in: capture)
-        let point = CGPoint(x: columns[0][1].midX, y: columns[0][1].midY)
-        let system = AXUIElementCreateSystemWide()
-        try boundMessaging(system)
-        try DisplayState().requireInputSession()
-        var hit: AXUIElement?
-        guard CGPreflightPostEventAccess(), focusedWindow(app, pid: pid) != nil,
-              ownedWindowIDs(pid: pid).count == 1,
-              AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-              hit.map({ owns($0, pid: pid) }) == true,
-              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                  wheel1: -950, wheel2: 0, wheel3: 0) else {
-            throw ProbeError("the visible Providers content did not own the wheel target")
-        }
-        wheel.location = point
-        wheel.post(tap: .cghidEventTap)
-        let last = try await verifyCaptions(Array(providers.dropFirst(3)),
-                                           in: report.appendingPathComponent("compact-provider-controls-end.png"))
-        try MacOSWindowProbe.printJSON(["providerNames": first + last, "compactHookGroups": columns[0].count])
-    }
-
-    private static func hoverAgentLauncher(app: AXUIElement, pid: Int32,
-                                           until deadline: ContinuousClock.Instant) async throws -> CGPoint {
-        let trigger = try await desktopControl("Add Terminal", role: kAXButtonRole, app: app, pid: pid,
-                                               until: deadline, activate: true, maximumWait: .seconds(18))
-        guard let bounds = screenBounds(trigger.element),
-              let previous = CGEvent(source: nil)?.location else {
-            throw ProbeError("the signed launcher button exposed no screen position")
-        }
-        let point = CGPoint(x: bounds.midX, y: bounds.midY)
-        let system = AXUIElementCreateSystemWide()
-        try boundMessaging(system)
-        try DisplayState().requireInputSession()
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-              hit.map({ owns($0, pid: pid) }) == true,
-              let hover = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                                  mouseCursorPosition: point, mouseButton: .left) else {
-            throw ProbeError("the pointer target did not belong to the fixture launcher")
-        }
-        hover.post(tap: .cghidEventTap)
-        return previous
-    }
-
-    private static func verifySetupNavigation(pid: Int32, workspace: URL) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(45))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app, pid: pid,
-                                              until: deadline, activate: true)
-        guard let canvas = try unique(in: picker.element, pid: pid, role: kAXButtonRole, label: "Canvas") else {
-            throw ProbeError("the fresh private workspace did not offer Canvas")
-        }
-        try press(canvas, until: deadline, name: "Canvas")
-        if try unique(in: picker.window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil,
-           let toolbar = try unique(in: picker.window, pid: pid, role: kAXButtonRole, label: "Toolbar") {
-            try press(toolbar, until: deadline, name: "Toolbar")
-        }
-        let cursor = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
-        defer { _ = CGWarpMouseCursorPosition(cursor) }
-        _ = try await desktopControl("Start an agent", role: kAXMenuRole, app: app, pid: pid, until: deadline)
-        let setup = try await desktopControl("Set up agents", role: kAXMenuItemRole, app: app, pid: pid,
-                                             until: deadline)
-        try press(setup.element, until: deadline, name: "Set up agents")
-        try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Sign in", app: app, pid: pid, until: deadline)
-        let ready = workspace.appendingPathComponent("setup-navigation-ready")
-        let accepted = workspace.appendingPathComponent("setup-navigation-input")
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(15))),
-            failure: "the runtime did not start its synthetic sign-in terminal"
-        ) {
-            FileManager.default.fileExists(atPath: ready.path) ? true : nil
-        }
-        try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Open setup terminal", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Agents", present: false, app: app, pid: pid, until: deadline)
-        try await waitLabel("Sign in to Claude Code", present: true, app: app, pid: pid, until: deadline)
-        try await waitForPanelToStandStill("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
-                                            until: deadline)
-        trace("the exact synthetic sign-in panel appeared and Providers dismissed")
-        func sendInput() async throws {
-            try await pressShortcut(try layoutKeyCode(for: "z"), flags: [], app: app, pid: pid, until: deadline)
-            try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
-        }
-        func inputReachedTerminal() async throws -> Bool {
-            let until = min(deadline, clock.now.advanced(by: .seconds(3)))
-            while clock.now < until {
-                if FileManager.default.fileExists(atPath: accepted.path) { return true }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            return false
-        }
-        try await sendInput()
-        let focusedByReveal = try await inputReachedTerminal()
-        var acceptedInput = focusedByReveal
-        if !focusedByReveal {
-            try await clickFilesRow("Focus terminal", flags: [], app: app, pid: pid, until: deadline)
-            try await sendInput()
-            acceptedInput = try await inputReachedTerminal()
-        }
-        guard acceptedInput else {
-            throw ProbeError("the isolated sign-in terminal did not accept its input after explicit focus")
-        }
-        try MacOSWindowProbe.printJSON(["providersVisibleBeforeReveal": true,
-                                       "focusedExactSetupTerminal": focusedByReveal, "acceptedTerminalInput": true])
     }
 
     /// Waits until a control with `label` (any role) shows or leaves.

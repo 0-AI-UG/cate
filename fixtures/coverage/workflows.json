@@ -42148,14 +42148,6 @@
         },
         {
           "source": {
-            "line": 117,
-            "column": 3
-          },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_shell"
-        },
-        {
-          "source": {
             "line": 52,
             "column": 3
           },
@@ -42193,6 +42185,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/settings_pages.rs",
           "test": "a_search_shows_the_shortcuts_it_names_or_all_of_a_matching_page"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
+          "test": "settings_is_a_modal_dialog_that_closes_from_the_top"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
+          "test": "settings_without_a_workspace_shows_only_the_pages_of_the_device"
         }
       ],
       "targets": [
@@ -42324,15 +42332,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 13,
-            "column": 1
-          },
-          "path": "xtask/tests/phase2_desktop_setup_navigation.rs",
-          "test": "revealing_the_native_setup_terminal_gives_it_the_keyboard",
-          "gap": "native-agent-setup-reveal-focus"
-        },
-        {
-          "source": {
             "line": 24,
             "column": 1
           },
@@ -42346,6 +42345,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
           "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target"
+        },
+        {
+          "source": {
+            "line": 13,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/agent_setup.rs",
+          "test": "sign_in_waits_behind_settings_until_its_terminal_is_opened"
         }
       ],
       "targets": [
@@ -44599,17 +44606,16 @@
             "line": 42,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_canvas_power.rs",
-          "test": "the_canvas_keep_awake_button_opens_duration_choices_on_hover",
-          "gap": "desktop-canvas-keep-awake-hover"
+          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
+          "test": "the_keep_awake_button_names_its_state_and_time_left"
         },
         {
           "source": {
             "line": 42,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
-          "test": "the_keep_awake_button_names_its_state_and_time_left"
+          "path": "crates/cate-desktop/tests/e2e/driver/availability.rs",
+          "test": "keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button"
         }
       ],
       "targets": [
@@ -48516,33 +48522,24 @@
             "line": 95,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_settings_names_the_dialog_and_owns_its_dismiss_button"
-        },
-        {
-          "source": {
-            "line": 95,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_settings_exposes_the_modal_accessibility_state",
-          "gap": "native-settings-dialog-modal-accessibility"
+          "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
+          "test": "settings_is_a_modal_dialog_that_closes_from_the_top"
         },
         {
           "source": {
             "line": 102,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
+          "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
+          "test": "settings_is_a_modal_dialog_that_closes_from_the_top"
         },
         {
           "source": {
             "line": 206,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
+          "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
+          "test": "settings_is_a_modal_dialog_that_closes_from_the_top"
         }
       ],
       "targets": [
@@ -53518,12 +53515,20 @@
         },
         {
           "source": {
+            "line": 103,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/availability.rs",
+          "test": "a_policy_written_by_hand_is_named_custom_until_another_is_picked"
+        },
+        {
+          "source": {
             "line": 112,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_availability.rs",
-          "test": "signed_availability_replaces_loading_with_the_error_and_a_manual_retry",
-          "gap": "signed-availability-manual-retry-and-runtime-version"
+          "path": "crates/cate-desktop/tests/e2e/driver/availability.rs",
+          "test": "power_offers_a_retry_when_the_runtime_does_not_answer",
+          "gap": "native-availability-manual-retry"
         }
       ],
       "targets": [
@@ -53719,9 +53724,8 @@
             "line": 70,
             "column": 3
           },
-          "path": "xtask/tests/phase4_welcome_provider_hooks.rs",
-          "test": "mounted_provider_hooks_ask_for_a_workspace_without_offering_modes",
-          "gap": "native-provider-hooks-without-workspace"
+          "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
+          "test": "settings_without_a_workspace_shows_only_the_pages_of_the_device"
         }
       ],
       "targets": [
@@ -58195,9 +58199,58 @@
       "status": "pending",
       "owner": "cate-desktop native Skills catalog",
       "suite": "native desktop",
-      "scenarios": [],
-      "targets": [
-        "macOS"
+      "scenarios": [
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "a_skill_is_installed_for_agents_and_reinstalled_beside_a_file_of_the_person"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "the_skills_dialog_asks_for_a_workspace_on_welcome",
+          "gap": "native-skills-catalog-without-workspace"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "the_skills_dialog_owns_its_actions_and_gives_way_to_its_settings"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "the_skills_dialog_owns_its_actions_and_gives_way_to_its_settings"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "the_skills_dialog_switches_between_rows_and_cards",
+          "gap": "native-skills-catalog-layout-toggle"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "the_skills_dialog_groups_repositories_and_returns_to_them",
+          "gap": "native-skills-catalog-repository-drilldown"
+        }
       ],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
@@ -58326,18 +58379,16 @@
             "line": 31,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
-          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation",
-          "gap": "signed-probe-takes-the-focus"
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "skill_sources_are_checked_added_and_removed_only_after_a_question"
         },
         {
           "source": {
             "line": 49,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
-          "test": "native_skill_sources_validate_additions_and_require_removal_confirmation",
-          "gap": "signed-probe-takes-the-focus"
+          "path": "crates/cate-desktop/tests/e2e/driver/skills.rs",
+          "test": "skill_sources_are_checked_added_and_removed_only_after_a_question"
         }
       ],
       "targets": [

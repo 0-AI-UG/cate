@@ -107,21 +107,6 @@ extension MacOSProbeInput {
             try await verifyMessageDialog(app: app, pid: pid, report: report, workspace: workspace, until: deadline)
             return
         }
-        if environment["CATE_NATIVE_APP_SHELL_CLI_REINSTALL"] == "1" {
-            try await verifyCliSkillReinstall(workspace: workspace, app: app, pid: pid, until: deadline)
-            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            try MacOSWindowProbe.printJSON([
-                "reinstalledOneAgentTarget": true,
-                "restoredExactSkillBytes": true,
-                "keptNeighboringFile": true,
-            ])
-            return
-        }
-        if environment["CATE_NATIVE_APP_SHELL_CLI_SETTINGS"] == "1" {
-            try await verifyCliSettings(app: app, pid: pid, until: deadline)
-            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            return
-        }
         if environment["CATE_NATIVE_APP_SHELL_WORKSPACE_POPOVER"] == "1" {
             try await verifyWorkspacePopover(app: app, pid: pid)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
@@ -151,11 +136,8 @@ extension MacOSProbeInput {
             try MacOSWindowProbe.printJSON(["nativeSearchDismissed": dismissal])
             return
         }
-        let welcomeSettings = environment["CATE_NATIVE_APP_SHELL_WELCOME_SETTINGS"]
-        let welcomeProvidersOnly = welcomeSettings == "providers"
-        let welcomeSettingsOnly = welcomeSettings == "1" || welcomeProvidersOnly
         let focusRoutingOnly = environment["CATE_NATIVE_APP_SHELL_FOCUS_ROUTING"] == "1"
-        if !focusRoutingOnly && !welcomeSettingsOnly {
+        if !focusRoutingOnly {
             try await verifyTutorial(pid: pid, report: report, data: data)
             step("Help > Show Tutorial replays the tour; Get started and Skip tour complete it")
         }
@@ -175,18 +157,6 @@ extension MacOSProbeInput {
         try press(entry, until: deadline, name: "File > New Window")
         let second = try await newWelcomeWindow(besides: first, app: app, pid: pid, until: deadline)
         step("File > New Window opens a second main window on Welcome")
-        if welcomeSettingsOnly {
-            try await verifyWelcomeSettings(in: second, app: app, pid: pid)
-            if welcomeProvidersOnly {
-                try await verifyWelcomeProviders(in: second, app: app, pid: pid)
-            }
-            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
-            try MacOSWindowProbe.printJSON([
-                "nativeWelcomeSettingsHasNoScopeTabs": true,
-                "nativeWelcomeProvidersAsksForWorkspace": welcomeProvidersOnly,
-            ])
-            return
-        }
 
         // The new window shows the workspace the first window shows, as its
         // own client in the next document recovery slot (legacy parity).
@@ -568,57 +538,6 @@ extension MacOSProbeInput {
             failure: "search by title did not keep only the matching fixture panel"
         ) {
             try hasPanel(matched) && !hasPanel(other) ? true : nil
-        }
-    }
-
-    private static func verifyWelcomeSettings(in window: AXUIElement, app: AXUIElement, pid: Int32) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(8))
-        guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true else {
-            throw ProbeError("the Welcome window lost focus before the Settings shortcut")
-        }
-        try postAppShellKey(43, flags: .maskCommand, to: window, app: app, pid: pid, until: deadline)
-        let _: AXUIElement = try await waitFor(
-            until: deadline, failure: "Settings did not open in the native Welcome window"
-        ) {
-            let query = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Search settings")
-            guard let query else { return nil }
-            return query
-        }
-        let tabs = try appShellElements(in: window, pid: pid) { element in
-            let role = attribute(element, kAXRoleAttribute) as? String
-            return role == "AXTabGroup" || (role == kAXRadioButtonRole
-                && (hasLabel(element, "Device") || hasLabel(element, "Workspace")))
-        }
-        guard tabs.isEmpty else { throw ProbeError("Settings without a workspace shows scope tabs") }
-    }
-
-    private static func verifyWelcomeProviders(in window: AXUIElement, app: AXUIElement, pid: Int32) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(8))
-        try await replaceDesktopText("Search settings", role: kAXTextFieldRole,
-                                     from: "", to: "providers", app: app, pid: pid, until: deadline)
-        let row: AXUIElement = try await waitFor(
-            until: deadline, failure: "Welcome Settings did not offer Providers"
-        ) {
-            try unique(in: window, pid: pid, role: kAXButtonRole, label: "Agents")
-        }
-        try press(row, until: deadline, name: "Agents")
-        let _: Bool = try await waitFor(
-            until: deadline, failure: "Providers did not ask for a workspace from Welcome"
-        ) {
-            let guidance = try appShellElements(in: window, pid: pid) { element in
-                attribute(element, kAXRoleAttribute) as? String == kAXStaticTextRole
-                    && [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains { key in
-                        (attribute(element, key) as? String)?.contains("Open a workspace") == true
-                    }
-            }
-            return guidance.isEmpty ? nil : true
-        }
-        let controls = try appShellElements(in: window, pid: pid) { element in
-            attribute(element, kAXRoleAttribute) as? String == kAXButtonRole
-                && ["Auto", "On", "Off"].contains(where: { hasLabel(element, $0) })
-        }
-        guard controls.isEmpty else {
-            throw ProbeError("Providers offered hook mode controls before a workspace was opened")
         }
     }
 

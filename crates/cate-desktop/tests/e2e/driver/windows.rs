@@ -5,7 +5,7 @@ use super::{App, DriverRequest, DriverWindow};
 const QUIT: &str = "Quit Cate?";
 
 impl App {
-    fn open_second_window(&mut self) -> DriverWindow {
+    pub(super) fn open_second_window(&mut self) -> DriverWindow {
         let first = self.window().unwrap().id;
         self.key("shift-cmd-n");
         self.wait_for("the second window", |app| {

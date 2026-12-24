@@ -271,8 +271,6 @@ fn help() {
   test-native --desktop-remote-picker <app>     Open a fixture SSH workspace through the native picker\n\
   test-native --desktop-warnings <app> Verify the preserved document warning in signed Cate\n\
   test-native --desktop-engine-recovery <app> Recover a previous signed engine from the workspace header\n\
-  test-native --desktop-power <app> Verify native keep-awake controls and the system assertion\n\
-  test-native --desktop-skill-sources <app> Verify workspace skill source settings\n\
   test-native --desktop-review <app> Verify agent Review source filtering and captured diffs\n\
   test-native --desktop-relations <app> Verify canvas relation creation, editing, rejection and history\n\
   test-native --desktop-dock <app> Verify the empty-window chooser, new tabs and Split Right\n\
@@ -373,8 +371,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-browser-tab-close"
             || flag == "--desktop-browser-concurrent"
             || flag == "--desktop-engine-recovery"
-            || flag == "--desktop-power"
-            || flag == "--desktop-skill-sources"
             || flag == "--desktop-review"
             || flag == "--desktop-relations"
             || flag == "--desktop-dock"
@@ -447,10 +443,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_browser_concurrent(Path::new(bundle))
         } else if flag == "--desktop-engine-recovery" {
             native_window::verify_engine_recovery(Path::new(bundle))
-        } else if flag == "--desktop-power" {
-            native_window::verify_power(Path::new(bundle))
-        } else if flag == "--desktop-skill-sources" {
-            native_window::verify_skill_sources(Path::new(bundle))
         } else if flag == "--desktop-review" {
             native_window::verify_review(Path::new(bundle))
         } else if flag == "--desktop-relations" {

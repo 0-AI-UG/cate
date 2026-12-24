@@ -1,3 +1,5 @@
+//! A runtime that cannot read its lifetime policy until the test says so.
+
 use cate_foundation::SigningKey;
 use cate_model::{Document, EpochId};
 use cate_protocol::{
@@ -7,13 +9,12 @@ use cate_protocol::{
 };
 use cate_transport::{Frame, LocalListener, NegotiatedConnection};
 use std::{
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{net::UnixStream, task::JoinSet, time::Instant};
 
-// Exercise the idle reply several times within the signed probe's deadline.
+// Exercise the idle reply several times within the test.
 const IDLE_POLL_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,7 +32,8 @@ pub(super) enum Change {
 }
 
 pub(super) struct AvailabilityPeer {
-    root: PathBuf,
+    /// Whether the runtime answers a read of the policy.
+    pub readable: bool,
     epoch: EpochId,
     snapshot: runtime::LifetimeSnapshot,
     guest: String,
@@ -42,11 +44,11 @@ pub(super) struct AvailabilityPeer {
 }
 
 impl AvailabilityPeer {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new() -> Self {
         let epoch = EpochId::new("availability-fixture").unwrap();
         let (guest, _) = SigningKey::generate().unwrap();
         Self {
-            root,
+            readable: false,
             epoch: epoch.clone(),
             snapshot: runtime::LifetimeSnapshot {
                 epoch,
@@ -148,42 +150,26 @@ impl AvailabilityPeer {
             runtime::POWER_STATUS => runtime::PowerStatus::reply(&runtime::PowerSnapshot {
                 epoch: self.epoch.clone(),
                 revision: 0,
-                supported: !self.root.join("empty-device-roster").exists(),
+                supported: true,
                 mode: runtime::KeepAwake::Off,
                 expires_at_ms: None,
                 automatic: false,
             })
             .unwrap(),
             runtime::MACHINE => {
-                let machine = if self.root.join("empty-device-roster").exists() {
-                    runtime::RuntimeMachine::new("Build Server", false)
-                } else {
-                    runtime::RuntimeMachine::new("Studio Mac.local", true)
-                };
-                runtime::Machine::reply(&machine).unwrap()
+                runtime::Machine::reply(&runtime::RuntimeMachine::new("Studio Mac.local", true))
+                    .unwrap()
             }
             runtime::LIFETIME_POLICY => {
                 self.read_attempts += 1;
-                // Keep the retry error observable until the signed probe has captured it.
-                if !self.root.join("release-lifetime-observation").exists() {
+                if self.readable {
+                    runtime::LifetimePolicy::reply(&self.snapshot).unwrap()
+                } else {
                     latency = Duration::from_millis(450);
                     Reply::Error(RpcError {
                         code: RpcErrorCode::DeadlineExceeded,
                         message: "runtime unreachable".into(),
                     })
-                } else {
-                    let custom = runtime::LifetimeActivity {
-                        agents: false,
-                        commands: true,
-                        clients: false,
-                    };
-                    if self.root.join("empty-device-roster").exists()
-                        && self.snapshot.activity != custom
-                    {
-                        self.snapshot.activity = custom;
-                        self.snapshot.revision += 1;
-                    }
-                    runtime::LifetimePolicy::reply(&self.snapshot).unwrap()
                 }
             }
             runtime::SET_LIFETIME_ACTIVITY => {
@@ -232,11 +218,7 @@ impl AvailabilityPeer {
                     epoch: self.epoch.clone(),
                     bound: Some("127.0.0.1:43025".parse().unwrap()),
                     can_manage: true,
-                    approved_devices: if self.root.join("empty-device-roster").exists() {
-                        vec![]
-                    } else {
-                        vec![self.guest.clone()]
-                    },
+                    approved_devices: vec![self.guest.clone()],
                     devices: Vec::new(),
                     pending_invitation_id: None,
                 })

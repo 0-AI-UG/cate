@@ -1,6 +1,8 @@
 //! Scenarios in the real app through its in-process driver. They run while
 //! someone else uses the Mac; the driver module names what they cannot prove.
 
+mod agent_setup;
+mod availability;
 mod browser_focus;
 mod canvas;
 mod detached;
@@ -18,12 +20,15 @@ mod questions;
 mod saving;
 mod scale;
 mod settings;
+mod settings_pages;
 mod shortcuts;
+mod skills;
 mod terminal_ends;
 mod terminal_fit;
 mod terminal_many;
 mod terminal_selection;
 mod text_menu;
+mod usage;
 mod wallpaper;
 mod windows;
 
@@ -73,10 +78,26 @@ impl App {
         device: &[(&str, &str)],
     ) -> Self {
         let mut app = Self::launch(name, files, script, device, true);
-        app.wait_for("the workspace window", |app| {
+        app.wait_workspace();
+        app
+    }
+
+    /// Lets `prepare` change the fixture folder and the engine's command, or
+    /// replace it with another program that says when it is ready.
+    fn start_prepared(
+        name: &'static str,
+        script: Option<&str>,
+        prepare: impl FnOnce(&Path, &mut Command),
+    ) -> Self {
+        let mut app = Self::launch_prepared(name, &[], script, &[], true, prepare);
+        app.wait_workspace();
+        app
+    }
+
+    fn wait_workspace(&mut self) {
+        self.wait_for("the workspace window", |app| {
             app.find("AXGroup", "Open a surface")
         });
-        app
     }
 
     /// Starts the app with the workspace. Without `trusted` it asks first.
@@ -86,6 +107,17 @@ impl App {
         script: Option<&str>,
         device: &[(&str, &str)],
         trusted: bool,
+    ) -> Self {
+        Self::launch_prepared(name, files, script, device, trusted, |_, _| ())
+    }
+
+    fn launch_prepared(
+        name: &'static str,
+        files: &[(&str, &str)],
+        script: Option<&str>,
+        device: &[(&str, &str)],
+        trusted: bool,
+        prepare: impl FnOnce(&Path, &mut Command),
     ) -> Self {
         // Unix socket names need a short root, and the app compares real paths.
         let base = Path::new("/tmp").canonicalize().unwrap();
@@ -139,6 +171,7 @@ impl App {
         if let Some(script) = script {
             serve.args(["--shell-arg=-c", &format!("--shell-arg={script}")]);
         }
+        prepare(root, &mut serve);
         let engine = start_engine(&mut serve);
 
         let (driver, desktop) = start_desktop(root, trusted);

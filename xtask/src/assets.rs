@@ -187,18 +187,12 @@ fn collect_test_declarations(
                                     | "command_t_creates_a_terminal_only_on_the_active_secondary_canvas"
                             )
                             | (
-                                "xtask/tests/phase3_provider_settings.rs",
-                                "mounted_providers_keep_seven_compact_hook_control_groups"
-                            )
-                            | (
                                 "xtask/tests/phase2_desktop_relations.rs",
                                 "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
                             )
                             | (
                                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-                                "mounted_settings_names_the_dialog_and_owns_its_dismiss_button"
-                                    | "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order"
-                                    | "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears"
+                                "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears"
                             )
                     );
                 // These exact file-root tests are selected by test-installed-agents.
@@ -690,10 +684,6 @@ mod tests {
             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
         let additional_native_tests = [
             (
-                "xtask/tests/phase3_provider_settings.rs",
-                "mounted_providers_keep_seven_compact_hook_control_groups",
-            ),
-            (
                 "xtask/tests/phase3_active_canvas_shortcut.rs",
                 "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position",
             ),
@@ -708,14 +698,6 @@ mod tests {
             (
                 "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
                 "signed_development_startup_leaves_the_legacy_usage_queue_untouched",
-            ),
-            (
-                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-                "mounted_settings_names_the_dialog_and_owns_its_dismiss_button",
-            ),
-            (
-                "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-                "mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order",
             ),
             (
                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
