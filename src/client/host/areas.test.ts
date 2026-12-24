@@ -16,8 +16,11 @@ vi.mock('@client/document', () => ({
         if (result.error) return { ok: false, refused: result.error }
         h.doc = result.doc
       }
-      return { ok: true }
+      return { ok: true, opId: { clientId: 'c', counter: h.proposed.length } }
     },
+    pending: [],
+    subscribe: () => () => {},
+    onRefused: () => () => {},
   }),
 }))
 vi.mock('@client/connections', () => ({ clientIdentity: () => ({ device: { name: 'Anna’s Mac' } }) }))
@@ -27,8 +30,8 @@ vi.mock('@kernel/rpc/client', async (importOriginal) => ({
 }))
 
 import { installMockClientUi } from '../../test/clientUi'
-import { registerPanelCloseGuard } from './close'
-import { askRemoveArea, createArea, createNote, mergeSkills, moveArea, notePanels, placeSkill, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from './areas'
+import { fakeWork } from '../../test/clientWorkspace'
+import { askRemoveArea, createArea, createNote, mergeSkills, moveArea, notePanels, placeSkill, removeArea, removeFromCanvas, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from './areas'
 
 const C = 'c'
 const rect = (x: number, y: number, w = 100, h = 100) => ({ origin: { x, y }, size: { width: w, height: h } })
@@ -162,17 +165,40 @@ describe('deleting an area', () => {
 
   it('takes everything in it as one op, once every panel agreed', async () => {
     const { area, outside } = full()
-    const guard = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
-    const stop = registerPanelCloseGuard('terminal', guard)
+    const work = fakeWork(['in'], 'cancel')
     installMockClientUi({ confirmRemoveArea: vi.fn().mockResolvedValue('contents') })
     // A running agent that should stay keeps the area and the rest with it.
     expect(await askRemoveArea('ws', C, area)).toBe(false)
     expect(h.proposed).toEqual([])
+    work.ask = async () => 'discard'
     expect(await askRemoveArea('ws', C, area)).toBe(true)
-    expect(guard).toHaveBeenLastCalledWith(expect.objectContaining({ record: expect.objectContaining({ id: 'in' }) }))
     expect(h.proposed).toHaveLength(1)
     const canvas = h.doc.canvases[C]
     expect([Object.keys(canvas.nodes), canvas.areas, Object.keys(canvas.notes), canvas.skills, h.doc.relations]).toEqual([['n2'], {}, [outside], {}, {}])
-    stop()
+    work.stop()
   })
+})
+
+it('takes a selection of panels and items off as one undo step, and nothing when a panel says no', async () => {
+  const area = createArea('ws', C, { x: 0, y: 0 })!
+  const held = createNote('ws', C, { x: 400, y: 400 })!
+  const note = createNote('ws', C, { x: 5000, y: 5000 })!
+  const confirmRemoveArea = vi.fn()
+  installMockClientUi({ confirmRemoveArea })
+  const things = { nodes: ['n1'], items: [{ kind: 'area', id: area }, { kind: 'note', id: note }] as const }
+  const work = fakeWork(Object.keys(h.doc.panels), 'cancel')
+  try {
+    h.proposed = []
+    expect(await removeFromCanvas('ws', C, things)).toBe(false)
+    expect(h.proposed).toEqual([])
+    work.ask = async () => 'discard'
+    expect(await removeFromCanvas('ws', C, things)).toBe(true)
+    expect(h.proposed).toHaveLength(1)
+    const { nodes, areas, notes } = h.doc.canvases[C]
+    expect(nodes.n1).toBeUndefined()
+    expect(areas).toEqual({})
+    // What was not selected stays, also when its area goes.
+    expect(Object.keys(notes)).toEqual([held])
+    expect(confirmRemoveArea).not.toHaveBeenCalled()
+  } finally { work.stop() }
 })

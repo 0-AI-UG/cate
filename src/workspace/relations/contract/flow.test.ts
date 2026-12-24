@@ -85,11 +85,13 @@ describe('context flow', () => {
     expect(given(rel('k1', 'a1.in'), rel('a1.in', 't1'), rel('k2', 't1'))).toEqual([['skill:k1:docx', false, true], ['skill:k1:xlsx', false, true], ['skill:k2:pdf', true, false]])
   })
 
-  it('lights up the lines to and from a selected panel, through ports', () => {
+  it('lights up the lines to and from a selected panel or item, through ports', () => {
     const relations = [rel('e2', 'a1.in'), rel('a1.in', 't1'), rel('t1', 't2'), rel('t2', 't3')]
-    const lit = relationHighlight(['t1'], relations)
-    expect([...lit.panelIds]).toEqual(['e2', 't2'])
+    const lit = relationHighlight([end('t1')], relations)
+    expect(lit.ends.map(({ id }) => id)).toEqual(['e2', 't2'])
     expect([...lit.relationIds]).toEqual(['a1.in-t1', 'e2-a1.in', 't1-t2'])
+    expect(relationHighlight([end('n1')], [rel('n1', 'a1.in'), ...relations]).ends).toEqual([end('t1')])
+    expect(relationHighlight([end('t1')], [rel('n1', 't1')]).ends).toEqual([end('n1')])
   })
 })
 

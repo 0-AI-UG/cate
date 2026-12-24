@@ -142,6 +142,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     build: RUNTIME_BUILD,
     panels: PANEL_DEFINITIONS,
     capabilities: RUNTIME_CAPABILITIES,
+    onSurfaceRequest: () => api.window.keepDrawing(),
   })
   const { identity, connections, workspaces, runtimeUpdates } = core
   stops.push(api.app.onAttention(setClientAttentive))

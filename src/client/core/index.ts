@@ -34,6 +34,9 @@ export interface ClientCoreOptions {
   panels: readonly AnyPanelDefinition[]
   /** `RUNTIME_CAPABILITIES`. */
   capabilities: readonly AnyCapability[]
+  /** Before each page operation this client runs: a view may have to mount
+   *  and draw while nobody sees it. */
+  onSurfaceRequest?: () => void
 }
 
 export interface ClientCore {
@@ -65,7 +68,7 @@ export async function startClientCore(options: ClientCoreOptions): Promise<Clien
     attachDocuments(connections, views, options.windowId),
   ]
   stops.push(attachSessions(connections))
-  stops.push(serveSurfaces(connections))
+  stops.push(serveSurfaces(connections, options.onSurfaceRequest))
   const workspaces = new WorkspaceList({ store: options.deviceStore, connections })
   await workspaces.load()
   stops.push(nameJoinedWorkspaces(workspaces, connections))

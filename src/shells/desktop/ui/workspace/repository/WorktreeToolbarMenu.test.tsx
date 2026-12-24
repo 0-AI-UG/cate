@@ -1,3 +1,4 @@
+import type { WorktreeLosses } from '@workspace/repository/client'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installMockClientUi } from '../../../../../test/clientUi'
@@ -153,13 +154,14 @@ it('blocks panel launches and metadata edits while deletion is pending', async (
   const ui = installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue('delete') })
   ui.confirm.mockResolvedValue(true)
   rt.vcs.worktreeStatus.mockResolvedValue({ ...clean, branch: 'a' })
-  let finish!: (allowed: boolean) => void
-  const host = fakeHost({ prepareWorktreeClose: vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve })), worktrees: [{ id: 'a', path: '/repo/.cate/worktrees/a', color: 'cyan', label: 'Feature A', status: 'ready' }] })
+  let finish!: () => void
+  const worktreeLosses = vi.fn(() => new Promise<WorktreeLosses>((resolve) => { finish = () => resolve({ count: 0, lost: null, discard: [] }) }))
+  const host = fakeHost({ worktreeLosses, worktrees: [{ id: 'a', path: '/repo/.cate/worktrees/a', color: 'cyan', label: 'Feature A', status: 'ready' }] })
   await m.render(<ActionBar><WorktreeToolbarMenu canvasPanelId="canvas" renderTrigger={trigger} /></ActionBar>, host)
   await act(async () => m.button('Parallel worktrees').click())
   await clickRow('Feature A')
   await act(async () => worktreeRow('Feature A').querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click())
-  // The selected row stays visible while an unsaved-panel guard is pending.
+  // The selected row stays visible while its panels are asked about their work.
   const row = worktreeRow('Feature A')
   const launch = row.querySelector<HTMLElement>('[aria-label="Terminal"]')!
   expect(launch.getAttribute('aria-disabled')).toBe('true')
@@ -168,7 +170,7 @@ it('blocks panel launches and metadata edits while deletion is pending', async (
   expect(host.launchInWorktree).not.toHaveBeenCalled()
   await act(async () => row.querySelector('span')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
   expect(row.querySelector('input')).toBeNull()
-  await act(async () => finish(true))
+  await act(async () => finish())
   expect(row.querySelector('[aria-label="Terminal"]')!.getAttribute('aria-disabled')).toBe('false')
 })
 

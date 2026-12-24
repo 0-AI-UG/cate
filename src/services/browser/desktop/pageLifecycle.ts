@@ -8,9 +8,21 @@ import type { WebContents } from 'electron'
  *  turns hidden: parked or in a minimized window it keeps drawing every frame. */
 export const AUTOMATION_IDLE_MS = 2 * 60_000
 
+const idleTimers = new WeakMap<WebContents, ReturnType<typeof setTimeout>>()
+
+/** Runs `contents` at full speed, out of sight too, until AUTOMATION_IDLE_MS
+ *  after the last call. */
+export function runUnthrottled(contents: WebContents): void {
+  contents.setBackgroundThrottling(false)
+  clearTimeout(idleTimers.get(contents))
+  idleTimers.set(contents, setTimeout(() => {
+    idleTimers.delete(contents)
+    if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
+  }, AUTOMATION_IDLE_MS))
+}
+
 export function createPageLifecycle(deps: { busy(id: number): boolean }) {
   const automated = new WeakSet<WebContents>()
-  const idleTimers = new WeakMap<WebContents, ReturnType<typeof setTimeout>>()
   const dirty = new WeakSet<WebContents>()
   const watched = new WeakSet<WebContents>()
   const watch = (page: WebContents) => {
@@ -27,12 +39,7 @@ export function createPageLifecycle(deps: { busy(id: number): boolean }) {
      *  idle for AUTOMATION_IDLE_MS, and is never discarded. */
     protect(page: WebContents) {
       automated.add(page)
-      page.setBackgroundThrottling(false)
-      clearTimeout(idleTimers.get(page))
-      idleTimers.set(page, setTimeout(() => {
-        idleTimers.delete(page)
-        if (!page.isDestroyed()) page.setBackgroundThrottling(true)
-      }, AUTOMATION_IDLE_MS))
+      runUnthrottled(page)
     },
     async prepareDiscard(page: WebContents): Promise<boolean> {
       const blocked = () => page.isDestroyed() || automated.has(page) || dirty.has(page) || page.isLoading() || page.isCurrentlyAudible() || deps.busy(page.id)

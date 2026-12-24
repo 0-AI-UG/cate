@@ -1,36 +1,81 @@
 // New canvas items from the desktop canvas: areas and notes at the point its
-// menu opened, else in the middle of the view, straight into editing their
-// text; skills where they are dropped.
+// menu opened, else where the person places them, as a panel, straight into
+// editing their text; skills where they are dropped.
 
-import { createArea, createNote, placeSkill } from '@client/host'
+import { createAreaAt, createNote, placeSkill } from '@client/host'
 import { documentStoreFor } from '@client/document'
 import { ensureSkill, type PickedSkill } from '@workspace/skills/client'
-import { CANVAS_GRID_SIZE, nudgeToFree, originCentredOn, rectsOverlap, viewToCanvas, type Point, type Size } from '@workspace/canvas/contract'
-import { AREA_SIZE, canvasNodeOf, canvasSpace, findArea, NOTE_SIZE, SKILL_SIZE, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
+import { snapToGrid, type Point } from '@workspace/canvas/contract'
+import { growthChanges, newAreaRect, SKILL_SIZE, spotFor, type CanvasItemKind, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
 import type { CanvasViewStore } from '../store'
-import { useItemGesture } from './gesture'
+import { canvasSetting } from '../settings'
+import { selectionSize, type SelectionState } from '../selection'
+import { editItem } from './gesture'
 
-/** The origin that puts a `size` box in the middle of the view. */
-function centredInView(store: CanvasViewStore, size: Size): Point {
-  const { containerSize, zoomLevel, viewportOffset } = store.getState()
-  return originCentredOn(viewToCanvas({ x: containerSize.width / 2, y: containerSize.height / 2 }, zoomLevel, viewportOffset), size)
+/** Screen space kept free on each side of a new item, for its bar above it,
+ *  the tab bar and the canvas toolbar. */
+const SHOW_MARGIN = 96
+
+/** Centres the new, selected item, zooming out as far as it needs to be seen
+ *  whole. Never zooms in. */
+function showNewItem(store: CanvasViewStore): void {
+  const { containerSize, cameraHeading, moveCamera, selectedRects } = store.getState()
+  const [rect] = selectedRects()
+  if (!rect) return
+  const { origin, size } = rect
+  const center = { x: origin.x + size.width / 2, y: origin.y + size.height / 2 }
+  // A canvas not on screen has no size to fit into.
+  if (containerSize.width <= 0 || containerSize.height <= 0) { moveCamera({ center }); return }
+  const fit = Math.min((containerSize.width - 2 * SHOW_MARGIN) / size.width, (containerSize.height - 2 * SHOW_MARGIN) / size.height)
+  moveCamera({ center, zoom: Math.min(cameraHeading().zoom, fit) })
 }
 
-/** Adds a note, clear of what is there unless at a point; returns its id. */
-export function addCanvasNote(workspaceId: string, canvasId: string, store: CanvasViewStore, point?: Point): string | null {
-  const canvas = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]
-  if (!canvas) return null
-  const id = createNote(workspaceId, canvasId, point ?? nudgeToFree(canvasSpace(canvas), NOTE_SIZE, centredInView(store, NOTE_SIZE)))
-  if (id) useItemGesture.getState().setEditing({ kind: 'note', id })
-  return id
+/** Places an item through the canvas's placement (straight to its best spot
+ *  with the picker off), then selects it and edits its text. */
+function placeItem(store: CanvasViewStore, kind: CanvasItemKind, create: (point: Point) => string | null, point?: Point): void {
+  const place = (at: Point): string | null => {
+    const id = create(at)
+    if (id) {
+      store.getState().selectItem({ kind, id })
+      editItem({ kind, id })
+    }
+    return id
+  }
+  if (point) {
+    // A note opens under the pointer; an area is larger than most views.
+    if (place(snapToGrid(point)) && kind === 'area') showNewItem(store)
+    return
+  }
+  store.getState().beginPlacement({
+    subject: { kind },
+    availability: 'new',
+    existing: [],
+    pick: canvasSetting('placementPicker'),
+    place: (at) => {
+      const id = place(at)
+      if (id) showNewItem(store)
+      return id
+    },
+    onCancelled: () => {},
+  })
 }
 
-/** Adds an area around the selected nodes, else at the point; returns its id. */
-export function addCanvasArea(workspaceId: string, canvasId: string, store: CanvasViewStore, point?: Point): string | null {
-  const selection = store.getState().selection
-  const id = createArea(workspaceId, canvasId, point ?? centredInView(store, AREA_SIZE), selection)
-  if (id) useItemGesture.getState().setEditing({ kind: 'area', id })
-  return id
+/** Adds a note at the point, else where the person places it. */
+export function addCanvasNote(workspaceId: string, canvasId: string, store: CanvasViewStore, point?: Point): void {
+  placeItem(store, 'note', (at) => createNote(workspaceId, canvasId, at), point)
+}
+
+/** Whether a new area goes around what is selected: panels, or several items.
+ *  One item alone is what the area is placed beside. */
+export const areaGoesAround = (s: Pick<SelectionState, 'selection' | 'selectedItems'>): boolean => s.selection.length > 0 || selectionSize(s) > 1
+
+/** Adds an area around what is selected, else at the point, else where the
+ *  person places it. */
+export function addCanvasArea(workspaceId: string, canvasId: string, store: CanvasViewStore, point?: Point): void {
+  const state = store.getState()
+  const around = areaGoesAround(state) ? state.selectedRects() : []
+  // Around things, the point says nothing.
+  placeItem(store, 'area', (at) => createAreaAt(workspaceId, canvasId, newAreaRect(at, around)), around.length > 0 ? { x: 0, y: 0 } : point)
 }
 
 /** Puts a skill on the canvas where it was dropped, installing it first if
@@ -44,15 +89,6 @@ export function dropCanvasSkill(workspaceId: string, canvasId: string, skill: Pi
   const to = at.end
   if (!to) return placeSkill(workspaceId, canvasId, skill.name, { point: at.point }, from)
   if (to.kind === 'skill') return placeSkill(workspaceId, canvasId, skill.name, { into: to.id }, from)
-  const beside = to.kind === 'panel' ? canvasNodeOf(doc, to.id)?.node.rect : to.kind === 'area' ? findArea(doc, to.id)?.area.rect : undefined
-  if (!beside) return false
-  const gap = 3 * CANVAS_GRID_SIZE
-  // Context flows out of an area from what is inside it, else in from the left.
-  let point = to.kind === 'area' && to.port === 'out'
-    ? { x: beside.origin.x + beside.size.width - SKILL_SIZE.width - gap, y: beside.origin.y + gap }
-    : { x: beside.origin.x - SKILL_SIZE.width - gap, y: beside.origin.y }
-  const { nodes, solids } = canvasSpace(canvas)
-  const taken = [...Object.values(nodes).map((node) => node.rect), ...solids]
-  while (taken.some((rect) => rectsOverlap(rect, { origin: point, size: SKILL_SIZE }))) point = { x: point.x, y: point.y + SKILL_SIZE.height + CANVAS_GRID_SIZE }
-  return placeSkill(workspaceId, canvasId, skill.name, { point, to }, from)
+  const spot = spotFor(doc, canvas, { kind: 'skill' }, SKILL_SIZE, [to])
+  return placeSkill(workspaceId, canvasId, skill.name, { point: spot.point, to, room: growthChanges(canvas, spot.grows) }, from)
 }

@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAIN_WINDOW } from '@workspace/document/contract'
 import type { Rect } from '@workspace/canvas/contract'
 import { installMockClientUi } from '../../../../../../test/clientUi'
-import { registerPanelCloseGuard } from '@client/host'
-import { add, attachTestWorkspace, buildDocument, type TestWorkspace } from '../../../../../../test/clientWorkspace'
+import { add, attachTestWorkspace, buildDocument, fakeWork, type TestWorkspace } from '../../../../../../test/clientWorkspace'
 import { clampToScreens } from './bounds'
 import { closeDetachedWindow } from './closeWindow'
 import { detachedWindows, panelWindowIndex, panelsByWindow, windowTitle } from './panelIndex'
@@ -98,17 +97,18 @@ describe('syncDetachedWindows', () => {
 })
 
 describe('closeDetachedWindow', () => {
-  it('asks first, runs the panels close guards, then sends closeWindow', async () => {
+  it('asks once, with the work in it, then sends closeWindow with the work it drops', async () => {
     ws = attachTestWorkspace('w', fixture())
-    const ui = installMockClientUi({ confirm: vi.fn().mockResolvedValue(true) })
-    const guard = vi.fn().mockResolvedValue(true)
-    const stop = registerPanelCloseGuard('terminal', guard)
+    const work = fakeWork(['d2'])
+    const ui = installMockClientUi({ confirmCloseWork: vi.fn(async () => 'discard' as const) })
+    const propose = vi.spyOn(ws.document, 'propose')
     expect(await closeDetachedWindow('w', 'W1')).toBe(true)
-    expect(ui.confirm).toHaveBeenCalledWith('Close this window and its 2 panels?')
-    expect(guard).toHaveBeenCalledTimes(2)
+    expect(ui.confirmCloseWork.mock.calls).toEqual([[{ message: 'Close this window and its 2 panels?', detail: 'Open work: 1 busy terminal.', canSave: false }]])
+    expect(ui.confirm).not.toHaveBeenCalled()
+    expect(propose).toHaveBeenCalledWith({ kind: 'closeWindow', windowId: 'W1', discard: ['d2'] })
     expect(ws.confirmed().windows.W1).toBeUndefined()
     expect(ws.confirmed().panels.d1).toBeUndefined()
-    stop()
+    work.stop()
   })
 
   it('keeps the window when the user declines', async () => {

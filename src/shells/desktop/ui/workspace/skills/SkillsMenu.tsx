@@ -1,4 +1,4 @@
-// The canvas toolbar's skills menu, the home of skills: the workspace's skills,
+// The skills menu, in the canvas toolbar's popup of canvas items: the workspace's skills,
 // a name a row with the repository it comes from. A row is dragged onto the
 // canvas, the only way one gets there, where a line gives it to an agent.
 // Pointing at a row shows a button that opens its file and its menu (its page,
@@ -6,15 +6,15 @@
 // Below: adding one from the catalog (AddSkillList), in the menu itself, which
 // also has the catalog's repositories. The subscriptions live in the menu's body, mounted only while it is open.
 
-import React, { useEffect, useRef, useState, type ReactNode } from 'react'
-import { FileText, Plus, Puzzle } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { FileText, Plus } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { skillPlacements } from '@workspace/document/contract'
 import {
-  ActionBarFlyout, DRAGGABLE_ROW, DragGrip, IconButton, MENU_ROW, MENU_SEPARATOR, MoreButton, Spinner, menuAnchorOf, showMenu,
-  useActionBarFlyout, useFocusWhileShown, useListNavigation, type ListRowNavProps, type MenuEntry,
+  DRAGGABLE_ROW, DragGrip, IconButton, MENU_ROW, MENU_SEPARATOR, MoreButton, Spinner, menuAnchorOf, showMenu,
+  useFocusWhileShown, useListNavigation, type ListRowNavProps, type MenuEntry,
 } from '../../kernel/interaction'
 import { useRuntime } from '../../kernel/rpc'
 import { skillSourceUrl, type WorkspaceSkill } from '@workspace/skills/contract'
@@ -22,36 +22,17 @@ import { installSkill, pickedFromWorkspace, type PickedSkill } from '@workspace/
 import { AddSkillList } from './AddSkillList'
 import { useWorkspaceSkills } from './useWorkspaceSkills'
 
-export interface SkillsToolbarMenuProps {
+export interface SkillsMenuProps {
   workspaceId: string
   /** Starts dragging a skill out of the menu. */
   onDragSkill: (e: React.MouseEvent, skill: PickedSkill) => void
   /** Opens a skill's file on the toolbar's canvas. */
   onOpenFile: (path: string) => void
-  /** Draws the toolbar button (client layout owns the toolbar chrome). */
-  renderTrigger: (props: { onClick: () => void; active: boolean; icon: ReactNode }) => ReactNode
-}
-
-/** Goes inside an `ActionBar`. */
-export function SkillsToolbarMenu({ workspaceId, onDragSkill, onOpenFile, renderTrigger }: SkillsToolbarMenuProps): JSX.Element {
-  const flyout = useActionBarFlyout()
-  return (
-    <>
-      {/* Pressing the button keeps the focus, and so the digits, in the open list. */}
-      <div {...flyout.trigger} className="flex" onMouseDown={(e) => { if (flyout.open) e.preventDefault() }}>
-        {renderTrigger({ onClick: flyout.show, active: flyout.open, icon: <Puzzle size={16} /> })}
-      </div>
-      <ActionBarFlyout flyout={flyout} width={236}>
-        <SkillsMenu workspaceId={workspaceId} onDragSkill={onDragSkill} onPin={flyout.pin} onOpenFile={(path) => { flyout.close(); onOpenFile(path) }} />
-      </ActionBarFlyout>
-    </>
-  )
-}
-
-function SkillsMenu({ workspaceId, onDragSkill, onOpenFile, onPin }: Pick<SkillsToolbarMenuProps, 'workspaceId' | 'onDragSkill' | 'onOpenFile'> & {
   /** Whether the menu should stay open until it is dismissed. */
   onPin: (on: boolean) => void
-}): JSX.Element {
+}
+
+export function SkillsMenu({ workspaceId, onDragSkill, onOpenFile, onPin }: SkillsMenuProps): JSX.Element {
   const [adding, setAdding] = useState(false)
   // Adding one pins the menu: leaving it no longer closes it.
   const showAdding = (on: boolean) => { onPin(on); setAdding(on) }
@@ -88,7 +69,7 @@ function uninstallQuestion(workspaceId: string, name: string): string {
 function SkillList({ workspaceId, skills, onDragSkill, onOpenFile, onAdd }: {
   workspaceId: string
   skills: WorkspaceSkill[]
-  onDragSkill: SkillsToolbarMenuProps['onDragSkill']
+  onDragSkill: SkillsMenuProps['onDragSkill']
   onOpenFile: (path: string) => void
   onAdd: () => void
 }): JSX.Element {
@@ -168,7 +149,7 @@ function SkillRow({ skill, nav, menuOpen, onLeave, onMenu, onDragSkill, onOpenFi
   onLeave: () => void
   /** Opens its menu under `anchor`, else at the pointer. */
   onMenu: (anchor?: MenuAnchor) => void
-  onDragSkill: SkillsToolbarMenuProps['onDragSkill']
+  onDragSkill: SkillsMenuProps['onDragSkill']
   onOpenFile: (path: string) => void
 }): JSX.Element {
   const { title, description, state } = skill

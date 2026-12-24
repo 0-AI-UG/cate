@@ -84,26 +84,23 @@ export interface RelationPatch {
   waypoint?: Point | null
 }
 
-/** null clears an optional field. */
-export interface AreaPatch {
+/** What can change on an item of any kind. null clears an optional field. */
+export interface CanvasItemPatch {
   rect?: Rect
-  title?: string
   color?: string | null
+}
+
+export interface AreaPatch extends CanvasItemPatch {
+  title?: string
   worktreeId?: WorktreeId | null
 }
 
-/** null clears an optional field. */
-export interface NotePatch {
-  rect?: Rect
+export interface NotePatch extends CanvasItemPatch {
   text?: string
-  color?: string | null
 }
 
-/** null clears an optional field. */
-export interface SkillPatch {
-  rect?: Rect
+export interface SkillPatch extends CanvasItemPatch {
   names?: string[]
-  color?: string | null
 }
 
 export type DocChange =

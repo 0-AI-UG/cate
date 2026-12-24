@@ -45,6 +45,7 @@ import {
   sessionCapabilityImpl,
   type OpContext,
   type OpHandlers,
+  type PanelSessionClass,
   type SessionHost,
   type SessionKit,
 } from './index'
@@ -191,13 +192,13 @@ interface World {
   dispose(): void
 }
 
-function world(opts: { document?: DocumentService } = {}): World {
+function world(opts: { document?: DocumentService; terminal?: unknown; browser?: unknown } = {}): World {
   const lifecycle = createLifecycleBus()
   const document = opts.document ?? createDocumentService({ file: path.join(dir, 'document.json'), debounceMs: 60_000 })
   const presence = createPresence({ lifecycle })
   const registry = createPanelRegistry([
-    { definition: terminalDef, session: CounterSession },
-    { definition: browserDef, session: PageSession },
+    { definition: terminalDef, session: (opts.terminal ?? CounterSession) as PanelSessionClass },
+    { definition: browserDef, session: (opts.browser ?? PageSession) as PanelSessionClass },
     { definition: canvasDef },
     { definition: surfaceDef },
   ])
@@ -378,6 +379,41 @@ describe('session host lifecycle', () => {
     await second.host.restore()
     expect(log).toEqual(['construct t1', 'start t1'])
     expect(second.host.session('t1')?.snapshot()).toEqual({ count: 5, dirty: false })
+    second.dispose()
+  })
+
+  it('restores without waiting for a session that starts in the background, but for every other one', async () => {
+    const docFile = path.join(dir, 'document.json')
+    const first = world({ document: createDocumentService({ file: docFile, debounceMs: 60_000 }) })
+    first.document.apply(addTo('t1'))
+    first.document.apply(addTo('b1', 'browser'))
+    first.dispose()
+
+    const finish = new Map<string, () => void>()
+    class SlowSession extends PanelSession {
+      constructor(kit: SessionKit, r: PanelRecord) { super(kit, r, {}) }
+      override start() { return new Promise<void>((resolve) => { finish.set(this.panelId, resolve) }) }
+    }
+    class BackgroundSession extends SlowSession { override readonly startsInBackground = true }
+    const second = world({
+      document: createDocumentService({ file: docFile, debounceMs: 60_000 }),
+      terminal: BackgroundSession, browser: SlowSession,
+    })
+    let restored = false
+    const restoring = second.host.restore().then(() => { restored = true })
+    await vi.waitFor(() => expect([...finish.keys()].sort()).toEqual(['b1', 't1']))
+    await tick()
+    expect(restored).toBe(false)
+    finish.get('b1')!()
+    await restoring
+
+    // What needs the panel itself still waits for it.
+    let started = false
+    const start = second.host.started('t1').then(() => { started = true })
+    await tick()
+    expect(started).toBe(false)
+    finish.get('t1')!()
+    await start
     second.dispose()
   })
 

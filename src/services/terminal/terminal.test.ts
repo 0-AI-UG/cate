@@ -446,10 +446,65 @@ describe('terminal service', () => {
         return counts.filter((name) => name === 'activityScan').length
       }
       expect(await scansOver(10, true)).toBe(10)
-      // Attended but quiet: only the 5 s safety scan.
+      // Attended but quiet, and what runs is not known: only the 5 s safety scan.
       expect(await scansOver(10)).toBe(2)
       attended = false
       expect(await scansOver(10, true)).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops scanning a quiet shell at its prompt but for every 30 s, and looks again at once after input', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const counts: string[] = []
+      let child = false
+      const { service, ptys } = setup({
+        scanner: {
+          tree: async () => ({ nameByPid: new Map([[ptys[0].pid, '-zsh'], [1, 'sleep']]), childrenByPid: new Map(child ? [[ptys[0].pid, [1]]] : []) }),
+          cwd: async () => null,
+          cwds: async () => new Map(),
+        },
+        countPerf: (name) => counts.push(name),
+      })
+      const { id } = await service.spawn({ cols: 80, rows: 24 })
+      service.attach({ id }, { emit: () => {}, bytes: () => true, drain: async () => {}, onInput: () => {}, end: () => {} })
+      const scansOver = async (seconds: number) => {
+        counts.length = 0
+        for (let i = 0; i < seconds; i++) { vi.advanceTimersByTime(1000); await tick() }
+        return counts.filter((name) => name === 'activityScan').length
+      }
+      await scansOver(30)
+      expect(await scansOver(60)).toBe(2)
+      service.write(id, 'sleep 100\r')
+      child = true
+      await scansOver(1)
+      expect(service.busy()).toBe(true)
+      // A program can end or change without a word: back to every 5 s.
+      expect(await scansOver(30)).toBe(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not count a viewer that is off screen as watching', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const counts: string[] = []
+      const { service } = setup({ scanner: { tree: async () => ({ nameByPid: new Map(), childrenByPid: new Map() }), cwd: async () => null }, countPerf: (name) => counts.push(name) })
+      const { id } = await service.spawn({ cols: 80, rows: 24 })
+      let viewer = ''
+      service.attach({ id }, { emit: (event) => { if (event.kind === 'screen') viewer = event.viewer }, bytes: () => true, drain: async () => {}, onInput: () => {}, end: () => {} })
+      const scans = async () => {
+        counts.length = 0
+        for (let i = 0; i < 10; i++) { service.write(id, 'x'); vi.advanceTimersByTime(1000); await tick() }
+        return counts.filter((name) => name === 'activityScan').length
+      }
+      service.show(id, viewer, false)
+      expect(await scans()).toBe(2)
+      service.show(id, viewer, true)
+      expect(await scans()).toBe(10)
     } finally {
       vi.useRealTimers()
     }

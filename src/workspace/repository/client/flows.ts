@@ -6,7 +6,7 @@ import { isRpcError, type RuntimeProxy } from '@kernel/rpc/contract'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { DocChange, PanelId } from '@workspace/document/contract'
 import { boundWorktreeId, toBranchName, worktreeLabel, type JoinedWorktree, type PullRequestItem } from '../contract'
-import type { RepositoryHost } from './host'
+import type { RepositoryHost, WorktreeLosses } from './host'
 import { commitsAtRisk } from './worktrees'
 
 // "Open in Cate" for a pull request: check it out into its own worktree in
@@ -68,7 +68,7 @@ export async function discardWorktree(wt: JoinedWorktree, deps: DiscardWorktreeD
 }
 
 interface DiscardWorktreeDeps {
-  host: Pick<RepositoryHost, 'root' | 'worktreePanelSummary' | 'prepareWorktreeClose'>
+  host: Pick<RepositoryHost, 'root' | 'worktreeLosses'>
   runtime: Pick<RuntimeProxy, 'vcs' | 'file'>
   setError(message: string | null): void
   setBusy?(worktreeId: string | null): void
@@ -103,11 +103,17 @@ export async function discardWorktrees(
       ? await runtime.vcs.prStatus({ path: wt.path, branch: wt.prNumber ? String(wt.prNumber) : wt.branch }).catch(() => null)
       : null
     const lost = status ? commitsAtRisk(status, pr) : 0
-    const panels = host.worktreePanelSummary(wt.id)
+    let panels: WorktreeLosses
+    try {
+      panels = await host.worktreeLosses(wt.id)
+    } catch (err: unknown) {
+      setError(`Couldn’t check the panels of “${label}”: ${errorMessage(err, 'Nothing was removed.')}`)
+      return []
+    }
     const warning =
       (panels.count ? `\nIts ${panels.count} open ${panels.count === 1 ? 'panel' : 'panels'} will be closed.` : '') +
       (dirty ? '\nWARNING: uncommitted changes here will be lost.' : '') +
-      (panels.hasDirtyEditor ? '\nWARNING: an editor has unsaved changes.' : '') +
+      (panels.lost ? `\nWARNING: ${panels.lost} will be lost.` : '') +
       (lost === null ? '\nWARNING: its commits could not be checked. Unpublished ones will be lost.'
         : lost > 0 ? `\nWARNING: ${lost} unpublished commit(s) will be lost.` : '') +
       (missing ? '\nThe worktree folder is missing. Its saved entry will be cleaned up.' : '') +
@@ -118,16 +124,12 @@ export async function discardWorktrees(
     ? `Discard “${checked[0].label}”?\n\nThis deletes the parallel branch and everything in it.\n` + checked[0].warning
     : `Delete ${checked.length} worktrees?\n\nThis deletes their checkouts and branches and closes their panels.\n\n` + checked.map((entry) => `“${entry.label}”${entry.warning}`).join('\n\n')
   if (!(await clientUi().confirm(message))) return []
-  // Resolve all unsaved-panel choices before removing any checkout.
-  for (const { wt } of checked) {
-    if (!(await host.prepareWorktreeClose(wt.id))) return []
-  }
   const removed: string[] = []
   const errors: string[] = []
   for (const { wt, label, dirty, missing, unknown, panels } of checked) {
     setBusy?.(wt.id)
     try {
-      // Saving during the close guards may have changed the checkout.
+      // Work may have gone on in the checkout while the question was open.
       const fresh = missing ? null : await runtime.vcs.worktreeStatus({ path: wt.path }).catch(() => null)
       if (!missing && !unknown && !fresh) {
         // The checkout may have disappeared while the confirmation was open.
@@ -137,7 +139,8 @@ export async function discardWorktrees(
       }
       const result = await runtime.vcs.worktreeRemove({
         worktreeId: wt.id,
-        force: unknown || dirty || !!fresh?.dirty || panels.hasDirtyEditor,
+        force: unknown || dirty || !!fresh?.dirty,
+        discard: panels.discard,
       })
       removed.push(wt.id)
       if (result.branchDeleteError && wt.branch) {
@@ -272,33 +275,33 @@ export async function mergeWorktree(
   }
 }
 
+type OrphanDeps = Omit<WorktreeFlowDeps, 'setBusy'> & { host: Pick<RepositoryHost, 'worktreeLosses'> }
+
+/** The panels of `worktreeIds` whose work goes with them, once the person
+ *  agreed to lose it; null when they did not. Asks only when there is some. */
+async function agreeToLose(worktreeIds: readonly string[], host: OrphanDeps['host'], question: string): Promise<PanelId[] | null> {
+  const losses = await Promise.all(worktreeIds.map((id) => host.worktreeLosses(id)))
+  const lost = losses.flatMap((loss) => loss.lost ?? [])
+  if (lost.length && !(await clientUi().confirm(`${question}\n\nThis closes its panels. ${lost.join(' and ')} will be lost.`))) return null
+  return losses.flatMap((loss) => loss.discard)
+}
+
 /** Drops the metadata of worktrees whose checkout is gone, with their bound
- *  panels. Asks about every orphan's panels first; one refusal keeps them
- *  all. */
-export async function pruneWorktrees(
-  orphans: JoinedWorktree[],
-  deps: Omit<WorktreeFlowDeps, 'setBusy'> & { host: Pick<RepositoryHost, 'prepareWorktreeClose'> },
-): Promise<void> {
-  const { host, runtime, setError } = deps
+ *  panels. */
+export async function pruneWorktrees(orphans: JoinedWorktree[], { host, runtime, setError }: OrphanDeps): Promise<void> {
   try {
-    for (const orphan of orphans) {
-      if (!(await host.prepareWorktreeClose(orphan.id))) return
-    }
-    await runtime.vcs.worktreePrune()
+    const discard = await agreeToLose(orphans.map((orphan) => orphan.id), host, orphans.length === 1 ? 'Remove the saved entry of 1 missing worktree?' : `Remove the saved entries of ${orphans.length} missing worktrees?`)
+    if (discard) await runtime.vcs.worktreePrune({ discard })
   } catch (err: unknown) {
     setError(`Cleanup failed: ${errorMessage(err, 'No saved entries were removed.')}`)
   }
 }
 
 /** Drops one orphan's metadata and bound panels. */
-export async function removeOrphanWorktree(
-  worktreeId: string,
-  deps: Omit<WorktreeFlowDeps, 'setBusy'> & { host: Pick<RepositoryHost, 'prepareWorktreeClose'> },
-): Promise<void> {
-  const { host, runtime, setError } = deps
-  if (!(await host.prepareWorktreeClose(worktreeId))) return
+export async function removeOrphanWorktree(worktreeId: string, { host, runtime, setError }: OrphanDeps): Promise<void> {
   try {
-    await runtime.vcs.worktreeRemove({ worktreeId, force: true })
+    const discard = await agreeToLose([worktreeId], host, 'Remove this saved entry?')
+    if (discard) await runtime.vcs.worktreeRemove({ worktreeId, force: true, discard })
   } catch (err: unknown) {
     setError(`Couldn’t remove this entry: ${errorMessage(err, 'The operation failed.')}`)
   }

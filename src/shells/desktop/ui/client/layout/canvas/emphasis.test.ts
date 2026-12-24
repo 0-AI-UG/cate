@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { EMPHASIS_ORDER, layeredEmphasisOf, nodeEmphasis } from './emphasis'
+import { EMPHASIS_ORDER, layeredEmphasisOf, strongestEmphasis } from './emphasis'
 import { canMoveNode } from './rules'
 
 describe('node emphasis', () => {
   it('shows the strongest kind that applies', () => {
-    expect(nodeEmphasis({})).toBeNull()
-    expect(nodeEmphasis({ selected: true, connected: true })).toBe('selected')
-    expect(nodeEmphasis({ focused: true, dropTarget: true })).toBe('dropTarget')
-    expect(nodeEmphasis({ worktree: true, peek: true, focused: true })).toBe('worktree')
+    expect(strongestEmphasis({})).toBeNull()
+    expect(strongestEmphasis({ selected: true, connected: true })).toBe('selected')
+    expect(strongestEmphasis({ focused: true, dropTarget: true })).toBe('dropTarget')
+    expect(strongestEmphasis({ worktree: true, peek: true, focused: true })).toBe('worktree')
     expect(EMPHASIS_ORDER[0]).toBe('dropTarget')
   })
 
   it('reads the strongest kind other layers give a node', () => {
     const layers = {
-      connections: { kind: 'connected' as const, nodeIds: ['a', 'b'] },
-      drag: { kind: 'dropTarget' as const, nodeIds: ['b'] },
+      connections: { kind: 'connected' as const, ids: ['a', 'b'] },
+      drag: { kind: 'dropTarget' as const, ids: ['b'] },
     }
     expect(layeredEmphasisOf(layers, 'a')).toBe('connected')
     expect(layeredEmphasisOf(layers, 'b')).toBe('dropTarget')

@@ -1,2 +1,2 @@
-export { SkillsToolbarMenu, type SkillsToolbarMenuProps } from './SkillsToolbarMenu'
+export { SkillsMenu, type SkillsMenuProps } from './SkillsMenu'
 export { useWorkspaceSkills } from './useWorkspaceSkills'

@@ -14,7 +14,6 @@ import { connect } from './actions'
 import { connectToExisting } from './connectPanel'
 import { relationUiHost, useRelationCanvas } from './host'
 import { canConnect } from './rules'
-import { useRelationUi } from './state'
 
 // Distances around a panel are in canvas px, so they grow and shrink with the
 // zoom like the panel itself.
@@ -30,8 +29,9 @@ export interface Rect { left: number; top: number; right: number; bottom: number
 interface DropTarget {
   end: RelationEnd
   rect: Rect
-  /** The node to outline, for a panel. */
-  nodeId?: string
+  /** What the canvas's emphasis knows it by: a panel's node, else its
+   *  `relationEndKey`. */
+  mark: string
 }
 
 interface DragState {
@@ -104,7 +104,7 @@ export function relationTargetAt(accepts: (end: RelationEnd) => boolean, x: numb
     if (x < rect.left - slop || x > rect.right + slop || y < rect.top - slop || y > rect.bottom + slop) continue
     if (!accepts(end)) continue
     const z = end.kind === 'area' ? Infinity : Number(el.style.zIndex) || 0
-    if (!best || z >= best.z) best = { end, rect, z, nodeId: el.dataset.nodeId }
+    if (!best || z >= best.z) best = { end, rect, z, mark: el.dataset.nodeId ?? relationEndKey(end) }
   }
   return best
 }
@@ -116,19 +116,13 @@ export function useConnectionDrag(workspaceId: string, source: RelationEnd, butt
   const accepts = (end: RelationEnd) => canConnect(workspaceId, source, end)
   const canvasApi = useRelationCanvas()
   const dragging = drag !== null
-  // A panel a drop would connect to is outlined by its node; an item or a port
-  // draws it itself.
-  const targetNodeId = drag?.target?.nodeId ?? null
-  const targetKey = drag?.target && !targetNodeId ? relationEndKey(drag.target.end) : null
+  // The canvas marks what a drop would connect to, and that draws it.
+  const mark = drag?.target?.mark ?? null
   useEffect(() => {
     if (!dragging) return
-    canvasApi?.getState().setNodeEmphasis('connection-drag', 'dropTarget', targetNodeId ? [targetNodeId] : [])
-    useRelationUi.setState({ dropTarget: targetKey })
-    return () => {
-      canvasApi?.getState().setNodeEmphasis('connection-drag', 'dropTarget', [])
-      useRelationUi.setState({ dropTarget: null })
-    }
-  }, [canvasApi, dragging, targetKey, targetNodeId])
+    canvasApi?.getState().setEmphasis('connection-drag', 'dropTarget', mark ? [mark] : [])
+    return () => canvasApi?.getState().setEmphasis('connection-drag', 'dropTarget', [])
+  }, [canvasApi, dragging, mark])
 
   const begin = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return

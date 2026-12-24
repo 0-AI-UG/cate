@@ -212,6 +212,17 @@ export function panelConnectionCurvePath(curve: PanelConnectionCurve): string {
 const CURVE_STEPS = 24
 
 /** The point of the curve closest to `point`. */
+/** Points along a curve, close enough together that nothing a panel's size
+ *  lies on it without holding one. */
+export function curvePoints(curve: PanelConnectionCurve): Point[] {
+  let from = curve.start
+  return [from, ...curve.segments.flatMap(({ c1, c2, end }) => {
+    const controls = [from, c1, c2, end]
+    from = end
+    return Array.from({ length: CURVE_STEPS }, (_, step) => bezierPoint(controls, (step + 1) / CURVE_STEPS))
+  })]
+}
+
 export function nearestOnCurve(curve: PanelConnectionCurve, point: Point): Point {
   let nearest = curve.start
   let shortest = Number.POSITIVE_INFINITY

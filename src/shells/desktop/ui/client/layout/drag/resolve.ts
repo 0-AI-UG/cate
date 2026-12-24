@@ -60,14 +60,6 @@ export function resolveDrop(
       ? resolveCanvasHit(cursor, source, grab, ghostSize, panelType, env, snap)
       : null
   }
-  // A group moves only on its own canvas: no dock, no detach, no other canvas
-  // (a canvas-add would move only the anchor and strand the others).
-  const grouped = source.origin.kind === 'canvas-node' && !!source.origin.members?.length
-  if (grouped) {
-    if (!cursor.insideWindow) return null
-    const target = resolveCanvasHit(cursor, source, grab, ghostSize, panelType, env, snap)
-    return target?.kind === 'canvas-reposition' ? target : null
-  }
   if (!cursor.insideWindow) return env.canDetach() ? { kind: 'detach', screen: cursor.screen } : null
   return resolveDockHit(cursor.client, source, panelType, env)
     ?? resolveCanvasHit(cursor, source, grab, ghostSize, panelType, env, snap)

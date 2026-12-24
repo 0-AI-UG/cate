@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { newNodeRect, rect, rectsOverlap } from '@workspace/canvas/contract'
 import { applyOp } from './apply'
-import { areaHoldings, areaOfPanel, areaWorktree, moveAreaChanges } from './areas'
+import { areaHoldings, areaOfPanel, areaWorktree, itemColorKey, moveChanges } from './areas'
 import { applicable, invertOp } from './invert'
 import type { DocChange, OpErrorCode } from './ops'
 import { canvasSpace } from './items'
-import { createDocument, MAIN_WINDOW, type CanvasArea, type CanvasNote, type CanvasSkill, type WorkspaceDocument } from './schema'
+import { createDocument, MAIN_WINDOW, type CanvasArea, type CanvasItem, type CanvasNote, type CanvasSkill, type WorkspaceDocument } from './schema'
 import { validateDocument } from './serialize'
 
 type Doc = WorkspaceDocument
@@ -213,9 +213,21 @@ describe('area membership', () => {
 })
 
 describe('moving an area', () => {
+  it('moves what is selected with it once, though the area holds it too', () => {
+    const doc = ok(canvasDoc(),
+      { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 2000, 1000) },
+      { kind: 'addNote', canvasId: C, note: note('n', 1500, 500) },
+      { kind: 'addNote', canvasId: C, note: note('far', 5000, 500) })
+    const things = { nodes: ['n1', 'gone'], items: [{ kind: 'area', id: 'a' }, { kind: 'note', id: 'n' }, { kind: 'note', id: 'far' }, { kind: 'note', id: 'gone' }] as const }
+    const changes = moveChanges(doc, C, [{ things, by: { x: 10, y: 0 } }])
+    expect(changes).toHaveLength(4)
+    const { nodes, areas, notes } = ok(doc, ...changes).canvases[C]
+    expect([nodes.n1, areas.a, notes.n, notes.far].map((thing) => thing.rect.origin.x)).toEqual([110, 10, 1510, 5010])
+  })
+
   it('undoes for what is left when a held panel was closed since', () => {
     const before = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 2000, 1000) })
-    const move = { kind: 'batch' as const, changes: moveAreaChanges(before, C, 'a', { x: 1000, y: 0 }) }
+    const move = { kind: 'batch' as const, changes: moveChanges(before, C, [{ things: { nodes: [], items: [{ kind: 'area', id: 'a' }] }, by: { x: 1000, y: 0 } }]) }
     const after = ok(before, ...move.changes)
     const now = ok(after, { kind: 'removePanels', ids: ['t2'] })
     const undone = ok(now, ...applicable(now, invertOp(before, move, () => 'x'), after))
@@ -225,7 +237,7 @@ describe('moving an area', () => {
 
   it('undoes onto a node an earlier part of the undo brings back', () => {
     const before = ok(canvasDoc(), { kind: 'addArea', canvasId: C, area: area('a', 0, 0, 2000, 1000) })
-    const op = { kind: 'batch' as const, changes: [...moveAreaChanges(before, C, 'a', { x: 1000, y: 0 }), { kind: 'removePanels' as const, ids: ['t2'] }] }
+    const op = { kind: 'batch' as const, changes: [...moveChanges(before, C, [{ things: { nodes: [], items: [{ kind: 'area', id: 'a' }] }, by: { x: 1000, y: 0 } }]), { kind: 'removePanels' as const, ids: ['t2'] }] }
     const after = ok(before, ...op.changes)
     expect(ok(after, ...applicable(after, invertOp(before, op, () => 'x'), after))).toEqual(before)
   })
@@ -237,7 +249,7 @@ describe('moving an area', () => {
       { kind: 'addNote', canvasId: C, note: note('n', 1500, 500) },
       { kind: 'addNote', canvasId: C, note: note('far', 5000, 500) },
       { kind: 'addSkill', canvasId: C, skill: skill('s', 1000, 600) })
-    const changes = moveAreaChanges(doc, C, 'outer', { x: 10, y: 20 }, (nodeId) => nodeId !== 'n2')
+    const changes = moveChanges(doc, C, [{ things: { nodes: [], items: [{ kind: 'area', id: 'outer' }] }, by: { x: 10, y: 20 } }], (nodeId) => nodeId !== 'n2')
     const moved = ok(doc, ...changes)
     expect(moved.canvases[C].areas.outer.rect).toEqual(rect(10, 20, 2000, 1000))
     expect(moved.canvases[C].areas.inner.rect).toEqual(rect(60, 70, 400, 300))
@@ -246,6 +258,17 @@ describe('moving an area', () => {
     expect(moved.canvases[C].notes.n.rect).toEqual(rect(1510, 520, 100, 100))
     expect(moved.canvases[C].skills.s.rect).toEqual(rect(1010, 620, 240, 40))
     expect(moved.canvases[C].notes.far.rect).toEqual(doc.canvases[C].notes.far.rect)
-    expect(moveAreaChanges(doc, C, 'outer', { x: 0, y: 0 })).toEqual([])
+    expect(moveChanges(doc, C, [{ things: { nodes: [], items: [{ kind: 'area', id: 'outer' }] }, by: { x: 0, y: 0 } }])).toEqual([])
   })
+})
+
+it('every kind of item draws in its own color, but a bound area in its worktree\'s', () => {
+  const rect = { origin: { x: 0, y: 0 }, size: { width: 10, height: 10 } }
+  const worktrees = { w: { id: 'w', path: '/w', color: 'green' } } as unknown as WorkspaceDocument['worktrees']
+  const colorOf = (item: CanvasItem) => itemColorKey({ worktrees }, item)
+  expect(colorOf({ kind: 'note', item: { id: 'n', rect, text: '', color: 'red' } })).toBe('red')
+  expect(colorOf({ kind: 'skill', item: { id: 's', rect, names: ['pdf'], color: 'red' } })).toBe('red')
+  expect(colorOf({ kind: 'area', item: { id: 'a', rect, title: '', color: 'red' } })).toBe('red')
+  expect(colorOf({ kind: 'area', item: { id: 'a', rect, title: '', color: 'red', worktreeId: 'w' } })).toBe('green')
+  expect(colorOf({ kind: 'note', item: { id: 'n', rect, text: '' } })).toBeUndefined()
 })

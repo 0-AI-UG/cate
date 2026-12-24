@@ -18,7 +18,6 @@ import type { LayoutSpot } from '@client/document'
 import type { Point, Rect, Size } from '@workspace/canvas/contract'
 import { canLiveOnCanvas } from '@client/host'
 import type { DragPanel, DragSource, DropTarget } from './types'
-import { groupMemberOffsets } from './geometry'
 
 export interface DropContext {
   newId(): string
@@ -48,14 +47,7 @@ export function dropChanges(
       const canvas = doc.canvases[target.canvasId]
       const node = canvas?.nodes[target.nodeId]
       if (!node) return null
-      const rects = [{ nodeId: node.id, rect: { origin: target.origin, size: node.rect.size } }]
-      // A group moves every member with the anchor's (snapped) origin.
-      for (const { nodeId, offset } of groupMemberOffsets(source)) {
-        const other = canvas.nodes[nodeId]
-        if (!other) continue
-        rects.push({ nodeId, rect: { origin: { x: target.origin.x + offset.x, y: target.origin.y + offset.y }, size: other.rect.size } })
-      }
-      return { changes: [{ kind: 'setNodeRects', canvasId: canvas.id, rects }] }
+      return { changes: [{ kind: 'setNodeRects', canvasId: canvas.id, rects: [{ nodeId: node.id, rect: { origin: target.origin, size: node.rect.size } }] }] }
     }
 
     case 'canvas-add': {

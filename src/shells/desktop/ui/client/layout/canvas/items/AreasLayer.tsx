@@ -1,46 +1,39 @@
-// Canvas areas: each a raised floor behind the nodes with
-// its header along the top. Dragging the header moves the area with what it
-// holds; its edges resize it; the header switches its worktree, and its menu
-// names, colors and removes it. Context flows into it by the port on its left
+// Canvas areas: each a quiet floor behind the nodes, with its header along
+// the top. A click anywhere on its floor selects it (`SelectedItemBar`; the
+// canvas takes that press, so a drag there still draws a selection window), and another
+// on the header renames it. Dragging the header moves the area with what it
+// holds. Its edges resize it; the header switches its worktree,
+// and its menu names, colors and removes it. Context flows into it by the port on its left
 // edge and out by the one on its right. What an area holds is derived from
 // position, so nothing here stores it.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { clientUi } from '@kernel/interaction'
-import type { MenuAnchor } from '@kernel/interaction/contract'
-import { documentStoreFor } from '@client/document'
-import { askRemoveArea, moveArea, updateArea } from '@client/host'
+import { removeCanvasItem, updateArea } from '@client/host'
 import { agentPhase, type AgentPanelStates } from '@services/agents/contract'
-import { areaPortRect, largestFirst } from '@workspace/canvas/contract'
+import { areaPortRect, largestFirst, REGION_HEADER } from '@workspace/canvas/contract'
 import { isReadyWorktree } from '@workspace/repository/contract'
-import { AREA_PORTS, areaColorKey, areaHoldings, areaWorktree, MAX_ITEM_NAME, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
+import { AREA_PORTS, areaHoldings, areaWorktree, MAX_ITEM_NAME, relationEndKey, type AreaPatch, type CanvasArea } from '@workspace/document/contract'
 import { useDocument } from '../../../document'
 import { InlineEditInput } from '../../../../workspace/files'
 import { RelationCanvasProvider, RelationPort } from '../../../../workspace/relations'
-import { showColorMenu, useRepositoryUi, useTheme, useWorktreeColor, useWorktrees, WorktreeSwitch } from '../../../../workspace/repository'
+import { useRepositoryUi, useTheme, useWorktrees, WorktreeSwitch } from '../../../../workspace/repository'
 import { useAgentPanels } from '../../../../services/agents/useAgentPanels'
-import { MoreButton, Tooltip } from '../../../../kernel/interaction'
+import { Tooltip } from '../../../../kernel/interaction'
 import { NodeResizeOverlay } from '../NodeResizeOverlay'
-import { useCanvasViewStore } from '../context'
-import { canMoveNode } from '../rules'
-import { endEditing, itemKey, pressesItem, startItemMove, startItemResize, useItemEditing, useItemGesture, useItemMenu, useLiveItemRect } from './gesture'
-import { openAreaChanges } from '@panels/review/client'
+import { useCanvasView, useCanvasViewStore } from '../context'
+import { emphasisShadow, layeredEmphasisOf } from '../emphasis'
+import { useCanvasItem, useItemColor, useItemContextMenu, type CanvasItemProps } from './CanvasItem'
+import { editItem, endEditing } from './gesture'
+import { reviewArea } from './itemActions'
 
-/** Fits the room a new area leaves around its nodes (`newAreaRect`). */
-const AREA_HEADER_HEIGHT = 36
-const AREA_CORNER_RADIUS = 16
+const AREA_CORNER_RADIUS = 12
 const PORT_LABELS = {
   in: 'Context into this area. Drag to or from it to connect',
   out: 'Context out of this area. Drag to or from it to connect',
 }
 const AREA_MIN = { width: 240, height: 160 }
 
-interface LayerProps {
-  workspaceId: string
-  canvasId: string
-}
-
-export function AreasLayer({ workspaceId, canvasId }: LayerProps): React.ReactElement | null {
+export function AreasLayer({ workspaceId, canvasId }: CanvasItemProps): React.ReactElement | null {
   const areas = useDocument(workspaceId, (d) => d.canvases[canvasId]?.areas)
   // Larger areas first, so a nested area draws (and takes presses) on top.
   const ordered = useMemo(() => largestFirst(Object.values(areas ?? {})), [areas])
@@ -60,7 +53,7 @@ const sameStats = (a: AreaStats, b: AreaStats) =>
   a.running === b.running && a.waiting === b.waiting && a.additions === b.additions && a.deletions === b.deletions
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
-function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasArea; z: number }): React.ReactElement {
+function Area({ workspaceId, canvasId, area, z }: CanvasItemProps & { area: CanvasArea; z: number }): React.ReactElement {
   const store = useCanvasViewStore()
   const theme = useTheme()
   const boundId = useDocument(workspaceId, (d) => areaWorktree(d, area))
@@ -79,87 +72,53 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
     return out
   }, [panels]), sameStats)
 
-  const rect = useLiveItemRect(canvasId, 'area', area.id, area.rect)
-  const editing = useItemEditing('area', area.id)
+  const { rect, emphasis, editing, handlers, startResize } = useCanvasItem({ workspaceId, canvasId, kind: 'area', item: area })
+
+  const targetedPort = useCanvasView((s) =>
+    AREA_PORTS.find((port) => layeredEmphasisOf(s.emphasis, relationEndKey({ kind: 'area', id: area.id, port })) === 'dropTarget'))
 
   // A worktree highlighted in the switch's menu tints the area while it is.
   const [previewId, setPreviewId] = useState<string | null>(null)
-  const color = useWorktreeColor(useDocument(workspaceId, (d) => areaColorKey(d, previewId ? { ...area, worktreeId: previewId } : area)))
+  const color = useItemColor(workspaceId, { kind: 'area', item: previewId ? { ...area, worktreeId: previewId } : area })
 
   const patch = useCallback((next: AreaPatch) => { updateArea(workspaceId, canvasId, area.id, next) }, [workspaceId, canvasId, area.id])
+  const openChanges = useCallback(() => reviewArea(workspaceId, area.id), [workspaceId, area.id])
 
-  const startMove = useCallback((e: React.MouseEvent) => {
-    if (!pressesItem(e)) return
-    const doc = documentStoreFor(workspaceId)?.getSnapshot()
-    if (!doc) return
-    const held = areaHoldings(doc, canvasId, area.id)
-    const view = store.getState()
-    const nodes = held.nodes.filter((id) => canMoveNode(view.nodes[id]))
-    const items = new Set([itemKey('area', area.id), ...held.items.map(({ kind, item }) => itemKey(kind, item.id))])
-    startItemMove(e, store, { canvasId, origin: area.rect.origin, items }, (by) => {
-      if (by) moveArea(workspaceId, canvasId, area.id, by, (id) => canMoveNode(store.getState().nodes[id]))
-      store.getState().clearPreview()
-    }, (by) => {
-      store.getState().previewRects(nodes.map((id) => {
-        const r = doc.canvases[canvasId].nodes[id].rect
-        return { nodeId: id, rect: { origin: { x: r.origin.x + by.x, y: r.origin.y + by.y }, size: r.size } }
-      }))
-    })
-  }, [workspaceId, canvasId, area.id, area.rect, store])
-
-  const openChanges = useCallback(() => {
-    if (!openAreaChanges(workspaceId, area.id)) clientUi().showError('Could not open the changes in this area')
-  }, [workspaceId, area.id])
-
-  // The header's menu: shown on a right click (the canvas sends
-  // `useItemMenu`) and from its "⋯" button.
-  const [menuOpen, setMenuOpen] = useState(false)
-  const showAreaMenu = useCallback(async (anchor?: MenuAnchor) => {
-    setMenuOpen(true)
-    const picked = await showColorMenu((swatches) => [
+  const headerRef = useItemContextMenu({
+    workspaceId, canvasId, item: { kind: 'area', item: area }, label: 'Area menu', removeLabel: 'Delete Area…',
+    rows: () => [
       { id: 'rename', label: 'Rename' },
       { id: 'review', label: 'Review Changes', enabled: panels.length > 0 || !!boundId },
-      { type: 'separator' },
-      // A bound area draws in its worktree's color.
-      ...(boundId ? [] : [swatches, { type: 'separator' as const }]),
-      { id: 'remove', label: 'Delete Area…' },
-    ], { label: 'Area menu', anchor, color: area.color, onColor: (color) => patch({ color }), clearable: true })
-    setMenuOpen(false)
-    if (!picked) return
-    if (picked === 'rename') useItemGesture.getState().setEditing({ kind: 'area', id: area.id })
-    else if (picked === 'review') openChanges()
-    else if (picked === 'remove') void askRemoveArea(workspaceId, canvasId, area.id)
-  }, [panels.length, boundId, area.color, area.id, workspaceId, canvasId, patch, openChanges])
-
-  const headerRef = useItemMenu<HTMLDivElement>(showAreaMenu)
+    ],
+    onPick: (picked) => { if (picked === 'rename') editItem({ kind: 'area', id: area.id }); else openChanges() },
+    onRemove: () => removeCanvasItem(workspaceId, canvasId, { kind: 'area', id: area.id }),
+  })
 
   return (
     <>
     <div
       data-canvas-area-id={area.id}
+      data-emphasis={emphasis ?? undefined}
       style={{
         position: 'absolute', left: rect.origin.x, top: rect.origin.y, width: rect.size.width, height: rect.size.height, zIndex: 10 + z,
-        border: `var(--hairline) solid ${color ? `color-mix(in srgb, ${color} 60%, transparent)` : 'var(--border-subtle)'}`,
+        border: `var(--hairline) solid color-mix(in srgb, ${color} 30%, transparent)`,
         borderRadius: AREA_CORNER_RADIUS, pointerEvents: 'none',
+        boxShadow: emphasis ? emphasisShadow(emphasis) : undefined,
         // What is behind it shows through.
-        background: color
-          ? `color-mix(in srgb, ${color} 20%, transparent)`
-          : `color-mix(in srgb, color-mix(in srgb, white ${theme.type === 'dark' ? 5 : 20}%, var(--canvas-bg)) 70%, transparent)`,
+        background: `color-mix(in srgb, color-mix(in srgb, ${color} 10%, color-mix(in srgb, white ${theme.type === 'dark' ? 3 : 14}%, var(--canvas-bg))) 70%, transparent)`,
       }}
     >
       <NodeResizeOverlay
-        onResizeStart={(e, edge) => startItemResize(e, edge, store, { canvasId, kind: 'area', id: area.id, rect: area.rect }, AREA_MIN, (next) => patch({ rect: next }))}
+        onResizeStart={(e, edge) => startResize(e, edge, AREA_MIN)}
       />
       <div
         ref={headerRef}
         data-canvas-item="area"
-        onMouseDown={startMove}
-        onDoubleClick={(e) => {
-          if (!(e.target as HTMLElement).closest('button')) useItemGesture.getState().setEditing({ kind: 'area', id: area.id })
-        }}
-        className="flex items-center gap-2.5 overflow-hidden pl-3.5 pr-2 select-none text-[12px]"
-        style={{ height: AREA_HEADER_HEIGHT, cursor: 'grab', pointerEvents: 'auto' }}
+        {...handlers}
+        className="flex items-center gap-2.5 overflow-hidden whitespace-nowrap pl-3.5 pr-3 select-none text-[12px]"
+        style={{ height: REGION_HEADER, cursor: 'grab', pointerEvents: 'auto' }}
       >
+        <span aria-hidden className="h-2 w-2 shrink-0 rounded-[3px]" style={{ backgroundColor: color }} />
         {editing
           ? <AreaTitleInput area={area} onRename={(title) => patch({ title })} />
           : <span className="min-w-0 truncate font-medium text-primary">{area.title || 'Untitled'}</span>}
@@ -179,12 +138,6 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
             </button>
           </Tooltip>
         )}
-        <MoreButton
-          label="Area menu"
-          open={menuOpen}
-          onOpen={(anchor) => void showAreaMenu(anchor)}
-          className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md hover:bg-hover hover:text-primary ${menuOpen ? 'bg-hover text-primary' : 'text-muted'}`}
-        />
       </div>
     </div>
     {/* Above the connections, so a port with lines can still be pressed. */}
@@ -192,7 +145,7 @@ function Area({ workspaceId, canvasId, area, z }: LayerProps & { area: CanvasAre
       {AREA_PORTS.map((port) => {
         const { origin } = areaPortRect(rect, port)
         return (
-          <RelationPort key={port} workspaceId={workspaceId} end={{ kind: 'area', id: area.id, port }} label={PORT_LABELS[port]}
+          <RelationPort key={port} workspaceId={workspaceId} end={{ kind: 'area', id: area.id, port }} label={PORT_LABELS[port]} targeted={port === targetedPort}
             style={{ left: origin.x, top: origin.y, zIndex: 600 }} />
         )
       })}
@@ -228,7 +181,7 @@ function AreaWorktreeSwitch({ boundId, onBind, onPreview }: {
 function AreaTitleInput({ area, onRename }: { area: CanvasArea; onRename: (title: string) => void }): React.ReactElement {
   const [value, setValue] = useState(area.title)
   const ref = useRef<HTMLInputElement>(null)
-  useEffect(() => { ref.current?.focus(); ref.current?.select() }, [])
+  useEffect(() => { ref.current?.focus({ preventScroll: true }); ref.current?.select() }, [])
   return (
     <InlineEditInput
       ref={ref}

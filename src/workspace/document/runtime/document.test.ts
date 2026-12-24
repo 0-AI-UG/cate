@@ -112,6 +112,19 @@ describe('document service', () => {
     doc.dispose()
   })
 
+  it('judges a removal in a batch on what the changes before it leave: a panel moved off a canvas stays', () => {
+    const doc = createDocumentService({ file })
+    doc.apply({ kind: 'addPanel', record: { ...record('cv', 'canvas'), canvasId: 'C' }, at: { to: 'window', windowId: 'main' } })
+    doc.apply({ kind: 'addPanel', record: record('a'), at: { to: 'canvas', canvasId: 'C', nodeId: 'n', stackId: 's', rect: { origin: { x: 0, y: 0 }, size: { width: 400, height: 300 } } } })
+    doc.guardRemovals((removing) => { if (removing.has('a')) throw new RpcError('dirty', 'a is busy') })
+    const remove: DocChange = { kind: 'removePanels', ids: ['cv'] }
+    expect(doc.submit(op('c1', 1, remove))).toMatchObject({ status: 'failed', error: { code: 'dirty' } })
+    const batch: DocOp = { kind: 'batch', changes: [{ kind: 'placePanel', id: 'a', at: { to: 'window', windowId: 'main' } }, remove], opId: { clientId: 'c1', counter: 2 } }
+    expect(doc.submit(batch)).toMatchObject({ status: 'applied' })
+    expect(Object.keys(doc.get().panels)).toEqual(['a'])
+    doc.dispose()
+  })
+
   it('holds every op to its change guards, change by change through a batch', () => {
     const doc = createDocumentService({ file })
     doc.apply(addPanel('a'))

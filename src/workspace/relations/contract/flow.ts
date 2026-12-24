@@ -12,7 +12,6 @@ import {
   type CanvasNote,
   type CanvasSkill,
   type DocChange,
-  type PanelId,
   type PanelRecord,
   type Relation,
   type RelationEnd,
@@ -154,20 +153,20 @@ export function flowSources(flow: ContextFlow, doc: FlowDocument): FlowSource[] 
   return sources.map((source) => ({ ...source, shared: sources.some((other) => other !== source && sameRelationEnd(other.end, source.end)) }))
 }
 
-/** What a canvas lights up for the selected panels: every line their context
- *  comes and goes by, and the panels at the far ends. */
-export function relationHighlight(selectedIds: Iterable<PanelId>, relations: Iterable<Relation>): { panelIds: Set<PanelId>; relationIds: Set<string> } {
+/** What a canvas lights up for what is selected: every line its context comes
+ *  and goes by, and the panels and items at the far ends. */
+export function relationHighlight(selected: Iterable<RelationEnd>, relations: Iterable<Relation>): { ends: RelationEnd[]; relationIds: Set<string> } {
   const all = [...relations]
-  const panelIds = new Set<PanelId>()
+  const ends = new Map<string, RelationEnd>()
   const relationIds = new Set<string>()
-  for (const id of selectedIds) {
+  for (const start of selected) {
     for (const direction of ['in', 'out'] as const) {
-      const flow = contextFlow({ kind: 'panel', id }, all, direction)
-      for (const { end } of flow.ends) if (end.kind === 'panel') panelIds.add(end.id)
+      const flow = contextFlow(start, all, direction)
+      for (const { end } of flow.ends) ends.set(relationEndKey(end), end)
       for (const relationId of flow.relationIds) relationIds.add(relationId)
     }
   }
-  return { panelIds, relationIds }
+  return { ends: [...ends.values()], relationIds }
 }
 
 // --- What can be related -------------------------------------------------------------

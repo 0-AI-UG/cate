@@ -128,7 +128,7 @@ describe('mobile agents', () => {
     const t = setup()
     cleanup = t.stopResolver
     await tick()
-    t.power.emit({ kind: 'snapshot', rev: 0, snapshot: { requested: true, endsAt: null, busy: false, holding: true } })
+    t.power.emit({ kind: 'snapshot', rev: 0, snapshot: { requested: true, endsAt: null, busy: false, holding: true, canKeepScreenOn: false, lid: null } })
     expect(t.agents.power('ws')).toMatchObject({ requested: true, holding: true })
 
     expect(t.agents.push('ws')).toBeNull()
@@ -146,7 +146,7 @@ describe('mobile agents', () => {
     t.setConnection('connected')
     expect(t.runtime.power.subscribe).toHaveBeenCalledTimes(2)
     expect(t.power.sub.cancel).toHaveBeenCalled()
-    t.power.emit({ kind: 'snapshot', rev: 0, snapshot: { requested: false, endsAt: null, busy: true, holding: true } })
+    t.power.emit({ kind: 'snapshot', rev: 0, snapshot: { requested: false, endsAt: null, busy: true, holding: true, canKeepScreenOn: false, lid: null } })
     expect(t.agents.power('ws')).toMatchObject({ busy: true })
   })
 })

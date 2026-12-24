@@ -6,9 +6,9 @@ import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { setRuntimeResolver } from '@kernel/rpc/client'
 import { installMockClientUi } from '../../../../../../test/clientUi'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
-import { registerPanelCloseGuard, registerPanelDefinitions, requestPanelRename } from '@client/host'
+import { registerPanelDefinitions, requestPanelRename } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
-import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../../../../../test/clientWorkspace'
+import { fakeWork, add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../../../../../test/clientWorkspace'
 import { MainWindowView } from '../windows/WindowView'
 import { DockView } from './DockView'
 import { registerBuiltinActions } from '../../../app/actions/builtin'
@@ -98,15 +98,15 @@ describe('DockView', () => {
     expect(ws.document.seq).toBe(seq)
   })
 
-  it('the close button asks the guard, then removes the panel', async () => {
-    const guard = vi.fn().mockResolvedValue(true)
-    const stop = registerPanelCloseGuard('terminal', guard)
+  it('the close button asks about its work, then removes the panel', async () => {
+    const work = fakeWork(['p2'])
+    const ask = vi.spyOn(work, 'ask')
     renderDock()
     const close = tab('p2').querySelector('span.cursor-pointer')!
     await act(async () => { close.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    expect(guard).toHaveBeenCalled()
+    expect(ask).toHaveBeenCalled()
     expect(ws.confirmed().panels.p2).toBeUndefined()
-    stop()
+    work.stop()
   })
 
   it('the tab bar menu adds a tab of the picked type to this stack', async () => {
@@ -285,6 +285,21 @@ describe('DockView', () => {
     const { ratios } = findSplit(dockOf(ws.confirmed(), node)!, 'nsp')!
     expect(ratios[0]).toBeCloseTo(0.4, 2)
     expect(ws.layouts.layoutOf(MAIN_WINDOW)).toMatchObject({ id: 'sp', ratios: [0.5, 0.5] })
+  })
+
+  it('a lone stack in a canvas node takes the node size, so only its panel scrolls; split panes keep their minimums', () => {
+    const node = { canvasId: 'c', nodeId: 'n' }
+    act(() => {
+      ws.remote(add('cv', { to: 'window', ...main }, 'canvas', { canvasId: 'c' }))
+      ws.remote(add('n1', { to: 'canvas', canvasId: 'c', nodeId: 'n', stackId: 'ns1', rect: { origin: { x: 0, y: 0 }, size: { width: 320, height: 200 } } }))
+    })
+    act(() => { root.render(<DockView workspaceId="w" dock={node} renderPanel={(id) => <div>{id}</div>} />) })
+    const content = () => container.querySelector<HTMLElement>('[data-dock-viewport]')!.firstElementChild as HTMLElement
+    const pane = () => container.querySelector<HTMLElement>('[data-dock-pane="ns1"]')!
+    expect([content().style.minHeight, pane().style.minHeight]).toEqual(['', ''])
+
+    act(() => ws.remote(add('n2', { to: 'split', dock: node, beside: 'ns1', side: 'right', splitId: 'nsp', stackId: 'ns2' })))
+    expect([content().style.minHeight, pane().style.minHeight]).toEqual(['220px', '220px'])
   })
 
   it('rename: a request opens the input, Enter sends updatePanel', () => {

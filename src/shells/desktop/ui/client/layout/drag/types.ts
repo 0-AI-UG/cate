@@ -46,10 +46,6 @@ export interface DragSource {
         kind: 'canvas-node'
         canvasId: string
         nodeId: string
-        /** Group move: the grabbed node's origin at the start, and the other
-         *  selected nodes with theirs. Only for a real multi-selection. */
-        startOrigin?: Point
-        members?: { nodeId: string; startOrigin: Point }[]
       }
     | {
         kind: 'dock-tab'
@@ -142,8 +138,6 @@ export type DragOpSourceSpec =
       canvasId: string
       nodeId: string
       panelId: PanelId
-      startOrigin?: Point
-      members?: { nodeId: string; startOrigin: Point }[]
     }
   | {
       kind: 'dock-tab'

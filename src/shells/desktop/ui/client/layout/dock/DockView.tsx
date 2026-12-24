@@ -110,7 +110,7 @@ export function DockView({
   ), [tree, workspaceId, dock, panelRenderer, trailingControls, newTabControl, onTabBarMouseDown, compact, dropDisabled, firstStack, leadingInset])
 
   if (onCanvas) {
-    return tree ? <DockLayout layout={tree} renderStack={renderStack} typeOf={typeOf} onRatios={onRatios} /> : null
+    return tree ? <DockLayout fitLoneStack layout={tree} renderStack={renderStack} typeOf={typeOf} onRatios={onRatios} /> : null
   }
   return (
     <div

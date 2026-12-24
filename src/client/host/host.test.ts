@@ -8,7 +8,6 @@ import { RpcError, type RuntimeProxy } from '@kernel/rpc/contract'
 import { canRunAction, registerActions, requestPanelRename, runAction, onPanelRenameRequest, onPanelShortcut } from './actions'
 import { creationMenuItems, creationPick, worktreeChoices } from './creation'
 import { registerPanelActions } from './panelActions'
-import { closePanel, closePanels, registerPanelCloseGuard } from './close'
 import { installMockClientUi } from '../../test/clientUi'
 import { panelMenuItems, registerPanelMenuItems, runPanelMenuItem } from './panelMenu'
 import { renamePanel } from './panelTitle'
@@ -125,75 +124,14 @@ describe('moveIntoDock', () => {
   })
 })
 
-describe('closing', () => {
-  it('asks the type guard with a session, then removes', async () => {
-    ws = attachTestWorkspace('w', fixture(), undefined, S1)
-    const guard = vi.fn().mockResolvedValue(true)
-    const stop = registerPanelCloseGuard('terminal', guard)
-    expect(await closePanel('w', 't1')).toBe(true)
-    expect(guard).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w', record: expect.objectContaining({ id: 't1' }) }))
-    expect(ws.confirmed().panels.t1).toBeUndefined()
-    stop()
-  })
-
-  it('closing several panels asks once first; a no keeps them all, unguarded', async () => {
-    ws = attachTestWorkspace('w', fixture(), undefined, S1)
-    const confirm = vi.fn().mockResolvedValue(false)
-    installMockClientUi({ confirm })
-    const guard = vi.fn().mockResolvedValue(true)
-    const stop = registerPanelCloseGuard('terminal', guard)
-    expect(await closePanels('w', ['t1', 'cv', 'gone'])).toBe(false)
-    expect(confirm).toHaveBeenCalledWith('Close 2 panels?')
-    expect(guard).not.toHaveBeenCalled()
-    expect(await closePanel('w', 't1')).toBe(true)
-    expect(confirm).toHaveBeenCalledTimes(1)
-    stop()
-  })
-
-  it('a declining guard keeps every panel', async () => {
-    ws = attachTestWorkspace('w', fixture(), undefined, S1)
-    installMockClientUi({ confirm: vi.fn().mockResolvedValue(true) })
-    const stop = registerPanelCloseGuard('terminal', () => false)
-    expect(await closePanels('w', ['t1', 'cv'])).toBe(false)
-    expect(Object.keys(ws.confirmed().panels).sort()).toEqual(['a', 'cv', 't1'])
-    stop()
-  })
-
-  it('closing a canvas asks for the panels on it too', async () => {
-    ws = attachTestWorkspace('w', fixture(), undefined, S1)
-    const seen: string[] = []
-    const stop = registerPanelCloseGuard('terminal', ({ record }) => { seen.push(record.id); return true })
-    await closePanel('w', 'cv')
-    expect(seen).toEqual(['a'])
-    expect(ws.confirmed().panels.a).toBeUndefined()
-    stop()
-  })
-
-  it('panels a guard moved out of the close are not asked about and stay', async () => {
-    ws = attachTestWorkspace('w', fixture(), undefined, S1)
-    const seen: string[] = []
-    const stopTerminal = registerPanelCloseGuard('terminal', ({ record }) => { seen.push(record.id); return true })
-    const stopCanvas = registerPanelCloseGuard('canvas', ({ workspaceId }) => {
-      documentStoreFor(workspaceId)!.propose({ kind: 'placePanel', id: 'a', at: { to: 'window', ...main } })
-      return true
-    })
-    expect(await closePanel('w', 'cv')).toBe(true)
-    expect(seen).toEqual([])
-    expect(ws.confirmed().panels.a).toBeDefined()
-    expect(ws.confirmed().panels.cv).toBeUndefined()
-    stopTerminal()
-    stopCanvas()
-  })
-})
-
 describe('focus and reveal', () => {
   it('a focused canvas descends into its active node', () => {
     ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.focus('cv')
     expect(focusedLeafPanelId('w')).toBe('cv')
-    ws.state.setSelection('C', { nodes: ['N1'], active: null })
+    ws.state.setSelection('C', { nodes: ['N1'], items: [], active: null })
     expect(focusedLeafPanelId('w')).toBe('cv')
-    ws.state.setSelection('C', { nodes: ['N1'], active: 'N1' })
+    ws.state.setSelection('C', { nodes: ['N1'], items: [], active: 'N1' })
     expect(focusedLeafPanelId('w')).toBe('a')
   })
 
@@ -203,7 +141,7 @@ describe('focus and reveal', () => {
     expect(await revealPanel('w', 'a')).toBe(true)
     const state = ws.state.getSnapshot()
     expect(state.activeTabs).toMatchObject({ s1: 'cv', ns1: 'a' })
-    expect(state.selection.C).toEqual({ nodes: ['N1'], active: 'N1' })
+    expect(state.selection.C).toEqual({ nodes: ['N1'], items: [], active: 'N1' })
     expect(state.focusedPanelId).toBe('a')
     expect(ws.state.takeIntents('cv')).toEqual([expect.objectContaining({ kind: CANVAS_REVEAL_INTENT, data: { nodeId: 'N1', panelId: 'a' } })])
   })
@@ -400,7 +338,7 @@ describe('actions', () => {
   it('a new panel goes beside the focused leaf: the active node, not its canvas', () => {
     ws = attachTestWorkspace('w', fixture(), undefined, S1)
     ws.state.focus('cv')
-    ws.state.setSelection('C', { nodes: ['N1'], active: 'N1' })
+    ws.state.setSelection('C', { nodes: ['N1'], items: [], active: 'N1' })
     expect(newPanelNear('w')).toBe(focusedLeafPanelId('w'))
     expect(newPanelNear('w')).toBe('a')
   })

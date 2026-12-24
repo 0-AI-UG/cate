@@ -9,6 +9,7 @@ import type { Point, Size } from '@workspace/canvas/contract'
 import { pathKey } from '@workspace/files/contract'
 import type { RelationRole } from '@workspace/relations/contract'
 import type {
+  DocChange,
   JsonObject,
   PanelId,
   PanelRecord,
@@ -21,6 +22,8 @@ import type {
  *  or after it in its stack), otherwise the main window. */
 export interface PanelPlacementOptions {
   at?: PlaceTarget
+  /** What makes room for it at `at` (an area that grows), in the same op. */
+  room?: DocChange[]
   near?: PanelId
   /** Canvas point to place near, when the panel lands on a canvas. */
   position?: Point

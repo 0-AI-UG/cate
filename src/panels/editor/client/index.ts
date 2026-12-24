@@ -1,0 +1,1 @@
+export { editorWork } from './close'

@@ -138,6 +138,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
       get: () => document.get(),
     },
     settings: { get: (key) => settings.get(key) },
+    checkRemoval: async (removing, discard) => { await host?.checkRemovalNow(removing, discard) },
     log: log.child('repository'),
     watch: (dir, onChange) => files.watch(dir, (changedPath) => onChange(changedPath)),
     prepareCateDir,

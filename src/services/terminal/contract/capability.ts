@@ -105,8 +105,9 @@ export interface ScreenSnapshot {
 export const processCapability = defineCapability('process', {
   methods: {
     spawn: method<SpawnParams, SpawnResult>({ mutates: true }),
-    /** Reports a viewer's visibility. */
     fit: method<FitParams, void>(),
+    /** Whether a viewer is on screen. One that is not still gets the output. */
+    show: method<{ id: string; viewer: string; shown: boolean }, void>(),
     /** Kills the PTY; the screen stays readable until `close`. */
     kill: method<{ id: string }, void>({ mutates: true }),
     /** Kills the PTY and forgets the terminal and its log. */

@@ -3,7 +3,7 @@
 // is held in memory. Never sent to the runtime, except
 // the viewed and focused panel, which presence reports.
 
-import type { CanvasId, NodeId, PanelId, StackId, WindowId } from '@workspace/document/contract'
+import type { CanvasId, CanvasItemRef, NodeId, PanelId, StackId, WindowId } from '@workspace/document/contract'
 
 export interface Viewport {
   x: number
@@ -20,10 +20,12 @@ export interface Intent {
   data?: unknown
 }
 
-/** A canvas's node selection. `active` is the node that holds attention
- *  (the focused node); null while the selection is only rings. */
+/** What is selected on a canvas: nodes and items, together. `active` is the
+ *  node that holds attention (the focused node); null while the selection is
+ *  only rings. */
 export interface CanvasSelection {
   nodes: readonly NodeId[]
+  items: readonly CanvasItemRef[]
   active: NodeId | null
 }
 
@@ -127,7 +129,7 @@ export function createClientStateStore(viewports: ClientState['viewports'] = {})
       update({ viewing: [...panelIds] })
     },
     setSelection(canvasId, selection) {
-      update({ selection: { ...state.selection, [canvasId]: { nodes: [...selection.nodes], active: selection.active } } })
+      update({ selection: { ...state.selection, [canvasId]: { nodes: [...selection.nodes], items: [...selection.items], active: selection.active } } })
     },
     setViewport(canvasId, viewport) {
       update({ viewports: { ...state.viewports, [canvasId]: { ...viewport } } })

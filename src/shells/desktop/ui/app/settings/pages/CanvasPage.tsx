@@ -17,8 +17,8 @@ export function CanvasPage(): JSX.Element {
         <Toggle checked={snapToGrid} onChange={(v) => setClientSetting('snapToGrid', v)} />
       </SettingRow>
       <SettingRow
-        label="Recommend where new panels go"
-        description="When you create a panel by key or from the toolbar, show numbered spots to pick from. Off places panels automatically."
+        label="Recommend where new things go"
+        description="When you create a panel, a note or an area by key or from the toolbar, show numbered spots to pick from. Off places them automatically."
       >
         <Toggle checked={placementPicker} onChange={(v) => setClientSetting('placementPicker', v)} />
       </SettingRow>

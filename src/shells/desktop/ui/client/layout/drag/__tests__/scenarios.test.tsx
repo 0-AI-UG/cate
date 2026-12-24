@@ -58,20 +58,6 @@ describe('canvas node drags', () => {
     expect(scene.doc().canvases.C.nodes.N1.rect.origin.x).toBeCloseTo(100 + 110 / 0.5, 0)
   })
 
-  it('a grabbed member of a selection moves the whole group by the same delta', () => {
-    const doc = canvasDoc([
-      add('n2', { to: 'canvas', canvasId: 'C', nodeId: 'N2', stackId: 'ns2', rect: rect(400, 100) }),
-      add('n3', { to: 'canvas', canvasId: 'C', nodeId: 'N3', stackId: 'ns3', rect: rect(700, 100) }),
-    ])
-    scene = renderScene({ doc, canvases: [canvasAt()], selection: { C: ['N1', 'N2', 'N3'] } })
-    scene.mouse.downOnNode('N2')
-    scene.mouse.moveBy({ x: 50, y: 30 })
-    scene.mouse.moveBy({ x: 10, y: 10 })
-    scene.mouse.up()
-    const nodes = scene.doc().canvases.C.nodes
-    expect([nodes.N1, nodes.N2, nodes.N3].map((n) => n.rect.origin)).toEqual([{ x: 160, y: 140 }, { x: 460, y: 140 }, { x: 760, y: 140 }])
-  })
-
   it('a 3px nudge does not start a drag', () => {
     scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt()] })
     scene.mouse.downOnNode('N1')
@@ -229,20 +215,6 @@ describe('leaving the window', () => {
     // Grabbed at (140, 110), 40px right and 10px down of its corner.
     expect(scene.doc().canvases.C.nodes.N1.rect.origin).toEqual({ x: 260, y: 290 })
     expect(Object.values(scene.doc().windows).some((w) => w.kind === 'detached')).toBe(false)
-  })
-
-  it('a group never leaves the window', async () => {
-    const ports = shell()
-    const doc = canvasDoc([add('n2', { to: 'canvas', canvasId: 'C', nodeId: 'N2', stackId: 'ns2', rect: rect(400, 100) })])
-    scene = renderScene({ doc, canvases: [canvasAt()], features: ['windows'], shell: ports, selection: { C: ['N1', 'N2'] } })
-    scene.mouse.downOnNode('N1')
-    scene.mouse.dragBy({ x: 60, y: 60 })
-    scene.mouse.moveTo({ x: 2000, y: 400 })
-    scene.mouse.up()
-    await Promise.resolve()
-    expect(ports.ghost.show).not.toHaveBeenCalled()
-    expect(scene.doc().canvases.C.nodes.N1.rect).toEqual(rect(100, 100))
-    expect(scene.doc().canvases.C.nodes.N2.rect).toEqual(rect(400, 100))
   })
 })
 

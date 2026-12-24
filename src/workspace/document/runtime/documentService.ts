@@ -220,7 +220,12 @@ export function createDocumentService(options: DocumentServiceOptions): Document
     },
     submit(op) {
       if (removalGuard) {
+        // Each change is judged on the document the ones before it leave: a
+        // panel a batch moves off a canvas does not go with that canvas.
+        let doc = sequencer.doc
         for (const change of opChanges(op)) {
+          const at = doc
+          doc = applyOp(doc, change).doc
           let removing: Set<PanelId>
           let discard: Set<PanelId>
           if (change.kind === 'replacePanel') {
@@ -228,8 +233,8 @@ export function createDocumentService(options: DocumentServiceOptions): Document
             removing = new Set([change.record.id])
             discard = change.discard ? removing : new Set()
           } else if (change.kind === 'removePanels' || change.kind === 'closeWindow') {
-            const ids = change.kind === 'removePanels' ? change.ids : panelsInWindow(sequencer.doc, change.windowId)
-            removing = removalSet(sequencer.doc, ids)
+            const ids = change.kind === 'removePanels' ? change.ids : panelsInWindow(at, change.windowId)
+            removing = removalSet(at, ids)
             discard = new Set(change.discard ?? [])
           } else {
             continue

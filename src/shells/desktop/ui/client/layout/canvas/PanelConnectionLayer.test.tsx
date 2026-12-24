@@ -11,8 +11,6 @@ import { installCanvasDrag, type CanvasDragState } from './ports'
 import { CanvasViewProvider } from './context'
 import { useItemGesture } from './items/gesture'
 import { PanelConnectionLayer } from './PanelConnectionLayer'
-import { useDragStore } from '../drag'
-import { INITIAL_DRAG_STATE } from '../drag/types'
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const WS = 'ws-connections'
@@ -129,45 +127,27 @@ describe('PanelConnectionLayer', () => {
     expect(container.querySelector('[data-panel-connection="relation"]')).not.toBeNull()
   })
 
-  it('moves the connections of every node in a group drag, not just the anchor', () => {
-    // Regression: only the anchor's connections followed the ghost. Here the
-    // anchor is an unrelated node, so only the members carry the relation.
-    // Real drag store through the real port.
-    const base = standardDocument()
-    const doc = docWith(
-      [...Object.values(base.panels).filter((p) => p.id !== 'canvas'), panel('notes', 'terminal')],
-      { ...base.canvases.c.nodes, anchor: { id: 'anchor', rect: { origin: { x: 0, y: 300 }, size: { width: 200, height: 120 } }, dock: { kind: 'stack', id: 'anchor-tabs', panels: ['notes'] } } },
-    )
-    const view = open(doc)
-    connect(WS, panelEnd('agent'), panelEnd('browser'))
+  it('a selected note lights its line and what it flows to, a selected panel the note', () => {
+    const doc = standardDocument()
+    const canvas = doc.canvases.c
+    const at = (x: number, y: number) => ({ origin: { x, y }, size: { width: 100, height: 60 } })
+    doc.canvases.c = { ...canvas, notes: { n: { id: 'n', rect: at(0, 400), text: '' }, m: { id: 'm', rect: at(400, 400), text: '' } } }
+    const view = open(doc, false, [])
+    connect(WS, { kind: 'note', id: 'n' }, panelEnd('agent'))
+    connect(WS, { kind: 'note', id: 'm' }, panelEnd('worker'))
     render(view)
-    const path = () => container.querySelector('[data-panel-connection="relation"]')?.getAttribute('d') ?? null
-    const initialPath = path()
-    expect(initialPath).not.toBeNull()
-
-    const source = {
-      workspaceId: WS,
-      panelId: 'notes',
-      origin: {
-        kind: 'canvas-node' as const, canvasId: 'c', nodeId: 'anchor', startOrigin: { x: 0, y: 300 },
-        members: [{ nodeId: 'source', startOrigin: { x: 0, y: 0 } }, { nodeId: 'target', startOrigin: { x: 400, y: 0 } }],
-      },
-    }
-    try {
-      act(() => useDragStore.getState().applyDragState({
-        ...INITIAL_DRAG_STATE, isDragging: true, source,
-        target: { kind: 'canvas-reposition', workspaceId: WS, canvasId: 'c', nodeId: 'anchor', origin: { x: 100, y: 350 }, zoom: 1 },
-      }))
-      const moved = path()
-      expect(moved).not.toBeNull()
-      expect(moved).not.toBe(initialPath)
-
-      act(() => useDragStore.getState().applyDragState({ ...INITIAL_DRAG_STATE, isDragging: true, source, target: null }))
-      expect(path()).toBeNull()
-    } finally {
-      act(() => useDragStore.getState().applyDragState(INITIAL_DRAG_STATE))
-    }
-    expect(path()).toBe(initialPath)
+    const lit = () => view.getState().emphasis.connections?.ids ?? []
+    const strokes = () => [...container.querySelectorAll('[data-panel-relation-id]')].map((path) => path.getAttribute('stroke'))
+    expect(lit()).toEqual([])
+    act(() => view.getState().selectItem({ kind: 'note', id: 'n' }))
+    expect(lit()).toEqual(['source'])
+    expect(strokes()).toEqual(['var(--focus-blue)', 'var(--text-muted)'])
+    act(() => view.getState().selectNodes(['source']))
+    expect(lit()).toEqual(['note:n'])
+    // Both kinds selected light up both flows.
+    act(() => view.getState().select({ nodes: ['source'], items: [{ kind: 'note', id: 'm' }] }))
+    expect(lit()).toEqual(['note:n', 'target'])
+    expect(strokes()).toEqual(['var(--focus-blue)', 'var(--focus-blue)'])
   })
 
   it('hides relations when disabled', () => {
@@ -218,7 +198,7 @@ describe('PanelConnectionLayer', () => {
     act(() => view.setState({ selection: ['source'] }))
     expect(container.querySelector('[data-panel-connection="relation"]')!.getAttribute('stroke')).toBe('var(--focus-blue)')
     // The panel it leads to; the selected one shows its own selection outline (emphasis.ts).
-    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['target'] })
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', ids: ['target'] })
     act(() => view.setState({ selection: [] }))
     expect(view.getState().emphasis.connections).toBeUndefined()
   })
@@ -242,13 +222,13 @@ describe('PanelConnectionLayer', () => {
       .map((line) => line.getAttribute('data-panel-relation-id'))
       .sort()
     expect(lit()).toEqual(['e1-t1', 't1-t2'])
-    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['e1', 't2'] })
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', ids: ['e1', 't2'] })
 
     act(() => view.setState({ selection: [] }))
     const hit = container.querySelector('[data-panel-connection-hit="e2-t2"]')!
     act(() => hit.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
     expect(lit()).toEqual(['e2-t2'])
-    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['e2', 't2'] })
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', ids: ['e2', 't2'] })
   })
 
   it('draws notes and area ports, following a moving note', () => {

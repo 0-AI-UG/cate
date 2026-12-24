@@ -1,5 +1,5 @@
 // Main's side of the transport process (transportProcess.ts): started on the
-// first dial, started again on the next call after it exits. Its connections
+// first call, started again on the next one after it exits. Its connections
 // end with it; clients reconnect as they do after any dropped connection.
 
 import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron'
@@ -10,6 +10,8 @@ import { createCallChannel, type MainCalls, type TransportCalls, type TransportI
 const log = createLogger('transports')
 
 export interface TransportHost {
+  /** Starts the process ahead of the first dial (app launch). */
+  start(): void
   /** The renderer's end of a connection to `target`. */
   dial(target: TransportTarget): Promise<MessagePortMain>
   pair(request: { link: string; deviceName?: string }): Promise<PairResult>
@@ -51,6 +53,7 @@ export function createTransportHost(opts: { entry: string; init(): TransportInit
   }
 
   return {
+    start: () => { running() },
     async dial(target) {
       const { port1, port2 } = new MessageChannelMain()
       try {

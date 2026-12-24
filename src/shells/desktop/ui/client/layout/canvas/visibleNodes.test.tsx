@@ -81,3 +81,36 @@ it('keeps focused, locked and native-surface nodes mounted beyond the margin', (
     expect(mounted()).toBe('n2')
   } finally { dispose() }
 })
+
+it('mounts nothing but the focused node while the camera glides, then one node per frame', () => {
+  const { store, render, mounted, frame, dispose } = testMounts([0, 1450, 1700, 1950, 9000])
+  try {
+    render()
+    act(() => store.getState().moveCamera({ zoom: 0.4 }))
+    frame()
+    act(() => store.getState().focusNode('n4'))
+    for (let i = 0; i < 100 && store.getState().gliding; i++) {
+      expect(['n0', 'n0,n4']).toContain(mounted())
+      frame()
+    }
+    expect(store.getState()).toMatchObject({ gliding: false, zoomLevel: 0.4 })
+    expect(mounted()).toBe('n0,n4')
+    frame()
+    expect(mounted()).toBe('n0,n1,n4')
+    frame()
+    frame()
+    expect(mounted()).toBe('n0,n1,n2,n3,n4')
+  } finally { dispose() }
+})
+
+it('mounts what is in view at once when the person takes over a glide', () => {
+  const { store, render, mounted, frame, dispose } = testMounts([0, 1450])
+  try {
+    render()
+    act(() => store.getState().moveCamera({ zoom: 0.4 }))
+    frame()
+    act(() => store.getState().setZoom(0.5))
+    expect(store.getState().gliding).toBe(false)
+    expect(mounted()).toBe('n0,n1')
+  } finally { dispose() }
+})

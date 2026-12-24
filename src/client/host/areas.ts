@@ -6,7 +6,8 @@ import type { Point, Rect } from '@workspace/canvas/contract'
 import {
   areaHoldings,
   findItem,
-  moveAreaChanges,
+  itemPatchChange,
+  moveChanges,
   notePanels as panelsOfNote,
   newAreaRect,
   newNoteRect,
@@ -14,11 +15,15 @@ import {
   mergeSkills as mergeSkillsChanges,
   newSkillRect,
   removeItemChange,
+  dockPanels,
   takeSkillOut,
   type AreaId,
   type AreaPatch,
   type CanvasId,
+  type CanvasItemPatch,
+  type CanvasItemRef,
   type CanvasSkillId,
+  type CanvasThings,
   type DocBatch,
   type DocChange,
   type NodeId,
@@ -32,7 +37,7 @@ import { documentStoreFor } from '@client/document'
 import { clientIdentity } from '@client/connections'
 import { clientUi } from '@kernel/interaction'
 import { runtimeFor } from '@kernel/rpc/client'
-import { closeAsked } from './close'
+import { closeWith } from './close'
 import { newId } from './createPanel'
 
 declare module '@kernel/interaction/contract' {
@@ -49,8 +54,12 @@ const propose = (workspaceId: string, change: DocChange | DocBatch): boolean =>
 /** Adds an area with its top-left at `point`, or around the nodes `around`
  *  when given. Returns its id, or null when it was refused. */
 export function createArea(workspaceId: string, canvasId: CanvasId, point: Point, around: readonly NodeId[] = []): AreaId | null {
+  return createAreaAt(workspaceId, canvasId, newAreaRect(point, nodeRects(workspaceId, canvasId, around)))
+}
+
+/** Adds an area at `rect`. */
+export function createAreaAt(workspaceId: string, canvasId: CanvasId, rect: Rect): AreaId | null {
   const id = newId()
-  const rect = newAreaRect(point, nodeRects(workspaceId, canvasId, around))
   return propose(workspaceId, { kind: 'addArea', canvasId, area: { id, rect, title: 'New area' } }) ? id : null
 }
 
@@ -62,14 +71,14 @@ export function createNote(workspaceId: string, canvasId: CanvasId, point: Point
   return propose(workspaceId, { kind: 'addNote', canvasId, note }) ? id : null
 }
 
-/** Puts a skill on a canvas: at `point`, connected to `to` when given, or in
- *  the list of the item `into`. `from` is the item it is taken out of. One
+/** Puts a skill on a canvas: at `point`, connected to `to` when given (`room`
+ *  makes an area large enough for it), or in the list of the item `into`. `from` is the item it is taken out of. One
  *  undo step. */
 export function placeSkill(
   workspaceId: string,
   canvasId: CanvasId,
   name: string,
-  at: { point: Point; to?: RelationEnd } | { into: CanvasSkillId },
+  at: { point: Point; to?: RelationEnd; room?: DocChange[] } | { into: CanvasSkillId },
   from?: CanvasSkillId,
 ): boolean {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
@@ -81,7 +90,7 @@ export function placeSkill(
     changes.push(...addSkillNames(doc, at.into, [name]))
   } else {
     const id = newId()
-    changes.push({ kind: 'addSkill', canvasId, skill: { id, rect: newSkillRect(at.point), names: [name] } })
+    changes.push(...at.room ?? [], { kind: 'addSkill', canvasId, skill: { id, rect: newSkillRect(at.point), names: [name] } })
     if (at.to) changes.push({ kind: 'addRelation', relation: { id: newId(), from: { kind: 'skill', id }, to: at.to } })
   }
   return changes.length === 0 || propose(workspaceId, { kind: 'batch', changes })
@@ -107,6 +116,18 @@ export function removeSkill(workspaceId: string, canvasId: CanvasId, id: CanvasS
   return !!change && propose(workspaceId, change)
 }
 
+/** Moves, resizes or recolors an item of any kind. */
+export function updateCanvasItem(workspaceId: string, canvasId: CanvasId, { kind, id }: CanvasItemRef, patch: CanvasItemPatch): boolean {
+  return propose(workspaceId, itemPatchChange(canvasId, kind, id, patch))
+}
+
+/** Takes an item of any kind off a canvas. An area that holds something asks
+ *  what goes with it. */
+export function removeCanvasItem(workspaceId: string, canvasId: CanvasId, { kind, id }: CanvasItemRef): void {
+  if (kind === 'area') void askRemoveArea(workspaceId, canvasId, id)
+  else propose(workspaceId, removeItemChange(canvasId, kind, id))
+}
+
 export function updateArea(workspaceId: string, canvasId: CanvasId, id: AreaId, patch: AreaPatch): boolean {
   return propose(workspaceId, { kind: 'updateArea', canvasId, id, patch })
 }
@@ -123,10 +144,26 @@ export async function removeArea(workspaceId: string, canvasId: CanvasId, id: Ar
   if (!doc?.canvases[canvasId]?.areas[id]) return false
   if (!contents) return propose(workspaceId, removeItemChange(canvasId, 'area', id))
   const { panels, items } = areaHoldings(doc, canvasId, id)
-  const going = [...items.map(({ kind, item }) => ({ kind, id: item.id })), { kind: 'area' as const, id }]
-  return closeAsked(workspaceId, panels, (now) => going
+  return closeWithItems(workspaceId, canvasId, panels, [...items.map(({ kind, item }) => ({ kind, id: item.id })), { kind: 'area', id }], true)
+}
+
+/** Closes panels and takes items off their canvas, as one undo step. `agreed`:
+ *  the person already chose to close them all. */
+function closeWithItems(workspaceId: string, canvasId: CanvasId, panels: readonly PanelId[], items: readonly CanvasItemRef[], agreed = false): Promise<boolean> {
+  return closeWith(workspaceId, { ids: panels, agreed: agreed || panels.length === 0 }, (now) => items
     .filter((item) => findItem(now, item.kind, item.id)?.canvasId === canvasId)
     .map((item) => removeItemChange(canvasId, item.kind, item.id)))
+}
+
+/** Takes what is selected off a canvas: the panels of its nodes through the
+ *  one close flow, and its items with them. Of several things an area goes
+ *  alone, since what it holds is selected or meant to stay; a single one asks. */
+export async function removeFromCanvas(workspaceId: string, canvasId: CanvasId, { nodes, items }: CanvasThings): Promise<boolean> {
+  const canvas = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]
+  if (!canvas) return false
+  if (nodes.length === 0 && items.length === 1 && items[0].kind === 'area') return askRemoveArea(workspaceId, canvasId, items[0].id)
+  const panels = nodes.flatMap((id) => dockPanels(canvas.nodes[id]?.dock))
+  return closeWithItems(workspaceId, canvasId, panels, items)
 }
 
 /** Asks what goes with an area, then removes it. An empty one goes at once. */
@@ -154,8 +191,19 @@ export function moveArea(
   delta: Point,
   canMoveNode: (nodeId: NodeId) => boolean = () => true,
 ): boolean {
+  return moveOnCanvas(workspaceId, canvasId, [{ things: { nodes: [], items: [{ kind: 'area', id }] }, by: delta }], canMoveNode)
+}
+
+/** Moves nodes and items of any kind, areas with what they hold, as one undo
+ *  step. Nodes `canMoveNode` refuses (locked) stay. */
+export function moveOnCanvas(
+  workspaceId: string,
+  canvasId: CanvasId,
+  moves: readonly { things: CanvasThings; by: Point }[],
+  canMoveNode: (nodeId: NodeId) => boolean = () => true,
+): boolean {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
-  const changes = doc ? moveAreaChanges(doc, canvasId, id, delta, canMoveNode) : []
+  const changes = doc ? moveChanges(doc, canvasId, moves, canMoveNode) : []
   return changes.length > 0 && propose(workspaceId, { kind: 'batch', changes })
 }
 

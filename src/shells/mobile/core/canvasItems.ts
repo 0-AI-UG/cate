@@ -5,8 +5,8 @@
 import { createArea, createNote, moveArea, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from '@client/host'
 import { openAreaChanges } from '@panels/review/client'
 import { documentStoreFor } from '@client/document'
-import { largestFirst, originCentredOn } from '@workspace/canvas/contract'
-import { AREA_SIZE, NOTE_SIZE, areaColorKey, areaHoldings, areaWorktree, notePanels, type CanvasItemKind, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
+import { largestFirst, originCentredOn, snapToGrid } from '@workspace/canvas/contract'
+import { AREA_SIZE, NOTE_SIZE, itemColorKey, areaHoldings, areaWorktree, notePanels, type CanvasItemKind, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Theme } from '@kernel/interaction/contract'
 import { worktreeColor } from '@workspace/repository/contract'
 import type { MobileCanvasArea, MobileCanvasNote, MobileCanvasSkill, MobileCoreMethods } from '../contract'
@@ -39,7 +39,7 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
         id: area.id,
         title: area.title,
         rect: box(area.rect),
-        color: hex(areaColorKey(doc, area), theme),
+        color: hex(itemColorKey(doc, { kind: 'area', item: area }), theme),
         colorKey: area.color ?? null,
         worktreeId: areaWorktree(doc, area) ?? null,
         panels: held.panels,
@@ -50,7 +50,7 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
       id: note.id,
       text: note.text,
       rect: box(note.rect),
-      color: hex(note.color, theme),
+      color: hex(itemColorKey(doc, { kind: 'note', item: note }), theme),
       colorKey: note.color ?? null,
       author: note.author ?? null,
       sendTo: notePanels(doc, canvas.id, note.id),
@@ -59,7 +59,7 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
       id: skill.id,
       names: skill.names,
       rect: box(skill.rect),
-      color: hex(skill.color, theme),
+      color: hex(itemColorKey(doc, { kind: 'skill', item: skill }), theme),
       colorKey: skill.color ?? null,
     })),
   }
@@ -68,7 +68,7 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
 export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
   return {
     async 'canvas.addNote'({ workspaceId, canvasId, center, text }) {
-      return createNote(workspaceId, canvasId, originCentredOn(center, NOTE_SIZE), text)
+      return createNote(workspaceId, canvasId, snapToGrid(originCentredOn(center, NOTE_SIZE)), text)
     },
     async 'canvas.updateNote'({ workspaceId, canvasId, noteId, text, color, origin }) {
       const note = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]?.notes[noteId]
@@ -95,7 +95,7 @@ export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
       return removeSkill(workspaceId, canvasId, skillId)
     },
     async 'canvas.addArea'({ workspaceId, canvasId, center, around }) {
-      return createArea(workspaceId, canvasId, originCentredOn(center, AREA_SIZE), around)
+      return createArea(workspaceId, canvasId, snapToGrid(originCentredOn(center, AREA_SIZE)), around)
     },
     async 'canvas.updateArea'({ workspaceId, canvasId, areaId, title, color, worktreeId }) {
       return updateArea(workspaceId, canvasId, areaId, {

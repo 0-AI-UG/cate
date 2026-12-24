@@ -1,115 +1,84 @@
-// Canvas skills: a skill of the workspace as a label on the
-// canvas, drawn like a note, or several in one list. Dragging moves the item,
-// onto another to join its list; dragging a skill of a list takes it out. Its
-// port gives the skills to an agent. It only names them: one whose files are not
-// there says so and offers to install it again.
+// Canvas skills: a skill of the workspace, or several in one list, each an
+// `ItemCard`. Dragged onto another it joins that list; dragging a skill of a
+// list takes it out. It only names them: one whose files are not there says so
+// and offers to install it again.
 
 import React, { useCallback, useMemo } from 'react'
 import { Puzzle, RefreshCw } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import { tryRuntimeFor } from '@kernel/rpc/client'
-import { mergeSkills, removeSkill, updateSkill } from '@client/host'
-import { relationEndKey, SKILL_LIST, type CanvasSkill, type CanvasSkillId, type RelationEnd, type SkillPatch } from '@workspace/document/contract'
+import { mergeSkills, removeCanvasItem, removeSkill } from '@client/host'
+import { itemKey, SKILL_LIST, type CanvasSkill, type CanvasSkillId } from '@workspace/document/contract'
 import { skillToReinstall } from '@workspace/skills/contract'
 import { installSkill } from '@workspace/skills/client'
 import { DRAGGABLE_ROW, DragGrip, IconButton, Spinner } from '../../../../kernel/interaction'
 import { useDocument } from '../../../document'
-import { relationEndAttribute, RelationCanvasProvider, RelationPort, useRelationUi } from '../../../../workspace/relations'
-import { showColorMenu, useWorktreeColor } from '../../../../workspace/repository'
 import { useWorkspaceSkills } from '../../../../workspace/skills'
 import { openFileOnCanvas } from '../actions'
-import { NODE_CORNER_RADIUS } from '../constants'
-import { FRAME_SHADOW } from '../emphasis'
 import { useCanvasViewStore } from '../context'
-import { itemKey, pressesItem, startItemMove, useItemMenu, useLiveItemRect } from './gesture'
-import { beginSkillDrag, skillUnder } from './skillDrag'
+import { isGroupMember } from '../selection'
+import { ItemCard, useItemContextMenu, type CanvasItemProps, type ItemDrag } from './CanvasItem'
+import { pressesItem } from './gesture'
+import { beginSkillDrag, SKILL_DROP, skillUnder } from './skillDrag'
 
-interface LayerProps {
-  workspaceId: string
-  canvasId: string
-}
-
-export function SkillsLayer({ workspaceId, canvasId }: LayerProps): React.ReactElement | null {
+export function SkillsLayer({ workspaceId, canvasId }: CanvasItemProps): React.ReactElement | null {
   const skills = useDocument(workspaceId, (d) => d.canvases[canvasId]?.skills)
   const list = useMemo(() => Object.values(skills ?? {}), [skills])
   if (!list.length) return null
   return <>{list.map((item) => <Skill key={item.id} workspaceId={workspaceId} canvasId={canvasId} item={item} />)}</>
 }
 
-function Skill({ workspaceId, canvasId, item }: LayerProps & { item: CanvasSkill }): React.ReactElement {
+function Skill({ workspaceId, canvasId, item: skill }: CanvasItemProps & { item: CanvasSkill }): React.ReactElement {
+  const item = { kind: 'skill' as const, item: skill }
+  const isList = skill.names.length > 1
   const store = useCanvasViewStore()
-  const end: RelationEnd = { kind: 'skill', id: item.id }
-  const rect = useLiveItemRect(canvasId, 'skill', item.id, item.rect)
-  const color = useWorktreeColor(item.color)
-  const targeted = useRelationUi((s) => s.dropTarget === relationEndKey(end))
-  const isList = item.names.length > 1
 
-  const patch = useCallback((next: SkillPatch) => { updateSkill(workspaceId, canvasId, item.id, next) }, [workspaceId, canvasId, item.id])
-
-  const startMove = useCallback((e: React.MouseEvent) => {
-    if (!pressesItem(e)) return
+  const drag = (): ItemDrag => {
     let into: CanvasSkillId | null = null
-    startItemMove(e, store, { canvasId, origin: item.rect.origin, items: new Set([itemKey('skill', item.id)]) }, (by) => {
-      if (into) useRelationUi.setState({ dropTarget: null })
-      if (!by) return
-      if (into) mergeSkills(workspaceId, item.id, into)
-      else patch({ rect: { origin: { x: item.rect.origin.x + by.x, y: item.rect.origin.y + by.y }, size: item.rect.size } })
-    }, (_by, client) => {
-      const under = skillUnder(workspaceId, canvasId, client, item.id)
-      if (under === into) return
-      into = under
-      useRelationUi.setState({ dropTarget: into && relationEndKey({ kind: 'skill', id: into }) })
-    })
-  }, [store, workspaceId, canvasId, item.id, item.rect, patch])
+    const mark = (id: CanvasSkillId | null) => store.getState().setEmphasis(SKILL_DROP, 'dropTarget', id ? [itemKey('skill', id)] : [])
+    return {
+      onMove(_by, client) {
+        const under = skillUnder(workspaceId, canvasId, client, skill.id)
+        if (under === into) return
+        into = under
+        mark(into)
+      },
+      onEnd(by) {
+        if (!into) return false
+        mark(null)
+        if (by) mergeSkills(workspaceId, skill.id, into)
+        return true
+      },
+    }
+  }
 
-  const showListMenu = useCallback(async () => {
-    const picked = await showColorMenu((swatches) => [swatches, { type: 'separator' }, { id: 'remove', label: 'Remove List from Canvas' }],
-      { label: 'Skill list menu', color: item.color, onColor: (color) => patch({ color }), clearable: true })
-    if (picked === 'remove') removeSkill(workspaceId, canvasId, item.id)
-  }, [workspaceId, canvasId, item.id, item.color, patch])
-  const ref = useItemMenu<HTMLDivElement>(showListMenu)
+  const menuRef = useItemContextMenu({
+    workspaceId, canvasId, item, label: 'Skill list menu', removeLabel: 'Remove List from Canvas',
+    onRemove: () => removeCanvasItem(workspaceId, canvasId, { kind: 'skill', id: skill.id }),
+  })
 
   return (
-    <div
-      ref={ref}
-      data-canvas-item="skill"
-      data-canvas-skill-id={item.id}
-      {...relationEndAttribute(end)}
-      onMouseDown={startMove}
-      className="group/skill text-[13px] leading-normal select-none"
-      style={{
-        position: 'absolute',
-        left: rect.origin.x,
-        top: rect.origin.y,
-        width: rect.size.width,
-        height: rect.size.height,
-        zIndex: 900,
-        borderRadius: NODE_CORNER_RADIUS,
-        border: 'var(--hairline) solid var(--border-subtle)',
-        background: color ? `color-mix(in srgb, ${color} 9%, var(--surface-1))` : 'var(--surface-1)',
-        boxShadow: targeted ? `${FRAME_SHADOW}, 0 0 0 2px var(--focus-blue)` : FRAME_SHADOW,
-        cursor: 'grab',
-        color: 'var(--text-primary)',
-      }}
-    >
-      {isList && (
-        <div className="flex items-center gap-2 px-[13px] text-[12px] text-muted" style={{ height: SKILL_LIST.header }}>
-          <Puzzle size={14} className="shrink-0" />
-          {item.names.length} skills
-        </div>
+    <ItemCard workspaceId={workspaceId} canvasId={canvasId} item={item} menuRef={menuRef} drag={drag}
+      portLabel={`Drag to a terminal or an area to give it ${isList ? 'these skills' : 'this skill'}`}>
+      {() => (
+        <>
+          {isList && (
+            <div className="flex items-center gap-2 px-[13px] text-[12px] text-muted" style={{ height: SKILL_LIST.header }}>
+              <Puzzle size={14} className="shrink-0" />
+              {skill.names.length} skills
+            </div>
+          )}
+          {skill.names.map((name) => <SkillName key={name} workspaceId={workspaceId} canvasId={canvasId} item={skill} name={name} />)}
+        </>
       )}
-      {item.names.map((name) => <SkillName key={name} workspaceId={workspaceId} canvasId={canvasId} item={item} name={name} patch={patch} />)}
-      <RelationCanvasProvider canvas={store}>
-        <RelationPort workspaceId={workspaceId} end={end} label={`Drag to a terminal or an area to give it ${isList ? 'these skills' : 'this skill'}`}
-          style={{ left: '100%', top: '50%', zIndex: 20 }} className="opacity-0 focus-visible:opacity-100 group-hover/skill:opacity-100" />
-      </RelationCanvasProvider>
-    </div>
+    </ItemCard>
   )
 }
 
 /** One skill of an item: the whole of it, or a row of its list, which is
  *  dragged out by itself. */
-function SkillName({ workspaceId, canvasId, item, name, patch }: LayerProps & { item: CanvasSkill; name: string; patch: (next: SkillPatch) => void }): React.ReactElement {
+function SkillName({ workspaceId, canvasId, item, name }: CanvasItemProps & { item: CanvasSkill; name: string }): React.ReactElement {
+  const store = useCanvasViewStore()
   const inList = item.names.length > 1
   const known = useWorkspaceSkills(workspaceId)
   const skill = known?.skills.find((other) => other.name === name)
@@ -129,20 +98,14 @@ function SkillName({ workspaceId, canvasId, item, name, patch }: LayerProps & { 
     else clientUi().showError(`Could not tell where ${name} comes from. Add it from Skills in the canvas toolbar.`)
   }, [workspaceId, name, skill])
 
-  const showSkillMenu = useCallback(async () => {
-    const picked = await showColorMenu((swatches) => [
-      absent ? { id: 'install', label: 'Install Again' } : { id: 'open', label: 'Open SKILL.md', enabled: !!path },
-      { type: 'separator' },
-      // A list has one color, in its own menu.
-      ...(inList ? [] : [swatches, { type: 'separator' as const }]),
-      { id: 'remove', label: 'Remove from Canvas' },
-    ], { label: 'Skill menu', color: item.color, onColor: (color) => patch({ color }), clearable: true })
-    if (picked === 'open') open()
-    else if (picked === 'install') void reinstall()
-    else if (picked === 'remove') removeSkill(workspaceId, canvasId, item.id, name)
-  }, [workspaceId, canvasId, item.id, item.color, name, inList, absent, path, open, reinstall, patch])
-
-  const ref = useItemMenu<HTMLDivElement>(showSkillMenu)
+  const ref = useItemContextMenu({
+    workspaceId, canvasId, item: { kind: 'skill', item }, label: 'Skill menu', removeLabel: 'Remove from Canvas',
+    // A list has one color, in its own menu.
+    recolors: !inList,
+    rows: () => [absent ? { id: 'install', label: 'Install Again' } : { id: 'open', label: 'Open SKILL.md', enabled: !!path }],
+    onPick: (picked) => { if (picked === 'open') open(); else void reinstall() },
+    onRemove: () => { removeSkill(workspaceId, canvasId, item.id, name) },
+  })
 
   return (
     <div
@@ -150,7 +113,13 @@ function SkillName({ workspaceId, canvasId, item, name, patch }: LayerProps & { 
       data-canvas-item="skill"
       data-canvas-skill={name}
       data-skill-state={state ?? undefined}
-      onMouseDown={inList ? (e) => { if (pressesItem(e)) beginSkillDrag(e, workspaceId, canvasId, { name }, item.id) } : undefined}
+      // In a group, or with Shift, a row is its list, whose press this is.
+      onMouseDown={inList ? (e) => {
+        const list = { kind: 'skill' as const, id: item.id }
+        if (e.shiftKey || isGroupMember(store.getState(), list) || !pressesItem(e)) return
+        store.getState().selectItem(list)
+        beginSkillDrag(e, workspaceId, canvasId, { name }, item.id)
+      } : undefined}
       onDoubleClick={open}
       title={[name, skill?.error ?? skill?.description].filter(Boolean).join('\n\n')}
       className={`flex items-center gap-2 ${inList ? `mx-1.5 rounded-md px-[9px] hover:bg-hover ${DRAGGABLE_ROW}` : 'px-[13px]'}`}

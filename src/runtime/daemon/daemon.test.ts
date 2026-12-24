@@ -117,6 +117,28 @@ describe.skipIf(process.platform === 'win32')('daemon', () => {
     client.close()
   })
 
+  it.runIf(process.platform === 'darwin')('keeps the screen on with a request as soon as the setting says so', async () => {
+    // Stands in for the system's `caffeinate` and notes how it was started.
+    const bin = path.join(home, 'bin')
+    const calls = path.join(home, 'caffeinate-calls')
+    fs.mkdirSync(bin, { recursive: true })
+    fs.writeFileSync(path.join(bin, 'caffeinate'), `#!/bin/sh\necho "$1" >> '${calls}'\nexec sleep 60\n`, { mode: 0o755 })
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+    try {
+      const result = await start()
+      if (result.kind !== 'serving') throw new Error('expected to serve')
+      const { client } = await connect(result.daemon.endpoint)
+      const started = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []
+      await createCapabilityProxy(client, powerCapability).set({ duration: 30 })
+      await vi.waitFor(() => expect(started()).toEqual(['-i']))
+      await createCapabilityProxy(client, settingsCapability).set({ key: 'keepScreenOn', value: true })
+      await vi.waitFor(() => expect(started()).toEqual(['-i', '-d']), 3000)
+      client.close()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('a second serve for the same root finds the socket held', async () => {
     const first = await start()
     expect(first.kind).toBe('serving')

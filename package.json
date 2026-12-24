@@ -38,6 +38,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:deps": "depcruise src --config .dependency-cruiser.cjs",
+    "train:placement": "node scripts/placement-model/train.mjs",
     "test": "vitest run",
     "test:agent-hooks:ci": "CATE_LIVE_AGENT_CLIS=1 vitest run --config vitest.live.config.ts src/services/agents/runtime/live src/services/agents/runtime/setup/authCli.itest.ts --disableConsoleIntercept",
     "test:agent-changes": "CATE_LIVE_AGENT_CLIS=1 vitest run --config vitest.live.config.ts src/services/agents/runtime/changes",

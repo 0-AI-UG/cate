@@ -2,8 +2,8 @@
 // with this client's z-order, pins, animation state and gesture previews laid
 // over them, plus viewport, zoom, selection, snap guides, the marquee and the
 // pending panel target. The selection is client state's (one per canvas):
-// `selection` and `selectionActive` are its copy here, for selectors, and
-// every change writes it there first. Only moves, resizes and arrangement reach the
+// `selection`, `selectedItems` and `selectionActive` are its copy here, for
+// selectors, and every change writes it there first. Only moves, resizes and arrangement reach the
 // document, each as one `setNodeRects` op when the gesture ends; everything
 // else here is client state and never leaves this client.
 //
@@ -14,13 +14,18 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import {
   autoLayout as autoLayoutRects,
+  bestSpot,
   boundingRect,
   canvasToView as canvasToViewPoint,
   newNodeRect,
   findNodeInDirection,
+  grownRegions,
   nudgeToFree,
+  originCentredOn,
   planPlacement,
   sameRect,
+  type Box,
+  snapToGrid,
   stackRects,
   tidyGridRects,
   viewToCanvas as viewToCanvasPoint,
@@ -31,32 +36,49 @@ import {
   type PlacementPlan,
   type Point,
   type Rect,
+  type RegionGrowth,
   type Size,
 } from '@workspace/canvas/contract'
-import type { CanvasModel } from '@workspace/document/contract'
+import type { CanvasItemRef, CanvasModel, CanvasThings } from '@workspace/document/contract'
 import {
   canvasItems,
   canvasSpace,
   dockPanels,
+  growthChanges,
+  isRegionKind,
+  itemsOf,
+  ITEM_SIZE,
+  moveChanges,
+  placementContext,
+  withoutHoldings,
   type DocBatch,
   type DocChange,
   type DockNode,
   type NodeId,
   type PanelId,
+  type PanelType,
+  type PlacementContext,
+  type PlacementOrigin,
+  type PlacementSubject,
   type PlaceTarget,
+  type RelationEnd,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
 import type { CanvasSelection, ClientState, Viewport } from '@client/document'
 import { clampZoom, PAN_STEP, ZOOM_DEFAULT, ZOOM_MAX, ZOOM_MIN } from './constants'
-import { canvasHost, panelDefaultSize } from './ports'
-import { focusedNodeId, withLead } from './selection'
+import { panelDefaultSize } from './ports'
+import { focusedNodeId, isSelected, sameItem, withLead } from './selection'
 import { canMoveNode } from './rules'
 import { releaseCanvasFocus } from './focus'
-import type { LayeredEmphasis, NodeEmphasis } from './emphasis'
+import type { Emphasis, LayeredEmphasis } from './emphasis'
 import { cameraOf, cameraSettled, shotOf, stepCamera, STILL, type Camera, type CameraMotion, type Shot } from './parts/camera'
-import { dockLeaf } from '@client/host'
+import { createAreaAt, dockLeaf, removeFromCanvas } from '@client/host'
+import { suggestArea, suggestLinks } from '@workspace/relations/contract'
+import { connect, relationRoleOf, relationsEnabled } from '../../../workspace/relations'
 
 // --- State ---------------------------------------------------------------------
+
+export type { PlacementOrigin, PlacementSubject }
 
 export type NodeAnimation = 'entering' | 'exiting' | 'idle'
 
@@ -90,20 +112,28 @@ export interface Marquee {
   currentY: number
 }
 
-export type PanelTargetAvailability = 'new' | 'existing' | 'both'
+export type PlacementAvailability = 'new' | 'existing' | 'both'
 
-export type CanvasPanelTargetChoice =
+export interface PlacementSuggestion {
+  links: RelationEnd[]
+  area: Rect | null
+}
+
+export type PlacementChoice =
   | { kind: 'new'; point: Point; size: Size }
   | { kind: 'existing'; panelId: PanelId }
 
-export interface PanelTargetRequest {
+export interface PlacementRequest {
   /** A record the caller already created; a new spot is handed to `place`. */
   panelId?: PanelId
-  place?: (point: Point | undefined, size: Size) => NodeId | null
-  panelType: string
-  availability: PanelTargetAvailability
+  place?: (point: Point, size: Size) => string | null
+  subject: PlacementSubject
+  /** What it belongs to, until the person focuses another panel; without one,
+   *  what is selected. */
+  from?: PlacementOrigin
+  availability: PlacementAvailability
   existing: { panelId: PanelId; title: string }[]
-  onSelected?: (choice: CanvasPanelTargetChoice) => void
+  onSelected?: (choice: PlacementChoice) => void
   onCancelled: () => void
   size?: Size
   /** The person picks among spots when there is a choice (default true);
@@ -115,12 +145,20 @@ export interface PanelTargetRequest {
  *  with none, the camera exactly as it is (which needs no view size). */
 export type CameraPlace = { shot: Shot } | { camera: Camera }
 
-export interface PendingPanelTarget {
+/** What a placement is of, and what that belongs to. */
+type PlacementTarget = Pick<PlacementRequest, 'subject' | 'from'>
+
+export interface PendingPlacement {
   panelId?: PanelId
-  place?: PanelTargetRequest['place']
-  panelType: string
-  availability: PanelTargetAvailability
+  place?: PlacementRequest['place']
+  subject: PlacementSubject
+  from?: PlacementOrigin
+  availability: PlacementAvailability
   candidates: PlacementCandidate[]
+  /** What Cate would connect it to and put around it at the spot pointed at,
+   *  and which of the two the person took. */
+  suggested: PlacementSuggestion
+  accepted: { links: boolean; area: boolean }
   existing: { panelId: PanelId; nodeId: NodeId; title: string }[]
   hoveredIndex: number | null
   freeArmed: boolean
@@ -128,7 +166,7 @@ export interface PendingPanelTarget {
   size: Size
   /** Where the camera was heading when the request began. */
   prev: CameraPlace
-  onSelected?: (choice: CanvasPanelTargetChoice) => void
+  onSelected?: (choice: PlacementChoice) => void
   onCancelled: () => void
 }
 
@@ -138,10 +176,14 @@ export interface CanvasViewState {
   nodes: Record<NodeId, ViewNode>
   viewportOffset: Point
   zoomLevel: number
+  /** The camera is on its way somewhere by itself (`moveCamera`). Work that can
+   *  wait does, so every frame of the move is on time. */
+  gliding: boolean
   containerSize: Size
-  /** Ordered selection, lead last (selection.ts): the client state's
-   *  selection of this canvas, read here. */
+  /** The selected nodes in order, lead last, and the items selected with them
+   *  (selection.ts): the client state's selection of this canvas, read here. */
   selection: NodeId[]
+  selectedItems: CanvasItemRef[]
   selectionActive: boolean
   /** Increases on every activation, so re-focusing the same node is visible. */
   focusEpoch: number
@@ -150,11 +192,11 @@ export interface CanvasViewState {
   snapGuides: { lines: SnapGuideLine[] }
   /** Keyboard movement (Cmd+Arrow, Shift+Arrow) holds off auto-focus. */
   suppressAutoFocus: boolean
-  pendingPanelTarget: PendingPanelTarget | null
+  pendingPlacement: PendingPlacement | null
   marquee: Marquee | null
   /** Rects of a gesture in progress, sent as one op when it ends. */
   preview: Record<NodeId, Rect>
-  /** Nodes other layers emphasise, by layer (emphasis.ts). */
+  /** Nodes and items other layers emphasise, by layer (emphasis.ts). */
   emphasis: LayeredEmphasis
 }
 
@@ -180,6 +222,7 @@ export interface CanvasViewActions {
   viewToCanvas(point: Point): Point
   viewFrame(nodeId: NodeId): Rect | null
   zoomToFit(): void
+  /** Frames what is selected, else everything. */
   zoomToSelection(): void
 
   // Geometry: previews apply locally each frame; commit sends one op.
@@ -205,8 +248,10 @@ export interface CanvasViewActions {
   moveToFront(nodeId: NodeId): void
   moveToBack(nodeId: NodeId): void
   toggleLock(nodeId: NodeId): void
-  /** Marks `nodeIds` with `kind` for the layer `source`; none clears it. */
-  setNodeEmphasis(source: string, kind: NodeEmphasis, nodeIds: readonly NodeId[]): void
+  /** Marks `ids` (a node's id, an item's `itemKey`, the
+   *  `relationEndKey` of an area's port) with `kind` for the layer
+   *  `source`; none clears it. */
+  setEmphasis(source: string, kind: Emphasis, ids: readonly string[]): void
   setNodeAnimationState(nodeId: NodeId, state: NodeAnimation): void
   /** Drops a node whose exit animation finished. */
   finalizeRemoveNode(nodeId: NodeId): void
@@ -217,11 +262,18 @@ export interface CanvasViewActions {
   previousNode(): NodeId | null
 
   // Selection and overlays
+  /** Selects nodes and items, in place of the selection or added to it. */
+  select(things: CanvasThings, additive?: boolean): void
   selectNodes(ids: readonly NodeId[], additive?: boolean): void
+  selectItem(item: CanvasItemRef): void
   clearSelection(): void
   selectAll(): void
   toggleNodeSelection(nodeId: NodeId): void
-  /** Closes every panel of the selected nodes, through the host's confirms. */
+  toggleItemSelection(item: CanvasItemRef): void
+  /** The rects of what is selected. */
+  selectedRects(): Rect[]
+  /** Closes every panel of the selected nodes, through the host's confirms,
+   *  and takes the selected items off the canvas. */
   deleteSelection(): Promise<void>
   setSnapGuides(guides: { lines: SnapGuideLine[] }): void
   clearSnapGuides(): void
@@ -232,7 +284,7 @@ export interface CanvasViewActions {
   navigateSelect(dir: Direction): void
   panViewport(dir: Direction): void
 
-  // Arrangement: one op each
+  // Arrangement: one op each. An area takes what it holds along.
   autoLayout(): void
   stackSelected(axis: 'row' | 'column', gap?: number): void
   tidyGridSelected(gap?: number): void
@@ -247,15 +299,17 @@ export interface CanvasViewActions {
 
   // Interactive panel target
   setPlacementPointer(point: Point | null): void
-  refreshPlacement(): void
+  refreshPlacement(options?: { retarget?: boolean }): void
   setFreeArmed(armed: boolean): void
   updatePlacementCursor(point: Point): void
-  commitFreePlacement(point: Point): NodeId | null
+  commitFreePlacement(point: Point): string | null
   setPlacementHover(index: number | null): void
-  beginPanelTarget(request: PanelTargetRequest): boolean
-  selectNewPanelTarget(index: number): NodeId | null
-  selectExistingPanelTarget(panelId: PanelId): void
-  cancelPanelTarget(): void
+  /** Takes a suggestion, or leaves it again. */
+  toggleSuggestion(what: 'links' | 'area'): void
+  beginPlacement(request: PlacementRequest): boolean
+  pickPlacementSpot(index: number): string | null
+  pickExistingPanel(panelId: PanelId): void
+  cancelPlacement(): void
 
   dispose(): void
 }
@@ -318,16 +372,20 @@ function fitRects(rects: readonly Rect[], container: Size, padding: number, maxZ
 
 const EXIT_KEEP_MS = 200
 const NO_NODES: NodeId[] = []
+const NO_ITEMS: CanvasItemRef[] = []
+type SelectionFields = Pick<CanvasViewState, 'selection' | 'selectedItems' | 'selectionActive'>
 
 /** The view's selection fields for a client state selection: `active` is
  *  the lead while the selection is active. */
-function selectionFields(selection: CanvasSelection | undefined): Pick<CanvasViewState, 'selection' | 'selectionActive'> {
-  if (!selection || selection.nodes.length === 0) return { selection: NO_NODES, selectionActive: false }
+function selectionFields(selection: CanvasSelection | undefined): SelectionFields {
+  const selectedItems = selection?.items.length ? [...selection.items] : NO_ITEMS
+  if (!selection || selection.nodes.length === 0) return { selection: NO_NODES, selectedItems, selectionActive: false }
   const nodes = selection.active ? withLead(selection.nodes, selection.active) : [...selection.nodes]
-  return { selection: nodes, selectionActive: !!selection.active }
+  return { selection: nodes, selectedItems, selectionActive: !!selection.active }
 }
 
 const sameNodes = (a: readonly NodeId[], b: readonly NodeId[]) => a.length === b.length && a.every((id, i) => id === b[i])
+const sameItems = (a: readonly CanvasItemRef[], b: readonly CanvasItemRef[]) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
 // Each viewport copy saves the device's workspace views and re-renders every
 // reader (terminals rescale their font), so copy it once a gesture settles.
 const VIEWPORT_MIRROR_MS = 250
@@ -368,8 +426,8 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     clientState ? clientState.getSnapshot().selection[canvasId] : ownSelection
   /** Writes the selection where it lives; returns the view's fields for it,
    *  for the caller's `set`. */
-  const writeSelection = (nodes: readonly NodeId[], active: boolean): Pick<CanvasViewState, 'selection' | 'selectionActive'> => {
-    const next: CanvasSelection = { nodes: [...nodes], active: active && nodes.length > 0 ? nodes[nodes.length - 1] : null }
+  const writeSelection = (nodes: readonly NodeId[], active: boolean, items: readonly CanvasItemRef[] = []): SelectionFields => {
+    const next: CanvasSelection = { nodes: [...nodes], items: [...items], active: active && nodes.length > 0 ? nodes[nodes.length - 1] : null }
     if (clientState) {
       writing = true
       try { clientState.setSelection(canvasId, next) } finally { writing = false }
@@ -379,12 +437,16 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     return selectionFields(readSelection())
   }
 
-  const stopCamera = () => {
+  const endMove = () => {
     if (cameraRaf) cancelAnimationFrame(cameraRaf)
     cameraRaf = 0
     cameraTarget = null
     cameraVelocity = { ...STILL }
     parkedShot = null
+  }
+  const stopCamera = () => {
+    endMove()
+    if (store.getState().gliding) store.setState({ gliding: false })
   }
   const cameraFields = (camera: Camera): Pick<CanvasViewState, 'zoomLevel' | 'viewportOffset'> =>
     ({ zoomLevel: camera.zoom, viewportOffset: camera.offset })
@@ -442,12 +504,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           changed = true
         }
       }
-      if (!changed) return null
-      const patch: Partial<CanvasViewState> = { nodes: next }
+      const items = state.selectedItems.filter(({ kind, id }) => canvas && itemsOf(canvas, kind)[id])
+      const itemsGone = items.length < state.selectedItems.length
+      if (!changed && !itemsGone) return null
+      const patch: Partial<CanvasViewState> = changed ? { nodes: next } : {}
       const live = (id: NodeId) => !!next[id] && next[id].animationState !== 'exiting'
-      if (state.selection.some((id) => !live(id))) {
+      if (itemsGone || state.selection.some((id) => !live(id))) {
         const wasActive = focusedNodeId(state)
-        Object.assign(patch, writeSelection(state.selection.filter(live), !!wasActive && live(wasActive)))
+        Object.assign(patch, writeSelection(state.selection.filter(live), !!wasActive && live(wasActive), items))
       }
       return patch
     }
@@ -523,6 +587,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       parkedShot = null
       cameraTarget = target
       if (cameraRaf) return
+      set({ gliding: true })
       let lastFrameAt = performance.now()
       const tick = (now: number) => {
         cameraRaf = 0
@@ -532,8 +597,8 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const next = stepCamera({ shot: shotNow(), velocity: cameraVelocity }, t, now - lastFrameAt)
         lastFrameAt = now
         if (cameraSettled(next, t, size)) {
-          stopCamera()
-          set(cameraFields(cameraOf(t, size)))
+          endMove()
+          set({ ...cameraFields(cameraOf(t, size)), gliding: false })
           return
         }
         cameraVelocity = next.velocity
@@ -564,7 +629,8 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       for (const n of liveNodes()) out[n.id] = n
       return out
     }
-    /** What is on the canvas now, for placing something new. */
+    /** What is on the canvas now, for a spot the person points at: the lines do
+     *  not count there. */
     const space = (): CanvasSpace => {
       const canvas = document.getSnapshot().canvases[canvasId]
       return canvas ? canvasSpace(canvas, liveBoxes()) : { nodes: liveBoxes(), solids: [], regions: [] }
@@ -573,24 +639,111 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       const { nodes, selection } = get()
       return selection.flatMap((id) => (nodes[id] && nodes[id].animationState !== 'exiting' ? [nodes[id]] : []))
     }
+    const selectedRects = (): Rect[] => {
+      const canvas = document.getSnapshot().canvases[canvasId]
+      return [
+        ...selectedNodes().map((n) => n.rect),
+        ...get().selectedItems.flatMap(({ kind, id }) => (canvas && itemsOf(canvas, kind)[id]?.rect) ?? []),
+      ]
+    }
+    /** Selects without activating. Keys go to a selected item only when no
+     *  panel of the canvas has them. */
+    const selectOnly = (nodes: readonly NodeId[], items: readonly CanvasItemRef[]) => {
+      set(writeSelection(nodes, false, items))
+      if (items.length > 0 && clientState) releaseCanvasFocus(document.getSnapshot(), canvasId, clientState)
+    }
+    /** Moves what is selected to where `arrange` puts it, as one op. What a
+     *  selected area holds goes with it rather than to a place of its own. */
+    const arrangeSelected = (arrange: (boxes: Box[]) => NodeRect[]) => {
+      const doc = document.getSnapshot()
+      const canvas = doc.canvases[canvasId]
+      if (!canvas) return
+      const free = withoutHoldings(doc, canvasId, { nodes: selectedNodes().filter(canMoveNode).map((node) => node.id), items: get().selectedItems })
+      const all: { things: CanvasThings; rect: Rect }[] = [
+        ...free.nodes.map((id) => ({ things: { nodes: [id], items: [] }, rect: canvas.nodes[id].rect })),
+        ...free.items.map((item) => ({ things: { nodes: [], items: [item] }, rect: itemsOf(canvas, item.kind)[item.id].rect })),
+      ]
+      const placed = arrange(all.map(({ rect }, i) => ({ id: String(i), rect })))
+      const changes = moveChanges(doc, canvasId, placed.map(({ nodeId: i, rect: to }) => {
+        const { things, rect } = all[Number(i)]
+        return { things, by: { x: to.origin.x - rect.origin.x, y: to.origin.y - rect.origin.y } }
+      }), (id) => canMoveNode(get().nodes[id]))
+      if (changes.length > 0) document.propose({ kind: 'batch', changes })
+      sync()
+    }
 
-    // --- Panel target helpers ---
-    const planFor = (size: Size, pick?: boolean): PlacementPlan => {
+    // --- Placement helpers ---
+    /** What `target` belongs to: what it comes from, else what is selected. */
+    const originsOf = ({ from }: Pick<PlacementRequest, 'from'>): PlacementOrigin[] => from ? [from] : [
+      ...get().selectedItems,
+      ...selectedNodes().flatMap((node) => activePanelOf(node.id) ?? []).map((id) => ({ kind: 'panel' as const, id })),
+    ]
+    /** The last context, while nothing it came from changed: one request asks
+     *  for it several times. */
+    let known: { of: readonly unknown[]; context: PlacementContext } | null = null
+    const contextOf = (target: PlacementTarget): PlacementContext => {
+      const doc = document.getSnapshot()
+      const canvas = doc.canvases[canvasId]
+      if (!canvas) return { space: { nodes: liveBoxes(), solids: [], regions: [] }, hints: {} }
+      const of = [doc, get().nodes, get().selection, get().selectedItems, target.subject, target.from]
+      if (!known || of.some((value, i) => value !== known!.of[i])) known = { of, context: placementContext(doc, canvas, target.subject, originsOf(target), liveBoxes()) }
+      return known.context
+    }
+    const nothing: PlacementSuggestion = { links: [], area: null }
+    /** What goes with it at `spot`. Only what is created here can be connected
+     *  here (`place`). */
+    const suggestAt = ({ subject, from, place }: Pick<PlacementRequest, 'subject' | 'from' | 'place'>, spot: PlacementCandidate | undefined): PlacementSuggestion => {
+      const doc = document.getSnapshot()
+      const canvas = doc.canvases[canvasId]
+      if (!spot || !place || !canvas || subject.kind === 'area' || !relationsEnabled(workspaceId)) return nothing
+      const thing = subject.kind === 'panel' ? { kind: subject.kind, type: subject.type as PanelType } : { kind: subject.kind }
+      const at = { origin: spot.point, size: spot.size }
+      const links = suggestLinks(doc, canvas, relationRoleOf, thing, at, originsOf({ from }))
+      return { links, area: suggestArea(doc, canvas, relationRoleOf, at, links) }
+    }
+    /** Connects what was just placed, and puts the area around it. */
+    const takeSuggestions = ({ subject, suggested, accepted }: PendingPlacement, placed: string): void => {
+      const panelId = subject.kind === 'panel' ? activePanelOf(placed) : null
+      const end: RelationEnd | null = subject.kind === 'panel' ? (panelId ? { kind: 'panel', id: panelId } : null)
+        : subject.kind === 'area' ? null : { kind: subject.kind, id: placed }
+      if (accepted.links && end) for (const other of suggested.links) connect(workspaceId, other, end)
+      if (accepted.area && suggested.area) createAreaAt(workspaceId, canvasId, suggested.area)
+    }
+    /** Makes the room a spot needs in its area; returns how to take it back. */
+    const growArea = (growth: RegionGrowth | undefined): (() => void) => {
+      const canvas = document.getSnapshot().canvases[canvasId]
+      const changes = canvas ? growthChanges(canvas, growth) : []
+      if (changes.length === 0) return () => {}
+      const undo = changes.flatMap((change) => change.kind === 'updateArea' ? [{ ...change, patch: { rect: canvas.areas[change.id].rect } }] : [])
+      document.propose({ kind: 'batch', changes })
+      return () => { document.propose({ kind: 'batch', changes: undo }) }
+    }
+    /** Where `size` goes when the person points at `point`. */
+    const freeSpot = ({ subject, size }: PendingPlacement, point: Point): Point => {
+      const desired = originCentredOn(point, size)
+      return subject.kind !== 'panel' && isRegionKind(subject.kind) ? snapToGrid(desired) : nudgeToFree(space(), size, desired)
+    }
+    const planFor = (target: PlacementTarget, size: Size, pick?: boolean): PlacementPlan => {
+      const { subject } = target
       const s = get()
       // Where the person will be looking: a move under way counts as done.
       const camera = cameraOf(heading(), s.containerSize)
       const viewport = { offset: camera.offset, zoom: camera.zoom, containerSize: s.containerSize }
-      return planPlacement(space(), size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, pick })
+      const { space, hints } = contextOf(target)
+      return planPlacement(space, size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, pick, fixedSize: subject.kind !== 'panel', ...hints })
     }
-    const existingRects = (pending: PendingPanelTarget): Rect[] => {
+    const existingRects = (pending: PendingPlacement): Rect[] => {
       const { nodes } = get()
       return [...new Set(pending.existing.map((c) => c.nodeId))].flatMap((id) => (nodes[id] ? [nodes[id].rect] : []))
     }
-    /** The shot that shows every choice of a target request (never zooming in). */
-    const fitShot = (candidates: PlacementCandidate[], existing: Rect[]): Shot => {
+    /** The shot that shows every choice of a target request, with the room an
+     *  area would make for it and what it goes beside (never zooming in). */
+    const fitShot = (target: PlacementTarget, candidates: PlacementCandidate[], existing: Rect[]): Shot => {
       const s = get()
-      const rects: Rect[] = [...candidates.map((c) => ({ origin: c.point, size: c.size })), ...existing]
+      const rects: Rect[] = [...candidates.map((c) => (c.grows ? grownRegions(c.grows).at(-1)!.to : null) ?? { origin: c.point, size: c.size }), ...existing]
       if (candidates.length > 0) {
+        const { from } = contextOf(target).hints
+        if (from) rects.push(from.rect)
         const focused = focusedNodeId(s)
         if (focused && s.nodes[focused]) rects.push(s.nodes[focused].rect)
       }
@@ -600,20 +753,28 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     }
     /** Ends a target request: the camera goes back to where it was heading,
      *  or, at that zoom, centres `spot` (where a new node goes). */
-    const endTarget = (pending: PendingPanelTarget, spot?: Rect) => {
-      set({ pendingPanelTarget: null })
+    const endTarget = (pending: PendingPlacement, spot?: Rect) => {
+      set({ pendingPlacement: null })
       if (spot) moveCamera({ center: centerOf(spot), zoom: zoomOfPlace(pending.prev) })
       else goBack(pending.prev)
     }
     // A new spot ends centred on it, whoever creates the panel: the camera
     // heads straight to where the creator (or the caller's reveal) centres it.
-    const finishNewTarget = (pending: PendingPanelTarget, point: Point, size: Size): NodeId | null => {
+    const finishNewTarget = (pending: PendingPlacement, { point, size, grows }: PlacementCandidate): string | null => {
       endTarget(pending, { origin: point, size })
-      if (pending.place) return pending.place(point, size)
+      const shrink = growArea(grows)
+      if (pending.place) {
+        const id = pending.place(point, size)
+        if (id === null) shrink()
+        else takeSuggestions(pending, id)
+        return id
+      }
       pending.onSelected?.({ kind: 'new', point, size })
       return null
     }
-    const beginTarget = (request: PanelTargetRequest & { size: Size }, candidates: PlacementCandidate[]): boolean => {
+    /** Finishes at a spot, with what is suggested there. */
+    const finishAt = (pending: PendingPlacement, spot: PlacementCandidate) => finishNewTarget({ ...pending, suggested: suggestAt(pending, spot) }, spot)
+    const beginTarget = (request: PlacementRequest & { size: Size }, candidates: PlacementCandidate[]): boolean => {
       const nodes = liveNodes()
       const existing = request.availability !== 'new'
         ? request.existing.flatMap((c) => {
@@ -622,12 +783,15 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         })
         : []
       if (candidates.length === 0 && existing.length === 0) return false
-      const pending: PendingPanelTarget = {
+      const pending: PendingPlacement = {
         panelId: request.panelId,
         place: request.place,
-        panelType: request.panelType,
+        subject: request.subject,
+        from: request.from,
         availability: request.availability,
         candidates,
+        suggested: suggestAt(request, candidates[0]),
+        accepted: { links: false, area: false },
         existing,
         hoveredIndex: null,
         freeArmed: false,
@@ -638,11 +802,11 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         onSelected: request.onSelected,
         onCancelled: request.onCancelled,
       }
-      const shot = fitShot(candidates, existingRects(pending))
+      const shot = fitShot(request, candidates, existingRects(pending))
       // The request owns the camera until it ends: a peek in progress does
       // not glide back over it.
       peekOrigin = null
-      set({ pendingPanelTarget: pending })
+      set({ pendingPlacement: pending })
       moveCamera(shot)
       return true
     }
@@ -670,7 +834,8 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       nodeActiveWorktreeId: {},
       snapGuides: { lines: [] },
       suppressAutoFocus: false,
-      pendingPanelTarget: null,
+      pendingPlacement: null,
+      gliding: false,
       marquee: null,
       preview: {},
       emphasis: {},
@@ -749,19 +914,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       zoomToSelection() {
-        const s = get()
-        let target = selectedNodes()
-        if (target.length === 0) {
-          const focused = focusedNodeId(s)
-          if (focused && s.nodes[focused]) target = [s.nodes[focused]]
-        }
+        const target = selectedRects()
         if (target.length === 0) {
           get().zoomToFit()
           return
         }
-        // Cap a single node so a small panel is not blown up.
+        // Cap a single one so a small panel or note is not blown up.
         const maxZoom = target.length === 1 ? Math.min(ZOOM_MAX, 1.5) : ZOOM_MAX
-        frame(target.map((n) => n.rect), 60, maxZoom)
+        frame(target, 60, maxZoom)
       },
 
       // --- Geometry ---
@@ -818,7 +978,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
 
       unfocus() {
         // Deactivate the lead but keep the rings.
-        set(writeSelection(get().selection, false))
+        set(writeSelection(get().selection, false, get().selectedItems))
       },
 
       focusAndCenter(nodeId) {
@@ -832,7 +992,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         clientState?.focus(activePanelOf(nodeId))
         // An open target request frames the canvas itself; a reveal (the
         // source panel the request came from) must not glide away from it.
-        if (get().pendingPanelTarget) return
+        if (get().pendingPlacement) return
         peekOrigin = null
         moveCamera({ center: centerOf(get().nodes[nodeId].rect) })
       },
@@ -842,11 +1002,11 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         if (node) {
           // Moving from one peeked node to the next keeps the first origin.
           peekOrigin ??= here()
-          get().setNodeEmphasis('peek', 'peek', [node.id])
+          get().setEmphasis('peek', 'peek', [node.id])
           moveCamera({ center: centerOf(node.rect) })
           return
         }
-        get().setNodeEmphasis('peek', 'peek', [])
+        get().setEmphasis('peek', 'peek', [])
         const origin = peekOrigin
         peekOrigin = null
         if (origin) goBack(origin, options)
@@ -873,16 +1033,16 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         set({ nodes: { ...get().nodes, [nodeId]: { ...node, isLocked: locked.has(nodeId) } } })
       },
 
-      setNodeEmphasis(source, kind, nodeIds) {
+      setEmphasis(source, kind, ids) {
         const current = get().emphasis[source]
-        if (nodeIds.length === 0) {
+        if (ids.length === 0) {
           if (!current) return
           const { [source]: _cleared, ...rest } = get().emphasis
           set({ emphasis: rest })
           return
         }
-        if (current && current.kind === kind && current.nodeIds.length === nodeIds.length && current.nodeIds.every((id, i) => id === nodeIds[i])) return
-        set({ emphasis: { ...get().emphasis, [source]: { kind, nodeIds: [...nodeIds] } } })
+        if (current && current.kind === kind && sameNodes(current.ids, ids)) return
+        set({ emphasis: { ...get().emphasis, [source]: { kind, ids: [...ids] } } })
       },
 
       setNodeAnimationState(nodeId, animationState) {
@@ -935,14 +1095,19 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       // --- Selection and overlays ---
       // Pure selection never activates, so a marquee cannot leave a node
       // looking active while outside the moved set.
+      select({ nodes, items }, additive) {
+        let selected = additive ? get().selection : []
+        for (const id of nodes) selected = withLead(selected, id)
+        const already = additive ? get().selectedItems : []
+        selectOnly(selected, [...already, ...items.filter((item) => !already.some((other) => sameItem(other, item)))])
+      },
+
       selectNodes(ids, additive) {
-        if (additive) {
-          let next = get().selection
-          for (const id of ids) next = withLead(next, id)
-          set(writeSelection(next, false))
-          return
-        }
-        set(writeSelection([...new Set(ids)], false))
+        get().select({ nodes: ids, items: [] }, additive)
+      },
+
+      selectItem(item) {
+        get().select({ nodes: [], items: [item] })
       },
 
       clearSelection() {
@@ -950,20 +1115,29 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       },
 
       selectAll() {
-        set(writeSelection(liveNodes().map((n) => n.id), false))
+        const canvas = document.getSnapshot().canvases[canvasId]
+        get().select({
+          nodes: liveNodes().map((n) => n.id),
+          items: canvas ? canvasItems(canvas).map(({ kind, item }) => ({ kind, id: item.id })) : [],
+        })
       },
 
       toggleNodeSelection(nodeId) {
         const s = get().selection
-        set(writeSelection(s.includes(nodeId) ? s.filter((x) => x !== nodeId) : [...s, nodeId], false))
+        selectOnly(s.includes(nodeId) ? s.filter((x) => x !== nodeId) : [...s, nodeId], get().selectedItems)
       },
 
+      toggleItemSelection(item) {
+        const { selection, selectedItems } = get()
+        selectOnly(selection, isSelected(get(), item) ? selectedItems.filter((other) => !sameItem(other, item)) : [...selectedItems, item])
+      },
+
+      selectedRects,
+
       async deleteSelection() {
-        const panelIds = new Set<PanelId>()
-        for (const node of selectedNodes()) for (const id of dockPanels(node.dock)) panelIds.add(id)
-        if (panelIds.size === 0) return
-        const closed = await canvasHost().closePanels(workspaceId, [...panelIds]).catch(() => false)
-        if (closed) set(writeSelection(get().selection, false))
+        const things: CanvasThings = { nodes: selectedNodes().map((node) => node.id), items: get().selectedItems }
+        const removed = await removeFromCanvas(workspaceId, canvasId, things).catch(() => false)
+        if (removed) get().unfocus()
       },
 
       setSnapGuides(guides) {
@@ -1016,24 +1190,34 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           width: s.containerSize.width > 0 ? s.containerSize.width / s.zoomLevel : 0,
           height: s.containerSize.height > 0 ? s.containerSize.height / s.zoomLevel : 0,
         }
-        const rects = autoLayoutRects(get().sortedNodesByCreationOrder().filter(canMoveNode), area)
+        // Panels of an area stay in it, and the rest go nowhere near what stays.
+        const doc = document.getSnapshot()
+        const canvas = doc.canvases[canvasId]
+        const items = canvas ? canvasItems(canvas) : []
+        const sorted = get().sortedNodesByCreationOrder()
+        const { nodes: free } = withoutHoldings(doc, canvasId, { nodes: sorted.map((node) => node.id), items: items.map(({ kind, item }) => ({ kind, id: item.id })) })
+        const moves = (node: ViewNode) => canMoveNode(node) && free.includes(node.id)
+        const stays = [...sorted.filter((node) => !moves(node)).map((node) => node.rect), ...items.map(({ item }) => item.rect)]
+        const rects = autoLayoutRects(sorted.filter(moves), area, stays)
         if (rects.length === 0) return
         get().setNodeRects(rects)
         get().zoomToFit()
       },
 
       stackSelected(axis, gap = 16) {
-        get().setNodeRects(stackRects(selectedNodes().filter(canMoveNode), axis, gap))
+        arrangeSelected((boxes) => stackRects(boxes, axis, gap))
       },
 
       tidyGridSelected(gap = 16) {
-        get().setNodeRects(tidyGridRects(selectedNodes().filter(canMoveNode), gap))
+        arrangeSelected((boxes) => tidyGridRects(boxes, gap))
       },
 
       // --- Placement ---
       placeTarget(size, placeOptions = {}) {
         const { position, exact } = placeOptions
-        const rect = newNodeRect(space(), size, { besideId: focusedNodeId(get()), position, exact })
+        const { space: all, hints } = contextOf({ subject: { kind: 'panel', type: '' } })
+        const spot = position || !hints.from ? null : bestSpot(all, size, { ...hints, grow: false })
+        const rect = spot ? { origin: spot.point, size: spot.size } : newNodeRect(space(), size, { besideId: focusedNodeId(get()), position, exact })
         return { to: 'canvas', canvasId, nodeId: newId(), stackId: newId(), rect }
       },
 
@@ -1046,83 +1230,94 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         return at.nodeId
       },
 
-      // --- Interactive panel target ---
+      // --- Interactive placement ---
       setPlacementPointer(point) {
         pointer = point
       },
 
-      refreshPlacement() {
-        const pending = get().pendingPanelTarget
-        if (!pending || pending.freeArmed) return
-        const plan = pending.availability === 'existing' ? null : planFor(pending.size)
+      refreshPlacement({ retarget = false } = {}) {
+        const open = get().pendingPlacement
+        if (!open || open.freeArmed) return
+        const pending = retarget ? { ...open, from: undefined } : open
+        const plan = pending.availability === 'existing' ? null : planFor(pending, pending.size)
         const candidates = plan?.kind === 'pick' ? plan.candidates : []
         if (candidates.length === 0 && pending.existing.length === 0) return
-        set({ pendingPanelTarget: { ...pending, candidates, hoveredIndex: null } })
-        moveCamera(fitShot(candidates, existingRects(pending)))
+        set({ pendingPlacement: { ...pending, candidates, suggested: suggestAt(pending, candidates[0]), hoveredIndex: null } })
+        moveCamera(fitShot(pending, candidates, existingRects(pending)))
       },
 
       setFreeArmed(armed) {
-        const pending = get().pendingPanelTarget
+        const pending = get().pendingPlacement
         if (!pending || pending.availability === 'existing' || pending.freeArmed === armed) return
-        set({ pendingPanelTarget: { ...pending, freeArmed: armed, freeGhost: armed ? pending.freeGhost : null } })
+        set({ pendingPlacement: { ...pending, freeArmed: armed, hoveredIndex: null, freeGhost: armed ? pending.freeGhost : null } })
       },
 
       updatePlacementCursor(point) {
-        const pending = get().pendingPanelTarget
+        const pending = get().pendingPlacement
         if (!pending || pending.availability === 'existing') return
-        const desired = { x: point.x - pending.size.width / 2, y: point.y - pending.size.height / 2 }
-        const placed = nudgeToFree(space(), pending.size, desired)
+        const placed = freeSpot(pending, point)
         const current = pending.freeGhost
         if (current && current.point.x === placed.x && current.point.y === placed.y) return
-        set({ pendingPanelTarget: { ...pending, freeGhost: { point: placed, size: pending.size } } })
+        const freeGhost = { point: placed, size: pending.size }
+        set({ pendingPlacement: { ...pending, freeGhost, suggested: suggestAt(pending, freeGhost) } })
       },
 
       commitFreePlacement(point) {
-        const pending = get().pendingPanelTarget
+        const pending = get().pendingPlacement
         if (!pending || pending.availability === 'existing') return null
-        const desired = { x: point.x - pending.size.width / 2, y: point.y - pending.size.height / 2 }
-        return finishNewTarget(pending, nudgeToFree(space(), pending.size, desired), pending.size)
+        return finishAt(pending, { point: freeSpot(pending, point), size: pending.size })
       },
 
       setPlacementHover(index) {
-        const pending = get().pendingPanelTarget
+        const pending = get().pendingPlacement
         if (!pending || pending.hoveredIndex === index) return
-        set({ pendingPanelTarget: { ...pending, hoveredIndex: index } })
+        set({ pendingPlacement: { ...pending, hoveredIndex: index, suggested: suggestAt(pending, pending.candidates[index ?? 0]) } })
       },
 
-      beginPanelTarget(request) {
-        const previous = get().pendingPanelTarget
+      toggleSuggestion(what) {
+        const pending = get().pendingPlacement
+        if (pending) set({ pendingPlacement: { ...pending, accepted: { ...pending.accepted, [what]: !pending.accepted[what] } } })
+      },
+
+      beginPlacement(request) {
+        const previous = get().pendingPlacement
         if (previous) {
           endTarget(previous)
           if (!request.panelId || previous.panelId !== request.panelId) previous.onCancelled()
         }
-        const size = request.size ?? panelDefaultSize(request.panelType)
-        const plan = request.availability === 'existing' ? null : planFor(size, request.pick)
+        const { subject } = request
+        const size = request.size ?? (subject.kind === 'panel' ? panelDefaultSize(subject.type) : ITEM_SIZE[subject.kind])
+        const plan = request.availability === 'existing' ? null : planFor(request, size, request.pick)
         // Nothing to choose between (an empty canvas, or picking off).
         if (plan?.kind === 'place') {
-          if (request.place) return request.place(plan.point, size) !== null
+          const shrink = growArea(plan.grows)
+          if (request.place) {
+            const placed = request.place(plan.point, size) !== null
+            if (!placed) shrink()
+            return placed
+          }
           request.onSelected?.({ kind: 'new', point: plan.point, size })
           return true
         }
         return beginTarget({ ...request, size }, plan?.candidates ?? [])
       },
 
-      selectNewPanelTarget(index) {
-        const pending = get().pendingPanelTarget
+      pickPlacementSpot(index) {
+        const pending = get().pendingPlacement
         const candidate = pending?.candidates[index]
         if (!pending || !candidate) return null
-        return finishNewTarget(pending, candidate.point, candidate.size)
+        return finishAt(pending, candidate)
       },
 
-      selectExistingPanelTarget(panelId) {
-        const pending = get().pendingPanelTarget
+      pickExistingPanel(panelId) {
+        const pending = get().pendingPlacement
         if (!pending?.existing.some((c) => c.panelId === panelId)) return
         endTarget(pending)
         pending.onSelected?.({ kind: 'existing', panelId })
       },
 
-      cancelPanelTarget() {
-        const pending = get().pendingPanelTarget
+      cancelPlacement() {
+        const pending = get().pendingPlacement
         if (!pending) return
         endTarget(pending)
         pending.onCancelled()
@@ -1179,7 +1374,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       if (writing) return
       const fields = selectionFields(current)
       const s = store.getState()
-      if (sameNodes(s.selection, fields.selection) && s.selectionActive === fields.selectionActive) return
+      if (sameNodes(s.selection, fields.selection) && sameItems(s.selectedItems, fields.selectedItems) && s.selectionActive === fields.selectionActive) return
       store.setState(fields)
     })
     : () => {}

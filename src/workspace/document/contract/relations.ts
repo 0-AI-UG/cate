@@ -1,16 +1,18 @@
 // Relations as the document holds them: their ends, the
 // one way to tell ends apart, and the curve every client draws.
 
-import { areaOfRect, areaPortRect, isWithinArea, panelConnectionCurve, type PanelConnectionCurve, type Point, type Rect } from '@workspace/canvas/contract'
+import { areaOfRect, areaPortRect, curvePoints, isWithinArea, panelConnectionCurve, type Box, type CanvasSpace, type PanelConnectionCurve, type Point, type Rect } from '@workspace/canvas/contract'
 import { canvasNodeOf, findArea } from './areas'
-import { findItem, itemsOf } from './items'
-import type { AreaId, CanvasItemKind, PanelId, Relation, RelationEnd, WorkspaceDocument } from './schema'
+import { canvasSpace, findItem, itemKey, itemsOf } from './items'
+import type { AreaId, CanvasItemKind, CanvasModel, PanelId, Relation, RelationEnd, WorkspaceDocument } from './schema'
 
 export const panelEnd = (id: PanelId): RelationEnd => ({ kind: 'panel', id })
 
-/** One key per end: an area's two ports are two ends. */
+/** One key per end: a note's or a skill's is its `itemKey`, an area's two
+ *  ports are two ends. */
 export function relationEndKey(end: RelationEnd): string {
-  return end.kind === 'area' ? `area:${end.id}:${end.port}` : `${end.kind}:${end.id}`
+  if (end.kind === 'panel') return `panel:${end.id}`
+  return end.kind === 'area' ? `${itemKey('area', end.id)}:${end.port}` : itemKey(end.kind, end.id)
 }
 
 export function sameRelationEnd(a: RelationEnd, b: RelationEnd): boolean {
@@ -104,4 +106,22 @@ export function pairedRelations(relations: Iterable<Relation>): Set<string> {
   const all = [...relations]
   const keys = new Set(all.map(relationPairKey))
   return new Set(all.filter(({ from, to }) => keys.has(relationPairKey({ from: to, to: from }))).map((relation) => relation.id))
+}
+
+/** `canvasSpace` of a canvas in its document, with the lines drawn on it. */
+export function placementSpace(doc: WorkspaceDocument, canvas: CanvasModel, nodes: Readonly<Record<string, Box>> = canvas.nodes): CanvasSpace {
+  const relations = Object.values(liveRelations(doc))
+  const paired = pairedRelations(relations)
+  const rects: RelationRects = {
+    panel: (id) => {
+      const at = canvasNodeOf(doc, id)
+      return at?.canvas.id === canvas.id ? nodes[at.node.id]?.rect : undefined
+    },
+    item: (kind, id) => itemsOf(canvas, kind)[id]?.rect,
+  }
+  const lines = relations.flatMap((relation) => {
+    const curve = relationCurve(relation, rects, paired.has(relation.id))
+    return curve ? curvePoints(curve) : []
+  })
+  return { ...canvasSpace(canvas, nodes), lines }
 }

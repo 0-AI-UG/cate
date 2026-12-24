@@ -2,7 +2,7 @@
 // records. Creating a panel and asking sessions before a close belong to the
 // panel framework, a higher layer, so the composition root passes them in.
 
-import { areaOfRect, findFreePosition, type Point, type Size } from '@workspace/canvas/contract'
+import { areaOfRect, type Point } from '@workspace/canvas/contract'
 import { randomUUID } from 'node:crypto'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { ApiRouter } from '@kernel/api/runtime'
@@ -13,11 +13,13 @@ import {
   NOTE_SIZE,
   SKILL_SIZE,
   canvasNodeOf,
-  canvasSpace,
+  growthChanges,
+  ITEM_SIZE,
   removalSet,
   renamePanelChange,
+  spotFor,
   type CanvasModel,
-  type CanvasNote,
+  type DocChange,
   type PanelId,
   type PanelRecord,
   type WorkspaceDocument,
@@ -74,11 +76,10 @@ function callerCanvas(doc: WorkspaceDocument, panelId: PanelId | undefined): Can
   throw new RpcError('rejected', canvases.length ? 'the calling panel is not on a canvas' : 'the workspace has no canvas')
 }
 
-/** Where a new item goes: beside the calling panel, clear of nodes and other
- *  items. */
-function besideCaller(doc: WorkspaceDocument, canvas: CanvasModel, panelId: PanelId | undefined, size: Size): Point {
-  const at = panelId ? canvasNodeOf(doc, panelId) : null
-  return findFreePosition(canvasSpace(canvas), at?.node.id ?? null, size)
+/** Adds an item for the calling panel, where one it belongs to goes. */
+function addForCaller(document: DocumentApiDeps['document'], canvas: CanvasModel, panelId: PanelId | undefined, kind: 'note' | 'skill', add: (origin: Point) => DocChange): void {
+  const spot = spotFor(document.get(), canvas, { kind }, ITEM_SIZE[kind], panelId ? [{ kind: 'panel', id: panelId }] : [])
+  document.apply({ kind: 'batch', changes: [...growthChanges(canvas, spot.grows), add(spot.point)] })
 }
 
 /** A note or a skill on the canvas by id or unique id prefix. */
@@ -190,11 +191,12 @@ export function createDocumentApiHandlers(deps: DocumentApiDeps): {
       'note.add': ({ text }, ctx) => {
         const doc = document.get()
         const canvas = callerCanvas(doc, ctx.caller.panelId)
-        const origin = besideCaller(doc, canvas, ctx.caller.panelId, NOTE_SIZE)
         const author = ctx.caller.panelId ? doc.panels[ctx.caller.panelId]?.title : undefined
-        const note: CanvasNote = { id: randomUUID(), rect: { origin, size: NOTE_SIZE }, text, ...(author ? { author } : {}) }
-        document.apply({ kind: 'addNote', canvasId: canvas.id, note })
-        return { noteId: note.id }
+        const id = randomUUID()
+        addForCaller(document, canvas, ctx.caller.panelId, 'note', (origin) => ({
+          kind: 'addNote', canvasId: canvas.id, note: { id, rect: { origin, size: NOTE_SIZE }, text, ...(author ? { author } : {}) },
+        }))
+        return { noteId: id }
       },
       'note.list': (_args, ctx): NoteListRow[] => {
         const doc = document.get()
@@ -223,7 +225,7 @@ export function createDocumentApiHandlers(deps: DocumentApiDeps): {
         const names = deps.skillNames()
         if (!names.includes(name)) throw new RpcError('rejected', `no skill named ${name} in this workspace${names.length ? `; it has ${names.join(', ')}` : ''}`)
         const id = randomUUID()
-        document.apply({ kind: 'addSkill', canvasId: canvas.id, skill: { id, names: [name], rect: { origin: besideCaller(doc, canvas, ctx.caller.panelId, SKILL_SIZE), size: SKILL_SIZE } } })
+        addForCaller(document, canvas, ctx.caller.panelId, 'skill', (origin) => ({ kind: 'addSkill', canvasId: canvas.id, skill: { id, names: [name], rect: { origin, size: SKILL_SIZE } } }))
         return { skillId: id }
       },
       'skill.list': (_args, ctx): CanvasSkillListRow[] => {

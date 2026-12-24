@@ -49,16 +49,15 @@ test('areas and notes are made, named and drawn on the canvas', async () => {
     await page.mouse.up()
     await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().notes[0].origin)).not.toEqual({ x: 1200, y: 200 })
 
-    // The header's "⋯" offers the swatches; one colors the area.
-    await page.getByRole('button', { name: 'Area menu' }).click()
-    await page.locator('[data-context-menu]').getByRole('button', { name: 'blue', exact: true }).click()
-    await expect(page.locator('[data-context-menu]')).toHaveCount(0)
+    // A click on the header selects the area; a swatch of its bar colors it.
+    await page.locator('[data-canvas-item="area"]').click({ position: { x: 12, y: 10 } })
+    const bar = page.locator('[data-canvas-item-bar="area"]')
+    await bar.getByRole('button', { name: 'blue', exact: true }).click()
     await expect.poll(() => page.evaluate(() => window.__cateE2E!.canvasItems().areas[0].color)).toBe('blue')
     if (process.env.CATE_E2E_SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.CATE_E2E_SHOTS}/area.png` }) }
 
     // Deleting an area that holds something asks what goes with it.
-    await page.getByRole('button', { name: 'Area menu' }).click()
-    await page.getByRole('menuitem', { name: 'Delete Area…' }).click()
+    await bar.getByRole('button', { name: 'Delete area' }).click()
     await expect(page.getByRole('dialog').last()).toContainText('Delete Area Only')
     if (process.env.CATE_E2E_SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.CATE_E2E_SHOTS}/area-delete.png` }) }
     await page.getByRole('dialog').last().getByText('Delete Area Only').click()

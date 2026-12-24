@@ -13,10 +13,11 @@ import type { Logger } from '@kernel/log/contract'
 import { RpcError, type ParamsOf } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import { KeyedLock } from '@kernel/state/contract'
-import type { DocBatch, DocChange, WorkspaceDocument, WorktreeMeta } from '@workspace/document/contract'
+import { removalSet, type DocBatch, type DocChange, type PanelId, type WorkspaceDocument, type WorktreeMeta } from '@workspace/document/contract'
 import { pathKey } from '@workspace/files/contract'
 import {
   EMPTY_REPO_STATUS,
+  panelsBoundTo,
   pickWorktreeColor,
   samePath,
   toBranchName,
@@ -63,6 +64,9 @@ export interface RepositoryRuntimeDeps {
   paths: RepositoryPathScope
   document: DocumentWriter
   settings: { get(key: 'closeWorktreePanelsOnDelete'): boolean }
+  /** Fails `dirty` when removing these panels would lose work not in
+   *  `discard`. */
+  checkRemoval(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): Promise<void>
   log?: Logger
   /** The files watcher, so a checkout's status follows file changes. */
   watch?: (dir: string, onChange: (changedPath: string) => void) => () => void
@@ -105,7 +109,7 @@ export interface RepositoryRuntime {
   resolveDir(cwd?: string): Promise<string>
   createWorktree(params: CreateParams): Promise<WorktreeMeta>
   removeWorktree(params: RemoveParams): Promise<WorktreeRemoveResult>
-  pruneWorktrees(): Promise<WorktreePruneResult>
+  pruneWorktrees(params?: { discard?: PanelId[] }): Promise<WorktreePruneResult>
   /** Adds metadata for checkouts git lists but the document lacks (the main
    *  checkout, ones made with the git CLI). Never removes. */
   reconcileWorktrees(): Promise<void>
@@ -261,6 +265,14 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     })
   }
 
+  /** Before the panels of `worktreeIds` go: see `worktreeRemove`. */
+  async function checkPanels(worktreeIds: readonly string[], discard: readonly PanelId[] | undefined): Promise<void> {
+    if (!discard || !deps.settings.get('closeWorktreePanelsOnDelete')) return
+    const doc = document.get()
+    const bound = worktreeIds.flatMap((id) => panelsBoundTo(doc, id).map((panel) => panel.id))
+    await deps.checkRemoval(removalSet(doc, bound), new Set(discard))
+  }
+
   function removeWorktree(params: RemoveParams): Promise<WorktreeRemoveResult> {
     trust.requireTrusted()
     return joined(`remove:${params.worktreeId}`, () => write(async () => {
@@ -268,6 +280,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       if (!meta) throw new RpcError('gone', `worktree ${params.worktreeId}`)
       if (samePath(meta.path, root)) throw new RpcError('rejected', 'The main checkout cannot be removed')
       if (meta.status === 'creating') throw new RpcError('rejected', 'The worktree is still being created')
+      await checkPanels([meta.id], params.discard)
       await document.apply({ kind: 'setWorktree', worktree: { ...meta, status: 'removing' } })
 
       let branch: string | null = null
@@ -324,12 +337,13 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       await applyAll(worktreeRemovalChanges(document.get(), meta.id, {
         closePanels: deps.settings.get('closeWorktreePanelsOnDelete'),
         root,
+        discard: params.discard,
       }))
       return result
     }).finally(() => monitors.kick()))
   }
 
-  function pruneWorktrees(): Promise<WorktreePruneResult> {
+  function pruneWorktrees({ discard }: { discard?: PanelId[] } = {}): Promise<WorktreePruneResult> {
     trust.requireTrusted()
     return joined('prune', () => write(async () => {
       const { output } = await raw.pruneWorktrees({})
@@ -340,11 +354,12 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       const liveKeys = new Set(live.map((w) => pathKey(w.path)))
       const orphans = worktrees().filter((w) =>
         w.status === 'ready' && !samePath(w.path, root) && !liveKeys.has(pathKey(w.path)))
+      await checkPanels(orphans.map((orphan) => orphan.id), discard)
       const closePanels = deps.settings.get('closeWorktreePanelsOnDelete')
       const changes: DocChange[] = []
       for (const orphan of orphans) {
         deps.paths.removeCheckout(orphan.path)
-        changes.push(...worktreeRemovalChanges(document.get(), orphan.id, { closePanels, root }))
+        changes.push(...worktreeRemovalChanges(document.get(), orphan.id, { closePanels, root, discard }))
       }
       await applyAll(changes)
       return { output, removed: orphans.map((w) => w.id) }
@@ -426,7 +441,7 @@ export function vcsCapabilityImpl(repo: RepositoryRuntime): CapabilityImpl<VcsCa
     },
     worktreeCreate: (p) => repo.createWorktree(p),
     worktreeRemove: (p) => repo.removeWorktree(p),
-    worktreePrune: () => repo.pruneWorktrees(),
+    worktreePrune: (p) => repo.pruneWorktrees(p ?? {}),
     prContext: ({ repository, number }) => github.pullRequestContext(repository, number),
     githubConnection: () => github.connection(),
     githubLogin: ({ operation }, ctx) => {

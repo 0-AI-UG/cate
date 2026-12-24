@@ -16,7 +16,7 @@ import {
   type WorkspaceDocument,
 } from '@workspace/document/contract'
 import type { SessionHandle, WorkspaceConnection } from '@client/connections'
-import type { ConnectionLookup } from '@client/host'
+import { attachSessions, registerPanelClose, type CloseAnswer, type CloseContext, type ConnectionLookup } from '@client/host'
 import {
   attachDocument,
   clientStateFor,
@@ -277,4 +277,28 @@ export function fakeSessions(): FakeSessions {
     sent,
     answerOps(handler) { answer = handler },
   }
+}
+
+export interface FakeWork {
+  /** The panels that would lose work; a test changes it as it goes. */
+  busy: Set<string>
+  /** Asked when one such panel is all that closes. */
+  ask: (context: CloseContext) => Promise<CloseAnswer>
+  sessions: FakeSessions
+  stop(): void
+}
+
+/** Panels of `type` with work: their sessions fail `prepareClose` while they
+ *  are in `busy`. `answer` is the person's when one is asked about alone. */
+export function fakeWork(busy: readonly string[], answer: CloseAnswer = 'discard', { type = 'terminal', save }: { type?: string; save?: (context: CloseContext) => Promise<boolean> } = {}): FakeWork {
+  const work: FakeWork = { busy: new Set(busy), ask: async () => answer, sessions: fakeSessions(), stop: () => {} }
+  work.sessions.answerOps((panelId, op) => {
+    if ((op as { kind?: string }).kind === 'prepareClose' && work.busy.has(panelId)) throw new RpcError('dirty', `${panelId} is busy`)
+  })
+  const stops = [
+    attachSessions(work.sessions.connections),
+    registerPanelClose(type, { work: { noun: { one: `busy ${type}`, many: `busy ${type}s` }, ask: (context) => work.ask(context), ...(save ? { save } : {}) } }),
+  ]
+  work.stop = () => { for (const stop of stops) stop() }
+  return work
 }

@@ -5,10 +5,13 @@
 // a new one lacks here is a compile error.
 
 import type { Box, CanvasSpace, Rect } from '@workspace/canvas/contract'
-import type { DocChange } from './ops'
+import type { CanvasItemPatch, DocChange } from './ops'
 import type { CanvasId, CanvasItem, CanvasItemKind, CanvasItems, CanvasModel, WorkspaceDocument } from './schema'
 
 /** Where a canvas keeps each kind. */
+/** One key per item of a canvas. */
+export const itemKey = (kind: CanvasItemKind, id: string): string => `${kind}:${id}`
+
 export const CANVAS_ITEM_KEYS = { area: 'areas', note: 'notes', skill: 'skills' } as const satisfies
   Record<CanvasItemKind, Exclude<keyof CanvasModel, 'id' | 'nodes'>>
 
@@ -42,12 +45,12 @@ export function addItemChange(canvasId: CanvasId, added: CanvasItem): DocChange 
   }
 }
 
-/** The change that moves or resizes an item. */
-export function itemRectChange(canvasId: CanvasId, kind: CanvasItemKind, id: string, rect: Rect): DocChange {
+/** The change that moves, resizes or recolors an item. */
+export function itemPatchChange(canvasId: CanvasId, kind: CanvasItemKind, id: string, patch: CanvasItemPatch): DocChange {
   switch (kind) {
-    case 'area': return { kind: 'updateArea', canvasId, id, patch: { rect } }
-    case 'note': return { kind: 'updateNote', canvasId, id, patch: { rect } }
-    case 'skill': return { kind: 'updateSkill', canvasId, id, patch: { rect } }
+    case 'area': return { kind: 'updateArea', canvasId, id, patch }
+    case 'note': return { kind: 'updateNote', canvasId, id, patch }
+    case 'skill': return { kind: 'updateSkill', canvasId, id, patch }
   }
 }
 
@@ -60,9 +63,13 @@ export function removeItemChange(canvasId: CanvasId, kind: CanvasItemKind, id: s
   }
 }
 
-/** How each kind takes part in placement (`CanvasSpace`). */
+/** How each kind takes part in placement (`CanvasSpace`): as a region other
+ *  things lie in, or as something that takes its place. */
 const ITEM_SPACE = { area: 'regions', note: 'solids', skill: 'solids' } as const satisfies
   Record<CanvasItemKind, Exclude<keyof CanvasSpace, 'nodes'>>
+
+/** Whether things lie in items of this kind, rather than beside them. */
+export const isRegionKind = (kind: CanvasItemKind): boolean => ITEM_SPACE[kind] === 'regions'
 
 /** What a canvas holds, for placing something new on it: the one way every
  *  placement learns of it, so none forgets the items. `nodes` are the canvas's

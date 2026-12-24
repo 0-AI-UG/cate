@@ -40,7 +40,7 @@ import type {
   SpawnInfo,
 } from './extensions'
 import type { HeadlessScreen } from './headlessScreen'
-import { activityForPid, countingScanner, systemScanner, type ProcessScanner } from './procScan'
+import { activityForPid, atPrompt, countingScanner, systemScanner, type ProcessScanner } from './procScan'
 import { resolveShell as resolveHostShell } from './shellResolver'
 import { sanitizeEnv } from './loginEnv'
 import { TerminalLog, isSafeLogKey, readSavedScreen, removeLogFiles } from './terminalLog'
@@ -130,6 +130,8 @@ export interface TerminalService {
   spawn(params: SpawnParams): Promise<SpawnResult>
   write(id: string, data: string): void
   fit(params: FitParams): void
+  /** A viewer went off screen or came back; only one on screen counts as watching. */
+  show(id: string, viewer: string, shown: boolean): void
   /** Returns the detach function. */
   attach(params: AttachParams, sink: ViewerSink): () => void
   kill(id: string): void
@@ -178,6 +180,8 @@ interface Viewer {
   sink: ViewerSink
   /** The last `size` event sent, so each change is sent once. */
   told: string
+  /** On screen at its client, not kept ready behind another workspace or tab. */
+  shown: boolean
   decoder: TextDecoder
   lagTimer: ReturnType<typeof setTimeout> | null
 }
@@ -354,9 +358,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
   /** Output from the PTY, or text the service shows (a notice, a restore). */
   const output = (term: Term, data: string, fromPty: boolean): void => {
-    if (fromPty) {
-      ioSinceScan = true
-    }
+    if (fromPty) io++
     term.screen.write(data)
     term.log?.append(data)
     if (term.viewers.size > 0) {
@@ -376,8 +378,13 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
   let ticks = 0
   let scanning: Promise<void> | null = null
   let refreshing: Promise<void> | null = null
-  /** A terminal read or wrote since the last scan: its foreground program may have changed. */
-  let ioSinceScan = true
+  /** Counts terminal reads and writes. What runs in a terminal, and where,
+   *  can only have changed since a scan when this has. */
+  let io = 1
+  let scannedIo = 0
+  let cwdIo = 0
+  /** The last scan found nothing but shells at their prompt. */
+  let onlyPrompts = false
 
   const liveTerms = (): Term[] => [...terms.values()].filter((t) => t.alive)
 
@@ -385,8 +392,10 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     const live = liveTerms()
     if (live.length === 0) return
     deps.countPerf?.('activityScan')
-    ioSinceScan = false
+    scannedIo = io
+    if (withCwd) cwdIo = io
     const tree = await scanner.tree()
+    onlyPrompts = live.every((term) => atPrompt(term.pid, tree))
     for (const term of live) {
       if (!term.alive) continue
       term.activity = activityForPid(term.pid, tree)
@@ -427,13 +436,15 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
   // Watched terminals scan every second after any terminal I/O (a program
   // starting or exiting reads or writes), and every 5 s regardless; cwd every
-  // 5 s. With nobody watching (no viewer, or no client has the person's
-  // attention), activity every 5 s and no cwd.
+  // 5 s. With nobody watching (no viewer on screen, or no client has the
+  // person's attention), activity every 5 s and no cwd. While every terminal
+  // is a shell at its prompt, nothing changes without I/O: then only every 30 s.
   const tick = (): void => {
     ticks++
-    const watched = attended() && liveTerms().some((t) => t.viewers.size > 0)
-    const slow = ticks % 5 === 0
-    if ((watched && ioSinceScan) || slow) void runScan(watched && slow)
+    const watched = attended() && liveTerms().some((t) => [...t.viewers.values()].some((v) => v.shown))
+    const changed = io !== scannedIo
+    const slow = ticks % 5 === 0 && (changed || !onlyPrompts || (watched && io !== cwdIo) || ticks % 30 === 0)
+    if ((watched && changed) || slow) void runScan(watched && slow)
   }
 
   const syncTimers = (): void => {
@@ -611,7 +622,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       const term = get(id)
       if (!term.alive || typeof data !== 'string' || !data) return
       try { term.pty.write(data) } catch { return /* closed between exit and write */ }
-      ioSinceScan = true
+      io++
       notify(inputObservers, id, data)
     },
 
@@ -626,12 +637,18 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       tellSize(term)
     },
 
+    show(id, viewerId, shown) {
+      const viewer = terms.get(id)?.viewers.get(viewerId)
+      if (viewer) viewer.shown = shown === true
+    },
+
     attach(params, sink) {
       const term = get(params.id)
       const viewer: Viewer = {
         id: `v${++viewerSeq}`,
         sink,
         told: '',
+        shown: true,
         decoder: new TextDecoder(),
         lagTimer: null,
       }
@@ -657,7 +674,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         const data = viewer.decoder.decode(bytes, { stream: true })
         if (!data) return
         try { term.pty.write(data) } catch { return }
-        ioSinceScan = true
+        io++
         notify(inputObservers, term.id, data)
       })
       syncTimers()

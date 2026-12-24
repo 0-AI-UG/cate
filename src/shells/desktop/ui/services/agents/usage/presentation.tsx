@@ -60,10 +60,6 @@ export function Segmented<T extends string>({ label, value, options, disabled = 
   )
 }
 
-export function Skeleton({ className = '' }: { className?: string }) {
-  return <div aria-hidden className={`animate-pulse rounded-md bg-surface-3 motion-reduce:animate-none ${className}`} />
-}
-
 export function RefreshButton({ label, refreshing, onClick }: { label: string; refreshing: boolean; onClick: () => void }) {
   return (
     <button

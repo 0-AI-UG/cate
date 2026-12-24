@@ -23,7 +23,7 @@ import { useCanvasUi } from './uiState'
 import CanvasGrid from './background/CanvasGrid'
 import CanvasWallpaper from './background/CanvasWallpaper'
 import SnapGuides from './SnapGuides'
-import PanelTargetLayer, { PlacementHint } from './PanelTargetLayer'
+import PlacementLayer, { PlacementHint } from './PlacementLayer'
 
 // Shared by every canvas, injected once.
 let styleInjected = false
@@ -304,8 +304,8 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     const target = e.target as HTMLElement
     // While picking a spot: a ghost commits itself, another node re-targets,
     // empty canvas cancels.
-    if (store.getState().pendingPanelTarget) {
-      if (!target.closest('[data-panel-target]') && !target.closest('[data-node-id]')) store.getState().cancelPanelTarget()
+    if (store.getState().pendingPlacement) {
+      if (!target.closest('[data-placement-choice]') && !target.closest('[data-node-id]')) store.getState().cancelPlacement()
       return
     }
     if (!target.closest('[data-node-id]')) {
@@ -414,7 +414,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         >
           <div ref={setTopOverlayWorldRef} data-canvas-top-overlay-world style={OVERLAY_WORLD_STYLE}>
             <Marquee />
-            <PanelTargetLayer canvasRef={canvasRef} />
+            <PlacementLayer canvasRef={canvasRef} />
           </div>
           {overlayChildren}
         </div>,

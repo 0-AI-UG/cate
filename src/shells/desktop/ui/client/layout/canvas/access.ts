@@ -38,15 +38,3 @@ export function activeCanvasId(workspaceId: string, windowId: WindowId = MAIN_WI
   }
   return primaryCanvasId(doc, windowId)
 }
-
-/** Moves a placed panel onto a canvas as a new node (a drop onto a canvas).
- *  With `exact` the node lands at `position` as given. */
-export function placePanelOnCanvas(
-  workspaceId: string,
-  canvasId: CanvasId,
-  panelId: PanelId,
-  options: { position?: Point; size?: Size; exact?: boolean; focus?: boolean } = {},
-): NodeId | null {
-  const store = canvasViewFor(workspaceId, canvasId)
-  return store ? store.getState().placePanel(panelId, options) : null
-}

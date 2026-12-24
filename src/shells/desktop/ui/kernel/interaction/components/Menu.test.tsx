@@ -72,6 +72,27 @@ describe('MenuList keys', () => {
     expect(pick).toHaveBeenCalledWith('d')
   })
 
+  it('flips a switch row by its digit, Enter or a click, and keeps its keys', () => {
+    const pick = vi.fn()
+    const render = (on: boolean) => act(() => root.render(<MenuList entries={[...ENTRIES, { type: 'separator' }, { id: 's', label: 'Screen', switched: on }]} onPick={pick} label="Test" />))
+    render(false)
+    const row = () => rows().at(-1)!
+    expect(row().getAttribute('role')).toBe('menuitemcheckbox')
+    expect(row().getAttribute('aria-checked')).toBe('false')
+    expect(chips()).toEqual(['1', '-', '2', '3', '4'])
+    press('4')
+    expect(pick.mock.calls).toEqual([['s']])
+    render(true)
+    expect(row().getAttribute('aria-checked')).toBe('true')
+    // The list still has focus, the row is still active and its digit still flips it.
+    expect(document.activeElement?.getAttribute('role')).toBe('menu')
+    expect(active()).toBe('Screen')
+    expect(chips()).toEqual(['1', '-', '2', '3', '4'])
+    press('4'); press('Enter')
+    act(() => row().click())
+    expect(pick.mock.calls).toEqual([['s'], ['s'], ['s'], ['s']])
+  })
+
   it('opens from no row: ↑ goes to the last row', () => {
     act(() => root.render(<MenuList entries={ENTRIES} onPick={vi.fn()} label="Test" />))
     press('ArrowUp')

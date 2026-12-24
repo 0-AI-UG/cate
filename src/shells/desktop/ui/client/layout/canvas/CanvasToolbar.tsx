@@ -22,6 +22,7 @@ import { useCanvasUi } from './uiState'
 import { ZOOM_STEP } from './constants'
 import Minimap from './Minimap'
 import { KeepAwakeButton } from './KeepAwakeButton'
+import { NewItemButton } from './NewItemButton'
 import { ScreenshotsButton } from './ScreenshotsButton'
 
 interface CanvasToolbarProps {
@@ -93,16 +94,19 @@ const CORNER_CARD_RADIUS = WINDOW_RADIUS - CONTROLS_BOTTOM
  *  height, so the map ends where the row does and never hangs past the card. */
 const MAP_OVERLAP = 28
 
+/** On its own, so a zoom draws only the number. */
+function ZoomText(): React.ReactElement {
+  return <>{useCanvasView((s) => Math.round(s.zoomLevel * 100))}%</>
+}
+
 function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarProps): React.ReactElement {
   const store = useCanvasViewStore()
-  const zoom = useCanvasView((s) => s.zoomLevel)
   const minimapOpen = useCanvasUi((s) => !!s.minimapOpen[canvasId])
   const toggleMinimap = useCanvasUi((s) => s.toggleMinimap)
   const activeTool = useCanvasUi((s) => s.activeTool)
   const setActiveTool = useCanvasUi((s) => s.setActiveTool)
   const minimapCorner = useCanvasUi((s) => s.minimapCorner)
   const extraItems = useToolbarItems()
-  const zoomText = `${Math.round(zoom * 100)}%`
 
   // The creatable types the toolbar offers.
   const spawnable = canvasHost().creatable({ onCanvas: true }).filter((d) => d.creation?.toolbar)
@@ -183,16 +187,24 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
   const spawnButton = (definition: AnyPanelDefinition) => (
     <SpawnButton key={definition.type} definition={definition} workspaceId={workspaceId} canvasId={canvasId} placement={place} />
   )
-  // Every tool stays in view. Only the terminal's agents open on hover.
+  // One button for the pointer's two tools: it shows the one in use, and a
+  // press switches to the other.
+  const toolToggle = (
+    <CanvasToolbarButton
+      onClick={() => setActiveTool(activeTool === 'hand' ? 'select' : 'hand')}
+      action="toggleTool"
+      label={activeTool === 'hand' ? 'Hand tool' : 'Select tool'}
+      active={activeTool === 'hand'}
+      tooltipPlacement={place}
+    >
+      <ToolIcon size={16} />
+    </CanvasToolbarButton>
+  )
   const items = isHorizontal ? (
     <>
-      <CanvasToolbarButton onClick={() => setActiveTool('select')} action="selectTool" label="Select tool" active={activeTool === 'select'} tooltipPlacement={place}>
-        <Cursor size={16} />
-      </CanvasToolbarButton>
-      <CanvasToolbarButton onClick={() => setActiveTool('hand')} action="handTool" label="Hand tool" active={activeTool === 'hand'} tooltipPlacement={place}>
-        <Hand size={16} />
-      </CanvasToolbarButton>
+      {toolToggle}
       {renderItems('tools')}
+      <NewItemButton workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} tooltipPlacement={place} />
       {divider}
       {spawnable.map(spawnButton)}
       {renderItems('create')}
@@ -205,13 +217,9 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
       <ScreenshotsButton workspaceId={workspaceId} tooltipPlacement={place} />
       <KeepAwakeButton workspaceId={workspaceId} tooltipPlacement={place} />
       {divider}
-      <CanvasToolbarButton onClick={() => setActiveTool('select')} action="selectTool" label="Select tool" active={activeTool === 'select'} tooltipPlacement={place}>
-        <Cursor size={16} />
-      </CanvasToolbarButton>
-      <CanvasToolbarButton onClick={() => setActiveTool('hand')} action="handTool" label="Hand tool" active={activeTool === 'hand'} tooltipPlacement={place}>
-        <Hand size={16} />
-      </CanvasToolbarButton>
+      {toolToggle}
       {renderItems('tools')}
+      <NewItemButton workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} tooltipPlacement={place} />
       {divider}
       {spawnable.map(spawnButton)}
       {renderItems('create')}
@@ -346,7 +354,7 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
                 style={{ WebkitTapHighlightColor: 'transparent' }}
                 className="text-[11px] tabular-nums text-muted hover:text-primary min-w-[40px] text-center select-none rounded-lg bg-transparent hover:bg-hover-strong cursor-pointer h-7 px-1.5 focus:outline-none focus-visible:outline-none transition-colors duration-100"
               >
-                {zoomText}
+                <ZoomText />
               </button>
             </Tooltip>
             <CanvasToolbarButton onClick={() => { const s = store.getState(); s.moveCamera({ zoom: s.cameraHeading().zoom + ZOOM_STEP }) }} action="zoomIn" label="Zoom in">

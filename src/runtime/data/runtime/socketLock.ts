@@ -14,8 +14,14 @@ import { ensureLocalEndpoint, pidAlive, readRuntimeInfo, socketAnswers } from '.
 
 const log = createLogger('runtime-socket')
 
+export interface BoundServer extends net.Server {
+  /** Clients that connected since the bind. Whoever serves the socket takes
+   *  them and listens for 'connection' in the same turn, so none is lost. */
+  takeEarly(): net.Socket[]
+}
+
 export type SocketAcquire =
-  | { kind: 'acquired'; server: net.Server; endpoint: string }
+  | { kind: 'acquired'; server: BoundServer; endpoint: string }
   | { kind: 'running'; endpoint: string }
 
 export interface AcquireOptions {
@@ -139,8 +145,19 @@ async function removeStaleSocket(endpoint: string): Promise<void> {
 }
 
 /** A server bound to `endpoint`, or null when the endpoint is in use. */
-function tryListen(endpoint: string): Promise<net.Server | null> {
-  const server = net.createServer()
+function tryListen(endpoint: string): Promise<BoundServer | null> {
+  const early: net.Socket[] = []
+  const hold = (socket: net.Socket) => {
+    socket.on('error', () => socket.destroy())
+    early.push(socket)
+  }
+  const server = Object.assign(net.createServer(), {
+    takeEarly: () => {
+      server.off('connection', hold)
+      return early.splice(0)
+    },
+  }) as BoundServer
+  server.on('connection', hold)
   return new Promise((resolve, reject) => {
     const onError = (error: NodeJS.ErrnoException) => {
       server.close()

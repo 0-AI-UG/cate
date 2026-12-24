@@ -145,14 +145,6 @@ describe('canvas node drops', () => {
     expect(dockPanels(dockOf(run(doc, drop), { canvasId: 'C', nodeId: 'N2' }))).toEqual(['b', 'c'])
   })
 
-  it('a group moves every member by the anchor delta in the same op', () => {
-    const doc = fixture()
-    const source = nodeSource('N1', 'a', { startOrigin: { x: 0, y: 0 }, members: [{ nodeId: 'N2', startOrigin: { x: 500, y: 0 } }] })
-    const next = run(doc, dropChanges(doc, source, { kind: 'canvas-reposition', workspaceId: 'ws', canvasId: 'C', nodeId: 'N1', origin: { x: 20, y: 40 }, zoom: 1 }, panel(doc, 'a'), ctx))
-    expect(next.canvases.C.nodes.N1.rect.origin).toEqual({ x: 20, y: 40 })
-    expect(next.canvases.C.nodes.N2.rect.origin).toEqual({ x: 520, y: 40 })
-  })
-
   it('another node tab bar: merges as a tab and removes the emptied node', () => {
     const doc = fixture()
     const next = run(doc, dropChanges(doc, nodeSource('N1', 'a'), { kind: 'dock-tab', workspaceId: 'ws', dock: { canvasId: 'C', nodeId: 'N2' }, stackId: 'ns2' }, panel(doc, 'a'), ctx))

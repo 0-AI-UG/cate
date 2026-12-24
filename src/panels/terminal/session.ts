@@ -65,6 +65,8 @@ interface SpawnOptions {
 }
 
 export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> {
+  // Spawning a dozen PTYs takes longer than all else at a runtime's start.
+  override readonly startsInBackground = true
   private readonly offs: Array<() => void> = []
   private shell = ''
   private lastCwd: string | null = null

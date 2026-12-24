@@ -51,7 +51,7 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 | **Panel** | A session in the runtime, drawn by each shell's own view |
 | **Panel session** | A panel's live state and behaviour, in the runtime |
 | **Window layout** | How one client arranges the panels of a window; device state |
-| **Canvas item** | An area, note or skill on a canvas; not a panel |
+| **Canvas item** | An area, note or skill on a canvas; not a panel. Both are selected, moved, connected and highlighted alike; focus, docking, locking and stacking are a panel's |
 | **Relation** | A line a person drew, along which context flows to a panel |
 | **Capability** | A typed group of runtime methods and streams, declared once |
 | **Client feature** | Something only some clients can do, from one closed list |
@@ -297,15 +297,21 @@ or option Cate does not need goes, and dead code goes with it.
 
 | Concern | Home |
 |---|---|
-| Creating a panel and where it goes | `createPanel` (`client/host`), `placeTargetFor` (`panels/framework`) |
+| Creating a panel and where it goes | `createPanel` (`client/host`), `placeNewPanel` (`panels/framework`) |
+| What something new belongs to: its area, side and line | `placementContext` (`workspace/document`) |
+| Which of the allowed spots, lines and areas are good | models trained on `scripts/placement-model/examples.mjs` |
 | What something new on a canvas stays clear of | `canvasSpace` (`workspace/document`) |
 | How a window's panels are arranged | window layouts (`client/document`) |
 | Opening a link or a file | `openLink` (`client/host`) |
-| Closing a panel with work in it | the session's close check, asked by `closePanels` (`client/host`) |
+| Closing panels with work in them | the session's close check, asked about once by `closePanels` (`client/host`) |
 | Anything a key, menu or palette does | a declared action (`kernel/interaction`, `client/host`) |
 | Asking the person, dialogs, the clipboard | `ClientUi` (`kernel/interaction`) |
 | Changing areas, notes and skills on a canvas | `client/host` |
 | What all canvas items share | `CanvasItems` (`workspace/document`) |
+| The color an item draws in | `itemColorKey` (`workspace/document`) |
+| What is selected on a canvas, nodes and items alike | `selection.ts` (desktop canvas) |
+| Moving an item or a whole selection | `move.ts` (desktop canvas), `moveOnCanvas` (`client/host`) |
+| Pressing, editing and coloring an item | `useCanvasItem`, `ItemCard` (`ui/client/layout/canvas/items`, desktop) |
 | Joining skills into one item, and taking one out | `mergeSkills`, `takeSkillOut` (`workspace/document`) |
 | What is inside an area | `areaAt`, `areaContents` (`workspace/canvas`) |
 | Who may be connected, and which way | `relationBetween` (`workspace/relations`) |

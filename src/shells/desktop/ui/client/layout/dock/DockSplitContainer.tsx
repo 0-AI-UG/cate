@@ -13,9 +13,11 @@ interface DockSplitContainerProps {
   typeOf?: PanelTypeOf
   /** Commits a divider gesture's final ratios. */
   onRatios?: (splitId: string, ratios: number[]) => void
+  /** Panes take the size they are given, whatever their minimums. */
+  fit?: boolean
 }
 
-export function DockSplitContainer({ node, renderNode, typeOf, onRatios }: DockSplitContainerProps) {
+export function DockSplitContainer({ node, renderNode, typeOf, onRatios, fit }: DockSplitContainerProps) {
   const isHorizontal = node.direction === 'horizontal'
   const containerRef = useRef<HTMLDivElement>(null)
   const [live, setLive] = useState<number[] | null>(null)
@@ -73,15 +75,15 @@ export function DockSplitContainer({ node, renderNode, typeOf, onRatios }: DockS
   return (
     <div ref={containerRef} className={`flex h-full w-full min-h-0 min-w-0 ${isHorizontal ? 'flex-row' : 'flex-col'}`}>
       {node.children.map((child, i) => {
-        const minimum = layoutMinimum(child, typeOf)
+        const minimum = fit ? undefined : layoutMinimum(child, typeOf)
         return (
           <React.Fragment key={child.id}>
             <div
               data-dock-pane={child.id}
               style={{
                 [isHorizontal ? 'width' : 'height']: `calc((100% - ${SPLIT_DIVIDER_SIZE * (node.children.length - 1)}px) * ${ratios[i]})`,
-                minWidth: minimum.width,
-                minHeight: minimum.height,
+                minWidth: minimum?.width,
+                minHeight: minimum?.height,
               }}
               className="shrink overflow-hidden"
             >

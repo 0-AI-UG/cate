@@ -267,7 +267,7 @@ export interface MobileCanvasArea {
   id: string
   title: string
   rect: MobileCanvasRect
-  /** `areaColorKey` in the active theme as `#rrggbbaa`; null: the plain
+  /** `itemColorKey` in the active theme as `#rrggbbaa`; null: the plain
    *  outline color. */
   color: string | null
   /** Its own palette key, null when it has none (the menu's check mark). */

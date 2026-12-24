@@ -18,8 +18,9 @@ describe('serveSurfaces', () => {
       clientHas: () => true,
       runtime: createRuntimeProxy(rpc, [surfaceCapability]),
     } as unknown as WorkspaceConnection
-    const stopServing = serveSurfaces({ getSnapshot: () => [connection], subscribe: () => () => {} } as unknown as WorkspaceConnections)
-    const stopSurface = registerSurface(connection.workspaceId, 'browser', () => 'page result')
+    const started: string[] = []
+    const stopServing = serveSurfaces({ getSnapshot: () => [connection], subscribe: () => () => {} } as unknown as WorkspaceConnections, () => { started.push('window draws') })
+    const stopSurface = registerSurface(connection.workspaceId, 'browser', () => { started.push('page operation'); return 'page result' })
     const servers: RpcServer[] = []
     let sink: StreamSink<SurfaceRequest> | undefined
     const replies: unknown[] = []
@@ -41,6 +42,8 @@ describe('serveSurfaces', () => {
       expect(sink).toBeDefined()
       sink!.emit({ requestId: 1, panelId: 'browser', op: 'page.ready' })
       await expect.poll(() => replies).toEqual([{ requestId: 1, result: 'page result' }])
+      // A window out of sight draws again before the page needs it.
+      expect(started).toEqual(['window draws', 'page operation'])
       await connect('2.0.0')
       expect(sink).toBeDefined()
       sink!.emit({ requestId: 2, panelId: 'browser', op: 'page.ready' })

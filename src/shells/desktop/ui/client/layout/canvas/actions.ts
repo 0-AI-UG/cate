@@ -102,8 +102,8 @@ export function placeOnCanvas(
     place(options.position, size, !!options.exact)
     return
   }
-  const began = store.getState().beginPanelTarget({
-    panelType: type,
+  const began = store.getState().beginPlacement({
+    subject: { kind: 'panel', type },
     availability: 'new',
     existing: [],
     size,

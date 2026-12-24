@@ -111,12 +111,4 @@ describe('resolveDrop', () => {
     const raw = resolveDrop(cursor(137, 93), nodeSource(), grab, size, 'terminal', { env: env([], canvasHit) })
     expect(raw).toMatchObject({ origin: { x: 127, y: 83 } })
   })
-
-  it('a group only moves on its own canvas', () => {
-    const group = nodeSource({ startOrigin: { x: 0, y: 0 }, members: [{ nodeId: 'N2', startOrigin: { x: 500, y: 0 } }] })
-    const e = env([stackEntry('s1', rect(0, 0, 400, 400))], canvasHit)
-    expect(resolveDrop(cursor(200, 10), group, grab, size, 'terminal', { env: e })).toMatchObject({ kind: 'canvas-reposition' })
-    expect(resolveDrop(cursor(-5, 10, false), group, grab, size, 'terminal', { env: e })).toBeNull()
-    expect(resolveDrop(cursor(200, 10), group, grab, size, 'terminal', { env: env([], { ...canvasHit, canvasId: 'D' }) })).toBeNull()
-  })
 })

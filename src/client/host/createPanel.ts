@@ -4,7 +4,7 @@
 // when the runtime confirms.
 
 import { createDocument, type PanelId, type PanelType } from '@workspace/document/contract'
-import { buildPanel, createPanelKit, placeTargetFor, settleNewPanel, type PanelCreateOptions, type PanelKit } from '@panels/framework/contract'
+import { buildPanel, createPanelKit, placeNewPanel, settleNewPanel, type PanelCreateOptions, type PanelKit } from '@panels/framework/contract'
 import { inheritWorktree, type InheritedWorktree } from '@workspace/repository/contract'
 import { documentStoreFor, windowLayoutsFor, type LayoutSpot } from '@client/document'
 import { panelCheckoutHooks, panelDefinition } from './definitions'
@@ -28,9 +28,9 @@ export function clientPanelKit(workspaceId: string, spot?: LayoutSpot): PanelKit
       const store = documentStoreFor(workspaceId)
       const definition = panelDefinition(record.type)
       if (!store || !definition) return null
-      const at = placeTargetFor(store.getSnapshot(), definition, placement, newId)
+      const { at, room } = placeNewPanel(store.getSnapshot(), definition, placement, newId)
       if (at.to === 'window' && spot) windowLayoutsFor(workspaceId)?.place(at.windowId, record.id, spot)
-      const result = store.propose({ kind: 'addPanel', record, at })
+      const result = store.propose(room.length > 0 ? { kind: 'batch', changes: [...room, { kind: 'addPanel', record, at }] } : { kind: 'addPanel', record, at })
       return result.ok ? record.id : null
     },
   })

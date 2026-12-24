@@ -9,7 +9,7 @@ export default function SurfaceView({ workspaceId, panelId, record }: PanelViewP
   const choices = useDocument(workspaceId, (doc) => surfaceChoices(doc, panelId),
     (a, b) => a.length === b.length && a.every((item, index) => item === b[index]))
   return <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-surface-0 p-4">
-    <div className="m-auto w-full max-w-xs py-4">
+    <div className="m-auto w-full max-w-xs">
       <SurfaceChoiceList choices={choices} onPick={(type) => { pickSurface(workspaceId, record.id, type as PanelType) }} />
     </div>
   </div>

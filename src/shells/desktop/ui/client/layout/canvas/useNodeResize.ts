@@ -11,7 +11,7 @@ import { startEdgeResize } from './edgeResize'
 import { isCardinalEdge, type ResizeEdge } from './parts/resizeEdge'
 import { canMoveNode } from './rules'
 
-/** `minSizeOf` gives a node's minimum size (its active panel's definition). */
+/** `minSizeOf` gives a node's minimum size (what its dock needs). */
 export function useNodeResize(
   nodeId: NodeId,
   store: CanvasViewStore,
@@ -29,18 +29,23 @@ export function useNodeResize(
     // A press while a previous resize is live would pin the cursor twice.
     cancelRef.current?.()
 
+    // A node already below its minimum keeps its size instead of jumping up.
+    const floorOf = ({ id, size }: { id: NodeId; size: Size }): Size => {
+      const minimum = minSizeOf(id)
+      return { width: Math.min(minimum.width, size.width), height: Math.min(minimum.height, size.height) }
+    }
     const neighbors = isCardinalEdge(edge)
       ? findSharedBorders(nodeId, edge, state.nodes)
         .filter((b) => canMoveNode(state.nodes[b.neighborId]))
         .map((b) => {
           const n = state.nodes[b.neighborId]
-          return { id: n.id, startOrigin: { ...n.origin }, startSize: { ...n.size }, minSize: minSizeOf(n.id) }
+          return { id: n.id, startOrigin: { ...n.origin }, startSize: { ...n.size }, minSize: floorOf(n) }
         })
       : []
 
     cancelRef.current = startEdgeResize(e, edge, {
       rect: { origin: node.origin, size: node.size },
-      minSize: minSizeOf(nodeId),
+      minSize: floorOf(node),
       neighbors,
       zoom: () => store.getState().zoomLevel,
       preview: (rect, others) => store.getState().previewRects([

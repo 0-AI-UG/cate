@@ -161,6 +161,18 @@ describe('TerminalSession', () => {
     expect(snap(session)).toMatchObject({ ptyId: 'pty-1', status: 'running', title: 'zsh', cwd: '/repo/.worktrees/wt' })
   })
 
+  it('starts in the background of a runtime start: shown as starting, and removable meanwhile', async () => {
+    const { session, terminal } = setup()
+    expect(session.startsInBackground).toBe(true)
+    const started = session.start()
+    expect(snap(session)).toMatchObject({ status: 'starting', ptyId: null })
+    expect(session.closeBlocker()).toBeNull()
+    session.dispose('removed')
+    await started
+    // The PTY that came up after the removal goes too.
+    expect(terminal.closed).toEqual(terminal.spawns.map((_, i) => `pty-${i + 1}`))
+  })
+
   it('falls back to the record cwd, then the root', async () => {
     const a = setup({ fields: { cwd: '/repo/sub' } })
     await a.session.start()

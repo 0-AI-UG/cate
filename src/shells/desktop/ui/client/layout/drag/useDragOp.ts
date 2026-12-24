@@ -11,7 +11,7 @@ import { documentStoreFor, windowLayoutsFor } from '@client/document'
 import { activatePanel, newId, panelDefaultSize, panelDropSize } from '@client/host'
 import { canOpenWindow, moveIntoNewWindow } from '../windows/detach'
 import { detachBounds, dropChanges, type DropContext, type DropResult } from './commit'
-import { acquireBodyClass, releaseBodyClass } from './dom'
+import { acquireBodyClass, releaseBodyClass, swallowClick } from './dom'
 import { dockTabGrabOffset } from './geometry'
 import { dragShell, type CrossWindowDrag } from './ports'
 import { canvasSurfaceFor } from './registry'
@@ -103,7 +103,7 @@ function specToSource(spec: DragOpSourceSpec): DragSource {
     return {
       workspaceId: spec.workspaceId,
       panelId: spec.panelId,
-      origin: { kind: 'canvas-node', canvasId: spec.canvasId, nodeId: spec.nodeId, startOrigin: spec.startOrigin, members: spec.members },
+      origin: { kind: 'canvas-node', canvasId: spec.canvasId, nodeId: spec.nodeId },
     }
   }
   return { workspaceId: spec.workspaceId, panelId: spec.panelId, origin: { kind: 'dock-tab', dock: spec.dock, stackId: spec.stackId } }
@@ -289,12 +289,10 @@ function onMouseMove(ev: MouseEvent): void {
   }
 
   const inside = cursorInsideWindow(client)
-  // A group never leaves its canvas, so it never shows the native ghost.
-  const grouped = dispatch.spec.kind === 'canvas-node' && !!dispatch.spec.members?.length
   const wasInside = dispatch.runtime.state.cursor?.insideWindow ?? true
   const shell = dragShell()
   const { panel } = dispatch
-  const crossing = !!panel && !grouped && wasInside && !inside && !dispatch.runtime.crossWindowActive && (!!shell.ghost || !!shell.crossWindow)
+  const crossing = !!panel && wasInside && !inside && !dispatch.runtime.crossWindowActive && (!!shell.ghost || !!shell.crossWindow)
   step(dispatch, { type: 'MOVE', client, screen, insideWindow: inside, crossWindow: crossing ? crossWindowDragFor(dispatch, panel) : null })
 
   const drag = useDragStore.getState()
@@ -321,14 +319,6 @@ function finish(event: 'END' | 'CANCEL'): void {
     swallowClick()
   }
   clearWasDraggedAfterClick()
-}
-
-/** Let go on the row or button it came from, a new thing must not also be
- *  clicked. */
-function swallowClick(): void {
-  const swallow = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation() }
-  window.addEventListener('click', swallow, true)
-  setTimeout(() => window.removeEventListener('click', swallow, true), 0)
 }
 
 function onMouseUp(): void {

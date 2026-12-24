@@ -23,7 +23,7 @@ export {
   switchPanelWorktree,
   updateWorktreeFromBase,
 } from './flows'
-export type { RepositoryHost, ReviewRequest, WorktreeLaunchType } from './host'
+export type { RepositoryHost, ReviewRequest, WorktreeLaunchType, WorktreeLosses } from './host'
 export {
   fetchWorktreePrs,
   fetchWorktreeStatuses,

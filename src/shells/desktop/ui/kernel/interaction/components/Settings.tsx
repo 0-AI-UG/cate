@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useId, useState } from 'react'
 import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode } from 'react'
 import { Button } from './Button'
 import { DropdownSelect } from './DropdownSelect'
+import { SwitchTrack } from './Switch'
 
 export interface SettingsSearchState {
   /** Lowercased, trimmed search query. Empty string = no active search. */
@@ -128,15 +129,9 @@ export function Toggle({ checked, onChange, disabled, label }: ToggleProps) {
       aria-labelledby={label ? undefined : labelledBy}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative w-9 h-5 rounded-full transition-colors disabled:opacity-40 disabled:cursor-default ${
-        checked ? 'bg-focus-blue' : 'bg-surface-6'
-      }`}
+      className="inline-flex shrink-0 rounded-full disabled:opacity-40 disabled:cursor-default"
     >
-      <div
-        className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-0.5'
-        }`}
-      />
+      <SwitchTrack on={checked} />
     </button>
   )
 }

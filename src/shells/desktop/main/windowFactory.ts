@@ -98,9 +98,9 @@ export function createWindowFactory(options: WindowFactoryOptions): WindowFactor
         webviewTag: true,
         // Cache compiled code on first run, not only for hot scripts (as VS Code).
         v8CacheOptions: 'bypassHeatCheck',
-        // Hidden page drivers must keep answering while the window is in the background.
-        backgroundThrottling: false,
-        ...(IS_E2E ? { paintWhenInitiallyHidden: true } : {}),
+        // Out of sight (minimized, hidden) the window draws nothing, but for a
+        // page operation (`window.keepDrawing`). E2e windows never show.
+        ...(IS_E2E ? { paintWhenInitiallyHidden: true, backgroundThrottling: process.env.CATE_E2E_BACKGROUND_THROTTLING === '1' } : {}),
       },
     })
     const id = win.id

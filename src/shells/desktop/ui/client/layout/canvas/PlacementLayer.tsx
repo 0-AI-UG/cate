@@ -1,8 +1,10 @@
-// One canvas overlay for every interactive panel-target request: recommended
-// new positions, free placement, eligible existing panels, or any combination.
+// One canvas overlay for every placement of a panel, a note or an area:
+// recommended new positions with what Cate would connect them to, free placement, eligible existing panels, or any combination.
 
 import React, { useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { grownRegions, panelConnectionPath } from '@workspace/canvas/contract'
+import { dockPanels, itemsOf, relationEndKey, type RelationEnd } from '@workspace/document/contract'
 import { useDocument } from '../../document'
 import { PanelTitle, usePanelTitles } from '../../host'
 import { focusedNodeId as focusedNodeIdOf } from './selection'
@@ -22,11 +24,11 @@ function injectStyles() {
   document.head.appendChild(style)
 }
 
-const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | null> }> = ({ canvasRef }) => {
+const PlacementLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | null> }> = ({ canvasRef }) => {
   const workspaceId = useCanvasView((state) => state.workspaceId)
   const panels = useDocument(workspaceId, (document) => document.panels)
   const titles = usePanelTitles(workspaceId)
-  const pending = useCanvasView((state) => state.pendingPanelTarget)
+  const pending = useCanvasView((state) => state.pendingPlacement)
   const nodes = useCanvasView((state) => state.nodes)
   const focusedId = useCanvasView((state) => focusedNodeIdOf(state))
   const api = useCanvasViewStore()
@@ -54,7 +56,7 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
     }
     if (focusedId !== lastFocus.current) {
       lastFocus.current = focusedId
-      if (focusedId !== null) api.getState().refreshPlacement()
+      if (focusedId !== null) api.getState().refreshPlacement({ retarget: true })
     }
   }, [pending, focusedId, api])
 
@@ -64,22 +66,30 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        api.getState().cancelPanelTarget()
+        api.getState().cancelPlacement()
         return
       }
       if (event.key === 'Enter') {
         event.preventDefault()
         event.stopPropagation()
         const first = choices[0]
-        if (first?.kind === 'new') api.getState().selectNewPanelTarget(first.index)
-        else if (first) api.getState().selectExistingPanelTarget(first.panelId)
+        if (first?.kind === 'new') api.getState().pickPlacementSpot(first.index)
+        else if (first) api.getState().pickExistingPanel(first.panelId)
         return
       }
       if ((event.key === 'f' || event.key === 'F') && pending.availability !== 'existing') {
         event.preventDefault()
         event.stopPropagation()
-        const current = api.getState().pendingPanelTarget
+        const current = api.getState().pendingPlacement
         if (current) api.getState().setFreeArmed(!current.freeArmed)
+        return
+      }
+      const suggested = api.getState().pendingPlacement?.suggested
+      const what = event.key.toLowerCase() === 'c' && suggested?.links.length ? 'links' : event.key.toLowerCase() === 'a' && suggested?.area ? 'area' : null
+      if (what && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        api.getState().toggleSuggestion(what)
         return
       }
       const number = Number(event.key)
@@ -87,8 +97,8 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
       event.preventDefault()
       event.stopPropagation()
       const choice = choices[number - 1]
-      if (choice.kind === 'new') api.getState().selectNewPanelTarget(choice.index)
-      else api.getState().selectExistingPanelTarget(choice.panelId)
+      if (choice.kind === 'new') api.getState().pickPlacementSpot(choice.index)
+      else api.getState().pickExistingPanel(choice.panelId)
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
@@ -103,9 +113,9 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
   // The offered existing panels are outlined by the nodes themselves.
   const eligibleKey = [...new Set(pending?.existing.map((candidate) => candidate.nodeId) ?? [])].join('\n')
   useEffect(() => {
-    api.getState().setNodeEmphasis('panel-target', 'eligible', eligibleKey ? eligibleKey.split('\n') : [])
+    api.getState().setEmphasis('placement', 'eligible', eligibleKey ? eligibleKey.split('\n') : [])
   }, [api, eligibleKey])
-  useEffect(() => () => api.getState().setNodeEmphasis('panel-target', 'eligible', []), [api])
+  useEffect(() => () => api.getState().setEmphasis('placement', 'eligible', []), [api])
 
   if (!pending) return null
 
@@ -120,7 +130,7 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
   const flushMove = () => {
     moveRaf.current = 0
     const latest = lastClient.current
-    if (!latest || !api.getState().pendingPanelTarget?.freeArmed) return
+    if (!latest || !api.getState().pendingPlacement?.freeArmed) return
     const point = toCanvas(latest.x, latest.y, latest.el)
     if (point) api.getState().updatePlacementCursor(point)
   }
@@ -193,6 +203,27 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
         </div>
       )}
 
+      <SuggestionGhosts />
+
+      {/* How far a full area, and those around it, grow for a spot in it. */}
+      {!armed && pending.candidates.flatMap(({ grows }, index) => (grows ? grownRegions(grows) : []).map((grown, depth) => (
+        <div
+          key={`grows-${index}-${depth}`}
+          data-placement-growth={index}
+          style={{
+            position: 'absolute',
+            left: grown.to.origin.x,
+            top: grown.to.origin.y,
+            width: grown.to.size.width,
+            height: grown.to.size.height,
+            border: `1.5px dashed ${accent(pending.hoveredIndex === index ? 80 : 35)}`,
+            borderRadius: 12,
+            pointerEvents: 'none',
+            zIndex: 49500,
+          }}
+        />
+      )))}
+
       {pending.candidates.map((candidate, index) => {
         const hovered = pending.hoveredIndex === index
         const isBest = index === 0
@@ -200,12 +231,12 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
           <button
             key={`new-${index}`}
             type="button"
-            data-panel-target
+            data-placement-choice
             data-ghost-candidate={index}
-            aria-label={`Create new ${pending.panelType} at position ${index + 1}`}
+            aria-label={`Create new ${pending.subject.kind === 'panel' ? pending.subject.type : pending.subject.kind} at position ${index + 1}`}
             onClick={(event) => {
               event.stopPropagation()
-              api.getState().selectNewPanelTarget(index)
+              api.getState().pickPlacementSpot(index)
             }}
             onMouseEnter={() => api.getState().setPlacementHover(index)}
             onMouseLeave={() => api.getState().setPlacementHover(null)}
@@ -223,9 +254,11 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
                 : isBest ? '0 8px 24px rgba(0,0,0,0.32)' : undefined,
               color: '#fff',
               cursor: 'pointer',
-              pointerEvents: 'auto',
+              // Placing freely, the whole canvas takes the click.
+              pointerEvents: armed ? 'none' : 'auto',
+              opacity: armed ? 0.35 : undefined,
               zIndex: 50000 + (hovered ? 500 : index),
-              animation: `ghostIn 160ms ease ${index * 35}ms both`,
+              animation: `ghostIn 160ms ease ${index * 35}ms backwards`,
               transition: 'background 120ms ease, border-color 120ms ease, box-shadow 120ms ease',
             }}
           >
@@ -242,9 +275,9 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
             }}>
               <strong style={{ fontSize: 16 }}>{index + 1}</strong>
               <span style={{ fontSize: 11 }}>
-                {pending.existing.length > 0
+                {candidate.grows ? 'Extend area' : pending.existing.length > 0
                   ? isBest ? 'New · Recommended' : 'New panel'
-                  : isBest ? 'Best' : 'New panel'}
+                  : isBest ? 'Best' : `New ${pending.subject.kind}`}
               </span>
             </span>
           </button>
@@ -257,7 +290,7 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
         return (
           <div
             key={`existing-${nodeId}`}
-            data-panel-target
+            data-placement-choice
             style={{
               position: 'absolute',
               left: node.origin.x,
@@ -289,10 +322,10 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
                   <button
                     key={candidate.panelId}
                     type="button"
-                    data-panel-target
+                    data-placement-choice
                     onClick={(event) => {
                       event.stopPropagation()
-                      api.getState().selectExistingPanelTarget(candidate.panelId)
+                      api.getState().pickExistingPanel(candidate.panelId)
                     }}
                     style={{
                       display: 'flex',
@@ -311,7 +344,7 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
                   >
                     <strong>{pending.candidates.length + existingIndex + 1}</strong>
                     <span className="flex min-w-0 items-center gap-1.5">
-                      Use {panels[candidate.panelId] ? <PanelTitle {...titles.props(panels[candidate.panelId])} /> : <PanelTitle record={{ type: pending.panelType, title: candidate.title }} />}
+                      Use {panels[candidate.panelId] ? <PanelTitle {...titles.props(panels[candidate.panelId])} /> : <PanelTitle record={{ type: pending.subject.kind === 'panel' ? pending.subject.type : '', title: candidate.title }} />}
                     </span>
                   </button>
                 )
@@ -320,6 +353,47 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
           </div>
         )
       })}
+    </>
+  )
+}
+
+/** What Cate would connect the new thing to and the area it would put around it,
+ *  at the spot pointed at: faint until the person takes it. */
+function SuggestionGhosts(): React.ReactElement | null {
+  const workspaceId = useCanvasView((state) => state.workspaceId)
+  const canvasId = useCanvasView((state) => state.canvasId)
+  const pending = useCanvasView((state) => state.pendingPlacement)
+  const nodes = useCanvasView((state) => state.nodes)
+  const canvas = useDocument(workspaceId, (document) => document.canvases[canvasId])
+  if (!pending || !canvas) return null
+  const { suggested: { links, area }, accepted } = pending
+  const best = pending.candidates[pending.hoveredIndex ?? 0]
+  const at = pending.freeArmed ? pending.freeGhost : best && { point: best.point, size: best.size }
+  if (!at) return null
+  const spot = { origin: at.point, size: at.size }
+  const rectOf = (end: RelationEnd) => end.kind === 'panel'
+    ? Object.values(nodes).find((node) => dockPanels(node.dock).includes(end.id))?.rect
+    : itemsOf(canvas, end.kind)[end.id]?.rect
+  return (
+    <>
+      {area && (
+        <div
+          data-placement-area={accepted.area}
+          style={{
+            position: 'absolute', left: area.origin.x, top: area.origin.y, width: area.size.width, height: area.size.height,
+            border: `1.5px ${accepted.area ? 'solid' : 'dashed'} ${accent(accepted.area ? 80 : 30)}`, borderRadius: 12, pointerEvents: 'none', zIndex: 49400,
+          }}
+        />
+      )}
+      <svg aria-hidden width="1" height="1" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 49450 }}>
+        {links.map((end) => {
+          const rect = rectOf(end)
+          const path = rect && panelConnectionPath(rect, spot)
+          return path && (
+            <path key={relationEndKey(end)} data-placement-link={accepted.links} d={path} fill="none" stroke={accent(accepted.links ? 95 : 45)} strokeWidth={accepted.links ? 2.5 : 1.75} strokeDasharray={accepted.links ? undefined : '6 6'} />
+          )
+        })}
+      </svg>
     </>
   )
 }
@@ -342,7 +416,7 @@ const Dot: React.FC = () => (
 )
 
 export function PlacementHint({ canvasRef }: { canvasRef: React.RefObject<HTMLDivElement | null> }) {
-  const pending = useCanvasView((s) => s.pendingPanelTarget)
+  const pending = useCanvasView((s) => s.pendingPlacement)
   if (!pending) return null
   const r = canvasRef.current?.getBoundingClientRect()
   if (!r) return null
@@ -365,14 +439,16 @@ export function PlacementHint({ canvasRef }: { canvasRef: React.RefObject<HTMLDi
         {armed ? (
           <>Click anywhere to place<Dot /><Kbd>F</Kbd> to go back<Dot /><Kbd>Esc</Kbd> to cancel</>
         ) : pending.availability !== 'new' ? (
-          <>Choose {pending.availability === 'both' ? 'a new or existing' : 'an existing'} {pending.panelType} panel<Dot /><Kbd>1</Kbd>{count > 1 ? <>–<Kbd>{Math.min(count, 9)}</Kbd></> : null}{pending.availability === 'both' ? <><Dot /><Kbd>F</Kbd> anywhere</> : null}<Dot /><Kbd>Esc</Kbd> to cancel</>
+          <>Choose {pending.availability === 'both' ? 'a new or existing' : 'an existing'} {pending.subject.kind === 'panel' ? pending.subject.type : ''} panel<Dot /><Kbd>1</Kbd>{count > 1 ? <>–<Kbd>{Math.min(count, 9)}</Kbd></> : null}{pending.availability === 'both' ? <><Dot /><Kbd>F</Kbd> anywhere</> : null}<Dot /><Kbd>Esc</Kbd> to cancel</>
         ) : (
           <>Pick a spot<Dot /><Kbd>1</Kbd>{count > 1 ? <>–<Kbd>{Math.min(count, 9)}</Kbd></> : null} or click a ghost<Dot /><Kbd>F</Kbd> anywhere<Dot /><Kbd>Esc</Kbd> to cancel</>
         )}
+        {pending.suggested.links.length > 0 && <><Dot /><Kbd>C</Kbd> {pending.accepted.links ? 'connects it ✓' : 'to connect it'}</>}
+        {pending.suggested.area && <><Dot /><Kbd>A</Kbd> {pending.accepted.area ? 'area around it ✓' : 'for an area around it'}</>}
       </span>
     </div>,
     document.body,
   )
 }
 
-export default React.memo(PanelTargetLayer)
+export default React.memo(PlacementLayer)

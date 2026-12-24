@@ -67,39 +67,40 @@ export interface CanvasNode {
 export const MAX_ITEM_NAME = 200
 export const MAX_NOTE_TEXT = 20_000
 
+/** What every canvas item is, whatever its kind: something at a place, with a
+ *  color. */
+export interface CanvasItemRecord {
+  id: string
+  rect: Rect
+  /** The worktree palette color a person picked; absent is the default color.
+   *  What it draws in is `itemColorKey`. */
+  color?: string
+}
+
 /** A titled region of a canvas. What is in it is derived from position
  *  (`areaAt`, `workspace/canvas`), never stored. */
-export interface CanvasArea {
+export interface CanvasArea extends CanvasItemRecord {
   id: AreaId
-  rect: Rect
   title: string
-  /** A worktree palette color; absent draws the worktree's or a neutral one. */
-  color?: string
   /** New panels created inside start in this worktree. */
   worktreeId?: WorktreeId
 }
 
 /** A short text on a canvas. */
-export interface CanvasNote {
+export interface CanvasNote extends CanvasItemRecord {
   id: NoteId
-  rect: Rect
   text: string
-  /** A worktree palette color; absent draws the default note color. */
-  color?: string
   /** Who wrote it: a person's device name or an agent's panel title. */
   author?: string
 }
 
 /** A skill on a canvas, or a list of them, for the agents it is connected to.
  *  Only names are kept; the files are the workspace's (`workspace/skills`). */
-export interface CanvasSkill {
+export interface CanvasSkill extends CanvasItemRecord {
   id: CanvasSkillId
-  rect: Rect
   /** Each skill's folder in `.cate/skills/`, in the order shown: one or more,
    *  none twice. The size of `rect` follows how many (`skillSize`). */
   names: string[]
-  /** A worktree palette color; absent draws the default one. */
-  color?: string
 }
 
 /** The kinds of canvas item and each one's record: what a canvas holds besides
@@ -110,6 +111,8 @@ export interface CanvasItems {
   skill: CanvasSkill
 }
 export type CanvasItemKind = keyof CanvasItems
+/** One item, named. */
+export interface CanvasItemRef { kind: CanvasItemKind; id: string }
 export type CanvasItem = { [K in CanvasItemKind]: { kind: K; item: CanvasItems[K] } }[CanvasItemKind]
 
 /** A canvas: its nodes, placed with `workspace/canvas` geometry, its areas,

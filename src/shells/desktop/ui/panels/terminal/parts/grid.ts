@@ -54,7 +54,7 @@ export interface TerminalGridDeps {
 
 export interface TerminalGrid {
   /** What `bindTerminal` needs: the PTY's grid. */
-  bindingOptions(xterm: TerminalXterm): Pick<BindTerminalOptions, 'onSize'>
+  bindingOptions(xterm: TerminalXterm): Required<Pick<BindTerminalOptions, 'onSize'>>
   /** Sizes the PTY to the panel. */
   fit(): void
   /** Null while the render box fills the panel. */

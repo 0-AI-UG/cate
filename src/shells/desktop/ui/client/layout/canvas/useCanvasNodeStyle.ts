@@ -4,13 +4,13 @@
 import type React from 'react'
 import { useMemo } from 'react'
 import { NODE_CORNER_RADIUS } from './constants'
-import { EMPHASIS_Z, FRAME_SHADOW, emphasisShadow, type NodeEmphasis } from './emphasis'
+import { EMPHASIS_Z, FRAME_SHADOW, emphasisShadow, type Emphasis } from './emphasis'
 import type { ViewNode } from './store'
 
 interface StyleArgs {
   node: ViewNode | undefined
   /** The one outline the node shows (emphasis.ts), or none. */
-  emphasis: NodeEmphasis | null
+  emphasis: Emphasis | null
   isWholeNodeDragSource: boolean
   /** The active tab's worktree colour; null when untagged or with one worktree. */
   worktreeColor?: string | null

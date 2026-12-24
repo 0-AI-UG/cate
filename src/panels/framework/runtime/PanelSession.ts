@@ -64,6 +64,10 @@ export abstract class PanelSession<S extends JsonObject = JsonObject, Op = never
   record: PanelRecord
   /** The op handlers, keyed by op `kind`. */
   protected readonly ops = {} as OpHandlers<Op>
+  /** A starting runtime serves its clients without waiting for this session's
+   *  `start()`. Only for one whose snapshot shows it starting and that has no
+   *  work to lose until then (`closeBlocker`). */
+  readonly startsInBackground: boolean = false
   /** Serves the type's `cate.<type>.*` session methods (`sessionApi`). */
   handleApi?: SessionApiHandler
 

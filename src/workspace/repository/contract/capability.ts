@@ -5,7 +5,7 @@
 // hooks and config the repository controls.
 
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
-import type { WorktreeId, WorktreeMeta } from '@workspace/document/contract'
+import type { PanelId, WorktreeId, WorktreeMeta } from '@workspace/document/contract'
 import type {
   CreatePrResult,
   GitBranchListResult,
@@ -98,14 +98,17 @@ export const vcsCapability = defineCapability('vcs', {
     }),
     /** Removes the checkout (and its branch unless `deleteBranch: false`),
      *  then closes or moves its bound panels (`closeWorktreePanelsOnDelete`)
-     *  and drops the metadata. The view asks about dirty panels first. */
-    worktreeRemove: method<{ worktreeId: WorktreeId; force?: boolean; deleteBranch?: boolean }, WorktreeRemoveResult>({
+     *  and drops the metadata. `discard` are the panels whose work the person
+     *  agreed to lose: work of any other fails it `dirty` before anything is
+     *  removed. Without it nothing is checked (a client of an earlier release
+     *  asked by itself). */
+    worktreeRemove: method<{ worktreeId: WorktreeId; force?: boolean; deleteBranch?: boolean; discard?: PanelId[] }, WorktreeRemoveResult>({
       mutates: true,
       timeoutMs: NETWORK_MS,
     }),
     /** `git worktree prune`, then drops metadata whose checkout git no longer
-     *  lists (with its bound panels, as for remove). */
-    worktreePrune: method<void, WorktreePruneResult>({ mutates: true }),
+     *  lists (with its bound panels and `discard`, as for remove). */
+    worktreePrune: method<{ discard?: PanelId[] } | void, WorktreePruneResult>({ mutates: true }),
     /** `discarding`: branches about to be deleted with this one, which
      *  therefore save none of its commits (`atRisk`). */
     worktreeStatus: method<{ path: string; discarding?: string[] }, WorktreeStatusResult | null>(),

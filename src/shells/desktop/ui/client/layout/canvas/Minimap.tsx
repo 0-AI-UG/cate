@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useClientState, useDocument } from '../../document'
 import { boundingRect } from '@workspace/canvas/contract'
-import { areaColorKey, canvasItems, type WorkspaceDocument } from '@workspace/document/contract'
+import { canvasItems, itemColorKey, type CanvasItem, type WorkspaceDocument } from '@workspace/document/contract'
 import { worktreeColor } from '@workspace/repository/contract'
 import { useTheme } from '../../../workspace/repository/colors'
 import { shallowArrayEqual, useCanvasView, useCanvasViewStore } from './context'
@@ -46,7 +46,7 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
     kind,
     id: item.id,
     rect: item.rect,
-    color: worktreeColor(kind === 'area' ? areaColorKey({ worktrees: worktreesDoc }, item) : item.color, theme) ?? 'var(--text-muted)',
+    color: worktreeColor(itemColorKey({ worktrees: worktreesDoc }, { kind, item } as CanvasItem), theme) ?? 'var(--text-muted)',
   })), [canvasDoc, worktreesDoc, theme])
   const activeTabs = useClientState(workspaceId, (s) => s.activeTabs)
   const decorations = usePanelDecorations(workspaceId)

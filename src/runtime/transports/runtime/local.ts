@@ -15,12 +15,12 @@ export interface LocalListener {
 }
 
 /**
- * Takes over an already-bound server (the socket lock from runtime/data).
- * Call it right after binding: a client can connect as soon as the socket
- * exists, and those connections wait until `open()`, when every capability
- * is registered.
+ * Takes over an already-bound server (the socket lock from runtime/data)
+ * with the `early` connections it accepted meanwhile. A client can connect
+ * as soon as the socket exists; connections wait until `open()`, when every
+ * capability is registered.
  */
-export function serveLocal(server: net.Server, rpc: RpcServer): LocalListener {
+export function serveLocal(server: net.Server, rpc: RpcServer, early: readonly net.Socket[] = []): LocalListener {
   const sockets = new Set<net.Socket>()
   let waiting: net.Socket[] | null = []
   const serve = (socket: net.Socket) => {
@@ -34,12 +34,13 @@ export function serveLocal(server: net.Server, rpc: RpcServer): LocalListener {
     if (waiting) waiting.push(socket)
     else serve(socket)
   }
+  early.forEach(onConnection)
   server.on('connection', onConnection)
   return {
     open() {
-      const early = waiting ?? []
+      const held = waiting ?? []
       waiting = null
-      early.forEach(serve)
+      held.forEach(serve)
     },
     close: () => new Promise<void>((resolve) => {
       server.off('connection', onConnection)

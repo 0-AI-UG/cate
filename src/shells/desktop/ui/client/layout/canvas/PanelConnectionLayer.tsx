@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { dockStacks, itemsOf, pairedRelations, relationCurve, relationEndKey, type DockNode, type PanelId, type Relation, type RelationEnd, type RelationRects } from '@workspace/document/contract'
+import { AREA_PORTS, dockStacks, itemKey, itemsOf, pairedRelations, panelEnd, relationCurve, relationEndKey, type DockNode, type PanelId, type Relation, type RelationEnd, type RelationRects } from '@workspace/document/contract'
 import { nearestOnCurve, panelConnectionCurvePath, viewToCanvas, type PanelConnectionCurve, type Point } from '@workspace/canvas/contract'
 import { relationHighlight } from '@workspace/relations/contract'
 import {
@@ -28,7 +28,7 @@ const EMPTY_RELATIONS: Relation[] = []
 const HIT_WIDTH = 16
 
 /** The panel each stack shows: its active tab, else its first. */
-function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, PanelId>>): PanelId[] {
+export function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, PanelId>>): PanelId[] {
   return dockStacks(dock).flatMap((stack) => {
     const shown = activeTabOf(activeTabs, stack)
     return shown ? [shown] : []
@@ -39,6 +39,7 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
   const canvasStore = useCanvasViewStore()
   const nodes = useCanvasView((state) => state.nodes)
   const selection = useCanvasView((state) => state.selection)
+  const selectedItems = useCanvasView((state) => state.selectedItems)
   const activeTabs = useClientState(workspaceId, (state) => state.activeTabs)
   const relationMap = useDocument(workspaceId, (doc) => doc.relations)
   const canvas = useDocument(workspaceId, (doc) => doc.canvases[canvasId])
@@ -50,8 +51,9 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
   const hoveredId = hover?.id ?? null
   const handTool = useCanvasUi((state) => state.activeTool === 'hand')
   // Zoomed out, a line stays as wide to hit and its mark as large. In steps, so
-  // a zoom does not draw every frame.
-  const enlarge = useCanvasView((state) => Math.max(1, Math.round(4 / state.zoomLevel) / 4))
+  // a zoom does not draw every frame, and a glide none until it lands.
+  const enlarge = useCanvasView((state) => Math.max(1, Math.round(4 / state.zoomLevel) / 4),
+    (a, b) => a === b || canvasStore.getState().gliding)
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
   const panelRelationsEnabled = useRelationsEnabled(workspaceId)
   const ghosted = useCanvasDrag(selectGhosted)
@@ -99,31 +101,32 @@ export function PanelConnectionLayer({ workspaceId, canvasId }: { workspaceId: s
     return { connections: [...byEnds.values()], panelToNode }
   }, [activeTabs, canvas, canvasId, ghosted, moving, nodes, panelRelationsEnabled, relations, resizing, waypointPreview])
 
-  // A selected node lights up what flows to and from each panel it shows
-  // (relationHighlight, the walk every consumer uses); a hovered curve
-  // lights up just itself.
+  // A selected node lights up what flows to and from each panel it shows, a
+  // selected item what flows to and from it (relationHighlight, the walk every
+  // consumer uses); a hovered curve lights up just itself.
   const highlight = useMemo(() => {
     if (!panelRelationsEnabled) return null
-    const selected = selection.flatMap((nodeId) => {
+    const panels = selection.flatMap((nodeId) => {
       const node = nodes[nodeId]
-      return node ? visiblePanelIds(node.dock, activeTabs) : []
+      return node ? visiblePanelIds(node.dock, activeTabs).map(panelEnd) : []
     })
-    return relationHighlight(selected, relations)
-  }, [activeTabs, nodes, panelRelationsEnabled, relations, selection])
+    const items = selectedItems.flatMap(({ kind, id }): RelationEnd[] => kind === 'area' ? AREA_PORTS.map((port) => ({ kind, id, port })) : [{ kind, id }])
+    return relationHighlight([...panels, ...items], relations)
+  }, [activeTabs, nodes, panelRelationsEnabled, relations, selectedItems, selection])
   const isEmphasized = (connection: RenderedConnection) =>
     hoveredId === connection.relation.id || !!highlight?.relationIds.has(connection.relation.id)
-  // The lit panels and the hovered curve's ends are outlined by their nodes.
+  // The lit ends and the hovered curve's are outlined by their nodes and items.
   const hovered = connections.find((connection) => connection.relation.id === hoveredId)
   const connectedIds = [...new Set([
-    ...[...highlight?.panelIds ?? []].flatMap((id) => panelToNode.get(id)?.id ?? []),
-    ...(hovered ? [hovered.relation.from, hovered.relation.to] : []).flatMap((end) => (end.kind === 'panel' ? panelToNode.get(end.id)?.id ?? [] : [])),
-  ])].sort()
+    ...highlight?.ends ?? [],
+    ...(hovered ? [hovered.relation.from, hovered.relation.to] : []),
+  ].flatMap((end) => (end.kind === 'panel' ? panelToNode.get(end.id)?.id ?? [] : itemKey(end.kind, end.id))))].sort()
   const connectedKey = connectedIds.join('\n')
   useEffect(() => {
     const store = canvasStore.getState()
-    store.setNodeEmphasis('connections', 'connected', connectedKey ? connectedKey.split('\n') : [])
+    store.setEmphasis('connections', 'connected', connectedKey ? connectedKey.split('\n') : [])
   }, [canvasStore, connectedKey])
-  useEffect(() => () => canvasStore.getState().setNodeEmphasis('connections', 'connected', []), [canvasStore])
+  useEffect(() => () => canvasStore.getState().setEmphasis('connections', 'connected', []), [canvasStore])
 
   if (connections.length === 0) return null
 

@@ -6,16 +6,17 @@ import type React from 'react'
 import { Puzzle } from 'lucide-react'
 import { documentStoreFor } from '@client/document'
 import type { Point } from '@workspace/canvas/contract'
-import { relationEndKey, SKILL_SIZE, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
+import { SKILL_SIZE, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
 import type { PickedSkill } from '@workspace/skills/client'
-import { relationRoleOf, relationsEnabled, relationTargetAt, useRelationUi } from '../../../../workspace/relations'
+import { relationRoleOf, relationsEnabled, relationTargetAt } from '../../../../workspace/relations'
 import { beginDrag, type NewThingDrop } from '../../drag'
 import { canvasContainerFor } from '../parts/dom'
 import { canvasViewFor } from '../registry'
 import type { CanvasViewStore } from '../store'
 import { dropCanvasSkill } from './create'
 
-const EMPHASIS = 'skill-drop'
+/** The emphasis layer of what a dragged skill would join. */
+export const SKILL_DROP = 'skill-drop'
 
 /** The skill item under the pointer that one dragged there joins; not `self`. */
 export function skillUnder(workspaceId: string, canvasId: string, client: Point, self: CanvasSkillId): CanvasSkillId | null {
@@ -36,7 +37,7 @@ export function beginSkillDrag(e: React.MouseEvent, workspaceId: string, canvasI
   }
   const targetAt = ({ canvasId, client }: NewThingDrop) =>
     relationTargetAt(receives, client.x, client.y, canvasContainerFor(canvasId), zoomOf(workspaceId, canvasId))
-  /** The canvas whose node is outlined. */
+  /** The canvas that marks what is under the skill. */
   let outlined: CanvasViewStore | null = null
   beginDrag(e, {
     kind: 'new',
@@ -48,10 +49,9 @@ export function beginSkillDrag(e: React.MouseEvent, workspaceId: string, canvasI
       size: SKILL_SIZE,
       over(at) {
         const target = at && targetAt(at)
-        outlined?.getState().setNodeEmphasis(EMPHASIS, 'dropTarget', [])
-        outlined = at && target?.nodeId ? canvasViewFor(workspaceId, at.canvasId) : null
-        if (target?.nodeId) outlined?.getState().setNodeEmphasis(EMPHASIS, 'dropTarget', [target.nodeId])
-        useRelationUi.setState({ dropTarget: target && !target.nodeId ? relationEndKey(target.end) : null })
+        outlined?.getState().setEmphasis(SKILL_DROP, 'dropTarget', [])
+        outlined = at && target ? canvasViewFor(workspaceId, at.canvasId) : null
+        if (target) outlined?.getState().setEmphasis(SKILL_DROP, 'dropTarget', [target.mark])
       },
       drop(at) {
         dropCanvasSkill(workspaceId, at.canvasId, skill, { point: at.origin, end: targetAt(at)?.end }, from)

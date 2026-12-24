@@ -25,8 +25,6 @@ struct WorkspaceView: View {
     @Environment(\.navigate) private var navigate
     /// The dock panels shown last, the one on screen last; they stay open.
     @State private var kept: [String] = []
-    /// A canvas waiting for its close to be confirmed: it takes its panels.
-    @State private var closingCanvas: Panel?
 
     /// How many dock panels stay open, the one on screen included.
     private static let keptCount = 3
@@ -107,11 +105,7 @@ struct WorkspaceView: View {
                     if let panel {
                         Section {
                             Button("Close \(panel.title)", systemImage: "xmark", role: .destructive) {
-                                if panel.type == "canvas", panel.canvas?.nodes.isEmpty == false {
-                                    closingCanvas = panel
-                                } else {
-                                    Task { await core.removePanel(workspaceId, panelId: panel.id) }
-                                }
+                                Task { await core.removePanel(workspaceId, panelId: panel.id) }
                             }
                         }
                     }
@@ -167,13 +161,6 @@ struct WorkspaceView: View {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             guard let selected else { return }
             kept = Array((kept.filter { $0 != selected } + [selected]).suffix(Self.keptCount))
-        }
-        .confirmationDialog("Close \(closingCanvas?.title ?? "")?", isPresented: Binding(get: { closingCanvas != nil }, set: { if !$0 { closingCanvas = nil } }), titleVisibility: .visible, presenting: closingCanvas) { canvas in
-            Button("Close Canvas and Its Panels", role: .destructive) {
-                Task { await core.removePanel(workspaceId, panelId: canvas.id) }
-            }
-        } message: { canvas in
-            Text("The \(canvas.canvas?.nodes.count ?? 0) panels on it close too.")
         }
         .task { await core.open(workspaceId) }
         // Each warm holds the sessions a while; renewed while the workspace is open.

@@ -75,6 +75,7 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
     window: {
       newMainWindow: async () => {},
       minimize: async () => {},
+      keepDrawing: () => {},
       toggleMaximize: async () => {},
       close: async () => {},
       setTitle: vi.fn(async () => {}),
@@ -167,7 +168,6 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       partitionFor: async ({ runtimeId }) => `persist:ws-${runtimeId}`,
       release: async () => {},
     },
-    webgl: { request: async () => false, release: () => {} },
   }
   return { api, info, device }
 }

@@ -21,7 +21,7 @@ import { createMobileAppearance } from './theme'
 import { installClientUi } from '@kernel/interaction'
 import { createMobileClientUi } from './clientUi'
 import { createMobileLinks } from './links'
-import { installMobileCloseGuards } from './close'
+import { installMobileCloseWork } from './close'
 import { noteClientActivity } from '@client/document'
 import { createWorkspaceSettingsMirrors } from '@kernel/settings/client'
 import { workspaceSettingsTable } from '@panels/settings'
@@ -36,7 +36,7 @@ async function start(): Promise<void> {
   const bridge = nativeBridge()
   const links = createMobileLinks()
   installClientUi(createMobileClientUi(bridge, links))
-  installMobileCloseGuards()
+  installMobileCloseWork()
   const client = await bootMobileClient(bridge)
   const views = createMobileViews(bridge)
   const agents = createMobileAgents(client, bridge)

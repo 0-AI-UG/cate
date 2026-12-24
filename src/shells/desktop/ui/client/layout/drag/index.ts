@@ -6,7 +6,7 @@
 export { useDragStore, type PendingDetach } from './store'
 export { useDragOp, beginDrag, commitDrop, dropContext, proposeDrop, resetDragDispatch } from './useDragOp'
 export { useTabSourceVisibility, selectGhostedNodes, selectDragSourceRoleForTab } from './selectors'
-export { DragOverlay, memberGhostRects } from './Overlay'
+export { DragOverlay } from './Overlay'
 export { EdgeDropIndicator } from './EdgeIndicator'
 export {
   registerDropZone,
@@ -32,7 +32,7 @@ export {
   dropFilesInto,
   type FileDropHandler,
 } from './fileDrop'
-export { acquireBodyClass, releaseBodyClass, pinDocumentCursor, isMiddleClick } from './dom'
+export { acquireBodyClass, releaseBodyClass, pinDocumentCursor, isMiddleClick, swallowClick } from './dom'
 export { installGestureLockWatchdog, IDLE_GRACE_MS } from './gestureLockWatchdog'
 export { cursorToCanvasOrigin, ghostScreenRect, dockTabGrabOffset, snappedGhostScreenRect } from './geometry'
 export {

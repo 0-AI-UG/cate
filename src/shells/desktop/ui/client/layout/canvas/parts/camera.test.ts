@@ -49,6 +49,12 @@ describe('canvas camera', () => {
     expect(at120.shot.center.x).toBeCloseTo(at60.shot.center.x, 6)
   })
 
+  it('keeps its pace through one dropped frame, and resumes after a stall instead of jumping', () => {
+    const moving = run(at(0), target, 1, 1000 / 60)
+    expect(stepCamera(moving, target, 2000 / 60).shot.center.x).toBeCloseTo(run(moving, target, 2, 1000 / 60).shot.center.x, 6)
+    expect(stepCamera(at(0), target, 500).shot.center.x).toBeLessThan(35)
+  })
+
   it('keeps its velocity when the target moves', () => {
     const moving = run(at(0), target, 5, 1000 / 60)
     const retargeted = stepCamera(moving, { center: { x: 100, y: 100 }, zoom: 1 }, 1000 / 60)

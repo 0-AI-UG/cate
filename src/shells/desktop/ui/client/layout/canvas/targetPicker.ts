@@ -18,8 +18,9 @@ export function installCanvasTargetPicker(): void {
       const store = canvasViewFor(request.workspaceId, request.canvasId)
       if (!store) return Promise.resolve(null)
       return new Promise<CanvasTargetChoice | null>((resolve) => {
-        const began = store.getState().beginPanelTarget({
-          panelType: request.panelType,
+        const began = store.getState().beginPlacement({
+          subject: { kind: 'panel', type: request.panelType },
+          from: request.sourcePanelId ? { kind: 'panel', id: request.sourcePanelId } : undefined,
           availability: request.availability,
           existing: request.existing,
           pick: request.availability !== 'new' || canvasSetting('placementPicker'),

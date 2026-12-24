@@ -18,11 +18,11 @@ import {
   type UsageSummary,
 } from '@services/agents/contract'
 import { createUsageReports, type UsageReport } from '@services/agents/client'
-import { PopoverButton } from '../../../kernel/interaction'
+import { LoadingState, PopoverButton } from '../../../kernel/interaction'
 import { setUiState, useUiState, type UsageMetric, type UsageWindowDays } from '../../../kernel/state'
 import { UsageChart } from './UsageChart'
 import { UsageLimitsSection } from './UsageLimits'
-import { AGENT_COLORS, Metric, RefreshButton, Segmented, Skeleton, agentLabel, agentsWithUsage } from './presentation'
+import { AGENT_COLORS, Metric, RefreshButton, Segmented, agentLabel, agentsWithUsage } from './presentation'
 import { AgentMark } from '../AgentMark'
 
 const METRIC_OPTIONS = [
@@ -143,7 +143,7 @@ export function UsageOverview({ workspace, header }: {
           ) : showingLimits ? (
             limits && <UsageLimitsSection report={limits} />
           ) : !summary ? (
-            usage.error !== null ? <p className="text-[13px] text-danger">{usage.error}</p> : <UsageSkeleton />
+            usage.error !== null ? <p className="text-[13px] text-danger">{usage.error}</p> : <LoadingState label="Loading usage" className="py-12 text-sm" />
           ) : (
             <>
               <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
@@ -324,59 +324,5 @@ function WorkspaceMenu({ workspace, usage, showUsageStatus }: {
         </>
       )}
     </PopoverButton>
-  )
-}
-
-/** A stand-in with the loaded page's shape. */
-function UsageSkeleton() {
-  return (
-    <>
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <Skeleton className="h-10 w-36" />
-            <Skeleton className="h-4 w-32" />
-          </div>
-          {[0, 1].map((key) => (
-            <div key={key} className="flex flex-col gap-1">
-              <div className="flex min-h-5 items-center justify-between gap-4">
-                <span className="flex items-center gap-2">
-                  <Skeleton className="size-2 shrink-0 rounded-full" />
-                  <Skeleton className="size-4 shrink-0 rounded-full" />
-                  <Skeleton className="h-3.5 w-20" />
-                </span>
-                <Skeleton className="h-3.5 w-14" />
-              </div>
-              <Skeleton className="h-4 w-36" />
-            </div>
-          ))}
-        </div>
-        <div className="flex flex-col gap-3">
-          <Skeleton className="h-5 w-24" />
-          <div className="flex flex-col gap-1">
-            <Skeleton className="ml-16 h-56" />
-            <Skeleton className="ml-16 h-4" />
-          </div>
-        </div>
-      </section>
-      <section className="flex flex-col gap-2">
-        <h2 className="text-[14px] font-medium text-primary">Totals</h2>
-        <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
-          {['Processed tokens', 'Cached input', 'Uncached input', 'Output', 'Cache savings'].map((label) => (
-            <div key={label} className="flex flex-col gap-0.5">
-              <span className="text-[12px] text-muted">{label}</span>
-              <Skeleton className="h-6 w-16" />
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[14px] font-medium text-primary">Breakdown</h2>
-          <Skeleton className="h-7 w-28 rounded-lg" />
-        </div>
-        <Skeleton className="h-44" />
-      </section>
-    </>
   )
 }

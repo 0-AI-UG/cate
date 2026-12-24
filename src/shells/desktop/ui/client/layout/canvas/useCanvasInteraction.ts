@@ -4,10 +4,11 @@
 // canvas draws the selection marquee.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { rectsOverlap, viewToCanvas, type Point } from '@workspace/canvas/contract'
+import { documentStoreFor } from '@client/document'
+import { areaAt, viewToCanvas, type Point } from '@workspace/canvas/contract'
 import type { CanvasViewStore } from './store'
 import { canvasDrag } from './ports'
-import { focusedNodeId as focusedNodeIdOf } from './selection'
+import { focusedNodeId as focusedNodeIdOf, thingsInWindow } from './selection'
 import { clampZoom } from './constants'
 import { isMouseWheel, type WheelLike } from './parts/wheelIntent'
 import { acquireBodyClass, releaseBodyClass } from '../drag'
@@ -499,11 +500,11 @@ export function useCanvasInteraction(
         // mode owns its own full-canvas surface and commits on click.
         // Handled here on mousedown because empty canvas background never reaches
         // the 1x1 world div that hosts the click-to-cancel fallback.
-        const panelTarget = canvasStoreApi.getState().pendingPanelTarget
+        const panelTarget = canvasStoreApi.getState().pendingPlacement
         if (panelTarget && !panelTarget.freeArmed) {
           const t = e.target as HTMLElement
-          if (!t.closest('[data-panel-target]') && !t.closest('[data-node-id]')) {
-            canvasStoreApi.getState().cancelPanelTarget()
+          if (!t.closest('[data-placement-choice]') && !t.closest('[data-node-id]')) {
+            canvasStoreApi.getState().cancelPlacement()
             e.preventDefault()
             return
           }
@@ -610,8 +611,14 @@ export function useCanvasInteraction(
             canvasStoreApi.getState().setMarquee(null)
 
             if (!didDrag) {
-              canvasStoreApi.getState().clearSelection()
-              canvasStoreApi.getState().unfocus()
+              // A click on an area's floor selects it, the innermost there;
+              // with Shift it joins the selection, or leaves it.
+              const { workspaceId, canvasId, pendingPlacement } = canvasStoreApi.getState()
+              const areas = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]?.areas
+              const area = areas && !pendingPlacement && areaAt(Object.values(areas), startCanvas)
+              if (area && shiftHeld) canvasStoreApi.getState().toggleItemSelection({ kind: 'area', id: area.id })
+              else if (area) canvasStoreApi.getState().selectItem({ kind: 'area', id: area.id })
+              else canvasStoreApi.getState().clearSelection()
               return
             }
 
@@ -627,21 +634,19 @@ export function useCanvasInteraction(
             const mw = Math.abs(endCanvasX - startCanvasX)
             const mh = Math.abs(endCanvasY - startCanvasY)
 
-            const { nodes } = canvasStoreApi.getState()
+            const { nodes, workspaceId, canvasId } = canvasStoreApi.getState()
 
             const marqueeRect = { origin: { x: mx, y: my }, size: { width: mw, height: mh } }
-            const hitNodeIds = Object.values(nodes)
-              .filter((n) => n.animationState !== 'exiting' && rectsOverlap(marqueeRect, n.rect))
-              .map((n) => n.id)
-
-            if (!shiftHeld) {
-              canvasStoreApi.getState().clearSelection()
-            }
-            // selectNodes leaves the selection un-activated (no active lead), so
+            const hit = thingsInWindow(
+              marqueeRect,
+              Object.values(nodes).filter((n) => n.animationState !== 'exiting'),
+              documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId],
+            )
+            // select leaves the selection un-activated (no active lead), so
             // the marquee result renders uniformly as selection rings and the
             // glowing set is exactly the moved set: there's no separate focused
             // node that looks selected but doesn't move.
-            canvasStoreApi.getState().selectNodes(hitNodeIds, true)
+            canvasStoreApi.getState().select(hit, shiftHeld)
           }
 
           cancelMarqueeRef.current = handleMarqueeBlur

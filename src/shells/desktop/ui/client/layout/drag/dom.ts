@@ -88,3 +88,12 @@ export function pinDocumentCursor(cursor: string, owner = 'pin-document-cursor')
 export function isMiddleClick(e: { button: number }): boolean {
   return e.button === 1
 }
+
+/** At the release that ends a drag: let go on what it started from, a drag must
+ *  not also click it. */
+export function swallowClick(): void {
+  window.removeEventListener('mouseup', swallowClick, true)
+  const swallow = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation() }
+  window.addEventListener('click', swallow, true)
+  setTimeout(() => window.removeEventListener('click', swallow, true), 0)
+}

@@ -4,7 +4,7 @@
 // import the client layer, so the client fills it.
 
 import type { IconName } from '@kernel/interaction/contract'
-import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
+import type { PanelId, PanelRecord, WorktreeMeta } from '@workspace/document/contract'
 import type { GitComparisonSpec, JoinedWorktree } from '../contract'
 
 /** A panel type created in a checkout (its definition's
@@ -25,6 +25,12 @@ export interface ReviewRequest {
   title?: string
 }
 
+export interface WorktreeLosses {
+  count: number
+  lost: string | null
+  discard: PanelId[]
+}
+
 export interface RepositoryHost {
   workspaceId: string
   /** Canonical workspace root. */
@@ -41,11 +47,10 @@ export interface RepositoryHost {
    *  that canvas; otherwise the client places it (and may ask). Resolves false
    *  when the person cancelled. */
   launchInWorktree(worktree: Pick<JoinedWorktree, 'id' | 'path'>, type: string, opts?: { canvasPanelId?: string }): Promise<boolean>
-  /** Bound panels the runtime will close with the worktree, for the warning. */
-  worktreePanelSummary(worktreeId: string): { count: number; hasDirtyEditor: boolean }
-  /** Asks about unsaved work in the worktree's panels before removal. False
-   *  cancels. */
-  prepareWorktreeClose(worktreeId: string): Promise<boolean>
+  /** What removing the worktree closes: how many panels, the work that would be
+   *  lost with them in words, and the panels it is in (`discard`). Nothing
+   *  where its panels move to the main checkout instead. */
+  worktreeLosses(worktreeId: string): Promise<WorktreeLosses>
   /** Rebinds a panel to another checkout (asks about a running process first). */
   switchPanelWorktree(panelId: string, worktreeId: string): Promise<void>
   openReview(request: ReviewRequest): Promise<void>

@@ -112,6 +112,12 @@ export function activityForPid(shellPid: number, tree: ProcTree): TerminalActivi
   return { type: 'idle' }
 }
 
+/** The PTY is a shell with nothing under it. A scan that read nothing says no. */
+export function atPrompt(shellPid: number, tree: ProcTree): boolean {
+  const own = tree.nameByPid.get(shellPid)
+  return own !== undefined && isShellProcess(own) && !tree.childrenByPid.get(shellPid)?.length
+}
+
 export interface ProcessScanner {
   tree(): Promise<ProcTree>
   cwd(pid: number): Promise<string | null>

@@ -806,6 +806,87 @@ describe('notes, skills and areas', () => {
     expect(rect).toEqual({ origin: { x: 680, y: 0 }, size: TERMINAL })
   })
 
+  it('offers a note or an area at its own size, clear of the nodes and right beside one', () => {
+    const nodes = nodeMap(node('a', 0, 0), node('b', 680, 0, 500, 700, 1))
+    for (const size of [{ width: 240, height: 160 }, { width: 1200, height: 800 }]) {
+      const plan = planPlacement(of(nodes), size, VIEWPORT, { focusedNodeId: 'a', fixedSize: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      expect(plan.candidates.length).toBeGreaterThan(1)
+      for (const spot of plan.candidates) {
+        expect(spot.size).toEqual(size)
+        for (const n of Object.values(nodes)) expect(rectsOverlap(rectOf(spot), inflate(n.rect, 39))).toBe(false)
+      }
+      const best = rectOf(plan.candidates[0])
+      expect(Object.values(nodes).some((n) => rectsOverlap(best, inflate(n.rect, 41)))).toBe(true)
+    }
+  })
+
+  describe('what something new belongs to', () => {
+    const r = (x: number, y: number, width: number, height: number): Rect => ({ origin: { x, y }, size: { width, height } })
+    const NOTE: Size = { width: 240, height: 160 }
+    const source = node('a', 0, 0)
+    const best = (space: ReturnType<typeof of> & { lines?: Point[] }, size: Size, options: Parameters<typeof planPlacement>[3]) => {
+      const plan = planPlacement(space, size, VIEWPORT, options)
+      return plan.kind === 'pick' ? plan.candidates[0] : plan
+    }
+
+    it('goes on its side of what it comes from, level with it, else on the next side that is free', () => {
+      const from = (side: 'left' | 'right' | 'below') => ({ from: { rect: source.rect, side } })
+      expect(best(of(nodeMap(source)), TERMINAL, from('right')).point).toEqual({ x: 680, y: 0 })
+      expect(best(of(nodeMap(source)), NOTE, { ...from('left'), fixedSize: true }).point).toEqual({ x: -280, y: 0 })
+      expect(best(of(nodeMap(source)), NOTE, { ...from('below'), fixedSize: true }).point).toEqual({ x: 0, y: 440 })
+      expect(best(of(nodeMap(source, node('b', 680, 0))), TERMINAL, from('right')).point).toEqual({ x: 0, y: 440 })
+    })
+
+    it('stays with its source when another panel is focused', () => {
+      const nodes = nodeMap(source, node('far', 5000, 5000))
+      expect(best(of(nodes), TERMINAL, { focusedNodeId: 'far', from: { rect: source.rect, side: 'right' } }).point).toEqual({ x: 680, y: 0 })
+    })
+
+    it("keeps an area's name clear, however tight the panels are", () => {
+      const area = r(-40, -500, 1400, 1000)
+      // 10 apart, so spots are too; the pair leaves the most room above it.
+      const nodes = nodeMap(node('a', 0, 0), node('b', 650, 0, 640, 400, 1))
+      const plan = planPlacement(of(nodes, [], [area]), { width: 640, height: 440 }, VIEWPORT, { focusedNodeId: 'a' })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      const header = r(-40, -500, 1400, 36)
+      for (const spot of plan.candidates) expect(rectsOverlap(rectOf(spot), header)).toBe(false)
+    })
+
+    it('covers a line only when nothing near is free', () => {
+      const lines = [{ x: 900, y: 200 }]
+      expect(best({ ...of(nodeMap(source)), lines }, TERMINAL, { from: { rect: source.rect, side: 'right' } }).point).toEqual({ x: 0, y: 440 })
+    })
+
+    it('goes into the area asked for, out of view or not', () => {
+      const area = r(4000, 0, 1600, 1000)
+      const plan = planPlacement(of(nodeMap(source), [], [area]), TERMINAL, VIEWPORT, { within: area, grow: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      for (const spot of plan.candidates) {
+        expect(rectsOverlap(rectOf(spot), area)).toBe(true)
+        expect(spot.grows).toBeUndefined()
+      }
+    })
+
+    it('offers to grow a full area before any spot outside it', () => {
+      const area = r(-40, -40, 720, 480)
+      const plan = planPlacement(of(nodeMap(source), [], [area]), TERMINAL, VIEWPORT, { focusedNodeId: 'a', grow: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      expect(plan.candidates[0]).toEqual({ point: { x: 680, y: 0 }, size: TERMINAL, grows: { region: area, to: r(-40, -40, 1400, 480) } })
+      expect(plan.candidates[1]).toEqual({ point: { x: 0, y: 440 }, size: TERMINAL, grows: { region: area, to: r(-40, -40, 720, 920) } })
+      // Whoever cannot grow it is not offered to.
+      const without = planPlacement(of(nodeMap(source), [], [area]), TERMINAL, VIEWPORT, { focusedNodeId: 'a' })
+      expect(without.kind === 'pick' && without.candidates.some((c) => c.grows)).toBe(false)
+    })
+
+    it('does not grow an area over what is beside it', () => {
+      const area = r(-40, -40, 720, 480)
+      const plan = planPlacement(of(nodeMap(source, node('b', 760, 0, 640, 400, -1)), [], [area]), TERMINAL, VIEWPORT, { focusedNodeId: 'a', grow: true })
+      if (plan.kind !== 'pick') throw new Error('nothing to pick')
+      expect(plan.candidates.filter((c) => c.grows).map((c) => c.point)).toEqual([{ x: 0, y: 440 }])
+    })
+  })
+
   it('leaves a spot the person points at in the area they point at', () => {
     expect(nudgeToFree(of({}, [], [AREA]), TERMINAL, { x: 300, y: 0 })).toEqual({ x: 300, y: 0 })
   })

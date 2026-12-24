@@ -2,23 +2,23 @@
 // note's or a skill's, shown while the pointer is on it (`className`).
 
 import { useRef } from 'react'
-import { relationEndKey, type RelationEnd } from '@workspace/document/contract'
+import type { RelationEnd } from '@workspace/document/contract'
 import { Tooltip } from '../../kernel/interaction'
 import { useRelationsEnabled } from './host'
-import { useRelationUi } from './state'
 import { relationEndAttribute, useConnectionDrag } from './useConnectionDrag'
 
-export function RelationPort({ workspaceId, end, label, style, className = '' }: {
+export function RelationPort({ workspaceId, end, label, targeted, style, className = '' }: {
   workspaceId: string
   end: RelationEnd
   label: string
+  /** Something dragged would connect here. */
+  targeted: boolean
   /** Where its centre sits, and its stacking. */
   style: React.CSSProperties
   className?: string
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const { begin, dragging, overlay } = useConnectionDrag(workspaceId, end, button)
-  const targeted = useRelationUi((s) => s.dropTarget === relationEndKey(end))
   if (!useRelationsEnabled(workspaceId)) return null
   return (
     <>

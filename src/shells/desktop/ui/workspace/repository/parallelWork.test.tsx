@@ -71,14 +71,16 @@ describe('handleDelete', () => {
   it('uses fresh dirty status for the warning and force-removes', async () => {
     rt.vcs.worktreeStatus.mockResolvedValue({ ...clean, dirty: true, ahead: 2, atRisk: 2, unstaged: 1 })
     ui.confirm.mockResolvedValue(true)
-    const host = await render(fakeHost({ worktreePanelSummary: vi.fn(() => ({ count: 2, hasDirtyEditor: false })) }))
+    await render(fakeHost({ worktreeLosses: vi.fn(async () => ({ count: 2, lost: '1 running program', discard: ['t'] })) }))
     await act(async () => { await api.handleDeleteSelected([wt]) })
     const message = confirmText()
     expect(message).toContain('Its 2 open panels will be closed.')
     expect(message).toContain('uncommitted changes')
     expect(message).toContain('2 unpublished commit(s)')
-    expect(host.prepareWorktreeClose).toHaveBeenCalledWith('wt')
-    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: true })
+    expect(message).toContain('WARNING: 1 running program will be lost.')
+    // The one question covers the panels: their work goes with the removal.
+    expect(ui.confirm).toHaveBeenCalledTimes(1)
+    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: true, discard: ['t'] })
     expect(setBusy).toHaveBeenLastCalledWith(null)
   })
 
@@ -107,18 +109,19 @@ describe('handleDelete', () => {
 
   it('does nothing when the person cancels', async () => {
     rt.vcs.worktreeStatus.mockResolvedValue(clean)
-    const host = await render()
+    await render()
     await act(async () => { await api.handleDeleteSelected([wt]) })
-    expect(host.prepareWorktreeClose).not.toHaveBeenCalled()
     expect(rt.vcs.worktreeRemove).not.toHaveBeenCalled()
   })
 
-  it('stops before removal when the unsaved-work gate is cancelled', async () => {
+  it('removes nothing when the work in its panels cannot be read', async () => {
     rt.vcs.worktreeStatus.mockResolvedValue(clean)
     ui.confirm.mockResolvedValue(true)
-    await render(fakeHost({ prepareWorktreeClose: vi.fn().mockResolvedValue(false) }))
+    await render(fakeHost({ worktreeLosses: vi.fn().mockRejectedValue(new Error('offline')) }))
     await act(async () => { await api.handleDeleteSelected([wt]) })
+    expect(ui.confirm).not.toHaveBeenCalled()
     expect(rt.vcs.worktreeRemove).not.toHaveBeenCalled()
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('offline'))
   })
 
   it('reports a branch that could not be deleted', async () => {
@@ -127,7 +130,7 @@ describe('handleDelete', () => {
     ui.confirm.mockResolvedValue(true)
     await render()
     await act(async () => { await api.handleDeleteSelected([wt]) })
-    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false })
+    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false, discard: [] })
     expect(setError).toHaveBeenLastCalledWith('Removed, but branch feat could not be deleted: not merged')
   })
 
@@ -137,7 +140,7 @@ describe('handleDelete', () => {
     await render()
     await act(async () => { await api.handleDeleteSelected([wt]) })
     expect(confirmText()).toContain('The worktree folder is missing.')
-    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false })
+    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false, discard: [] })
   })
 
   it('offers removal with an explicit warning when status is unavailable', async () => {
@@ -145,7 +148,7 @@ describe('handleDelete', () => {
     await render()
     await act(async () => { await api.handleDeleteSelected([wt]) })
     expect(confirmText()).toContain('Git status could not be read')
-    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: true })
+    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: true, discard: [] })
   })
 
   it('keeps files when the unknown-status warning is cancelled', async () => {
@@ -162,7 +165,7 @@ describe('handleDelete', () => {
     await render()
     await api.handleDeleteSelected([wt])
     expect(confirmText()).toContain('The worktree folder is missing.')
-    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false })
+    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false, discard: [] })
   })
 
   it('does not treat a filesystem permission error as a missing folder', async () => {
@@ -352,13 +355,7 @@ describe('bulk deletion', () => {
     expect(await api.handleDeleteSelected([wt, second])).toEqual(['wt', 'wt2'])
     expect(ui.confirm).toHaveBeenCalledTimes(1)
     expect(confirmText()).toContain('Git status could not be read')
-    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt2', force: true })
-  })
-
-  it('removes nothing when any selected worktree’s close guard is cancelled', async () => {
-    await render(fakeHost({ prepareWorktreeClose: vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false) }))
-    expect(await api.handleDeleteSelected([wt, second])).toEqual([])
-    expect(rt.vcs.worktreeRemove).not.toHaveBeenCalled()
+    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt2', force: true, discard: [] })
   })
 
   it('continues after a removal failure and returns only successful ids', async () => {
@@ -374,7 +371,7 @@ describe('bulk deletion', () => {
     rt.file.stat.mockRejectedValue(new RpcError('gone', 'ENOENT'))
     await render()
     expect(await api.handleDeleteSelected([wt])).toEqual(['wt'])
-    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false })
+    expect(rt.vcs.worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt', force: false, discard: [] })
   })
 
   it('keeps a checkout if status disappears after confirmation', async () => {

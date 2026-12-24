@@ -161,6 +161,7 @@ const api: DesktopApi = {
     close: () => invoke(C.windowClose),
     setTitle: (title) => invoke(C.windowSetTitle, title),
     state: () => invoke(C.windowState),
+    keepDrawing: () => ipcRenderer.send(C.windowKeepDrawing),
     onState: (listener) => listen(C.windowStateChanged, listener),
     onCloseRequested: (listener) => listen(C.windowCloseRequested, listener),
     anyFullscreen: () => ipcRenderer.sendSync(C.anyFullscreen) === true,
@@ -270,10 +271,6 @@ const api: DesktopApi = {
   web: {
     partitionFor: (workspace) => invoke(C.webPartition, workspace),
     release: (workspace) => invoke(C.webRelease, workspace),
-  },
-  webgl: {
-    request: (panelId) => invoke(C.webglRequest, panelId),
-    release: (panelId) => ipcRenderer.send(C.webglRelease, panelId),
   },
 }
 

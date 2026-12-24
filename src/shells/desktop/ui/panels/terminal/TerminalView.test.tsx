@@ -80,18 +80,28 @@ vi.mock('@workspace/files/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@workspace/files/client')>()),
   fileRefs: { localize: files.localize, upload: vi.fn(), transfer: vi.fn(), readBytes: vi.fn() },
 }))
+/** The panels of the open workspace's document. */
+const doc = vi.hoisted(() => ({ panels: {} as Record<string, unknown> }))
+vi.mock('@client/document', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@client/document')>()
+  const { createDocument } = await import('@workspace/document/contract')
+  Object.assign(doc, createDocument())
+  return { ...actual, documentStoreFor: (id: string) => id === 'parks' ? { getSnapshot: () => doc, subscribe: () => () => {} } : actual.documentStoreFor(id) }
+})
+vi.mock('./AgentStatusLine', () => ({ AgentStatusLine: () => null }))
 vi.mock('@xterm/addon-webgl', () => { throw new Error('no WebGL in jsdom') })
 
 import TerminalView from './TerminalView'
 import { pasteIntoPanel } from '../../client/host'
 import { createTerminalXterm } from './parts/xterm'
 import { applyTheme, getActiveTheme } from '../../kernel/interaction'
+import { PARKED_MS } from './parts/liveTerminal'
 
 function fakeProcess() {
-  const attaches: Array<{ id: string; written: Uint8Array[]; cancelled: boolean; events: Set<(e: unknown) => void> }> = []
+  const attaches: Array<{ id: string; written: Uint8Array[]; cancelled: boolean; events: Set<(e: unknown) => void>; end: (end: unknown) => void }> = []
   const proxy = {
     attach: vi.fn((params: { id: string }) => {
-      const entry = { id: params.id, written: [] as Uint8Array[], cancelled: false, events: new Set<(e: unknown) => void>() }
+      const entry = { id: params.id, written: [] as Uint8Array[], cancelled: false, events: new Set<(e: unknown) => void>(), end: (_end: unknown) => {} }
       attaches.push(entry)
       const sub = {
         onEvent: (l: (e: unknown) => void) => { entry.events.add(l); return () => entry.events.delete(l) },
@@ -99,11 +109,12 @@ function fakeProcess() {
         write: (bytes: Uint8Array) => { entry.written.push(bytes) },
         ack: () => {},
         cancel: () => { entry.cancelled = true },
-        done: new Promise(() => {}),
+        done: new Promise((resolve) => { entry.end = resolve }),
       }
       return sub as unknown as Subscription<unknown, unknown>
     }),
-    view: vi.fn(async () => {}),
+    fit: vi.fn(async () => {}),
+    show: vi.fn(async (_params: { id: string; viewer: string; shown: boolean }) => {}),
   }
   return { proxy, attaches }
 }
@@ -141,7 +152,7 @@ beforeEach(() => {
   historySettings.scrollback = 2000
   installMockClientUi({ promptLinkOpen: vi.fn(async () => 'cancel' as const), confirmCloseTerminal: vi.fn(async () => 'close' as const) })
   process_ = fakeProcess()
-  restore = setRuntimeResolver((id) => (id === 'ws' ? ({ process: process_.proxy } as never) : null))
+  restore = setRuntimeResolver((id) => (id === 'ws' || id === 'parks' ? ({ process: process_.proxy } as never) : null))
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -249,6 +260,65 @@ describe('TerminalView', () => {
     root = createRoot(host)
     expect(process_.attaches[1].cancelled).toBe(true)
     expect(xterms[0].disposed).toBe(true)
+  })
+
+  describe('coming back to a terminal', () => {
+    const at = (patch: Partial<TerminalSnapshot> = {}) => <TerminalView {...props(snapshotOf(patch))} workspaceId="parks" />
+    const tell = (attach: number, event: unknown) => act(() => { for (const l of process_.attaches[attach].events) l(event) })
+    const leave = () => render(<div />)
+    beforeEach(() => { doc.panels = { p1: { id: 'p1', type: 'terminal', title: 'Terminal 1', fields: {} } } })
+    afterEach(() => { doc.panels = {}; render(at()); leave() })
+
+    it('shows the same xterm on the same stream, current with what was printed meanwhile', () => {
+      render(at())
+      tell(0, { kind: 'screen', viewer: 'v1', data: 'before', cols: 100, rows: 30 })
+      leave()
+      expect(xterms[0].disposed).toBe(false)
+      expect(xterms[0].element!.isConnected).toBe(false)
+      expect(process_.proxy.show).toHaveBeenLastCalledWith({ id: 'pty-1', viewer: 'v1', shown: false })
+      tell(0, { kind: 'size', cols: 90, rows: 20 })
+      expect([xterms[0].cols, xterms[0].rows]).toEqual([90, 20])
+
+      render(at())
+      expect(xterms).toHaveLength(1)
+      expect(process_.attaches).toHaveLength(1)
+      expect(host.contains(xterms[0].element!)).toBe(true)
+      expect(process_.proxy.show).toHaveBeenLastCalledWith({ id: 'pty-1', viewer: 'v1', shown: true })
+      act(() => { for (const l of xterms[0].data) l('ls\r') })
+      expect(process_.attaches[0].written).toHaveLength(1)
+    })
+
+    it('streams the new PTY when the session restarted meanwhile', () => {
+      render(at())
+      leave()
+      render(at({ ptyId: 'pty-2' }))
+      expect(process_.attaches.map((a) => [a.id, a.cancelled])).toEqual([['pty-1', true], ['pty-2', false]])
+    })
+
+    it('lets go of the terminal of a removed panel, of one whose stream ended, and of one not seen for a while', async () => {
+      render(at())
+      doc.panels = {}
+      leave()
+      expect(xterms[0].disposed).toBe(true)
+
+      doc.panels = { p1: { id: 'p1', type: 'terminal', title: 'Terminal 1', fields: {} } }
+      render(at())
+      leave()
+      expect(xterms[1].disposed).toBe(false)
+      await act(async () => { process_.attaches[1].end({ reason: 'closed' }) })
+      expect(xterms[1].disposed).toBe(true)
+
+      vi.useFakeTimers()
+      try {
+        render(at())
+        leave()
+        act(() => { vi.advanceTimersByTime(PARKED_MS - 1) })
+        expect(xterms[2].disposed).toBe(false)
+        act(() => { vi.advanceTimersByTime(1) })
+        expect(xterms[2].disposed).toBe(true)
+        expect(process_.attaches[2].cancelled).toBe(true)
+      } finally { vi.useRealTimers() }
+    })
   })
 
   it('shows a failed start and restarts on Retry', async () => {

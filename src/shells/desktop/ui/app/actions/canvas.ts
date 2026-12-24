@@ -12,6 +12,9 @@ import {
   activeCanvasId,
   addCanvasArea,
   addCanvasNote,
+  editItem,
+  selectionSize,
+  soleSelectedItem,
   canvasViewFor,
   focusedNodeId,
   requestCanvasToolbarAction,
@@ -39,11 +42,11 @@ export const CANVAS_ACTIONS = defineActions({
   zoomToFit: { title: 'Zoom to Fit', key: key('1', { command: true }), menu: { bar: 'view', group: 'zoom', order: 3 }, contextMenus: ['canvas'] },
   zoomToSelection: { title: 'Zoom to Selection', key: key('2', { command: true }) },
   newNote: { title: 'New Note', contextMenus: ['canvas'] },
-  newArea: { title: 'New Area (Around Selected Panels)', contextMenus: ['canvas'] },
+  newArea: { title: 'New Area (Around Selection)', contextMenus: ['canvas'] },
   focusNext: { title: 'Next Panel', key: key('\t', { control: true }), menu: { bar: 'go', group: 'panels', order: 0 } },
   focusPrevious: { title: 'Previous Panel', key: key('\t', { shift: true, control: true }), menu: { bar: 'go', group: 'panels', order: 1 } },
   autoLayout: { title: 'Auto Layout Canvas', key: key('l', { command: true, shift: true }), contextMenus: ['canvas'], keys: { yieldToText: true } },
-  tidyGrid: { title: 'Tidy Selected Panels into Grid', key: key('g', { command: true }), keys: { yieldToText: true, yieldToKeyboardOwner: true, yieldToOverlay: true } },
+  tidyGrid: { title: 'Tidy Selection into Grid', key: key('g', { command: true }), keys: { yieldToText: true, yieldToKeyboardOwner: true, yieldToOverlay: true } },
   navigateUp: { title: 'Navigate to Panel Above', key: key('↑', { command: true }), palette: false, keys: arrows },
   navigateDown: { title: 'Navigate to Panel Below', key: key('↓', { command: true }), palette: false, keys: arrows },
   navigateLeft: { title: 'Navigate to Panel Left', key: key('←', { command: true }), palette: false, keys: arrows },
@@ -53,8 +56,8 @@ export const CANVAS_ACTIONS = defineActions({
   panLeft: { title: 'Pan Canvas Left', key: key('←', { shift: true }), palette: false, keys: pans },
   panRight: { title: 'Pan Canvas Right', key: key('→', { shift: true }), palette: false, keys: pans },
   deleteNode: { title: 'Delete Focused Panel', key: key('Backspace', { command: true }), keys: { noRepeat: true, yieldToText: true, yieldToKeyboardOwner: true, yieldToList: true } },
-  selectAllNodes: { title: 'Select All Panels', key: key('a', { command: true }), palette: false, keys: canvasKeys },
-  deleteSelection: { title: 'Delete Selected Panels', key: key('Backspace'), aliasKeys: [key('delete')], palette: false, keys: { ...canvasKeys, noRepeat: true } },
+  selectAllNodes: { title: 'Select All', key: key('a', { command: true }), palette: false, keys: canvasKeys },
+  deleteSelection: { title: 'Delete Selection', key: key('Backspace'), aliasKeys: [key('delete')], palette: false, keys: { ...canvasKeys, noRepeat: true } },
   toggleMinimap: { title: 'Toggle Minimap', key: key('m', { command: true, shift: true }), menu: { bar: 'view', group: 'panes' } },
   // Control+Space is safe while typing; Shift+Space used to swallow ordinary spaces.
   // Ctrl+Space is Monaco's suggest and a shell's NUL.
@@ -163,7 +166,10 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     selectAllNodes: onCanvas(({ store }) => store.getState().selectAll()),
     deleteSelection: {
       run: (context) => { void activeCanvas(context)?.store.getState().deleteSelection() },
-      enabled: (context) => (activeCanvas(context)?.store.getState().selection.length ?? 0) > 0,
+      enabled: (context) => {
+        const canvas = activeCanvas(context)
+        return !!canvas && selectionSize(canvas.store.getState()) > 0
+      },
     },
     toggleMinimap: onCanvas(({ canvasId }) => useCanvasUi.getState().toggleMinimap(canvasId)),
     toggleTool: { run: () => { const ui = useCanvasUi.getState(); ui.setActiveTool(ui.activeTool === 'hand' ? 'select' : 'hand') } },
@@ -212,7 +218,9 @@ export function handleCanvasKey(e: KeyboardEvent, ctx: KeyContext): boolean {
   const canvas = activeCanvas()
   if (!canvas) return false
   const state = canvas.store.getState()
-  if (e.key === 'Enter' && plain(e) && state.selection.length === 1) {
+  const item = soleSelectedItem(state)
+  if (e.key === 'Enter' && plain(e) && item) return editItem(item)
+  if (e.key === 'Enter' && plain(e) && selectionSize(state) === 1) {
     const id = state.selection[0]
     if (id === focusedNodeId(state) || !state.nodes[id]) return false
     state.focusNode(id)

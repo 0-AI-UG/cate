@@ -18,6 +18,7 @@ import { isMacKeyboard } from '../platform'
 import { useActionKeyLabel } from '../shortcuts/hooks'
 import { MoreButton } from './MoreButton'
 import { FloatingLayer, POPOVER_SURFACE } from './Popover'
+import { SwitchTrack } from './Switch'
 import { ACTION_KEYS_ATTRIBUTE } from './dialogLayers'
 
 export interface MenuRow {
@@ -27,6 +28,10 @@ export interface MenuRow {
   icon?: ReactNode
   /** Set (true or false) on a checkbox or choice row. */
   checked?: boolean
+  /** Set (true or false) on a row that is a switch: it draws one, and picking
+   *  the row (its digit, Enter, a click) is flipping it. The caller flips it
+   *  in `onPick` and leaves its menu open. */
+  switched?: boolean
   enabled?: boolean
   danger?: boolean
   /** The row's accessible name, when the label alone is not. */
@@ -38,6 +43,9 @@ export interface MenuRow {
    *  in Settings (none while unbound). */
   action?: ActionId
   submenu?: readonly MenuEntry[]
+  /** The row turns into a view of its own (`ActionBarMenu`): picking it does,
+   *  and →. */
+  opensView?: boolean
   /** The row can be dragged out of the menu: it is drawn so (`DragGrip`) and a
    *  press on it starts the drag. */
   onDrag?(event: MouseEvent): void
@@ -150,7 +158,7 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
     isEnabled: (index) => rows[index].enabled !== false,
     initial: initialId === undefined ? -1 : rows.findIndex((row) => row.id === initialId),
     onPick: pick,
-    onRight: (index) => rows[index].expanded === false ? pick(index) : openSub(index, true),
+    onRight: (index) => rows[index].expanded === false || rows[index].opensView ? pick(index) : openSub(index, true),
     onLeft: (index) => rows[index].expanded ? pick(index) : onBack?.(),
     typeInto,
   })
@@ -170,7 +178,8 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
     onHighlight?.(rows[nav.active]?.id ?? null)
   }, [nav.active]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const rowRole = role === 'listbox' ? 'option' : (row: MenuRow) => row.checked === undefined ? 'menuitem' : 'menuitemcheckbox'
+  const checkedOf = (row: MenuRow): boolean | undefined => row.switched ?? row.checked
+  const rowRole = role === 'listbox' ? 'option' : (row: MenuRow) => checkedOf(row) === undefined ? 'menuitem' : 'menuitemcheckbox'
   let rowIndex = -1
   const renderEntry = (entry: MenuEntry, index: number): JSX.Element => {
     if (entry.type === 'separator') return <div key={`sep-${index}`} role="separator" className={MENU_SEPARATOR} />
@@ -186,9 +195,10 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         type="button"
         {...props}
         role={typeof rowRole === 'string' ? rowRole : rowRole(entry)}
-        aria-checked={role === 'menu' && entry.checked !== undefined ? entry.checked : undefined}
+        aria-checked={role === 'menu' ? checkedOf(entry) : undefined}
         aria-haspopup={entry.submenu?.length ? 'menu' : undefined}
-        aria-expanded={entry.expanded}
+        aria-expanded={entry.opensView ? false : entry.expanded}
+        data-menu-view={entry.opensView ? entry.id : undefined}
         aria-label={entry.ariaLabel}
         onMouseEnter={() => { if (entry.enabled !== false) { nav.setActive(row); if (entry.submenu?.length) openSub(row, false); else setSub(null) } }}
         onMouseDown={entry.onDrag}
@@ -201,7 +211,8 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
         <span className="min-w-0 flex-1 truncate">{entry.label}</span>
         {entry.checked && <Check size={13} className="shrink-0 text-secondary" />}
         {accelerator && <span {...(entry.action && !entry.accelerator ? { [ACTION_KEYS_ATTRIBUTE]: entry.action } : {})} className={`ml-3 shrink-0 text-[12px] text-muted ${more ? 'group-hover/more:opacity-0 group-focus-within/more:opacity-0' : ''}`}>{accelerator}</span>}
-        {entry.submenu?.length ? <ChevronRight size={13} className="shrink-0 text-muted" /> : null}
+        {entry.submenu?.length || entry.opensView ? <ChevronRight size={13} className="shrink-0 text-muted" /> : null}
+        {entry.switched !== undefined && <SwitchTrack on={entry.switched} small />}
       </button>
     )
     if (!more) return button

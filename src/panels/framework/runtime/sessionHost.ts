@@ -34,7 +34,8 @@ export interface SessionHostDeps {
 
 export interface SessionHost {
   /** Creates and starts the sessions of every panel in the document; run
-   *  once at daemon start. Resolves when every start settled. */
+   *  once at daemon start. Resolves when every start settled, or began for
+   *  a session that starts in the background. */
   restore(): Promise<void>
   session(panelId: PanelId): PanelSession | undefined
   /** Resolves once the panel's session finished `start()`. */
@@ -56,6 +57,8 @@ export interface SessionHost {
 interface Entry {
   session: PanelSession
   store: SessionFileStore
+  /** Resolves once `start()` was called. */
+  starting: Promise<void>
   started: Promise<void>
 }
 
@@ -124,10 +127,11 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
       },
     }
     const session = new registered.session(kit, record)
-    const started = bringBack(record.id)
+    const starting = bringBack(record.id)
+    const started = starting
       .then(() => (session.isDisposed ? undefined : session.start()))
       .catch((err) => log.error('panel %s (%s) failed to start: %O', record.id, record.type, err))
-    entries.set(record.id, { session, store, started })
+    entries.set(record.id, { session, store, starting, started })
   }
 
   const drop = (panelId: PanelId, reason: 'removed' | 'replaced', discard = false) => {
@@ -175,7 +179,7 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
     async restore() {
       await pruneRemoved()
       for (const record of Object.values(deps.document.get().panels)) if (!entries.has(record.id)) create(record)
-      await Promise.all([...entries.values()].map((entry) => entry.started))
+      await Promise.all([...entries.values()].map((entry) => (entry.session.startsInBackground ? entry.starting : entry.started)))
     },
     session: (panelId) => entries.get(panelId)?.session,
     started: (panelId) => entries.get(panelId)?.started ?? Promise.reject(gone(panelId)),

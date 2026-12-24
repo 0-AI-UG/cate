@@ -45,8 +45,6 @@ export interface SceneSpec {
   canvases?: CanvasSpec[]
   features?: ClientFeature[]
   shell?: DragShell
-  /** Node selection per canvas (group drags). */
-  selection?: Record<string, string[]>
   /** The document window this client window shows (default main). */
   windowId?: WindowId
   /** This client's saved window layouts. */
@@ -130,19 +128,12 @@ function TestNode({ spec, nodeId, panelId, workspace }: { spec: CanvasSpec; node
       data-node-id={nodeId}
       onMouseDown={(e) => {
         if ((e.target as Element).closest('[data-tab-panel-id]')) return
-        const selection = workspace.state.getSnapshot().selection[spec.canvasId]?.nodes ?? []
-        const grouped = selection.length > 1 && selection.includes(nodeId)
-        const canvas = workspace.document.getSnapshot().canvases[spec.canvasId]
         beginDrag(e, {
           kind: 'canvas-node',
           workspaceId: WS,
           canvasId: spec.canvasId,
           nodeId,
           panelId,
-          ...(grouped ? {
-            startOrigin: canvas.nodes[nodeId].rect.origin,
-            members: selection.filter((id) => id !== nodeId).map((id) => ({ nodeId: id, startOrigin: canvas.nodes[id].rect.origin })),
-          } : {}),
         })
       }}
     >
@@ -178,7 +169,6 @@ export function renderScene(spec: SceneSpec): Scene {
   installElementFromPoint()
   const windowId = spec.windowId ?? MAIN_WINDOW
   const workspace = attachTestWorkspace(WS, spec.runtime ?? spec.doc, spec.clientId, { layouts: spec.layouts, arrange: [windowId] })
-  for (const [canvasId, nodes] of Object.entries(spec.selection ?? {})) workspace.state.setSelection(canvasId, { nodes, active: null })
 
   const container = document.createElement('div')
   document.body.append(container)

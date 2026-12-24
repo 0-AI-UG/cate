@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { attachSessions, closePanel, registerPanelDefinitions } from '@client/host'
+import { attachSessions, closePanel, closePanels, registerPanelDefinitions } from '@client/host'
 import { installClientUi } from '@kernel/interaction'
 import { RpcError } from '@kernel/rpc/contract'
 import { MAIN_WINDOW } from '@workspace/document/contract'
 import { add, attachTestWorkspace, buildDocument, fakeSessions, testPanelDefinitions } from '../../../test/clientWorkspace'
 import { createMobileClientUi } from './clientUi'
 import { createMobileLinks } from './links'
-import { installMobileCloseGuards } from './close'
+import { installMobileCloseWork } from './close'
 import type { MobileBridge } from '../contract'
 
 const confirm = vi.fn(async () => false)
@@ -16,7 +16,7 @@ beforeEach(() => {
   confirm.mockReset().mockResolvedValue(false)
   registerPanelDefinitions(testPanelDefinitions())
   installClientUi(createMobileClientUi(confirm as MobileBridge, createMobileLinks()))
-  cleanup.push(installMobileCloseGuards())
+  cleanup.push(installMobileCloseWork())
 })
 afterEach(() => {
   for (const stop of cleanup.reverse()) stop()
@@ -83,4 +83,24 @@ it('closes an idle shell of an earlier runtime without asking', async () => {
   sessions.publish('terminal', { status: 'running', activity: { type: 'idle' } }, 'terminal')
   expect(await closePanel('ws', 'terminal')).toBe(true)
   expect(confirm).not.toHaveBeenCalled()
+})
+
+it('asks before an editor with unsaved edits closes, and names all the work a canvas would take', async () => {
+  const at = (id: string) => ({ to: 'canvas' as const, canvasId: 'C', nodeId: `n-${id}`, stackId: `s-${id}`, rect: { origin: { x: 0, y: 0 }, size: { width: 400, height: 300 } } })
+  const workspace = attachTestWorkspace('ws', buildDocument([
+    add('canvas', { to: 'window', windowId: MAIN_WINDOW }, 'canvas', { canvasId: 'C' }),
+    add('notes.md', at('e'), 'editor'), add('terminal', at('t')),
+  ]))
+  const sessions = fakeSessions()
+  sessions.answerOps((_panelId, op) => { if ((op as { kind?: string }).kind === 'prepareClose') throw new RpcError('dirty', 'busy') })
+  cleanup.push(workspace.detach, attachSessions(sessions.connections))
+  expect(await closePanel('ws', 'notes.md')).toBe(false)
+  expect(confirm).toHaveBeenLastCalledWith('app.confirm', expect.objectContaining({ title: 'Close without saving?', message: expect.stringContaining('notes.md') }))
+  expect(await closePanels('ws', ['canvas'])).toBe(false)
+  expect(confirm).toHaveBeenLastCalledWith('app.confirm', expect.objectContaining({
+    title: 'Close this canvas and its 2 panels?', message: expect.stringContaining('1 editor with unsaved edits and 1 running program'),
+  }))
+  confirm.mockResolvedValue(true)
+  expect(await closePanel('ws', 'canvas')).toBe(true)
+  expect(workspace.confirmed().panels).toEqual({})
 })

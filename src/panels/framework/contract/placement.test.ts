@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { newNodeRect, rect } from '@workspace/canvas/contract'
-import { applyOp, canvasSpace, createDocument, MAIN_WINDOW, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
+import { newNodeRect, rect, rectContains } from '@workspace/canvas/contract'
+import { applyOp, placementSpace, createDocument, MAIN_WINDOW, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import { panelDefinition } from '@panels/definitions'
 import { placeTargetFor, settleNewPanel } from './placement'
 
@@ -23,11 +23,12 @@ const terminal = panelDefinition('terminal')!
 const at = (x: number) => ({ to: 'canvas' as const, canvasId: C, nodeId: id(), stackId: id(), rect: rect(x, 100, 200, 100) })
 
 describe('placeTargetFor', () => {
-  it('puts a panel at the recommended spot beside a node', () => {
+  it('puts a panel on the right of the one that opens it, at the recommended spot', () => {
     const d = doc({ kind: 'addPanel', record: { id: 't', type: 'terminal', title: 't', fields: {} }, at: at(100) })
     const target = placeTargetFor(d, terminal, { near: 't' }, id)
     const [node] = Object.values(d.canvases[C].nodes)
-    expect(target).toMatchObject({ to: 'canvas', canvasId: C, rect: newNodeRect(canvasSpace(d.canvases[C]), terminal.defaultSize, { besideId: node.id }) })
+    expect(target).toMatchObject({ to: 'canvas', canvasId: C, rect: newNodeRect(placementSpace(d, d.canvases[C]), terminal.defaultSize, { besideId: node.id, side: 'right' }) })
+    if (target.to === 'canvas') expect(target.rect.origin.x).toBeGreaterThanOrEqual(node.rect.origin.x + node.rect.size.width)
   })
 
   it('puts a panel right after one in a window, and one that cannot sit on a canvas after the canvas panel', () => {
@@ -42,6 +43,16 @@ describe('placeTargetFor', () => {
 })
 
 describe('settleNewPanel', () => {
+  it('makes a full area grow for a panel an agent in it opens, which starts in the worktree of that area', () => {
+    const d = doc({ kind: 'addPanel', record: { id: 't', type: 'terminal', title: 't', fields: {} }, at: { to: 'canvas', canvasId: C, nodeId: 'n', stackId: 's', rect: rect(40, 40, 920, 920) } })
+    const settled = settleNewPanel(d, terminal, { near: 't' }, id)
+    expect(settled.room).toMatchObject([{ kind: 'updateArea', id: 'a' }])
+    expect(settled.worktreeId).toBe('w1')
+    const { doc: after } = applyOp(d, { kind: 'batch', changes: settled.room })
+    if (settled.at.to !== 'canvas') throw new Error('not on the canvas')
+    expect(rectContains(after.canvases[C].areas.a.rect, settled.at.rect)).toBe(true)
+  })
+
   it('starts a panel created inside a bound area in its worktree', () => {
     expect(settleNewPanel(doc(), terminal, { at: at(100) }, id).worktreeId).toBe('w1')
   })

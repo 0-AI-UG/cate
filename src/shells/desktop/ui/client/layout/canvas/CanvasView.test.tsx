@@ -6,6 +6,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { rect } from '@workspace/canvas/contract'
+import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { clientStateFor, documentStoreFor, windowLayoutsFor } from '@client/document'
 import { canvasViewFor, resetCanvasViews, setCanvasAnimations } from './registry'
 import { canvasDocument } from './testing.canvas'
@@ -15,6 +16,10 @@ import { CanvasView } from './CanvasView'
 import { CanvasPanelList } from './CanvasPanelList'
 import { clientSettingsTable } from '../../../../settings'
 import { installCanvasSettings } from './settings'
+import { useCanvasUi } from './uiState'
+import { RepositoryUiProvider } from '../../../workspace/repository'
+import { fakeHost } from '../../../workspace/repository/testing'
+import { soleSelectedItem } from './selection'
 import { FILE_REFS_MIME } from '@workspace/files/contract'
 import { installFileDropHandler } from '../drag/fileDrop'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
@@ -46,6 +51,7 @@ afterEach(() => {
   closeDoc()
   relations.uninstall()
   vi.unstubAllGlobals()
+  installClientIdentity(null)
 })
 
 async function frames(n = 4) {
@@ -64,6 +70,36 @@ describe('CanvasView', () => {
     const layer = container.querySelector('[data-panel-connection-handles-for="n1"]')!
     expect(layer.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
     expect(container.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
+  })
+
+  it('a click on the floor of an area selects it, the innermost one, and a drag there selects panels', async () => {
+    const add = (id: string, at: ReturnType<typeof rect>) => documentStoreFor('ws')!.propose({ kind: 'addArea', canvasId: 'c1', area: { id, rect: at, title: id } })
+    add('outer', rect(-100, -100, 1000, 800))
+    add('inner', rect(0, 300, 300, 300))
+    act(() => root.render(<RepositoryUiProvider host={fakeHost()}><CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" /></RepositoryUiProvider>))
+    await frames()
+    act(() => canvasViewFor('ws', 'c1')!.getState().setZoomAndOffset(1, { x: 0, y: 0 }))
+    const surface = container.querySelector('[data-canvas-container]')!
+    const drag = (from: [number, number], to = from) => act(() => {
+      surface.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: from[0], clientY: from[1] }))
+      if (to !== from) window.dispatchEvent(new MouseEvent('mousemove', { clientX: to[0], clientY: to[1] }))
+      window.dispatchEvent(new MouseEvent('mouseup', { clientX: to[0], clientY: to[1] }))
+    })
+    const selected = () => soleSelectedItem(canvasViewFor('ws', 'c1')!.getState())?.id
+    drag([500, 500])
+    expect(selected()).toBe('outer')
+    drag([100, 450])
+    expect(selected()).toBe('inner')
+    drag([350, 250], [450, 150])
+    expect(selected()).toBeUndefined()
+    expect(canvasViewFor('ws', 'c1')!.getState().selection).toEqual(['n2'])
+    // Panels and items together; the area it is drawn in stays out.
+    installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: [] }))
+    act(() => { documentStoreFor('ws')!.propose({ kind: 'addNote', canvasId: 'c1', note: { id: 'note', rect: rect(420, 220, 100, 60), text: '' } }) })
+    drag([350, 250], [450, 150])
+    expect(canvasViewFor('ws', 'c1')!.getState()).toMatchObject({ selection: ['n2'], selectedItems: [{ kind: 'note', id: 'note' }] })
+    drag([2000, 2000])
+    expect(selected()).toBeUndefined()
   })
 
   it('mounts the nodes and moves the world with the viewport', async () => {
@@ -100,6 +136,19 @@ describe('CanvasView', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('shows a frame in place of a node that is not mounted, and only then', () => {
+    vi.useFakeTimers()
+    try {
+      const store = canvasViewFor('ws', 'c1')!
+      act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+      act(() => store.getState().setContainerSize({ width: 300, height: 300 }))
+      const shown = () => [!!container.querySelector('[data-node-id="n2"]'), !!container.querySelector('[data-node-frame="n2"]')]
+      expect(shown()).toEqual([false, true])
+      act(() => store.getState().setZoomAndOffset(0.6, { x: 0, y: 0 }))
+      expect(shown()).toEqual([true, false])
+    } finally { vi.useRealTimers() }
+  })
+
   it('a node offers Move into Dock instead of maximize: its tab goes after the canvas panel', async () => {
     act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
     await frames()
@@ -130,6 +179,18 @@ describe('CanvasView', () => {
     expect(documentStoreFor('ws')!.getSnapshot().panels.p2.worktreeId).toBe(seeded[1].id)
     await frames()
     expect(e2e.worktreeDebug()).toMatchObject({ liveWorktrees: 2, taggedNodes: 1, distinctGroups: 1 })
+  })
+
+  it('switches between the select and hand tools with one toolbar button', async () => {
+    act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+    await frames()
+    const tool = (name: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${name} tool"]`)
+    expect(tool('Hand')).toBeNull()
+    act(() => tool('Select')!.click())
+    expect(useCanvasUi.getState().activeTool).toBe('hand')
+    expect(tool('Select')).toBeNull()
+    act(() => tool('Hand')!.click())
+    expect(useCanvasUi.getState().activeTool).toBe('select')
   })
 
   it('lists the panels on a client without canvas', () => {

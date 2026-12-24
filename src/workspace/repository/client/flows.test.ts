@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
 import type { JoinedWorktree, PullRequestItem } from '@workspace/repository/contract'
 import { installMockClientUi } from '../../../test/clientUi'
-import { createWorktreePr, deleteMergedBranches, openPullRequest, pruneWorktrees } from './flows'
+import { createWorktreePr, deleteMergedBranches, openPullRequest, pruneWorktrees, removeOrphanWorktree } from './flows'
 import type { RepositoryHost } from './host'
 
 const fakeVcs = () => ({ prContext: vi.fn(), worktreeCreate: vi.fn() })
@@ -66,15 +66,30 @@ it('resolves false when the workspace is not the PR repository', async () => {
 
 const wt: JoinedWorktree = { id: 'wt', path: '/repo/.cate/worktrees/feat', branch: 'feat', isPrimary: false, isCurrent: false, isOrphan: false, color: 'cyan' }
 
-it('prunes only after every orphan’s panels agreed to close', async () => {
+it('drops missing worktrees at once unless their panels would lose work, then asks once for all', async () => {
+  const ui = installMockClientUi()
   const worktreePrune = vi.fn().mockResolvedValue(undefined)
-  const rt = { vcs: { worktreePrune } } as unknown as RuntimeProxy
-  const prepareWorktreeClose = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-  await pruneWorktrees([wt, { ...wt, id: 'wt2' }], { host: { prepareWorktreeClose }, runtime: rt, setError: vi.fn() })
+  const worktreeRemove = vi.fn().mockResolvedValue({})
+  const worktreeLosses = vi.fn(async (id: string) => ({ count: 1, lost: null as string | null, discard: id === 'wt2' ? ['t'] : [] }))
+  const deps = { host: { worktreeLosses }, runtime: { vcs: { worktreePrune, worktreeRemove } } as unknown as RuntimeProxy, setError: vi.fn() }
+  await pruneWorktrees([wt], deps)
+  expect(ui.confirm).not.toHaveBeenCalled()
+  expect(worktreePrune).toHaveBeenCalledWith({ discard: [] })
+
+  worktreePrune.mockClear()
+  worktreeLosses.mockImplementation(async (id) => ({ count: 1, lost: id === 'wt2' ? '1 running program' : null, discard: id === 'wt2' ? ['t'] : [] }))
+  await pruneWorktrees([wt, { ...wt, id: 'wt2' }], deps)
+  await removeOrphanWorktree('wt2', deps)
   expect(worktreePrune).not.toHaveBeenCalled()
-  prepareWorktreeClose.mockResolvedValue(true)
-  await pruneWorktrees([wt], { host: { prepareWorktreeClose }, runtime: rt, setError: vi.fn() })
-  expect(worktreePrune).toHaveBeenCalled()
+  expect(worktreeRemove).not.toHaveBeenCalled()
+  expect(ui.confirm).toHaveBeenCalledTimes(2)
+  expect(ui.confirm).toHaveBeenCalledWith(expect.stringContaining('1 running program will be lost'))
+
+  ui.confirm.mockResolvedValue(true)
+  await pruneWorktrees([wt, { ...wt, id: 'wt2' }], deps)
+  await removeOrphanWorktree('wt2', deps)
+  expect(worktreePrune).toHaveBeenCalledWith({ discard: ['t'] })
+  expect(worktreeRemove).toHaveBeenCalledWith({ worktreeId: 'wt2', force: true, discard: ['t'] })
 })
 
 it('refuses direct PR creation for a worktree that already belongs to a PR', async () => {

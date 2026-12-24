@@ -1,9 +1,10 @@
 // The workspace views the client registers into the slots other modules own:
 // the application overlays (repository, usage), panel title
 // decorations, the tab's worktree switch, the tab bar's relation grip, canvas
-// toolbar items and spawn flyouts, the canvas and relation slots.
+// toolbar items, new item views and spawn flyouts, the canvas and relation slots.
 
 import { useMemo, useRef, useState } from 'react'
+import { Puzzle } from 'lucide-react'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { agentHostType, revealPanel } from '@client/host'
@@ -19,14 +20,16 @@ import {
   openFileOnCanvas,
   placeOnCanvas,
   registerCanvasToolbarItem,
+  registerNewItemView,
   registerSpawnFlyout,
   useCanvasToolbarAction,
   type CanvasToolbarAction,
   type CanvasToolbarItemProps,
+  type NewItemViewProps,
   type SpawnFlyoutProps,
 } from '../../client/layout/canvas'
 import { AgentSpawnFlyout, UsageOverview, agentContextPreview, useAgentContextTransport, useAgentPanelDecorations } from '../../services/agents'
-import { SkillsToolbarMenu } from '../../workspace/skills'
+import { SkillsMenu } from '../../workspace/skills'
 import { useWorkspaceList } from '../../client/workspaces'
 import { clientApp } from '../app'
 import {
@@ -123,23 +126,14 @@ function WorktreeToolbarItem({ workspaceId, canvasId, canvasPanelId, tooltipPlac
   )
 }
 
-function SkillsToolbarItem({ workspaceId, canvasId, canvasPanelId, tooltipPlacement }: CanvasToolbarItemProps) {
-  const box = useShortcutTrigger('openSkillsMenu', canvasPanelId)
-  return (
-    <span ref={box} className="contents">
-    <SkillsToolbarMenu
-      workspaceId={workspaceId}
-      onOpenFile={(path) => openFileOnCanvas(workspaceId, canvasId, path)}
-      onDragSkill={(e, skill) => beginSkillDrag(e, workspaceId, canvasId, skill)}
-      renderTrigger={({ onClick, active, icon }) => (
-        <CanvasToolbarButton onClick={onClick} active={active} label="Skills" tooltipPlacement={tooltipPlacement}>
-          {icon}
-        </CanvasToolbarButton>
-      )}
-    />
-    </span>
-  )
-}
+const SkillsView = ({ workspaceId, canvasId, pin, onClose }: NewItemViewProps) => (
+  <SkillsMenu
+    workspaceId={workspaceId}
+    onPin={pin}
+    onOpenFile={(path) => { onClose(); openFileOnCanvas(workspaceId, canvasId, path) }}
+    onDragSkill={(e, skill) => beginSkillDrag(e, workspaceId, canvasId, skill)}
+  />
+)
 
 /** The agents over the button that creates the agent host type (a
  *  terminal): a pick takes its placement flow, then starts the agent there. */
@@ -181,7 +175,7 @@ export function registerWorkspaceViews(): () => void {
     registerPanelDecorations(useAgentPanelDecorations),
     registerTabAccessory(WorktreeSwitch),
     registerCanvasToolbarItem({ id: 'worktrees', group: 'tools', order: 10, Component: WorktreeToolbarItem }),
-    registerCanvasToolbarItem({ id: 'skills', group: 'tools', order: 20, Component: SkillsToolbarItem }),
+    registerNewItemView({ id: 'skills', label: 'Skills', icon: <Puzzle size={14} className="shrink-0 text-muted" />, action: 'openSkillsMenu', Component: SkillsView }),
     ...(agentHost ? [registerSpawnFlyout({ panelType: agentHost, Component: AgentTerminalFlyout })] : []),
   ]
   return () => {

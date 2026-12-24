@@ -59,7 +59,7 @@ function show(workspaceId: string, panelId: PanelId, mode: ShowMode): (() => voi
     const host = canvasPanelOf(doc, canvasId)
     if (host) selectTab(host.id)
     if (mode === 'reveal') {
-      state.setSelection(canvasId, { nodes: [nodeId], active: nodeId })
+      state.setSelection(canvasId, { nodes: [nodeId], items: [], active: nodeId })
       if (host) state.pushIntent({ panelId: host.id, kind: CANVAS_REVEAL_INTENT, data: { nodeId, panelId } })
     }
   }

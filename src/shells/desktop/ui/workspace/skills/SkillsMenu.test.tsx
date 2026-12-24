@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { SkillRepoPreview } from '@workspace/skills/contract'
 import { entry, installFakeSkills, workspaceSkill } from '../../../../../test/skillsRuntime'
 import { installMockClientUi } from '../../../../../test/clientUi'
-import { ActionBar, ContextMenuHost } from '../../kernel/interaction'
+import { ActionBar, ActionBarFlyout, ContextMenuHost, useActionBarFlyout } from '../../kernel/interaction'
 import { applyOp, createDocument, MAIN_WINDOW, type DocChange } from '@workspace/document/contract'
 import { attachTestWorkspace } from '../../../../../test/clientWorkspace'
-import { SkillsToolbarMenu } from './SkillsToolbarMenu'
+import { SkillsMenu } from './SkillsMenu'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -18,11 +18,21 @@ let ui: ReturnType<typeof installMockClientUi>
 const onOpenFile = vi.fn()
 const onDragSkill = vi.fn()
 
+function Popup(): JSX.Element {
+  const flyout = useActionBarFlyout()
+  return (
+    <div {...flyout.trigger}>
+      <button onClick={flyout.show}>Skills</button>
+      <ActionBarFlyout flyout={flyout}><SkillsMenu workspaceId="ws" onOpenFile={onOpenFile} onDragSkill={onDragSkill} onPin={flyout.pin} /></ActionBarFlyout>
+    </div>
+  )
+}
+
 async function open(init: Parameters<typeof installFakeSkills>[1]): Promise<void> {
   fake = installFakeSkills('ws', init)
   await act(async () => root.render(
     <>
-      <ActionBar><SkillsToolbarMenu workspaceId="ws" onOpenFile={onOpenFile} onDragSkill={onDragSkill} renderTrigger={({ onClick }) => <button onClick={onClick}>Skills</button>} /></ActionBar>
+      <ActionBar><Popup /></ActionBar>
       <ContextMenuHost />
     </>,
   ))

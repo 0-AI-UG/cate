@@ -231,6 +231,8 @@ export interface DesktopApi {
     close(): Promise<void>
     setTitle(title: string): Promise<void>
     state(): Promise<WindowState>
+    /** Draws for a while even when out of sight: a page operation needs it. */
+    keepDrawing(): void
     onState(listener: (state: WindowState) => void): () => void
     /** The user closed this detached window: the renderer applies the
      *  document op; the window closes when its document window goes. */
@@ -334,9 +336,5 @@ export interface DesktopApi {
      *  `reachesClientNetwork`: the connection's. */
     partitionFor(workspace: { runtimeId: string; reachesClientNetwork: boolean }): Promise<string>
     release(workspace: { runtimeId: string }): Promise<void>
-  }
-  webgl: {
-    request(panelId: string): Promise<boolean>
-    release(panelId: string): void
   }
 }

@@ -13,6 +13,10 @@
 // closes it, unless it is pinned or a field in it has the focus. A press
 // outside or Escape closes it. Dragging something out of it closes it, to show
 // where that can land.
+//
+// A popup of rows is an `ActionBarMenu` (its own file). A row of it may open a
+// view: which one shows is the popup's `view`, and opening the popup anew, or
+// resting on its button again, goes back to the rows.
 
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { isTextEntry } from '../textEntry'
@@ -65,6 +69,10 @@ export interface ActionBarFlyoutState {
   vertical: boolean
   show(): void
   close(): void
+  /** The view its `ActionBarMenu` shows in place of a row; null shows the rows. */
+  view: string | null
+  /** Opens the popup, when it is closed, at that view. */
+  showView(id: string | null): void
   /** Pinned, it stays when the pointer leaves it. It is unpinned as it closes. */
   pin(on: boolean): void
   /** Held, nothing but `close` or another popup closes it (work in it runs). */
@@ -84,13 +92,14 @@ export function useActionBarFlyout({ enabled = true }: { enabled?: boolean } = {
   const content = useRef<HTMLDivElement>(null)
   const pinned = useRef(false)
   const held = useRef(false)
+  const [view, setView] = useState<string | null>(null)
   /** The press under way began in a field: it selects text, it drags nothing. */
   const selecting = useRef(false)
   const { open: openInBar, close: closeInBar } = bar
 
   const hover = useHoverIntent({
     enabled,
-    open: () => openInBar(id),
+    open: () => { if (!pinned.current) setView(null); openInBar(id) },
     close: () => {
       const focused = document.activeElement
       if (pinned.current || held.current || (content.current?.contains(focused) && isTextEntry(focused))) return
@@ -98,7 +107,8 @@ export function useActionBarFlyout({ enabled = true }: { enabled?: boolean } = {
     },
   })
   const { enter, leave, cancel } = hover
-  const show = useCallback(() => { cancel(); openInBar(id) }, [cancel, openInBar, id])
+  const showView = useCallback((next: string | null) => { cancel(); setView(next); openInBar(id) }, [cancel, openInBar, id])
+  const show = useCallback(() => showView(pinned.current ? view : null), [showView, view])
   const close = useCallback(() => { cancel(); closeInBar(id) }, [cancel, closeInBar, id])
   const pin = useCallback((on: boolean) => { pinned.current = on }, [])
   const hold = useCallback((on: boolean) => { held.current = on }, [])
@@ -113,6 +123,8 @@ export function useActionBarFlyout({ enabled = true }: { enabled?: boolean } = {
     vertical: bar.vertical,
     show,
     close,
+    view,
+    showView,
     pin,
     hold,
     trigger: { ref: trigger, onMouseEnter: enter, onMouseLeave: leave },
@@ -120,7 +132,12 @@ export function useActionBarFlyout({ enabled = true }: { enabled?: boolean } = {
       id,
       ref: content,
       onMouseEnter: cancel,
-      onMouseLeave: (event) => { if (event.buttons & 1 && !selecting.current) close(); else leave(event) },
+      onMouseLeave: (event) => {
+        if (event.buttons & 1 && !selecting.current) close()
+        // Onto its button: drawn inside the button's box, no enter tells of it.
+        else if (event.relatedTarget instanceof Node && trigger.current?.contains(event.relatedTarget)) enter(event)
+        else leave(event)
+      },
       onMouseDown: (event) => { event.stopPropagation(); selecting.current = isTextEntry(event.target as Element) },
     },
   }

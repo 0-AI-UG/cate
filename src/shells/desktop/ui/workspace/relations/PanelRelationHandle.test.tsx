@@ -163,7 +163,7 @@ describe('PanelRelationHandle', () => {
     act(() => grip.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 150, clientY: 110 })))
     const overlay = document.body.querySelector<HTMLElement>('[data-panel-connection-drag]')!
     act(() => overlay.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 })))
-    expect(view.getState().emphasis['connection-drag']).toEqual({ kind: 'dropTarget', nodeIds: ['browser-node'] })
+    expect(view.getState().emphasis['connection-drag']).toEqual({ kind: 'dropTarget', ids: ['browser-node'] })
     await act(async () => {
       overlay.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 400, clientY: 300 }))
     })

@@ -8,9 +8,9 @@ import { sameDockRef } from '@workspace/document/contract'
 import { documentStoreFor } from '@client/document'
 import { NODE_CORNER_RADIUS } from '../canvas/constants'
 import { useDragStore } from './store'
-import type { DragSource, DropTarget } from './types'
+import type { DropTarget } from './types'
 import { canvasSurfaceAt, getDropZoneEntries } from './registry'
-import { ghostScreenRect, groupMemberOffsets } from './geometry'
+import { ghostScreenRect } from './geometry'
 
 export function DragOverlay() {
   const isDragging = useDragStore((s) => s.isDragging)
@@ -53,16 +53,6 @@ export function DragOverlay() {
       : undefined
   const rect = snappedRect ?? ghostScreenRect(cursor.client, grab, ghostSize, renderZoom)
 
-  // Group drag: draw a ghost for every other selected member too, each offset
-  // from the anchor ghost by its canvas-space start delta (× renderZoom). The
-  // anchor's rect already tracks the cursor (or the snapped cell), so members
-  // ride along keeping their original relative spacing, matching the commit,
-  // which translates every member by the same snapped anchor delta.
-  const nodes = source?.origin.kind === 'canvas-node'
-    ? documentStoreFor(source.workspaceId)?.getSnapshot().canvases[source.origin.canvasId]?.nodes ?? {}
-    : {}
-  const memberGhosts = source ? memberGhostRects(source, nodes, rect, renderZoom) : []
-
   return createPortal(
     <div data-drag-overlay="true" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 10000 }}>
       <GhostWindow
@@ -74,40 +64,10 @@ export function DragOverlay() {
         title={thing ? <>{thing.icon}<span className="min-w-0 truncate">{thing.label}</span></>
           : source && panel ? <DragPanelTitle workspaceId={source.workspaceId} panel={panel} /> : panel && <PanelTitle record={panel} iconSize={11} />}
       />
-      {memberGhosts.map((m) => (
-        <GhostWindow key={m.key} left={m.left} top={m.top} width={m.width} height={m.height} zoom={renderZoom} title="" />
-      ))}
       <DropIndicator target={target} />
     </div>,
     document.body,
   )
-}
-
-// -----------------------------------------------------------------------------
-// Group-drag member ghosts, one rect per other selected node, positioned by
-// its canvas-space offset from the anchor node at drag-start. Sizes are read
-// live from the source canvas store (members don't move until commit).
-// -----------------------------------------------------------------------------
-
-export function memberGhostRects(
-  source: DragSource,
-  nodes: Readonly<Record<string, { rect: { size: { width: number; height: number } } }>>,
-  anchorRect: { left: number; top: number; width: number; height: number },
-  renderZoom: number,
-): { key: string; left: number; top: number; width: number; height: number }[] {
-  const out: { key: string; left: number; top: number; width: number; height: number }[] = []
-  for (const { nodeId, offset } of groupMemberOffsets(source)) {
-    const node = nodes[nodeId]
-    if (!node) continue
-    out.push({
-      key: nodeId,
-      left: anchorRect.left + offset.x * renderZoom,
-      top: anchorRect.top + offset.y * renderZoom,
-      width: node.rect.size.width * renderZoom,
-      height: node.rect.size.height * renderZoom,
-    })
-  }
-  return out
 }
 
 // -----------------------------------------------------------------------------

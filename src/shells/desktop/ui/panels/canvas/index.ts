@@ -1,8 +1,8 @@
-import { registerPanelCloseGuard } from '@client/host'
+import { registerPanelClose } from '@client/host'
 import { registerPanelView } from '../../client/host/views'
-import { canvasCloseGuard } from './confirmClose'
+import { canvasHolds } from './close'
 
 registerPanelView('canvas', () => import('./CanvasPanelView'))
-registerPanelCloseGuard('canvas', canvasCloseGuard)
+registerPanelClose('canvas', { holds: canvasHolds })
 
-export { canvasCloseGuard, type CanvasCloseChoice } from './confirmClose'
+export type { CanvasCloseChoice } from './close'

@@ -31,13 +31,19 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     const { nodeId, panelId } = await create(page, 'terminal', { x: 420, y: 80 })
     await waitForPty(page, panelId)
 
-    const button = page.getByRole('button', { name: 'Skills', exact: true })
+    const button = page.getByRole('button', { name: 'Notes, areas and skills', exact: true })
+    /** Resting on the button, then on its Skills row, turns that into the menu. */
+    const openMenu = async () => {
+      await button.hover()
+      await page.getByRole('menuitem', { name: 'Skills' }).hover()
+      await expect(menu).toBeVisible()
+    }
     const menu = page.locator('[data-skills-menu]')
     const row = (name: string) => menu.getByRole('option').filter({ has: page.getByText(name, { exact: true }) })
     const item = (name: string) => page.locator('[data-canvas-skill-id]', { hasText: name })
     const items = () => page.evaluate(() => window.__cateE2E!.canvasItems().skills.map((s) => s.names.join('+')))
 
-    await button.hover()
+    await openMenu()
     await expect(row('release-notes')).toBeVisible()
     await shot(menu, 'skills-menu.png')
     await row('release-notes').hover()
@@ -80,7 +86,7 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     await page.keyboard.press('Escape')
 
     // The menu adds one from the catalog without placing it.
-    await button.hover()
+    await openMenu()
     await row('Add skill…').click()
     await expect(menu.getByRole('option', { name: /^0-AI-UG\/cate\s*\d/ })).toBeVisible({ timeout: 20_000 })
     if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(shots, 'add-skill.png') }) }
@@ -132,7 +138,7 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     await expect(page.locator('[data-panel-connection-hit]')).toHaveCount(0)
 
     // The catalog's repositories are managed where it is listed.
-    await button.hover()
+    await openMenu()
     await row('Add skill…').click()
     const actions = menu.getByRole('button', { name: '0-AI-UG/cate actions' })
     await expect(actions).toBeAttached({ timeout: 20_000 })
@@ -154,14 +160,14 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     await row('Back').click()
 
     // Another popup of the bar closes the pinned one.
-    await button.hover()
+    await openMenu()
     await row('Add skill…').click()
     await page.getByRole('button', { name: 'Worktrees', exact: true }).hover()
     await expect(page.locator('[data-worktree-menu]')).toBeVisible()
     await expect(menu).toHaveCount(0)
 
     // Uninstalled, it leaves the canvas too.
-    await button.hover()
+    await openMenu()
     await row('cate-theme').hover()
     await menu.getByRole('button', { name: 'cate-theme actions' }).click()
     await expect(page.getByRole('menuitem', { name: 'Uninstall…' })).toBeVisible()
@@ -176,7 +182,7 @@ test('skills are managed, placed and connected from the canvas toolbar', async (
     // Opened from its item, a skill's file shows without the file tree.
     const editor = () => page.evaluate(() => window.__cateE2E!.panels().find((p) => p.type === 'editor')?.id ?? null)
     await item('release-notes').dblclick()
-    await page.locator('[data-panel-target]').first().click()
+    await page.locator('[data-placement-choice]').first().click()
     await expect.poll(editor).not.toBeNull()
     const files = page.getByRole('button', { name: 'Files sidebar' })
     await expect(files).toHaveAttribute('aria-pressed', 'false')
