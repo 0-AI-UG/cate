@@ -55,13 +55,26 @@ async fn close(
     epoch: &EpochId,
     answered: &CloseBlocker,
 ) -> CloseOutcome {
+    let remove = Operation::RemovePanel {
+        id: answered.panel.clone(),
+    };
+    submit(requests, folder, epoch, answered, remove).await
+}
+
+async fn submit(
+    requests: &mpsc::Sender<Request>,
+    folder: &DesktopWorkspace,
+    epoch: &EpochId,
+    answered: &CloseBlocker,
+    operation: Operation,
+) -> CloseOutcome {
     let (reply, outcome) = oneshot::channel();
     let panel = answered.panel.clone();
     let request = Request::ClosePanels {
         folder: folder.clone(),
         epoch: epoch.clone(),
         batch: Batch {
-            operations: vec![Operation::RemovePanel { id: panel.clone() }],
+            operations: vec![operation],
             discard: [(panel, Discard::Work(answered.stamp.clone()))].into(),
         },
         reply,
@@ -79,6 +92,7 @@ async fn a_close_answers_for_the_last_typed_text_and_refuses_newer_text() {
         let project = project.canonicalize().unwrap();
         let original = "# Canvas Markdown\n\nAn admitted file.\n";
         fs::write(project.join("note.md"), original).unwrap();
+        fs::write(project.join("other.txt"), "other\n").unwrap();
 
         let data_root = fixture.root().join("d");
         let paths = WorkspacePaths::new(&project, &DataPaths::new(&data_root).unwrap()).unwrap();
@@ -213,6 +227,38 @@ async fn a_close_answers_for_the_last_typed_text_and_refuses_newer_text() {
             );
             let last = prepare(&requests, &folder, &epoch, &panel).await;
             assert_ne!(last[0].stamp, stuck[0].stamp);
+
+            // The panel goes to another file under the same rule, and the
+            // answered text does not hold its Editor back.
+            let other = |stage: &str| Operation::ReplacePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Editor,
+                    title: stage.into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: [("filePath".into(), serde_json::to_value(FilePath::Utf8("other.txt".into())).unwrap())].into(),
+                },
+            };
+            assert_eq!(
+                submit(&requests, &folder, &epoch, &stuck[0], other("too early")).await,
+                CloseOutcome::Refused
+            );
+            assert_eq!(
+                submit(&requests, &folder, &epoch, &last[0], other("other.txt")).await,
+                CloseOutcome::Closed
+            );
+            let shown = wait_for_snapshot(&mut snapshots, "the other file in the same panel", |snapshot| matches!(
+                files_panel_test::panel_files(&snapshot.screen, &panel), Some(FilesScreen::Editor(_, editor))
+                    if editor.text.as_deref() == Some("other\n") && !editor.dirty && !editor.busy && editor.draft_basis.is_some()
+            )).await;
+            assert_eq!(fs::read_to_string(project.join("note.md")).unwrap(), original);
+            let Some(FilesScreen::Editor(editor, state)) = files_panel_test::panel_files(&shown.screen, &panel)
+                else { unreachable!() };
+            let mut stale = state.draft_basis.clone().unwrap();
+            stale.version.heads = vec![[9; 32]];
+            type_text(&draft_input, &folder, *editor, 1, stale, "Offline again.\n");
+            let last = prepare(&requests, &folder, &epoch, &panel).await;
             assert_eq!(
                 close(&requests, &folder, &epoch, &last[0]).await,
                 CloseOutcome::Closed
@@ -220,7 +266,7 @@ async fn a_close_answers_for_the_last_typed_text_and_refuses_newer_text() {
             wait_for_snapshot(&mut snapshots, "the closed Editor", |snapshot| matches!(&snapshot.screen,
                 Screen::Workspace { document: Some(doc), .. } if !doc.document.panels.contains_key(&panel)
             )).await;
-            assert_eq!(fs::read_to_string(project.join("note.md")).unwrap(), original);
+            assert_eq!(fs::read_to_string(project.join("other.txt")).unwrap(), "other\n");
             shutdown.send_replace(true);
         });
         Box::pin(owner.drive(device.workspaces())).await.unwrap();

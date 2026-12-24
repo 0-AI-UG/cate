@@ -1,0 +1,50 @@
+--- a/gpui-base-0.10.0/src/input/editor/indent.rs
++++ b/gpui-base-0.10.0/src/input/editor/indent.rs
+@@ -289,6 +289,47 @@ impl<M: InputModeKind> InputBaseState<M> {
+         cx.notify();
+     }
+ 
++    /// Every selection as a byte range, in the order [`Self::apply_edits`]
++    /// takes them.
++    pub fn selected_ranges(&self) -> Vec<std::ops::Range<usize>> {
++        self.selections.iter().map(|&sel| sel.into()).collect()
++    }
++
++    /// Apply disjoint `edits`, byte ranges of the current text, as one undo
++    /// step. `selections` are the selections in the edited text.
++    pub fn apply_edits(
++        &mut self,
++        edits: &[(std::ops::Range<usize>, String)],
++        selections: &[std::ops::Range<usize>],
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if !self.is_editable() || edits.is_empty() {
++            return;
++        }
++        let before: Vec<CursorSelection> = self.selections.iter().copied().collect();
++        let after = before
++            .iter()
++            .zip(selections)
++            .map(|(selection, range)| {
++                let mut selection = *selection;
++                selection.start = range.start;
++                selection.end = range.end;
++                selection.column_anchor = None;
++                selection
++            })
++            .collect();
++        self.undo_manager.begin_transaction();
++        self.replace_text_in_ranges(edits, window, cx);
++        self.selections.replace_all(after);
++        let after: Vec<CursorSelection> = self.selections.iter().copied().collect();
++        self.undo_manager.record_selections(before, after);
++        self.undo_manager.commit_transaction();
++
++        self.scroll_to(self.cursor(), None, cx);
++        cx.notify();
++    }
++
+     /// Build the per-line edits and resulting selections for a block
+     /// indent/outdent across every selection.
+     fn compute_block_indent(

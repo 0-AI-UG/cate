@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
 - The Rust desktop shows a wallpaper behind the canvas: choose an own image in Settings > Appearance. Cate keeps a private copy, and the picture stays still while the canvas pans and zooms.
+- The Rust desktop's Editor colors the syntax of a file by its extension with the colors of the app theme.
+- Command-/ toggles comments in the Rust desktop's Editor in the languages Electron knows, and Tab indents with the tabs or spaces the file already uses.
+- Find and Replace in the Rust desktop's Editor match whole words and regular expressions, and Replace takes captures such as `$1`.
+- Search in the Rust desktop covers the whole workspace, shows up to 2,000 results with their count, and has files to include, files to exclude and Use ignore files.
+- Copy and Paste in the Rust desktop's file tree work within one workspace, for files and folders, from the menu and with Command-C and Command-V. A copy takes a free name such as "a copy.txt".
+- The file tree in the Rust desktop lists folders first, then files, by name. It hides `.git`, `node_modules`, `.DS_Store` and similar folders, and symlinks, as Electron does.
+
 - Settings › Shortcuts in the Rust desktop changes the canvas keys too: zoom, navigation, panning, arrangement, selection and tools. A changed zoom key also zooms a focused Browser's page. Command with the arrow keys and Control-Space now reach a focused terminal or text field. A shortcut that another action already has says "Also bound to" that action and offers to clear it there.
 
 - Settings › Availability in the Rust desktop names the computer the workspace runs on. On a server that does not sleep, it recommends keeping the workspace available and says nothing about staying awake.
@@ -400,6 +407,8 @@ Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser ar
 
 ### Changed
 
+- A click on a file in the tree or in the search results beside an open file now shows it in the same panel in the Rust desktop, after asking about unsaved text.
+
 - Shift with an arrow key moves the canvas in the Rust desktop by 120 points instead of 100, as in Electron.
 
 - Zoom to Fit in the Rust desktop enlarges small panels up to 300%, and Zoom to Selection one panel up to 150%, as in Electron. Without a selection, Zoom to Selection shows every panel.
@@ -683,7 +692,6 @@ This beta restores agent conversation history before the first prompt and includ
 - **Codex conversation history** can load before its deferred first lifecycle hook, including after resuming a chat. The runtime identifies the exact process's open transcript and refuses ambiguous matches.
 - **Terminal CLI** remains available after a runtime update, with refreshed credentials and a stable launcher for restored terminals.
 - **Panel relation popovers** use the shared surface so their controls remain accessible.
-
 
 ## [2.1.0-beta.6] - 2026-10-29
 

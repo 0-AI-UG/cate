@@ -45,6 +45,7 @@ impl Closing {
             |_| "The workspace did not say what is still running. Everything stays open.",
         )?;
         for panel in panels {
+            files.give_up(&panel, None);
             let Some(revision) = files.undelivered(&panel) else {
                 continue;
             };
@@ -134,19 +135,24 @@ fn only_here(panel: &PanelId, revision: u64, runtime: &str) -> String {
 }
 
 /// Whether the answers in `batch` cover the text the runtime cannot take in
-/// each panel it removes. Leaves the runtime's own stamps in them. `None` when
+/// each panel it removes or takes to another file. Leaves the runtime's own stamps in them. `None` when
 /// the removal no longer fits the document.
 fn covers_only_here(
     client: &LocalReconnectSession,
-    files: &FilesPanels,
+    files: &mut FilesPanels,
     batch: &mut Batch,
 ) -> Option<bool> {
     let visible = client.session().core().projection()?.visible();
     let mut after = visible.clone();
     after.apply_batch(batch, |_| Ok(())).ok()?;
     let mut covered = true;
-    for panel in visible.panels.keys() {
-        if after.panels.contains_key(panel) {
+    for (panel, record) in &visible.panels {
+        // An Editor that goes to another file leaves its text as well.
+        if after
+            .panels
+            .get(panel)
+            .is_some_and(|left| left.editor_file_path() == record.editor_file_path())
+        {
             continue;
         }
         let here = files.undelivered(panel);
@@ -159,6 +165,9 @@ fn covers_only_here(
             (_, None) => continue,
             _ => None,
         };
+        if runtime.is_some() {
+            files.give_up(panel, here);
+        }
         match runtime {
             Some(stamp) if stamp.is_empty() => {
                 batch.discard.remove(panel);

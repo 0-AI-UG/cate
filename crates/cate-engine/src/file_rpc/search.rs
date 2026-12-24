@@ -1,4 +1,4 @@
-use super::{FileService, error, output, read_error, resource_error};
+use super::{FileService, error, order::EXCLUDED_NAMES, output, read_error, resource_error};
 use crate::workspace::native_path;
 use crate::{TrustError, TrustHandle};
 use cate_foundation::{ConfinedDirectory, DirectoryEntryKind};
@@ -6,8 +6,8 @@ use cate_model::{TextSearch, TextSearchOptions};
 use cate_protocol::file_rpc::{
     FileEntryKind, FilePath, MAX_FILE_PATH_UNITS, Search as SearchMethod,
     search::{
-        ContentMatch, MAX_SEARCH_EXCLUDE_BYTES, MAX_SEARCH_SNIPPET_BYTES, Search, SearchMatch,
-        SearchMode, SearchResult,
+        ContentMatch, MAX_SEARCH_EXCLUDE_BYTES, MAX_SEARCH_MATCHES, MAX_SEARCH_SNIPPET_BYTES,
+        Search, SearchMatch, SearchMode, SearchResult,
     },
 };
 use cate_protocol::trust_rpc::{TrustCursor, TrustHealth};
@@ -28,20 +28,22 @@ use std::{
 mod stream;
 pub(super) use stream::Streams;
 
+/// How long a search may walk that answers at once, or in batches.
 const WALK_DEADLINE: Duration = Duration::from_secs(3);
-const MAX_VISITED_ENTRIES: usize = 16_384;
+const STREAM_DEADLINE: Duration = Duration::from_secs(15);
+const MAX_VISITED_ENTRIES: usize = 1_000_000;
 const MAX_DEPTH: usize = 32;
-const MAX_FILE_BYTES: usize = 256 * 1024;
-const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_TOTAL_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const PAGE_ENTRIES: usize = 32;
 const PAGE_NAME_BYTES: usize = 8192;
-const MAX_IGNORE_FILE_BYTES: usize = 16 * 1024;
-const MAX_TOTAL_IGNORE_BYTES: usize = 1024 * 1024;
-const MAX_ACTIVE_IGNORE_PATTERNS: usize = 256;
+const MAX_IGNORE_FILE_BYTES: usize = 256 * 1024;
+const MAX_TOTAL_IGNORE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ACTIVE_IGNORE_PATTERNS: usize = 8192;
 
 impl FileService {
     pub(super) async fn search(&self, request: Search) -> Reply {
-        if !request.valid() {
+        if !request.valid() || request.max_matches > MAX_SEARCH_MATCHES {
             return error(RpcErrorCode::InvalidRequest, "invalid workspace search");
         }
         if let Err(reply) = content_matcher(&request) {
@@ -157,7 +159,9 @@ fn scan(
     check: impl Fn() -> Result<(), Halt>,
 ) -> Result<SearchResult, Halt> {
     let mut matches = Vec::new();
-    let truncated = scan_matches(directory, request, check, |row| matches.push(row))?;
+    let truncated = scan_matches(directory, request, WALK_DEADLINE, check, |row| {
+        matches.push(row)
+    })?;
     Ok(SearchResult { matches, truncated })
 }
 
@@ -194,6 +198,7 @@ fn globs(globs: &[String]) -> Vec<Pattern> {
 fn scan_matches(
     directory: &ConfinedDirectory,
     request: &Search,
+    time: Duration,
     check: impl Fn() -> Result<(), Halt>,
     mut emit: impl FnMut(SearchMatch),
 ) -> Result<bool, Halt> {
@@ -237,7 +242,7 @@ fn scan_matches(
         includes: globs(&request.includes),
         ignores: Vec::new(),
         remaining_ignore_bytes: MAX_TOTAL_IGNORE_BYTES,
-        deadline: Instant::now() + WALK_DEADLINE,
+        deadline: Instant::now() + time,
         check,
         visited: 0,
         remaining_bytes: MAX_TOTAL_BYTES,
@@ -604,20 +609,7 @@ fn excluded_name(name: &[u8], request: &Search) -> bool {
     };
     (!allows_dot && name.starts_with(b"."))
         || name.eq_ignore_ascii_case(b".git")
-        || (request.respect_ignore
-            && [
-                b".DS_Store".as_slice(),
-                b".Trash",
-                b"node_modules",
-                b"__pycache__",
-                b".npm",
-                b".cache",
-                b".build",
-                b".swiftpm",
-                b"DerivedData",
-                b"Pods",
-            ]
-            .contains(&name))
+        || (request.respect_ignore && EXCLUDED_NAMES.contains(&name))
 }
 
 fn content(index: usize, line: &str, start: usize, length: usize) -> ContentMatch {

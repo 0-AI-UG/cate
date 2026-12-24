@@ -167,6 +167,7 @@ async fn bound_panel(
         parent: files.directory.clone(),
         names: vec![native("pasted.txt")],
         page: files.page.clone().unwrap(),
+        others: Vec::new(),
     };
     worker.act(&folder, &panel, copy).await;
     worker.requests.send(Request::Back).await.unwrap();
@@ -299,7 +300,7 @@ async fn change_worktree_files(mut worker: Worker, source: &Path, project: &Path
     let paste = FilesAction::PasteFile {
         parent: parent.clone(),
         page: files.page.clone().unwrap(),
-        revision: files.paste_file.as_ref().unwrap().0,
+        revision: Some(files.paste_file.as_ref().unwrap().0),
     };
     worker.act(&folder, &panel, paste).await;
     let files = worker
@@ -385,7 +386,7 @@ async fn act_on_a_removed_worktree(mut worker: Worker, source: &Path, project: &
             FilesAction::PasteFile {
                 parent: parent.clone(),
                 page: page.clone(),
-                revision,
+                revision: Some(revision),
             },
             FilesAction::RemoveEntry {
                 kind: FileEntryKind::File,

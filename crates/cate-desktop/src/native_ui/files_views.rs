@@ -152,10 +152,14 @@ impl WorkspacesView {
             {
                 return;
             }
-            (FilesScreen::Editor(id, snapshot), _) => Some(FilesBody::Editor(
-                *id,
-                self.editor_pane(folder, panel, *id, snapshot, cx),
-            )),
+            (FilesScreen::Editor(id, snapshot), shown) => {
+                let replaces_file = shown.is_some();
+                let pane = self.editor_pane(folder, panel, *id, snapshot, cx);
+                if replaces_file {
+                    pane.update(cx, |pane, _| pane.replaces_file());
+                }
+                Some(FilesBody::Editor(*id, pane))
+            }
             (FilesScreen::Image(snapshot), _) => Some(FilesBody::Image(
                 cx.new(|_| ImageViewer::new(Arc::clone(snapshot))),
             )),

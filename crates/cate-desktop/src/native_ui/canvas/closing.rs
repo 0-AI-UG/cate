@@ -13,9 +13,12 @@ use super::{
     terminal_close::{close_question, closes_recoverably},
     worktree_tab_switch::{switch_operation, switch_question},
 };
-use crate::native_ui::worker::{CloseOutcome, Request};
+use crate::native_ui::{
+    files::file_title,
+    worker::{CloseOutcome, Request},
+};
 use cate_model::{
-    Batch, Discard, Document, EpochId, Operation, Panel, PanelId, PanelKind, Placement,
+    Batch, Discard, Document, EpochId, FilePath, Operation, Panel, PanelId, PanelKind, Placement,
     PlacementTarget, WindowId, WorktreeId,
 };
 use cate_protocol::{CloseBlocker, ClosingWork};
@@ -326,6 +329,42 @@ impl WorkspaceCanvas {
         .detach();
     }
 
+    /// Shows `path` in Files `panel` instead of the file it shows now, after
+    /// asking about unsaved text there (Electron `EditorView` `openFiles`).
+    pub(in crate::native_ui) fn open_file_in_panel(
+        &mut self,
+        panel: &PanelId,
+        path: FilePath,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = panel.clone();
+        let turn = Arc::clone(&self.closes.turn);
+        cx.spawn_in(window, async move |view, cx| {
+            let _turn = turn.lock().await;
+            match change_file(&view, &panel, &path, cx).await {
+                Ok(()) if line.is_some() => {
+                    let _ = view.update(cx, |view, _| {
+                        drop(view.requests.try_send(Request::RevealCanvasFile {
+                            folder: view.folder.clone(),
+                            panel,
+                            path,
+                            line,
+                        }));
+                    });
+                }
+                Ok(()) => {}
+                Err(stop) => {
+                    let _ = cx.update(|window, cx| {
+                        stop.show("Could not switch files", window, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Asks about the programs and unsaved files of the panels bound to
     /// `worktree` before it is discarded. `None` means Cancel: the worktree
     /// stays, and a failure was already shown. Pass the map on to the removal
@@ -512,6 +551,59 @@ async fn switch(
     }
     Err(Stop::Failed(
         "The workspace refused the switch. The panel stays in its worktree.",
+    ))
+}
+
+async fn change_file(
+    view: &WeakEntity<WorkspaceCanvas>,
+    panel: &PanelId,
+    path: &FilePath,
+    cx: &mut AsyncWindowContext,
+) -> Result<(), Stop> {
+    let mut answers = BTreeMap::new();
+    for _ in 0..ROUNDS {
+        let epoch = epoch(view, cx)?;
+        let record = |cx: &AsyncWindowContext| {
+            view.read_with(cx, |view, _| view.document.panels.get(panel).cloned())
+                .ok()
+                .flatten()
+                .filter(|record| record.kind == PanelKind::Editor)
+                .ok_or(Stop::Kept)
+        };
+        let before = record(cx)?;
+        if before.editor_file_path().as_ref() == Some(path) {
+            return Ok(());
+        }
+        let panels = std::slice::from_ref(panel);
+        let discard = ask(view, &epoch, panels, Ending::Close, &mut answers, cx).await?;
+        // The answer was about the file shown then.
+        let mut changed = record(cx)?;
+        if changed.editor_file_path() != before.editor_file_path() {
+            return Err(Stop::Kept);
+        }
+        changed.title = file_title(path).unwrap_or(changed.title);
+        let value = serde_json::to_value(path).map_err(|_| Stop::Kept)?;
+        changed.fields.insert("filePath".into(), value);
+        let batch = Batch {
+            operations: vec![Operation::ReplacePanel {
+                id: panel.clone(),
+                panel: changed,
+            }],
+            discard,
+        };
+        match send(view, &epoch, batch, cx).await {
+            CloseOutcome::Closed => return Ok(()),
+            CloseOutcome::Refused => {}
+            CloseOutcome::Unconfirmed => {
+                return Err(Stop::Failed(
+                    "The workspace could not be reached, so the switch was not confirmed.",
+                ));
+            }
+        }
+        cx.background_executor().timer(REFUSED_PAUSE).await;
+    }
+    Err(Stop::Failed(
+        "The file changed while it was closing. The panel still shows it. Try again.",
     ))
 }
 

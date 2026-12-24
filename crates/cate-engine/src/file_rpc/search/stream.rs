@@ -1,12 +1,12 @@
 use super::{
-    FileService, Halt, Search, SearchMatch, SearchMode, TrustCursor, check_search_running, error,
-    output, resource_error, scan_matches, trusted_cursor,
+    FileService, Halt, STREAM_DEADLINE, Search, SearchMatch, SearchMode, TrustCursor,
+    check_search_running, error, output, resource_error, scan_matches, trusted_cursor,
 };
 use cate_protocol::{
-    Reply, RpcErrorCode,
+    MAX_CONTROL_BYTES, Reply, RpcErrorCode,
     file_rpc::{
         self as rpc,
-        search::{Batch, Cancel, MAX_SEARCH_BATCH_MATCHES, MAX_SEARCH_MATCHES, Poll, Start},
+        search::{Batch, Cancel, MAX_SEARCH_BATCH_MATCHES, MAX_STREAMED_MATCHES, Poll, Start},
     },
 };
 use std::{
@@ -20,6 +20,11 @@ use std::{
 use tokio::sync::watch;
 
 const POLL_WAIT: Duration = Duration::from_millis(250);
+/// How long a later batch gathers matches, so that many matches make few
+/// batches.
+const GATHER_WAIT: Duration = Duration::from_millis(40);
+/// What the matches of one batch may take in its frame.
+const MAX_BATCH_BYTES: usize = MAX_CONTROL_BYTES / 2;
 
 /// Closed search IDs fenced exactly; older ones fall below the floor.
 const MAX_FENCED_SEARCHES: usize = 2 * rpc::MAX_FILE_VIEWS;
@@ -127,6 +132,7 @@ impl FileService {
                     scan_matches(
                         owner.search_directory(),
                         &worker.request,
+                        STREAM_DEADLINE,
                         || check_search_running(&worker.stopped, &trust, worker.trust.as_ref()),
                         |row| worker.found(row),
                     )
@@ -144,7 +150,7 @@ impl FileService {
         if self.bulk.is_none() {
             return unauthorized();
         }
-        if request.search == 0 || request.after > MAX_SEARCH_MATCHES {
+        if request.search == 0 || request.after > MAX_STREAMED_MATCHES {
             return error(RpcErrorCode::InvalidRequest, "invalid search poll request");
         }
         let slot = {
@@ -271,7 +277,16 @@ impl Slot {
                 "search offset exceeds published matches",
             ));
         }
-        let end = (offset + MAX_SEARCH_BATCH_MATCHES).min(progress.matches.len());
+        let mut bytes = 0;
+        let fitting = progress.matches[offset..]
+            .iter()
+            .take(MAX_SEARCH_BATCH_MATCHES)
+            .take_while(|row| {
+                bytes += serde_json::to_vec(row).map_or(MAX_BATCH_BYTES, |row| row.len() + 1);
+                bytes <= MAX_BATCH_BYTES
+            })
+            .count();
+        let end = offset + fitting;
         let done = end == progress.matches.len() && progress.terminal.is_some();
         Ok(Batch {
             search: self.search,
@@ -289,9 +304,15 @@ impl Slot {
         });
         // Polling by offset leaves the retained prefix intact even if the
         // waiter is canceled or the response needs to be retried.
-        if let Ok(result) = tokio::time::timeout(POLL_WAIT, ready).await {
-            let progress = result.map_err(|_| closed())?;
-            return self.batch(after, &progress);
+        let ready = match tokio::time::timeout(POLL_WAIT, ready).await {
+            Ok(result) => result.map(|_| true).map_err(|_| closed())?,
+            Err(_) => false,
+        };
+        if ready && after > 0 {
+            let full = usize::from(after) + MAX_SEARCH_BATCH_MATCHES;
+            let gathered = receiver
+                .wait_for(|progress| progress.terminal.is_some() || progress.matches.len() >= full);
+            let _ = tokio::time::timeout(GATHER_WAIT, gathered).await;
         }
         self.batch(after, &receiver.borrow())
     }
@@ -342,9 +363,11 @@ mod tests {
     fn streaming_scan_exposes_matches_before_completion_and_keeps_replay_prefix() {
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = run.root().canonicalize().unwrap();
-        fs::write(workspace.join("source.txt"), "needle\n".repeat(12)).unwrap();
+        fs::write(workspace.join("source.txt"), "needle\n".repeat(300)).unwrap();
         let directory = ConfinedDirectory::open(&workspace).unwrap();
-        let slot = Slot::new(start(7), None);
+        let mut search = start(7);
+        search.request.max_matches = MAX_STREAMED_MATCHES;
+        let slot = Slot::new(search, None);
 
         thread::scope(|scope| {
             let (found, rows) = channel();
@@ -355,6 +378,7 @@ mod tests {
                 let result = scan_matches(
                     &directory,
                     &slot.request,
+                    STREAM_DEADLINE,
                     || Ok(()),
                     |row| {
                         slot.found(row);
@@ -379,7 +403,7 @@ mod tests {
             assert_eq!(replay.next, MAX_SEARCH_BATCH_MATCHES as u16);
             assert_eq!(replay.matches[0], partial.matches[0]);
             let remaining = slot.batch(replay.next, &slot.progress.borrow()).unwrap();
-            assert_eq!(remaining.next, 12);
+            assert_eq!(remaining.next, 300);
             assert_eq!(
                 remaining
                     .matches
@@ -389,11 +413,41 @@ mod tests {
                     .as_ref()
                     .unwrap()
                     .line,
-                9
+                257
             );
             assert!(remaining.done);
             assert!(!remaining.truncated);
         });
+    }
+
+    #[test]
+    fn a_batch_of_the_largest_matches_fits_its_frame() {
+        use cate_protocol::{
+            Message,
+            file_rpc::search::{ContentMatch, MAX_SEARCH_SNIPPET_BYTES},
+        };
+        let slot = Slot::new(start(7), None);
+        for _ in 0..MAX_SEARCH_BATCH_MATCHES {
+            slot.found(SearchMatch {
+                path: FilePath::UnixBytes(vec![255; rpc::MAX_FILE_PATH_UNITS]),
+                kind: FileEntryKind::File,
+                content: Some(ContentMatch {
+                    line: u32::MAX,
+                    snippet: "\u{1f}".repeat(MAX_SEARCH_SNIPPET_BYTES),
+                    snippet_start: u32::MAX,
+                    match_start: 0,
+                    match_end: 1,
+                }),
+            });
+        }
+        slot.finish(Ok(false));
+        let batch = slot.batch(0, &slot.progress.borrow()).unwrap();
+        assert!(batch.next > 1 && !batch.done);
+        let message = Message::Response {
+            id: u64::MAX,
+            reply: output::<rpc::SearchPoll>(&batch),
+        };
+        assert!(serde_json::to_vec(&message).unwrap().len() <= MAX_CONTROL_BYTES);
     }
 
     #[test]
@@ -409,7 +463,13 @@ mod tests {
         fs::write(workspace.join("unmatched.ts"), "outside the result\n").unwrap();
         let directory = ConfinedDirectory::open(&workspace).unwrap();
         let slot = Slot::new(start(7), None);
-        let result = scan_matches(&directory, &slot.request, || Ok(()), |row| slot.found(row));
+        let result = scan_matches(
+            &directory,
+            &slot.request,
+            STREAM_DEADLINE,
+            || Ok(()),
+            |row| slot.found(row),
+        );
         slot.finish(result.map_err(Halt::reply));
 
         let batch = slot.batch(0, &slot.progress.borrow()).unwrap();
@@ -449,7 +509,13 @@ mod tests {
         let mut search = start(7);
         search.request.max_matches = 1;
         let slot = Slot::new(search, None);
-        let result = scan_matches(&directory, &slot.request, || Ok(()), |row| slot.found(row));
+        let result = scan_matches(
+            &directory,
+            &slot.request,
+            STREAM_DEADLINE,
+            || Ok(()),
+            |row| slot.found(row),
+        );
         slot.finish(result.map_err(Halt::reply));
 
         let batch = slot.batch(0, &slot.progress.borrow()).unwrap();

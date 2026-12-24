@@ -2,8 +2,11 @@ use super::{FileEntryKind, FilePath};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_SEARCH_QUERY_BYTES: usize = 256;
+/// Matches of a search that answers in one reply.
 pub const MAX_SEARCH_MATCHES: u16 = 48;
-pub const MAX_SEARCH_BATCH_MATCHES: usize = 8;
+/// Matches of a search that answers in batches.
+pub const MAX_STREAMED_MATCHES: u16 = 2000;
+pub const MAX_SEARCH_BATCH_MATCHES: usize = 256;
 pub const MAX_SEARCH_SNIPPET_BYTES: usize = 512;
 pub const MAX_SEARCH_EXCLUDES: usize = 32;
 pub const MAX_SEARCH_EXCLUDE_BYTES: usize = 256;
@@ -66,7 +69,7 @@ impl Search {
         (self.mode == SearchMode::Path || !self.query.is_empty())
             && self.query.len() <= MAX_SEARCH_QUERY_BYTES
             && !self.query.contains(['\0', '\r', '\n'])
-            && (1..=MAX_SEARCH_MATCHES).contains(&self.max_matches)
+            && (1..=MAX_STREAMED_MATCHES).contains(&self.max_matches)
             && self.scope.as_ref().is_none_or(valid_scope)
             && valid_globs(&self.excludes)
             && valid_globs(&self.includes)
@@ -248,18 +251,6 @@ mod tests {
             id: u64::MAX,
             reply: file_rpc::Search::reply(&SearchResult {
                 matches: vec![row.clone(); usize::from(MAX_SEARCH_MATCHES)],
-                truncated: true,
-            })
-            .unwrap(),
-        };
-        assert!(serde_json::to_vec(&message).unwrap().len() <= MAX_CONTROL_BYTES);
-        let message = Message::Response {
-            id: u64::MAX,
-            reply: file_rpc::SearchPoll::reply(&Batch {
-                search: u64::MAX,
-                next: MAX_SEARCH_MATCHES,
-                matches: vec![row; MAX_SEARCH_BATCH_MATCHES],
-                done: true,
                 truncated: true,
             })
             .unwrap(),

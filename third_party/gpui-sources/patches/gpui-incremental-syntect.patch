@@ -1,0 +1,539 @@
+--- a/gpui-component-0.10.0/src/highlighter/mod.rs
++++ b/gpui-component-0.10.0/src/highlighter/mod.rs
+@@ -17,6 +17,8 @@ pub(crate) use input_adapter::input_highlighter_factory;
+ #[cfg(all(feature = "syntect", not(feature = "tree-sitter")))]
+ mod syntect_backend;
+ #[cfg(all(feature = "syntect", not(feature = "tree-sitter")))]
++mod syntect_document;
++#[cfg(all(feature = "syntect", not(feature = "tree-sitter")))]
+ pub(crate) use syntect_backend::{highlight_code, input_highlighter_factory};
+ 
+ #[cfg(not(any(feature = "tree-sitter", feature = "syntect")))]
+--- a/gpui-component-0.10.0/src/highlighter/syntect_backend.rs
++++ b/gpui-component-0.10.0/src/highlighter/syntect_backend.rs
+@@ -15,6 +15,7 @@ use std::{
+     cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::LazyLock, time::Duration,
+ };
+ 
++use super::syntect_document::Document;
+ use gpui::{HighlightStyle, SharedString, Task};
+ use gpui_base::input::{
+     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
+@@ -30,13 +31,14 @@ use syntect::{
+ /// on the first highlight, and is shared by every highlighter after that.
+ static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+ 
+-/// Documents up to this size are reparsed on the keystroke; larger ones keep
+-/// their shifted highlights until a background parse catches up.
+-const SYNC_PARSE_MAX_BYTES: usize = 64 * 1024;
+-const PARSE_DEBOUNCE: Duration = Duration::from_millis(150);
++static KEY: LazyLock<Scope> =
++    LazyLock::new(|| Scope::new("meta.mapping.key").expect("a valid scope"));
++
++/// How long the background parses before it shows what it has.
++const PARSE_STEP: Duration = Duration::from_millis(50);
+ 
+ /// Highlight names, ordered and non-overlapping.
+-type Highlights = Vec<(Range<usize>, &'static str)>;
++pub(super) type Highlights = Vec<(Range<usize>, &'static str)>;
+ 
+ pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
+     Rc::new(|language| {
+@@ -93,54 +95,76 @@ fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
+ 
+ /// Runs syntect over `text` and keeps the spans that map to a highlight name.
+ fn parse(syntax: &SyntaxReference, text: &str) -> Highlights {
+-    let syntaxes = &*SYNTAXES;
+     let mut parser = ParseState::new(syntax);
+     let mut scopes = ScopeStack::new();
+-    let mut names = HashMap::<Scope, Option<&'static str>>::new();
+-    let mut highlights = Highlights::new();
++    let mut spans = Spans::default();
+     let mut offset = 0;
++    for line in LinesWithEndings::from(text) {
++        spans.line(&mut parser, &mut scopes, line, offset);
++        offset += line.len();
++    }
++    spans.highlights
++}
+ 
+-    let mut push = |range: Range<usize>, scopes: &ScopeStack, highlights: &mut Highlights| {
++/// Collects the highlights of consecutive lines.
++#[derive(Default)]
++pub(super) struct Spans {
++    names: HashMap<Scope, Option<&'static str>>,
++    pub highlights: Highlights,
++}
++
++impl Spans {
++    /// Parses the line at `offset`.
++    pub fn line(
++        &mut self,
++        parser: &mut ParseState,
++        scopes: &mut ScopeStack,
++        line: &str,
++        offset: usize,
++    ) {
++        // A line syntect cannot parse keeps the scopes it started with; the
++        // next line starts over from them rather than losing the document.
++        if let Ok(operations) = parser.parse_line(line, &SYNTAXES) {
++            let mut cursor = 0;
++            for (index, operation) in operations {
++                self.push(offset + cursor..offset + index, scopes);
++                let _ = scopes.apply(&operation);
++                cursor = index;
++            }
++            self.push(offset + cursor..offset + line.len(), scopes);
++        }
++    }
++
++    fn push(&mut self, range: Range<usize>, scopes: &ScopeStack) {
+         if range.is_empty() {
+             return;
+         }
+         // The innermost scope that names something wins, so the quotes of a
+         // string — `punctuation.definition.string` inside `string` — color as
+         // the string rather than as punctuation.
+-        let name = scopes
+-            .scopes
+-            .iter()
+-            .rev()
+-            .find_map(|scope| *names.entry(*scope).or_insert_with(|| semantic_name(*scope)));
++        let name = scopes.scopes.iter().rev().find_map(|scope| {
++            *self
++                .names
++                .entry(*scope)
++                .or_insert_with(|| semantic_name(*scope))
++        });
++        // A key is not one more string: JSON would have a single color.
++        let name = if name == Some("string")
++            && scopes.scopes.iter().any(|scope| KEY.is_prefix_of(*scope))
++        {
++            Some("property")
++        } else {
++            name
++        };
+         if let Some(name) = name {
+-            match highlights.last_mut() {
++            match self.highlights.last_mut() {
+                 Some((last, last_name)) if last.end == range.start && *last_name == name => {
+                     last.end = range.end;
+                 }
+-                _ => highlights.push((range, name)),
+-            }
+-        }
+-    };
+-
+-    for line in LinesWithEndings::from(text) {
+-        // A line syntect cannot parse keeps the scopes it started with; the
+-        // next line starts over from them rather than losing the document.
+-        if let Ok(operations) = parser.parse_line(line, syntaxes) {
+-            let mut cursor = 0;
+-            for (index, operation) in operations {
+-                push(offset + cursor..offset + index, &scopes, &mut highlights);
+-                let _ = scopes.apply(&operation);
+-                cursor = index;
++                _ => self.highlights.push((range, name)),
+             }
+-            push(
+-                offset + cursor..offset + line.len(),
+-                &scopes,
+-                &mut highlights,
+-            );
+         }
+-        offset += line.len();
+     }
+-    highlights
+ }
+ 
+ /// The theme's highlight name for a TextMate scope, or `None` to let an
+@@ -302,28 +326,9 @@ fn resolve_styles(
+     runs
+ }
+ 
+-/// Moves the highlights after an edit by its length and drops the ones it
+-/// touched, so the text that did not change keeps its colors while a
+-/// background parse catches up.
+-fn shift(highlights: &mut Highlights, edit: &InputEdit) {
+-    let delta = edit.new_end_byte as isize - edit.old_end_byte as isize;
+-    highlights.retain_mut(|(range, _)| {
+-        if range.end <= edit.start_byte {
+-            true
+-        } else if range.start >= edit.old_end_byte {
+-            range.start = range.start.saturating_add_signed(delta);
+-            range.end = range.end.saturating_add_signed(delta);
+-            true
+-        } else {
+-            false
+-        }
+-    });
+-}
+-
+ struct SyntectInputHighlighter {
+     language: SharedString,
+-    syntax: &'static SyntaxReference,
+-    highlights: Rc<RefCell<Highlights>>,
++    document: Rc<RefCell<Document>>,
+     folds: Rc<RefCell<Vec<FoldRange>>>,
+     parse_task: Option<Task<()>>,
+ }
+@@ -332,8 +337,7 @@ impl SyntectInputHighlighter {
+     fn new(language: &str, syntax: &'static SyntaxReference) -> Self {
+         Self {
+             language: language.to_owned().into(),
+-            syntax,
+-            highlights: Rc::default(),
++            document: Rc::new(RefCell::new(Document::new(syntax))),
+             folds: Rc::default(),
+             parse_task: None,
+         }
+@@ -353,49 +357,40 @@ impl InputHighlighter for SyntectInputHighlighter {
+         window: &mut gpui::Window,
+         cx: &mut gpui::Context<EditorState>,
+     ) {
+-        if let Some(edit) = edit {
+-            shift(&mut self.highlights.borrow_mut(), &edit);
+-        }
+-
+-        if text.len() <= SYNC_PARSE_MAX_BYTES {
+-            // Syntect has no incremental mode: a small document is reparsed
+-            // whole, which is quicker than any bookkeeping to avoid it.
+-            self.parse_task = None;
+-            let text = text.to_string();
+-            *self.highlights.borrow_mut() = parse(self.syntax, &text);
+-            *self.folds.borrow_mut() = if folding {
+-                brace_fold_ranges(&text)
+-            } else {
+-                Vec::new()
+-            };
+-            return;
++        match edit {
++            Some(edit) => self.document.borrow_mut().edit(&edit),
++            None => self.document.borrow_mut().invalidate(),
+         }
+-
+-        let syntax = self.syntax;
+-        let highlights = self.highlights.clone();
++        let document = self.document.clone();
+         let folds = self.folds.clone();
+         let text = text.clone();
+-        // Replacing the task drops the previous one, which cancels a parse
+-        // still waiting out its debounce.
++        // Syntect is too slow for the thread that draws. Replacing the task
++        // drops a step that is still running, whose text is old by now.
+         self.parse_task = Some(cx.spawn_in(window, async move |entity, cx| {
+-            cx.background_executor().timer(PARSE_DEBOUNCE).await;
+-            let (parsed, folded) = cx
+-                .background_executor()
+-                .spawn(async move {
+-                    let text = text.to_string();
+-                    let folded = if folding {
+-                        brace_fold_ranges(&text)
+-                    } else {
+-                        Vec::new()
+-                    };
+-                    (parse(syntax, &text), folded)
+-                })
+-                .await;
+-            *highlights.borrow_mut() = parsed;
+-            *folds.borrow_mut() = folded.clone();
+-            let _ = entity.update(cx, |state, cx| {
+-                state.apply_highlighter_fold_candidates(folded, cx);
+-            });
++            loop {
++                let Some(job) = document.borrow().next_job() else {
++                    break;
++                };
++                let step = text.clone();
++                let parsed = cx
++                    .background_executor()
++                    .spawn(async move { job.run(&step, PARSE_STEP) })
++                    .await;
++                document.borrow_mut().apply(parsed);
++                if entity.update(cx, |_, cx| cx.notify()).is_err() {
++                    return;
++                }
++            }
++            if folding {
++                let folded = cx
++                    .background_executor()
++                    .spawn(async move { brace_fold_ranges(&text.to_string()) })
++                    .await;
++                *folds.borrow_mut() = folded.clone();
++                let _ = entity.update(cx, |state, cx| {
++                    state.apply_highlighter_fold_candidates(folded, cx);
++                });
++            }
+         }));
+     }
+ 
+@@ -404,7 +399,7 @@ impl InputHighlighter for SyntectInputHighlighter {
+         range: &Range<usize>,
+         resolver: &dyn HighlightStyleResolver,
+     ) -> Vec<(Range<usize>, HighlightStyle)> {
+-        resolve_styles(&self.highlights.borrow(), range, resolver)
++        resolve_styles(&self.document.borrow().highlights, range, resolver)
+     }
+ 
+     fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+@@ -555,24 +550,6 @@ mod tests {
+         assert_eq!(ranges, vec![0..2, 2..4, 4..6, 6..8, 8..10]);
+     }
+ 
+-    #[test]
+-    fn an_edit_shifts_later_highlights_and_drops_touched_ones() {
+-        let mut highlights: Highlights =
+-            vec![(0..2, "keyword"), (4..6, "string"), (8..10, "number")];
+-        shift(
+-            &mut highlights,
+-            &InputEdit {
+-                start_byte: 5,
+-                old_end_byte: 5,
+-                new_end_byte: 8,
+-                start_position: gpui_base::input::Point::new(0, 0),
+-                old_end_position: gpui_base::input::Point::new(0, 0),
+-                new_end_position: gpui_base::input::Point::new(0, 0),
+-            },
+-        );
+-        assert_eq!(highlights, vec![(0..2, "keyword"), (11..13, "number")]);
+-    }
+-
+     #[test]
+     fn braces_outside_strings_and_comments_fold() {
+         let folds = brace_fold_ranges("fn a() {\n  let s = \"{\";\n  // }\n}\n");
+new file mode 100644
+--- /dev/null
++++ b/gpui-component-0.10.0/src/highlighter/syntect_document.rs
+@@ -0,0 +1,232 @@
++//! Keeps the highlights of one document while it is edited.
++//!
++//! Syntect reads a document line by line and carries its state from one line
++//! to the next. Saving that state every few lines lets an edit resume just
++//! before the changed text and stop at the first saved state that is the same
++//! as before, so the cost of a keystroke does not grow with the document.
++
++use std::{
++    ops::Range,
++    sync::Arc,
++    time::{Duration, Instant},
++};
++
++use gpui_base::input::{InputEdit, RopeExt as _};
++use ropey::Rope;
++use syntect::{
++    parsing::{ParseState, ScopeStack, SyntaxReference},
++    util::LinesWithEndings,
++};
++
++use super::syntect_backend::{Highlights, Spans};
++
++const LINES_PER_CHECKPOINT: usize = 32;
++/// Monaco leaves longer lines uncolored too.
++const MAX_LINE_BYTES: usize = 20_000;
++
++/// The parser's state before the line at `offset`.
++#[derive(Clone)]
++struct Checkpoint {
++    offset: usize,
++    state: Arc<(ParseState, ScopeStack)>,
++}
++
++pub(super) struct Document {
++    pub highlights: Highlights,
++    /// In order, one at the start.
++    checkpoints: Vec<Checkpoint>,
++    /// What an edit or a missing parse left outdated. The checkpoints behind its
++    /// end follow from each other; one at its end may be where a parse stopped.
++    stale: Option<Range<usize>>,
++}
++
++/// The work of one step, which needs no document.
++pub(super) struct Job {
++    start: Checkpoint,
++    known: Vec<Checkpoint>,
++}
++
++pub(super) struct Parsed {
++    range: Range<usize>,
++    highlights: Highlights,
++    checkpoints: Vec<Checkpoint>,
++    finished: bool,
++}
++
++impl Document {
++    pub fn new(syntax: &SyntaxReference) -> Self {
++        Self {
++            highlights: Highlights::new(),
++            checkpoints: vec![Checkpoint {
++                offset: 0,
++                state: Arc::new((ParseState::new(syntax), ScopeStack::new())),
++            }],
++            stale: Some(0..usize::MAX),
++        }
++    }
++
++    /// Everything is outdated, with the old highlights until it is parsed.
++    pub fn invalidate(&mut self) {
++        self.checkpoints.truncate(1);
++        self.stale = Some(0..usize::MAX);
++    }
++
++    /// Moves what follows an edit and marks the edit outdated.
++    pub fn edit(&mut self, edit: &InputEdit) {
++        let (start, old_end, new_end) = (edit.start_byte, edit.old_end_byte, edit.new_end_byte);
++        let delta = new_end as isize - old_end as isize;
++        shift(&mut self.highlights, edit);
++        self.checkpoints.retain_mut(|checkpoint| {
++            if checkpoint.offset > old_end {
++                checkpoint.offset = checkpoint.offset.saturating_add_signed(delta);
++                return true;
++            }
++            checkpoint.offset <= start
++        });
++        let stale = self.stale.take().unwrap_or(start..old_end);
++        let first = stale.start.min(start);
++        let end = if stale.end > old_end {
++            stale.end.saturating_add_signed(delta)
++        } else {
++            new_end
++        };
++        self.stale = Some(first..end);
++    }
++
++    /// The next step, or none when every highlight is right.
++    pub fn next_job(&self) -> Option<Job> {
++        let stale = self.stale.as_ref()?;
++        let after = self
++            .checkpoints
++            .partition_point(|checkpoint| checkpoint.offset <= stale.start);
++        let start = self.checkpoints[after - 1].clone();
++        let known = self.checkpoints[after..]
++            .iter()
++            .filter(|checkpoint| checkpoint.offset > stale.end)
++            .cloned()
++            .collect();
++        Some(Job { start, known })
++    }
++
++    /// Takes the result of a step. The text did not change since its job.
++    pub fn apply(&mut self, parsed: Parsed) {
++        let Parsed {
++            range,
++            highlights,
++            checkpoints,
++            finished,
++        } = parsed;
++        replace(&mut self.highlights, &range, highlights);
++        let first = self
++            .checkpoints
++            .partition_point(|checkpoint| checkpoint.offset < range.start);
++        let last = self.checkpoints.partition_point(|checkpoint| {
++            checkpoint.offset < range.end || !finished && checkpoint.offset == range.end
++        });
++        self.checkpoints.splice(first..last, checkpoints);
++        let end = self.stale.take().map_or(0, |stale| stale.end);
++        self.stale = (!finished).then(|| range.end..end.max(range.end));
++    }
++}
++
++impl Job {
++    /// Parses until the state is a known one, the text ends or `budget` is
++    /// spent.
++    pub fn run(self, text: &Rope, budget: Duration) -> Parsed {
++        let deadline = Instant::now() + budget;
++        let begin = self.start.offset;
++        let (mut parser, mut scopes) = (*self.start.state).clone();
++        let mut known = self.known.into_iter().peekable();
++        let mut checkpoints = vec![self.start];
++        let mut spans = Spans::default();
++        let mut offset = begin;
++        let mut row = text.offset_to_point(offset).row;
++        let rows = text.lines_len();
++        loop {
++            row += LINES_PER_CHECKPOINT;
++            let end = if row >= rows {
++                text.len()
++            } else {
++                text.line_start_offset(row)
++            };
++            let block = text.slice(offset..end).to_string();
++            for line in LinesWithEndings::from(&block) {
++                while known.next_if(|known| known.offset < offset).is_some() {}
++                if known.peek().is_some_and(|known| {
++                    known.offset == offset && known.state.0 == parser && known.state.1 == scopes
++                }) {
++                    return Parsed {
++                        range: begin..offset,
++                        highlights: spans.highlights,
++                        checkpoints,
++                        finished: true,
++                    };
++                }
++                if line.len() <= MAX_LINE_BYTES {
++                    spans.line(&mut parser, &mut scopes, line, offset);
++                }
++                offset += line.len();
++            }
++            let finished = row >= rows;
++            if !finished {
++                checkpoints.push(Checkpoint {
++                    offset,
++                    state: Arc::new((parser.clone(), scopes.clone())),
++                });
++            }
++            if finished || Instant::now() >= deadline {
++                return Parsed {
++                    // Nothing is left behind the end of the text.
++                    range: begin..if finished { usize::MAX } else { offset },
++                    highlights: spans.highlights,
++                    checkpoints,
++                    finished,
++                };
++            }
++        }
++    }
++}
++
++/// Puts `new`, which lies inside `range`, in place of what was there.
++fn replace(highlights: &mut Highlights, range: &Range<usize>, new: Highlights) {
++    let first = highlights.partition_point(|(old, _)| old.end <= range.start);
++    let last = highlights.partition_point(|(old, _)| old.start < range.end);
++    let touched = &highlights[first..last.max(first)];
++    let before = touched
++        .first()
++        .filter(|(old, _)| old.start < range.start)
++        .map(|(old, name)| (old.start..range.start, *name));
++    let after = touched
++        .last()
++        .filter(|(old, _)| old.end > range.end)
++        .map(|(old, name)| (range.end..old.end, *name));
++    highlights.splice(
++        first..last.max(first),
++        before.into_iter().chain(new).chain(after),
++    );
++}
++
++/// Moves the highlights after an edit by its length. One that is edited inside
++/// or at its end grows with it, so a word keeps its color while it is typed.
++fn shift(highlights: &mut Highlights, edit: &InputEdit) {
++    let (start, old_end) = (edit.start_byte, edit.old_end_byte);
++    let delta = edit.new_end_byte as isize - old_end as isize;
++    highlights.retain_mut(|(range, _)| {
++        if range.start >= old_end {
++            range.start = range.start.saturating_add_signed(delta);
++            range.end = range.end.saturating_add_signed(delta);
++        } else if range.end < start || range.end == start && old_end > start {
++            // Before the edit.
++        } else if range.start <= start && range.end >= old_end {
++            range.end = range.end.saturating_add_signed(delta);
++        } else if range.start <= start {
++            // Its end was replaced.
++            range.end = start;
++        } else {
++            // Its beginning was replaced, or all of it.
++            range.start = edit.new_end_byte;
++            range.end = range.end.max(old_end).saturating_add_signed(delta);
++        }
++        range.start < range.end
++    });
++}

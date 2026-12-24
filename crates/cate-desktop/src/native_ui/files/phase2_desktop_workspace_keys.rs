@@ -48,7 +48,6 @@ fn files_tree_does_not_consume_unbound_plain_keys() {
 }
 
 #[test]
-#[ignore = "gap: files-tree-clipboard-key-bindings"]
 fn files_tree_routes_native_copy_and_paste_keys_to_its_own_actions() {
     let keymap = Keymap::new(tree_key_bindings().into());
     let context = [KeyContext::parse(FILES_TREE_CONTEXT).unwrap()];

@@ -6,6 +6,7 @@ use tokio::sync::{Mutex, Semaphore};
 mod directory_watch;
 mod import;
 mod listings;
+mod order;
 mod path_watch;
 mod search;
 mod text;
@@ -367,6 +368,20 @@ impl RpcService for FileService {
             Ok(rpc::Call::CreateFile(request)) => {
                 self.create_entry::<rpc::CreateFile>(request, FileOwner::create_empty_file)
                     .await
+            }
+            Ok(rpc::Call::CopyEntry(request)) => {
+                match self
+                    .file_work(move |_, owner| owner.copy_entry(&request))
+                    .await
+                {
+                    Ok(Ok(path)) => output::<rpc::CopyEntry>(&path),
+                    // The refusals name what cannot be copied.
+                    Ok(Err(failure)) if failure.kind() == io::ErrorKind::InvalidInput => {
+                        error(RpcErrorCode::InvalidRequest, &failure.to_string())
+                    }
+                    Ok(Err(failure)) => create_entry_error(failure),
+                    Err(failure) => failure,
+                }
             }
             Ok(rpc::Call::Search(request)) => self.search(request).await,
             Ok(rpc::Call::SearchStart(request)) => self.search_start(request).await,

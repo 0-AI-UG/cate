@@ -51,8 +51,57 @@ const EDITOR_COLORS: &[(Slot<HighlightThemeStyle, Hsla>, &str)] = &[
     (|s| &mut s.editor_invisible, "editorWhitespace.foreground"),
 ];
 
+/// The dark and the light color.
+type BaseColors = (u32, u32);
+
+/// What Monaco's `vs-dark` and `vs` give each kit key without a rule of the
+/// theme. The others, such as a function's name, have the text's own color.
+const MONACO_BASE: &[(BaseColors, &[Slot<SyntaxColors, ThemeStyle>])] = &[
+    (
+        (0x608b4e, 0x008000),
+        &[|s| &mut s.comment, |s| &mut s.comment_doc],
+    ),
+    (
+        (0x569cd6, 0x0000ff),
+        &[
+            |s| &mut s.keyword,
+            |s| &mut s.boolean,
+            |s| &mut s.constant,
+            |s| &mut s.preproc,
+            |s| &mut s.title,
+        ],
+    ),
+    (
+        (0xce9178, 0xa31515),
+        &[
+            |s| &mut s.string,
+            |s| &mut s.string_escape,
+            |s| &mut s.string_special,
+            |s| &mut s.link_uri,
+        ],
+    ),
+    ((0xb46695, 0x800000), &[|s| &mut s.string_regex]),
+    ((0xb5cea8, 0x098658), &[|s| &mut s.number]),
+    (
+        (0x3dc9b0, 0x008080),
+        &[
+            |s| &mut s.type_,
+            |s| &mut s.enum_,
+            |s| &mut s.constructor,
+            // Cate's JSON keys.
+            |s| &mut s.property,
+        ],
+    ),
+    ((0x569cd6, 0x800000), &[|s| &mut s.tag]),
+    ((0x9cdcfe, 0xff0000), &[|s| &mut s.attribute]),
+    (
+        (0xdcdcdc, 0x000000),
+        &[|s| &mut s.punctuation, |s| &mut s.operator],
+    ),
+];
+
 /// Kit syntax keys and the legacy scopes they take, first present wins.
-/// Kit keys with no legacy scope here keep the Monaco base defaults.
+/// Kit keys with no legacy scope here keep the colors of the Monaco base.
 const SYNTAX: &[(Slot<SyntaxColors, ThemeStyle>, &[&str])] = &[
     (|s| &mut s.comment, &["comment"]),
     (|s| &mut s.comment_doc, &["comment"]),
@@ -162,12 +211,47 @@ impl EditorPalette {
                 *slot(&mut theme.style) = Some(color);
             }
         }
+        theme.style.syntax = self.monaco_base();
         for (slot, scopes) in SYNTAX {
             if let Some(rule) = scopes.iter().find_map(|scope| self.token(scope)) {
                 *slot(&mut theme.style.syntax) = Some(rule.kit_style());
             }
         }
         Arc::new(theme)
+    }
+}
+
+impl EditorPalette {
+    fn monaco_base(&self) -> SyntaxColors {
+        let rule = TokenRule {
+            scope: String::new(),
+            foreground: None,
+            italic: false,
+            bold: false,
+            underline: false,
+        };
+        let mut syntax = SyntaxColors::default();
+        for ((dark, light), slots) in MONACO_BASE {
+            let color = gpui_kit::rgb(if self.dark { *dark } else { *light });
+            for slot in *slots {
+                *slot(&mut syntax) = Some(
+                    TokenRule {
+                        foreground: Some(color.into()),
+                        ..rule.clone()
+                    }
+                    .kit_style(),
+                );
+            }
+        }
+        syntax.emphasis = Some(
+            TokenRule {
+                italic: true,
+                ..rule.clone()
+            }
+            .kit_style(),
+        );
+        syntax.emphasis_strong = Some(TokenRule { bold: true, ..rule }.kit_style());
+        syntax
     }
 }
 
@@ -354,11 +438,14 @@ mod tests {
     }
 
     #[test]
-    fn themes_without_token_rules_keep_the_base_syntax_colors() {
+    fn themes_without_token_rules_have_the_colors_of_the_monaco_base() {
         let mut kit = KitTheme::default();
+        project(by_id("light-subtle").unwrap(), &mut kit);
+        assert_eq!(rgba(style(&kit, "keyword").color.unwrap()), hex("#0000ff"));
         project(by_id("dark-neutral").unwrap(), &mut kit);
-        let base = HighlightTheme::default_dark();
-        assert_eq!(kit.highlight_theme.style.syntax, base.style.syntax);
+        assert_eq!(rgba(style(&kit, "keyword").color.unwrap()), hex("#569cd6"));
+        assert_eq!(rgba(style(&kit, "comment").color.unwrap()), hex("#608b4e"));
+        assert_eq!(kit.highlight_theme.style.syntax.style("function"), None);
         assert_eq!(
             rgba(kit.highlight_theme.style.editor_background.unwrap()),
             hex("#1c1c1c")

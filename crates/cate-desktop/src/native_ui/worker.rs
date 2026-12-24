@@ -4051,6 +4051,7 @@ impl Owner {
                             parent,
                             names,
                             page,
+                            others,
                         }) => {
                             Box::pin(session.copy_files(
                                 client,
@@ -4061,6 +4062,7 @@ impl Owner {
                                 file_clipboard,
                             ))
                             .await;
+                            file_clipboard.include(others);
                         }
                         FilesIntent::Action(FilesAction::CaptureDrag {
                             parent,
@@ -4095,6 +4097,7 @@ impl Owner {
                             page,
                             revision,
                         }) => {
+                            let _copying = self.quit_blockers.hold("Copying files");
                             if let Some(failed) = Box::pin(session.paste_files(
                                 client,
                                 &folder,

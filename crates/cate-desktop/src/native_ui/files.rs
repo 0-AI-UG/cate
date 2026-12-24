@@ -10,7 +10,8 @@ use cate_protocol::file_rpc::{
     CreateEntryRequest, FileEntry, FileEntryKind, FilePath, MAX_DIRECTORY_PAGES, MoveEntryRequest,
     RemoveEntryRequest, RenameEntryRequest,
     search::{
-        ContentMatch, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Search, SearchMatch, SearchMode,
+        ContentMatch, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, MAX_STREAMED_MATCHES, Search,
+        SearchMatch, SearchMode,
     },
 };
 use gpui_kit::{
@@ -21,6 +22,7 @@ use gpui_kit::{
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
+        checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
     },
     div,
@@ -63,7 +65,9 @@ actions!(
         ExpandEntry,
         CollapseEntry,
         OpenEntry,
-        DeleteEntry
+        DeleteEntry,
+        CopyEntry,
+        PasteEntry
     ]
 );
 
@@ -71,12 +75,13 @@ const FILES_TREE_CONTEXT: &str = "CateFilesTree";
 
 /// Legacy `treeKeyboardNav`: arrows move the tree cursor, Right/Left expand
 /// and collapse, Return opens a file or toggles a folder. Command-Backspace
-/// asks to delete the cursor row (legacy accelerator).
+/// asks to delete the cursor row (legacy accelerator), Command-C and Command-V
+/// copy the selected rows and paste into the cursor's folder.
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys(tree_key_bindings());
 }
 
-fn tree_key_bindings() -> [KeyBinding; 6] {
+fn tree_key_bindings() -> [KeyBinding; 8] {
     [
         KeyBinding::new("down", NextEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("up", PreviousEntry, Some(FILES_TREE_CONTEXT)),
@@ -84,6 +89,8 @@ fn tree_key_bindings() -> [KeyBinding; 6] {
         KeyBinding::new("left", CollapseEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("enter", OpenEntry, Some(FILES_TREE_CONTEXT)),
         KeyBinding::new("cmd-backspace", DeleteEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("cmd-c", CopyEntry, Some(FILES_TREE_CONTEXT)),
+        KeyBinding::new("cmd-v", PasteEntry, Some(FILES_TREE_CONTEXT)),
     ]
 }
 
@@ -224,7 +231,8 @@ pub(super) struct FilesSnapshot {
     pub listing_error: Option<String>,
     pub entry_actions_allowed: bool,
     pub entry_error: Option<String>,
-    /// The clipboard revision and names another workspace's Copy holds.
+    /// The clipboard revision, and the names another workspace's Copy holds or
+    /// the paths of this one's.
     pub paste_file: Option<(u64, Vec<FilePath>)>,
     pub export_pending: bool,
     pub export_error: Option<String>,
@@ -388,6 +396,7 @@ pub(super) struct FilesSearchSnapshot {
     pub mode: SearchMode,
     /// The query text, so a reopened Files view shows what it searched.
     pub query: String,
+    pub options: SearchOptions,
     pub matches: Vec<SearchMatch>,
     pub pending: bool,
     pub truncated: bool,
@@ -404,6 +413,7 @@ impl FilesSearchSnapshot {
             id,
             mode,
             query: String::new(),
+            options: SearchOptions::default(),
             matches: Vec::new(),
             pending: id.is_some(),
             truncated: false,
@@ -444,6 +454,8 @@ pub(super) enum FilesAction {
         parent: FilePath,
         names: Vec<FilePath>,
         page: Arc<ListedDirectory>,
+        /// Selected entries of other folders.
+        others: Vec<FilePath>,
     },
     CaptureDrag {
         parent: FilePath,
@@ -460,7 +472,9 @@ pub(super) enum FilesAction {
     PasteFile {
         parent: FilePath,
         page: Arc<ListedDirectory>,
-        revision: u64,
+        /// The copy the tree showed. None is the last one, which the tree may
+        /// not show yet when the keys follow each other quickly.
+        revision: Option<u64>,
     },
     ImportDropped {
         parent: FilePath,
@@ -517,8 +531,13 @@ pub(super) struct FilesPane {
     /// searches contents.
     view: FilesView,
     beside_file: bool,
-    /// Content search toggles (legacy Match Case, Whole Word, Regex).
+    /// How content is searched, and whether the rarer choices are shown.
     options: SearchOptions,
+    options_shown: bool,
+    /// The files to include and to exclude.
+    globs: Option<[Entity<InputState>; 2]>,
+    _glob_events: Vec<Subscription>,
+    results_scroll: UniformListScrollHandle,
     on_action: Box<dyn Fn(FilesAction)>,
     /// Keyboard focus for the tree (created on first render).
     tree_focus: Option<FocusHandle>,
@@ -550,6 +569,8 @@ type OpenFiles = Box<dyn Fn(Vec<FilePath>, FilesPlacement, &mut Window, &mut App
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilesPlacement {
+    /// In the panel of the tree, instead of the file it shows.
+    Here(Option<u32>),
     Dock(Option<u32>),
     Canvas,
 }
@@ -604,22 +625,25 @@ impl EntryTarget {
     }
 }
 
-/// The files a row menu's Copy captures: the row, or the whole selection
-/// when every selected row is a file in the row's folder (Copy takes files
-/// from one listed folder, up to the drop limit). None offers no Copy.
-fn copy_names(menu: &RowMenu) -> Option<Vec<FilePath>> {
-    (menu.kind == FileEntryKind::File
-        && menu.targets.len() <= super::file_drop::MAX_DROP_FILES
-        && menu
-            .targets
+/// What Copy takes: the names of `targets` in the folder `parent`, and the
+/// paths of those in other folders. None offers no Copy.
+fn copy_names(
+    parent: &FilePath,
+    targets: &[EntryTarget],
+) -> Option<(Vec<FilePath>, Vec<FilePath>)> {
+    let (here, others): (Vec<_>, Vec<_>) = targets
+        .iter()
+        .cloned()
+        .partition(|target| &target.parent == parent);
+    let others = others
+        .iter()
+        .map(EntryTarget::path)
+        .collect::<Option<_>>()?;
+    let copied = !here.is_empty()
+        && targets
             .iter()
-            .all(|target| target.kind == FileEntryKind::File && target.parent == menu.parent))
-    .then(|| {
-        menu.targets
-            .iter()
-            .map(|target| target.name.clone())
-            .collect()
-    })
+            .all(|target| matches!(target.kind, FileEntryKind::File | FileEntryKind::Directory));
+    copied.then(|| (here.into_iter().map(|target| target.name).collect(), others))
 }
 
 /// The files a row menu's "Open on Canvas" opens: the row, or legacy's
@@ -989,6 +1013,10 @@ impl FilesPane {
             view: FilesView::Explorer,
             beside_file: false,
             options: SearchOptions::default(),
+            options_shown: false,
+            globs: None,
+            _glob_events: Vec::new(),
+            results_scroll: UniformListScrollHandle::new(),
             on_action: Box::new(on_action),
             tree_focus: None,
             cursor: None,
@@ -1053,8 +1081,9 @@ impl FilesPane {
             .is_some_and(|focus| focus.contains_focused(window, cx))
             || self
                 .query
-                .as_ref()
-                .is_some_and(|query| query.read(cx).focus_handle(cx).contains_focused(window, cx))
+                .iter()
+                .chain(self.globs.iter().flatten())
+                .any(|input| input.read(cx).focus_handle(cx).contains_focused(window, cx))
     }
 
     pub(super) fn clipboard_root(&self) -> Option<&str> {
@@ -1360,10 +1389,16 @@ impl FilesPane {
             cx.notify();
             return;
         }
-        match search_request(query, mode, &self.snapshot.directory) {
+        match search_request(query, mode, &self.snapshot.root) {
             Ok(mut search) => {
                 if search.mode == SearchMode::Content {
                     self.options.apply(&mut search);
+                    if !search.valid() {
+                        self.query_error = Some("The file patterns are too long");
+                        (self.on_action)(FilesAction::CancelSearch);
+                        cx.notify();
+                        return;
+                    }
                 }
                 self.query_error = None;
                 (self.on_action)(FilesAction::Search(search));
@@ -1515,6 +1550,8 @@ impl FilesPane {
                 view.navigate(TreeKey::Open, window, cx)
             }))
             .on_action(cx.listener(|view, _: &DeleteEntry, _, cx| view.delete_cursor(cx)))
+            .on_action(cx.listener(|view, _: &CopyEntry, _, _| view.copy_selected()))
+            .on_action(cx.listener(|view, _: &PasteEntry, _, _| view.paste_at_cursor()))
             .on_drop(cx.listener(|view, drag: &FilesDrag, window, cx| {
                 let root = view.snapshot.root.clone();
                 view.drop_files(drag, &root, &root, window.modifiers().alt, cx);
@@ -1971,7 +2008,7 @@ impl FilesPane {
         cx: &mut App,
     ) {
         if self.beside_file && kind == FileEntryKind::File {
-            self.open_alongside(&path, None, window, cx);
+            self.open_here(&path, None, window, cx);
         } else {
             self.activate(parent, page, path, kind);
         }
@@ -1987,16 +2024,16 @@ impl FilesPane {
         }
     }
 
-    fn open_alongside(
-        &self,
-        path: &FilePath,
-        line: Option<u32>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        // A separate dock tab preserves the current file reference and its draft.
+    /// Like Electron, a clicked file takes the place of the one this panel
+    /// shows. Cate cannot show every document, and those get their own tab.
+    fn open_here(&self, path: &FilePath, line: Option<u32>, window: &mut Window, cx: &mut App) {
         if let (Some(open), Some(path)) = (&self.open_files, self.snapshot.local_path(path)) {
-            open(vec![path], FilesPlacement::Dock(line), window, cx);
+            let placement = if super::file_export::extension(&path).is_some() {
+                FilesPlacement::Dock(line)
+            } else {
+                FilesPlacement::Here(line)
+            };
+            open(vec![path], placement, window, cx);
         }
     }
 
@@ -2150,6 +2187,8 @@ impl FilesPane {
                         );
                         match item {
                             RowMenuItem::Delete => row.keys(Some(Box::new(DeleteEntry))),
+                            RowMenuItem::Copy => row.keys(Some(Box::new(CopyEntry))),
+                            RowMenuItem::Paste => row.keys(Some(Box::new(PasteEntry))),
                             _ => row,
                         }
                     })
@@ -2397,6 +2436,54 @@ impl FilesPane {
     }
 
     /// Command-Backspace: deletes the selection, else the cursor row.
+    /// The selected rows, or the cursor's when nothing is selected.
+    fn chosen_rows(&self) -> Vec<TreeRow> {
+        if self.entry_prompt.is_some() {
+            return Vec::new();
+        }
+        let mut rows = self.snapshot.visible_rows();
+        rows.retain(|row| {
+            if self.selection.is_empty() {
+                self.cursor.as_ref() == Some(&row.path)
+            } else {
+                self.selection.contains(&row.path)
+            }
+        });
+        rows
+    }
+
+    fn copy_selected(&self) {
+        let rows = self.chosen_rows();
+        let targets: Vec<_> = rows.iter().filter_map(TreeRow::target).collect();
+        let Some(first) = rows.first() else { return };
+        if let Some((names, others)) = copy_names(&first.parent, &targets) {
+            (self.on_action)(FilesAction::CopyFiles {
+                parent: first.parent.clone(),
+                names,
+                page: Arc::clone(&first.page),
+                others,
+            });
+        }
+    }
+
+    /// Into the one chosen folder, a chosen file's folder, or else the root.
+    fn paste_at_cursor(&self) {
+        let folder = match self.chosen_rows().as_slice() {
+            [row] if row.kind == FileEntryKind::Directory => row.path.clone(),
+            [row] => row.parent.clone(),
+            _ => self.snapshot.root.clone(),
+        };
+        if self.entry_prompt.is_none()
+            && let Some(page) = &self.snapshot.page
+        {
+            (self.on_action)(FilesAction::PasteFile {
+                parent: folder,
+                page: Arc::clone(page),
+                revision: None,
+            });
+        }
+    }
+
     fn delete_cursor(&mut self, cx: &mut Context<Self>) {
         if self.entry_prompt.is_some() {
             return;
@@ -2485,7 +2572,7 @@ impl FilesPane {
         if paste_folder(menu).is_some() {
             items.extend([RowMenuItem::NewFile, RowMenuItem::NewFolder]);
         }
-        if copy_names(menu).is_some() {
+        if copy_names(&menu.parent, &menu.targets).is_some() {
             items.push(RowMenuItem::Copy);
         }
         if self.snapshot.paste_file.is_some() && paste_folder(menu).is_some() {
@@ -2533,7 +2620,7 @@ impl FilesPane {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             return;
         }
-        let copy = copy_names(&menu);
+        let copy = copy_names(&menu.parent, &menu.targets);
         let canvas = canvas_files(&menu);
         let paste = paste_folder(&menu);
         let RowMenu {
@@ -2587,13 +2674,14 @@ impl FilesPane {
                 );
             }
             RowMenuItem::Copy => {
-                let Some(names) = copy else {
+                let Some((names, others)) = copy else {
                     return;
                 };
                 FilesAction::CopyFiles {
                     parent,
                     names,
                     page,
+                    others,
                 }
             }
             RowMenuItem::Paste => {
@@ -2603,7 +2691,7 @@ impl FilesPane {
                 FilesAction::PasteFile {
                     parent,
                     page,
-                    revision: *revision,
+                    revision: Some(*revision),
                 }
             }
             RowMenuItem::Delete => return self.begin_delete(targets, cx),
@@ -2679,7 +2767,7 @@ impl FilesPane {
                     (self.on_action)(FilesAction::PasteFile {
                         parent: self.snapshot.directory.clone(),
                         page,
-                        revision: *revision,
+                        revision: Some(*revision),
                     });
                 }
                 return;
@@ -2740,28 +2828,35 @@ impl FilesPane {
             } else {
                 label.clone()
             })
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .child(div().w_full().text_ellipsis_middle().child(label))
-                    .when_some(result.content.as_ref(), |row, content| {
-                        row.child(
+            .child(div().w_full().min_w_0().flex().map(|row| {
+                match &result.content {
+                    Some(content) => row
+                        .items_center()
+                        .gap_1p5()
+                        .text_sm()
+                        .child(
                             div()
-                                .w_full()
-                                .truncate()
-                                .text_sm()
+                                .flex_none()
+                                .text_xs()
                                 .text_color(muted)
-                                .child(search_snippet(content, highlight)),
+                                .child(format!(":{}", content.line)),
                         )
-                    })
-                    .when(result.kind == FileEntryKind::Directory, |row| {
-                        row.child(div().text_sm().text_color(muted).child("Folder"))
-                    }),
-            )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(search_snippet(content, highlight)),
+                        ),
+                    None => row
+                        .flex_col()
+                        .items_start()
+                        .child(div().w_full().text_ellipsis_middle().child(label))
+                        .when(result.kind == FileEntryKind::Directory, |row| {
+                            row.child(div().text_sm().text_color(muted).child("Folder"))
+                        }),
+                }
+            }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 let result = view
                     .snapshot
@@ -2772,7 +2867,7 @@ impl FilesPane {
                 if view.beside_file
                     && let Some(result) = result.filter(|result| result.kind == FileEntryKind::File)
                 {
-                    view.open_alongside(
+                    view.open_here(
                         &result.path,
                         result.content.as_ref().map(|content| content.line),
                         window,
@@ -2784,178 +2879,266 @@ impl FilesPane {
             }))
     }
 
-    /// Content results grouped by file (legacy `SearchResultsTree`): a
-    /// header with the visible match count that collapses the group, one
-    /// row per line, and hover-revealed Dismiss file and Dismiss match.
-    fn content_groups(
+    /// The header of one file's results: its visible match count, a click
+    /// that collapses the group and, under the pointer, Dismiss file.
+    fn result_file(
         &self,
-        search: &FilesSearchSnapshot,
         id: WorkspaceSearchId,
+        group: &search_groups::SearchGroup,
         cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let matches = &search.matches[..search.matches.len().min(usize::from(MAX_SEARCH_MATCHES))];
-        self.search_groups
-            .groups(matches)
-            .into_iter()
-            .enumerate()
-            .map(|(group_index, group)| {
-                let path = self.result_label(&group.path);
-                let hovered = self.hovered_group.as_ref() == Some(&group.path);
-                let collapsed = group.collapsed;
-                let (name, folder) = match path.rsplit_once('/') {
-                    Some((folder, name)) => (name.to_owned(), Some(folder.to_owned())),
-                    None => (path.clone(), None),
-                };
-                let toggled = group.path.clone();
-                let header = Button::new(format!("workspace-match-group-{id:?}-{group_index}"))
-                    .ghost()
-                    .flex_1()
+        let path = self.result_label(&group.path);
+        let hovered = self.hovered_group.as_ref() == Some(&group.path);
+        let (name, folder) = match path.rsplit_once('/') {
+            Some((folder, name)) => (name.to_owned(), Some(folder.to_owned())),
+            None => (path.clone(), None),
+        };
+        let toggled = group.path.clone();
+        let header = Button::new(format!("workspace-match-group-{id:?}-{:?}", group.path))
+            .ghost()
+            .flex_1()
+            .min_w_0()
+            .accessibility_label(if group.collapsed {
+                format!("Expand {path}")
+            } else {
+                format!("Collapse {path}")
+            })
+            .child(
+                div()
+                    .w_full()
                     .min_w_0()
-                    .accessibility_label(if collapsed {
-                        format!("Expand {path}")
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(design::icon(if group.collapsed {
+                        Glyph::ChevronRight
                     } else {
-                        format!("Collapse {path}")
+                        Glyph::ChevronDown
+                    }))
+                    .child(div().flex_none().max_w_3_5().truncate().child(name))
+                    .when_some(folder, |row, folder| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(folder),
+                        )
                     })
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(design::icon(if collapsed {
-                                Glyph::ChevronRight
-                            } else {
-                                Glyph::ChevronDown
-                            }))
-                            .child(div().flex_none().max_w_3_5().truncate().child(name))
-                            .when_some(folder, |row, folder| {
-                                row.child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(folder),
-                                )
-                            })
-                            .when(!hovered, |row| {
-                                row.child(
-                                    div()
-                                        .ml_auto()
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(group.count.to_string()),
-                                )
-                            }),
+                    .when(!hovered, |row| {
+                        row.child(
+                            div()
+                                .ml_auto()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(group.count.to_string()),
+                        )
+                    }),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.search_groups.toggle_collapsed(&toggled);
+                cx.notify();
+            }));
+        let dismissed = group.path.clone();
+        let hover_path = group.path.clone();
+        result_row()
+            .id(format!("workspace-match-file-{id:?}-{:?}", group.path))
+            .role(gpui_kit::Role::Group)
+            .aria_label(search_groups::group_label(&path, group.count))
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                let next = hovered.then(|| hover_path.clone());
+                if view.hovered_group != next
+                    && (*hovered || view.hovered_group.as_ref() == Some(&hover_path))
+                {
+                    view.hovered_group = next;
+                    cx.notify();
+                }
+            }))
+            .child(header)
+            .when(hovered, |row| {
+                row.child(super::bind_button_action(
+                    design::icon_button(
+                        format!("workspace-match-dismiss-file-{id:?}-{dismissed:?}"),
+                        Glyph::Close,
+                        "Dismiss file",
+                    ),
+                    cx,
+                    move |view, _, cx| {
+                        view.search_groups.dismiss_file(dismissed.clone());
+                        view.hovered_group = None;
+                        cx.notify();
+                    },
+                ))
+            })
+            .into_any_element()
+    }
+
+    /// One matching line and, under the pointer, its Dismiss match.
+    fn result_line(
+        &self,
+        id: WorkspaceSearchId,
+        path: &FilePath,
+        line: &search_groups::SearchLine,
+        result: &SearchMatch,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let key = (path.clone(), line.line);
+        let hovered = self.hovered_line.as_ref() == Some(&key);
+        let hover_key = key.clone();
+        result_row()
+            .id(format!("workspace-match-line-{id:?}-{key:?}"))
+            .pl_4()
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                let next = hovered.then(|| hover_key.clone());
+                if view.hovered_line != next
+                    && (*hovered || view.hovered_line.as_ref() == Some(&hover_key))
+                {
+                    view.hovered_line = next;
+                    cx.notify();
+                }
+            }))
+            .child(
+                self.search_match(id, line.first, result, cx)
+                    .flex_1()
+                    .min_w_0(),
+            )
+            .when(hovered, |row| {
+                row.child(
+                    design::icon_button(
+                        format!("workspace-match-dismiss-line-{id:?}-{key:?}"),
+                        Glyph::Close,
+                        "Dismiss match",
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.search_groups.toggle_collapsed(&toggled);
+                        let (path, line) = key.clone();
+                        view.search_groups.dismiss_line(path, line);
+                        view.hovered_line = None;
                         cx.notify();
-                    }));
-                let dismissed = group.path.clone();
-                let header =
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .child(header)
-                        .when(hovered, |row| {
-                            row.child(super::bind_button_action(
-                                design::icon_button(
-                                    format!("workspace-match-dismiss-file-{id:?}-{dismissed:?}"),
-                                    Glyph::Close,
-                                    "Dismiss file",
-                                ),
-                                cx,
-                                move |view, _, cx| {
-                                    view.search_groups.dismiss_file(dismissed.clone());
-                                    view.hovered_group = None;
-                                    cx.notify();
-                                },
-                            ))
-                        });
-                let lines = (!collapsed).then(|| {
-                    group.lines.iter().map(|line| {
-                        let key = (group.path.clone(), line.line);
-                        let hovered = self.hovered_line.as_ref() == Some(&key);
-                        let hover_key = key.clone();
-                        div()
-                            .id(format!(
-                                "workspace-match-line-{id:?}-{group_index}-{}",
-                                line.line
-                            ))
-                            .w_full()
-                            .pl_4()
-                            .flex()
-                            .items_center()
-                            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
-                                let next = hovered.then(|| hover_key.clone());
-                                if view.hovered_line != next
-                                    && (*hovered || view.hovered_line.as_ref() == Some(&hover_key))
-                                {
-                                    view.hovered_line = next;
-                                    cx.notify();
-                                }
-                            }))
-                            .child(
-                                self.search_match(id, line.first, &matches[line.first], cx)
-                                    .flex_1()
-                                    .min_w_0(),
-                            )
-                            .when(hovered, |row| {
-                                row.child(
-                                    design::icon_button(
-                                        format!(
-                                            "workspace-match-dismiss-line-{id:?}-{group_index}-{}",
-                                            line.line
-                                        ),
-                                        Glyph::Close,
-                                        "Dismiss match",
-                                    )
-                                    .on_click(cx.listener(
-                                        move |view, _, _, cx| {
-                                            let (path, line) = key.clone();
-                                            view.search_groups.dismiss_line(path, line);
-                                            view.hovered_line = None;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            })
+                    })),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Content results grouped by file (legacy `SearchResultsTree`). Only the
+    /// rows in view are built.
+    fn content_results(
+        &self,
+        id: WorkspaceSearchId,
+        groups: Vec<search_groups::SearchGroup>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let mut rows = Vec::new();
+        for (at, group) in groups.iter().enumerate() {
+            rows.push((at, None));
+            if !group.collapsed {
+                rows.extend((0..group.lines.len()).map(|line| (at, Some(line))));
+            }
+        }
+        uniform_list(
+            "workspace-search-results",
+            rows.len(),
+            cx.processor(move |pane, range: std::ops::Range<usize>, _, cx| {
+                let matches = match &pane.snapshot.search {
+                    Some(search) if search.id == Some(id) => search.matches.as_slice(),
+                    _ => &[],
+                };
+                rows[range]
+                    .iter()
+                    .filter_map(|(at, line)| {
+                        let group = &groups[*at];
+                        Some(match line {
+                            None => pane.result_file(id, group, cx),
+                            Some(line) => {
+                                let line = &group.lines[*line];
+                                let result = matches.get(line.first)?;
+                                pane.result_line(id, &group.path, line, result, cx)
+                            }
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.results_scroll)
+        .flex_1()
+        .min_h_0()
+        .into_any_element()
+    }
+
+    /// The files to include and exclude, and Use ignore files.
+    fn search_details(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let globs = match &self.globs {
+            Some(globs) => globs.clone(),
+            None => {
+                let globs = [
+                    ("Include, such as src/**, *.ts", &self.options.includes),
+                    ("Exclude, such as *.lock, dist/**", &self.options.excludes),
+                ]
+                .map(|(hint, value)| {
+                    cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .placeholder(hint)
+                            .default_value(value.clone())
                     })
                 });
-                let hover_path = group.path.clone();
-                div()
-                    .id(format!("workspace-match-file-{id:?}-{group_index}"))
-                    .role(gpui_kit::Role::Group)
-                    .aria_label(search_groups::group_label(&path, group.count))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
-                        let next = hovered.then(|| hover_path.clone());
-                        if view.hovered_group != next
-                            && (*hovered || view.hovered_group.as_ref() == Some(&hover_path))
-                        {
-                            view.hovered_group = next;
-                            cx.notify();
-                        }
-                    }))
-                    .child(header)
-                    .children(lines.into_iter().flatten())
-                    .into_any_element()
-            })
-            .collect()
+                self._glob_events = globs
+                    .iter()
+                    .map(|input| {
+                        cx.subscribe(input, |view, _, event, cx| {
+                            if matches!(event, InputEvent::Change)
+                                && let Some([includes, excludes]) = &view.globs
+                            {
+                                view.options.includes = includes.read(cx).value().to_string();
+                                view.options.excludes = excludes.read(cx).value().to_string();
+                                view.search(cx);
+                            }
+                        })
+                    })
+                    .collect();
+                self.globs.insert(globs).clone()
+            }
+        };
+        let [includes, excludes] = &globs;
+        let allowed = self.snapshot.content_search_allowed;
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                Input::new(includes)
+                    .id("workspace-search-includes")
+                    .aria_label("files to include")
+                    .readonly(!allowed),
+            )
+            .child(
+                Input::new(excludes)
+                    .id("workspace-search-excludes")
+                    .aria_label("files to exclude")
+                    .readonly(!allowed),
+            )
+            .child(
+                Checkbox::new("workspace-search-use-ignore-files")
+                    .label("Use ignore files")
+                    .checked(!self.options.ignored_files)
+                    .disabled(!allowed)
+                    .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                        view.options.ignored_files = !checked;
+                        view.search(cx);
+                    })),
+            )
     }
 
     fn search_results(&self, search: &FilesSearchSnapshot, cx: &Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
+        let groups = self.search_groups.groups(&search.matches);
+        let found = search_groups::result_count(&groups, search.truncated);
         let rows: Vec<AnyElement> = match (search.mode, search.id) {
             (_, None) => Vec::new(),
-            (SearchMode::Content, Some(id)) => self.content_groups(search, id, cx),
+            (SearchMode::Content, Some(id)) => vec![self.content_results(id, groups, cx)],
             (SearchMode::Path, Some(id)) => search
                 .matches
                 .iter()
@@ -2975,6 +3158,8 @@ impl FilesPane {
             .or(search.error.as_ref())
         {
             Some(error.as_str())
+        } else if let Some(found) = &found {
+            Some(found.as_str())
         } else if search.pending {
             Some("Searching…")
         } else if search.truncated {
@@ -3004,17 +3189,27 @@ impl FilesPane {
             })
             .child(
                 div()
-                    .id("workspace-search-results")
+                    .id("workspace-search-rows")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .when(search.mode == SearchMode::Path, |rows| {
+                        rows.overflow_y_scroll().gap_1()
+                    })
                     .p_3()
                     .flex()
                     .flex_col()
-                    .gap_1()
                     .children(rows),
             )
     }
+}
+
+/// All rows of the content results have this height.
+fn result_row() -> Div {
+    div()
+        .w_full()
+        .h(design::ui_px(ROW_HEIGHT))
+        .flex()
+        .items_center()
 }
 
 fn page_group(page: u64) -> u64 {
@@ -3032,6 +3227,17 @@ impl Render for FilesPane {
             .as_ref()
             .map(|search| search.query.clone())
             .unwrap_or_default();
+        if self.query.is_none()
+            && let Some(search) = &self.snapshot.search
+            && search.mode == mode
+            && mode == SearchMode::Content
+        {
+            self.options = search.options.clone();
+            self.options_shown |= self.options.has_details();
+            self.globs = None;
+        }
+        let details = (mode == SearchMode::Content && self.options_shown)
+            .then(|| self.search_details(window, cx));
         let query = self.query.get_or_insert_with(|| {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
@@ -3098,6 +3304,20 @@ impl Render for FilesPane {
                                 }))
                         }))
                     })
+                    .when(mode == SearchMode::Content, |bar| {
+                        bar.child(
+                            design::icon_button(
+                                "workspace-search-details",
+                                Glyph::Settings2,
+                                "Toggle search details",
+                            )
+                            .selected(self.options_shown)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.options_shown = !view.options_shown;
+                                cx.notify();
+                            })),
+                        )
+                    })
                     .when(self.snapshot.search.is_some(), |bar| {
                         bar.child(
                             design::icon_button(
@@ -3118,7 +3338,8 @@ impl Render for FilesPane {
                                 },
                             )),
                         )
-                    }),
+                    })
+                    .children(details),
             )
             .when(
                 mode == SearchMode::Content && !self.snapshot.content_search_allowed,
@@ -3284,11 +3505,16 @@ fn search_snippet(content: &ContentMatch, highlight: gpui_kit::Hsla) -> gpui_kit
     )
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct SearchOptions {
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct SearchOptions {
     case_sensitive: bool,
     whole_word: bool,
     regex: bool,
+    /// Globs separated by commas, as typed.
+    includes: String,
+    excludes: String,
+    /// Searches what ignore files name too.
+    ignored_files: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -3327,7 +3553,7 @@ impl SearchOption {
 }
 
 impl SearchOptions {
-    fn get(self, option: SearchOption) -> bool {
+    fn get(&self, option: SearchOption) -> bool {
         match option {
             SearchOption::MatchCase => self.case_sensitive,
             SearchOption::WholeWord => self.whole_word,
@@ -3344,7 +3570,32 @@ impl SearchOptions {
         *flag = !*flag;
     }
 
-    fn apply(self, search: &mut Search) {
+    fn has_details(&self) -> bool {
+        self.ignored_files || !self.includes.is_empty() || !self.excludes.is_empty()
+    }
+
+    pub(super) fn of(search: &Search) -> Self {
+        Self {
+            case_sensitive: search.case_sensitive,
+            whole_word: search.whole_word,
+            regex: search.is_regex,
+            includes: search.includes.join(", "),
+            excludes: search.excludes.join(", "),
+            ignored_files: !search.respect_ignore,
+        }
+    }
+
+    fn apply(&self, search: &mut Search) {
+        let globs = |typed: &str| {
+            let globs = typed.split(',').map(str::trim);
+            globs
+                .filter(|glob| !glob.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        search.includes = globs(&self.includes);
+        search.excludes = globs(&self.excludes);
+        search.respect_ignore = !self.ignored_files;
         search.case_sensitive = self.case_sensitive;
         search.whole_word = self.whole_word;
         search.is_regex = self.regex;
@@ -3413,7 +3664,10 @@ fn search_request(
         query,
         mode,
         case_sensitive: false,
-        max_matches: MAX_SEARCH_MATCHES,
+        max_matches: match mode {
+            SearchMode::Path => MAX_SEARCH_MATCHES,
+            SearchMode::Content => MAX_STREAMED_MATCHES,
+        },
         scope: search_scope(directory).cloned(),
         excludes: Vec::new(),
         respect_ignore: true,
@@ -4004,7 +4258,7 @@ mod tests {
         assert_eq!(request.mode, SearchMode::Content);
         assert_eq!(request.query, " example ");
         assert!(request.respect_ignore);
-        assert_eq!(request.max_matches, MAX_SEARCH_MATCHES);
+        assert_eq!(request.max_matches, MAX_STREAMED_MATCHES);
         assert_eq!(
             search_request(
                 "example".into(),

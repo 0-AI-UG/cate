@@ -18,16 +18,23 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{
             Editor, EditorState, Escape as EscapeInput, Input, InputEditsEvent, InputEvent,
-            InputState, Position, Redo, Rope, RopeExt, Undo,
+            InputState, Position, Redo, Rope, RopeExt, TabSize, Undo,
         },
     },
     div,
     prelude::*,
     px,
 };
+use indentation::Indentation;
 use std::sync::Arc;
 
-actions!(cate_editor, [SaveFileAs, GoToLine]);
+mod comments;
+#[cfg(test)]
+mod find_test;
+mod indentation;
+mod language;
+
+actions!(cate_editor, [SaveFileAs, GoToLine, ToggleComment]);
 
 const EDITOR_CONTEXT: &str = "CateEditor";
 
@@ -35,11 +42,12 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys(save_key_bindings());
 }
 
-fn save_key_bindings() -> [KeyBinding; 2] {
+fn save_key_bindings() -> [KeyBinding; 3] {
     [
         KeyBinding::new("cmd-shift-s", SaveFileAs, Some(EDITOR_CONTEXT)),
         // Legacy Monaco's Go to Line/Column.
         KeyBinding::new("ctrl-g", GoToLine, Some(EDITOR_CONTEXT)),
+        KeyBinding::new("cmd-/", ToggleComment, Some(EDITOR_CONTEXT)),
     ]
 }
 
@@ -376,6 +384,9 @@ pub(super) struct EditorPane {
     last_save: Option<Arc<ObservedSave>>,
     revealed_generation: Option<u64>,
     return_focus: bool,
+    /// Shown instead of another file, for example after a click in the file
+    /// tree, which then keeps the keyboard.
+    replaces_file: bool,
     /// The Save As dialog's file name field while the dialog is open.
     save_as_path: Option<Entity<InputState>>,
     /// The field of a finished Save As, which may still have the keyboard.
@@ -391,6 +402,9 @@ struct EditorInput {
     state: Entity<EditorState>,
     committed: Rope,
     basis: Option<DraftBasis>,
+    indentation: Indentation,
+    /// The grammar that colors the text.
+    grammar: Option<&'static str>,
 }
 
 impl EditorPane {
@@ -408,6 +422,7 @@ impl EditorPane {
             last_save: None,
             revealed_generation: None,
             return_focus: false,
+            replaces_file: false,
             save_as_path: None,
             closed_save_as: None,
             go_to_line: None,
@@ -506,6 +521,10 @@ impl EditorPane {
                 .focus_handle(cx)
                 .contains_focused(window, cx)
         })
+    }
+
+    pub(super) fn replaces_file(&mut self) {
+        self.replaces_file = true;
     }
 
     pub(super) fn focus_after_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -889,6 +908,26 @@ impl EditorPane {
         }
     }
 
+    fn toggle_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(input), Some(path)) = (&self.input, &self.snapshot.path) else {
+            return;
+        };
+        let language = language::detect(&file_path_label(path));
+        input.state.update(cx, |state, cx| {
+            // Not from the panel's own fields, such as Find.
+            if !state.focus_handle(cx).is_focused(window) {
+                return;
+            }
+            let selections = state.selected_ranges();
+            let text = state.text().clone();
+            if let Some(change) =
+                comments::toggle_comment(&text, language, input.indentation, &selections)
+            {
+                state.apply_edits(&change.edits, &change.selections, window, cx);
+            }
+        });
+    }
+
     fn update_draft(&mut self, state: &Entity<EditorState>, text: &Rope, cx: &mut Context<Self>) {
         if !self.can_edit() {
             return;
@@ -934,9 +973,14 @@ impl EditorPane {
         let opened = self.input.is_none();
         if opened {
             // Like legacy Monaco, Find and Replace is the editor's own panel.
+            let indentation = Indentation::guess(&Rope::from(text.as_ref()));
             let state = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .searchable(true)
+                    .tab_size(TabSize {
+                        tab_size: indentation.size,
+                        hard_tabs: indentation.tabs,
+                    })
                     .default_value(text.to_string())
             });
             let committed = state.read(cx).text().clone();
@@ -952,9 +996,23 @@ impl EditorPane {
                 state,
                 committed,
                 basis: self.snapshot.draft_basis.clone(),
+                indentation,
+                grammar: None,
             });
         }
         let input = self.input.as_mut().expect("loaded file has editor state");
+        // Save As can turn the text into another language.
+        let grammar = self
+            .snapshot
+            .path
+            .as_ref()
+            .and_then(|path| language::detect(&file_path_label(path)).grammar);
+        if input.grammar != grammar {
+            input.grammar = grammar;
+            input.state.update(cx, |state, cx| {
+                state.set_highlighter(grammar.unwrap_or("text"), cx);
+            });
+        }
         // The finished Save As gives the keyboard back, unless it is elsewhere.
         let closed_save_as = self
             .closed_save_as
@@ -967,11 +1025,12 @@ impl EditorPane {
             self.revealed_generation = Some(self.snapshot.reveal_generation);
             let position = self.snapshot.initial_file_cursor();
             let editor = input.state.downgrade();
+            let replaces_file = self.replaces_file;
             window.on_next_frame(move |window, cx| {
                 let _ = editor.update(cx, |state, cx| {
                     if let Some(position) = position {
                         state.set_cursor_position(position, window, cx);
-                    } else if opened {
+                    } else if opened && (!replaces_file || window.focused(cx).is_none()) {
                         state.focus(window, cx);
                     }
                 });
@@ -1199,6 +1258,10 @@ impl Render for EditorPane {
             }))
             .on_action(cx.listener(|view, _: &GoToLine, window, cx| {
                 view.open_go_to_line(window, cx);
+                cx.stop_propagation();
+            }))
+            .on_action(cx.listener(|view, _: &ToggleComment, window, cx| {
+                view.toggle_comment(window, cx);
                 cx.stop_propagation();
             }))
             .relative()

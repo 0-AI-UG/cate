@@ -252,9 +252,10 @@ async fn direct_dotfiles_invalidate_the_root_while_nested_changes_reach_exact_wa
     fs::write(root.join(".env"), b"direct hidden file").unwrap();
     native_change(&mut outer_signals).await;
     assert!(outer.probe_watch(id(1)).unwrap());
-    let next = names(&list(&owner, &outer, 2, "."));
-    assert_eq!(next.len(), 4);
-    for entry in [".env", ".hidden", "node_modules", ".git"] {
-        assert!(next.contains(&native(entry)), "root omitted {entry}");
-    }
+    // Opened by their own path, `node_modules` and `.git` list and watch; the
+    // root does not show them.
+    assert_eq!(
+        names(&list(&owner, &outer, 2, ".")),
+        [native(".hidden"), native(".env")]
+    );
 }

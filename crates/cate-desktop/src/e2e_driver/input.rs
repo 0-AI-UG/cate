@@ -265,7 +265,9 @@ pub(super) fn key(chord: &str) -> Result<(), String> {
         .or_else(|| {
             let mut characters = rest.chars();
             let key = characters.next().filter(|_| characters.next().is_none())?;
-            key_for(key).map(|(code, _)| (code, 0))
+            // With the Shift that types the key here: `/` is Shift-7 on a
+            // German keyboard.
+            key_for(key)
         })
         .ok_or_else(|| format!("no key for {chord} on this keyboard layout"))?;
     press(|down| keyboard_event(code, flags | extra, down))

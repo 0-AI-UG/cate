@@ -660,8 +660,8 @@ async fn starting_a_second_search_discards_visible_rows_and_marks_it_pending() {
 
 #[tokio::test]
 async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
-    let names = (0..20)
-        .map(|index| format!("match-{index:02}.txt"))
+    let names = (0..300)
+        .map(|index| format!("match-{index:03}.txt"))
         .collect::<Vec<_>>();
     let entries = names
         .iter()
@@ -676,7 +676,7 @@ async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
             query: "match-".into(),
             mode: SearchMode::Path,
             case_sensitive: true,
-            max_matches: 32,
+            max_matches: 400,
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
@@ -723,7 +723,7 @@ async fn search_pages_append_new_files_and_preserve_the_visible_prefix() {
 async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
     let repeated_path = FilePath::UnixBytes(b"repeated.txt".to_vec());
     let unique_path = FilePath::UnixBytes(b"unique.txt".to_vec());
-    let repeated = "prefix needle\n".repeat(16);
+    let repeated = "prefix needle\n".repeat(300);
     let workspace = Workspace::start(&[
         ("repeated.txt", repeated.as_bytes()),
         ("unique.txt", b"needle\n"),
@@ -737,7 +737,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
             query: "needle".into(),
             mode: SearchMode::Content,
             case_sensitive: true,
-            max_matches: 32,
+            max_matches: 400,
             scope: None,
             excludes: Vec::new(),
             respect_ignore: true,
@@ -779,7 +779,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
         .filter(|item| item.path == repeated_path)
         .collect::<Vec<_>>();
     assert_eq!(retained.first(), Some(&original));
-    assert_eq!(retained.len(), 16);
+    assert_eq!(retained.len(), 300);
 
     let groups = SearchDismissals::<()>::default().groups(&finished.matches);
     assert_eq!(groups.len(), 2);
@@ -791,7 +791,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
         .iter()
         .find(|group| group.path == unique_path)
         .unwrap();
-    assert_eq!((repeated.count, unique.count), (16, 1));
+    assert_eq!((repeated.count, unique.count), (300, 1));
     assert_eq!(unique.lines.len(), 1);
     assert_eq!(unique.lines[0].line, 1);
     assert_eq!(
@@ -800,7 +800,7 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
             .iter()
             .map(|line| line.line)
             .collect::<Vec<_>>(),
-        (1..=16).collect::<Vec<_>>()
+        (1..=300).collect::<Vec<_>>()
     );
     for line in &repeated.lines {
         let hit = &finished.matches[line.first];
@@ -852,7 +852,6 @@ async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-paste-same-workspace-free-name"]
 async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
     let workspace = Workspace::start(&[("a.ts", b"original")]).await;
     let (mut client, mut files) = workspace.open(false).await;
@@ -884,7 +883,7 @@ async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
                 &owner,
                 file("."),
                 page,
-                clipboard.revision,
+                Some(clipboard.revision),
                 &mut clipboard,
             )
             .await
@@ -1342,6 +1341,7 @@ async fn cross_workspace_drag_copies_once_without_changing_the_clipboard_or_sour
     partly.0.send_replace(DragCapture::Ready(CopiedFiles {
         workspace: source_workspace.clone(),
         epoch: source_files.epoch.clone().unwrap(),
+        entries: Vec::new(),
         files: ["first.txt", "drag.bin", "last.txt"]
             .map(|file| (name(file), b"new".to_vec()))
             .into(),
@@ -1430,7 +1430,7 @@ async fn workspace_copy_preserves_nested_and_empty_folders_with_binary_bytes() {
                 &target_workspace,
                 file("."),
                 target_page,
-                clipboard.revision,
+                Some(clipboard.revision),
                 &mut clipboard,
             )
             .await
@@ -1522,7 +1522,7 @@ async fn unavailable_source_cannot_publish_a_copy_in_another_workspace() {
             &target_owner,
             file("."),
             destination_page,
-            clipboard.revision,
+            Some(clipboard.revision),
             &mut clipboard,
         )
         .await
@@ -1573,6 +1573,7 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
         clipboard.copied = Some(CopiedFiles {
             workspace: source_owner,
             epoch,
+            entries: Vec::new(),
             files: captured_refs,
         });
         files
@@ -1581,7 +1582,7 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
                 &target_owner,
                 file("."),
                 page,
-                1,
+                Some(1),
                 &mut clipboard,
             )
             .await
@@ -1615,7 +1616,6 @@ async fn pasting_same_named_references_keeps_a_distinct_copy_of_each_file() {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-copy-paste-into-folder-in-same-workspace"]
 async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_source() {
     let workspace = Workspace::start(&[("a.ts", b"copy"), ("dir/keep.txt", b"keep")]).await;
     let (mut client, mut files) = workspace.open(false).await;
@@ -1665,7 +1665,7 @@ async fn same_workspace_clipboard_copies_to_the_open_folder_without_moving_sourc
                 &owner,
                 directory,
                 target.page.as_ref().unwrap(),
-                clipboard.revision,
+                Some(clipboard.revision),
                 &mut clipboard,
             )
             .await

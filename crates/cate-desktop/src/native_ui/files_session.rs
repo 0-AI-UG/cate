@@ -8,8 +8,8 @@ use super::{
     file_drop,
     file_export::{self, ExportFile},
     files::{
-        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, below, parent_folder,
-        search_scope,
+        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, SearchOptions, below,
+        parent_folder, search_scope,
     },
     worker::BrowserCanvasDemand,
 };
@@ -27,7 +27,7 @@ use cate_model::{EpochId, MAX_BROWSER_VIEWPORT_SIDE, PanelId};
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::{
-        CreateEntryRequest, FileEntryKind, FileHandoff, FilePath, FileSourcePage,
+        CopyEntryRequest, CreateEntryRequest, FileEntryKind, FileHandoff, FilePath, FileSourcePage,
         MAX_FILE_READ_BYTES, MoveEntryRequest, RemoveEntryRequest, RenameEntryRequest,
         search::{Search, SearchMatch, SearchMode},
         text as wire,
@@ -146,11 +146,13 @@ pub(super) struct FileClipboard {
     copied: Option<CopiedFiles>,
 }
 
-/// Legacy "Copy" / "Copy N Items": the files' names and bytes, captured
-/// from one listed folder, pasted in order into another workspace.
+/// Legacy "Copy" / "Copy N Items". Its own workspace copies the `entries` by
+/// path. Another one gets the names and bytes of `files`, which are captured
+/// from one listed folder; folders and large files are not in it.
 struct CopiedFiles {
     workspace: DesktopWorkspace,
     epoch: EpochId,
+    entries: Vec<FilePath>,
     files: Vec<(FilePath, Vec<u8>)>,
 }
 
@@ -218,8 +220,17 @@ impl FileClipboard {
         epoch: Option<&EpochId>,
     ) -> Option<&CopiedFiles> {
         self.copied.as_ref().filter(|file| {
-            file.workspace != *workspace && epoch.is_some_and(|epoch| *epoch != file.epoch)
+            file.workspace == *workspace
+                || !file.files.is_empty() && epoch.is_some_and(|epoch| *epoch != file.epoch)
         })
+    }
+
+    /// Adds entries of other folders to the last copy.
+    pub fn include(&mut self, entries: Vec<FilePath>) {
+        if let Some(copied) = self.copied.as_mut().filter(|_| !entries.is_empty()) {
+            copied.entries.extend(entries);
+            copied.files.clear();
+        }
     }
 }
 
@@ -593,6 +604,30 @@ impl FilesSession {
         }
     }
 
+    /// Shows another file at the 1-based `line`. The tree and its search stay
+    /// as they are. False while the Editor cannot leave the file it has;
+    /// `given_up` is the revision of its text the person chose to lose.
+    pub fn change_file(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        path: FilePath,
+        line: Option<u32>,
+        given_up: Option<u64>,
+        editor_generation: &mut u64,
+    ) -> bool {
+        let lost = given_up.is_some() && given_up == self.editor_undelivered();
+        if !lost && !self.can_leave_editor() {
+            return false;
+        }
+        self.leave_file(client);
+        if line.is_some() {
+            self.open_canvas_at(client, path, line, editor_generation);
+        } else {
+            self.open_canvas(client, Some(path), editor_generation);
+        }
+        true
+    }
+
     pub fn open_handoff(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -710,6 +745,11 @@ impl FilesSession {
         if !self.can_leave_editor() {
             return false;
         }
+        self.leave_file(client);
+        true
+    }
+
+    fn leave_file(&mut self, client: &mut LocalReconnectSession) {
         self.retire_export(client);
         if let Some((_, editor)) = self.editor.take() {
             client.stop_editor_watch(self.view);
@@ -729,7 +769,6 @@ impl FilesSession {
             self.preview.retire(client, self.view);
         }
         self.pdf = None;
-        true
     }
 
     pub fn editor_action(
@@ -994,15 +1033,19 @@ impl FilesSession {
                 != available.map(|_| clipboard.revision)
             {
                 Arc::make_mut(browser).paste_file = available.map(|copied| {
-                    let names = copied.files.iter().map(|(name, _)| name.clone());
-                    (clipboard.revision, names.collect())
+                    let names = if copied.workspace == *workspace {
+                        copied.entries.clone()
+                    } else {
+                        copied.files.iter().map(|(name, _)| name.clone()).collect()
+                    };
+                    (clipboard.revision, names)
                 });
             }
         }
     }
 
-    /// Captures the named files of one listed folder; the clipboard takes
-    /// them only when every capture succeeded.
+    /// Puts the named files and folders of one listed folder on the clipboard,
+    /// with the files' bytes when every one of them can be captured.
     pub async fn copy_files(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -1012,16 +1055,41 @@ impl FilesSession {
         page: &Arc<ListedDirectory>,
         clipboard: &mut FileClipboard,
     ) {
-        let Some(revision) = clipboard.revision.checked_add(1) else {
+        let entries: Option<Vec<_>> = names
+            .iter()
+            .filter(|name| {
+                page.entries.iter().any(|entry| {
+                    &entry.name == *name
+                        && matches!(entry.kind, FileEntryKind::File | FileEntryKind::Directory)
+                })
+            })
+            .map(|name| parent.join_name(name))
+            .collect();
+        let (Some(revision), Some(entries), Some(epoch)) =
+            (clipboard.revision.checked_add(1), entries, &self.epoch)
+        else {
             return;
         };
-        if let Some(copied) = self
-            .capture_files(client, workspace, parent, names, page, true)
-            .await
+        if entries.is_empty()
+            || entries.len() != names.len()
+            || connected_epoch(client) != Some(epoch)
         {
-            clipboard.revision = revision;
-            clipboard.copied = Some(copied);
+            return;
         }
+        let epoch = epoch.clone();
+        let captured = self
+            .capture_files(client, workspace, parent, names, page)
+            .await;
+        if connected_epoch(client) != Some(&epoch) {
+            return;
+        }
+        clipboard.revision = revision;
+        clipboard.copied = Some(captured.unwrap_or_else(|| CopiedFiles {
+            workspace: workspace.clone(),
+            epoch,
+            entries,
+            files: Vec::new(),
+        }));
     }
 
     async fn capture_files(
@@ -1031,7 +1099,6 @@ impl FilesSession {
         parent: &FilePath,
         names: Vec<FilePath>,
         page: &Arc<ListedDirectory>,
-        report_error: bool,
     ) -> Option<CopiedFiles> {
         if names.is_empty()
             || names.len() > file_drop::MAX_DROP_FILES
@@ -1045,53 +1112,50 @@ impl FilesSession {
             return None;
         }
         let epoch = self.epoch.clone()?;
+        let mut entries = Vec::with_capacity(names.len());
         let mut files = Vec::with_capacity(names.len());
         for name in names {
             let path = parent.join_name(&name)?;
-            let result = client
-                .capture_listed_workspace_file(path, source_page(page))
-                .await;
+            let bytes = client
+                .capture_listed_workspace_file(path.clone(), source_page(page))
+                .await
+                .ok()?;
             if !self.allows_transfer(client, parent, page) {
                 return None;
             }
-            match result {
-                Ok(bytes) => files.push((name, bytes)),
-                Err(error) => {
-                    if report_error && let Some(browser) = &mut self.browser {
-                        Arc::make_mut(browser).entry_error = Some(entry_action_error(
-                            error,
-                            "Could not copy the file. Refresh the listing and try again.",
-                        ));
-                    }
-                    return None;
-                }
-            }
-        }
-        if report_error && let Some(browser) = &mut self.browser {
-            Arc::make_mut(browser).entry_error = None;
+            entries.push(path);
+            files.push((name, bytes));
         }
         Some(CopiedFiles {
             workspace: workspace.clone(),
             epoch,
+            entries,
             files,
         })
     }
 
-    /// Pastes the copied files in order and stops at the first refusal;
-    /// pasted files leave the clipboard. Answers which files are missing.
+    /// Pastes the copied files in order and stops at the first refusal. Files
+    /// pasted into another workspace leave the clipboard. Answers which files
+    /// are missing.
     pub async fn paste_files(
         &mut self,
         client: &mut LocalReconnectSession,
         workspace: &DesktopWorkspace,
         parent: FilePath,
         page: &Arc<ListedDirectory>,
-        revision: u64,
+        revision: Option<u64>,
         clipboard: &mut FileClipboard,
     ) -> Option<String> {
-        if !self.allows_transfer_into(client, &parent, page) || clipboard.revision != revision {
+        if revision.is_some_and(|revision| revision != clipboard.revision) {
             return None;
         }
         let copied = clipboard.available_in(workspace, self.epoch.as_ref())?;
+        if copied.workspace == *workspace {
+            return self.copy_entries(client, parent, &copied.entries).await;
+        }
+        if !self.allows_transfer_into(client, &parent, page) {
+            return None;
+        }
         let (pasted, missing) = self
             .import_copied_files(
                 client,
@@ -1114,6 +1178,48 @@ impl FilesSession {
         missing
     }
 
+    /// Copies `entries` of this workspace into `folder`, which the tree shows,
+    /// each under a free name. Answers which are missing.
+    async fn copy_entries(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        folder: FilePath,
+        entries: &[FilePath],
+    ) -> Option<String> {
+        let shown = self.browser.as_ref().is_some_and(|browser| {
+            browser.folder_page(&folder).is_some()
+                || browser
+                    .entry_parent(&folder, FileEntryKind::Directory)
+                    .is_some()
+        });
+        if !shown || self.epoch.is_none() || connected_epoch(client) != self.epoch.as_ref() {
+            return None;
+        }
+        let mut missing = None;
+        for (index, source) in entries.iter().enumerate() {
+            let request = CopyEntryRequest {
+                source: source.clone(),
+                folder: folder.clone(),
+            };
+            if let Err(error) = client.copy_workspace_entry(&request).await {
+                let names: Vec<_> = entries[index..]
+                    .iter()
+                    .map(super::repository::file_path_label)
+                    .collect();
+                let reason = entry_action_error(
+                    error,
+                    "Could not confirm the paste. Check the refreshed listing before trying again.",
+                );
+                missing = Some(missing_files(&names, entries.len(), &reason));
+                break;
+            }
+        }
+        if connected_epoch(client) == self.epoch.as_ref() {
+            self.refresh_listing(client);
+        }
+        missing
+    }
+
     pub async fn capture_drag(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -1124,7 +1230,7 @@ impl FilesSession {
         transfer: FilesDragTransfer,
     ) {
         let captured = self
-            .capture_files(client, workspace, parent, names, page, false)
+            .capture_files(client, workspace, parent, names, page)
             .await;
         transfer.0.send_if_modified(|state| {
             if matches!(state, DragCapture::Pending) {
@@ -1348,10 +1454,11 @@ impl FilesSession {
                 }
             }
             FilesAction::Search(request)
-                if request.scope.as_ref() == search_scope(&browser.directory) =>
+                if request.scope.as_ref() == search_scope(&browser.root) =>
             {
                 let mode = request.mode;
                 let query = request.query.clone();
+                let options = SearchOptions::of(&request);
                 if mode == SearchMode::Content && !trusted(client) {
                     client.cancel_workspace_search(self.view);
                     self.search = None;
@@ -1362,7 +1469,6 @@ impl FilesSession {
                 self.saved_search = browser
                     .root_path
                     .clone()
-                    .filter(|_| request.scope.as_ref() == search_scope(&browser.root))
                     .map(|root| (root, request.clone()));
                 let (id, error) = match client.start_workspace_search(self.view, request) {
                     Ok(id) => (Some(id), None),
@@ -1374,6 +1480,7 @@ impl FilesSession {
                 self.search = id;
                 browser.search = Some(FilesSearchSnapshot {
                     query,
+                    options,
                     ..FilesSearchSnapshot::new(mode, id, error)
                 });
                 self.retire_export(client);
@@ -2337,6 +2444,7 @@ mod tests {
                 id: Some(current),
                 mode: SearchMode::Path,
                 query: String::new(),
+                options: SearchOptions::default(),
                 matches: vec![SearchMatch {
                     path: path.clone(),
                     kind: FileEntryKind::File,
@@ -2664,6 +2772,7 @@ mod tests {
                     id: Some(search),
                     mode: SearchMode::Path,
                     query: String::new(),
+                    options: SearchOptions::default(),
                     matches: vec![SearchMatch {
                         path: path.clone(),
                         kind: FileEntryKind::File,

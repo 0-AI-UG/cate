@@ -1167,6 +1167,15 @@ impl LocalReconnectSession {
         }
         Ok(actual)
     }
+    /// Copies one entry inside the workspace; answers the free path it took.
+    pub async fn copy_workspace_entry(
+        &mut self,
+        request: &cate_protocol::file_rpc::CopyEntryRequest,
+    ) -> Result<cate_protocol::file_rpc::FilePath, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::file_rpc::CopyEntry>(request)
+            .await
+    }
     pub async fn search_workspace_files(
         &mut self,
         request: &cate_protocol::file_rpc::search::Search,

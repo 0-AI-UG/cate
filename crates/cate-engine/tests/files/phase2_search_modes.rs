@@ -1,7 +1,7 @@
 use super::*;
 use cate_protocol::{
     RpcError,
-    file_rpc::search::{Poll, Search, SearchMatch, SearchMode, Start},
+    file_rpc::search::{MAX_STREAMED_MATCHES, Poll, Search, SearchMatch, SearchMode, Start},
     trust_rpc::TrustChange,
 };
 use serde_json::{Value, json};
@@ -79,7 +79,7 @@ async fn content_search(
             Reply::Error(error) => return Err(error),
         };
         assert_eq!(batch.search, id);
-        assert!(!batch.truncated);
+        assert!(!batch.truncated || batch.next == MAX_STREAMED_MATCHES);
         after = batch.next;
         rows.extend(batch.matches);
         if batch.done {
@@ -199,5 +199,44 @@ fn live_content_search_include_glob_keeps_only_tsx_results() {
             paths(included.expect("content search with an include glob was rejected")),
             [tsx].into()
         );
+    });
+}
+
+#[test]
+fn live_content_search_streams_two_thousand_matches_and_stops() {
+    run(async {
+        let (_fixture, config) = config();
+        let root = config.runtime.workspace();
+        // Beyond one file's and one batch's earlier limits.
+        let line = format!("useState {}\n", "x".repeat(600));
+        fs::write(root.join("long.ts"), line.repeat(1500)).unwrap();
+        fs::write(root.join("short.ts"), "useState\n".repeat(1500)).unwrap();
+        let (stop, task) = serve(trusted_search_runtime(&config).await);
+        let mut peer = Peer::open(&config, Some(96), false).await;
+        let rows = content_search(
+            &mut peer,
+            1,
+            "useState",
+            Some(("maxMatches", json!(MAX_STREAMED_MATCHES))),
+        )
+        .await
+        .unwrap();
+        drop(peer);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+
+        assert_eq!(rows.len(), usize::from(MAX_STREAMED_MATCHES));
+        let lines = |file: &[u8]| {
+            let path = FilePath::UnixBytes(file.to_vec());
+            rows.iter()
+                .filter(|row| row.path == path)
+                .map(|row| row.content.as_ref().unwrap().line)
+                .collect::<Vec<_>>()
+        };
+        let (long, short) = (lines(b"long.ts"), lines(b"short.ts"));
+        assert_eq!(long.len() + short.len(), rows.len());
+        for lines in [long, short] {
+            assert!(lines.iter().copied().eq(1..=lines.len() as u32));
+        }
     });
 }

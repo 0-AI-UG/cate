@@ -67,6 +67,16 @@ the Markdown view.
 highlights the selected palette row with a background and an inset ring
 (drawn over the row, so it takes no layout space) instead of the theme
 accent, keeping the row's text color.
+`gpui-find-options.patch` adds whole words and regular expressions to the
+editor's Find, with their captures in Replace, and names the switches for
+accessibility. A regular expression stays on its line, as in Monaco.
+`gpui-editor-edits.patch` lets the application read every selection of an
+editor and apply its own edits as one undo step, which Cate uses to toggle
+comments.
+`gpui-incremental-syntect.patch` colors an editor's text in the background and
+resumes at the edited lines. Upstream parses up to 64 KB again on the thread
+that draws, for every key. It also colors the keys of JSON apart from its
+strings.
 `gpui-macos-should-quit.patch` adds `App::on_should_quit` and a defaulted
 `Platform::on_should_quit` hook. The macOS delegate answers
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple

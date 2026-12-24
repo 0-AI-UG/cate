@@ -1,4 +1,4 @@
-use super::{error, output, read_error};
+use super::{error, order, output, read_error};
 use crate::text_buffers::RelocationSource;
 use crate::workspace::{DirectoryEvents, FileOwner};
 use cate_foundation::{DirectoryEntryKind, DirectoryListing, DirectoryObservation, sha256_reader};
@@ -364,7 +364,7 @@ impl Listings {
                 );
             }
             candidate = Some(match owner.list(request.path.clone()) {
-                Ok(cursor) => cursor,
+                Ok(cursor) => cursor.in_order(order::TREE),
                 Err(failure) => return (read_error(failure), true),
             });
             page_number = 1;
