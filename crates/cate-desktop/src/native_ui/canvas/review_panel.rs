@@ -314,7 +314,7 @@ impl WorkspaceCanvas {
         }
     }
 
-    pub(in crate::native_ui) fn review_action(&mut self, panel: PanelId, action: ReviewAction) {
+    pub(in crate::native_ui) fn review_action(&self, panel: PanelId, action: ReviewAction) {
         let _ = self.requests.try_send(Request::Review {
             folder: self.folder.clone(),
             panel,
@@ -382,13 +382,13 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    fn review_layout(&self, operation: Operation) -> bool {
+    pub(super) fn review_layout(&self, operations: Vec<Operation>) -> bool {
         self.review.layout_editable
             && self
                 .requests
                 .try_send(Request::ReviewLayout {
                     folder: self.folder.clone(),
-                    operation: Box::new(operation),
+                    operations,
                 })
                 .is_ok()
     }
@@ -399,7 +399,7 @@ impl WorkspaceCanvas {
             && self.create_panel(
                 &REVIEW_DEFINITION,
                 Default::default(),
-                Self::review_layout,
+                |view, operation| view.review_layout(vec![operation]),
                 window,
                 cx,
             )

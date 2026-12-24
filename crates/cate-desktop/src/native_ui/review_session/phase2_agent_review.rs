@@ -195,14 +195,14 @@ async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
     observe_sequence(&mut client, next).await;
     let mut review = ReviewSessions::default();
     settle_review(&mut review, &mut client, &panel, populated).await;
-    let sources = &review.screen().panel(&panel).unwrap().sources;
-    assert!(sources.iter().all(|row| row.panel != source_panel));
     let source = source_panel.clone();
-    review.act(
-        &mut client,
-        &panel,
-        ReviewAction::Source(Some(source.clone())),
-    );
+    client
+        .submit(Batch {
+            operations: retarget(&panel, Some(worktree.clone()), source.clone()),
+            discard: Default::default(),
+        })
+        .unwrap();
+    observe_sequence(&mut client, next + 1).await;
     settle_review(&mut review, &mut client, &panel, |screen| {
         screen.loaded && screen.source.as_ref() == Some(&source) && screen.shown().next().is_none()
     })
@@ -227,7 +227,6 @@ async fn retargeting_review_uses_the_selected_terminals_linked_checkout() {
 }
 
 #[tokio::test]
-#[ignore = "gap: native-review-source-not-restored-after-relaunch"]
 async fn relaunched_desktop_review_preserves_the_original_agent_session_filter() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
@@ -258,6 +257,8 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
                 file.changed.path != cate_protocol::file_rpc::FilePath::Utf8("unreported.ts".into())
             })
     );
+    let next = client.session().core().projection().unwrap();
+    let next = next.confirmed().sequence + 1;
     review.act(
         &mut client,
         &panel,
@@ -271,6 +272,7 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
         review.screen().panel(&panel).unwrap().source.as_ref(),
         Some(&selected.source.panel)
     );
+    observe_sequence(&mut client, next).await;
     client.stop();
     stop_engine(runtime).await;
 

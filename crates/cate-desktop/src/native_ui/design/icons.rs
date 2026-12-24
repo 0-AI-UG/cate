@@ -497,6 +497,7 @@ glyphs! {
     Globe => "globe",
     House => "house",
     Inbox => "inbox",
+    Crosshair => "crosshair",
     Info => "info",
     Laptop => "laptop",
     LayoutDashboard => "layout-dashboard",

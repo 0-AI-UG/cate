@@ -126,6 +126,13 @@ pub enum Operation {
         id: PanelId,
         mode: crate::relations::RelationContextMode,
     },
+    /// Pick the terminal whose edits a Review panel shows in `worktree`, or
+    /// all of them.
+    SetReviewSource {
+        id: PanelId,
+        worktree: Option<WorktreeId>,
+        source: Option<PanelId>,
+    },
     SetNodeRect {
         canvas: CanvasId,
         node: NodeId,
@@ -589,6 +596,30 @@ impl Document {
                         panel.fields.insert(field.into(), mode.as_str().into());
                     }
                 }
+            }
+            Operation::SetReviewSource {
+                id,
+                worktree,
+                source,
+            } => {
+                let worktrees = &self.worktrees;
+                if worktree
+                    .as_ref()
+                    .is_some_and(|worktree| !worktrees.contains_key(worktree))
+                {
+                    return Err(gone("worktree does not exist"));
+                }
+                let panel = self
+                    .panels
+                    .get_mut(id)
+                    .ok_or(gone("panel does not exist"))?;
+                if panel.kind != crate::PanelKind::Review {
+                    return Err(invalid("only a Review panel has a source"));
+                }
+                crate::review::retain_sources(&mut panel.fields, |known| {
+                    worktrees.keys().any(|worktree| worktree.as_str() == known)
+                });
+                crate::review::set_source(&mut panel.fields, worktree.as_ref(), source.as_ref());
             }
             Operation::SetNodeRect { canvas, node, rect } => {
                 self.canvases

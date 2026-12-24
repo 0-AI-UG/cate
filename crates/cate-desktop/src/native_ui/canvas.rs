@@ -141,11 +141,6 @@ pub(super) struct WorkspaceCanvas {
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
-    /// The agent session a Review panel filters to once it lists it; the
-    /// panel is unknown while a new Review panel is still being created.
-    pending_review_source: Option<(Option<PanelId>, cate_protocol::terminal_rpc::SessionId)>,
-    /// Fails `pending_review_source` if Review never lists the session.
-    pending_review_deadline: Option<gpui_kit::Task<()>>,
     /// The terminal whose connected context is previewed.
     agent_context_preview: Option<PanelId>,
     /// The terminal whose agent changes Review never opened.
@@ -278,8 +273,6 @@ impl WorkspaceCanvas {
             relations_enabled: true,
             wallpaper: None,
             placement_picker: true,
-            pending_review_source: None,
-            pending_review_deadline: None,
             agent_context_preview: None,
             agent_changes_failed: None,
             agents: Arc::default(),
@@ -1395,7 +1388,6 @@ impl WorkspaceCanvas {
             self.focus.focus(window, cx);
         }
         self.refresh_flyouts(window, cx);
-        self.apply_pending_review_source();
         self.apply_terminal_open_focus(window, cx);
         self.apply_file_open(window, cx);
         self.apply_pull_request_panels(window, cx);

@@ -1,5 +1,5 @@
 use super::{
-    DiffState, ReviewAction, ReviewScreen, ReviewSession, ReviewSource, RowKey,
+    DiffState, ReviewAction, ReviewScreen, ReviewSession, RowKey,
     phase2_shared_review::{observe_sequence, open, start_engine, stop_engine, workspace},
 };
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
@@ -243,7 +243,7 @@ fn review_page_navigation_switches_to_disjoint_bounded_rows_from_the_captured_di
 }
 
 #[test]
-fn review_can_request_a_terminal_source_without_recorded_edits() {
+fn review_can_show_a_terminal_source_without_recorded_edits() {
     let (review, mut client, mut session, record) = review();
     let source = SessionId {
         panel: PanelId::new("working-without-edits").unwrap(),
@@ -256,16 +256,7 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
             .iter()
             .all(|edit| edit.source != source)
     );
-    session.screen.sources = Arc::new(vec![ReviewSource {
-        panel: source.panel.clone(),
-        label: "Working without edits".into(),
-    }]);
-
-    session.act(
-        &mut client,
-        &review,
-        ReviewAction::Source(Some(source.panel.clone())),
-    );
+    session.show_source(&mut client, &review, Some(source.panel.clone()));
     assert_eq!(session.screen.source, Some(source.panel.clone()));
     // The whole history is here: picking a terminal reads nothing.
     assert!(!session.screen.loading);

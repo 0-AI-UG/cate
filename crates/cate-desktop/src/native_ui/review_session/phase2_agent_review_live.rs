@@ -68,24 +68,8 @@ async fn select_live_review_source(
     client: &mut LocalReconnectSession,
     panel: &PanelId,
 ) -> PanelId {
-    settle_review(review, client, panel, |screen| {
-        screen
-            .sources
-            .iter()
-            .any(|source| source.panel.as_str() == "empty")
-    })
-    .await;
-    eprintln!("Review loaded the live fixture source");
-    let source = review
-        .screen()
-        .panel(panel)
-        .unwrap()
-        .sources
-        .iter()
-        .find(|source| source.panel.as_str() == "empty")
-        .unwrap()
-        .panel
-        .clone();
+    settle_review(review, client, panel, |screen| screen.loaded).await;
+    let source = PanelId::new("empty").unwrap();
     review.act(client, panel, ReviewAction::Source(Some(source.clone())));
     settle_review(review, client, panel, |screen| {
         screen.source.as_ref() == Some(&source) && screen.shown().next().is_none()
@@ -433,12 +417,6 @@ async fn native_review_loads_an_authenticated_thousand_row_diff_in_bounded_displ
     .await;
     let screen = review.screen().panel(&panel).unwrap();
     assert!(!screen.shown().any(|record| record.id == id));
-    assert!(
-        screen
-            .sources
-            .iter()
-            .any(|source| source.panel.as_str() == "empty")
-    );
     client.stop();
     stop_engine(runtime).await;
 }

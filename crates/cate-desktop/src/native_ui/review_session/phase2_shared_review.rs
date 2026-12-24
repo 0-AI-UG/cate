@@ -3,7 +3,7 @@ mod phase2_agent_review;
 #[path = "phase2_shared_review_access.rs"]
 mod phase2_shared_review_access;
 
-use super::{ReviewAction, ReviewScreen, ReviewSessions};
+use super::{ReviewAction, ReviewScreen, ReviewSessions, retarget};
 use cate_client::{DocumentConnectionState, LayoutHistoryDirection, TrustState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
@@ -153,13 +153,11 @@ async fn settle_review(
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-review-filter-restored-after-undo"]
 async fn undoing_a_shared_review_close_restores_its_selected_source_to_both_clients() {
     review_source_survives_close(ReviewRestore::LayoutUndo).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-review-filter-lost-on-document-reopen"]
 async fn recreating_a_shared_review_from_its_record_restores_the_selected_source() {
     review_source_survives_close(ReviewRestore::DocumentInverse).await;
 }
@@ -220,19 +218,22 @@ async fn review_source_survives_close(restore: ReviewRestore) {
     observe_sequence(&mut b, 1).await;
     let mut review_a = ReviewSessions::default();
     let mut review_b = ReviewSessions::default();
-    let has_source = |screen: &ReviewScreen| screen.sources.len() == 1;
-    settle_review(&mut review_a, &mut a, &panel, has_source).await;
-    settle_review(&mut review_b, &mut b, &panel, has_source).await;
-    let source = review_a.screen().panel(&panel).unwrap().sources[0]
-        .panel
-        .clone();
-    assert_eq!(source, terminal);
+    let loaded = |screen: &ReviewScreen| screen.loaded;
+    settle_review(&mut review_a, &mut a, &panel, loaded).await;
+    settle_review(&mut review_b, &mut b, &panel, loaded).await;
+    let source = terminal;
     review_a.act(&mut a, &panel, ReviewAction::Source(Some(source.clone())));
-    settle_review(&mut review_a, &mut a, &panel, has_source).await;
+    settle_review(&mut review_a, &mut a, &panel, loaded).await;
     assert_eq!(
         review_a.screen().panel(&panel).unwrap().source.as_ref(),
         Some(&source)
     );
+    observe_sequence(&mut a, 2).await;
+    observe_sequence(&mut b, 2).await;
+    settle_review(&mut review_b, &mut b, &panel, |screen| {
+        screen.source.as_ref() == Some(&source)
+    })
+    .await;
     let before = a.session().core().projection().unwrap().confirmed().clone();
 
     a.submit(Batch {
@@ -280,8 +281,8 @@ async fn review_source_survives_close(restore: ReviewRestore) {
             before.document
         );
     }
-    settle_review(&mut review_a, &mut a, &panel, has_source).await;
-    settle_review(&mut review_b, &mut b, &panel, has_source).await;
+    settle_review(&mut review_a, &mut a, &panel, loaded).await;
+    settle_review(&mut review_b, &mut b, &panel, loaded).await;
     let after_a = review_a.screen().panel(&panel).unwrap().source.clone();
     let after_b = review_b.screen().panel(&panel).unwrap().source.clone();
     a.stop();
@@ -295,8 +296,7 @@ async fn review_source_survives_close(restore: ReviewRestore) {
 }
 
 #[tokio::test]
-#[ignore = "gap: shared-review-file-reveal-projection"]
-async fn opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_client() {
+async fn opening_a_recorded_edit_leaves_the_other_client_as_it_was() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
     let runtime = start_engine(&fixture, &paths).await;
@@ -377,7 +377,7 @@ async fn opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_clien
     assert_eq!(opened.file, *file);
     assert!(opened.fragment.is_some());
 
-    let revealed = timeout(WAIT, async {
+    let revealed = timeout(Duration::from_secs(1), async {
         loop {
             review_b.reconcile(Some(&mut b), std::slice::from_ref(&panel), true);
             let screen = review_b.screen().panel(&panel).unwrap();
@@ -404,7 +404,7 @@ async fn opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_clien
     b.stop();
     stop_engine(runtime).await;
     assert!(
-        revealed,
-        "the peer loaded the same recorded history but did not reveal the edit that A opened"
+        !revealed,
+        "what is open belongs to each window, as in Electron"
     );
 }

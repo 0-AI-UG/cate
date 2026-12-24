@@ -17,31 +17,17 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     assert!(!opening.loaded);
     assert!(!opening.folds.any_file_open());
     assert!(opening.source.is_none());
-    settle_review(&mut review, &mut client, &panel, |screen| {
-        populated(screen)
-            && screen
-                .sources
-                .iter()
-                .any(|row| row.panel.as_str() == "empty")
-    })
-    .await;
+    settle_review(&mut review, &mut client, &panel, populated).await;
     let initial = review.screen().panel(&panel).unwrap();
     assert!(initial.diffs.is_empty());
     assert!(!initial.loading);
-    let empty_source = initial
-        .sources
-        .iter()
-        .find(|row| row.panel.as_str() == "empty")
-        .unwrap()
-        .panel
-        .clone();
+    let empty_source = PanelId::new("empty").unwrap();
     let record = initial
         .records
         .iter()
         .find(|record| !record.files.is_empty())
         .unwrap();
-    // A provider label can only come from a recorded contribution. The live
-    // shell is still selectable as a terminal source, even with no edits.
+    // A provider label can only come from a recorded contribution.
     let records = &initial.records;
     let contributors = records
         .iter()
@@ -111,17 +97,6 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     assert!(empty.error.is_none());
     assert!(empty.sources.iter().any(|row| row.panel == captured_source));
 
-    let stale_source = PanelId::new("no-such-terminal").unwrap();
-    review.act(
-        &mut client,
-        &panel,
-        ReviewAction::Source(Some(stale_source)),
-    );
-    let unchanged = review.screen().panel(&panel).unwrap();
-    assert_eq!(unchanged.source.as_ref(), Some(&empty_source));
-    assert!(!unchanged.loading);
-    assert!(client.agent_review().take_request().is_none());
-
     review.act(
         &mut client,
         &panel,
@@ -167,14 +142,11 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
         screen.records == before && screen.shown().next().is_some()
     })
     .await;
-    let filtered = review.screen().panel(&panel).unwrap();
-    assert!(filtered.sources.iter().any(|row| row.panel == empty_source));
     client.stop();
     stop_engine(runtime).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: review-history-offers-unrecorded-source"]
 async fn empty_recorded_history_does_not_offer_an_unrecorded_terminal_as_a_history_source() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);

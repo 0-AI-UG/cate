@@ -5205,8 +5205,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs",
-          "test": "opening_a_real_recorded_edit_reveals_its_path_to_the_other_review_client",
-          "gap": "shared-review-file-reveal-projection"
+          "test": "opening_a_recorded_edit_leaves_the_other_client_as_it_was"
         }
       ],
       "targets": [
@@ -16745,11 +16744,19 @@
       "scenarios": [
         {
           "source": {
+            "line": 45,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/review.rs",
+          "test": "agent_changes_open_where_they_are_sent"
+        },
+        {
+          "source": {
             "line": 58,
             "column": 1
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/review.rs",
+          "test": "agent_changes_open_where_they_are_sent"
         },
         {
           "source": {
@@ -16833,24 +16840,24 @@
             "line": 190,
             "column": 1
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/review.rs",
+          "test": "review_shows_edits_by_terminal_file_and_edit"
         },
         {
           "source": {
             "line": 220,
             "column": 1
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/review.rs",
+          "test": "review_shows_edits_by_terminal_file_and_edit"
         },
         {
           "source": {
             "line": 252,
             "column": 1
           },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_review"
+          "path": "crates/cate-desktop/tests/e2e/driver/review.rs",
+          "test": "the_review_scope_survives_a_restart"
         },
         {
           "source": {
@@ -52333,8 +52340,8 @@
           "test": "panel_agent_follows_only_the_current_terminal"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
-          "test": "opening_agent_changes_fails_only_on_the_targeted_review_error"
+          "path": "crates/cate-desktop/tests/e2e/driver/review.rs",
+          "test": "agent_changes_open_where_they_are_sent"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
@@ -60989,8 +60996,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs",
-          "test": "undoing_a_shared_review_close_restores_its_selected_source_to_both_clients",
-          "gap": "shared-review-filter-restored-after-undo"
+          "test": "undoing_a_shared_review_close_restores_its_selected_source_to_both_clients"
         },
         {
           "source": {
@@ -61022,8 +61028,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs",
-          "test": "recreating_a_shared_review_from_its_record_restores_the_selected_source",
-          "gap": "shared-review-filter-lost-on-document-reopen"
+          "test": "recreating_a_shared_review_from_its_record_restores_the_selected_source"
         }
       ],
       "targets": [

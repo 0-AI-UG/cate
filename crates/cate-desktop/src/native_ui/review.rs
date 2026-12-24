@@ -386,8 +386,8 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// Electron's review scope chip: pick a source terminal, its title (or "All
-/// terminals"), and a clear button while scoped.
+/// Electron's review scope chip: the terminal whose edits show and a clear
+/// button, or a button that picks one by pointing at it.
 fn scope_chip(
     panel: &PanelId,
     screen: &ReviewScreen,
@@ -396,43 +396,23 @@ fn scope_chip(
     cx: &Context<WorkspaceCanvas>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let canvas = cx.entity().downgrade();
-    let sources = Arc::clone(&screen.sources);
-    let selected = screen.source.clone();
-    let picking = panel.clone();
-    let button = design::icon_button(
-        "review-scope-pick",
-        Glyph::Terminal,
-        "Select source terminal",
-    )
-    .xsmall()
-    .disabled(screen.sources.is_empty());
-    let pick = MenuButton::new(
-        button,
-        format!("review-scope-menu-{}", panel.as_str()),
-        "Select source terminal",
-        move |_, _| {
-            let rows = sources.iter().enumerate().map(|(index, source)| {
-                let (canvas, panel, id) = (canvas.clone(), picking.clone(), source.panel.clone());
-                MenuRow::new(
-                    format!("source-{index}"),
-                    source.label.clone(),
-                    move |_, _, cx| {
-                        let _ = canvas.update(cx, |view, _| {
-                            view.review_action(
-                                panel.clone(),
-                                ReviewAction::Source(Some(id.clone())),
-                            );
-                        });
-                    },
-                )
-                .checked(selected.as_ref() == Some(&source.panel))
-            });
-            vec![rows.collect()]
-        },
-    )
-    .start();
-    let label = scope.unwrap_or("All terminals").to_owned();
+    let Some(scope) = scope else {
+        let picking = panel.clone();
+        return bind_button_action(
+            Button::new("review-scope-pick")
+                .outline()
+                .xsmall()
+                .icon(design::icon(Glyph::Crosshair))
+                .label("All terminals")
+                .accessibility_label("Select source panel on canvas")
+                .tip("Select source panel on canvas")
+                .disabled(screen.loading || view.terminals.is_empty()),
+            cx,
+            move |view, window, cx| view.pick_review_source(&picking, window, cx),
+        )
+        .into_any_element();
+    };
+    let label = scope.to_owned();
     let live = screen
         .source
         .clone()
@@ -471,22 +451,19 @@ fn scope_chip(
         .border_color(theme.border)
         .bg(theme.secondary)
         .text_xs()
-        .child(pick)
         .child(title)
-        .when(scope.is_some(), |chip| {
-            chip.child(action(
-                design::icon_button(
-                    "review-scope-clear",
-                    Glyph::Close,
-                    "Show all recorded edits",
-                )
-                .xsmall()
-                .accessibility_label(format!("Clear review scope: {label}")),
-                panel,
-                cx,
-                || ReviewAction::Source(None),
-            ))
-        })
+        .child(action(
+            design::icon_button(
+                "review-scope-clear",
+                Glyph::Close,
+                "Show all recorded edits",
+            )
+            .xsmall()
+            .accessibility_label(format!("Clear review scope: {label}")),
+            panel,
+            cx,
+            || ReviewAction::Source(None),
+        ))
         .into_any_element()
 }
 

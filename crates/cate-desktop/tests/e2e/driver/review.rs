@@ -5,12 +5,16 @@ use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 
 /// Reports the files of its folder below `$HOME/agents` in order. The first
-/// agent takes the folder 1, the next one 2.
+/// agent takes the folder 1, the next one 2. What Cate types is kept in `asked`.
 const AGENT: &str = r#"#!/bin/sh
 if [ "${1-}" = --version ]; then exit 0; fi
 agent=1
 while ! /bin/mkdir "$HOME/agents/$agent" 2>/dev/null; do agent=$((agent + 1)); done
 cd "$HOME/agents/$agent"
+stty -icanon -echo
+printf '\033[?2004h'
+exec 3<&0
+/bin/cat <&3 > asked &
 : > ready
 next=1
 while :; do
@@ -76,6 +80,20 @@ impl App {
         app
     }
 
+    /// The fixture agent `number` once it runs and its session is open.
+    fn opened_agent(&mut self, number: usize) -> Agent {
+        let folder = self.fixture.root().join(format!("home/agents/{number}"));
+        self.wait_for("the agent", |_| folder.join("ready").exists().then_some(()));
+        let mut agent = Agent {
+            folder,
+            project: self.project(),
+            session: format!("341e6a85-2dd3-4f97-a0d8-84{number:010}"),
+            reports: 0,
+        };
+        agent.report(self, "SessionStart", json!({}));
+        agent
+    }
+
     /// Starts the fixture agent `number` in a new terminal of the canvas.
     fn start_agent(&mut self, number: usize) -> Agent {
         if number == 1 {
@@ -97,21 +115,13 @@ impl App {
             self.wait_element("AXButton", "Create new terminal at position 1");
             self.key("enter");
         }
-        let folder = self.fixture.root().join(format!("home/agents/{number}"));
-        self.wait_for("the agent", |_| folder.join("ready").exists().then_some(()));
-        let mut agent = Agent {
-            folder,
-            project: self.project(),
-            session: format!("341e6a85-2dd3-4f97-a0d8-84{number:010}"),
-            reports: 0,
-        };
-        agent.report(self, "SessionStart", json!({}));
+        let mut agent = self.opened_agent(number);
         let prompt = json!({"prompt": "Change the files."});
         agent.report(self, "UserPromptSubmit", prompt);
         self.wait_for("the name of the agent's terminal", |app| {
-            let mut tabs = app.elements();
-            tabs.retain(|tab| tab.role == "AXRadioButton" && tab.label == "Claude Code");
-            (tabs.len() == number).then_some(())
+            let mut rows = app.elements();
+            rows.retain(|row| row.label == "Reveal Claude Code");
+            (rows.len() == number).then_some(())
         });
         agent
     }
@@ -130,6 +140,12 @@ impl App {
             std::thread::sleep(Duration::from_millis(200));
             (find(app)?.center() == before).then_some(before)
         })
+    }
+
+    /// Clicks an element that the camera or a menu may still move.
+    fn click_at_rest(&mut self, role: &str, label: &str) {
+        let place = self.resting_place(|app| app.find(role, label));
+        self.press_at(MouseButton::Left, place);
     }
 
     /// The rows that open and close, top to bottom.
@@ -367,4 +383,261 @@ fn a_refresh_keeps_the_list_while_it_reads() {
     app.wait_text_shown("1 terminal · 1 file · 1 edit");
     assert!(!loading(&mut app));
     app.wait_review_rows(&rows);
+}
+
+#[test]
+fn agent_changes_open_where_they_are_sent() {
+    let files = [("a.txt", "one\n"), ("b.txt", "first\n")];
+    let mut app = App::start_for_review("review-agent-changes", &files);
+    let mut first = app.start_agent(1);
+    first.edit(&mut app, "a.txt", "one\n", "1\n");
+    app.click_at_rest("AXButton", "Open agent changes");
+
+    // Escape asks for nothing: no Review panel opens.
+    app.wait_element("AXButton", "Create new review at position 1");
+    app.key("escape");
+    app.wait_gone("AXButton", "Create new review at position 1");
+    assert!(app.find("AXToolbar", "Review actions").is_none());
+
+    app.click_at_rest("AXButton", "Open agent changes");
+    app.wait_element("AXButton", "Create new review at position 1");
+    app.key("enter");
+    let own = ("Expand a.txt", "Uncommitted +1 −1");
+    app.wait_review_rows(&[own]);
+    app.wait_element("AXRadioButton", "Agent changes");
+    app.wait_element("AXButton", "Clear review scope: Claude Code");
+
+    // The changes of another agent can go to the open Review panel.
+    let mut second = app.start_agent(2);
+    second.edit(&mut app, "b.txt", "first\n", "1st\n2nd\n");
+    app.wait_review_rows(&[own]);
+    let place = app.resting_place(|app| {
+        let mut elements = app.elements().into_iter();
+        elements.find(|button| button.help.starts_with("2 added, 1 removed."))
+    });
+    app.press_at(MouseButton::Left, place);
+    app.wait_element("AXButton", "Create new review at position 1");
+    app.click_at_rest("AXButton", "Use Agent changes");
+    app.wait_review_rows(&[("Expand b.txt", "Uncommitted +2 −1")]);
+    app.click_at_rest("AXButton", "Clear review scope: Claude Code");
+    app.wait_text_shown("2 terminals · 2 files · 2 edits");
+}
+
+#[test]
+fn review_shows_the_terminal_that_is_pointed_at() {
+    let files = [("a.txt", "one\n"), ("b.txt", "first\n\nsecond\n\nthird\n")];
+    let mut app = App::start_for_review("review-source", &files);
+    let mut first = app.start_agent(1);
+    first.edit(&mut app, "a.txt", "one\n", "1\n");
+    let mut second = app.start_agent(2);
+    second.edit(&mut app, "b.txt", "first\n", "1st\n");
+    app.open_review();
+    let terminal = ("Collapse Claude Code", "");
+    let old = ("Expand a.txt", "Uncommitted +1 −1");
+    let new = ("Expand b.txt", "Uncommitted +1 −1");
+    app.wait_review_rows(&[terminal, old, terminal, new]);
+
+    // Only an open terminal can be picked, by its number or its button.
+    app.click_at_rest("AXButton", "Select source panel on canvas");
+    app.wait_for("the terminals to point at", |app| {
+        let mut buttons = app.elements();
+        buttons.retain(|button| button.label == "Use Claude Code");
+        (buttons.len() == 2).then_some(())
+    });
+    assert!(
+        app.find("AXButton", "Create new terminal at position 1")
+            .is_none()
+    );
+    app.key("f");
+    app.key("enter");
+    app.key("1");
+    app.wait_review_rows(&[old]);
+    app.wait_text_shown("1 file · 1 edit");
+
+    // Only the edits of that terminal, also those that come now.
+    second.edit(&mut app, "b.txt", "second\n", "2nd\n");
+    first.edit(&mut app, "b.txt", "third\n", "3rd\n");
+    let later = ("Expand b.txt", "Uncommitted +1 −1");
+    app.wait_review_rows(&[old, later]);
+
+    // "Collapse all files" closes what is open.
+    app.press_review_row(0);
+    app.press_review_row(1);
+    app.wait_review_rows(&[("Collapse a.txt", old.1), ("Collapse b.txt", later.1)]);
+    app.click_at_rest("AXButton", "More review options");
+    app.click("AXMenuItem", "Collapse all files");
+    app.wait_review_rows(&[old, later]);
+    app.click_at_rest("AXButton", "Clear review scope: Claude Code");
+    app.wait_text_shown("2 terminals · 2 files · 4 edits");
+}
+
+#[test]
+fn go_to_shows_the_terminal_that_made_the_edit() {
+    let mut app = App::start_for_review("review-go-to", &[("a.txt", "one\n")]);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "a.txt", "one\n", "1\n");
+    app.open_review();
+    app.wait_review_rows(&[
+        ("Collapse Claude Code", ""),
+        ("Expand a.txt", "Uncommitted +1 −1"),
+    ]);
+    app.click_at_rest("AXButton", "Go to Claude Code");
+    app.wait_for("the terminal to be chosen", |app| {
+        // It was below Review and is where the camera goes now.
+        app.find("AXRadioButton", "Claude Code")
+            .filter(|tab| tab.y < 300.0)
+    });
+    app.key("cmd-w");
+    app.wait_element("AXStaticText", "This stops the running process.");
+    app.click("AXButton", "Close");
+    app.wait_gone("AXRadioButton", "Claude Code");
+    // Its edits stay, under the name it had, but there is nowhere to go.
+    app.wait_for("the edits of the closed terminal", |app| {
+        let rows = app.review_rows();
+        let listed = rows.len() == 2 && rows[1].label == "Expand a.txt";
+        let gone = !app
+            .elements()
+            .iter()
+            .any(|button| button.label.starts_with("Go to "));
+        (listed && gone).then_some(())
+    });
+}
+
+#[test]
+fn the_review_scope_survives_a_restart() {
+    let files = [("a.txt", "one\n"), ("b.txt", "first\n")];
+    let mut app = App::start_for_review("review-restart", &files);
+    let mut first = app.start_agent(1);
+    first.edit(&mut app, "a.txt", "one\n", "1\n");
+    let mut second = app.start_agent(2);
+    second.edit(&mut app, "b.txt", "first\n", "1st\n");
+    app.open_review();
+    app.wait_text_shown("2 terminals · 2 files · 2 edits");
+    app.click_at_rest("AXButton", "Select source panel on canvas");
+    app.wait_for("the terminals to point at", |app| {
+        let mut buttons = app.elements();
+        buttons.retain(|button| button.label == "Use Claude Code");
+        (buttons.len() == 2).then_some(())
+    });
+    app.key("1");
+    app.wait_text_shown("1 file · 1 edit");
+    app.restart_desktop();
+    app.wait_text_shown("1 file · 1 edit");
+    app.restart_engine();
+    app.wait_for("the picked edits after the restart", |app| {
+        let rows = app.review_rows();
+        (rows.len() == 1 && rows[0].label == "Expand a.txt").then_some(())
+    });
+}
+
+#[test]
+fn a_review_uses_the_picked_terminal() {
+    let mut app = App::start_for_review("review-with", &[("a.txt", "one\n")]);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "a.txt", "one\n", "1\n");
+    app.open_review();
+    app.wait_text_shown("1 terminal · 1 file · 1 edit");
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXButton", "Create new terminal at position 1");
+    app.key("enter");
+    let panels = |app: &mut App| {
+        let mut rows = app.elements();
+        rows.retain(|row| row.label.starts_with("Reveal "));
+        rows.len()
+    };
+    let idle = app.wait_for("the other terminal", |app| {
+        let known = ["Canvas", "Claude Code", "Review"];
+        let mut elements = app.elements().into_iter();
+        elements.find(|tab| tab.role == "AXRadioButton" && !known.contains(&tab.label.as_str()))
+    });
+    let idle = idle.label;
+    app.wait_for("the four panels", |app| (panels(app) == 4).then_some(()));
+    app.click("AXButton", "Reveal Review");
+    app.resting_place(|app| app.find("AXToolbar", "Review actions"));
+    app.click_at_rest("AXButton", "Review with…");
+    app.click("AXMenuItem", "Review with Claude Code");
+    app.click_at_rest("AXButton", &format!("Use {idle}"));
+    // The agent starts in that terminal, asked about what was recorded.
+    let folder = app.opened_agent(2).folder;
+    let asked = app.wait_for("the reviewing agent", |_| {
+        let asked = fs::read_to_string(folder.join("asked")).ok()?;
+        asked.contains("a.txt").then_some(asked)
+    });
+    assert!(
+        asked.contains("Review only the recorded agent edits below"),
+        "the agent was asked {asked:?}"
+    );
+    assert_eq!(panels(&mut app), 4);
+}
+
+#[test]
+fn an_open_diff_shows_what_was_recorded() {
+    let files = [("a.txt", "one\n"), ("b.txt", "first\n")];
+    let mut app = App::start_for_review("review-diff", &files);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "b.txt", "first\n", "1st\n");
+    agent.edit(&mut app, "a.txt", "one\n", "1\n");
+    app.open_review();
+    app.wait_text_shown("1 terminal · 2 files · 2 edits");
+    let height = |app: &mut App| {
+        let rows = app.review_rows();
+        rows[2].y - rows[1].y
+    };
+    let closed = height(&mut app);
+    app.press_review_row(1);
+    let unified = app.wait_for("the diff", |app| {
+        let height = height(app);
+        (height > closed + 20.0).then_some(height)
+    });
+
+    // Neither the working copy nor a later edit of another file changes it.
+    let project = app.project();
+    fs::write(project.join("a.txt"), "1\n2\n3\n4\n5\n").unwrap();
+    agent.edit(&mut app, "b.txt", "1st\n", "2nd\n");
+    app.wait_text_shown("1 terminal · 2 files · 3 edits");
+    assert_eq!(height(&mut app), unified);
+
+    // The removed and the added line are next to each other.
+    app.click_at_rest("AXButton", "More review options");
+    app.click("AXMenuItem", "Side-by-side diff");
+    app.wait_for("one line less", |app| {
+        let height = height(app);
+        (height > closed + 5.0 && height < unified - 5.0).then_some(())
+    });
+}
+
+#[test]
+fn a_new_review_goes_anywhere_and_has_its_own_layout() {
+    let mut app = App::start_for_review("review-layout", &[("a.txt", "one\n")]);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "a.txt", "one\n", "1\n");
+    app.open_review();
+    app.wait_text_shown("1 terminal · 1 file · 1 edit");
+    app.click_at_rest("AXButton", "More review options");
+    app.click("AXMenuItem", "Side-by-side diff");
+    app.wait_gone("AXMenuItem", "Side-by-side diff");
+    let checked = |app: &mut App| {
+        let row = app.wait_element("AXMenuItem", "Side-by-side diff");
+        (row.selected, row.value)
+    };
+    app.click_at_rest("AXButton", "More review options");
+    let split = checked(&mut app);
+    app.key("escape");
+    app.wait_gone("AXMenuItem", "Side-by-side diff");
+
+    // F places it where the pointer is.
+    let first = app.wait_element("AXToolbar", "Review actions");
+    app.key("cmd-w");
+    app.wait_gone("AXToolbar", "Review actions");
+    app.click("AXButton", "Add Review Panel");
+    app.wait_element("AXButton", "Create new review at position 1");
+    app.key("f");
+    let bar = app.wait_element("AXGroup", "Canvas Toolbar");
+    let at = (bar.center().0, bar.y - 60.0);
+    app.press_at(MouseButton::Left, at);
+    let second = app.wait_element("AXToolbar", "Review actions");
+    assert_ne!((first.x, first.y), (second.x, second.y));
+    app.wait_text_shown("1 terminal · 1 file · 1 edit");
+    app.click_at_rest("AXButton", "More review options");
+    assert_ne!(checked(&mut app), split);
 }

@@ -284,8 +284,6 @@ struct ReviewSession {
     epoch: Option<EpochId>,
     /// The checkout the panel works in; it shows only the edits made there.
     checkout: Option<WorktreeId>,
-    /// The source picked in each checkout (Electron's `worktreeStates`).
-    picked: BTreeMap<Option<WorktreeId>, PanelId>,
     /// Every record of the checkout, as far as it was read.
     known: BTreeMap<u64, Arc<RecordedEdit>>,
     /// Where reading goes on.
@@ -323,17 +321,17 @@ impl ReviewSession {
             });
         let (ready_panel, checkout) = ready_panel.unzip();
         let checkout = checkout.flatten();
+        let source = client
+            .as_deref()
+            .and_then(|client| stored_source(client, panel, checkout.as_ref()));
         let same_review = self.epoch == epoch && self.screen.panel == ready_panel;
         if !same_review || self.checkout != checkout {
             let available = epoch.is_some();
-            if !same_review {
-                self.picked.clear();
-            }
             self.epoch = epoch;
             self.screen = ReviewScreen {
                 available,
                 panel: ready_panel,
-                source: self.picked.get(&checkout).cloned(),
+                source: source.clone(),
                 folds: Arc::clone(&self.screen.folds),
                 ..Default::default()
             };
@@ -358,6 +356,7 @@ impl ReviewSession {
         let Some(client) = client else {
             return;
         };
+        self.show_source(client, panel, source);
         self.take_reply(client, panel);
         match client.agent_review().take_observation(panel) {
             Some(Ok(changes)) => self.install(changes),
@@ -438,29 +437,21 @@ impl ReviewSession {
         }
         match action {
             ReviewAction::Source(source) => {
-                if let Some(source) = &source
-                    && !self.screen.sources.iter().any(|row| row.panel == *source)
-                {
-                    if self.screen.layout_editable {
-                        self.follow(client, panel, source);
+                let picked = client.submit(Batch {
+                    operations: vec![Operation::SetReviewSource {
+                        id: panel.clone(),
+                        worktree: self.checkout.clone(),
+                        source,
+                    }],
+                    discard: Default::default(),
+                });
+                match picked {
+                    Ok(_) => {
+                        let source = stored_source(client, panel, self.checkout.as_ref());
+                        self.show_source(client, panel, source);
                     }
-                    return;
+                    Err(_) => self.screen.error = Some("Could not update the review scope."),
                 }
-                if self.screen.source == source {
-                    if let Some(source) = &source
-                        && self.screen.layout_editable
-                    {
-                        self.follow(client, panel, source);
-                    }
-                    return;
-                }
-                match &source {
-                    Some(source) => self.picked.insert(self.checkout.clone(), source.clone()),
-                    None => self.picked.remove(&self.checkout),
-                };
-                self.screen.source = source;
-                self.release_diffs(client, panel);
-                self.load_next_diff(client, panel);
             }
             ReviewAction::Toggle(row) => {
                 Arc::make_mut(&mut self.screen.folds).toggle(row);
@@ -489,27 +480,16 @@ impl ReviewSession {
         }
     }
 
-    /// Moves Review to the checkout the terminal `source` works in and picks it
-    /// there (Electron's `switchCheckout`).
-    fn follow(&mut self, client: &mut LocalReconnectSession, panel: &PanelId, source: &PanelId) {
-        let checkout = client.session().core().projection().and_then(|projection| {
-            let panels = &projection.confirmed().document.panels;
-            Some(panels.get(source)?.worktree.clone())
-        });
-        let Some(checkout) = checkout.filter(|checkout| *checkout != self.checkout) else {
-            return;
-        };
-        let moved = client.submit(Batch {
-            operations: vec![Operation::SetPanelWorktree {
-                id: panel.clone(),
-                worktree: checkout.clone(),
-            }],
-            discard: Default::default(),
-        });
-        if moved.is_ok() {
-            self.picked.insert(checkout, source.clone());
-        } else {
-            self.screen.error = Some("Review could not move to the agent's worktree.");
+    fn show_source(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        panel: &PanelId,
+        source: Option<PanelId>,
+    ) {
+        if self.screen.source != source {
+            self.screen.source = source;
+            self.release_diffs(client, panel);
+            self.load_next_diff(client, panel);
         }
     }
 
@@ -633,27 +613,13 @@ impl ReviewSession {
             (!title.is_empty()).then(|| title.clone())
         };
         let mut sources: Vec<ReviewSource> = Vec::new();
-        let running = session
-            .terminal_sessions()
-            .catalog()
-            .filter(|catalog| catalog.epoch == snapshot.epoch)
-            .into_iter()
-            .flat_map(|catalog| &catalog.sessions)
-            .map(|session| (&session.id.panel, None))
-            .filter(|(panel, _)| {
-                let record = document.panels.get(*panel);
-                record.is_some_and(|record| record.worktree == self.checkout)
-            });
         // A closed terminal, and one that moved to another checkout, keeps
         // its edits here.
         let recorded = self
             .recorded
             .iter()
             .map(|(panel, title)| (panel, title.as_ref()));
-        for (panel, recorded) in running.chain(recorded) {
-            if sources.iter().any(|source| source.panel == *panel) {
-                continue;
-            }
+        for (panel, recorded) in recorded {
             let label = title(panel)
                 .or_else(|| recorded.cloned())
                 .unwrap_or_else(|| untitled(panel));
@@ -666,6 +632,37 @@ impl ReviewSession {
             self.screen.sources = Arc::new(sources);
         }
     }
+}
+
+/// The terminal whose edits the Review `panel` shows in `checkout`.
+fn stored_source(
+    client: &LocalReconnectSession,
+    panel: &PanelId,
+    checkout: Option<&WorktreeId>,
+) -> Option<PanelId> {
+    let document = client.session().core().projection()?.visible();
+    cate_model::review::review_source(document.panels.get(panel)?, checkout)
+}
+
+/// Shows the edits of the terminal `source` in the Review panel `review`,
+/// which moves to that terminal's checkout `worktree` (Electron
+/// `openAgentChanges`).
+pub(super) fn retarget(
+    review: &PanelId,
+    worktree: Option<WorktreeId>,
+    source: PanelId,
+) -> Vec<Operation> {
+    vec![
+        Operation::SetPanelWorktree {
+            id: review.clone(),
+            worktree: worktree.clone(),
+        },
+        Operation::SetReviewSource {
+            id: review.clone(),
+            worktree,
+            source: Some(source),
+        },
+    ]
 }
 
 /// The name of a terminal that has no title.
