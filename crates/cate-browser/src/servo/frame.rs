@@ -1171,6 +1171,13 @@ impl RenderEnvironment {
         let builder = ServoBuilder::default()
             .preferences(preferences)
             .event_loop_waker(Box::new(Waker(wake)));
+        // macOS fills the main bundle's information on its first read and does
+        // not guard that against other threads. The first drawing surface and
+        // Servo's font thread both read it, and at the same moment that ended
+        // the host. A surface opened before Servo starts its threads reads it
+        // alone.
+        #[cfg(target_os = "macos")]
+        drop(SoftwareRenderingContext::new(PhysicalSize::new(1, 1)));
         let servo = configure(builder, opts).build();
 
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]

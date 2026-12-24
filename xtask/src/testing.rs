@@ -610,9 +610,18 @@ pub(crate) fn e2e(args: &[String]) -> Result {
         "--test",
         "e2e",
     ]);
-    let harness = crate::building::executables(test_build, Some(BUILD_ID), "test", &["e2e"])?
+    test_build.args(["--locked"]).env("CATE_BUILD_ID", BUILD_ID);
+    let (mut harness, mut app) = (BTreeMap::new(), BTreeMap::new());
+    crate::building::cargo_artifacts(&mut test_build, |message| {
+        crate::building::record_executable(&message, "test", &["e2e"], &mut harness)?;
+        crate::building::record_executable(&message, "bin", &["cate-desktop-e2e"], &mut app)
+    })?;
+    let harness = harness
         .remove("e2e")
         .ok_or("Cargo did not report the native E2E harness")?;
+    let app = app
+        .remove("cate-desktop-e2e")
+        .ok_or("Cargo did not report the driven desktop")?;
     if let Some(id) = filter {
         let cases = crate::output(
             std::process::Command::new(&harness).args(["--list", "--format", "terse"]),
@@ -647,6 +656,12 @@ pub(crate) fn e2e(args: &[String]) -> Result {
         .env("CATE_E2E_ENGINE", engine)
         .env("CATE_E2E_CLI", cli)
         .env("CATE_E2E_BROWSER_HOST", browser);
+    #[cfg(target_os = "macos")]
+    if let Some(pages) = page_app(&app)? {
+        test.env("CATE_E2E_PAGE_APP", pages);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
     if let Some(id) = filter {
         test.args(["--exact", id]);
     }
@@ -656,6 +671,28 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     return crate::e2e_output::run(test, filter.map(String::as_str));
     #[cfg(not(unix))]
     crate::run(&mut test)
+}
+
+/// The driven desktop as a development bundle, the only app the page broker
+/// serves. Without a built page host there is none, and tests of pages fail.
+#[cfg(target_os = "macos")]
+fn page_app(app: &Path) -> Result<Option<PathBuf>> {
+    use crate::dev::native;
+    let Some(browser) = native::browser_stage()? else {
+        return Ok(None);
+    };
+    let directory = app
+        .parent()
+        .ok_or("the driven desktop has no directory")?
+        .join("e2e-pages");
+    let desktop = native::stage(
+        &directory,
+        &format!("e2e-{}", std::process::id()),
+        app,
+        Some(&browser),
+        native::pdf_stage()?.as_deref(),
+    )?;
+    Ok(Some(desktop.executable))
 }
 
 #[cfg(unix)]
