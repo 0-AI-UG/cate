@@ -703,7 +703,7 @@ export function useCanvasInteraction(
           // A canvas item shows its own menu (CANVAS_ITEM_MENU).
           const item = target.closest('[data-canvas-item]')
           if (item) item.dispatchEvent(new CustomEvent(CANVAS_ITEM_MENU))
-          const isOnInteractive = target.closest('[data-node-id]') !== null || item !== null
+          const isOnInteractive = target.closest('[data-node-id], [data-placement-surface], [data-placement-choice]') !== null || item !== null
           if (!isOnInteractive) {
             const rect = canvasRef.current?.getBoundingClientRect()
             if (rect) {

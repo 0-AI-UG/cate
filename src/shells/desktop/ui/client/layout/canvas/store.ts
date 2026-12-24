@@ -56,12 +56,10 @@ import {
   type DockNode,
   type NodeId,
   type PanelId,
-  type PanelType,
   type PlacementContext,
   type PlacementOrigin,
   type PlacementSubject,
   type PlaceTarget,
-  type RelationEnd,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
 import type { CanvasSelection, ClientState, Viewport } from '@client/document'
@@ -73,8 +71,8 @@ import { releaseCanvasFocus } from './focus'
 import type { Emphasis, LayeredEmphasis } from './emphasis'
 import { cameraOf, cameraSettled, shotOf, stepCamera, STILL, type Camera, type CameraMotion, type Shot } from './parts/camera'
 import { createAreaAt, dockLeaf, removeFromCanvas } from '@client/host'
-import { suggestArea, suggestLinks } from '@workspace/relations/contract'
-import { connect, relationRoleOf, relationsEnabled } from '../../../workspace/relations'
+import { suggestArea } from '@workspace/relations/contract'
+import { relationRoleOf, relationsEnabled } from '../../../workspace/relations'
 
 // --- State ---------------------------------------------------------------------
 
@@ -114,11 +112,6 @@ export interface Marquee {
 
 export type PlacementAvailability = 'new' | 'existing' | 'both'
 
-export interface PlacementSuggestion {
-  links: RelationEnd[]
-  area: Rect | null
-}
-
 export type PlacementChoice =
   | { kind: 'new'; point: Point; size: Size }
   | { kind: 'existing'; panelId: PanelId }
@@ -136,9 +129,8 @@ export interface PlacementRequest {
   onSelected?: (choice: PlacementChoice) => void
   onCancelled: () => void
   size?: Size
-  /** The person picks among spots when there is a choice (default true);
-   *  off, a new panel goes to the next free spot. */
-  pick?: boolean
+  /** How many spots are recommended (`planPlacement`). */
+  spots?: number
 }
 
 /** A camera position to come back to: the target of a move under way, or,
@@ -155,15 +147,16 @@ export interface PendingPlacement {
   from?: PlacementOrigin
   availability: PlacementAvailability
   candidates: PlacementCandidate[]
-  /** What Cate would connect it to and put around it at the spot pointed at,
-   *  and which of the two the person took. */
-  suggested: PlacementSuggestion
-  accepted: { links: boolean; area: boolean }
+  /** The area Cate would put around it at the spot pointed at, and whether the
+   *  person took it. */
+  suggestedArea: Rect | null
+  areaTaken: boolean
   existing: { panelId: PanelId; nodeId: NodeId; title: string }[]
   hoveredIndex: number | null
   freeArmed: boolean
   freeGhost: { point: Point; size: Size } | null
   size: Size
+  spots?: number
   /** Where the camera was heading when the request began. */
   prev: CameraPlace
   onSelected?: (choice: PlacementChoice) => void
@@ -304,8 +297,8 @@ export interface CanvasViewActions {
   updatePlacementCursor(point: Point): void
   commitFreePlacement(point: Point): string | null
   setPlacementHover(index: number | null): void
-  /** Takes a suggestion, or leaves it again. */
-  toggleSuggestion(what: 'links' | 'area'): void
+  /** Takes the suggested area, or leaves it again. */
+  toggleSuggestedArea(): void
   beginPlacement(request: PlacementRequest): boolean
   pickPlacementSpot(index: number): string | null
   pickExistingPanel(panelId: PanelId): void
@@ -689,25 +682,13 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       if (!known || of.some((value, i) => value !== known!.of[i])) known = { of, context: placementContext(doc, canvas, target.subject, originsOf(target), liveBoxes()) }
       return known.context
     }
-    const nothing: PlacementSuggestion = { links: [], area: null }
-    /** What goes with it at `spot`. Only what is created here can be connected
-     *  here (`place`). */
-    const suggestAt = ({ subject, from, place }: Pick<PlacementRequest, 'subject' | 'from' | 'place'>, spot: PlacementCandidate | undefined): PlacementSuggestion => {
+    /** The area to suggest around it at `spot`. Only what is created here gets
+     *  one (`place`). */
+    const areaAt = ({ subject, from, place }: Pick<PlacementRequest, 'subject' | 'from' | 'place'>, spot: PlacementCandidate | undefined): Rect | null => {
       const doc = document.getSnapshot()
       const canvas = doc.canvases[canvasId]
-      if (!spot || !place || !canvas || subject.kind === 'area' || !relationsEnabled(workspaceId)) return nothing
-      const thing = subject.kind === 'panel' ? { kind: subject.kind, type: subject.type as PanelType } : { kind: subject.kind }
-      const at = { origin: spot.point, size: spot.size }
-      const links = suggestLinks(doc, canvas, relationRoleOf, thing, at, originsOf({ from }))
-      return { links, area: suggestArea(doc, canvas, relationRoleOf, at, links) }
-    }
-    /** Connects what was just placed, and puts the area around it. */
-    const takeSuggestions = ({ subject, suggested, accepted }: PendingPlacement, placed: string): void => {
-      const panelId = subject.kind === 'panel' ? activePanelOf(placed) : null
-      const end: RelationEnd | null = subject.kind === 'panel' ? (panelId ? { kind: 'panel', id: panelId } : null)
-        : subject.kind === 'area' ? null : { kind: subject.kind, id: placed }
-      if (accepted.links && end) for (const other of suggested.links) connect(workspaceId, other, end)
-      if (accepted.area && suggested.area) createAreaAt(workspaceId, canvasId, suggested.area)
+      if (!spot || !place || !canvas || subject.kind === 'area' || !relationsEnabled(workspaceId)) return null
+      return suggestArea(doc, canvas, relationRoleOf, { origin: spot.point, size: spot.size }, originsOf({ from }))
     }
     /** Makes the room a spot needs in its area; returns how to take it back. */
     const growArea = (growth: RegionGrowth | undefined): (() => void) => {
@@ -723,14 +704,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       const desired = originCentredOn(point, size)
       return subject.kind !== 'panel' && isRegionKind(subject.kind) ? snapToGrid(desired) : nudgeToFree(space(), size, desired)
     }
-    const planFor = (target: PlacementTarget, size: Size, pick?: boolean): PlacementPlan => {
+    const planFor = (target: PlacementTarget, size: Size, spots?: number): PlacementPlan => {
       const { subject } = target
       const s = get()
       // Where the person will be looking: a move under way counts as done.
       const camera = cameraOf(heading(), s.containerSize)
       const viewport = { offset: camera.offset, zoom: camera.zoom, containerSize: s.containerSize }
       const { space, hints } = contextOf(target)
-      return planPlacement(space, size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, pick, fixedSize: subject.kind !== 'panel', ...hints })
+      return planPlacement(space, size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, spots, fixedSize: subject.kind !== 'panel', ...hints })
     }
     const existingRects = (pending: PendingPlacement): Rect[] => {
       const { nodes } = get()
@@ -766,23 +747,27 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       if (pending.place) {
         const id = pending.place(point, size)
         if (id === null) shrink()
-        else takeSuggestions(pending, id)
+        else if (pending.areaTaken && pending.suggestedArea) createAreaAt(workspaceId, canvasId, pending.suggestedArea)
         return id
       }
       pending.onSelected?.({ kind: 'new', point, size })
       return null
     }
-    /** Finishes at a spot, with what is suggested there. */
-    const finishAt = (pending: PendingPlacement, spot: PlacementCandidate) => finishNewTarget({ ...pending, suggested: suggestAt(pending, spot) }, spot)
-    const beginTarget = (request: PlacementRequest & { size: Size }, candidates: PlacementCandidate[]): boolean => {
+    /** Finishes at a spot, with the area suggested there. */
+    const finishAt = (pending: PendingPlacement, spot: PlacementCandidate) => finishNewTarget({ ...pending, suggestedArea: areaAt(pending, spot) }, spot)
+    /** The existing panels a request offers that are on this canvas. */
+    const existingHere = (request: PlacementRequest): PendingPlacement['existing'] => {
+      if (request.availability === 'new') return []
       const nodes = liveNodes()
-      const existing = request.availability !== 'new'
-        ? request.existing.flatMap((c) => {
-          const node = nodes.find((n) => dockPanels(n.dock).includes(c.panelId))
-          return node ? [{ ...c, nodeId: node.id }] : []
-        })
-        : []
-      if (candidates.length === 0 && existing.length === 0) return false
+      return request.existing.flatMap((c) => {
+        const node = nodes.find((n) => dockPanels(n.dock).includes(c.panelId))
+        return node ? [{ ...c, nodeId: node.id }] : []
+      })
+    }
+    const beginTarget = (request: PlacementRequest & { size: Size }, candidates: PlacementCandidate[], existing: PendingPlacement['existing']): boolean => {
+      // With nothing to pick, the person points at a spot of their own.
+      const freeArmed = candidates.length === 0 && existing.length === 0
+      if (freeArmed && request.availability === 'existing') return false
       const pending: PendingPlacement = {
         panelId: request.panelId,
         place: request.place,
@@ -790,13 +775,14 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         from: request.from,
         availability: request.availability,
         candidates,
-        suggested: suggestAt(request, candidates[0]),
-        accepted: { links: false, area: false },
+        suggestedArea: areaAt(request, candidates[0]),
+        areaTaken: false,
         existing,
         hoveredIndex: null,
-        freeArmed: false,
+        freeArmed,
         freeGhost: null,
         size: request.size,
+        spots: request.spots,
         // Back to where a move under way was heading, not where it was.
         prev: here(),
         onSelected: request.onSelected,
@@ -1239,16 +1225,17 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const open = get().pendingPlacement
         if (!open || open.freeArmed) return
         const pending = retarget ? { ...open, from: undefined } : open
-        const plan = pending.availability === 'existing' ? null : planFor(pending, pending.size)
-        const candidates = plan?.kind === 'pick' ? plan.candidates : []
+        const plan = pending.availability === 'existing' ? null : planFor(pending, pending.size, pending.spots)
+        const candidates = !plan ? [] : plan.kind === 'pick' ? plan.candidates : [plan]
         if (candidates.length === 0 && pending.existing.length === 0) return
-        set({ pendingPlacement: { ...pending, candidates, suggested: suggestAt(pending, candidates[0]), hoveredIndex: null } })
+        set({ pendingPlacement: { ...pending, candidates, suggestedArea: areaAt(pending, candidates[0]), hoveredIndex: null } })
         moveCamera(fitShot(pending, candidates, existingRects(pending)))
       },
 
       setFreeArmed(armed) {
         const pending = get().pendingPlacement
         if (!pending || pending.availability === 'existing' || pending.freeArmed === armed) return
+        if (!armed && pending.candidates.length === 0 && pending.existing.length === 0) return
         set({ pendingPlacement: { ...pending, freeArmed: armed, hoveredIndex: null, freeGhost: armed ? pending.freeGhost : null } })
       },
 
@@ -1259,7 +1246,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const current = pending.freeGhost
         if (current && current.point.x === placed.x && current.point.y === placed.y) return
         const freeGhost = { point: placed, size: pending.size }
-        set({ pendingPlacement: { ...pending, freeGhost, suggested: suggestAt(pending, freeGhost) } })
+        set({ pendingPlacement: { ...pending, freeGhost, suggestedArea: areaAt(pending, freeGhost) } })
       },
 
       commitFreePlacement(point) {
@@ -1271,12 +1258,12 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       setPlacementHover(index) {
         const pending = get().pendingPlacement
         if (!pending || pending.hoveredIndex === index) return
-        set({ pendingPlacement: { ...pending, hoveredIndex: index, suggested: suggestAt(pending, pending.candidates[index ?? 0]) } })
+        set({ pendingPlacement: { ...pending, hoveredIndex: index, suggestedArea: areaAt(pending, pending.candidates[index ?? 0]) } })
       },
 
-      toggleSuggestion(what) {
+      toggleSuggestedArea() {
         const pending = get().pendingPlacement
-        if (pending) set({ pendingPlacement: { ...pending, accepted: { ...pending.accepted, [what]: !pending.accepted[what] } } })
+        if (pending) set({ pendingPlacement: { ...pending, areaTaken: !pending.areaTaken } })
       },
 
       beginPlacement(request) {
@@ -1287,9 +1274,10 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         }
         const { subject } = request
         const size = request.size ?? (subject.kind === 'panel' ? panelDefaultSize(subject.type) : ITEM_SIZE[subject.kind])
-        const plan = request.availability === 'existing' ? null : planFor(request, size, request.pick)
-        // Nothing to choose between (an empty canvas, or picking off).
-        if (plan?.kind === 'place') {
+        const plan = request.availability === 'existing' ? null : planFor(request, size, request.spots)
+        const existing = existingHere(request)
+        // Nothing to choose between (an empty canvas, or one spot asked for).
+        if (plan?.kind === 'place' && existing.length === 0) {
           const shrink = growArea(plan.grows)
           if (request.place) {
             const placed = request.place(plan.point, size) !== null
@@ -1299,7 +1287,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           request.onSelected?.({ kind: 'new', point: plan.point, size })
           return true
         }
-        return beginTarget({ ...request, size }, plan?.candidates ?? [])
+        return beginTarget({ ...request, size }, !plan ? [] : plan.kind === 'pick' ? plan.candidates : [plan], existing)
       },
 
       pickPlacementSpot(index) {

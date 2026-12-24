@@ -1,14 +1,15 @@
 // Canvas pages: this device's (ui/client/layout's canvas slice) and the
 // workspace's (`panelRelationsEnabled` from workspace/relations).
 
-import { SettingRow, Select, Toggle } from '../../../kernel/interaction'
+import { MAX_SPOTS } from '@workspace/canvas/contract'
+import { SettingRow, Select, Slider, Toggle } from '../../../kernel/interaction'
 import { setClientSetting, setWorkspaceSetting, useClientSetting, useWorkspaceSetting } from '../../../kernel/settings'
 import type { ClientSettings } from '../../../../settings'
 import type { SettingsPageProps } from '../registry'
 
 export function CanvasPage(): JSX.Element {
   const snapToGrid = useClientSetting('snapToGrid')
-  const placementPicker = useClientSetting('placementPicker')
+  const placementSpots = useClientSetting('placementSpots')
   const gridStyle = useClientSetting('canvasGridStyle')
 
   return (
@@ -17,10 +18,17 @@ export function CanvasPage(): JSX.Element {
         <Toggle checked={snapToGrid} onChange={(v) => setClientSetting('snapToGrid', v)} />
       </SettingRow>
       <SettingRow
-        label="Recommend where new things go"
-        description="When you create a panel, a note or an area by key or from the toolbar, show numbered spots to pick from. Off places them automatically."
+        label="Recommended spots"
+        description="How many spots to pick from when you add something by key or from the toolbar. 1 uses the best spot, 0 lets you click where it goes."
       >
-        <Toggle checked={placementPicker} onChange={(v) => setClientSetting('placementPicker', v)} />
+        <Slider
+          value={placementSpots}
+          onChange={(v) => setClientSetting('placementSpots', v)}
+          min={0}
+          max={MAX_SPOTS}
+          step={1}
+          format={(v) => v === 0 ? 'None' : v === 1 ? 'Best spot' : String(v)}
+        />
       </SettingRow>
       <SettingRow label="Grid style">
         <Select

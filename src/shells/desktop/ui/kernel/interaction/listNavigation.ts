@@ -41,7 +41,7 @@ export interface ListNavigationOptions {
   initial?: number
   /** → on the active row (open a folder, a submenu). */
   onRight?: (index: number) => void
-  /** ← on the active row. */
+  /** ← on the active row (-1 for none). */
   onLeft?: (index: number) => void
   /** What Enter does, for its hint: a word or one per active row. Default "Select". */
   pickLabel?: string | ((index: number) => string)
@@ -248,7 +248,7 @@ export function useListNavigation({
       case 'Home': if (enabled.length) take(() => setActive(enabled[0])); return
       case 'End': if (enabled.length) take(() => setActive(enabled[enabled.length - 1])); return
       case 'ArrowRight': if (!horizontal && onRight && active >= 0) take(() => onRight(active)); return
-      case 'ArrowLeft': if (!horizontal && onLeft && active >= 0) take(() => onLeft(active)); return
+      case 'ArrowLeft': if (!horizontal && onLeft) take(() => onLeft(active)); return
     }
     if (/^[1-9]$/.test(event.key) && Number(event.key) <= digits) { take(() => pick(enabled[first + Number(event.key) - 1])); return }
     // Any other printable key, and Backspace: focus the field first, so the key lands there.

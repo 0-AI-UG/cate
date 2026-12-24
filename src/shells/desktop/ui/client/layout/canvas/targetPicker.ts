@@ -1,7 +1,6 @@
 // Answers client/host's "pick a spot or an existing panel" on a canvas with
 // the canvas's own targeting overlay. A new panel alone is placed the way
-// `placeOnCanvas` places it: at the next free spot when the placement picker
-// setting is off.
+// `placeOnCanvas` places it: at the best spot when only one is recommended.
 
 import { installCanvasTargetPicker as installPicker, type CanvasTargetChoice } from '@client/host'
 import { canvasViewFor } from './registry'
@@ -23,7 +22,7 @@ export function installCanvasTargetPicker(): void {
           from: request.sourcePanelId ? { kind: 'panel', id: request.sourcePanelId } : undefined,
           availability: request.availability,
           existing: request.existing,
-          pick: request.availability !== 'new' || canvasSetting('placementPicker'),
+          spots: canvasSetting('placementSpots'),
           onSelected: (choice) => resolve(choice),
           onCancelled: () => resolve(null),
         })

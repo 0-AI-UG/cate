@@ -94,6 +94,9 @@ export interface PlacementHints {
   grow?: boolean
 }
 
+/** The most spots there are to pick among. */
+export const MAX_SPOTS = 6
+
 /** Where a new node goes: straight to a spot, or a choice among spots. */
 export type PlacementPlan =
   | ({ kind: 'place' } & PlacementCandidate)
@@ -104,9 +107,9 @@ export interface PlacementPlanOptions extends PlacementHints {
   focusedNodeId?: string | null
   /** Canvas point (the pointer) that ranks the spots. */
   anchor?: Point | null
-  /** The person picks among spots when there is a choice (default true); else
-   *  the best one is taken. */
-  pick?: boolean
+  /** How many spots the person picks among (default `MAX_SPOTS`). With 1 the
+   *  best one is taken; with 0 none is recommended. */
+  spots?: number
   /** Every spot has the size asked for (a note, an area), instead of that of
    *  the nodes beside it (a panel). */
   fixedSize?: boolean
@@ -116,8 +119,8 @@ export interface PlacementPlanOptions extends PlacementHints {
  * How every client places a new node of `size`. A canvas without nodes has
  * nothing to choose between: the node goes centred where the person is
  * looking, or to the nearest free spot.
- * Otherwise the person picks among the recommended spots or, with picking
- * off, it goes to the best of them. Each point is final: apply it as is.
+ * Otherwise the person picks among the recommended spots or, with only one
+ * asked for, it goes to the best of them. Each point is final: apply it as is.
  */
 export function planPlacement(space: CanvasSpace, size: Size, viewport: Viewport, options: PlacementPlanOptions = {}): PlacementPlan {
   const focused = options.focusedNodeId ?? null
@@ -128,8 +131,10 @@ export function planPlacement(space: CanvasSpace, size: Size, viewport: Viewport
       : undefined
     return { kind: 'place', point: findFreePosition(space, focused, size, centred), size }
   }
+  const spots = options.spots ?? MAX_SPOTS
+  if (spots === 0) return { kind: 'pick', candidates: [] }
   const candidates = recommendPlacements(space, focused, size, viewport, options.anchor ?? null, undefined, options.fixedSize, options)
-  return options.pick === false ? { kind: 'place', ...candidates[0] } : { kind: 'pick', candidates }
+  return spots === 1 ? { kind: 'place', ...candidates[0] } : { kind: 'pick', candidates: candidates.slice(0, spots) }
 }
 
 /** The spot the picker would offer first, for something that belongs to a
@@ -563,7 +568,7 @@ export function recommendPlacements(
   size: Size,
   viewport: Viewport,
   anchor: Point | null,
-  max = 6,
+  max = MAX_SPOTS,
   fixedSize = false,
   { from, within, grow }: PlacementHints = {},
 ): PlacementCandidate[] {

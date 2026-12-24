@@ -1,10 +1,10 @@
-// Trains the placement model and the suggestions on the example canvases
+// Trains the placement model and the suggested areas on the example canvases
 // (examples.mjs) and writes their weights:
 //   npm run train:placement
 // Each canvas is played back one thing at a time, through the code that places
 // things in the app: where the person put it should rank above every other spot
-// Cate could offer, what they connected it to above what they did not. The
-// report says how it does on families of canvases left out of the training.
+// Cate could offer, and an area be offered where they drew one. The report says
+// how it does on families of canvases left out of the training.
 
 import { build } from 'esbuild'
 import { writeFileSync } from 'node:fs'
@@ -36,8 +36,8 @@ const overlap = (a, b) => {
 /** A spot is the one the person chose when they mostly cover each other. */
 const SAME = 0.5
 
-/** Plays a canvas back. Each thing added for another gives the spots, the
- *  connections and the area to choose from, and what was chosen. */
+/** Plays a canvas back. Each thing added for another gives the spots and the
+ *  area to choose from, and what was chosen. */
 export function decisions(cate, { family, things }) {
   const C = 'c'
   const roleOf = (type) => cate.PANEL_DEFINITIONS.find((d) => d.type === type)?.relation
@@ -50,7 +50,7 @@ export function decisions(cate, { family, things }) {
   apply({ kind: 'addPanel', record: { id: 'cv', type: 'canvas', title: '', canvasId: C, fields: {} }, at: { to: 'window', windowId: 'main' } })
   const kinds = new Map()
   const endOf = (id) => ({ kind: kinds.get(id), id })
-  const out = { spots: [], links: [], areas: [] }
+  const out = { spots: [], areas: [] }
   for (const [index, t] of things.entries()) {
     const canvas = doc.canvases[C]
     const isItem = ['note', 'skill', 'area'].includes(t.is)
@@ -70,10 +70,7 @@ export function decisions(cate, { family, things }) {
       }
     }
     if (kind !== 'area') {
-      const linked = (t.linked ?? [])
-      const thing = kind === 'panel' ? { kind, type: t.is } : { kind }
-      if (index > 0) for (const { end, features } of cate.linkChoices(doc, canvas, roleOf, thing, at, origins)) out.links.push({ family, features, yes: linked.includes(end.id) })
-      const area = cate.areaChoice(doc, canvas, roleOf, at, linked.map(endOf))
+      const area = cate.areaChoice(doc, canvas, roleOf, at, origins)
       // Whether the person put an area around it next.
       if (area) out.areas.push({ family, features: area.features, yes: things[index + 1]?.groups?.includes(t.id) ?? false })
     }
@@ -162,26 +159,25 @@ const percent = (n) => (Number.isNaN(n) ? '   -' : `${Math.round(n * 100)}%`.pad
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cate = await loadCate()
-  const collect = (list) => list.map((e) => decisions(cate, e)).reduce((all, d) => ({ spots: [...all.spots, ...d.spots], links: [...all.links, ...d.links], areas: [...all.areas, ...d.areas] }), { spots: [], links: [], areas: [] })
+  const collect = (list) => list.map((e) => decisions(cate, e)).reduce((all, d) => ({ spots: [...all.spots, ...d.spots], areas: [...all.areas, ...d.areas] }), { spots: [], areas: [] })
   const all = collect(examples(15))
 
-  console.log('Right on a family of canvases it was not trained on:\n  family       spot  link  area')
+  console.log('Right on a family of canvases it was not trained on:\n  family       spot  area')
   for (const family of Object.keys(families)) {
     const rest = (list) => list.filter((d) => d.family !== family)
     const own = (list) => list.filter((d) => d.family === family)
-    console.log(`  ${family.padEnd(12)}${percent(share(own(all.spots), spotRight(trainSpots(rest(all.spots)))))}  ${percent(share(own(all.links), answerRight(trainYesNo(rest(all.links)))))}  ${percent(share(own(all.areas), answerRight(trainYesNo(rest(all.areas)))))}`)
+    console.log(`  ${family.padEnd(12)}${percent(share(own(all.spots), spotRight(trainSpots(rest(all.spots)))))}  ${percent(share(own(all.areas), answerRight(trainYesNo(rest(all.areas)))))}`)
   }
 
   const spots = trainSpots(all.spots)
-  const links = trainYesNo(all.links)
   const areas = trainYesNo(all.areas)
   const fresh = collect(examples(8, 2))
-  console.log(`New variations of all families: spot ${percent(share(fresh.spots, spotRight(spots)))}, link ${percent(share(fresh.links, answerRight(links)))}, area ${percent(share(fresh.areas, answerRight(areas)))} (${all.spots.length} spots, ${all.links.length} links, ${all.areas.length} areas trained on)`)
+  console.log(`New variations of all families: spot ${percent(share(fresh.spots, spotRight(spots)))}, area ${percent(share(fresh.areas, answerRight(areas)))} (${all.spots.length} spots, ${all.areas.length} areas trained on)`)
 
   const list = (w) => `[${w.map((n) => Number(n.toFixed(3))).join(', ')}]`
   const note = '// Written by `npm run train:placement` from scripts/placement-model/examples.mjs.\n// Do not edit: change an example and train again.\n\n'
   writeFileSync(path.join(repo, 'src/workspace/canvas/contract/placementWeights.ts'), `${note}/** One per \`SPOT_FEATURES\`. */\nexport const SPOT_WEIGHTS: readonly number[] = ${list(spots)}\n`)
-  writeFileSync(path.join(repo, 'src/workspace/relations/contract/suggestWeights.ts'), `${note}/** One per feature of \`linkChoices\` and \`areaChoice\`, then the bias. */\nexport const LINK_WEIGHTS: readonly number[] = ${list(links)}\nexport const AREA_WEIGHTS: readonly number[] = ${list(areas)}\n`)
+  writeFileSync(path.join(repo, 'src/workspace/relations/contract/suggestWeights.ts'), `${note}/** One per feature of \`areaChoice\`, then the bias. */\nexport const AREA_WEIGHTS: readonly number[] = ${list(areas)}\n`)
   console.log('spot weights:', cate.SPOT_FEATURES.map((name, i) => `${name} ${spots[i].toFixed(1)}`).join(', '))
-  console.log('links', list(links), 'areas', list(areas))
+  console.log('areas', list(areas))
 }

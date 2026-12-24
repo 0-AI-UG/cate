@@ -176,20 +176,33 @@ interface SliderProps {
   min: number
   max: number
   step: number
+  /** What the value reads as beside the track (default: the number). */
+  format?: (value: number) => string
 }
 
-export function Slider({ value, onChange, min, max, step }: SliderProps) {
+const THUMB = 16
+
+/** The track and knob of a `SwitchTrack`, with the value beside it. */
+export function Slider({ value, onChange, min, max, step, format = String }: SliderProps) {
   const labelledBy = useContext(FieldLabelContext)
+  const share = max > min ? (value - min) / (max - min) : 0
+  // The knob's centre stays half a knob inside each end of the track.
+  const filled = `calc(${THUMB / 2}px + ${share} * (100% - ${THUMB}px))`
   return (
-    <input
-      type="range"
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-      min={min}
-      max={max}
-      step={step}
-      aria-labelledby={labelledBy}
-      className="w-32 h-1.5 bg-surface-6 rounded-full appearance-none cursor-pointer accent-focus-blue [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-focus-blue"
-    />
+    <div className="flex items-center gap-3">
+      <span aria-hidden="true" className="min-w-14 text-right text-xs tabular-nums text-secondary">{format(value)}</span>
+      <input
+        type="range"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        min={min}
+        max={max}
+        step={step}
+        aria-labelledby={labelledBy}
+        aria-valuetext={format(value)}
+        className="h-1.5 w-36 cursor-pointer appearance-none rounded-full [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_1px_3px_rgba(0,0,0,0.35)]"
+        style={{ background: `linear-gradient(to right, var(--focus-blue) ${filled}, var(--surface-6) ${filled})` }}
+      />
+    </div>
   )
 }

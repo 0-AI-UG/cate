@@ -299,7 +299,7 @@ or option Cate does not need goes, and dead code goes with it.
 |---|---|
 | Creating a panel and where it goes | `createPanel` (`client/host`), `placeNewPanel` (`panels/framework`) |
 | What something new belongs to: its area, side and line | `placementContext` (`workspace/document`) |
-| Which of the allowed spots, lines and areas are good | models trained on `scripts/placement-model/examples.mjs` |
+| Which of the allowed spots and areas are good | models trained on `scripts/placement-model/examples.mjs` |
 | What something new on a canvas stays clear of | `canvasSpace` (`workspace/document`) |
 | How a window's panels are arranged | window layouts (`client/document`) |
 | Opening a link or a file | `openLink` (`client/host`) |
