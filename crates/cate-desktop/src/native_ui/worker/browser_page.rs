@@ -532,8 +532,17 @@ struct QueuedReload {
     demand: BrowserCanvasDemand,
     url: String,
     sent: bool,
-    traversal: Option<PageHistoryDirection>,
-    force: bool,
+    step: PageStep,
+}
+
+/// What the person asks of a page's load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageStep {
+    Reload,
+    /// Reload after the host drops its HTTP cache.
+    ForceReload,
+    Stop,
+    Traverse(PageHistoryDirection),
 }
 
 impl QueuedKey {
@@ -823,11 +832,35 @@ impl PageWork {
                 task: tokio::spawn(async move { answer.send(&source, &launch, &frame).await }),
             });
         }
+        let launch = host.connector.page_launch();
+        let source = Arc::clone(&host.source);
+        if let Some(reload) = self.reload.as_mut().filter(|reload| !reload.sent) {
+            reload.sent = true;
+            let demand = reload.demand.clone();
+            let step = reload.step;
+            let frame = demand.frame(generation);
+            self.wheel = None;
+            self.mouse.clear();
+            self.keys.clear();
+            self.title = None;
+            return Some(Job {
+                demand: Some(demand),
+                task: tokio::spawn(async move {
+                    let result = match step {
+                        PageStep::Traverse(direction) => {
+                            source.traverse(&launch, &frame, direction).await
+                        }
+                        PageStep::ForceReload => source.force_reload(&launch, &frame).await,
+                        PageStep::Reload => source.reload(&launch, &frame).await,
+                        PageStep::Stop => source.stop(&launch, &frame).await,
+                    };
+                    result.map(JobOutcome::Reload)
+                }),
+            });
+        }
         if !self.refresh.changed_only {
             return None;
         }
-        let launch = host.connector.page_launch();
-        let source = Arc::clone(&host.source);
         self.pdf_actions.retain(|(demand, _)| demand == current);
         if let Some(pdf) = pdf.cloned()
             && let Some((demand, action)) = self.pdf_actions.pop_front()
@@ -849,30 +882,6 @@ impl PageWork {
             return Some(Job {
                 demand: Some(demand),
                 task: tokio::spawn(task),
-            });
-        }
-        if let Some(reload) = self.reload.as_mut().filter(|reload| !reload.sent) {
-            reload.sent = true;
-            let demand = reload.demand.clone();
-            let traversal = reload.traversal;
-            let force = reload.force;
-            let frame = demand.frame(generation);
-            self.wheel = None;
-            self.mouse.clear();
-            self.keys.clear();
-            self.title = None;
-            return Some(Job {
-                demand: Some(demand),
-                task: tokio::spawn(async move {
-                    let result = if let Some(direction) = traversal {
-                        source.traverse(&launch, &frame, direction).await
-                    } else if force {
-                        source.force_reload(&launch, &frame).await
-                    } else {
-                        source.reload(&launch, &frame).await
-                    };
-                    result.map(JobOutcome::Reload)
-                }),
             });
         }
         if let Some(fill) = self.autofill.take() {
@@ -1201,24 +1210,25 @@ impl BrowserPages {
         connection: &DesktopWorkspaceConnection,
         current: Option<&BrowserCanvasDemand>,
         demand: BrowserCanvasDemand,
-        traversal: Option<PageHistoryDirection>,
-        force: bool,
+        step: PageStep,
     ) {
-        if self.pdf.is_some() {
+        if self.pdf.is_some() || current != Some(&demand) {
             return;
         }
-        let Some(url) = self.input_url(connection, current, &demand) else {
+        // A page that never arrives can be stopped and loaded again.
+        let Some(url) = confirmed_url(connection, &demand) else {
             return;
         };
         if let Some(work) = self.pages.get_mut(&demand.panel)
-            && work.refresh.changed_only
+            && work.navigation.is_none()
+            && work.refresh.demand.as_ref() == Some(&demand)
+            && (work.refresh.changed_only || !matches!(step, PageStep::Traverse(_)))
         {
             work.reload = Some(QueuedReload {
                 demand,
                 url,
                 sent: false,
-                traversal,
-                force,
+                step,
             });
         }
     }
@@ -1772,10 +1782,9 @@ impl BrowserPages {
                             && let Some(client) = connection.client()
                         {
                             if let Some(work) = self.pages.get_mut(&page.demand.panel)
-                                && work
-                                    .reload
-                                    .as_ref()
-                                    .is_some_and(|reload| reload.sent && reload.traversal.is_none())
+                                && work.reload.as_ref().is_some_and(|reload| {
+                                    reload.sent && !matches!(reload.step, PageStep::Traverse(_))
+                                })
                             {
                                 work.reload_visit = Some((page, title));
                             } else if self.history.pending_panel() == Some(&page.demand.panel) {
@@ -1874,9 +1883,13 @@ impl BrowserPages {
                     Ok(JobOutcome::Reload(outcome)) => {
                         if let Some(demand) = demand
                             && let Some(work) = self.pages.get_mut(&demand.panel)
-                            && work.reload.as_ref().is_some_and(|reload| reload.sent)
+                            && let Some(reload) = work.reload.as_ref()
+                            && reload.sent
                         {
-                            if outcome == PageScrollOutcome::Applied {
+                            if reload.step == PageStep::Stop {
+                                work.reload = None;
+                                work.refresh.due = Some(Instant::now());
+                            } else if outcome == PageScrollOutcome::Applied {
                                 work.refresh.request_first_frame(Instant::now());
                             } else {
                                 work.reload = None;

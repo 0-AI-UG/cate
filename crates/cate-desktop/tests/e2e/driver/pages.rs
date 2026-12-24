@@ -21,6 +21,12 @@ impl Drop for Pages {
         if std::thread::panicking() {
             self.heard.extend(self.site.heard());
             eprintln!("the page also said {:?}", self.heard);
+            if let Some(window) = self.app.window()
+                && let Some(page) = self.app.find(PAGE.0, PAGE.1)
+            {
+                let drawn = self.app.driver.page(window.id, page.center());
+                eprintln!("the page is drawn as {drawn:?}");
+            }
         }
     }
 }
@@ -526,4 +532,118 @@ fn a_page_opens_others_in_tabs_that_keep_their_opener() {
 
     pages.app.press_at(MouseButton::Left, late);
     pages.hear_exactly("late null");
+}
+
+/// Hangs on its first visit.
+const HANGING_PAGE: &str = "<style>body { background: #7048e8 }</style><script>
+    const again = localStorage.again;
+    localStorage.again = true;
+    onload = () => {
+        if (again) { document.body.style.background = '#2f9e44'; say('works'); return; }
+        say('hangs');
+        said.then(() => { for (;;); });
+    };
+</script>";
+
+#[test]
+fn a_page_shows_its_load_stops_and_says_why_it_failed() {
+    let mut pages = Pages::open(
+        "page-loads",
+        &[
+            ("/", "<style>body { background: #1d67bb }</style>"),
+            ("/slow", "!hold <style>body { background: #2f9e44 }</style>"),
+            (
+                "/part",
+                "!part <style>body { background: #f1a92b }</style><body>The first part",
+            ),
+            ("/gone", "!drop <style>body { background: #2f9e44 }</style>"),
+            ("/circle", "!circle "),
+            ("/hang", HANGING_PAGE),
+            (
+                "/six",
+                "<script>for (const n of [1, 2, 3, 4, 5, 6]) fetch('/part' + n)</script>",
+            ),
+            ("/part1", "!hold "),
+            ("/part2", "!hold "),
+            ("/part3", "!hold "),
+            ("/part4", "!hold "),
+            ("/part5", "!hold "),
+            ("/part6", "!hold "),
+        ],
+    );
+    let go = |pages: &mut Pages, path: &str| {
+        pages.app.key("cmd-l");
+        pages.go_to(path);
+    };
+    let label = |pages: &mut Pages, text: &str| {
+        pages.app.wait_element("AXStaticText", text);
+    };
+    pages.app.wait_element("AXButton", "Reload");
+
+    // A site that does not answer.
+    go(&mut pages, "/slow");
+    pages.hear_exactly("get /slow");
+    pages.app.click("AXButton", "Stop");
+    label(&mut pages, "Loading was stopped");
+    pages.app.click("AXButton", "Reload Page");
+    pages.hear_exactly("get /slow");
+    pages.shows("#2f9e44");
+    pages.app.wait_element("AXButton", "Reload");
+
+    // One that never ends shows what it sent, also after Stop.
+    go(&mut pages, "/part");
+    pages.shows("#f1a92b");
+    pages.app.click("AXButton", "Stop");
+    pages.app.wait_element("AXButton", "Reload");
+    pages.shows("#f1a92b");
+
+    go(&mut pages, "/gone");
+    label(&mut pages, "Failed to load page");
+    label(
+        &mut pages,
+        "The site ended the connection without an answer.",
+    );
+    pages.app.click("AXButton", "Try Again");
+    pages.shows("#2f9e44");
+    go(&mut pages, "/circle");
+    label(&mut pages, "The site sends the page in a circle.");
+    let unused = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    for (address, reason) in [
+        ("127.0.0.1:9".into(), "Browsers do not open this port."),
+        (unused.to_string(), "The site cannot be reached."),
+    ] {
+        pages.app.key("cmd-l");
+        pages.app.key("cmd-a");
+        pages.app.text(&format!("http://{address}/"));
+        pages.app.key("enter");
+        label(&mut pages, reason);
+    }
+
+    // A page whose script never ends loads again.
+    go(&mut pages, "/hang");
+    pages.hear_exactly("hangs");
+    pages.shows("#7048e8");
+    pages.app.click("AXButton", "Reload");
+    pages.hear_exactly("works");
+    pages.shows("#2f9e44");
+
+    // Only web addresses open.
+    pages.app.key("cmd-l");
+    pages.app.key("cmd-a");
+    pages.app.text("file:///etc/hosts");
+    pages.app.key("enter");
+    pages.app.wait_for("the notice about the address", |app| {
+        app.elements()
+            .into_iter()
+            .find(|element| element.value == "Cate opens web addresses only (http and https).")
+    });
+    pages.shows("#2f9e44");
+
+    // A page gets its parts side by side, also from a slow site.
+    go(&mut pages, "/six");
+    for part in 1..=6 {
+        pages.hear(&format!("get /part{part}"));
+    }
 }

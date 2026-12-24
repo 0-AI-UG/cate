@@ -17,7 +17,8 @@ use cate_protocol::browser_host::{
     MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CAPTURE_SIDE, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
     MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MAX_PAGE_STATE_BYTES,
     MIN_PAGE_SCALE_MILLIS, MOUSE_PAGE, PAGE_STATE, PRESS_PAGE_KEY, PageAnswer, PageKeyPress,
-    PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM, TAKE_OPENED_PAGE, decode_copied_len,
+    PageKeyUse, PageMouse, PageState, SET_PAGE_ZOOM, STOP_PAGE, TAKE_OPENED_PAGE,
+    decode_copied_len,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
@@ -457,6 +458,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         record.extend_from_slice(&json);
         self.page_action(&record, "browser page answer deadline")
             .await
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn stop_page(&mut self, navigation: u64) -> io::Result<PageScrollOutcome> {
+        let mut record = [STOP_PAGE; 9];
+        record[1..].copy_from_slice(&navigation.to_be_bytes());
+        self.page_action(&record, "browser stop deadline").await
     }
 
     /// Puts a page that another one opened into the selected slot.

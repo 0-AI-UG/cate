@@ -1,4 +1,4 @@
-use servo::{FaviconThumbnail, LoadStatus};
+use servo::FaviconThumbnail;
 
 use super::{LivePage, ProbeFrameStatus};
 
@@ -26,7 +26,7 @@ impl LivePage {
         }
         if !self.published
             || renderer.ready.load_started.get()
-            || renderer.view.load_status() != LoadStatus::Complete
+            || !renderer.arrived()
             || renderer.view.url().is_none()
         {
             return Err(ProbeFrameStatus::Unavailable);

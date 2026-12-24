@@ -321,6 +321,10 @@ impl WorkspaceCanvas {
             }
             if visual.state != state {
                 visual.state = state;
+                if visual.problem().is_some() {
+                    // What was drawn last belongs to an earlier page.
+                    visual.frame = None;
+                }
                 cx.notify();
             }
         }

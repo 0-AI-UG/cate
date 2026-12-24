@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The address field of the Rust desktop's Browser searches with the chosen search engine and opens addresses such as `myhost:8080`. It says so when it cannot open an address. While a page loads, its button stops the load and the page shows what has arrived. A failed page names the reason, and a page that hangs or crashed loads again.
 - Links with a target, `window.open`, Command-click and middle click open a tab in the same Browser of the Rust desktop. The opened page keeps its opener and can close itself. A page opens one only right after a click or key in it.
 - Pages in the Rust desktop's Browser can ask: alert, confirm and prompt appear over the page, dropdowns, colors and dates as a menu, and files with the Mac's file panel. Only the page waits. A page opens a menu or the file panel only right after a click or key in it.
 - Pages in the Rust desktop's Browser get the whole mouse: hover, right and middle click, clicks with Command, Shift, Option and Control, double and triple click, and dragging to select text or move a slider. The pointer takes the shape the page asks for.

@@ -1256,7 +1256,14 @@ impl WorkspacesView {
             if let Some((previous, canvas)) = &self.canvas
                 && previous == folder
             {
+                let engine = workspace_settings
+                    .value("browserSearchEngine")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
                 canvas.update(cx, |canvas, cx| {
+                    if canvas.search_engine != engine {
+                        canvas.search_engine = engine.to_owned();
+                    }
                     canvas.update_keep_awake(power.keep_awake(), cx);
                     canvas.update_worktree_lifecycle(worktree_lifecycle, cx);
                     canvas.update_browser_data(browser, saved_passwords, cx);

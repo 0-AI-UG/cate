@@ -11,7 +11,7 @@ use cate_protocol::browser_host::{
     PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageAnswer, PageClickRequest,
     PageFrameRequest, PageHistoryDirection, PageKey, PageKeyHeader, PageMouse, PagePointer,
     PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT,
-    SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, TAKE_OPENED_PAGE,
+    SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, STOP_PAGE, TAKE_OPENED_PAGE,
     TRAVERSE_PAGE_HISTORY,
 };
 use std::{
@@ -226,6 +226,7 @@ impl Transfer {
                     | PAGE_STATE
                     | ANSWER_PAGE_REQUEST
                     | TAKE_OPENED_PAGE
+                    | STOP_PAGE
                     | GET_PAGE_HISTORY
                     | GET_PAGE_FAVICON
                     | TRAVERSE_PAGE_HISTORY
@@ -249,6 +250,16 @@ impl Transfer {
         use ProbeFrameStatus::{Busy, Ok, Stale, Unavailable};
         if matches!(opcode, OPEN_PAGE_SLOT | SELECT_PAGE_SLOT | RETIRE_PAGE_SLOT) {
             return self.control_slot(opcode, input, output);
+        }
+        if opcode == STOP_PAGE {
+            let mut navigation = [0; 8];
+            input.read_exact(&mut navigation)?;
+            let status = if self.lease.outstanding() {
+                Busy
+            } else {
+                self.stop_page(u64::from_be_bytes(navigation))
+            };
+            return output.write_all(&[status as u8]);
         }
         if opcode == TAKE_OPENED_PAGE {
             let mut id = [0; 8];
@@ -606,6 +617,19 @@ impl Transfer {
             }
         }
         io::Result::Ok(())
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn stop_page(&mut self, navigation: u64) -> ProbeFrameStatus {
+        match self.slots.selected_mut(&mut self.page) {
+            Some(state) => state.renderer.stop(navigation),
+            None => ProbeFrameStatus::Stale,
+        }
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+    fn stop_page(&mut self, _: u64) -> ProbeFrameStatus {
+        ProbeFrameStatus::Unavailable
     }
 
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]

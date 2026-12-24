@@ -13,7 +13,7 @@ use crate::native_ui::{
     window_view::shows,
     worker::{
         AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus,
-        BrowserPageSource, PageStroke, Request,
+        BrowserPageSource, PageStep, PageStroke, Request,
     },
 };
 use cate_desktop::MacosPageFrameCopy;
@@ -24,7 +24,7 @@ use cate_model::{
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, OpenedPage, PageHistoryDirection, PageHistoryState, PageKey,
-    PageKeyPress, PageMouseButton, PageState, valid_page_key_text,
+    PageKeyPress, PageLoad, PageMouseButton, PageState, valid_page_key_text,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -111,6 +111,8 @@ pub(super) struct AddressEdit {
     url: String,
     input: Entity<InputState>,
     suggestions: AddressSuggestions,
+    /// What was typed cannot be opened.
+    refused: bool,
     /// The History tab's search field while that tab shows.
     history_search: Option<Entity<InputState>>,
     /// The person asked for another page and typed nothing here since, so
@@ -385,6 +387,33 @@ impl BrowserVisual {
         self.unavailable = false;
         self.demand = None;
         true
+    }
+
+    fn loading(&self) -> bool {
+        self.demand.is_some()
+            && !self.unavailable
+            && match self.state.load {
+                PageLoad::Loading => true,
+                PageLoad::Done => self.frame.is_none(),
+                _ => false,
+            }
+    }
+
+    /// What stands in the place of the page: title, reason and button.
+    fn problem(&self) -> Option<(&'static str, Option<String>, &'static str)> {
+        match &self.state.load {
+            _ if self.unavailable => Some(("Failed to load page", None, "Try Again")),
+            PageLoad::Failed(reason) => {
+                Some(("Failed to load page", Some(reason.clone()), "Try Again"))
+            }
+            PageLoad::Stopped => Some(("Loading was stopped", None, "Reload Page")),
+            PageLoad::Crashed => Some((
+                "This page crashed",
+                Some("The browser process for this panel stopped unexpectedly.".into()),
+                "Reload Page",
+            )),
+            PageLoad::Loading | PageLoad::Done => None,
+        }
     }
 
     fn retire_keyboard_focus(&mut self) {
@@ -830,6 +859,7 @@ impl WorkspaceCanvas {
                         url: tab.url.clone(),
                         input,
                         suggestions: AddressSuggestions::default(),
+                        refused: false,
                         history_search: search,
                         page_asked: false,
                     });
@@ -1220,7 +1250,8 @@ impl WorkspaceCanvas {
                 visual
                     .demand
                     .clone()
-                    .filter(|_| current && visual.unavailable),
+                    .filter(|_| current)
+                    .zip(visual.problem().filter(|_| current)),
                 visual
                     .autofill_offer
                     .as_ref()
@@ -1232,7 +1263,7 @@ impl WorkspaceCanvas {
                     }),
             )
         };
-        let had_failure = failed.is_some();
+        let had_failure = measuring.borrow().unavailable;
         let asked = self.render_page_request(&target.panel, target.tab, window, cx);
         let viewport = target.viewport;
         div()
@@ -1351,14 +1382,12 @@ impl WorkspaceCanvas {
                     });
                 }
             }))
-            .when(!has_frame, |page| {
+            .when(!has_frame || failed.is_some(), |page| {
                 let palette = &cx.cate().app;
-                let title = if had_failure {
-                    "Failed to load page"
-                } else {
-                    "Loading page…"
-                };
-                let symbol = if had_failure {
+                let title = failed
+                    .as_ref()
+                    .map_or("Loading page…", |(_, (title, _, _))| *title);
+                let symbol = if failed.is_some() {
                     icon(Glyph::Globe)
                         .size(px(32.0))
                         .text_color(palette.text_muted)
@@ -1391,9 +1420,9 @@ impl WorkspaceCanvas {
                                 .font_medium()
                                 .child(title),
                         )
-                        .when_some(failed, |status, demand| {
+                        .when_some(failed, |status, (demand, (_, reason, label))| {
                             let retry = bind_button_action(
-                                button("browser-page-retry", "Try Again"),
+                                button("browser-page-retry", label),
                                 cx,
                                 move |view, window, cx| {
                                     if view
@@ -1404,18 +1433,41 @@ impl WorkspaceCanvas {
                                         )
                                         .as_ref()
                                         == Some(&demand)
-                                        && view
+                                    {
+                                        let anew = view
                                             .browser_surface
                                             .in_window(&demand.panel, window)
                                             .is_some_and(|surface| {
                                                 surface.visual.borrow_mut().retry(&demand)
-                                            })
-                                    {
+                                            });
+                                        if !anew {
+                                            view.browser_action(
+                                                demand.panel.clone(),
+                                                browser_tabs::BrowserTabsAction::Reload(
+                                                    demand.generation,
+                                                ),
+                                                window,
+                                                cx,
+                                            );
+                                        }
                                         cx.notify();
                                     }
                                 },
                             );
-                            status.child(div().mt_3().child(retry))
+                            status
+                                .when_some(reason, |status, reason| {
+                                    status.child(
+                                        div()
+                                            .id("browser-page-reason")
+                                            .role(gpui_kit::Role::Label)
+                                            .aria_label(reason.clone())
+                                            .mt_1()
+                                            .text_size(px(metrics::TEXT_XS))
+                                            .text_color(palette.text_secondary)
+                                            .child(reason),
+                                    )
+                                })
+                                .child(div().mt_3().child(retry))
                         }),
                 )
             })
@@ -1643,9 +1695,12 @@ impl WorkspaceCanvas {
     ) -> Option<BrowserCanvasDemand> {
         let surface = self.browser_surface.in_window(panel, window)?;
         let visual = surface.visual.borrow();
-        let frame = visual.frame.as_ref().filter(|frame| frame.reload)?;
-        self.visible_browser_demand(panel, frame.demand.generation, window)
-            .filter(|demand| demand == &frame.demand)
+        let demand = visual.demand.as_ref()?;
+        if visual.frame.as_ref().is_some_and(|frame| !frame.reload) {
+            return None;
+        }
+        self.visible_browser_demand(panel, demand.generation, window)
+            .filter(|current| current == demand)
     }
 
     /// The page that takes keys in this window now.
@@ -1802,6 +1857,11 @@ impl WorkspaceCanvas {
                         .then(|| self.browser_reload_demand(panel, window))
                         .flatten()
                         .map(|demand| demand.generation),
+                    loading: live
+                        && self
+                            .browser_surface
+                            .in_window(panel, window)
+                            .is_some_and(|surface| surface.visual.borrow().loading()),
                     actions: self
                         .browser_toolbar_actions(panel, &state, window, cx)
                         .into_iter()
@@ -2073,7 +2133,8 @@ impl WorkspaceCanvas {
                 }
             }
             browser_tabs::BrowserTabsAction::Reload(generation)
-            | browser_tabs::BrowserTabsAction::ForceReload(generation) => {
+            | browser_tabs::BrowserTabsAction::ForceReload(generation)
+            | browser_tabs::BrowserTabsAction::Stop(generation) => {
                 if window.is_window_active()
                     && let Some(demand) = self.browser_reload_demand(&panel, window)
                     && demand.generation == generation
@@ -2081,8 +2142,13 @@ impl WorkspaceCanvas {
                     let _ = self.requests.try_send(Request::BrowserPageReload {
                         folder: self.folder.clone(),
                         demand,
-                        traversal: None,
-                        force: matches!(action, browser_tabs::BrowserTabsAction::ForceReload(_)),
+                        step: match action {
+                            browser_tabs::BrowserTabsAction::Stop(_) => PageStep::Stop,
+                            browser_tabs::BrowserTabsAction::ForceReload(_) => {
+                                PageStep::ForceReload
+                            }
+                            _ => PageStep::Reload,
+                        },
                     });
                 }
             }
@@ -2104,8 +2170,7 @@ impl WorkspaceCanvas {
                         let _ = self.requests.try_send(Request::BrowserPageReload {
                             folder: self.folder.clone(),
                             demand,
-                            traversal: Some(traversal),
-                            force: false,
+                            step: PageStep::Traverse(traversal),
                         });
                     }
                     return;
@@ -2301,15 +2366,17 @@ impl WorkspaceCanvas {
         suggestion: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        let engine = self.search_engine.clone();
         let Some(edit) = self.browser_chrome.addresses.by_input(input) else {
             return;
         };
         edit.suggestions.dismiss();
         let url = match suggestion {
             Some(url) => browser_tabs::web_url(url),
-            None => browser_tabs::typed_address(&edit.input.read(cx).value()),
+            None => browser_tabs::typed_address(&edit.input.read(cx).value(), &engine),
         };
         let Some(url) = url else {
+            edit.refused = !edit.input.read(cx).value().trim().is_empty();
             cx.notify();
             return;
         };

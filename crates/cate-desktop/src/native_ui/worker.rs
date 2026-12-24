@@ -55,7 +55,6 @@ use cate_foundation::WorkspaceStopped;
 use cate_model::{EpochId, PanelId, PanelKind};
 use cate_protocol::{
     DocumentWarning, PersistenceProblem,
-    browser_host::PageHistoryDirection,
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
@@ -88,7 +87,7 @@ mod browser_tabs;
 mod canvas_editor_test;
 pub(super) use browser_page::{
     BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePicked,
-    PagePressed, PageStroke,
+    PagePressed, PageStep, PageStroke,
 };
 #[cfg(test)]
 mod canvas_drop_test;
@@ -347,9 +346,7 @@ pub(super) enum Request {
     BrowserPageReload {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        traversal: Option<PageHistoryDirection>,
-        /// Reload after the host drops its HTTP cache.
-        force: bool,
+        step: PageStep,
     },
     PdfInteraction {
         folder: DesktopWorkspace,
@@ -3634,8 +3631,7 @@ impl Owner {
                 Some(Request::BrowserPageReload {
                     folder: requested,
                     demand,
-                    traversal,
-                    force,
+                    step,
                 }) if requested == folder => {
                     let latest = self.demanded_canvas.borrow();
                     let current = latest.active_browser_input(
@@ -3645,7 +3641,7 @@ impl Owner {
                         &demand,
                     );
                     if files.pdf().is_none() {
-                        browser_pages.reload(connection, current, demand, traversal, force);
+                        browser_pages.reload(connection, current, demand, step);
                     }
                 }
                 Some(Request::PdfInteraction {

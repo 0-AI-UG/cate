@@ -2,7 +2,7 @@
 //! operation runs as one input job against the page slot that shows the
 //! declared tab, and its host outcome goes back as the report.
 use super::driven_press::{AgentClipboard, press};
-use super::{BrowserCanvasDemand, BrowserPages, JobOutcome, PageWork, QueuedReload};
+use super::{BrowserCanvasDemand, BrowserPages, JobOutcome, PageStep, PageWork, QueuedReload};
 use cate_desktop::{
     DesktopBrowserPageSource, DesktopWorkspaceConnection, FrameDemand, PageLaunch,
     PageScrollOutcome,
@@ -229,26 +229,25 @@ impl PageWork {
             };
             return Some((driven.demand, id, Box::pin(task)));
         }
-        let traversal = match driven.action {
-            PageAction::Back => Some(Some(PageHistoryDirection::Back)),
-            PageAction::Forward => Some(Some(PageHistoryDirection::Forward)),
-            PageAction::Reload => Some(None),
+        let step = match driven.action {
+            PageAction::Back => Some(PageStep::Traverse(PageHistoryDirection::Back)),
+            PageAction::Forward => Some(PageStep::Traverse(PageHistoryDirection::Forward)),
+            PageAction::Reload => Some(PageStep::Reload),
             _ => None,
         };
-        if let Some(traversal) = traversal {
+        if let Some(step) = step {
             self.reload = Some(QueuedReload {
                 demand: driven.demand.clone(),
                 url: driven.url,
                 sent: true,
-                traversal,
-                force: false,
+                step,
             });
             self.wheel = None;
             self.mouse.clear();
             self.keys.clear();
             self.title = None;
         }
-        let navigates = traversal.is_some();
+        let navigates = step.is_some();
         let (action, clipboard) = (driven.action, driven.clipboard);
         let task = async move {
             let outcome = run(&source, &launch, &frame, action, &clipboard).await?;

@@ -378,7 +378,11 @@ async fn loopback_tunnel_uses_admitted_local_direct_and_relay_resources() {
         let live_local =
             resource_channel(local_resource(&config, &device, active_ticket).await).await;
         let (mut local_target, _) = listener.accept().await.unwrap();
-        let pending_ticket = local_control.call::<Open>(&request).await;
+        // A page loads its parts over up to 16 connections side by side.
+        let mut pending_ticket = local_control.call::<Open>(&request).await;
+        for _ in 2..16 {
+            pending_ticket = local_control.call::<Open>(&request).await;
+        }
         local_control.send::<Open>(&request).await.unwrap();
         assert!(matches!(
             local_control.reader.next_frame().await.unwrap(),

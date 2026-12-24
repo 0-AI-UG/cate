@@ -373,6 +373,7 @@ pub(crate) enum PageInput {
     },
     Key(PageKey),
     Reload,
+    Stop,
     /// Reload after dropping the host's HTTP cache.
     ForceReload,
     Traverse(PageHistoryDirection),
@@ -963,7 +964,14 @@ impl BrowserHost {
         input: PageInput,
     ) -> io::Result<PageScrollOutcome> {
         // A page may ask before it has drawn, or while it has another size.
-        let displayed_only = !matches!(input, PageInput::Answer(_) | PageInput::Files(_));
+        let displayed_only = !matches!(
+            input,
+            PageInput::Answer(_)
+                | PageInput::Files(_)
+                | PageInput::Reload
+                | PageInput::ForceReload
+                | PageInput::Stop
+        );
         let (navigation, renderer) = match self
             .select_page_input(launch, demand, displayed_only)
             .await?
@@ -997,6 +1005,9 @@ impl BrowserHost {
             }
             PageInput::Reload if renderer.supports_page_reload() => {
                 control.reload_page(navigation).await
+            }
+            PageInput::Stop if renderer.supports_page_events() => {
+                control.stop_page(navigation).await
             }
             PageInput::Traverse(direction) if renderer.supports_page_slots() => {
                 control.traverse_page(navigation, direction).await

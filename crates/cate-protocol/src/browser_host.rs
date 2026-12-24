@@ -12,8 +12,8 @@ pub use page_events::{
     ANSWER_PAGE_REQUEST, MAX_OPENED_PAGES, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS,
     MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_STATE_BYTES,
     MOUSE_PAGE, OpenedPage, PAGE_MOUSE_BYTES, PAGE_STATE, PageAnswer, PageArea, PageAsk,
-    PageChoice, PageMouse, PageMouseAction, PageMouseButton, PageReply, PageRequest, PageState,
-    TAKE_OPENED_PAGE, page_text,
+    PageChoice, PageLoad, PageMouse, PageMouseAction, PageMouseButton, PageReply, PageRequest,
+    PageState, STOP_PAGE, TAKE_OPENED_PAGE, page_text,
 };
 pub use pdf_interaction::{
     MAX_PDF_INTERACTION_PAYLOAD_BYTES, PdfInteractionRequest, PdfInteractionTarget,
@@ -855,8 +855,8 @@ impl RendererStatus {
         )
     }
 
-    /// `MOUSE_PAGE`, `PAGE_STATE`, `ANSWER_PAGE_REQUEST`
-    /// and `TAKE_OPENED_PAGE`.
+    /// `MOUSE_PAGE`, `PAGE_STATE`, `ANSWER_PAGE_REQUEST`,
+    /// `TAKE_OPENED_PAGE` and `STOP_PAGE`.
     pub fn supports_page_events(self) -> bool {
         matches!(self, Self::PageEvents | Self::PagePdfEvents)
     }
@@ -983,9 +983,10 @@ mod tests {
                 MOUSE_PAGE,
                 PAGE_STATE,
                 ANSWER_PAGE_REQUEST,
-                TAKE_OPENED_PAGE
+                TAKE_OPENED_PAGE,
+                STOP_PAGE
             ],
-            [29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41]
+            [29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42]
         );
     }
 

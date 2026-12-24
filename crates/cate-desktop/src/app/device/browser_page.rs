@@ -238,6 +238,16 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    pub async fn stop(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Stop)
+            .await
+    }
+
     pub async fn force_reload(
         &self,
         launch: &PageLaunch,

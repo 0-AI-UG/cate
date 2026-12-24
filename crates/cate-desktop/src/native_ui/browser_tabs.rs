@@ -21,6 +21,7 @@ use gpui_kit::{
         Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputState},
+        spinner::Spinner,
     },
     div,
     prelude::*,
@@ -91,6 +92,7 @@ pub(super) enum BrowserTabsAction {
     Reload(u64),
     /// Reload after the host drops its HTTP cache.
     ForceReload(u64),
+    Stop(u64),
     Traverse(Direction),
     MoveAddressSuggestion(bool),
     CancelAddress,
@@ -102,6 +104,8 @@ pub(super) struct BrowserTabsOptions<'a> {
     pub address_input: Option<&'a Entity<InputState>>,
     pub writable: bool,
     pub reload_generation: Option<u64>,
+    /// The page still loads, so the button stops it.
+    pub loading: bool,
     pub traversal: PageHistoryState,
     /// Toolbar buttons right of the address field, ending with the menu.
     pub actions: Vec<AnyElement>,
@@ -253,6 +257,7 @@ pub(super) fn render<T: 'static>(
         address_input,
         writable,
         reload_generation,
+        loading,
         traversal,
         actions,
         page,
@@ -488,15 +493,28 @@ pub(super) fn render<T: 'static>(
                 tab.url.as_str()
             };
             let edit_panel = panel.clone();
-            let reload_button = icon_button(
-                "browser-reload",
-                Glyph::RotateCw,
-                Tip::new("Reload").action(Box::new(ReloadPage)),
-            )
+            let reload_button = if loading {
+                Button::new("browser-stop")
+                    .ghost()
+                    .icon(Spinner::new().color(palette.text_secondary))
+                    .accessibility_label("Stop")
+                    .tip("Stop")
+            } else {
+                icon_button(
+                    "browser-reload",
+                    Glyph::RotateCw,
+                    Tip::new("Reload").action(Box::new(ReloadPage)),
+                )
+            }
             .flex_none()
             .disabled(reload_generation.is_none());
             let reload_button = if let Some(generation) = reload_generation {
-                bind(reload_button, BrowserTabsAction::Reload(generation))
+                let step = if loading {
+                    BrowserTabsAction::Stop(generation)
+                } else {
+                    BrowserTabsAction::Reload(generation)
+                };
+                bind(reload_button, step)
             } else {
                 reload_button
             };
@@ -662,13 +680,42 @@ pub(super) fn web_url(uri: &str) -> Option<url::Url> {
         .then_some(url)
 }
 
-pub(super) fn typed_address(input: &str) -> Option<url::Url> {
+/// The search page of the workspace's engine.
+pub(super) fn search_url(engine: &str, query: &str) -> Option<url::Url> {
+    let page = match engine {
+        "duckDuckGo" => "https://duckduckgo.com/",
+        "bing" => "https://www.bing.com/search",
+        "brave" => "https://search.brave.com/search",
+        _ => "https://www.google.com/search",
+    };
+    let mut url = url::Url::parse(page).ok()?;
+    url.query_pairs_mut().append_pair("q", query);
+    web_url(url.as_str())
+}
+
+/// The web page for what the person typed: an address or a search. None for
+/// an address that is not a web page or does not work.
+pub(super) fn typed_address(input: &str, engine: &str) -> Option<url::Url> {
     let input = input.trim();
-    if input.len() > cate_model::MAX_BROWSER_URL_BYTES {
+    if input.is_empty() || input.len() > cate_model::MAX_BROWSER_URL_BYTES {
         return None;
     }
     if let Some(url) = web_url(input) {
         return Some(url);
+    }
+    let scheme = input.split_once(':').is_some_and(|(scheme, rest)| {
+        (rest.starts_with("//") || matches!(scheme, "about" | "data" | "file" | "javascript"))
+            && scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+    });
+    let drive = matches!(input.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
+    if scheme || drive || input.starts_with('/') {
+        return None;
+    }
+    if input.contains(char::is_whitespace) {
+        return search_url(engine, input);
     }
 
     let authority = input.split(['/', '?', '#']).next()?;
@@ -677,22 +724,21 @@ pub(super) fn typed_address(input: &str) -> Option<url::Url> {
     } else {
         authority.split(':').next()?
     };
-    let port = &authority[host.len()..];
-    if !port.is_empty()
-        && !port.strip_prefix(':').is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-        })
-    {
-        return None;
-    }
+    let port = authority[host.len()..].strip_prefix(':');
+    let numbered = port.is_some_and(|digits| {
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    });
     let scheme = if host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "[::1]")
     {
         "http"
-    } else if host.trim_end_matches('.').contains('.') {
+    } else if input.contains('.') || numbered {
         "https"
     } else {
-        return None;
+        return search_url(engine, input);
     };
+    if port.is_some() && !numbered {
+        return None;
+    }
     web_url(&format!("{scheme}://{input}"))
 }
 
@@ -853,13 +899,14 @@ mod tests {
             ("127.0.0.1:8080", "http://127.0.0.1:8080/"),
             ("[::1]:8080", "http://[::1]:8080/"),
         ] {
-            assert_eq!(typed_address(input).unwrap().as_str(), expected, "{input}");
+            assert_eq!(
+                typed_address(input, "google").unwrap().as_str(),
+                expected,
+                "{input}"
+            );
         }
         for input in [
             "",
-            "example",
-            "a search query",
-            "how to use file://",
             "javascript:1234",
             "file:///workspace/index.html",
             "/workspace/index.html",
@@ -870,15 +917,14 @@ mod tests {
             "example.com://elsewhere.example",
             "example.com:65536",
             "example.com\\path",
-            "example.com/path\nmore",
         ] {
-            assert!(typed_address(input).is_none(), "{input:?}");
+            assert!(typed_address(input, "google").is_none(), "{input:?}");
         }
         let too_long = format!(
             "example.com/{}",
             "a".repeat(cate_model::MAX_BROWSER_URL_BYTES)
         );
-        assert!(typed_address(&too_long).is_none());
+        assert!(typed_address(&too_long, "google").is_none());
         assert!(web_url("example.com").is_none());
     }
 

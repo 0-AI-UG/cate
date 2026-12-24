@@ -18,6 +18,9 @@ pub const ANSWER_PAGE_REQUEST: u8 = 40;
 /// empty slot takes it. Replies with one frame status byte; `Stale` when it is
 /// gone. Part of the page events level.
 pub const TAKE_OPENED_PAGE: u8 = 41;
+/// The big-endian u64 navigation whose page stops loading. Replies with one
+/// frame status byte. Part of the page events level.
+pub const STOP_PAGE: u8 = 42;
 /// How many pages of one page may wait for a slot.
 pub const MAX_OPENED_PAGES: usize = 8;
 pub const MAX_PAGE_ANSWER_BYTES: usize = 64 * 1024;
@@ -104,10 +107,24 @@ pub struct PageState {
     /// The CSS name of the pointer shape.
     pub cursor: String,
     pub request: Option<PageRequest>,
+    pub load: PageLoad,
     /// Pages it opened that wait for a slot.
     pub opened: Vec<OpenedPage>,
     /// It closed itself.
     pub closed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageLoad {
+    Loading,
+    #[default]
+    Done,
+    /// Stopped before the page arrived.
+    Stopped,
+    /// The reason, as a sentence for the person.
+    Failed(String),
+    Crashed,
 }
 
 /// A page that a link or `window.open` opened in a new window.
@@ -238,6 +255,7 @@ mod tests {
                     multiple: false,
                 },
             }),
+            load: PageLoad::Failed("x".repeat(1024)),
             opened: vec![
                 OpenedPage {
                     id: u64::MAX,

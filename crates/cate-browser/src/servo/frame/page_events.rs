@@ -141,16 +141,23 @@ impl LivePage {
     }
 
     pub(in super::super) fn state(&self, navigation: u64) -> Result<PageState, ProbeFrameStatus> {
-        let (Some(renderer), Some((current, _, _))) = (&self.renderer, &self.request) else {
+        let Some((current, _, _)) = &self.request else {
             return Err(ProbeFrameStatus::Unavailable);
         };
         if navigation != *current {
             return Err(ProbeFrameStatus::Stale);
         }
+        let Some(renderer) = &self.renderer else {
+            return Ok(PageState {
+                load: self.load(),
+                ..PageState::default()
+            });
+        };
         renderer.servo.spin_event_loop();
         Ok(PageState {
             cursor: cursor_name(renderer.view.cursor()).into(),
             request: renderer.ready.controls.borrow().request(),
+            load: self.load(),
             opened: renderer.ready.opened_pages(),
             closed: renderer.ready.closed.get(),
         })
