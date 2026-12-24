@@ -578,7 +578,7 @@ async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welc
                 let stage = match &state.screen {
                     Screen::Starting => "starting",
                     Screen::Welcome => "welcome",
-                    Screen::Opening => "opening",
+                    Screen::Opening { .. } => "opening",
                     Screen::Workspace { folder, status, document: Some(document), connection_problem: None, .. } => {
                         assert_eq!(folder, &expected);
                         assert_eq!(*status, TRUSTED_STATUS);
@@ -1490,7 +1490,7 @@ async fn persisted_trust_opens_the_first_confirmed_layout_without_another_questi
             let state = window.snapshots.borrow_and_update();
             match &state.screen {
                 Screen::Welcome => {}
-                Screen::Opening => opening = true,
+                Screen::Opening { .. } => opening = true,
                 Screen::Workspace {
                     folder, status, document: Some(document), connection_problem: None, ..
                 } if folder == &workspace => {
@@ -1623,7 +1623,7 @@ async fn opening_a_saved_sidebar_row_selects_its_live_workspace() {
         loop {
             let state = window.snapshots.borrow_and_update();
             match &state.screen {
-                Screen::Welcome | Screen::Opening => {}
+                Screen::Welcome | Screen::Opening { .. } => {}
                 Screen::Workspace {
                     folder,
                     document: Some(document),
@@ -1867,7 +1867,7 @@ async fn the_workspace_worker_withholds_the_window_document_until_the_runtime_re
                         .wait_for(|state| !matches!(state.screen, Screen::Welcome))
                         .await
                         .unwrap();
-                    assert!(matches!(opening.screen, Screen::Opening));
+                    assert!(matches!(opening.screen, Screen::Opening { .. }));
                     drop(opening);
 
                     let expected_workspace = window.workspace();

@@ -643,7 +643,7 @@ exec /bin/cat "${0%/*}/$asset"
             "private runtime upload paused after {staged_size} of {} bytes",
             binary.len()
         );
-        assert!(matches!(screen.screen, Screen::Opening));
+        assert!(matches!(screen.screen, Screen::Opening { .. }));
         assert_eq!(
             screen.notice.as_deref(),
             Some("Sending the Cate runtime to fixture")

@@ -790,7 +790,9 @@ impl WorkspaceHistory {
 pub(super) enum Screen {
     Starting,
     Welcome,
-    Opening,
+    Opening {
+        folder: DesktopWorkspace,
+    },
     OpeningRuntimeUpdate {
         folder: DesktopWorkspace,
         control: Box<RuntimeUpdateControl>,
@@ -1590,7 +1592,12 @@ impl Owner {
                 && machine.is_none()
                 && !matches!(&intent, WorkspaceOpen::Kept(_))
             {
-                self.show(Screen::Opening, None);
+                self.show(
+                    Screen::Opening {
+                        folder: folder.clone(),
+                    },
+                    None,
+                );
                 let result = match self.remote_startup(workspaces, target.clone()) {
                     Ok(startup) => {
                         self.await_remote(
@@ -1769,7 +1776,12 @@ impl Owner {
             WorkspaceOpen::Folder(proof) => proof.clone(),
             _ => None,
         };
-        self.show(Screen::Opening, None);
+        self.show(
+            Screen::Opening {
+                folder: folder.clone(),
+            },
+            None,
+        );
         state.open.release(&folder).await?;
         let mut pending = Box::pin(async {
             let deadline = tokio::time::Instant::now()
@@ -1907,7 +1919,12 @@ impl Owner {
             } else {
                 update = None;
                 displayed = None;
-                self.show(Screen::Opening, update_notice.clone());
+                self.show(
+                    Screen::Opening {
+                        folder: folder.clone(),
+                    },
+                    update_notice.clone(),
+                );
             }
 
             let incoming = tokio::select! {

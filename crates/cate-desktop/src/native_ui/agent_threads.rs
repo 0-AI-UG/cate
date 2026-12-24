@@ -361,7 +361,7 @@ impl ThreadSwitch {
             }
             Screen::Welcome if self.opening && !self.replacing => SwitchProgress::Elsewhere,
             Screen::Starting | Screen::Welcome => SwitchProgress::Waiting,
-            Screen::Opening | Screen::OpeningRuntimeUpdate { .. } | Screen::Trust { .. } => {
+            Screen::Opening { .. } | Screen::OpeningRuntimeUpdate { .. } | Screen::Trust { .. } => {
                 self.opening = true;
                 SwitchProgress::Waiting
             }
