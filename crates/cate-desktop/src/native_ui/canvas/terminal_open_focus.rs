@@ -49,6 +49,14 @@ impl WorkspaceCanvas {
         self.browser_chrome.open_focus = opened(PanelKind::Browser);
     }
 
+    /// A press on the tab of `panel` gives a terminal the keyboard, also when
+    /// it had it before, as in Electron.
+    pub(super) fn return_to_terminal(&mut self, panel: &PanelId) {
+        let terminal = |record: &cate_model::Panel| record.kind == PanelKind::Terminal;
+        let pressed = self.document.panels.get(panel).is_some_and(terminal);
+        self.terminal_open_focus = pressed.then(|| panel.clone());
+    }
+
     /// Called as a window draws: the window the user is in hands the
     /// keyboard to the terminal they just opened.
     pub(super) fn apply_terminal_open_focus(
@@ -59,7 +67,8 @@ impl WorkspaceCanvas {
         let Some(panel) = self.terminal_open_focus.clone() else {
             return;
         };
-        if !window.is_window_active() {
+        // A press that may become a drag ends first.
+        if !window.is_window_active() || self.gesture_active() {
             return;
         }
         let screen = self

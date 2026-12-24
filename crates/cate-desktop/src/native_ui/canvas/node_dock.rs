@@ -909,6 +909,7 @@ impl WorkspaceCanvas {
             _ => self.begin_panel_drag(node, stack, panel, event, window, cx),
         }
         self.return_to_browser(panel, before.as_ref());
+        self.return_to_terminal(panel);
         cx.notify();
     }
 

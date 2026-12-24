@@ -358,6 +358,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- A click on the tab of a terminal in the Rust desktop keeps the keyboard in that terminal. Before, the next keys went to the canvas until the terminal itself was clicked.
+
 - Backspace and Delete in the title field of a panel in the Rust desktop's sidebar edit the title. Before, they closed the selected workspaces.
 
 - The panels connected to a terminal scroll sideways in its footer in the Rust desktop when they do not fit, with a plain mouse wheel too. Before, their names were cut short to fit.
