@@ -12,7 +12,7 @@ use super::{
 };
 use cate_model::PanelId;
 use cate_protocol::browser_host::{
-    ADOPT_PAGE_FRAME, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
+    ADOPT_PAGE_FRAME, OpenedPage, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
     PULL_PDF_FRAME, PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey,
     PageKeyPress, PageKeyUse, PageMouse, PageScrollRequest, PageState, PdfInteractionRequest,
     PdfInteractionTarget, RendererStatus,
@@ -110,6 +110,9 @@ struct RetainedPage {
     state_observed: Option<(FrameDemand, PageState)>,
     /// Device pixels per CSS pixel in thousandths, as the host last got it.
     scale: Option<u16>,
+    /// The last page this one opened that the desktop knows.
+    opened: u64,
+    closed: bool,
 }
 
 struct PageView {
@@ -244,6 +247,8 @@ impl RetainedPages {
                 favicon_observed: None,
                 state_observed: None,
                 scale: None,
+                opened: 0,
+                closed: false,
             };
             page.add_view(launch, demand);
             self.0.push(page);
@@ -428,6 +433,19 @@ pub struct PageObservations {
     pub history: Option<PageHistoryState>,
     pub favicon: Option<Option<PageFavicon>>,
     pub state: Option<PageState>,
+    /// Pages this one opened, each reported once.
+    pub opened: Vec<OpenedPage>,
+    /// The page closed itself, reported once.
+    pub closed: bool,
+}
+
+/// How a page starts in its slot.
+#[derive(Clone, Copy)]
+pub struct PageSetup {
+    /// Device pixels per CSS pixel in thousandths.
+    pub scale: u16,
+    /// The page another one opened, for a slot that has none yet.
+    pub opened: Option<u64>,
 }
 
 enum PageTarget<'a> {
@@ -435,7 +453,7 @@ enum PageTarget<'a> {
         url: &'a str,
         opcode: u8,
         /// Device pixels per CSS pixel in thousandths.
-        scale: u16,
+        setup: PageSetup,
     },
     Pdf {
         origin: &'a PdfOrigin,
@@ -590,7 +608,10 @@ impl MacosPageHost {
                     PageTarget::Web {
                         url,
                         opcode: PULL_PAGE_FRAME,
-                        scale: 1000,
+                        setup: PageSetup {
+                            scale: 1000,
+                            opened: None,
+                        },
                     },
                 )
                 .await?
@@ -666,8 +687,8 @@ impl BrowserHost {
             .page_renderer()
             .await
             .map_err(|error| page_error("renderer-status", error))?;
-        let scale = match target {
-            PageTarget::Web { scale, .. } => Some(scale),
+        let setup = match target {
+            PageTarget::Web { setup, .. } => Some(setup),
             PageTarget::Pdf { .. } => None,
         };
         let (payload, mut opcode, pdf) = match target {
@@ -730,7 +751,22 @@ impl BrowserHost {
         } else {
             None
         };
-        if let (Some(id), Some(scale)) = (slot, scale)
+        if let (
+            Some(id),
+            Some(PageSetup {
+                opened: Some(opened),
+                ..
+            }),
+        ) = (slot, setup)
+            && process.retained.by_id_mut(id).navigation.is_none()
+        {
+            // It loads the address itself if the opened page is gone.
+            control
+                .take_opened_page(opened)
+                .await
+                .map_err(|error| page_error("page-control", error))?;
+        }
+        if let (Some(id), Some(PageSetup { scale, .. })) = (slot, setup)
             && renderer.supports_page_events()
             && process.retained.by_id_mut(id).scale != Some(scale)
         {
@@ -1113,7 +1149,7 @@ impl BrowserHosts {
         demand: &FrameDemand,
         width: u16,
         height: u16,
-        scale: u16,
+        setup: PageSetup,
         url: &str,
         changed_only: bool,
     ) -> io::Result<BrowserPagePull> {
@@ -1139,7 +1175,7 @@ impl BrowserHosts {
             demand,
             width,
             height,
-            PageTarget::Web { url, opcode, scale },
+            PageTarget::Web { url, opcode, setup },
         )
         .await
     }
@@ -1216,7 +1252,7 @@ impl BrowserHosts {
         demand: &FrameDemand,
         width: u16,
         height: u16,
-        scale: u16,
+        setup: PageSetup,
         url: &str,
     ) -> io::Result<BrowserPagePull> {
         self.pull_running_frame(
@@ -1228,7 +1264,7 @@ impl BrowserHosts {
             PageTarget::Web {
                 url,
                 opcode: ADOPT_PAGE_FRAME,
-                scale,
+                setup,
             },
         )
         .await
@@ -1398,15 +1434,26 @@ impl BrowserHosts {
                 page.favicon_observed = Some((navigation, revision));
                 icon
             });
-        let state = if renderer.supports_page_events() {
-            control.page_state(navigation).await?.filter(|state| {
-                page.state_observed
-                    .as_ref()
-                    .is_none_or(|(last, seen)| last != demand || seen != state)
-            })
+        let mut state = if renderer.supports_page_events() {
+            control.page_state(navigation).await?
         } else {
             None
         };
+        let mut opened = Vec::new();
+        let mut closed = false;
+        if let Some(state) = &mut state {
+            // Their numbers grow.
+            opened = std::mem::take(&mut state.opened);
+            opened.retain(|one| one.id > page.opened);
+            page.opened = opened.iter().map(|one| one.id).fold(page.opened, u64::max);
+            closed = state.closed && !page.closed;
+            page.closed = state.closed;
+        }
+        let state = state.filter(|state| {
+            page.state_observed
+                .as_ref()
+                .is_none_or(|(last, seen)| last != demand || seen != state)
+        });
         if let Some(state) = &state {
             page.state_observed = Some((demand.clone(), state.clone()));
         }
@@ -1414,6 +1461,8 @@ impl BrowserHosts {
             history,
             favicon,
             state,
+            opened,
+            closed,
         })
     }
 

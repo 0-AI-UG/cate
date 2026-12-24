@@ -20,7 +20,7 @@ use servo::{
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub(super) struct PageControls {
@@ -145,7 +145,7 @@ impl PageControls {
 }
 
 /// A number no request had before, also not of an earlier host.
-fn next_request() -> u64 {
+pub(super) fn next_request() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -261,6 +261,7 @@ impl LivePage {
             Ok(target) => target,
             Err(status) => return status,
         };
+        renderer.ready.acted.set(Some(Instant::now()));
         if !self.published {
             return ProbeFrameStatus::Unavailable;
         }

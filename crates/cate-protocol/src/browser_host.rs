@@ -9,10 +9,11 @@ pub use key_press::{
     encode_copied_len,
 };
 pub use page_events::{
-    ANSWER_PAGE_REQUEST, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES,
-    MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_STATE_BYTES, MOUSE_PAGE,
-    PAGE_MOUSE_BYTES, PAGE_STATE, PageAnswer, PageArea, PageAsk, PageChoice, PageMouse,
-    PageMouseAction, PageMouseButton, PageReply, PageRequest, PageState, page_text,
+    ANSWER_PAGE_REQUEST, MAX_OPENED_PAGES, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS,
+    MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_STATE_BYTES,
+    MOUSE_PAGE, OpenedPage, PAGE_MOUSE_BYTES, PAGE_STATE, PageAnswer, PageArea, PageAsk,
+    PageChoice, PageMouse, PageMouseAction, PageMouseButton, PageReply, PageRequest, PageState,
+    TAKE_OPENED_PAGE, page_text,
 };
 pub use pdf_interaction::{
     MAX_PDF_INTERACTION_PAYLOAD_BYTES, PdfInteractionRequest, PdfInteractionTarget,
@@ -854,7 +855,8 @@ impl RendererStatus {
         )
     }
 
-    /// `MOUSE_PAGE`, `PAGE_STATE` and `ANSWER_PAGE_REQUEST`.
+    /// `MOUSE_PAGE`, `PAGE_STATE`, `ANSWER_PAGE_REQUEST`
+    /// and `TAKE_OPENED_PAGE`.
     pub fn supports_page_events(self) -> bool {
         matches!(self, Self::PageEvents | Self::PagePdfEvents)
     }
@@ -980,9 +982,10 @@ mod tests {
                 ANSWER_PAGE_FILES,
                 MOUSE_PAGE,
                 PAGE_STATE,
-                ANSWER_PAGE_REQUEST
+                ANSWER_PAGE_REQUEST,
+                TAKE_OPENED_PAGE
             ],
-            [29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40]
+            [29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41]
         );
     }
 

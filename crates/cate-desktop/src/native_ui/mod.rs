@@ -672,6 +672,20 @@ impl WorkspacesView {
                                 });
                             }
                         }
+                        worker::BrowserUpdate::Opened { demand, page } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_page_opened(&demand, page, cx);
+                                });
+                            }
+                        }
+                        worker::BrowserUpdate::Closed { demand } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_page_closed(&demand, cx);
+                                });
+                            }
+                        }
                         worker::BrowserUpdate::Favicon {
                             demand,
                             url,

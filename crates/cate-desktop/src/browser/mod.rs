@@ -23,7 +23,7 @@ pub use host_frames::{BrowserFrameProbe, PageScrollOutcome, ProbeFrame, ProbePul
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use macos_page::{
     BrowserPagePull, MacosPageFrameCopy, MacosPageHost, MacosPageImport, MacosPageRelease,
-    PageObservations, PdfPageAction, browser_page_error_context,
+    PageObservations, PageSetup, PdfPageAction, browser_page_error_context,
 };
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub(crate) use macos_page::{PageAnswer, PageInput, PageQuery};

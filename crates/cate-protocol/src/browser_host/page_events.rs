@@ -14,6 +14,12 @@ pub const PAGE_STATE: u8 = 39;
 /// with one frame status byte; `Stale` when the page no longer waits for that
 /// request. Part of the page events level.
 pub const ANSWER_PAGE_REQUEST: u8 = 40;
+/// The big-endian u64 number of a page that another one opened: the selected
+/// empty slot takes it. Replies with one frame status byte; `Stale` when it is
+/// gone. Part of the page events level.
+pub const TAKE_OPENED_PAGE: u8 = 41;
+/// How many pages of one page may wait for a slot.
+pub const MAX_OPENED_PAGES: usize = 8;
 pub const MAX_PAGE_ANSWER_BYTES: usize = 64 * 1024;
 pub const MAX_PAGE_MOUSE_EVENTS: usize = 64;
 pub const PAGE_MOUSE_BYTES: usize = 7;
@@ -98,6 +104,17 @@ pub struct PageState {
     /// The CSS name of the pointer shape.
     pub cursor: String,
     pub request: Option<PageRequest>,
+    /// Pages it opened that wait for a slot.
+    pub opened: Vec<OpenedPage>,
+    /// It closed itself.
+    pub closed: bool,
+}
+
+/// A page that a link or `window.open` opened in a new window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenedPage {
+    pub id: u64,
+    pub url: String,
 }
 
 pub const MAX_PAGE_MESSAGE_CHARS: usize = 10_000;
@@ -221,6 +238,14 @@ mod tests {
                     multiple: false,
                 },
             }),
+            opened: vec![
+                OpenedPage {
+                    id: u64::MAX,
+                    url: "x".repeat(8 * 1024),
+                };
+                MAX_OPENED_PAGES
+            ],
+            closed: false,
         };
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.len() <= MAX_PAGE_STATE_BYTES);

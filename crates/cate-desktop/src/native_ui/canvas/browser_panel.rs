@@ -23,8 +23,8 @@ use cate_model::{
     Operation, PanelClaim, PanelId, PanelKind, PanelOpen, Placement, WindowId,
 };
 use cate_protocol::browser_host::{
-    MAX_PAGE_SCROLL_DELTA, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress,
-    PageMouseButton, PageState, valid_page_key_text,
+    MAX_PAGE_SCROLL_DELTA, OpenedPage, PageHistoryDirection, PageHistoryState, PageKey,
+    PageKeyPress, PageMouseButton, PageState, valid_page_key_text,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -2465,6 +2465,34 @@ impl WorkspaceCanvas {
             None,
         );
         self.layout_send_failed = !sent;
+    }
+
+    /// A link or `window.open` of this page opens in a tab of its Browser.
+    pub fn browser_page_opened(
+        &mut self,
+        opener: &BrowserCanvasDemand,
+        page: OpenedPage,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = self.submit_browser_with_page(
+            Operation::EditBrowser {
+                id: opener.panel.clone(),
+                operation: BrowserTabOperation::Open {
+                    url: Some(page.url),
+                },
+            },
+            Some(BrowserPageSource::Opened(page.id)),
+        );
+        self.layout_send_failed = !sent;
+        cx.notify();
+    }
+
+    pub fn browser_page_closed(&mut self, page: &BrowserCanvasDemand, cx: &mut Context<Self>) {
+        self.edit_browser(
+            page.panel.clone(),
+            BrowserTabOperation::Close { tab: page.tab },
+        );
+        cx.notify();
     }
 
     fn submit_browser_with_page(

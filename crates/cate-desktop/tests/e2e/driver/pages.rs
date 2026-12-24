@@ -455,3 +455,75 @@ fn a_page_asks_with_dialogs_menus_and_the_file_panel() {
     pages.app.press_at(MouseButton::Left, tell);
     pages.app.wait_element("AXStaticText", "Saved");
 }
+
+/// Opens other pages in every way a page can.
+const OPENING_PAGE: &str = "<title>Opener</title><style>body { margin: 8px; background: #1d67bb; font: 20px monospace }</style>
+<p><a id=blank target=_blank href=/plain>blank</a> <a id=link href=/plain>link</a>
+<button id=popup>popup</button> <button id=late>late</button></p><script>
+    popup.onclick = () => {
+        const child = open('/child', 'child');
+        const second = open('/second');
+        say(`opened ${!!child} ${!!second}`);
+    };
+    late.onclick = () => setTimeout(() => say('late ' + open('/late')), 5500);
+    onmessage = event => say('message ' + event.data);
+    onload = () => { for (const name of ['blank', 'link', 'popup', 'late']) place(name); };
+</script>";
+
+const CHILD_PAGE: &str =
+    "<title>Child</title><style>body { margin: 8px; background: #f1a92b }</style>
+<button id=tell>tell</button><button id=leave>leave</button><script>
+    tell.onclick = () => opener.postMessage('hello', '*');
+    leave.onclick = () => close();
+    onload = () => { say('child ' + !!opener); place('tell'); place('leave'); };
+</script>";
+
+const PLAIN_PAGE: &str = "<title>Plain</title><style>body { background: #2f9e44 }</style>
+<script>say('plain ' + !!opener);</script>";
+
+#[test]
+fn a_page_opens_others_in_tabs_that_keep_their_opener() {
+    let mut pages = Pages::open(
+        "page-opens",
+        &[
+            ("/", OPENING_PAGE),
+            ("/child", CHILD_PAGE),
+            ("/plain", PLAIN_PAGE),
+        ],
+    );
+    let [blank, link, popup, late] =
+        ["blank", "link", "popup", "late"].map(|name| pages.place(name));
+    let back = |pages: &mut Pages, tab: &str| {
+        pages.shows("#2f9e44");
+        pages.app.click("AXButton", &format!("Close {tab}"));
+        pages.shows("#1d67bb");
+    };
+
+    pages.app.press_at(MouseButton::Left, blank);
+    pages.hear_exactly("plain false");
+    back(&mut pages, "Plain");
+    pages.app.click_with("cmd", MouseButton::Left, link);
+    pages.hear_exactly("plain false");
+    back(&mut pages, "Plain");
+    pages.app.press_at(MouseButton::Middle, link);
+    pages.hear_exactly("plain false");
+    back(&mut pages, "Plain");
+
+    // One click opens one page. That one can talk to its opener and close
+    // itself, as a sign-in does.
+    pages.app.press_at(MouseButton::Left, popup);
+    pages.hear_exactly("opened true false");
+    pages.hear_exactly("child true");
+    pages.shows("#f1a92b");
+    pages.click("tell");
+    pages.hear_exactly("message hello");
+    pages.click("leave");
+    pages.shows("#1d67bb");
+    pages.app.wait_gone("AXButton", "Child");
+    // Each was loaded once: its tab took the opened page over.
+    let loads = pages.heard.iter().filter(|line| *line == "get /child");
+    assert_eq!(loads.count(), 1);
+
+    pages.app.press_at(MouseButton::Left, late);
+    pages.hear_exactly("late null");
+}

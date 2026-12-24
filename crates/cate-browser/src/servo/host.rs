@@ -11,7 +11,8 @@ use cate_protocol::browser_host::{
     PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageAnswer, PageClickRequest,
     PageFrameRequest, PageHistoryDirection, PageKey, PageKeyHeader, PageMouse, PagePointer,
     PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT,
-    SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, TRAVERSE_PAGE_HISTORY,
+    SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, TAKE_OPENED_PAGE,
+    TRAVERSE_PAGE_HISTORY,
 };
 use std::{
     cell::RefCell,
@@ -224,6 +225,7 @@ impl Transfer {
                     | MOUSE_PAGE
                     | PAGE_STATE
                     | ANSWER_PAGE_REQUEST
+                    | TAKE_OPENED_PAGE
                     | GET_PAGE_HISTORY
                     | GET_PAGE_FAVICON
                     | TRAVERSE_PAGE_HISTORY
@@ -247,6 +249,16 @@ impl Transfer {
         use ProbeFrameStatus::{Busy, Ok, Stale, Unavailable};
         if matches!(opcode, OPEN_PAGE_SLOT | SELECT_PAGE_SLOT | RETIRE_PAGE_SLOT) {
             return self.control_slot(opcode, input, output);
+        }
+        if opcode == TAKE_OPENED_PAGE {
+            let mut id = [0; 8];
+            input.read_exact(&mut id)?;
+            let status = if self.lease.outstanding() {
+                Busy
+            } else {
+                self.take_opened_page(u64::from_be_bytes(id))
+            };
+            return output.write_all(&[status as u8]);
         }
         if matches!(opcode, SELECT_PDF_TEXT | COPY_PDF_TEXT | CLICK_PDF_LINK) {
             return self.control_pdf_interaction(opcode, input, output);
@@ -594,6 +606,26 @@ impl Transfer {
             }
         }
         io::Result::Ok(())
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn take_opened_page(&mut self, id: u64) -> ProbeFrameStatus {
+        let page = self
+            .slots
+            .pages()
+            .find_map(|state| state.renderer.give_opened(id));
+        let Some(page) = page.or_else(|| self.page.renderer.give_opened(id)) else {
+            return ProbeFrameStatus::Stale;
+        };
+        match self.slots.selected_mut(&mut self.page) {
+            Some(state) => state.renderer.take_opened(page),
+            None => ProbeFrameStatus::Stale,
+        }
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+    fn take_opened_page(&mut self, _: u64) -> ProbeFrameStatus {
+        ProbeFrameStatus::Unavailable
     }
 
     fn control_slot(

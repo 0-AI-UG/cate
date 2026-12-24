@@ -129,6 +129,7 @@ impl LivePage {
                         point.into(),
                     )));
             renderer.ready.button.set(Some(sent));
+            renderer.ready.acted.set(Some(Instant::now()));
             if action == MouseButtonAction::Up {
                 renderer.hold(&renderer.view, Modifiers::empty());
             }
@@ -150,6 +151,8 @@ impl LivePage {
         Ok(PageState {
             cursor: cursor_name(renderer.view.cursor()).into(),
             request: renderer.ready.controls.borrow().request(),
+            opened: renderer.ready.opened_pages(),
+            closed: renderer.ready.closed.get(),
         })
     }
 }

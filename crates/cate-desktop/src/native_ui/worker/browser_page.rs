@@ -6,7 +6,7 @@ use cate_client::{DocumentConnectionId, LocalEditId};
 use cate_desktop::{
     BrowserPagePull, DesktopBrowserPageSource, DesktopPdfPreview, DesktopWorkspaceConnection,
     DesktopWorkspaces, FrameDemand, LoopbackDial, MacosPageImport, MacosPageRelease, PageConnector,
-    PageLaunch, PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
+    PageLaunch, PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
     browser_page_error_context,
 };
 use cate_model::{
@@ -17,9 +17,9 @@ use cate_protocol::{
     browser_data_rpc::PageOperationOutcome,
     browser_host::{
         MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
-        MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, PageAnswer,
-        PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse, PageMouse,
-        PageMouseAction, PageMouseButton, PageReply, PageState, page_zoom_millis,
+        MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, OpenedPage,
+        PageAnswer, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse,
+        PageMouse, PageMouseAction, PageMouseButton, PageReply, PageState, page_zoom_millis,
         valid_page_key_text,
     },
     browser_password_rpc::SavedLogin,
@@ -59,6 +59,7 @@ const BUSY_RETRY_LIMIT: u8 = 8;
 const MAX_PENDING_KEYS: usize = 1024;
 const MAX_PENDING_MOUSE: usize = 1024;
 const MAX_PENDING_ANSWERS: usize = 16;
+const MAX_ARRIVING_PAGES: usize = 16;
 /// Between attempts while the host still shows a frame or handles a press.
 const BUSY_KEY_RETRY: Duration = Duration::from_millis(15);
 
@@ -144,6 +145,14 @@ pub(in crate::native_ui) enum BrowserUpdate {
         demand: BrowserCanvasDemand,
         offer: AutofillOffer,
     },
+    /// The page opened another one, or closed itself.
+    Opened {
+        demand: BrowserCanvasDemand,
+        page: OpenedPage,
+    },
+    Closed {
+        demand: BrowserCanvasDemand,
+    },
     Unavailable {
         demand: BrowserCanvasDemand,
         retained_pdf: bool,
@@ -206,6 +215,7 @@ pub(super) struct BrowserPages {
     pdf_demand: Option<BrowserCanvasDemand>,
     job: Option<Job>,
     pages: BTreeMap<PanelId, PageWork>,
+    arriving: VecDeque<ArrivingPage>,
     last_scheduled: Option<PanelId>,
     supports_slots: Option<bool>,
     generation: u64,
@@ -216,6 +226,21 @@ pub(super) struct BrowserPages {
     reports: Vec<(u64, PageOperationOutcome)>,
     /// Results of reading page operations waiting to be reported.
     answers: Vec<(u64, cate_protocol::browser_data_rpc::PageOperationResult)>,
+}
+
+/// A page that another one opened, for the tab that will show it.
+struct ArrivingPage {
+    panel: PanelId,
+    /// The newest tab before that one.
+    after: u64,
+    url: String,
+    id: u64,
+}
+
+impl ArrivingPage {
+    fn is_for(&self, demand: &BrowserCanvasDemand, url: &str) -> bool {
+        self.panel == demand.panel && demand.tab > self.after && self.url == url
+    }
 }
 
 #[derive(Default)]
@@ -1375,6 +1400,33 @@ impl BrowserPages {
         }
     }
 
+    /// The tab that opens next in `panel` shows the page `id`.
+    pub(super) fn expect(
+        &mut self,
+        connection: &DesktopWorkspaceConnection,
+        panel: &PanelId,
+        url: &str,
+        id: u64,
+    ) {
+        let newest = connection
+            .client()
+            .and_then(|client| client.session().core().projection())
+            .and_then(|projection| browser_panel(projection.visible(), panel))
+            .and_then(|state| state.tabs.iter().map(|tab| tab.id).max());
+        let Some(after) = newest else {
+            return;
+        };
+        if self.arriving.len() == MAX_ARRIVING_PAGES {
+            self.arriving.pop_front();
+        }
+        self.arriving.push_back(ArrivingPage {
+            panel: panel.clone(),
+            after,
+            url: url.to_owned(),
+            id,
+        });
+    }
+
     pub(super) fn answer(&mut self, demand: BrowserCanvasDemand, id: u64, picked: PagePicked) {
         if let Some(work) = self.pages.get_mut(&demand.panel)
             && work.answers.len() < MAX_PENDING_ANSWERS
@@ -1588,6 +1640,16 @@ impl BrowserPages {
             let pdf = pdf_demand.and_then(|_| self.pdf.clone());
             let url = url.clone();
             let zoom = confirmed_zoom(connection, &demand);
+            // Servo lays the page out at this scale and draws it at the
+            // frame's size.
+            let setup = PageSetup {
+                scale: page_scale(demand.scale, zoom),
+                opened: self
+                    .arriving
+                    .iter()
+                    .find(|page| page.is_for(&demand, &url))
+                    .map(|page| page.id),
+            };
             self.job = Some(Job {
                 demand: Some(demand.clone()),
                 task: tokio::spawn(async move {
@@ -1597,7 +1659,7 @@ impl BrowserPages {
                         owner,
                         focus,
                     };
-                    pull(source, launch, frame, page, frames, mode, pdf, zoom).await
+                    pull(source, launch, frame, page, frames, mode, pdf, setup).await
                 }),
             });
             return;
@@ -1725,6 +1787,11 @@ impl BrowserPages {
                             }
                         }
                         if let Some(demand) = demand {
+                            if !matches!(outcome, PullOutcome::Busy)
+                                && let Some(url) = confirmed_url(connection, demand)
+                            {
+                                self.arriving.retain(|page| !page.is_for(demand, &url));
+                            }
                             let retained_pdf = self.pdf.is_some()
                                 && current_pdf == Some(demand)
                                 && matches!(
@@ -2099,12 +2166,10 @@ async fn pull(
     frames: mpsc::Sender<BrowserUpdate>,
     mode: PullMode,
     pdf: Option<Arc<DesktopPdfPreview>>,
-    zoom: Option<u16>,
+    setup: PageSetup,
 ) -> io::Result<JobOutcome> {
     let width = page.demand.width;
     let height = page.demand.height;
-    // Servo lays the page out at this scale and draws it at the frame's size.
-    let scale = page_scale(page.demand.scale, zoom);
     if !matches!(mode, PullMode::Changed) {
         page.demand.trace(format_args!(
             "pull start host={} mode={mode:?} width={width} height={height} pdf={}",
@@ -2125,7 +2190,7 @@ async fn pull(
             .await
     } else if matches!(mode, PullMode::Adopt) {
         source
-            .adopt(&launch, &frame, width, height, scale, &page.url)
+            .adopt(&launch, &frame, width, height, setup, &page.url)
             .await
     } else {
         source
@@ -2134,7 +2199,7 @@ async fn pull(
                 &frame,
                 width,
                 height,
-                scale,
+                setup,
                 &page.url,
                 matches!(mode, PullMode::Changed),
             )
@@ -2258,6 +2323,18 @@ async fn observe_web_page(
                 state,
             })
             .await;
+    }
+    for opened in observed.opened {
+        let _ = frames
+            .send(BrowserUpdate::Opened {
+                demand: page.demand.clone(),
+                page: opened,
+            })
+            .await;
+    }
+    if observed.closed {
+        let demand = page.demand.clone();
+        let _ = frames.send(BrowserUpdate::Closed { demand }).await;
     }
     if let Some(icon) = observed.favicon {
         let observation = icon.map(|icon| FaviconObservation {

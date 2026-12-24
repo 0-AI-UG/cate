@@ -48,6 +48,10 @@ mod pdf_interaction;
 mod embedder_controls;
 
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/opened_pages.rs"]
+mod opened_pages;
+
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
 #[path = "frame/page_events.rs"]
 mod page_events;
 
@@ -105,13 +109,35 @@ struct FrameReady {
     /// The last mouse button event the page has not handled yet.
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     button: Cell<Option<InputEventId>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    environment: std::cell::OnceCell<std::rc::Weak<RenderEnvironment>>,
+    /// When the page last got a click or key.
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    acted: Cell<Option<Instant>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    opened: std::cell::RefCell<Vec<opened_pages::Opened>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    closed: Cell<bool>,
 }
 
 impl FrameReady {
     fn build_view(
-        servo: &Servo,
+        environment: &Rc<RenderEnvironment>,
         rendering: Rc<SoftwareRenderingContext>,
         url: Url,
+        ready: Self,
+    ) -> (WebView, Rc<Self>) {
+        let builder = WebViewBuilder::new(&environment.servo, rendering).url(url);
+        Self::finish_view(environment, builder, ready)
+    }
+
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "servo-page-routing")),
+        expect(unused_variables)
+    )]
+    fn finish_view(
+        environment: &Rc<RenderEnvironment>,
+        builder: WebViewBuilder,
         ready: Self,
     ) -> (WebView, Rc<Self>) {
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -120,16 +146,17 @@ impl FrameReady {
                 .pdf
                 .as_ref()
                 .map(|_| Rc::new(pdf_interaction::PdfInteraction::default())),
+            environment: Rc::downgrade(environment).into(),
             ..ready
         };
         let ready = Rc::new(ready);
-        let builder = WebViewBuilder::new(servo, rendering)
-            .url(url)
-            .delegate(ready.clone());
+        let builder = builder.delegate(ready.clone());
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
         let builder = match &ready.pdf_interaction {
             Some(interaction) => builder.clipboard_delegate(interaction.clone()),
-            None => builder.clipboard_delegate(ready.clipboard.clone()),
+            None => builder
+                .clipboard_delegate(ready.clipboard.clone())
+                .user_content_manager(environment.links.clone()),
         };
         (builder.build(), ready)
     }
@@ -226,6 +253,16 @@ impl WebViewDelegate for FrameReady {
             self.controls.borrow_mut().clear();
             self.clipboard.page_left();
         }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn request_create_new(&self, opener: WebView, request: servo::CreateNewWebViewRequest) {
+        self.open_new(&opener, request);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn notify_closed(&self, _: WebView) {
+        self.closed.set(true);
     }
 
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -499,6 +536,8 @@ pub(super) struct LivePage {
     previous_url: Option<Url>,
     // Servo keeps page zoom per WebView; a replaced view gets it again.
     zoom: Option<f32>,
+    /// Another page opened this one, and it loads already.
+    arrived: bool,
 }
 
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -683,6 +722,7 @@ impl LivePage {
         if !self.published {
             return ProbeFrameStatus::Unavailable;
         }
+        renderer.ready.acted.set(Some(Instant::now()));
         for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
             renderer
                 .view
@@ -715,6 +755,7 @@ impl LivePage {
         {
             return Err(ProbeFrameStatus::Unavailable);
         }
+        renderer.ready.acted.set(Some(Instant::now()));
         Ok(renderer)
     }
 
@@ -976,8 +1017,11 @@ impl LivePage {
             self.title_reported = None;
             self.published = false;
             self.painted = false;
+            let arrived = std::mem::take(&mut self.arrived);
             if let Some(renderer) = &mut self.renderer {
-                renderer.ready.clear_routed_repaint();
+                if !arrived {
+                    renderer.ready.clear_routed_repaint();
+                }
                 if renderer.rendering.size() != size {
                     renderer.view.resize(size);
                 }
@@ -985,6 +1029,7 @@ impl LivePage {
                     .request
                     .as_ref()
                     .is_none_or(|last| (last.0, &last.1) != (key.0, &key.1))
+                    && !arrived
                 {
                     self.offered = None;
                     renderer.ready.traversal.set(None);
@@ -1180,6 +1225,8 @@ pub(super) struct RenderEnvironment {
     /// The modifier keys Servo has as held.
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     modifiers: Cell<Modifiers>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    links: Rc<servo::UserContentManager>,
 }
 
 impl RenderEnvironment {
@@ -1219,6 +1266,13 @@ impl RenderEnvironment {
             servo.set_delegate(Rc::new(PrivateOriginFallback(active.clone())));
             active
         };
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        let links = {
+            let links = servo::UserContentManager::new(&servo);
+            let script = servo::UserScript::new(opened_pages::LINKS.into(), None);
+            links.add_script(Rc::new(script));
+            Rc::new(links)
+        };
         Rc::new(Self {
             servo,
             events,
@@ -1228,6 +1282,8 @@ impl RenderEnvironment {
             view_count: Cell::new(0),
             #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
             modifiers: Cell::new(Modifiers::empty()),
+            #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+            links,
         })
     }
 
@@ -1278,7 +1334,7 @@ impl RenderEnvironment {
         };
         let rendering =
             Rc::new(SoftwareRenderingContext::new(size).expect("create Servo software surface"));
-        let (view, ready) = FrameReady::build_view(&self.servo, rendering.clone(), url, ready);
+        let (view, ready) = FrameReady::build_view(self, rendering.clone(), url, ready);
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
         {
             self.view_count.set(self.view_count.get() + 1);
@@ -1293,7 +1349,7 @@ impl RenderEnvironment {
     }
 }
 
-struct LoopbackRenderer {
+pub(super) struct LoopbackRenderer {
     view: WebView,
     rendering: Rc<SoftwareRenderingContext>,
     ready: Rc<FrameReady>,
@@ -1333,7 +1389,7 @@ impl LoopbackRenderer {
             ..FrameReady::default()
         };
         (self.view, self.ready) =
-            FrameReady::build_view(&self.servo, self.rendering.clone(), url, ready);
+            FrameReady::build_view(&self.environment, self.rendering.clone(), url, ready);
         self.finish_private_transition(private);
         Ok(())
     }

@@ -1,7 +1,7 @@
 use super::{DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces, PreviewAttachment};
 use crate::{
     BrowserPagePull, FrameDemand, MacosPageRelease, PageLaunch, PageObservations,
-    PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
+    PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
     browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
 use cate_protocol::browser_host::{
@@ -79,7 +79,7 @@ impl DesktopBrowserPageSource {
         demand: &FrameDemand,
         width: u16,
         height: u16,
-        scale: u16,
+        setup: PageSetup,
         url: &str,
         changed_only: bool,
     ) -> io::Result<BrowserPagePull> {
@@ -93,7 +93,7 @@ impl DesktopBrowserPageSource {
                 demand,
                 width,
                 height,
-                scale,
+                setup,
                 url,
                 changed_only,
             )
@@ -106,11 +106,11 @@ impl DesktopBrowserPageSource {
         demand: &FrameDemand,
         width: u16,
         height: u16,
-        scale: u16,
+        setup: PageSetup,
         url: &str,
     ) -> io::Result<BrowserPagePull> {
         self.browsers
-            .adopt_page(&self.profile, launch, demand, width, height, scale, url)
+            .adopt_page(&self.profile, launch, demand, width, height, setup, url)
             .await
     }
 

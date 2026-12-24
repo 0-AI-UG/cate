@@ -651,8 +651,13 @@ pub(super) enum BrowserIntent {
 }
 
 pub(super) enum BrowserPageSource {
-    Markdown { editor: u64, link: MarkdownWebLink },
+    Markdown {
+        editor: u64,
+        link: MarkdownWebLink,
+    },
     Traversal(super::browser_traversal::Direction),
+    /// The page of this number, which another one opened.
+    Opened(u64),
 }
 
 pub(super) struct EditorDraft {
@@ -3491,6 +3496,21 @@ impl Owner {
                             }
                             _ => Err("The Browser navigation changed.".into()),
                         },
+                        Some(BrowserPageSource::Opened(id)) => {
+                            if let cate_model::Operation::EditBrowser {
+                                id: panel,
+                                operation: cate_model::BrowserTabOperation::Open { url: Some(url) },
+                            } = operation.as_ref()
+                            {
+                                browser_pages.expect(connection, panel, url, id);
+                            }
+                            super::layout_session::edit_browser_panel(
+                                connection.client_mut(),
+                                &epoch,
+                                *operation,
+                            )
+                            .map(Some)
+                        }
                         None => {
                             super::layout_session::edit_browser_panel(client, &epoch, *operation)
                                 .map(Some)
