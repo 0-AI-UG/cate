@@ -356,10 +356,16 @@ fn confirmed_shared_stop_rechecks_membership_and_notifies_each_admitted_client()
         let (mut pending, _pending_writer) = connect(&config, false).await;
         let (mut read, mut write) = connect(&config, true).await;
         let (mut observer, mut observer_writer) = connect(&config, true).await;
-        assert_eq!(
-            status(&mut observer, &mut observer_writer, 1).await.clients,
-            2
-        );
+        // A client is through its handshake a moment before the runtime counts it.
+        let mut id = 1;
+        while status(&mut observer, &mut observer_writer, id)
+            .await
+            .clients
+            != 2
+        {
+            id += 1;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         let previous = status(&mut read, &mut write, 1).await;
         assert_eq!(previous.readiness, Readiness::Shared);
         assert!(!previous.busy);
