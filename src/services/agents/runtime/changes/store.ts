@@ -55,6 +55,10 @@ interface Span {
  *  and Windows stamp files with the time of their last clock tick, so a ctime
  *  can be this much older than the write (ms, for the slowest usual tick). */
 const CTIME_LAG = { linux: 10, win32: 16 }[process.platform as string] ?? 0
+/** On Windows, Node reads its wall clock from the last tick and counts on from
+ *  there, so it can run up to one tick behind the time files are stamped with
+ *  (ms): a write late in a span can look made after it. */
+const CTIME_LEAD = process.platform === 'win32' ? 16 : 0
 
 /**
  * Change history per checkout in `<data>/agents/changes/<sha256(cwd)>.d/`.
@@ -226,7 +230,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
       // A deleted file, one written again since, or one whose folder was
       // moved (its own ctime is older) is known only to have changed between
       // the two snapshots.
-      const [from, to] = changedAt !== undefined && changedAt <= finishedAt && !isOld ? [Math.floor(changedAt), changedAt + CTIME_LAG] : [since ?? startedAt, finishedAt]
+      const [from, to] = changedAt !== undefined && changedAt - CTIME_LEAD <= finishedAt && !isOld ? [Math.floor(changedAt) - CTIME_LEAD, changedAt + CTIME_LAG] : [since ?? startedAt, finishedAt]
       // Spans are in the order they started, so the latest of a terminal's agent stays.
       const owners = [...new Map(open.filter((span) => span.start <= to && (span.end ?? Infinity) >= from).map((span) => [span.terminalId, span])).values()]
       for (const span of owners) owned.set(span, [...owned.get(span) ?? [], owners.length > 1 ? { ...file, ambiguous: true } : file])
