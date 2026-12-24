@@ -129,13 +129,13 @@ struct MacOSWindowProbe {
                                 "desktop-browser-concurrent"]
             let workspaceModes = ["desktop-files", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository",
                                   "desktop-repository-history", "desktop-canvas-worktrees",
-                                  "desktop-workspace-history", "desktop-remote-picker", "desktop-shell"] + browserModes
+                                  "desktop-remote-picker", "desktop-shell"] + browserModes
             let extendedWorkspaceModes = ["desktop-review", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["desktop-live-agent",
                 "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library",
                 "desktop-review", "desktop-relations", "desktop-dock", "desktop-warnings",
-                "desktop-workspace-history", "desktop-remote-picker",
+                "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
                browserModes.contains(mode),
                let pid = Int32(args[1]), pid > 0 {
@@ -153,9 +153,6 @@ struct MacOSWindowProbe {
                     } else {
                         try await MacOSProbeInput.verifyAgentTabActivity(pid: pid, report: report)
                     }
-                } else if args[0] == "desktop-workspace-history" {
-                    try await MacOSProbeInput.verifyWorkspaceHistory(pid: pid, report: report,
-                        workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-remote-picker" {
                     try await MacOSProbeInput.verifyRemotePicker(pid: pid, report: report,
                         workspace: URL(fileURLWithPath: args[3], isDirectory: true))

@@ -2193,7 +2193,9 @@ async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_r
             })
         };
         share(ShareIntent::Toggle).await.unwrap();
-        let shown = |share: &ShareScreen| share.network.as_ref().is_some_and(|it| it.can_change);
+        let shown = |share: &ShareScreen| {
+            share.open && share.network.as_ref().is_some_and(|it| it.can_change)
+        };
         let scope = {
             let state = host
                 .snapshots

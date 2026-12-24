@@ -20,7 +20,7 @@ pub(super) use dialog::{dialog, dialog_gave_back, dialog_has_keyboard, modal};
 pub(super) use flyout::{Slide, attached, beside};
 pub(super) use hover::{Does, Due, HoverIntent, HoverPart, Leave, Next};
 pub(super) use icons::{Assets, Glyph};
-pub(super) use keys::kbd;
+pub(super) use keys::{kbd, keys_of};
 pub(super) use list_nav::digit_of;
 pub(super) use menu::{
     At, Bar, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, install_menus,

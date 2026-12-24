@@ -506,6 +506,7 @@ glyphs! {
     PanelLeft => "panel-left",
     Plus => "plus",
     Power => "power",
+    Puzzle => "puzzle",
     RefreshCw => "refresh-cw",
     RotateCw => "rotate-cw",
     Search => "search",
@@ -520,6 +521,7 @@ glyphs! {
     TriangleAlert => "triangle-alert",
     Undo2 => "undo-2",
     Users => "users",
+    Wifi => "wifi",
     Wrench => "wrench",
 }
 

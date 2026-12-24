@@ -46,7 +46,7 @@ pub use app::{
     WorkspaceHistorySnapshot, is_pdf_path,
 };
 #[cfg(unix)]
-pub use app::{ConnectionHints, DeviceLook, OpenConnection, OpenWorkspace, OpenWorkspaces};
+pub use app::{ConnectionHints, DeviceLook};
 #[cfg(target_os = "macos")]
 pub use app::{
     DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdateState, DesktopAppUpdates,
@@ -56,6 +56,8 @@ pub use app::{
 pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]
 pub use app::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
+#[cfg(unix)]
+pub use app::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 #[cfg(unix)]
 pub use app::{ShortcutPreferences, StoredShortcut};
 #[cfg(unix)]

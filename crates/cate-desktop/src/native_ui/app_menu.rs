@@ -115,6 +115,11 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-o", RunCommand(ShellCommand::OpenWorkspace), None),
         KeyBinding::new("shift-cmd-o", RunCommand(ShellCommand::OpenFolder), None),
         KeyBinding::new(
+            "shift-cmd-s",
+            RunCommand(ShellCommand::ShareWorkspace),
+            Some(super::editor::NO_EDITOR),
+        ),
+        KeyBinding::new(
             "shift-cmd-g",
             RunCommand(ShellCommand::OpenRepository),
             None,
@@ -685,7 +690,7 @@ impl WorkspacesView {
     }
 
     fn cycle_workspace(&mut self, step: isize, cx: &mut Context<Self>) {
-        if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen
+        if let Some(folder) = self.shown_workspace()
             && let Some(next) = cycled(&self.snapshot.history.listed, folder, step)
         {
             self.switch_workspace(next, cx);

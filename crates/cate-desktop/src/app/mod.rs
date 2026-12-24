@@ -39,7 +39,7 @@ mod connection_hints;
 pub use connection_hints::{ConnectionHints, DeviceLook};
 
 mod open_workspaces;
-pub use open_workspaces::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+pub use open_workspaces::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 
 mod opening;
 pub use opening::{

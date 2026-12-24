@@ -21,9 +21,10 @@ use super::{
 use cate_desktop::{ConnectionProblem, DesktopWorkspace};
 use gpui_kit::{
     AnyElement, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Keystroke,
-    ParentElement, Role, Styled, Window, component::ActiveTheme, div, prelude::*, px, relative,
+    ParentElement, Role, Styled, Task, Window, component::ActiveTheme, div, prelude::*, px,
+    relative,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TRUST_TITLE: &str = "Do you trust this workspace?";
 /// The safe answer comes first and is active, so a stray Enter cannot trust.
@@ -38,27 +39,100 @@ pub(super) struct TrustQuestion {
     focus: FocusHandle,
 }
 
-fn opening_card_due(started: Option<Instant>, now: Instant) -> bool {
-    started.is_some_and(|start| now.saturating_duration_since(start) >= GRACE)
+/// A card once shown stays up at least this long (Electron `MIN_CARD_MS`).
+const MIN_CARD: Duration = Duration::from_millis(300);
+
+/// The wait for a workspace that opens. It shows as the logo alone at first.
+pub(super) struct OpeningWait {
+    folder: DesktopWorkspace,
+    /// When it says more than the logo; at once for what needs an answer.
+    says_at: Instant,
+    _redraw: Option<Task<()>>,
+}
+
+/// What plain waiting shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    Logo,
+    /// The runtime does not answer yet: a card says so.
+    Card,
+    /// It answers and the workspace loads: the logo and its name.
+    Named,
+}
+
+fn waiting(says_at: Option<Instant>, connected: bool, now: Instant) -> Waiting {
+    match says_at {
+        Some(says_at) if now >= says_at && connected => Waiting::Named,
+        Some(says_at) if now >= says_at => Waiting::Card,
+        _ => Waiting::Logo,
+    }
+}
+
+/// How long what shows stays although the workspace is there.
+fn held_for(says_at: Instant, now: Instant) -> Option<Duration> {
+    (now >= says_at)
+        .then(|| (says_at + MIN_CARD).saturating_duration_since(now))
+        .filter(|left| !left.is_zero())
 }
 
 impl WorkspacesView {
-    /// Starts the grace of a workspace that begins opening; any other screen
-    /// ends it.
+    /// Follows the wait of a workspace from its first opening screen on.
     pub(super) fn follow_opening(&mut self, next: &Screen, cx: &mut Context<Self>) {
-        if !matches!(next, Screen::Opening { .. }) {
-            self.opening_grace = None;
-            self.opening_started = None;
+        let at_once = match next {
+            Screen::Opening { .. } => false,
+            Screen::Trust { .. }
+            | Screen::OpeningRuntimeUpdate { .. }
+            | Screen::OpeningFailed { .. }
+            | Screen::RuntimeStopped { .. } => true,
+            Screen::Starting | Screen::Welcome | Screen::Workspace { .. } | Screen::Unavailable => {
+                self.opening_wait = None;
+                return;
+            }
+        };
+        let Some(folder) = next.folder() else { return };
+        let now = Instant::now();
+        if let Some(wait) = (self.opening_wait.as_mut()).filter(|wait| wait.folder == *folder) {
+            if at_once {
+                wait.says_at = wait.says_at.min(now);
+            }
             return;
         }
-        if matches!(self.snapshot.screen, Screen::Opening { .. }) {
-            return;
-        }
-        self.opening_started = Some(Instant::now());
-        self.opening_grace = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(GRACE).await;
-            let _ = view.update(cx, |_, cx| cx.notify());
-        }));
+        self.opening_wait = Some(OpeningWait {
+            folder: folder.clone(),
+            says_at: if at_once { now } else { now + GRACE },
+            _redraw: (!at_once).then(|| {
+                cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(GRACE).await;
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                })
+            }),
+        });
+    }
+
+    /// How long the opening screen stays before `next`, a workspace that is
+    /// ready: a card or a name does not only flash.
+    pub(super) fn hold_opening(
+        &mut self,
+        next: &Screen,
+        cx: &mut Context<Self>,
+    ) -> Option<Duration> {
+        let left = match next {
+            Screen::Workspace { .. } => {
+                held_for(self.opening_wait.as_ref()?.says_at, Instant::now())?
+            }
+            _ => return None,
+        };
+        self.snapshot.opening_connected = true;
+        cx.notify();
+        Some(left)
+    }
+
+    fn waiting(&self) -> Waiting {
+        waiting(
+            self.opening_wait.as_ref().map(|wait| wait.says_at),
+            self.snapshot.opening_connected,
+            Instant::now(),
+        )
     }
 
     /// The card over the opening surface, but for the trust question; none
@@ -76,14 +150,12 @@ impl WorkspacesView {
                     ..Status::default()
                 }
             }
-            Screen::Opening { .. } if opening_card_due(self.opening_started, Instant::now()) => {
-                Status {
-                    title: "Opening workspace".into(),
-                    message: Some("Connecting to the workspace.".into()),
-                    busy: true,
-                    ..Status::default()
-                }
-            }
+            Screen::Opening { .. } if self.waiting() == Waiting::Card => Status {
+                title: "Opening workspace".into(),
+                message: Some("Connecting to the workspace.".into()),
+                busy: true,
+                ..Status::default()
+            },
             Screen::OpeningRuntimeUpdate { folder, control } => {
                 self.runtime_update_status(folder, control)
             }
@@ -150,19 +222,53 @@ impl WorkspacesView {
             });
             canvas.update(cx, |canvas, cx| canvas.set_covered(covered, cx));
         }
-        let frame = &self.status_card.frame;
-        if (another || frame.is_focused(window))
+        // The window's own focus while no canvas shows: what has the keyboard
+        // and is not in there is gone.
+        let screen = &self.screen_focus;
+        if (another || screen.is_focused(window))
             && !self.covered()
             && status.is_some_and(|status| !status.actions.is_empty())
         {
-            let (focus, frame) = (self.status_card.focus.clone(), frame.clone());
+            let focus = self.status_card.focus.clone();
+            let (screen, sidebar) = (screen.clone(), self.sidebar_focus.clone());
             // After this frame, which is the first to draw the card.
             window.defer(cx, move |window, cx| {
-                if frame.is_focused(window) || !frame.contains_focused(window, cx) {
+                // The row that opened it hands it on; a field keeps it.
+                if screen.is_focused(window)
+                    || another && sidebar.is_focused(window)
+                    || !screen.contains_focused(window, cx)
+                {
                     window.focus(&focus, cx);
                 }
             });
         }
+    }
+
+    /// Plain waiting: the logo, and with it the name once that takes longer.
+    fn opening_logo(&self, cx: &Context<Self>) -> AnyElement {
+        let theme = &cx.cate().app;
+        let name = match &self.snapshot.screen {
+            Screen::Opening { folder } if self.waiting() == Waiting::Named => {
+                Some(format!("Opening {}", self.snapshot.history.name(folder)))
+            }
+            _ => None,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_8()
+            .child(design::logo(32.0, theme.text_muted))
+            .children(name.map(|line| {
+                div()
+                    .id("workspace-opening-name")
+                    .role(Role::Label)
+                    .aria_label(line.clone())
+                    .text_size(ui_px(TEXT_MD))
+                    .text_color(theme.text_secondary)
+                    .child(line)
+            }))
+            .into_any_element()
     }
 
     /// The opening surface of the shown screen; None outside opening.
@@ -179,7 +285,7 @@ impl WorkspacesView {
             }
             _ => match status {
                 Some(status) => (None, Some(self.status_card(status, cx))),
-                None => (Some(design::logo(32.0, theme.text_muted)), None),
+                None => (Some(self.opening_logo(cx)), None),
             },
         };
         let notice = self.snapshot.notice.as_ref();
@@ -412,7 +518,6 @@ fn trust_key(nav: &mut ListNav, keystroke: &Keystroke, held: bool) -> Option<Lis
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn the_trust_card_starts_on_the_safe_answer_and_only_a_deliberate_pick_trusts() {
@@ -440,17 +545,22 @@ mod tests {
     }
 
     #[test]
-    fn the_opening_view_delays_its_status_card_for_400_milliseconds() {
-        let start = Instant::now();
-        assert!(!opening_card_due(Some(start), start));
-        assert!(!opening_card_due(
-            Some(start),
-            start + Duration::from_millis(399)
-        ));
-        assert!(opening_card_due(
-            Some(start),
-            start + Duration::from_millis(400)
-        ));
-        assert!(!opening_card_due(None, start + Duration::from_millis(400)));
+    fn a_short_wait_is_the_logo_then_a_card_until_the_runtime_answers() {
+        let says_at = Instant::now();
+        let before = says_at - Duration::from_millis(1);
+        for connected in [false, true] {
+            assert_eq!(waiting(Some(says_at), connected, before), Waiting::Logo);
+        }
+        assert_eq!(waiting(Some(says_at), false, says_at), Waiting::Card);
+        assert_eq!(waiting(Some(says_at), true, says_at), Waiting::Named);
+    }
+
+    #[test]
+    fn what_shows_stays_long_enough_to_read() {
+        let says_at = Instant::now();
+        let after = |millis| held_for(says_at, says_at + Duration::from_millis(millis));
+        assert_eq!(held_for(says_at, says_at - Duration::from_millis(1)), None);
+        assert_eq!(after(100), Some(Duration::from_millis(200)));
+        assert_eq!(after(300), None);
     }
 }

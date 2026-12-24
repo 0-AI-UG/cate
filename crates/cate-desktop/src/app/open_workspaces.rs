@@ -6,11 +6,16 @@
 use super::{
     ConnectionHints, DesktopWorkspace, DesktopWorkspaceConnection, connection_hints::checked,
 };
-use crate::{AgentNotificationSnapshot, LocalReconnectSession};
+use crate::{
+    AgentNotificationSnapshot, ConnectionProblem, DirectAccessCommand, DirectAccessResponse,
+    LocalReconnectSession,
+};
 use cate_client::{PresenceView, ReconnectState};
 use cate_model::Document;
 use cate_protocol::{
-    notification_rpc::NotificationSnapshot, presence_rpc::Attention, runtime_rpc::LeaveOutcome,
+    notification_rpc::NotificationSnapshot,
+    presence_rpc::{Attention, PresenceEntry},
+    runtime_rpc::{DirectNetworkMode, LeaveOutcome},
     terminal_rpc::TerminalCatalog,
 };
 use std::{
@@ -25,7 +30,8 @@ use tokio::{
     time::Instant,
 };
 
-/// How often a workspace that is not shown reads its terminals.
+/// How often a workspace that is not shown reads its terminals and who can
+/// join it.
 const TERMINAL_REFRESH: Duration = Duration::from_secs(3);
 
 /// How long a reconnecting workspace has before it is left without asking.
@@ -56,6 +62,16 @@ pub struct OpenWorkspace {
     pub warnings: Option<Arc<NotificationSnapshot>>,
     /// Terminals with their foreground programs; none while disconnected.
     pub terminals: Option<Arc<TerminalCatalog>>,
+    /// Why it needs the person, once it `Ended`.
+    pub problem: Option<Arc<ConnectionProblem>>,
+    pub sharing: OpenSharing,
+}
+
+/// Who else is in a workspace, and who can join it once read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OpenSharing {
+    pub others: Vec<PresenceEntry>,
+    pub network: Option<DirectNetworkMode>,
 }
 
 enum Command {
@@ -184,6 +200,8 @@ impl OpenWorkspaces {
                     activity: None,
                     warnings: None,
                     terminals: None,
+                    problem: None,
+                    sharing: OpenSharing::default(),
                 },
             );
         });
@@ -356,6 +374,7 @@ async fn drive(
             }
             _ = refresh.tick() => {
                 let _ = client.refresh_terminals();
+                client.request_direct_access(DirectAccessCommand::InspectNetwork);
                 continue;
             }
             result = client.step(), if !failed => {
@@ -421,11 +440,29 @@ fn publish(
         client.state(),
         ReconnectState::Blocked { .. } | ReconnectState::Stopped
     );
+    let network = match client.take_direct_access_reply() {
+        Some(Ok(DirectAccessResponse::Network(network))) => Some(network.mode),
+        _ => None,
+    };
     let document = client
         .session()
         .core()
         .projection()
         .map(|projection| &projection.confirmed().document);
+    let problem = ended.then(|| client.connection_problem()).flatten();
+    let others = client
+        .session()
+        .presence()
+        .and_then(|presence| presence.projection().snapshot())
+        .filter(|_| connected)
+        .map(|presence| {
+            let others = presence.entries.iter();
+            others
+                .filter(|entry| entry.connection != presence.connection)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     let terminals = client.session().terminals().catalog();
     states.send_if_modified(|states| {
         let Some(state) = states.get_mut(&id) else {
@@ -441,6 +478,18 @@ fn publish(
         };
         let mut changed = state.connection != connection || warnings.is_some();
         state.connection = connection;
+        if state.problem.as_deref() != problem.as_ref() {
+            state.problem = problem.map(Arc::new);
+            changed = true;
+        }
+        let sharing = OpenSharing {
+            others,
+            network: network.or(state.sharing.network),
+        };
+        if state.sharing != sharing {
+            state.sharing = sharing;
+            changed = true;
+        }
         if warnings.is_some() {
             state.warnings = warnings;
         }

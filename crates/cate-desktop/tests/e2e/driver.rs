@@ -33,6 +33,7 @@ mod scale;
 mod settings;
 mod settings_pages;
 mod shortcuts;
+mod sidebar;
 mod skills;
 mod terminal_ends;
 mod terminal_fit;
@@ -44,6 +45,7 @@ mod text_menu;
 mod usage;
 mod wallpaper;
 mod windows;
+mod workspaces;
 
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{
@@ -289,8 +291,17 @@ impl App {
     }
 
     /// Polls until `ready` answers, or fails the test with what was expected.
-    fn wait_for<T>(&mut self, what: &str, mut ready: impl FnMut(&mut Self) -> Option<T>) -> T {
-        let deadline = Instant::now() + PATIENCE;
+    fn wait_for<T>(&mut self, what: &str, ready: impl FnMut(&mut Self) -> Option<T>) -> T {
+        self.wait_within(PATIENCE, what, ready)
+    }
+
+    fn wait_within<T>(
+        &mut self,
+        patience: Duration,
+        what: &str,
+        mut ready: impl FnMut(&mut Self) -> Option<T>,
+    ) -> T {
+        let deadline = Instant::now() + patience;
         loop {
             if let Some(value) = ready(self) {
                 return value;

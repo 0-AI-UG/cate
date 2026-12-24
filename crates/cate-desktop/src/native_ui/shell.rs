@@ -16,7 +16,7 @@ use super::{
     repository_session::RepositoryScreen,
     skill_catalog::SkillCatalogIntent,
     skill_sources::SkillSourcesIntent,
-    worker::{Request, SavedWorkspaceAction},
+    worker::Request,
     workspace_label,
     workspace_power::PowerIntent,
     workspace_settings::{SettingsViewer, WorkspaceSettingsIntent},
@@ -392,6 +392,33 @@ pub(super) fn drag_window(event: &MouseDownEvent, window: &mut Window) {
     }
 }
 
+/// An overlay about a workspace, opened without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EmptyOverlay {
+    Usage,
+    Skills,
+}
+
+impl EmptyOverlay {
+    /// Its id, title, the label of its Hide button and what it says.
+    fn parts(self) -> [&'static str; 4] {
+        match self {
+            Self::Usage => [
+                "usage-overlay",
+                "Usage",
+                "Hide Usage",
+                "Open a workspace to see usage.",
+            ],
+            Self::Skills => [
+                "skills-overlay",
+                "Skills",
+                "Hide Skills",
+                "Open a workspace to browse skills.",
+            ],
+        }
+    }
+}
+
 impl WorkspacesView {
     pub(super) fn open_pages(&self) -> OpenPages {
         match &self.snapshot.screen {
@@ -416,18 +443,17 @@ impl WorkspacesView {
     /// Shows `page` in the settings overlay of the shown workspace (the
     /// `OpenSettingsPage` route other views dispatch).
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
-        let folder = match &self.snapshot.screen {
-            super::Screen::Workspace { folder, .. } => Some(folder.clone()),
-            super::Screen::Welcome if page.is_device() => None,
-            _ => return,
-        };
+        let folder = self.workspace_on_canvas().cloned();
+        if folder.is_none() && !page.is_device() {
+            return;
+        }
         self.palette = None;
         self.whats_new_open = false;
         self.show_settings_in(folder.as_ref(), Some(page), cx);
     }
 
-    /// `show_settings` for the shown workspace, or device settings on
-    /// Welcome when there is none.
+    /// `show_settings` for the shown workspace, or device settings when
+    /// there is none.
     pub(super) fn show_settings_in(
         &mut self,
         folder: Option<&DesktopWorkspace>,
@@ -527,8 +553,8 @@ impl WorkspacesView {
         );
     }
 
-    /// The draggable top strip of screens without the sidebar.
-    fn title_strip(&self, cx: &Context<Self>) -> Div {
+    /// The draggable top strip of a main column without a canvas.
+    pub(super) fn title_strip(&self, cx: &Context<Self>) -> Div {
         div()
             .h(px(HEADER_HEIGHT))
             .flex_none()
@@ -946,12 +972,10 @@ impl WorkspacesView {
             self.update_dialog_dismissed = true;
         } else if self.whats_new_open {
             self.whats_new_open = false;
-        } else if let Some(folder) = match &self.snapshot.screen {
-            super::Screen::Workspace { folder, .. } => Some(Some(folder.clone())),
-            super::Screen::Welcome => Some(None),
-            _ => None,
-        } && shown_page(self.settings_page, self.open_pages()).is_some()
-        {
+        } else if self.empty_overlay.is_some() {
+            self.empty_overlay = None;
+        } else if shown_page(self.settings_page, self.open_pages()).is_some() {
+            let folder = self.workspace_on_canvas().cloned();
             match &self.settings_search {
                 Some(search) if !search.read(cx).value().is_empty() => {
                     search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -1009,15 +1033,21 @@ impl WorkspacesView {
                 Entry::Command(ShellCommand::JoinWorkspace) => {
                     self.show_join_field(Default::default(), cx)
                 }
-                Entry::Command(ShellCommand::Settings)
-                    if matches!(self.snapshot.screen, super::Screen::Welcome) =>
-                {
+                Entry::Command(ShellCommand::OpenWorkspace) => {
+                    self.toggle_workspace_picker(window, cx)
+                }
+                Entry::Command(ShellCommand::Settings) => {
                     self.show_device_settings(Some(SettingsPage::Appearance), cx)
                 }
-                Entry::Workspace { workspace, .. } => self.request(
-                    Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
-                    cx,
-                ),
+                Entry::Command(ShellCommand::OpenUsage) => {
+                    self.empty_overlay = Some(EmptyOverlay::Usage);
+                    cx.notify();
+                }
+                Entry::Command(ShellCommand::Skills) => {
+                    self.toggle_empty_overlay(EmptyOverlay::Skills, cx)
+                }
+                Entry::Command(ShellCommand::ToggleSidebar) => self.toggle_sidebar(cx),
+                Entry::Workspace { workspace, .. } => self.switch_workspace(workspace, cx),
                 _ => {}
             }
             return;
@@ -1051,14 +1081,8 @@ impl WorkspacesView {
                     self.show_settings(&folder, Some(SettingsPage::Appearance), cx)
                 }
                 ShellCommand::Skills => self.toggle_skill_catalog(&folder, cx),
-                ShellCommand::ToggleSidebar => {
-                    self.sidebar_hidden = !self.sidebar_hidden;
-                    cx.notify();
-                }
-                ShellCommand::OpenWorkspace => {
-                    self.workspace_picker_open = !self.workspace_picker_open;
-                    cx.notify();
-                }
+                ShellCommand::ToggleSidebar => self.toggle_sidebar(cx),
+                ShellCommand::OpenWorkspace => self.toggle_workspace_picker(window, cx),
                 ShellCommand::ReconnectWorkspace => {
                     self.request(Request::ReconnectWorkspace(folder), cx)
                 }
@@ -1084,6 +1108,9 @@ impl WorkspacesView {
                         });
                     }
                 }
+                ShellCommand::Workspace(command) => {
+                    self.run_workspace_command(&folder, command, window, cx)
+                }
                 ShellCommand::ShowTutorial => self.show_tutorial(window, cx),
                 // Their own actions: the shell root or the focused panel runs them.
                 ShellCommand::App(_) | ShellCommand::Panel { .. } => {
@@ -1107,18 +1134,12 @@ impl WorkspacesView {
         }
     }
 
-    /// The palette's sections for the shown workspace, or the welcome
-    /// screen's.
+    /// The palette's sections for the shown workspace, or those that need
+    /// none.
     pub(super) fn palette_sections(
         &self,
         cx: &gpui_kit::App,
     ) -> Vec<(&'static str, Vec<palette::Entry>)> {
-        if matches!(self.snapshot.screen, super::Screen::Welcome) {
-            return palette::welcome_sections(
-                &self.snapshot.history.listed,
-                &self.snapshot.history.recent,
-            );
-        }
         let super::Screen::Workspace {
             folder,
             document,
@@ -1126,7 +1147,10 @@ impl WorkspacesView {
             ..
         } = &self.snapshot.screen
         else {
-            return Vec::new();
+            return palette::welcome_sections(
+                &self.snapshot.history.listed,
+                &self.snapshot.history.closed(),
+            );
         };
         let files_available = document
             .as_ref()
@@ -1162,36 +1186,180 @@ impl WorkspacesView {
         sections
     }
 
-    /// Screens before a workspace opens: the canvas backdrop with the Cate
-    /// logo above one centered column (legacy welcome page).
-    pub(super) fn screen_frame(
-        &self,
-        body: AnyElement,
-        overlays: impl IntoIterator<Item = AnyElement>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    /// The window every screen shows in: sidebar, main column and, over
+    /// them, what the caller adds. The shell's actions run from here.
+    pub(super) fn window_frame(&self, cx: &Context<Self>) -> gpui_kit::Stateful<Div> {
         let theme = &cx.cate().app;
-        let notice = self.snapshot.notice.as_ref();
-        let welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
-        let update_dialog = welcome.then(|| self.update_ready_dialog(cx)).flatten();
-        let palette = welcome
-            .then(|| self.palette_overlay(self.palette_sections(cx), cx))
-            .flatten();
-        let whats_new = (welcome && self.whats_new_open).then(|| {
-            self.overlay_sized(
-                "whats-new-overlay",
-                self.whats_new_title().into(),
-                "Hide What's New",
-                |view, cx| {
-                    view.whats_new_open = false;
-                    cx.notify();
-                },
-                None,
-                super::whats_new::render(&self.whats_new_since, cx),
-                (640.0, 680.0),
-                cx,
+        div()
+            .id("workspace-window")
+            .when(self.workspace_on_canvas().is_none(), |frame| {
+                frame.track_focus(&self.screen_focus)
+            })
+            .size_full()
+            .relative()
+            .flex()
+            .bg(theme.surface[0])
+            .text_color(theme.text_primary)
+            .text_size(ui_px(TEXT_MD))
+            .capture_any_mouse_down(
+                cx.listener(|view, _, _, _| super::presence_chrome::interact(&view.presence)),
             )
+            .capture_key_down(
+                cx.listener(|view, _, _, _| super::presence_chrome::interact(&view.presence)),
+            )
+            .capture_key_down(
+                cx.listener(|view, event, window, cx| view.tour_key(event, window, cx)),
+            )
+            .on_action(
+                cx.listener(|view, _: &palette::ToggleCommandPalette, window, cx| {
+                    view.toggle_palette(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|view, _: &palette::ToggleSidebar, _, cx| view.toggle_sidebar(cx)),
+            )
+            .on_action(cx.listener(|view, _: &palette::OpenSettings, _, cx| {
+                let page = settings_shortcut_page(view.settings_page, view.open_pages());
+                let folder = view.workspace_on_canvas().cloned();
+                view.show_settings_in(folder.as_ref(), Some(page), cx);
+            }))
+            .on_action(cx.listener(|view, action: &OpenSettingsPage, _, cx| {
+                view.open_settings(action.0, cx)
+            }))
+            .map(|root| super::app_menu::handle(root, cx))
+            .on_drag_move(cx.listener(
+                |view, event: &gpui_kit::DragMoveEvent<super::sidebar::SidebarResize>, _, cx| {
+                    view.drag_sidebar(event, cx)
+                },
+            ))
+            .on_drop(
+                cx.listener(|view, _: &super::sidebar::SidebarResize, _, cx| {
+                    view.save_sidebar_width(cx)
+                }),
+            )
+    }
+
+    /// The column beside the sidebar.
+    pub(super) fn main_column(&self, cx: &Context<Self>) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(cx.cate().app.canvas)
+    }
+
+    /// Whether the sidebar shows. A desktop that could not start has nothing
+    /// to list.
+    pub(super) fn sidebar_shown(&self) -> bool {
+        !self.sidebar_hidden && !matches!(self.snapshot.screen, super::Screen::Unavailable)
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_hidden = !self.sidebar_hidden;
+        cx.notify();
+    }
+
+    /// Legacy `LeftSidebarReopen`: beside the window controls.
+    pub(super) fn show_sidebar_button(&self, cx: &Context<Self>) -> Option<Div> {
+        self.sidebar_hidden.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h(px(HEADER_HEIGHT))
+                .pl(px(design::metrics::WINDOW_CONTROLS_INSET))
+                .flex()
+                .items_center()
+                // A press on it is none on the strip that moves the window.
+                .child(div().occlude().child(bind_button_action(
+                    design::icon_button("show-sidebar", Glyph::PanelLeft, "Show Sidebar"),
+                    cx,
+                    |view, _, cx| view.toggle_sidebar(cx),
+                )))
+        })
+    }
+
+    /// The overlay over a screen without a canvas: this device's settings,
+    /// Usage, which has nothing to count, or What's New.
+    pub(super) fn device_overlay(
+        &self,
+        settings: Option<AnyElement>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if let Some(page) = self.settings_page.filter(|page| page.is_device()) {
+            Some(self.settings_overlay(None, page, settings, cx))
+        } else if let Some(empty) = self.empty_overlay {
+            let [id, title, hide, text] = empty.parts();
+            Some(
+                self.overlay(
+                    id,
+                    title.into(),
+                    hide,
+                    |view, cx| {
+                        view.empty_overlay = None;
+                        cx.notify();
+                    },
+                    None,
+                    div()
+                        .id("overlay-without-workspace")
+                        .role(Role::Label)
+                        .aria_label(text)
+                        .p_4()
+                        .text_color(cx.cate().app.text_muted)
+                        .child(text)
+                        .into_any_element(),
+                    cx,
+                ),
+            )
+        } else {
+            self.whats_new_open.then(|| self.whats_new_overlay(cx))
+        }
+    }
+
+    pub(super) fn toggle_empty_overlay(&mut self, overlay: EmptyOverlay, cx: &mut Context<Self>) {
+        self.empty_overlay = (self.empty_overlay != Some(overlay)).then_some(overlay);
+        cx.notify();
+    }
+
+    /// This version's notes.
+    pub(super) fn whats_new_overlay(&self, cx: &Context<Self>) -> AnyElement {
+        self.overlay_sized(
+            "whats-new-overlay",
+            self.whats_new_title().into(),
+            "Hide What's New",
+            |view, cx| {
+                view.whats_new_open = false;
+                cx.notify();
+            },
+            None,
+            super::whats_new::render(&self.whats_new_since, cx),
+            (640.0, 680.0),
+            cx,
+        )
+    }
+
+    /// The welcome page: the canvas backdrop with the Cate logo above one
+    /// centered column with the ways in, then open and recent workspaces. A
+    /// desktop that could not start says why there.
+    pub(super) fn welcome(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let theme = cx.cate().app.clone();
+        let welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
+        let notice = self.snapshot.notice.as_ref().map(|notice| {
+            design::inline_notice("workspace-notice", notice.clone(), cx)
+                .w_full()
+                .mx_0()
         });
+        let picker = welcome.then(|| {
+            design::card(cx)
+                .w_full()
+                .p_3()
+                .text_color(theme.text_primary)
+                .child(self.workspace_picker(window.viewport_size().height * 0.4, cx))
+        });
+        const SENTENCE: &str = "An infinite canvas for your terminals, editors and browsers.";
         // Legacy welcome page: this version's notes one click away.
         let whats_new_link = welcome.then(|| {
             bind_button_action(
@@ -1204,31 +1372,7 @@ impl WorkspacesView {
                 |view, _, cx| view.toggle_whats_new(cx),
             )
         });
-        div()
-            .id("workspace-window")
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .when(welcome, |frame| {
-                frame
-                    .key_context("CateWelcome")
-                    .track_focus(&self.welcome_focus)
-                    .map(|frame| super::app_menu::handle(frame, cx))
-                    .on_action(
-                        cx.listener(|view, _: &palette::ToggleCommandPalette, window, cx| {
-                            view.toggle_palette(window, cx)
-                        }),
-                    )
-                    .on_action(cx.listener(|view, _: &palette::OpenSettings, _, cx| {
-                        let page = settings_shortcut_page(view.settings_page, view.open_pages());
-                        view.show_device_settings(Some(page), cx);
-                    }))
-                    .on_action(cx.listener(|view, action: &OpenSettingsPage, _, cx| {
-                        view.open_settings(action.0, cx)
-                    }))
-            })
-            .bg(theme.canvas)
+        self.main_column(cx)
             .when(welcome, |frame| {
                 frame.children(super::canvas::grid::render(
                     cate_model::Point { x: 0.0, y: 0.0 },
@@ -1237,8 +1381,6 @@ impl WorkspacesView {
                     cx.cate(),
                 ))
             })
-            .text_color(theme.text_primary)
-            .text_size(ui_px(TEXT_MD))
             .child(self.title_strip(cx))
             .child(
                 div()
@@ -1261,63 +1403,18 @@ impl WorkspacesView {
                             .child(design::logo(56.0, theme.text_primary))
                             .child(
                                 div()
+                                    .id("welcome-sentence")
+                                    .role(Role::Label)
+                                    .aria_label(SENTENCE)
                                     .text_size(ui_px(TEXT_LG))
                                     .text_color(theme.text_secondary)
-                                    .child(
-                                        "An infinite canvas for your terminals, editors and browsers.",
-                                    ),
+                                    .child(SENTENCE),
                             )
-                            .children(notice.map(|notice| {
-                                design::inline_notice("workspace-notice", notice.clone(), cx)
-                                    .w_full()
-                                    .mx_0()
-                            }))
-                            .child(design::card(cx).w_full().p_3().child(body))
+                            .children(notice)
+                            .children(picker)
                             .children(whats_new_link),
                     ),
             )
-            .children(overlays)
-            .children(whats_new)
-            .children(palette)
-            .children(update_dialog)
-            .into_any_element()
-    }
-
-    /// The window while a workspace opens: its opening surface under the
-    /// title strip, with the dialogs asked over it.
-    pub(super) fn opening_frame(
-        &self,
-        surface: AnyElement,
-        overlays: impl IntoIterator<Item = AnyElement>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = &cx.cate().app;
-        div()
-            .id("workspace-window")
-            .relative()
-            .track_focus(&self.status_card.frame)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.canvas)
-            .text_color(theme.text_primary)
-            .text_size(ui_px(TEXT_MD))
-            .child(self.title_strip(cx))
-            .child(surface)
-            .children(overlays)
-            .into_any_element()
-    }
-
-    /// The welcome screen's picker: ways in, then open and recent workspaces.
-    pub(super) fn welcome_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(self.workspace_picker(cx))
-            .text_color(cx.cate().app.text_primary)
-            .into_any_element()
     }
 }
 

@@ -3,6 +3,7 @@
 use super::{
     App, DriverRequest, MouseButton, TOOL, artifact,
     engines::{self, Engines},
+    sidebar::signal,
     start_desktop, start_engine,
 };
 use cate_foundation::{
@@ -562,4 +563,17 @@ fn try_again_starts_the_previous_engine() {
     app.wait_element("AXButton", "Terminal");
     assert_eq!(fs::read_to_string(failed).unwrap(), "serve\n");
     assert_eq!(installed.unwrap().current(), OLDER_BUILD);
+}
+
+/// Connected already, so there is nothing to connect to: no card, its name.
+#[test]
+fn a_connected_workspace_that_loads_shows_its_name() {
+    let mut app = App::launch("loading", &[], None, &[], false);
+    app.wait_active("AXButton", "Don't open");
+    signal(&app.engine, "-STOP");
+    app.click("AXButton", "Trust and open");
+    app.wait_element("AXStaticText", "Opening project");
+    assert!(app.find("AXGroup", "Opening workspace").is_none());
+    signal(&app.engine, "-CONT");
+    app.wait_workspace();
 }

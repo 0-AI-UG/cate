@@ -266,7 +266,6 @@ fn help() {
   test-native --bonjour        Verify macOS DNS-SD publication and pinned Direct on LocalOnly\n\
   test-native --desktop <app>   Verify a signed Cate desktop window on macOS\n\
   test-native --desktop-workspace <app> Render a live isolated workspace in signed Cate\n\
-  test-native --desktop-workspace-history <app> Close, restore, and forget a local workspace in signed Cate\n\
   test-native --desktop-remote-picker <app>     Open a fixture SSH workspace through the native picker\n\
   test-native --desktop-warnings <app> Verify the preserved document warning in signed Cate\n\
   test-native --desktop-review <app> Verify agent Review source filtering and captured diffs\n\
@@ -332,7 +331,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         && let [flag, bundle] = native_args
         && (flag == "--desktop-workspace"
             || flag == "--desktop-warnings"
-            || flag == "--desktop-workspace-history"
             || flag == "--desktop-remote-picker"
             || flag == "--desktop-live-agent"
             || flag == "--desktop-repository"
@@ -364,8 +362,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_workspace(Path::new(bundle))
         } else if flag == "--desktop-warnings" {
             native_window::verify_warnings(Path::new(bundle))
-        } else if flag == "--desktop-workspace-history" {
-            native_window::verify_workspace_history(Path::new(bundle))
         } else if flag == "--desktop-remote-picker" {
             native_window::verify_remote_picker(Path::new(bundle))
         } else if flag == "--desktop-live-agent" {

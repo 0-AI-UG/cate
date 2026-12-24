@@ -72,7 +72,7 @@ fn outage_stage(shown_for: Duration, disconnected_for: Duration) -> OutageStage 
     }
 }
 
-fn since(then: SystemTime) -> Duration {
+pub(super) fn since(then: SystemTime) -> Duration {
     SystemTime::now().duration_since(then).unwrap_or_default()
 }
 
@@ -345,10 +345,9 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         let on_card = self.status_card.focus.is_focused(window);
-        // The opening screen may leave it with its frame, gone by now.
-        let held = on_card
-            || self.cover.focus.is_focused(window)
-            || self.status_card.frame.is_focused(window);
+        // The opening screen may leave it with its window, gone by now.
+        let held =
+            on_card || self.cover.focus.is_focused(window) || self.screen_focus.is_focused(window);
         if !self.covered() {
             if let Some(returns) = self.cover.returns.take()
                 && (held || window.focused(cx).is_none())

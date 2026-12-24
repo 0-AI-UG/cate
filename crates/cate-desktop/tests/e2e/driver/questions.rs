@@ -1,6 +1,8 @@
 //! Questions before work is lost or a workspace is trusted.
 
 use super::{App, Command, MouseButton, engines, fs};
+use cate_foundation::paths::{DataPaths, WorkspacePaths};
+use std::os::unix::fs::PermissionsExt;
 
 /// Whether the process still runs `sleep`.
 pub(super) fn runs(pid: &str) -> bool {
@@ -181,4 +183,30 @@ fn a_stopped_workspace_opens_again_with_its_canvas() {
     });
     app.click("AXButton", "Open Workspace");
     app.wait_element("AXButton", "Focus terminal");
+}
+
+#[test]
+fn a_damaged_document_is_kept_and_blocks_layout_edits() {
+    const DAMAGED: &[u8] = b"{ damaged\n";
+    let mut app = App::start("damaged", &[], None);
+    let data = DataPaths::new(app.fixture.root()).unwrap();
+    let paths = WorkspacePaths::new(&app.project(), &data).unwrap();
+    app.engine.kill().unwrap();
+    let document = paths.directory().join("document.json");
+    fs::write(&document, DAMAGED).unwrap();
+    fs::set_permissions(&document, fs::Permissions::from_mode(0o600)).unwrap();
+    app.restart_engine();
+    app.restart_desktop();
+    // What says so is a notification of macOS, which the driver cannot see.
+    app.wait_for("the choices of panels to be off", |app| {
+        let choices = ["Files", "Terminal", "Browser", "Canvas"];
+        let off = |name| app.find("AXButton", name).is_some_and(|it| !it.enabled);
+        choices.into_iter().all(off).then_some(())
+    });
+    let files = fs::read_dir(paths.directory()).unwrap();
+    let mut kept = files.map(|file| file.unwrap().path()).filter(|path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        name.starts_with("document.json.corrupt-")
+    });
+    assert_eq!(fs::read(kept.next().unwrap()).unwrap(), DAMAGED);
 }
