@@ -292,6 +292,11 @@ sessions act:** a session never asks the person anything; a view asks first and
 puts the answer in the operation. A session ends only when its panel is removed
 or replaced.
 
+**Terminals.** A terminal has one grid for every viewer: the one the last fit
+asked for. Zooming, scrolling or hiding a panel never changes it. A terminal
+goes on after its agent or command ends, with a shell on the same screen. An
+agent Cate started continues its own session when the runtime restarts.
+
 ## 7. One path per concern
 
 Before adding a rule, look for the one that exists. If two places need the
