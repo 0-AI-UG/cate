@@ -1569,6 +1569,10 @@ impl LocalReconnectSession {
         self.session.take_workspace_settings_reply()
     }
 
+    pub fn cancel_workspace_settings_observation(&mut self) {
+        self.session.cancel_workspace_settings_observation();
+    }
+
     pub fn agent_review(&mut self) -> &mut cate_client::AgentReviewConnection {
         self.session.agent_review()
     }

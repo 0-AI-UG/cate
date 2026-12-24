@@ -1265,6 +1265,9 @@ impl LocalDocumentSession {
     )> {
         self.workspace_settings_requests.take_reply()
     }
+    pub(crate) fn cancel_workspace_settings_observation(&mut self) {
+        self.workspace_settings_requests.cancel_observation();
+    }
     pub(crate) fn request_skill_catalog(&mut self, command: SkillCatalogCommand) -> bool {
         if matches!(command, SkillCatalogCommand::Installations(_))
             && self.agent_notification_connection().is_none()
