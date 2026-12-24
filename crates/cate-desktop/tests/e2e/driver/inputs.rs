@@ -2,6 +2,7 @@
 //! window and what macOS is told about an element.
 
 use super::{App, DriverRequest, Element, MouseButton, MousePhase, fs, git};
+use std::time::Duration;
 
 #[test]
 fn a_terminal_program_gets_the_middle_button_and_the_held_keys() {
@@ -23,8 +24,10 @@ fn a_terminal_program_gets_the_middle_button_and_the_held_keys() {
         ("alt-ctrl", MouseButton::Middle, 25),
     ] {
         let press = format!("\x1b[<{code};");
-        app.click_with(held, button, at);
-        app.wait_for(&format!("a press with the code {code}"), |_| {
+        // The program may ask for the mouse only after the first press.
+        app.wait_for(&format!("a press with the code {code}"), |app| {
+            app.click_with(held, button, at);
+            std::thread::sleep(Duration::from_millis(200));
             let bytes = fs::read_to_string(&typed).ok()?;
             bytes.contains(&press).then_some(())
         });
