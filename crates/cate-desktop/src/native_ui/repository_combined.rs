@@ -18,6 +18,15 @@ struct CombinedExpansion {
     key: FilePath,
     expanded: bool,
     diff: ExpandedRepositoryFile,
+    /// The checkout may have changed since `diff` was read. It stays shown
+    /// until the next one replaces it.
+    stale: bool,
+}
+
+impl CombinedExpansion {
+    fn wanted(&self) -> bool {
+        self.expanded && (self.stale || matches!(self.diff, ExpandedRepositoryFile::Loading))
+    }
 }
 
 /// Owns review reads independently from the focused mutation plans.
@@ -47,6 +56,7 @@ impl CombinedExpansions {
             key,
             expanded: true,
             diff: ExpandedRepositoryFile::Loading,
+            stale: false,
         });
         true
     }
@@ -60,7 +70,11 @@ impl CombinedExpansions {
 
     pub fn invalidate(&mut self) {
         self.0.retain_mut(|entry| {
-            entry.diff = ExpandedRepositoryFile::Loading;
+            if matches!(entry.diff, ExpandedRepositoryFile::Combined(_)) {
+                entry.stale = true;
+            } else {
+                entry.diff = ExpandedRepositoryFile::Loading;
+            }
             entry.expanded
         });
     }
@@ -72,7 +86,7 @@ impl CombinedExpansions {
     pub fn next(&self) -> Option<&FilePath> {
         self.0
             .iter()
-            .find(|entry| entry.expanded && matches!(entry.diff, ExpandedRepositoryFile::Loading))
+            .find(|entry| entry.wanted())
             .map(|entry| &entry.key)
     }
 
@@ -80,7 +94,7 @@ impl CombinedExpansions {
         match &self
             .0
             .iter()
-            .find(|entry| &entry.key == key && entry.expanded)?
+            .find(|entry| &entry.key == key && entry.expanded && !entry.stale)?
             .diff
         {
             ExpandedRepositoryFile::Combined(diff) => Some(diff),
@@ -97,12 +111,13 @@ impl CombinedExpansions {
     }
 
     pub fn complete(&mut self, key: &FilePath, diff: ExpandedRepositoryFile) {
-        if let Some(entry) = self.0.iter_mut().find(|entry| {
-            &entry.key == key
-                && entry.expanded
-                && matches!(entry.diff, ExpandedRepositoryFile::Loading)
-        }) {
+        if let Some(entry) = self
+            .0
+            .iter_mut()
+            .find(|entry| &entry.key == key && entry.wanted())
+        {
             entry.diff = diff;
+            entry.stale = false;
         }
     }
 }

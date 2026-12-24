@@ -89,7 +89,6 @@ async fn inspect_partially_staged_repository(combined: bool) -> Arc<RepositorySn
                 repository.act(RepositoryAction::SelectCombined {
                     checkout: None,
                     key: path,
-                    row,
                 });
                 repository.step(client).await;
             }

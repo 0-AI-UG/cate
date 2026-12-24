@@ -1,8 +1,8 @@
 use super::pull_requests::PullRequests;
 use super::repository::{
-    ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RepositoryAction,
-    RepositoryBranchCleanup, RepositoryBranchDeletion, RepositoryDiscard, RepositoryIndexEdit,
-    RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
+    ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RemoteOperation,
+    RepositoryAction, RepositoryBranchCleanup, RepositoryBranchDeletion, RepositoryDiscard,
+    RepositoryIndexEdit, RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
     branch_cleanup_candidates,
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
@@ -68,8 +68,8 @@ pub(super) struct RepositorySession {
     pull_request_intent: Option<CheckoutPullRequestRequest>,
     pull_requests: PullRequests,
     opened_pull_requests: u64,
-    /// The last primary review a person closed, shown again on reopen while
-    /// its inventory and expanded diffs refresh.
+    /// The Changes of the workspace's own checkout when a person closed them,
+    /// shown again on reopen while the list and its open diffs refresh.
     warm: Option<Arc<RepositorySnapshot>>,
     change: changes::RunningChange,
 }
@@ -138,34 +138,30 @@ impl RepositorySession {
                 self.reopen_warm(warm);
                 return;
             }
-            let snapshot = RepositorySnapshot::default();
-            self.pending = self.review.set_comparison(snapshot.comparison.clone());
-            self.screen = RepositoryScreen::Open(Arc::new(snapshot));
+            self.pending = true;
+            self.screen = RepositoryScreen::Open(Arc::new(RepositorySnapshot {
+                combined: Some(CombinedRepository::default()),
+                ..RepositorySnapshot::default()
+            }));
         }
     }
 
-    /// Close the view. A loaded primary review stays warm, so reopening shows
-    /// its rows and expanded diffs while background checks refresh them.
+    /// Close the view. Loaded Changes stay warm, so reopening shows their rows
+    /// and open diffs while background checks refresh them.
     pub fn close(&mut self) {
         let warm = match &self.screen {
             RepositoryScreen::Open(snapshot)
                 if self.epoch.is_some()
                     && snapshot.inventory_ready
-                    && snapshot.combined.is_none()
+                    && snapshot.combined.is_some()
                     && snapshot.checkout.is_none() =>
             {
                 Some(Arc::new(RepositorySnapshot {
-                    comparison: snapshot.comparison.clone(),
+                    combined: snapshot.combined.clone(),
                     ignore_whitespace: snapshot.ignore_whitespace,
                     files: snapshot.files.clone(),
-                    expanded: snapshot
-                        .expanded
-                        .iter()
-                        .filter(|(_, view)| matches!(view, ExpandedRepositoryFile::Diff(_)))
-                        .map(|(path, view)| (path.clone(), view.clone()))
-                        .collect(),
+                    truncated: snapshot.truncated,
                     selected: snapshot.selected.clone(),
-                    diff: snapshot.diff.clone(),
                     ..RepositorySnapshot::default()
                 }))
             }
@@ -175,18 +171,17 @@ impl RepositorySession {
             self.retire();
             return;
         };
-        let review = std::mem::take(&mut self.review);
+        let expansions = std::mem::take(&mut self.combined_expansions);
         let selected = self.selected_path.take();
         self.retire();
-        self.review = review;
+        self.combined_expansions = expansions;
         self.selected_path = selected;
         self.warm = Some(warm);
     }
 
     fn reopen_warm(&mut self, warm: Arc<RepositorySnapshot>) {
-        self.review.invalidate_working_comparison(true);
-        self.pending = true;
         self.screen = RepositoryScreen::Open(warm);
+        self.invalidate_combined();
     }
 
     /// Drop the view and everything loaded for it.
@@ -494,6 +489,7 @@ impl RepositorySession {
             return;
         };
         match action {
+            #[cfg(test)]
             RepositoryAction::Compare(comparison)
                 if snapshot.checkout.is_none()
                     || matches!(comparison, Comparison::Working | Comparison::Staged) =>
@@ -509,14 +505,12 @@ impl RepositorySession {
                 self.queue_index_edit();
             }
             RepositoryAction::CompareCombined => self.compare_combined(),
-            RepositoryAction::SelectCombined { checkout, key, row }
-                if snapshot.inventory_ready
-                    && snapshot.checkout == checkout
+            RepositoryAction::SelectCombined { checkout, key }
+                if snapshot.checkout == checkout
                     && snapshot
                         .combined
                         .as_ref()
-                        .and_then(|combined| combined.rows.get(&key))
-                        .is_some_and(|current| Arc::ptr_eq(current, &row)) =>
+                        .is_some_and(|combined| combined.rows.contains_key(&key)) =>
             {
                 if self.combined_expansions.toggle(key.clone()) {
                     self.focus_file(Some(key));
@@ -607,6 +601,59 @@ impl RepositorySession {
                     snapshot.branch_cleanup_receipt = None;
                     snapshot.branch_error = None;
                     snapshot.branch_notice = None;
+                }
+            }
+            RepositoryAction::ChangesRemote {
+                checkout,
+                operation,
+            } if snapshot.checkout == checkout
+                && snapshot.remote_available(operation)
+                && self.source_request.is_none()
+                && self.worktree_request.is_none()
+                && let Some(combined) = &snapshot.combined =>
+            {
+                let branch = || {
+                    let request = PullFastForwardRequest {
+                        checkout,
+                        expected_head: combined.head.clone()?,
+                        expected_branch: combined.position.branch.clone()?,
+                    };
+                    request.valid().then_some(request)
+                };
+                let mutation = match operation {
+                    RemoteOperation::Fetch => {
+                        Some(BranchMutation::Fetch(FetchRemoteRequest { remote: None }))
+                    }
+                    RemoteOperation::Pull => branch().map(BranchMutation::Pull),
+                    RemoteOperation::Push => branch().map(BranchMutation::Push),
+                };
+                if mutation.is_some() {
+                    self.branch_mutation = mutation;
+                    let snapshot = Arc::make_mut(snapshot);
+                    snapshot.branch_mutating = true;
+                    snapshot.branch_error = None;
+                    snapshot.branch_notice = None;
+                }
+            }
+            RepositoryAction::Refresh => {
+                let snapshot = Arc::make_mut(snapshot);
+                snapshot.branch_error = None;
+                snapshot.branch_notice = None;
+                snapshot.stash_error = None;
+                match snapshot.sources {
+                    Some(RepositorySources::History(_)) => {
+                        self.request_source(SourceRequest::History);
+                    }
+                    Some(RepositorySources::Branches(_)) => {
+                        self.request_source(SourceRequest::Branches);
+                    }
+                    Some(RepositorySources::Worktrees(_)) => {
+                        self.request_worktrees(
+                            WorktreeRequest::List(None),
+                            "Refreshing worktrees…",
+                        );
+                    }
+                    None => self.act(RepositoryAction::Retry),
                 }
             }
             RepositoryAction::Stash {
@@ -1334,11 +1381,19 @@ impl RepositorySession {
         let RepositoryScreen::Open(snapshot) = &mut self.screen else {
             return;
         };
-        if snapshot.combined.is_some() && snapshot.sources.is_none() {
-            if !snapshot.inventory_ready && snapshot.error.is_some() {
-                Arc::make_mut(snapshot).error = None;
-                self.pending = true;
-            }
+        if snapshot.combined.is_some() {
+            let snapshot = Arc::make_mut(snapshot);
+            snapshot.sources = None;
+            snapshot.branch_deletion = None;
+            snapshot.branch_cleanup = None;
+            snapshot.branch_error = None;
+            snapshot.branch_notice = None;
+            snapshot.error = None;
+            self.source_request = None;
+            self.source_retry = None;
+            self.worktree_request = None;
+            self.retry_interrupted_step();
+            self.queue_index_edit();
             return;
         }
         self.review.clear();
@@ -2105,11 +2160,16 @@ impl RepositorySession {
                 request,
                 BranchMutation::Create(_) | BranchMutation::Switch(_)
             );
-        if pulling || (changes_checkout && result.is_ok()) {
-            self.compare(Comparison::Working);
-            self.refresh_after_git();
+        // Fetch, Pull and Push of the Changes keep them.
+        let in_changes = matches!(&self.screen, RepositoryScreen::Open(snapshot)
+            if snapshot.combined.is_some() && snapshot.sources.is_none());
+        if !in_changes {
+            if pulling || (changes_checkout && result.is_ok()) {
+                self.compare_combined();
+                self.refresh_after_git();
+            }
+            self.request_source(SourceRequest::Branches);
         }
-        self.request_source(SourceRequest::Branches);
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             let snapshot = Arc::make_mut(snapshot);
             snapshot.branch_mutating = false;
@@ -2442,6 +2502,7 @@ fn access_withdrawn(error: &DocumentTransportError) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod changes_list;
     mod legacy_repository_contract;
     mod legacy_repository_ui;
     mod phase2_desktop_repository_pull_requests;
@@ -2482,6 +2543,7 @@ mod tests {
             ..RepositorySession::default()
         };
         session.open();
+        session.act(RepositoryAction::Compare(Comparison::Working));
         session.observe_primary(RepositoryRevision {
             epoch,
             status: 1,
@@ -2611,30 +2673,6 @@ mod tests {
             Arc::clone(&diff),
         ));
         (request, diff)
-    }
-
-    #[test]
-    fn warm_reopen_refreshes_and_a_lost_connection_forgets_it() {
-        let (mut session, path, diff) = index_selection(Comparison::Working, None);
-        session.close();
-        session.open();
-        assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
-            if !snapshot.inventory_ready && snapshot.files.iter().any(|file| file.path == path)));
-        assert!(matches!(
-            session.review.take_request(),
-            Some(RepositoryReviewRequest::ChangedFiles { .. })
-        ));
-        // Refreshing keeps the warm diff until a fresh one is admitted.
-        session.publish();
-        assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
-            if matches!(snapshot.expanded.get(&path),
-                Some(ExpandedRepositoryFile::Diff(value)) if value.as_ref() == &diff)));
-
-        session.close();
-        session.retire();
-        session.open();
-        assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
-            if snapshot.files.is_empty() && snapshot.expanded.is_empty()));
     }
 
     #[test]
@@ -2977,7 +3015,6 @@ mod tests {
             session.act(RepositoryAction::SelectCombined {
                 key: path.clone(),
                 checkout: checkout.clone(),
-                row,
             });
             let side = |text: &str| DiffSide::Text { text: text.into() };
             let staged = FileDiff {
@@ -4437,6 +4474,7 @@ mod tests {
             session.publish();
         };
         session.open();
+        session.act(RepositoryAction::Compare(Comparison::Working));
         assert!(session.review.observe_revision(revision(1)));
         display_inventory(&mut session, renamed("old.txt"));
         session.act(RepositoryAction::Select(path.clone()));

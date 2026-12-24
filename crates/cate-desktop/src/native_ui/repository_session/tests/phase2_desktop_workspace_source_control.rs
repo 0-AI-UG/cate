@@ -76,6 +76,7 @@ fn repository_files_notice_waits_for_the_first_observed_inventory() {
         ..RepositorySession::default()
     };
     repo.open();
+    repo.act(RepositoryAction::Compare(Comparison::Working));
     repo.observe_primary(RepositoryRevision {
         epoch,
         status: 1,
@@ -119,6 +120,7 @@ fn collapse_all_retires_each_expanded_file_and_keeps_comparison_summaries() {
         ..RepositorySession::default()
     };
     repo.open();
+    repo.act(RepositoryAction::Compare(Comparison::Working));
     repo.observe_primary(RepositoryRevision {
         epoch,
         status: 1,

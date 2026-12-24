@@ -8,7 +8,7 @@ use crate::native_ui::design::ui_px;
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        Branch, BranchCleanupReceipt, BranchInventory, ChangeKind, ChangedFile,
+        Branch, BranchCleanupReceipt, BranchInventory, BranchPosition, ChangeKind, ChangedFile,
         CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
         Comparison, DeleteBranchRequest, DiffSide, DiscardPlan, DiscardRequest, FileDiff,
         HistoryPage, IndexEdit, IndexEditPlan, InspectPullRequestRequest, LinkedWorktree,
@@ -180,6 +180,14 @@ pub(super) enum RepositoryDiscard {
     Refused(String),
 }
 
+/// What the line above the Changes does with the shown checkout's remote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RemoteOperation {
+    Fetch,
+    Pull,
+    Push,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum RepositorySources {
     History(Arc<HistoryPage>),
@@ -270,6 +278,18 @@ impl RepositorySnapshot {
             && self.refresh_error.is_none()
             && self.combined.as_ref().is_some_and(|combined| {
                 combined.rows.values().any(|row| row.action(edit).is_some())
+            })
+    }
+
+    /// Whether `operation` can run from the Changes now. Pull and Push need a
+    /// branch with a commit.
+    pub(super) fn remote_available(&self, operation: RemoteOperation) -> bool {
+        !self.branch_mutating
+            && self.sources.is_none()
+            && self.refresh_error.is_none()
+            && self.combined.as_ref().is_some_and(|combined| {
+                operation == RemoteOperation::Fetch
+                    || (combined.head.is_some() && combined.position.branch.is_some())
             })
     }
 
@@ -401,15 +421,23 @@ impl RepositorySnapshot {
 }
 
 pub(super) enum RepositoryAction {
+    /// The index or the checkout alone, which no control opens.
+    #[cfg(test)]
     Compare(Comparison),
+    /// Reads what is shown again.
+    Refresh,
     CompareCombined,
     SelectCombined {
         checkout: Option<WorktreeRepositorySelection>,
         key: FilePath,
-        row: Arc<CombinedRow>,
     },
     History,
     Branches,
+    /// Fetch, Pull or Push from the Changes.
+    ChangesRemote {
+        checkout: Option<WorktreeRepositorySelection>,
+        operation: RemoteOperation,
+    },
     FetchRemote {
         checkout: Option<WorktreeRepositorySelection>,
         inventory: Arc<BranchInventory>,
@@ -1283,26 +1311,6 @@ impl RepositoryPane {
         )
     }
 
-    fn comparison_button(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        comparison: Comparison,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .label(label)
-            .selected(
-                self.snapshot.combined.is_none()
-                    && self.snapshot.comparison == comparison
-                    && !matches!(self.snapshot.sources, Some(RepositorySources::Worktrees(_))),
-            )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                (view.on_action)(RepositoryAction::Compare(comparison.clone()));
-                cx.stop_propagation();
-            }))
-    }
-
     fn sources(&self, cx: &Context<Self>) -> Option<Div> {
         let border = cx.theme().border;
         let mut rows = div()
@@ -1646,10 +1654,9 @@ impl RepositoryPane {
             cx,
             move |view, _, cx| {
                 let action = match &row {
-                    Some(row) => RepositoryAction::SelectCombined {
+                    Some(_) => RepositoryAction::SelectCombined {
                         checkout: checkout.clone(),
                         key: path.clone(),
-                        row: Arc::clone(row),
                     },
                     None => RepositoryAction::Select(path.clone()),
                 };
@@ -1721,6 +1728,7 @@ impl RepositoryPane {
             .min_h_0()
             .flex()
             .flex_col()
+            .children(self.changes_bar(cx))
             .child(self.render_diff_controls(cx))
             .child(
                 div()
@@ -1758,6 +1766,113 @@ impl RepositoryPane {
                         .size_full(),
                     ),
             )
+    }
+
+    /// The line above the Changes: the branch, how it stands to its upstream,
+    /// the number of files, and Fetch, Pull and Push.
+    fn changes_bar(&self, cx: &Context<Self>) -> Option<Div> {
+        let combined = self.snapshot.combined.as_ref()?;
+        if self.snapshot.sources.is_some() {
+            return None;
+        }
+        let BranchPosition {
+            branch,
+            ahead,
+            behind,
+        } = &combined.position;
+        let name = match (branch, &combined.head) {
+            (Some(branch), _) => {
+                let name = file_path_label(branch);
+                name.strip_prefix("refs/heads/").unwrap_or(&name).to_owned()
+            }
+            (None, Some(_)) => "HEAD".into(),
+            (None, None) => "…".into(),
+        };
+        let position = [("↑", ahead), ("↓", behind)]
+            .into_iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(arrow, count)| format!("{arrow}{count}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let files = match self.snapshot.files.len() {
+            0 if !self.snapshot.inventory_ready => None,
+            1 => Some("1 file changed".to_owned()),
+            files if self.snapshot.truncated => Some(format!("{files}+ files changed")),
+            files => Some(format!("{files} files changed")),
+        };
+        let muted = cx.theme().muted_foreground;
+        let label = |id: &'static str, text: String| {
+            div()
+                .id(id)
+                .role(Role::Label)
+                .aria_label(text.clone())
+                .flex_none()
+                .text_color(muted)
+                .child(text)
+        };
+        let push = match ahead {
+            0 => "Push".to_owned(),
+            ahead => format!("Push ({ahead})"),
+        };
+        let buttons = [
+            (RemoteOperation::Fetch, "Fetch".to_owned()),
+            (RemoteOperation::Pull, "Pull".to_owned()),
+            (RemoteOperation::Push, push),
+        ]
+        .map(|(operation, label)| {
+            let checkout = self.snapshot.checkout.clone();
+            bind_button_action(
+                Button::new(format!("repository-changes-{operation:?}"))
+                    .ghost()
+                    .small()
+                    .label(label)
+                    .disabled(!self.snapshot.remote_available(operation)),
+                cx,
+                move |view, _, cx| {
+                    (view.on_action)(RepositoryAction::ChangesRemote {
+                        checkout: checkout.clone(),
+                        operation,
+                    });
+                    cx.stop_propagation();
+                },
+            )
+        });
+        let status = self
+            .snapshot
+            .branch_error
+            .clone()
+            .or_else(|| self.snapshot.branch_notice.clone());
+        Some(
+            div()
+                .flex_none()
+                .px_4()
+                .py_1()
+                .text_sm()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(design::icon(Glyph::GitBranch).small().text_color(muted))
+                        .child(
+                            div()
+                                .id("repository-changes-branch")
+                                .role(Role::Label)
+                                .aria_label(format!("Branch {name}"))
+                                .min_w_0()
+                                .truncate()
+                                .child(name),
+                        )
+                        .when(!position.is_empty(), |row| {
+                            row.child(label("repository-changes-position", position))
+                        })
+                        .children(files.map(|files| label("repository-changes-count", files)))
+                        .child(div().flex_1())
+                        .children(buttons),
+                )
+                .children(status.map(|status| label("repository-changes-remote", status))),
+        )
     }
 
     fn index_edit_button(&self, path: &FilePath, cx: &Context<Self>) -> Option<Button> {
@@ -2599,22 +2714,20 @@ impl Render for RepositoryPane {
             .child(bind_button_action(
                 Button::new("repository-combined")
                     .label("Changes")
-                    .selected(self.snapshot.combined.is_some() && !choosing_worktrees),
+                    .selected(self.snapshot.combined.is_some() && self.snapshot.sources.is_none()),
                 cx,
                 |view, _, cx| {
                     (view.on_action)(RepositoryAction::CompareCombined);
                     cx.stop_propagation();
                 },
             ))
-            .child(self.comparison_button(
-                "repository-working",
-                "Working Tree",
-                Comparison::Working,
-                cx,
-            ))
-            .child(self.comparison_button("repository-staged", "Staged", Comparison::Staged, cx))
             .child(bind_button_action(
-                Button::new("repository-history").label("History"),
+                Button::new("repository-history")
+                    .label("History")
+                    .selected(matches!(
+                        self.snapshot.sources,
+                        Some(RepositorySources::History(_))
+                    )),
                 cx,
                 |view, _, cx| {
                     (view.on_action)(RepositoryAction::History);
@@ -2622,7 +2735,12 @@ impl Render for RepositoryPane {
                 },
             ))
             .child(bind_button_action(
-                Button::new("repository-branches").label("Branches"),
+                Button::new("repository-branches")
+                    .label("Branches")
+                    .selected(matches!(
+                        self.snapshot.sources,
+                        Some(RepositorySources::Branches(_))
+                    )),
                 cx,
                 |view, _, cx| {
                     (view.on_action)(RepositoryAction::Branches);
@@ -2636,6 +2754,19 @@ impl Render for RepositoryPane {
                 cx,
                 |view, _, cx| {
                     (view.on_action)(RepositoryAction::Worktrees);
+                    cx.stop_propagation();
+                },
+            ))
+            .child(div().flex_1())
+            .child(bind_button_action(
+                Button::new("repository-refresh")
+                    .ghost()
+                    .small()
+                    .icon(design::icon(Glyph::RotateCw))
+                    .label("Refresh"),
+                cx,
+                |view, _, cx| {
+                    (view.on_action)(RepositoryAction::Refresh);
                     cx.stop_propagation();
                 },
             ));

@@ -83,11 +83,15 @@ fn a_large_diff_is_loaded_on_demand_and_scrolls_with_the_list() {
     // The next file follows the last line of the diff, in the same list.
     app.wait_gone("AXButton", "b.txt");
     app.scroll_changes(-10_000);
-    app.wait_for("a line in the middle of the diff", |app| {
-        app.find("AXStaticText", "a line that is long enough 650")
+    let line = app.wait_for("a line in the middle of the diff", |app| {
+        let list = app.find("AXGroup", "Changed files")?;
+        app.elements().into_iter().find(|element| {
+            let number = element.label.strip_prefix("a line that is long enough ");
+            number.is_some_and(|number| (100..1_900).contains(&number.parse().unwrap()))
+                && element.center().1 > list.y + list.height / 3.0
+        })
     });
     // Keys move the diff, and the list goes with it.
-    let line = app.wait_element("AXStaticText", "a line that is long enough 650");
     app.press_at(MouseButton::Left, line.center());
     app.key("home");
     app.wait_element("AXStaticText", "a line that is long enough 0");
@@ -111,7 +115,6 @@ fn a_change_of_hundreds_of_files_lists_every_file_with_its_counts() {
         fs::write(project.join(format!("file-{index:03}.txt")), lines).unwrap();
     }
     app.open_changes("file-000.txt");
-    app.click("AXButton", "Changes");
     let counted = |file: &'static str, lines: &'static str| {
         move |app: &mut App| {
             app.find("AXButton", file)
@@ -125,4 +128,68 @@ fn a_change_of_hundreds_of_files_lists_every_file_with_its_counts() {
     app.scroll_changes(-1_000_000);
     app.wait_for("the counts of the last file", counted("file-899.txt", "+7"));
     assert!(app.find("AXButton", "file-000.txt").is_none());
+}
+
+/// Commits `file` with `lines` lines in `folder`.
+fn commit_lines(folder: &Path, file: &str, lines: usize) {
+    fs::write(folder.join(file), numbered(file, lines)).unwrap();
+    git(folder, &["add", file]);
+    git(folder, &["commit", "--quiet", "-m", file]);
+}
+
+#[test]
+fn the_changes_tell_how_the_branch_stands_and_fetch_pull_and_push() {
+    let mut app = App::start("repository-remote", &[], None);
+    let project = app.project();
+    // The remote and another person's clone are folders of this test.
+    let beside = project.parent().unwrap().to_owned();
+    let (origin, other) = (beside.join("origin.git"), beside.join("other"));
+    let at = |path: &Path| path.to_str().unwrap().to_owned();
+    git(
+        &beside,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--template=",
+            "-b",
+            "main",
+            "origin.git",
+        ],
+    );
+    git(&project, &["remote", "add", "origin", &at(&origin)]);
+    git(&project, &["push", "--quiet", "-u", "origin", "main"]);
+    git(
+        &beside,
+        &["clone", "--quiet", "--template=", &at(&origin), "other"],
+    );
+    commit_lines(&project, "mine-1.txt", 1);
+    commit_lines(&project, "mine-2.txt", 1);
+    fs::write(project.join("new.txt"), "new\n").unwrap();
+
+    app.open_changes("new.txt");
+    app.wait_element("AXStaticText", "Branch main");
+    app.wait_element("AXStaticText", "1 file changed");
+    app.wait_element("AXStaticText", "↑2");
+    app.wait_element("AXButton", "Refresh");
+    for gone in ["Working Tree", "Staged"] {
+        assert!(app.find("AXButton", gone).is_none(), "{gone}");
+    }
+    app.click("AXButton", "Push (2)");
+    app.wait_element("AXButton", "Push");
+    app.wait_gone("AXStaticText", "↑2");
+    let head = |folder: &Path| git(folder, &["rev-parse", "main"]);
+    assert_eq!(head(&origin), head(&project));
+
+    git(&other, &["pull", "--quiet", "--ff-only"]);
+    commit_lines(&other, "theirs.txt", 1);
+    git(&other, &["push", "--quiet"]);
+    app.click("AXButton", "Fetch");
+    app.wait_element("AXStaticText", "↓1");
+    assert!(!project.join("theirs.txt").exists());
+    app.click("AXButton", "Pull");
+    app.wait_gone("AXStaticText", "↓1");
+    assert_eq!(head(&project), head(&other));
+    // The list stays, with the file nobody committed.
+    app.wait_element("AXButton", "new.txt");
 }
