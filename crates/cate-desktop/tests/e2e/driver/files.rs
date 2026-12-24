@@ -32,16 +32,7 @@ impl App {
 
     /// Drags with the left button from one point to another.
     pub(super) fn drag(&mut self, from: (f64, f64), to: (f64, f64)) {
-        self.mouse(MousePhase::Move, MouseButton::Left, from, 0);
-        self.mouse(MousePhase::Down, MouseButton::Left, from, 1);
-        for step in 1..=8 {
-            let part = f64::from(step) / 8.0;
-            let at = (
-                from.0 + (to.0 - from.0) * part,
-                from.1 + (to.1 - from.1) * part,
-            );
-            self.mouse(MousePhase::Drag, MouseButton::Left, at, 1);
-        }
+        self.drag_and_hold(from, to);
         self.mouse(MousePhase::Up, MouseButton::Left, to, 1);
     }
 

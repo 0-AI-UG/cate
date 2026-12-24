@@ -24,7 +24,7 @@ use super::{
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
-        create_related_panel, edit_dock,
+        connect_new_surface, edit_dock,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen},
     pull_requests::PullRequestsIntent,
@@ -390,9 +390,9 @@ pub(super) enum Request {
         epoch: EpochId,
         operation: Box<cate_model::Operation>,
     },
-    /// A relation grip dropped on empty canvas: the picked panel and the
-    /// relation to it.
-    CreateRelatedPanel {
+    /// A connection dropped on empty canvas: the surface that opens there and
+    /// the relation to it.
+    CreateConnectedSurface {
         folder: DesktopWorkspace,
         epoch: EpochId,
         create: Box<cate_model::Operation>,
@@ -3246,18 +3246,18 @@ impl Owner {
                     notice =
                         layout_edits.track(edit_dock(connection.client_mut(), &epoch, *operation));
                 }
-                Some(Request::CreateRelatedPanel {
+                Some(Request::CreateConnectedSurface {
                     folder: requested,
                     epoch,
                     create,
                     relation,
                 }) if requested == folder => {
-                    notice = layout_edits.track(create_related_panel(
-                        connection.client_mut(),
-                        &epoch,
-                        *create,
-                        *relation,
-                    ));
+                    notice =
+                        layout_edits.track(edit_dock(connection.client_mut(), &epoch, *create));
+                    if notice.is_none() {
+                        notice = layout_edits
+                            .track(connect_new_surface(connection.client_mut(), *relation));
+                    }
                 }
                 Some(Request::ArrangeCanvas {
                     folder: requested,

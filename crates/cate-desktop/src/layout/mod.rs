@@ -8,7 +8,10 @@ mod shared_resize;
 mod snap;
 pub use arrange::{ArrangedNode, CanvasArrangement};
 pub use mount_linger::MountLinger;
-pub use relations::{CanvasRelation, ConnectionCurve, facing_side, placement_at_connection_end};
+pub use relations::{
+    CanvasRelation, ConnectionCurve, facing_side, nearest_port, node_at_connection_end, opposite,
+    port, takes_connection,
+};
 pub use resize::ResizeEdge;
 pub use shared_resize::{SharedBorderResize, SharedResizeMember};
 pub use snap::snap_node_origin;

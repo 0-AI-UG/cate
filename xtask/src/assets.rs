@@ -186,10 +186,6 @@ fn collect_test_declarations(
                                     | "command_t_creates_a_terminal_only_on_the_active_secondary_canvas"
                             )
                             | (
-                                "xtask/tests/phase2_desktop_relations.rs",
-                                "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
-                            )
-                            | (
                                 "crates/cate-desktop/tests/phase2_shared_primitives.rs",
                                 "mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears"
                             )
@@ -682,10 +678,6 @@ mod tests {
             (
                 "xtask/tests/phase3_active_canvas_shortcut.rs",
                 "command_t_creates_a_terminal_only_on_the_active_secondary_canvas",
-            ),
-            (
-                "xtask/tests/phase2_desktop_relations.rs",
-                "focused_canvas_node_exposes_a_grip_for_its_shown_panel",
             ),
             (
                 "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",

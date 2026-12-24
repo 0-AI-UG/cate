@@ -272,7 +272,7 @@ fn help() {
   test-native --desktop-warnings <app> Verify the preserved document warning in signed Cate\n\
   test-native --desktop-engine-recovery <app> Recover a previous signed engine from the workspace header\n\
   test-native --desktop-review <app> Verify agent Review source filtering and captured diffs\n\
-  test-native --desktop-relations <app> Verify canvas relation creation, editing, rejection and history\n\
+  test-native --desktop-relations <app> Verify the minimap shortcut, the canvas menu and the color of connections\n\
   test-native --desktop-dock <app> Verify the empty-window chooser, new tabs and Split Right\n\
   test-native --desktop-shell <app> Drive the menu bar, shell shortcuts and sidebar row menus in signed Cate\n\
   test-native --desktop-app-shell <app> Open File > New Window, replay Help > Show Tutorial and change Settings › Sidebar in signed Cate\n\

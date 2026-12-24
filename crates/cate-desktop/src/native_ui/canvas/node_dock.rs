@@ -98,8 +98,12 @@ pub(super) enum NodeEmphasis {
     Peeked,
     /// Of the checkout the canvas lens is on, in its color.
     Worktree(Hsla),
+    /// Connected to a selected panel, or an end of the line under the pointer.
+    Connected,
     /// Offered by the placement picker.
     Eligible,
+    /// The panel a dragged connection would end on.
+    DropTarget,
     Idle,
 }
 
@@ -116,7 +120,7 @@ impl NodeEmphasis {
 
     /// The frame's drop shadow (`SHADOW_UNFOCUSED`) plus the active glow
     /// (`FOCUS_GLOW`) or the selection ring (`SELECTION_RING`).
-    pub fn shadows(self, focus: Hsla) -> Vec<BoxShadow> {
+    pub fn shadows(self, focus: Hsla, zoom: f32) -> Vec<BoxShadow> {
         let shadow = |y: f32, blur: f32, spread: f32, color: Hsla| BoxShadow {
             color,
             offset: point(px(0.0), px(y)),
@@ -149,6 +153,11 @@ impl NodeEmphasis {
             Self::Eligible => shadows.extend([
                 shadow(0.0, 0.0, 3.0, focus),
                 shadow(0.0, 0.0, 8.0, focus.opacity(0.2)),
+            ]),
+            Self::Connected => shadows.push(shadow(0.0, 0.0, zoom, focus.opacity(0.4))),
+            Self::DropTarget => shadows.extend([
+                shadow(0.0, 0.0, 2.0 * zoom, focus.opacity(0.8)),
+                shadow(0.0, 18.0 * zoom, -2.0 * zoom, focus.opacity(0.45)),
             ]),
             Self::Idle => {}
         }
@@ -611,7 +620,7 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Move into Dock, the relation grip and Lock for a node's tab bar.
+    /// Move into Dock and Lock for a node's tab bar.
     fn node_controls(&self, node: &NodeId, dock: &Dock, cx: &Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
         let mut controls = Vec::new();
@@ -635,7 +644,6 @@ impl WorkspaceCanvas {
                 .into_any_element(),
             );
         }
-        controls.extend(self.relation_grip(node, cx));
         // Legacy GrabButton: Lock or Unlock on this client, accented while
         // locked.
         let locked = self.node_locked(node);
@@ -1172,12 +1180,12 @@ mod tests {
         assert_eq!(NodeEmphasis::of(false, 1), Idle);
         assert_eq!(NodeEmphasis::of(false, 0), Idle);
         let focus = hsla(0.6, 0.2, 0.7, 1.0);
-        assert_eq!(Idle.shadows(focus).len(), 2);
-        let ring = &Selected.shadows(focus)[2];
+        assert_eq!(Idle.shadows(focus, 1.0).len(), 2);
+        let ring = &Selected.shadows(focus, 1.0)[2];
         assert_eq!((ring.spread_radius, ring.blur_radius), (px(2.0), px(0.0)));
         assert_eq!(ring.color, focus);
         assert!(
-            Active.shadows(focus)[2..]
+            Active.shadows(focus, 1.0)[2..]
                 .iter()
                 .all(|glow| glow.color.a < 0.03)
         );

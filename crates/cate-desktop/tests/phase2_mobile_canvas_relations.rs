@@ -96,29 +96,11 @@ fn the_desktop_projection_draws_the_confirmed_relation_for_colocated_nodes() {
     let relation = drawn.next().expect("co-located relation should be visible");
     assert_eq!(relation.id, &id);
     assert_eq!(relation.relation, &document.relations[&id]);
-    assert_eq!(relation.curve.start, Point { x: 412.0, y: 150.0 });
-    assert_eq!(relation.curve.midpoint, Point { x: 552.5, y: 400.0 });
-    assert_eq!(
-        relation.curve.segments,
-        [
-            [
-                Point { x: 452.0, y: 150.0 },
-                Point {
-                    x: 502.25,
-                    y: 275.0
-                },
-                relation.curve.midpoint,
-            ],
-            [
-                Point {
-                    x: 602.75,
-                    y: 525.0
-                },
-                Point { x: 653.0, y: 650.0 },
-                Point { x: 693.0, y: 650.0 },
-            ],
-        ]
-    );
+    // From edge to edge.
+    assert_eq!(relation.curve.start, Point { x: 400.0, y: 150.0 });
+    assert_eq!(relation.curve.midpoint, Point { x: 550.0, y: 400.0 });
+    let end = relation.curve.segments[3][2];
+    assert_eq!(end, Point { x: 700.0, y: 650.0 });
     assert!(drawn.next().is_none());
 }
 

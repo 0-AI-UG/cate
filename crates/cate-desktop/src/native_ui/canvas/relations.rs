@@ -1,26 +1,31 @@
 //! Canvas connections. A relation goes from one panel to another (no kind,
 //! no label): the canvas draws a neutral curve with an arrowhead at the
-//! target and a midpoint control that bends or removes the connection.
-//! Selecting a node lights up the relation graph of
-//! each panel it shows. A node's grip click or "Connect to" lists the
-//! panels it can connect to.
+//! target and a control in the middle that removes or bends it. Selecting a
+//! node lights up the relation graph of each panel it shows, the pointer the
+//! line it is on. A click on the port (`relation_port`) or "Connect
+//! to" lists the panels a panel can connect to.
 
-use super::{WorkspaceCanvas, tab_menu::collect_panels};
+use super::WorkspaceCanvas;
 use crate::native_ui::{
     design::{ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, show_menu},
     relation_session::RelationChange,
     worker::Request,
+    workspace_sections::text_tooltip,
 };
 use cate_desktop::{CanvasRelation, CanvasViewport, ConnectionCurve};
-use cate_model::{CanvasId, EpochId, NodeId, PanelId, Point, Relation, RelationId};
+use cate_model::{
+    Canvas, CanvasId, Dock, DockId, EpochId, NodeId, PanelId, Point, Rect, Relation, RelationId,
+};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Hsla, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role,
-    Subscription, Window, canvas,
-    component::{ActiveTheme, Icon},
-    div, point,
-    prelude::*,
-    px,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context,
+    CursorStyle, DispatchPhase, HitboxBehavior, Hsla, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, Subscription, Window, canvas,
+    component::Icon, div, hsla, point, prelude::*, px,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
 };
 use tokio::sync::oneshot;
 
@@ -63,150 +68,331 @@ impl RelationBend {
     }
 }
 
-/// The relations a canvas lights up for its selected nodes: the graph of
+/// What a canvas lights up for its selected nodes: the relation graph of
 /// each panel they show, walked from any panel (legacy `relationHighlight`).
 pub(super) fn highlighted<'a>(
     document: &cate_model::Document,
     canvas: &'a cate_model::Canvas,
-    selection: &std::collections::BTreeSet<NodeId>,
-    shown: impl Fn(&cate_model::DockId) -> Option<&'a PanelId>,
-) -> std::collections::BTreeSet<RelationId> {
-    fn shown_panels<'a>(
-        dock: &'a cate_model::Dock,
-        shown: &impl Fn(&cate_model::DockId) -> Option<&'a PanelId>,
-        out: &mut Vec<&'a PanelId>,
-    ) {
-        match dock {
-            cate_model::Dock::Stack { id, panels } => out.extend(
-                shown(id)
-                    .and_then(|chosen| panels.iter().find(|panel| *panel == chosen))
-                    .or_else(|| panels.first()),
-            ),
-            cate_model::Dock::Split { children, .. } => {
-                for child in children {
-                    shown_panels(child, shown, out);
-                }
-            }
-        }
-    }
+    selection: &BTreeSet<NodeId>,
+    shown: impl Fn(&DockId) -> Option<&'a PanelId>,
+) -> cate_model::relations::RelationHighlight {
     let mut panels = Vec::new();
     for node in selection.iter().filter_map(|id| canvas.nodes.get(id)) {
         shown_panels(&node.dock, &shown, &mut panels);
     }
-    cate_model::relations::relation_highlight(document, panels).relations
+    cate_model::relations::relation_highlight(document, panels)
 }
 
-pub(super) fn render<'a>(
-    relations: impl Iterator<Item = CanvasRelation<'a>>,
-    lit: &std::collections::BTreeSet<RelationId>,
-    viewport: CanvasViewport,
-    (width, height): (f64, f64),
-    view: &WorkspaceCanvas,
-    cx: &Context<WorkspaceCanvas>,
-) -> (Option<AnyElement>, Vec<AnyElement>) {
-    let mut curves = Vec::new();
-    let mut lit_curves = Vec::new();
-    let mut controls = Vec::new();
-    let theme = &cx.cate().app;
-    let (muted, surface, border) = (theme.text_muted, theme.surface[1], theme.border_subtle);
-    let bend = view
-        .dock_state
-        .relation_bend
-        .as_ref()
-        .filter(|bend| bend.matches(view));
-    for CanvasRelation { id, mut curve, .. } in relations {
-        let is_lit = lit.contains(id);
-        let preview = bend
-            .filter(|bend| &bend.id == id)
-            .and_then(|bend| bend.waypoint)
-            .and_then(|waypoint| viewport.canvas_to_screen(waypoint));
-        if let Some(preview) = preview {
-            // Use the same bounds as the confirmed curve's tessellation.
-            curve.move_midpoint(Point {
-                x: preview.x.clamp(-width, 2.0 * width),
-                y: preview.y.clamp(-height, 2.0 * height),
-            });
+fn shown_panels<'a>(
+    dock: &'a Dock,
+    shown: &impl Fn(&DockId) -> Option<&'a PanelId>,
+    out: &mut Vec<&'a PanelId>,
+) {
+    match dock {
+        Dock::Stack { id, panels } => out.extend(
+            shown(id)
+                .and_then(|chosen| panels.iter().find(|panel| *panel == chosen))
+                .or_else(|| panels.first()),
+        ),
+        Dock::Split { children, .. } => {
+            for child in children {
+                shown_panels(child, shown, out);
+            }
         }
-        let Point { x, y } = curve.midpoint;
-        if view.editable_epoch().is_some()
-            && (0.0..width).contains(&x)
-            && (0.0..height).contains(&y)
-        {
-            let id = id.clone();
-            let pressed = id.clone();
-            let midpoint = curve.midpoint;
-            controls.push(
-                div()
-                    .id(format!("canvas-relation-{}", id.as_str()))
-                    .role(Role::Button)
-                    .aria_label("Connection options")
-                    .absolute()
-                    .left(px(x as f32 - 9.0))
-                    .top(px(y as f32 - 9.0))
-                    .size(px(18.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(border)
-                    .bg(surface)
-                    .cursor(if preview.is_some() {
+    }
+}
+
+/// From a line, what counts as on it, and the radius around its midpoint that
+/// shows the control there instead. In canvas units, like all sizes here.
+const LINE_REACH: f64 = 7.0;
+const MIDPOINT_REACH: f64 = 24.0;
+const CONTROL: f64 = 18.0;
+const CONTROL_ICON: f64 = 12.0;
+const CONTROL_FADE: Duration = Duration::from_millis(150);
+
+/// The lines the canvas drew last and what the pointer is on.
+#[derive(Default)]
+pub(super) struct RelationLines {
+    drawn: Vec<(RelationId, ConnectionCurve)>,
+    hovered: Option<RelationId>,
+    /// The line whose midpoint is under the pointer, and the one before it,
+    /// whose control fades out.
+    midpoint: Option<RelationId>,
+    left: Option<RelationId>,
+}
+
+/// A canvas's lines, their midpoint controls and the nodes they outline;
+/// nothing while relations are off.
+#[derive(Default)]
+pub(super) struct RelationLayer {
+    pub lines: Option<AnyElement>,
+    pub controls: Vec<AnyElement>,
+    pub connected: BTreeSet<NodeId>,
+}
+
+impl WorkspaceCanvas {
+    /// Draws the canvas's relations below its nodes. A selected node lights
+    /// up the graph of each panel it shows, a line under the pointer itself
+    /// and the two panels it joins.
+    pub(super) fn render_relations(
+        &mut self,
+        viewport: CanvasViewport,
+        canvas_shown: &Canvas,
+        previews: &BTreeMap<NodeId, Rect>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> RelationLayer {
+        if !self.relations_enabled {
+            self.dock_state.relation_lines = RelationLines::default();
+            return RelationLayer::default();
+        }
+        let document = Arc::clone(&self.document);
+        let shown = |stack: &DockId| self.active_tabs.get(stack);
+        let lit = highlighted(&document, canvas_shown, &self.selection, shown);
+        let mut connected = BTreeSet::new();
+        for (id, node) in &canvas_shown.nodes {
+            let mut panels = Vec::new();
+            shown_panels(&node.dock, &shown, &mut panels);
+            if panels.iter().any(|panel| lit.panels.contains(*panel)) {
+                connected.insert(id.clone());
+            }
+        }
+        let bend = self
+            .dock_state
+            .relation_bend
+            .as_ref()
+            .filter(|bend| bend.matches(self));
+        let bent = bend.map(|bend| bend.id.clone());
+        let hovered = self.dock_state.relation_lines.hovered.clone();
+        let (mut idle, mut emphasized, mut drawn) = (Vec::new(), Vec::new(), Vec::new());
+        for CanvasRelation {
+            id,
+            nodes,
+            mut curve,
+            ..
+        } in viewport.projected_relations(
+            canvas_shown,
+            &document,
+            |id| previews.get(id).copied(),
+            shown,
+        ) {
+            if let Some(waypoint) = bend
+                .filter(|bend| &bend.id == id)
+                .and_then(|bend| bend.waypoint)
+                .and_then(|waypoint| viewport.canvas_to_screen(waypoint))
+            {
+                curve.move_midpoint(viewport.drawable(waypoint));
+            }
+            let is_hovered = hovered.as_ref() == Some(id);
+            if is_hovered {
+                connected.extend(nodes.map(Clone::clone));
+            }
+            if is_hovered || lit.relations.contains(id) {
+                emphasized.push(curve);
+            } else {
+                idle.push(curve);
+            }
+            drawn.push((id.clone(), curve));
+        }
+        let mut controls = Vec::new();
+        if self.editable_epoch().is_some() {
+            let (width, height) = self.scene_dimensions(window);
+            for (id, curve) in &drawn {
+                let Point { x, y } = curve.midpoint;
+                if (0.0..width).contains(&x) && (0.0..height).contains(&y) {
+                    controls.push(self.midpoint_control(id, curve.midpoint, bent.as_ref(), cx));
+                }
+            }
+        }
+        let lines = &mut self.dock_state.relation_lines;
+        lines.drawn = drawn;
+        for of in [&mut lines.hovered, &mut lines.midpoint, &mut lines.left] {
+            of.take_if(|id| !lines.drawn.iter().any(|(drawn, _)| drawn == id));
+        }
+        let layer = (!lines.drawn.is_empty()).then(|| {
+            let theme = &cx.cate().app;
+            let groups = [
+                (idle, theme.text_muted, 1.25),
+                (emphasized, theme.accent, 1.75),
+            ];
+            let zoom = self.zoom;
+            let follow = cx.listener(Self::follow_line_pointer);
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, hitbox, window, _| {
+                    // GPUI's stroked path uses a 16-bit vertex buffer. Batch
+                    // nearby work without making one dense canvas exhaust the
+                    // shared path.
+                    for (curves, color, stroke) in &groups {
+                        for batch in curves.chunks(8) {
+                            let stroke = px((stroke * zoom) as f32);
+                            paint_curves(bounds, batch, stroke, *color, window);
+                        }
+                    }
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            // The toolbar and other cover takes the pointer.
+                            let at = hitbox.is_hovered(window).then_some(event.position);
+                            let at = at.filter(|_| event.pressed_button.is_none());
+                            follow(&at, window, cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element()
+        });
+        RelationLayer {
+            lines: layer,
+            controls,
+            connected,
+        }
+    }
+
+    /// Notes which line or midpoint the pointer is on. The canvas draws again
+    /// only when that changes.
+    fn follow_line_pointer(
+        &mut self,
+        at: &Option<gpui_kit::Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = at
+            .map(|at| self.scene_point(at))
+            .filter(|_| self.dock_state.relation_drag.is_none())
+            .filter(|at| !self.on_a_node(*at, window));
+        let zoom = self.zoom;
+        let lines = &self.dock_state.relation_lines;
+        // The last one drawn is on top.
+        let find = |on: &dyn Fn(Point, &ConnectionCurve) -> bool| {
+            let mut lines = lines.drawn.iter().rev();
+            let (id, _) = lines.find(|(_, curve)| at.is_some_and(|at| on(at, curve)))?;
+            Some(id.clone())
+        };
+        let midpoint = find(&|at, curve| {
+            (at.x - curve.midpoint.x).hypot(at.y - curve.midpoint.y) <= MIDPOINT_REACH * zoom
+        });
+        let hovered = midpoint
+            .is_none()
+            .then(|| find(&|at, curve| curve.distance_to(at) <= LINE_REACH * zoom))
+            .flatten();
+        if lines.hovered == hovered && lines.midpoint == midpoint {
+            return;
+        }
+        let lines = &mut self.dock_state.relation_lines;
+        if lines.midpoint != midpoint {
+            lines.left = std::mem::replace(&mut lines.midpoint, midpoint);
+        }
+        lines.hovered = hovered;
+        cx.notify();
+    }
+
+    fn on_a_node(&self, at: Point, window: &Window) -> bool {
+        let at = self
+            .viewport(window)
+            .and_then(|viewport| viewport.screen_to_canvas(at));
+        self.canvas().zip(at).is_some_and(|(canvas, at)| {
+            canvas.nodes.values().any(|node| {
+                let Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                } = node.rect;
+                (x..=x + width).contains(&at.x) && (y..=y + height).contains(&at.y)
+            })
+        })
+    }
+
+    /// A press on a line does nothing to the canvas behind it.
+    pub(super) fn on_a_line(&self) -> bool {
+        self.dock_state.relation_lines.hovered.is_some()
+    }
+
+    /// The control in the middle of a line: a click removes the connection, a
+    /// drag bends it. It shows only near the pointer, with the keyboard on it
+    /// and while it is dragged.
+    fn midpoint_control(
+        &self,
+        id: &RelationId,
+        midpoint: Point,
+        bent: Option<&RelationId>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        const HINT: &str = "Click to remove, drag to bend";
+        let lines = &self.dock_state.relation_lines;
+        let dragged = bent == Some(id);
+        let near = dragged || lines.midpoint.as_ref() == Some(id);
+        let faded = near || lines.left.as_ref() == Some(id);
+        let theme = &cx.cate().app;
+        let ring = BoxShadow {
+            color: hsla(0.0, 0.0, 1.0, 0.06),
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(self.zoom as f32),
+            inset: false,
+        };
+        let size = CONTROL * self.zoom;
+        let (primary, pressed, removed) = (theme.text_primary, id.clone(), id.clone());
+        let control = div()
+            .id(format!("canvas-relation-{}", id.as_str()))
+            .role(Role::Button)
+            .aria_label("Remove connection")
+            .aria_description(HINT)
+            .tab_index(0)
+            .absolute()
+            .left(px((midpoint.x - size / 2.0) as f32))
+            .top(px((midpoint.y - size / 2.0) as f32))
+            .size(px(size as f32))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px((6.0 * self.zoom) as f32))
+            .bg(theme.surface[1].opacity(0.8))
+            .shadow(vec![ring])
+            .text_color(theme.text_secondary)
+            .focus_visible(|control| control.opacity(1.0))
+            // Elsewhere the pointer is on what lies over it.
+            .when(near, |control| {
+                control
+                    .cursor(if dragged {
                         CursorStyle::ClosedHand
                     } else {
                         CursorStyle::OpenHand
                     })
+                    .hover(move |control| control.text_color(primary))
+                    .when(!dragged, |control| control.tooltip(text_tooltip(HINT)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |view, event, window, cx| {
                             view.begin_relation_bend(&pressed, midpoint, event, window, cx);
                         }),
                     )
-                    .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        if event.is_keyboard() {
-                            view.open_connection_options(&id, event.position(), window, cx);
-                        }
-                    }))
-                    .child(
-                        Icon::default()
-                            .path(Glyph::Link2.path())
-                            .size(px(12.0))
-                            .text_color(muted),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if is_lit {
-            lit_curves.push(curve);
-        } else {
-            curves.push(curve);
-        }
-    }
-    if curves.is_empty() && lit_curves.is_empty() {
-        return (None, controls);
-    }
-    let color = cx.theme().muted_foreground;
-    let lit_color = cx.cate().app.accent;
-    let layer = canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            // GPUI's stroked path uses a 16-bit vertex buffer. Batch nearby
-            // work without making one dense canvas exhaust the shared path.
-            for (curves, color) in [(&curves, color), (&lit_curves, lit_color)] {
-                for batch in curves.chunks(32) {
-                    paint_curves(bounds, batch, color, window);
+            })
+            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                if event.is_keyboard() {
+                    cx.stop_propagation();
+                    view.remove_connection(&removed);
                 }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-    .into_any_element();
-    (Some(layer), controls)
-}
+            }))
+            .child(
+                Icon::default()
+                    .path(Glyph::Close.path())
+                    .size(px((CONTROL_ICON * self.zoom) as f32)),
+            );
+        if !faded {
+            return control.opacity(0.0).into_any_element();
+        }
+        control
+            .with_animation(
+                format!("canvas-relation-fade-{}-{near}", id.as_str()),
+                Animation::new(CONTROL_FADE),
+                move |control, done| control.opacity(if near { done } else { 1.0 - done }),
+            )
+            .into_any_element()
+    }
 
-impl WorkspaceCanvas {
     fn begin_relation_bend(
         &mut self,
         id: &RelationId,
@@ -278,7 +464,7 @@ impl WorkspaceCanvas {
     fn finish_relation_bend(
         &mut self,
         event: &MouseUpEvent,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(mut bend) = self.dock_state.relation_bend.take() else {
@@ -292,8 +478,8 @@ impl WorkspaceCanvas {
         bend.advance(event.position, self.zoom);
         if let Some(replacement) = bend.replacement() {
             self.send_relation_change(bend.id, Some(bend.expected), Some(replacement));
-        } else if bend.waypoint.is_none() && self.in_scene(event.position) {
-            self.open_connection_options(&bend.id, event.position, window, cx);
+        } else if bend.waypoint.is_none() {
+            self.remove_connection(&bend.id);
         }
     }
 
@@ -321,18 +507,6 @@ impl WorkspaceCanvas {
         .into_any_element()
     }
 
-    /// Lists the panels `panel` can connect to (the grip's click).
-    pub(super) fn open_connection_targets(
-        &mut self,
-        panel: &PanelId,
-        at: gpui_kit::Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let rows = self.connection_rows(panel, cx);
-        show_connection_menu(rows, at, window, cx);
-    }
-
     /// "Connect to" in a panel's menu; none without a panel to connect to.
     pub(super) fn connect_rows(&self, panel: &PanelId, cx: &Context<Self>) -> Vec<MenuRow> {
         let targets = self.connection_rows(panel, cx);
@@ -346,26 +520,17 @@ impl WorkspaceCanvas {
         )]
     }
 
-    fn connection_rows(&self, panel: &PanelId, cx: &Context<Self>) -> Vec<MenuRow> {
-        let node = self.canvas().and_then(|canvas| {
-            canvas.nodes.iter().find_map(|(id, node)| {
-                let mut panels = Vec::new();
-                collect_panels(&node.dock, &mut panels);
-                panels.contains(panel).then_some(id)
-            })
-        });
-        let Some(node) = node.filter(|_| self.editable_epoch().is_some()) else {
-            return Vec::new();
-        };
-        self.connection_targets(node, panel)
+    /// The panels `panel` can connect to, each as a row that connects it.
+    pub(super) fn connection_rows(&self, panel: &PanelId, cx: &Context<Self>) -> Vec<MenuRow> {
+        self.connection_targets(panel)
             .into_iter()
             .map(|(target, title)| {
-                let source = panel.clone();
+                let (source, picked) = (panel.clone(), target.clone());
                 MenuRow::new(
                     format!("connect-{}", target.as_str()),
-                    title,
+                    title.to_owned(),
                     cx.listener(move |view, _: &Picked, _, cx| {
-                        view.connect_panels(source.clone(), target.clone(), None);
+                        view.connect_panels(source.clone(), picked.clone(), None);
                         cx.notify();
                     }),
                 )
@@ -373,58 +538,49 @@ impl WorkspaceCanvas {
             .collect()
     }
 
-    fn open_connection_options(
+    pub(in crate::native_ui) fn update_relations_enabled(
         &mut self,
-        id: &RelationId,
-        at: gpui_kit::Point<Pixels>,
-        window: &mut Window,
+        enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.editable_epoch().is_none() {
-            return;
+        if self.relations_enabled != enabled {
+            self.relations_enabled = enabled;
+            cx.notify();
         }
-        let id = id.clone();
-        let remove = MenuRow::new(
-            "remove-connection",
-            "Remove connection",
-            cx.listener(move |view, _: &Picked, _, cx| {
-                view.remove_connection(&id);
-                cx.notify();
-            }),
-        );
-        show_connection_menu(vec![remove], at, window, cx);
     }
 
-    /// The panels on this canvas's other nodes that `source` can connect
-    /// to: they take part in relations and are not connected to it yet.
-    fn connection_targets(&self, node: &NodeId, source: &PanelId) -> Vec<(PanelId, String)> {
-        let Some(canvas) = self.canvas() else {
+    /// Whether relations are on and `panel` takes part in them.
+    pub(super) fn may_connect(&self, panel: &PanelId) -> bool {
+        let record = self.document.panels.get(panel);
+        self.relations_enabled
+            && self.editable_epoch().is_some()
+            && record.is_some_and(|record| record.kind.takes_part_in_relations())
+    }
+
+    /// Every panel of the workspace that `source` can connect to and is not
+    /// connected to yet, with its title.
+    pub(super) fn connection_targets(&self, source: &PanelId) -> Vec<(&PanelId, &str)> {
+        if !self.may_connect(source) {
             return Vec::new();
-        };
-        let mut targets = Vec::new();
-        for (other, entry) in &canvas.nodes {
-            if other == node {
-                continue;
-            }
-            let mut panels = Vec::new();
-            collect_panels(&entry.dock, &mut panels);
-            for panel in panels {
-                let Some(record) = self.document.panels.get(&panel) else {
-                    continue;
-                };
-                if record.kind.takes_part_in_relations()
-                    && self.document.relation_between(source, &panel).is_none()
-                {
-                    let title = if record.title.is_empty() {
-                        panel.as_str().to_owned()
-                    } else {
-                        record.title.clone()
-                    };
-                    targets.push((panel, title));
-                }
-            }
         }
-        targets
+        let others = self.document.panels.iter().filter(|(panel, _)| {
+            *panel != source
+                && self.may_connect(panel)
+                && self.document.relation_between(source, panel).is_none()
+        });
+        others
+            .map(|(panel, record)| {
+                let title = record.title.as_str();
+                (
+                    panel,
+                    if title.is_empty() {
+                        panel.as_str()
+                    } else {
+                        title
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Connects `from` to `to`, through `sides` when a drop chose them. A
@@ -462,8 +618,7 @@ impl WorkspaceCanvas {
         expected: Option<Relation>,
         replacement: Option<Relation>,
     ) {
-        let (Some(epoch), Some(canvas)) = (self.editable_epoch().cloned(), self.canvas.clone())
-        else {
+        let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };
         let (reply, _) = oneshot::channel();
@@ -471,7 +626,6 @@ impl WorkspaceCanvas {
             folder: self.folder.clone(),
             change: Box::new(RelationChange {
                 epoch,
-                canvas,
                 id,
                 expected,
                 replacement,
@@ -482,22 +636,17 @@ impl WorkspaceCanvas {
     }
 }
 
-fn show_connection_menu(
-    rows: Vec<MenuRow>,
-    at: gpui_kit::Point<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub(super) fn list_panels(rows: Vec<MenuRow>, at: At, window: &mut Window, cx: &mut App) {
     let menu = Menu {
         id: "canvas-connection-menu".into(),
         label: "Connection Menu".into(),
         groups: vec![rows],
-        at: At::Pointer(at),
+        at,
     };
     show_menu(menu, window, cx);
 }
 
-fn new_relation_id() -> Option<RelationId> {
+pub(super) fn new_relation_id() -> Option<RelationId> {
     let mut nonce = [0u8; 16];
     cate_foundation::fill_random(&mut nonce).ok()?;
     RelationId::new(format!("relation-{:032x}", u128::from_le_bytes(nonce))).ok()
@@ -506,12 +655,13 @@ fn new_relation_id() -> Option<RelationId> {
 fn paint_curves(
     bounds: Bounds<Pixels>,
     curves: &[ConnectionCurve],
+    stroke: Pixels,
     color: Hsla,
     window: &mut Window,
 ) {
     // A neutral curve with an arrowhead at its target.
     let screen = |at: Point| bounds.origin + point(px(at.x as f32), px(at.y as f32));
-    let mut path = PathBuilder::stroke(px(1.5));
+    let mut path = PathBuilder::stroke(stroke);
     for curve in curves {
         path.move_to(screen(curve.start));
         for [a, b, end] in curve.segments {

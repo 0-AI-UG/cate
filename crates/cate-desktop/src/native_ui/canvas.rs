@@ -63,7 +63,8 @@ mod panel_creation;
 mod panel_drag;
 pub(super) mod peek;
 mod placement_picker;
-mod relation_drop;
+mod relation_drag;
+mod relation_port;
 mod relations;
 mod reveal;
 mod review_panel;
@@ -136,6 +137,7 @@ pub(super) struct WorkspaceCanvas {
     dock_state: window_dock::DockState,
     snap_to_grid: bool,
     grid_style: cate_desktop::CanvasGridStyle,
+    relations_enabled: bool,
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
@@ -272,6 +274,7 @@ impl WorkspaceCanvas {
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
             grid_style: Default::default(),
+            relations_enabled: true,
             wallpaper: None,
             placement_picker: true,
             pending_review_source: None,
@@ -689,13 +692,6 @@ impl WorkspaceCanvas {
             return;
         }
         if event.keystroke.key == "escape" && self.escape_tab_rename(window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if event.keystroke.key == "escape"
-            && self.terminal_focus.is_none()
-            && (self.close_relation_drop(cx))
-        {
             cx.stop_propagation();
             return;
         }
@@ -1450,6 +1446,7 @@ impl WorkspaceCanvas {
         else {
             // Only an empty main window draws no canvas.
             self.cancel_relation_bend(cx);
+            self.cancel_relation_drag(cx);
             self.dock_state
                 .node_motion
                 .observe(None, None, &document, std::time::Instant::now());
@@ -1481,7 +1478,6 @@ impl WorkspaceCanvas {
             ))
             .child(self.scene_wheel_capture(cx))
             .on_drop(Self::file_drop_listener(cx))
-            .on_drop(cx.listener(Self::drop_relation_grip_on_canvas))
             // Legacy: a right or middle drag pans; a right click in place
             // opens the canvas menu on release.
             .on_mouse_down(MouseButton::Right, cx.listener(Self::button_pan_press))
@@ -1489,6 +1485,10 @@ impl WorkspaceCanvas {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                    view.dock_state.suppress_click = view.on_a_line();
+                    if view.on_a_line() {
+                        return;
+                    }
                     view.focus.focus(window, cx);
                     view.begin_background_drag(event, window, cx);
                 }),
@@ -1528,20 +1528,8 @@ impl WorkspaceCanvas {
                 .map(|(id, rect)| (id.clone(), rect))
                 .collect();
             let preview = |id: &NodeId| previews.get(id).copied();
-            let lit = relations::highlighted(&self.document, canvas, &self.selection, |stack| {
-                self.active_tabs.get(stack)
-            });
-            let (relation_paths, relation_labels) = relations::render(
-                viewport.projected_relations(canvas, &self.document, preview, |stack| {
-                    self.active_tabs.get(stack)
-                }),
-                &lit,
-                viewport,
-                (width, height),
-                self,
-                cx,
-            );
-            scene = scene.children(relation_paths);
+            let relations = self.render_relations(viewport, canvas, &previews, window, cx);
+            scene = scene.children(relations.lines).children(relations.controls);
             let mut projected: Vec<_> = viewport
                 .projected_node_rects(canvas, preview)
                 .map(|(id, node, rect)| (id, (node, rect)))
@@ -1625,11 +1613,19 @@ impl WorkspaceCanvas {
             }
             self.prepare_browser_surfaces(demanded_browsers.iter(), &visible_browsers, window, cx);
             let lens = self.active_lens();
+            let zoom = self.zoom as f32;
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
                 let rect = scene_rect(viewport, layout_rect, width, height)?;
                 let frame = self.dock_state.node_motion.frame(id, rect, now);
-                let emphasis =
-                    node_dock::NodeEmphasis::of(self.selection.contains(id), self.selection.len());
+                let emphasis = match node_dock::NodeEmphasis::of(
+                    self.selection.contains(id),
+                    self.selection.len(),
+                ) {
+                    node_dock::NodeEmphasis::Idle if relations.connected.contains(id) => {
+                        node_dock::NodeEmphasis::Connected
+                    }
+                    emphasis => emphasis,
+                };
                 let dimmed = emphasis != node_dock::NodeEmphasis::Active;
                 let peeked = self
                     .dock_state
@@ -1648,7 +1644,9 @@ impl WorkspaceCanvas {
                 let mut shown = Vec::new();
                 self.active_panels(&node.dock, &mut shown);
                 let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
-                let emphasis = if self.placement_offers(id) {
+                let emphasis = if self.relation_drop_target() == Some(id) {
+                    node_dock::NodeEmphasis::DropTarget
+                } else if self.placement_offers(id) {
                     node_dock::NodeEmphasis::Eligible
                 } else {
                     outline.unwrap_or(emphasis)
@@ -1691,17 +1689,11 @@ impl WorkspaceCanvas {
                         .rounded(px(node_dock::NODE_RADIUS))
                         .border_1()
                         .border_color(border)
-                        .shadow(emphasis.shadows(primary))
+                        .shadow(emphasis.shadows(primary, zoom))
                         .bg(node_background)
                         .when(opacity < 1.0, |frame| frame.opacity(opacity))
                         // A right press inside a node is the panel's own.
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .on_drop({
-                            let node = id.clone();
-                            cx.listener(move |view, grip: &node_menu::RelationGrip, _, cx| {
-                                view.drop_relation_grip(grip, &node, cx);
-                            })
-                        })
                         .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                             view.click_node(&node_id, None, event, window, cx);
                         }))
@@ -1748,7 +1740,7 @@ impl WorkspaceCanvas {
                         )
                     }),
             );
-            scene = scene.children(relation_labels);
+            scene = scene.children(self.render_relation_port(viewport, window, cx));
             // On-screen terminals come first when screens run out.
             for node in offscreen {
                 for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Terminal) {
@@ -1764,11 +1756,15 @@ impl WorkspaceCanvas {
         // Register after the midpoint controls so their capture-phase release
         // can clear the press state before the gesture claims the event.
         scene = scene.child(self.relation_bend_capture(cx));
+        scene = scene.child(self.relation_port_pointer(cx));
+        scene = scene.child(self.relation_drag_capture(cx));
         scene = scene.children(self.render_tool_layer(window, cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
-        scene = scene.children(self.render_relation_drop(cx));
         scene = scene.children(self.screenshot_preview(cx));
+        if let Some(viewport) = self.viewport(window) {
+            scene = scene.children(self.render_relation_drag(viewport, cx));
+        }
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {

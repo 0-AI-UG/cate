@@ -159,7 +159,7 @@ async fn connected_editor(opened: Option<&str>) {
             requests.send(Request::Relation {
                 folder: folder.clone(),
                 change: Box::new(RelationChange {
-                    epoch: epoch.clone(), canvas, id: id.clone(),
+                    epoch: epoch.clone(), id: id.clone(),
                     expected: None, replacement: Some(relation.clone()),
                 }),
                 reply,

@@ -6,18 +6,18 @@ use super::{application, later_on_main, main_thread, outside, string};
 use objc2::{
     class, msg_send,
     rc::Retained,
-    runtime::{AnyClass, AnyObject, Bool, Sel},
+    runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
     sel,
 };
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWindow};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEvent, NSResponder, NSWindow};
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::NSString;
 use std::{
     ffi::CStr,
     io,
     sync::{
-        OnceLock,
-        atomic::{AtomicPtr, Ordering},
+        Once, OnceLock,
+        atomic::{AtomicBool, AtomicPtr, Ordering},
     },
 };
 
@@ -122,6 +122,40 @@ extern "C-unwind" fn app_key_window(_: &NSApplication, _: Sel) -> *mut NSWindow 
 
 extern "C-unwind" fn yes(_: &NSApplication, _: Sel) -> Bool {
     Bool::YES
+}
+
+type Pointer = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
+
+/// GPUI's own `mouseMoved:`, and whether the driver calls it now.
+static MOUSE_MOVED: OnceLock<Pointer> = OnceLock::new();
+static DELIVERING: AtomicBool = AtomicBool::new(false);
+
+/// Hands the view a move of the test's pointer.
+pub(super) fn deliver_move(view: &NSResponder, event: &NSEvent) {
+    DELIVERING.store(true, Ordering::Relaxed);
+    view.mouseMoved(event);
+    DELIVERING.store(false, Ordering::Relaxed);
+}
+
+/// The view's tracking area also reports the person's pointer over the parts
+/// of the window that show. It would hover and end drags.
+extern "C-unwind" fn mouse_moved(this: &AnyObject, command: Sel, event: *mut AnyObject) {
+    if DELIVERING.load(Ordering::Relaxed)
+        && let Some(moved) = MOUSE_MOVED.get()
+    {
+        moved(this, command, event);
+    } else {
+        person_passes();
+    }
+}
+
+extern "C-unwind" fn mouse_exited(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+    person_passes();
+}
+
+fn person_passes() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| eprintln!("driver: ignores the person's pointer over the window"));
 }
 
 /// AppKit asks this before a press in an inactive app. GPUI then marks the
@@ -279,6 +313,13 @@ pub(super) fn install() -> io::Result<()> {
             plain_mouse_press,
             extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> Bool
         );
+        let view = gpui_class(c"GPUIView")?;
+        let moved = view
+            .instance_method(sel!(mouseMoved:))
+            .ok_or_else(|| io::Error::other("GPUI's view has no mouseMoved:"))?;
+        let _ = MOUSE_MOVED.set(std::mem::transmute::<Imp, Pointer>(moved.implementation()));
+        replace!(view, sel!(mouseMoved:), c"v@:@", mouse_moved, Pointer);
+        replace!(view, sel!(mouseExited:), c"v@:@", mouse_exited, Pointer);
         replace!(application, sel!(activate), c"v@:", ignore, App);
         replace!(
             application,

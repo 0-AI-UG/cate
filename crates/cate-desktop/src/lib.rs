@@ -4,7 +4,7 @@ mod layout;
 pub use layout::{
     ArrangedNode, CanvasArrangement, CanvasDirection, CanvasRelation, CanvasViewport,
     ConnectionCurve, MountLinger, ResizeEdge, SharedBorderResize, SharedResizeMember, facing_side,
-    placement_at_connection_end, snap_node_origin,
+    nearest_port, node_at_connection_end, opposite, port, snap_node_origin, takes_connection,
 };
 
 #[cfg(all(unix, feature = "e2e"))]

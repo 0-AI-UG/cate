@@ -66,23 +66,23 @@ fn projected_connection(
 }
 
 #[test]
-fn connections_route_between_the_facing_side_midpoints_with_clearance() {
+fn connections_route_between_the_facing_side_midpoints() {
     let source = rect(0.0, 0.0, 100.0, 80.0);
     for (target, start, end) in [
         (
             rect(300.0, 0.0, 100.0, 80.0),
-            point(107.0, 40.0),
-            point(293.0, 40.0),
+            point(100.0, 40.0),
+            point(300.0, 40.0),
         ),
         (
             rect(0.0, 240.0, 100.0, 80.0),
-            point(50.0, 87.0),
-            point(50.0, 233.0),
+            point(50.0, 80.0),
+            point(50.0, 240.0),
         ),
         (
             rect(220.0, 160.0, 100.0, 80.0),
-            point(107.0, 40.0),
-            point(213.0, 200.0),
+            point(100.0, 40.0),
+            point(220.0, 200.0),
         ),
     ] {
         let curve = projected_connection(source, target, None, None, None).unwrap();
@@ -101,8 +101,8 @@ fn connection_uses_selected_ports_even_when_other_sides_are_closer() {
         None,
     )
     .unwrap();
-    assert_eq!(curve.start, point(50.0, 92.0));
-    assert_eq!(curve.segments.last().unwrap()[2], point(350.0, -12.0));
+    assert_eq!(curve.start, point(50.0, 80.0));
+    assert_eq!(curve.segments.last().unwrap()[2], point(350.0, 0.0));
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn connection_label_uses_the_rendered_midpoint_or_explicit_waypoint() {
     ] {
         let curve = projected_connection(source, target, None, None, waypoint).unwrap();
         assert_eq!(curve.midpoint, expected);
-        assert_eq!(curve.segments[0][2], expected);
+        assert_eq!(curve.segments[1][2], expected);
     }
 }
 
@@ -313,9 +313,9 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
     // Supply the rectangles and sides chosen by the legacy planner.
     // This checks the native projection of those explicit placements.
     for (side, target_x, obstacle, width) in [
-        (Side::Left, 312.0, false, 800.0),
-        (Side::Right, 188.0, true, 800.0),
-        (Side::Right, 188.0, false, 340.0),
+        (Side::Left, 300.0, false, 800.0),
+        (Side::Right, 200.0, true, 800.0),
+        (Side::Right, 200.0, false, 340.0),
     ] {
         let mut operations = vec![
             Operation::CreatePanel {
@@ -363,9 +363,9 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
             panic!("the declared relation must project once");
         };
         assert_eq!(projected.relation.to_side, Some(side));
-        assert_eq!(projected.curve.start, point(112.0, 300.0));
-        let endpoint = projected.curve.segments[1][2];
-        let approach = projected.curve.segments[1][1];
+        assert_eq!(projected.curve.start, point(100.0, 300.0));
+        let endpoint = projected.curve.segments[3][2];
+        let approach = projected.curve.segments[3][1];
         assert_eq!(endpoint, point(300.0, 300.0));
         assert_eq!(approach.y, endpoint.y);
         match side {

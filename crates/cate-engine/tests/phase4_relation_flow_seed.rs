@@ -8,7 +8,6 @@ use cate_model::{
 use cate_protocol::{
     ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
     document_rpc::{Apply, DocumentRpcResult},
-    runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettingsFeed},
     trust_rpc::TrustChange,
 };
 use cate_transport::{
@@ -133,18 +132,6 @@ async fn seed_native_desktop_canvas_fixture() {
         panic!("runtime refused the relation scene");
     };
     assert_eq!(ack.sequence, 1);
-    if env::var("CATE_NATIVE_HIDE_DECLARED_RELATIONS").as_deref() == Ok("1") {
-        let change = WorkspaceSettingChange {
-            key: "panelRelationsEnabled".into(),
-            value: serde_json::json!(false),
-        };
-        let reply = call::<SetWorkspaceSetting>(&mut reader, &mut writer, 2, &change).await;
-        let WorkspaceSettingsFeed::Change { patch, .. } = reply else {
-            panic!("expected a workspace setting change");
-        };
-        assert_eq!(patch.len(), 1);
-        assert_eq!(patch["panelRelationsEnabled"], false);
-    }
     drop((reader, writer));
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();

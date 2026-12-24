@@ -237,9 +237,6 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.relation_drop_key(event, cx) {
-            return true;
-        }
         let modifiers = &event.keystroke.modifiers;
         if modifiers.platform || modifiers.control || modifiers.alt || modifiers.function {
             return false;
@@ -670,7 +667,7 @@ pub(super) fn id_role(definition: &PanelDefinition) -> String {
         .collect()
 }
 
-fn nonce() -> Option<u128> {
+pub(super) fn nonce() -> Option<u128> {
     let mut bytes = [0; 16];
     cate_foundation::fill_random(&mut bytes).ok()?;
     Some(u128::from_le_bytes(bytes))

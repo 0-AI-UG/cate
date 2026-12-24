@@ -109,6 +109,10 @@ pub enum DriverRequest {
     Pictures {
         window: isize,
     },
+    /// The areas, shadows and lines drawn in the window.
+    Shapes {
+        window: isize,
+    },
     /// A PNG of the window as the compositor holds it.
     Capture {
         window: isize,
@@ -124,6 +128,27 @@ pub struct DrawnPicture {
     pub height: f64,
     /// Width and height of the shown part of the picture itself.
     pub pixels: (i32, i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShapeKind {
+    Area,
+    Shadow,
+    /// Lines and filled outlines drawn in one go.
+    Path,
+}
+
+/// Where the visible part of a shape is, in points from the top left of the
+/// window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrawnShape {
+    pub kind: ShapeKind,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// As `#rrggbbaa`.
+    pub color: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -180,6 +205,7 @@ pub enum DriverReply {
     /// Each color once, as `#rrggbbaa`.
     Colors(Vec<String>),
     Pictures(Vec<DrawnPicture>),
+    Shapes(Vec<DrawnShape>),
     /// The PNG follows as one raw frame.
     Image,
     Failed(String),
@@ -369,6 +395,13 @@ impl DriverClient {
     pub fn pictures(&mut self, window: isize) -> io::Result<Vec<DrawnPicture>> {
         match self.request(&DriverRequest::Pictures { window })? {
             DriverReply::Pictures(pictures) => Ok(pictures),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn shapes(&mut self, window: isize) -> io::Result<Vec<DrawnShape>> {
+        match self.request(&DriverRequest::Shapes { window })? {
+            DriverReply::Shapes(shapes) => Ok(shapes),
             reply => Err(unexpected(&reply)),
         }
     }
