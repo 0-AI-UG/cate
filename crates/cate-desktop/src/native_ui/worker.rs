@@ -1156,7 +1156,7 @@ impl Owner {
         in_front: watch::Receiver<bool>,
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
-        let mut open = KeptWorkspaces::default();
+        let mut open = KeptWorkspaces::new(workspaces.connection_hints().clone());
         let kept = kept::observe(open.subscribe(), self.updates.clone());
         let running = workspace_activity::observe_running(
             workspaces.running_here(),
@@ -2075,6 +2075,15 @@ impl Owner {
         Ok(stopped.map(|stopped| (active, stopped)))
     }
 
+    /// The device woke up or changed its network: a lost connection is dialed
+    /// at once, a silent one is asked whether it still works.
+    fn check_connection(connection: &mut DesktopWorkspaceConnection) -> io::Result<()> {
+        if let Some(client) = connection.client_mut() {
+            client.wake().map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
     async fn watch_workspace(
         &mut self,
         workspaces: &DesktopWorkspaces,
@@ -2164,6 +2173,7 @@ impl Owner {
         let mut published_notice = None;
         let mut published_recovery = None;
         let mut published_connection_problem: Option<Box<cate_desktop::ConnectionProblem>> = None;
+        let mut hints = workspaces.connection_hints().subscribe();
         let mut refresh = tokio::time::interval(std::time::Duration::from_secs(1));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -2665,6 +2675,13 @@ impl Owner {
                         }
                         continue;
                     }
+                    Ok(()) = hints.changed() => {
+                        if !watch {
+                            repository.retry_interrupted_step();
+                        }
+                        Self::check_connection(connection)?;
+                        continue;
+                    }
                     _ = async {
                         if watch {
                             repository.watch(client).await;
@@ -2702,6 +2719,10 @@ impl Owner {
                             std::future::pending::<()>().await;
                         }
                     } => continue,
+                    Ok(()) = hints.changed() => {
+                        Self::check_connection(connection)?;
+                        continue;
+                    }
                     _ = self.demanded_canvas.changed() => continue,
                     event = browser_pages.wait() => {
                         let (current, current_pdf) = {
@@ -3658,7 +3679,7 @@ impl Owner {
                             notice = Some(format!("Could not retry the workspace. {error}"));
                         }
                     } else if let Some(client) = connection.client_mut()
-                        && client.connection_problem().is_some()
+                        && (client.connection_problem().is_some() || client.outage().is_some())
                     {
                         client.retry().map_err(io::Error::other)?;
                     }

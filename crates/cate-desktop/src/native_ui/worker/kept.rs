@@ -3,10 +3,9 @@
 
 use super::super::workspace_sections::placement_changes_at;
 use super::{super::leaving::StoppingWorkspace, *};
-use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+use cate_desktop::{ConnectionHints, OpenConnection, OpenWorkspace, OpenWorkspaces};
 use tokio::sync::oneshot;
 
-#[derive(Default)]
 pub(super) struct KeptWorkspaces {
     open: OpenWorkspaces,
     /// The SSH prompts a kept machine workspace reconnects with.
@@ -50,6 +49,13 @@ pub(super) async fn observe(
 }
 
 impl KeptWorkspaces {
+    pub fn new(hints: ConnectionHints) -> Self {
+        Self {
+            open: OpenWorkspaces::new(hints),
+            scopes: Vec::new(),
+        }
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<BTreeMap<u64, OpenWorkspace>> {
         self.open.subscribe()
     }

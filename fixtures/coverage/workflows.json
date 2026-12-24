@@ -8966,15 +8966,6 @@
         },
         {
           "source": {
-            "line": 17,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
-          "test": "an_exhausted_formerly_live_connection_displays_its_last_connected_age",
-          "gap": "workspace-offline-last-connected-age"
-        },
-        {
-          "source": {
             "line": 34,
             "column": 3
           },

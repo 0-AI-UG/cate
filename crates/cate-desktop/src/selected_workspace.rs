@@ -28,6 +28,10 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
+/// How long a runtime may be gone before this device starts it again. Another
+/// client's update replaces it within this time.
+const RUNTIME_MISSED: Duration = Duration::from_secs(1);
+
 #[derive(Debug)]
 pub enum SelectedWorkspaceProgress {
     Connection(LocalReconnectProgress),
@@ -288,33 +292,59 @@ impl LocalSelectedWorkspace {
         self.client.as_mut()
     }
 
-    /// An explicit retry redials the same document driver. If the local
-    /// runtime is unreachable, that dial may start the installed engine.
+    /// An explicit retry redials the same document driver at once. If the
+    /// local runtime is unreachable, that dial may start the installed engine.
     pub fn retry_connection(
         &mut self,
         host: &LocalWorkspaceHost,
     ) -> Result<(), DocumentTransportError> {
-        let Some(problem) = self.connection_problem() else {
+        let problem = self.connection_problem();
+        let retrying = self
+            .client
+            .as_ref()
+            .is_some_and(|client| client.outage().is_some());
+        if problem.is_none() && !retrying {
             return Ok(());
-        };
-        let startup = matches!(problem, ConnectionProblem::Unreachable { .. })
-            .then(|| host.reserve(&self.paths))
-            .transpose()?;
-        let client = self.client.as_mut().expect("connection with a problem");
-        client.retry().map_err(io::Error::other)?;
-        if let Some(mut startup) = startup {
-            let selection = Arc::clone(&self.selection);
-            let public_key = self.public_key;
-            let idle_grace = self.idle_grace;
-            let declaration = client.declaration().clone();
-            client.reconnect_with(Box::pin(async move {
-                let installed =
-                    async move { Ok(selection().await?.selected_installation(public_key).await?) };
-                startup
-                    .retry_local_runtime(installed, declaration, idle_grace)
-                    .await
-            }))?;
         }
+        let starts = retrying || matches!(problem, Some(ConnectionProblem::Unreachable { .. }));
+        self.client
+            .as_mut()
+            .expect("connection with a problem")
+            .retry()
+            .map_err(io::Error::other)?;
+        if starts {
+            self.start_with_next_dial(host)?;
+        }
+        Ok(())
+    }
+
+    /// The next attempt connects to the runtime, or starts the installed
+    /// engine when none answers.
+    fn start_with_next_dial(
+        &mut self,
+        host: &LocalWorkspaceHost,
+    ) -> Result<(), DocumentTransportError> {
+        let mut startup = host.reserve(&self.paths)?;
+        let selection = Arc::clone(&self.selection);
+        let public_key = self.public_key;
+        let idle_grace = self.idle_grace;
+        let client = self.client.as_mut().expect("workspace connection");
+        let declaration = client.declaration().clone();
+        client.dial_next_with(Box::pin(async move {
+            let installed =
+                async move { Ok(selection().await?.selected_installation(public_key).await?) };
+            startup
+                .retry_local_runtime(installed, declaration, idle_grace)
+                .await
+                .map_err(|error| match error {
+                    // Another try may find an engine; until then nothing runs.
+                    DocumentTransportError::Installation(_)
+                    | DocumentTransportError::EngineMetadata(_) => DocumentTransportError::Io(
+                        io::Error::new(io::ErrorKind::NotFound, error.to_string()),
+                    ),
+                    error => error,
+                })
+        }));
         Ok(())
     }
 
@@ -447,6 +477,17 @@ impl LocalSelectedWorkspace {
                     self.checked = None;
                     self.busy = None;
                 }
+            }
+            // The shown workspace's runtime died: it starts again by itself. A
+            // failed update first asks which engine to start.
+            if self.recover.is_none()
+                && self
+                    .client
+                    .as_ref()
+                    .is_some_and(|client| client.misses_runtime(RUNTIME_MISSED))
+                && let Err(error) = self.start_with_next_dial(host)
+            {
+                eprintln!("cate-desktop: starting the workspace runtime again: {error}");
             }
             let client = self.client.as_mut().expect("workspace connection");
             if let Some(event) = record_workspace_history(client, &mut self.history).await {

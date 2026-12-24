@@ -35,6 +35,9 @@ pub use workspace_history::{DesktopWorkspace, DeviceWorkspaceHistory, WorkspaceH
 mod navigation;
 pub use navigation::{DesktopNavigation, DesktopWindowRequest};
 
+mod connection_hints;
+pub use connection_hints::{ConnectionHints, DeviceLook};
+
 mod open_workspaces;
 pub use open_workspaces::{OpenConnection, OpenWorkspace, OpenWorkspaces};
 

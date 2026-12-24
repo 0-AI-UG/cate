@@ -23,7 +23,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
 
@@ -154,10 +154,6 @@ impl ConnectionProblem {
                 reason,
                 detail: detail(),
             }),
-            (ReconnectState::Exhausted, _) => Some(Self::Unreachable {
-                detail: detail(),
-                explanation: failure.and_then(network_explanation),
-            }),
             _ => None,
         }
     }
@@ -253,7 +249,8 @@ impl std::error::Error for ConnectionProblem {}
 
 /// Native driver for the shared bounded reconnect policy. It connects only to
 /// the injected existing endpoint and leaves engine launches to workspace
-/// startup. The document/storage owner stays accessible while dialing/backing off.
+/// startup, which may hand it the next dial. The document/storage owner stays
+/// accessible while dialing/backing off.
 /// Stop/disconnect then await `persist` before releasing a recoverable owner.
 pub struct LocalReconnectSession {
     // Keep the document state out of the reconnect and workspace startup futures.
@@ -268,7 +265,23 @@ pub struct LocalReconnectSession {
     failure: Option<DocumentTransportError>,
     stopped_runtime: Option<WorkspaceStopped>,
     incompatible_attempt: Option<ConnectionAttempt>,
+    /// When the connection last worked, by the wall clock: an outage counts
+    /// the time this device slept.
+    last_connected: Option<SystemTime>,
+    /// The attempt whose connection worked.
+    connected: Option<ConnectionAttempt>,
+    /// Replaces the plain dial of the next attempt.
+    next_dial: Option<Dial>,
 }
+
+/// A connection that worked, broke, and is being made again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionOutage {
+    pub last_connected: SystemTime,
+    /// Why the latest attempt failed.
+    pub problem: ConnectionProblem,
+}
+
 impl LocalReconnectSession {
     /// Replace the supplied transport while retaining its projection and writer.
     /// Construction schedules a dial but starts no native work before `step`.
@@ -312,6 +325,9 @@ impl LocalReconnectSession {
             failure: None,
             stopped_runtime: None,
             incompatible_attempt: None,
+            last_connected: None,
+            connected: None,
+            next_dial: None,
         }
     }
     /// Composition-only adoption after a real negotiated client connection.
@@ -435,6 +451,46 @@ impl LocalReconnectSession {
     }
     pub fn failure(&self) -> Option<&DocumentTransportError> {
         self.failure.as_ref()
+    }
+    /// The outage this driver is retrying through, until the workspace is
+    /// synchronized again. A failure it does not retry is a
+    /// [`connection_problem`](Self::connection_problem).
+    pub fn outage(&self) -> Option<ConnectionOutage> {
+        if !matches!(
+            self.state(),
+            ReconnectState::Waiting { .. }
+                | ReconnectState::Connecting { .. }
+                | ReconnectState::Synchronizing { .. }
+        ) {
+            return None;
+        }
+        let failure = self.failure()?;
+        Some(ConnectionOutage {
+            last_connected: self.last_connected?,
+            problem: ConnectionProblem::from_open_error(failure).unwrap_or_else(|| {
+                ConnectionProblem::Unreachable {
+                    detail: failure.to_string(),
+                    explanation: None,
+                }
+            }),
+        })
+    }
+    /// The workspace worked here, its endpoint is gone since at least `after`,
+    /// and the next attempt is still a plain dial.
+    pub(crate) fn misses_runtime(&self, after: std::time::Duration) -> bool {
+        self.next_dial.is_none()
+            && matches!(self.state(), ReconnectState::Waiting { .. })
+            && matches!(self.failure(), Some(DocumentTransportError::Io(error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ))
+            && self
+                .last_connected
+                .is_some_and(|at| at.elapsed().is_ok_and(|elapsed| elapsed >= after))
+    }
+    pub(crate) fn dial_next_with(&mut self, dial: Dial) {
+        self.next_dial = Some(dial);
     }
     /// The terminal failure this driver no longer retries by itself.
     pub fn connection_problem(&self) -> Option<ConnectionProblem> {
@@ -1416,9 +1472,11 @@ impl LocalReconnectSession {
         }
         Ok(())
     }
-    /// Explicit user retry/open intent may reset an exhausted/blocked episode.
+    /// Explicit user retry/open intent dials at once, also after a failure
+    /// that stopped the retries.
     pub fn retry(&mut self) -> Result<(), ReconnectError> {
         self.policy.start(self.origin.elapsed())?;
+        self.next_dial = None;
         self.stopped_runtime = None;
         self.dialing = None;
         self.incompatible_attempt = None;
@@ -2424,10 +2482,7 @@ impl LocalReconnectSession {
                     break;
                 }
                 self.step().await.map_err(io::Error::other)?;
-                if matches!(
-                    self.state(),
-                    ReconnectState::Blocked { .. } | ReconnectState::Exhausted
-                ) {
+                if matches!(self.state(), ReconnectState::Blocked { .. }) {
                     return Err(io::Error::other("replacement runtime did not synchronize"));
                 }
             }
@@ -2457,6 +2512,7 @@ impl LocalReconnectSession {
     /// stop is sent. Wake/network hints cannot undo this state.
     pub fn stop(&mut self) {
         self.policy.stop();
+        self.next_dial = None;
         self.stopped_runtime = None;
         self.dialing = None;
         self.incompatible_attempt = None;
@@ -2474,7 +2530,16 @@ impl LocalReconnectSession {
         self.stopped_runtime = Some(stopped);
     }
 
+    /// After sleep or a network change: a connection that is down is dialed at
+    /// once, and one that looks alive is asked. Without an answer it counts as
+    /// broken and is dialed again.
     pub fn wake(&mut self) -> Result<bool, ReconnectError> {
+        if let ReconnectState::Live { attempt } = self.state() {
+            return match self.session.check_alive() {
+                Ok(()) => Ok(true),
+                Err(error) => self.failed(attempt, error).map(|_| true),
+            };
+        }
         self.policy.wake(self.origin.elapsed())
     }
     pub async fn persist(&mut self) -> Result<(), DocumentTransportError> {
@@ -2489,6 +2554,9 @@ impl LocalReconnectSession {
         if let DocumentTransportError::WorkspaceStopped(stopped) = error {
             self.observe_runtime_stop(stopped);
             return Ok(LocalReconnectProgress::RuntimeStopped);
+        }
+        if self.connected == Some(attempt) {
+            self.last_connected = Some(SystemTime::now());
         }
         let mut reason = classify(&error);
         self.incompatible_attempt = (reason == ConnectionFailure::Incompatible).then_some(attempt);
@@ -2516,6 +2584,10 @@ impl LocalReconnectSession {
         loop {
             match self.policy.tick(self.origin.elapsed())? {
                 ReconnectAction::Dial(attempt) => {
+                    if let Some(dial) = self.next_dial.take() {
+                        self.dialing = Some((attempt, dial));
+                        return Ok(LocalReconnectProgress::AttemptStarted);
+                    }
                     let endpoint = self.endpoint.clone();
                     let local_paths = self.local_paths.clone();
                     let declaration = self.declaration.clone();
@@ -2565,7 +2637,10 @@ impl LocalReconnectSession {
                             Ok(progress) => {
                                 match self.session.core().state() {
                                     DocumentConnectionState::Live if self.session.synchronized() => {
-                                        if self.policy.ready(attempt, self.origin.elapsed())? { self.failure = None; }
+                                        if self.policy.ready(attempt, self.origin.elapsed())? {
+                                            self.failure = None;
+                                            self.connected = Some(attempt);
+                                        }
                                     }
                                     DocumentConnectionState::Blocked => {
                                         let issue = self.session.core().issue().cloned().expect("blocked controller issue");
@@ -2771,12 +2846,8 @@ mod problem_tests {
     }
 
     #[test]
-    fn exhausted_and_blocked_states_are_problems_and_others_are_not() {
+    fn only_a_blocked_connection_is_a_problem() {
         let refused = DocumentTransportError::Io(io::Error::from(io::ErrorKind::ConnectionRefused));
-        assert!(matches!(
-            ConnectionProblem::from_state(ReconnectState::Exhausted, Some(&refused)),
-            Some(ConnectionProblem::Unreachable { detail, .. }) if detail.contains("refused")
-        ));
         assert!(matches!(
             ConnectionProblem::from_state(
                 ReconnectState::Blocked {
@@ -2796,6 +2867,7 @@ mod problem_tests {
             panic!("fresh attempt");
         };
         for state in [
+            policy.state(),
             ReconnectState::Connecting { attempt },
             ReconnectState::Synchronizing { attempt },
             ReconnectState::Live { attempt },

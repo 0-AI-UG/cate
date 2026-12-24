@@ -374,7 +374,7 @@ async fn start_busy_runtime(
     while !matches!(client.state(), ReconnectState::Live { .. }) {
         assert!(!matches!(
             client.state(),
-            ReconnectState::Blocked { .. } | ReconnectState::Exhausted | ReconnectState::Stopped
+            ReconnectState::Blocked { .. } | ReconnectState::Stopped
         ));
         if client.session().core().state() == DocumentConnectionState::Live
             && client

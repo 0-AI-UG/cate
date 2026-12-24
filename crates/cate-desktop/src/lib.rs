@@ -45,6 +45,8 @@ pub use app::{
     NotificationPreferenceChange, PreparedWorkspace, RunningHere, WorkspaceHistorySnapshot,
     is_pdf_path,
 };
+#[cfg(unix)]
+pub use app::{ConnectionHints, DeviceLook, OpenConnection, OpenWorkspace, OpenWorkspaces};
 #[cfg(target_os = "macos")]
 pub use app::{
     DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdateState, DesktopAppUpdates,
@@ -54,8 +56,6 @@ pub use app::{
 pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]
 pub use app::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
-#[cfg(unix)]
-pub use app::{OpenConnection, OpenWorkspace, OpenWorkspaces};
 #[cfg(unix)]
 pub use app::{ShortcutPreferences, StoredShortcut};
 #[cfg(unix)]
@@ -145,7 +145,9 @@ pub use machine_workspace::{MachineBridge, MachineConnection, MachineWorkspaceLa
 #[cfg(unix)]
 pub use prepared_machine::PreparedMachine;
 #[cfg(unix)]
-pub use reconnect::{ConnectionProblem, LocalReconnectProgress, LocalReconnectSession};
+pub use reconnect::{
+    ConnectionOutage, ConnectionProblem, LocalReconnectProgress, LocalReconnectSession,
+};
 #[cfg(unix)]
 pub use runtime_jobs::{
     LocalRuntimeJobs, MAX_LOCAL_RUNTIME_JOBS, RuntimeJob, RuntimeJobEvent, RuntimeJobId,

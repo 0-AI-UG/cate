@@ -240,6 +240,7 @@ impl DesktopDevice {
         let history = DeviceWorkspaceHistory::new(data.device.clone());
         let workspaces = DesktopWorkspaces {
             closed: false,
+            connection_hints: super::ConnectionHints::default(),
             history,
             data,
             pins,
@@ -348,6 +349,7 @@ pub use running_here::RunningHere;
 
 pub struct DesktopWorkspaces {
     closed: bool,
+    connection_hints: super::ConnectionHints,
     history: DeviceWorkspaceHistory,
     data: DataPaths,
     pins: DeviceEnginePins,
@@ -697,6 +699,11 @@ impl DesktopWorkspaces {
     pub fn observe_navigation(&self) -> io::Result<DesktopNavigation> {
         self.ensure_open()?;
         Ok(self.history.observe_navigation())
+    }
+
+    /// When this device's open connections have to check themselves.
+    pub fn connection_hints(&self) -> &super::ConnectionHints {
+        &self.connection_hints
     }
 
     pub fn identity(&self) -> &DeviceIdentity {
