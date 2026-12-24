@@ -1750,11 +1750,7 @@ fn bundled_skill_update_replaces_only_unedited_managed_files() {
             assert_eq!(result.reused, reused);
             assert_eq!(result.entry, ".codex/skills/cate-cli/SKILL.md");
         }
-        for path in [
-            "SKILL.md",
-            "references/agents.md",
-            "references/browser.md",
-        ] {
+        for path in ["SKILL.md", "references/agents.md", "references/browser.md"] {
             assert_eq!(
                 fs::read(bundle.join(path)).unwrap(),
                 packaged.files[&format!("skills/cate-cli/{path}")]
