@@ -2875,7 +2875,10 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         let mut withdrawn = workspace
             .request_busy_update(&mut navigation, window)
             .unwrap();
-        assert_eq!(withdrawn.target(), &cate_protocol::VersionInfo::default());
+        assert_eq!(
+            withdrawn.prompt().target(),
+            &cate_protocol::VersionInfo::default()
+        );
         assert!(navigation.close_window(window));
         timeout(Duration::from_secs(1), withdrawn.withdrawn())
             .await

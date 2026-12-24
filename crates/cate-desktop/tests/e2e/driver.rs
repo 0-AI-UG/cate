@@ -464,6 +464,9 @@ fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
     // this test dies, and trusts only a project inside the data root.
     launch
         .env("PATH", format!("{}/tools:/usr/bin:/bin", root.display()))
+        // For the terminals of a runtime the app starts itself.
+        .env("HOME", root.join("home"))
+        .env("SHELL", "/bin/sh")
         // With a data root of its own the app never uses the Keychain.
         .env("CATE_DESKTOP_DATA_ROOT", root)
         .env("CATE_DESKTOP_SCREENSHOT_DIRECTORY", root.join("captures"))

@@ -625,6 +625,14 @@ pub(crate) fn e2e(args: &[String]) -> Result {
             return Err(format!("no native E2E scenario named {id}").into());
         }
     }
+    // First, as it is built in the place of the one under test.
+    #[cfg(unix)]
+    let older = {
+        let workspace = root();
+        let target =
+            workspace.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()));
+        older_fixture_engine(&workspace, &target, false, "update-source", false)?
+    };
     let mut build = cargo();
     build.arg("build");
     let mut executables = binaries(
@@ -647,6 +655,8 @@ pub(crate) fn e2e(args: &[String]) -> Result {
         .env("CATE_E2E_ENGINE", engine)
         .env("CATE_E2E_CLI", cli)
         .env("CATE_E2E_BROWSER_HOST", browser);
+    #[cfg(unix)]
+    test.env("CATE_E2E_OLDER_ENGINE", older);
     if let Some(id) = filter {
         test.args(["--exact", id]);
     }

@@ -95,6 +95,8 @@ mod machine_folders;
 #[cfg(unix)]
 mod machine_install;
 #[cfg(unix)]
+mod machine_setup;
+#[cfg(unix)]
 mod machine_workspace;
 #[cfg(unix)]
 mod prepared_machine;
@@ -140,6 +142,8 @@ pub use machine_bootstrap::{MachineBootstrap, MachineHostInfo};
 pub use machine_folders::MachineFolderBrowser;
 #[cfg(unix)]
 pub use machine_install::{MachineInstallOutcome, install_machine_engine};
+#[cfg(unix)]
+pub use machine_setup::{MachineInstallProgress, MachineSetup};
 #[cfg(unix)]
 pub use machine_workspace::{MachineBridge, MachineConnection, MachineWorkspaceLauncher};
 #[cfg(unix)]

@@ -45,6 +45,17 @@ impl StatusAction {
     }
 }
 
+/// How far something is (Electron `InstallProgressView`): what happens, a
+/// bar, and the figures.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Progress {
+    /// None when the title says it.
+    pub label: Option<String>,
+    /// From 0 to 1; None while it is not known.
+    pub share: Option<f32>,
+    pub detail: Option<String>,
+}
+
 /// What the card says and offers.
 #[derive(Clone, Default)]
 pub(super) struct Status {
@@ -54,6 +65,10 @@ pub(super) struct Status {
     pub lines: Vec<String>,
     /// The original diagnostic, shown only on request.
     pub details: Option<String>,
+    /// What went wrong last time.
+    pub failure: Option<String>,
+    /// How far Cate is.
+    pub progress: Option<Progress>,
     /// Cate is at work: nothing is asked of the person.
     pub busy: bool,
     /// One quiet line instead of a card.
@@ -125,6 +140,51 @@ impl StatusCard {
         }
         self.nav.key(&event.keystroke, &vec![true; rows])
     }
+}
+
+/// The bar with what happens and how far it is.
+pub(super) fn progress_view(title: &str, progress: &Progress, cx: &App) -> AnyElement {
+    let theme = &cx.cate().app;
+    let percent = (progress.share).map(|share| format!("{}%", (share * 100.0).round()));
+    let value = percent.clone().or_else(|| progress.detail.clone());
+    let figures = (percent.is_some() || progress.detail.is_some()).then(|| {
+        div()
+            .flex()
+            .justify_between()
+            .gap_3()
+            .text_color(theme.text_muted)
+            .child(progress.detail.clone().unwrap_or_default())
+            .children(percent)
+    });
+    div()
+        .id("install-progress")
+        .role(Role::ProgressIndicator)
+        .aria_label(progress.label.clone().unwrap_or_else(|| title.to_owned()))
+        .when_some(value, |view, value| view.aria_value(value))
+        .flex()
+        .flex_col()
+        .gap(ui_px(10.0))
+        .py_2()
+        .text_size(ui_px(TEXT_XS))
+        .text_color(theme.text_secondary)
+        .children(progress.label.clone())
+        .child(
+            div()
+                .h(ui_px(4.0))
+                .w_full()
+                .rounded_full()
+                .overflow_hidden()
+                .bg(theme.surface[3])
+                .children(progress.share.map(|share| {
+                    div()
+                        .h_full()
+                        .w(relative(share.clamp(0.0, 1.0)))
+                        .rounded_full()
+                        .bg(theme.accent)
+                })),
+        )
+        .children(figures)
+        .into_any_element()
 }
 
 /// The one quiet line, also for a window that offers no actions.
@@ -286,6 +346,24 @@ impl WorkspacesView {
                         .text_size(ui_px(TEXT_XS))
                         .text_color(theme.text_muted)
                         .child(line.clone())
+                }))
+                .children(status.failure.clone().map(|failure| {
+                    div()
+                        .id("connection-status-failure")
+                        .role(Role::Alert)
+                        .aria_label(failure.clone())
+                        .px_4()
+                        .pb_1()
+                        .whitespace_normal()
+                        .text_size(ui_px(TEXT_XS))
+                        .text_color(cx.theme().danger)
+                        .child(failure)
+                }))
+                .children((status.progress.as_ref()).map(|progress| {
+                    div()
+                        .px_4()
+                        .pb_1()
+                        .child(progress_view(&status.title, progress, cx))
                 }))
                 .child(
                     div()

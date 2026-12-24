@@ -28,6 +28,9 @@ mod phase2_remote_picker_contract;
 #[path = "remote_sshd.rs"]
 mod remote_sshd;
 
+#[path = "machine_setup_test.rs"]
+mod machine_setup_test;
+
 struct RemoteFixture(PathBuf);
 
 impl RemoteFixture {
@@ -436,7 +439,6 @@ async fn remote_picker_uses_only_the_signed_cross_target_catalog_entry() {
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-connection-blocker-machine-upload-progress"]
 async fn opening_a_workspace_reports_the_machine_runtime_upload_progress() {
     run_cross_target_machine_install(true).await;
 }
@@ -488,7 +490,8 @@ esac
     );
     if hold_upload {
         binary.push('#');
-        binary.extend(std::iter::repeat_n(' ', (4 - binary.len() % 4) % 4));
+        // More than the pipes to the machine hold, so sending has to wait.
+        binary.extend(std::iter::repeat_n(' ', (1 << 20) - binary.len()));
         let bin = root.join("bin");
         fs::create_dir(&bin).unwrap();
         let head = bin.join("head");
@@ -498,7 +501,7 @@ esac
 set -eu
 [ "$#" -eq 2 ] && [ "$1" = -c ] || exec /usr/bin/head "$@"
 count=$(($2 / 4))
-/bin/dd bs=1 count="$count" 2>/dev/null
+/bin/dd bs=16 count="$((count / 16))" 2>/dev/null
 printf '%s %s\n' "$count" "$2" > "$HOME/upload-pending"
 /bin/mv "$HOME/upload-pending" "$HOME/upload-quarter"
 waiting=0
@@ -644,10 +647,12 @@ exec /bin/cat "${0%/*}/$asset"
             binary.len()
         );
         assert!(matches!(screen.screen, Screen::Opening { .. }));
+        let install = screen.machine_install.unwrap().shown();
         assert_eq!(
-            screen.notice.as_deref(),
+            install.label.as_deref(),
             Some("Sending the Cate runtime to fixture")
         );
+        assert!(install.share.is_some_and(|share| share > 0.0));
         return;
     }
     let remote = prepare(Some(Arc::clone(&catalog))).await.unwrap();

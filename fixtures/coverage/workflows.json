@@ -43038,8 +43038,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
-          "test": "opening_a_workspace_reports_the_machine_runtime_upload_progress",
-          "gap": "desktop-connection-blocker-machine-upload-progress"
+          "test": "opening_a_workspace_reports_the_machine_runtime_upload_progress"
         },
         {
           "source": {
@@ -43256,6 +43255,38 @@
           },
           "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
           "test": "a_newer_runtime_asks_for_a_cate_update"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_busy_older_runtime_is_updated_after_a_question"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_busy_older_runtime_is_updated_after_a_question"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_busy_older_runtime_is_updated_after_a_question"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/runtime_update_test.rs",
+          "test": "busy_runtime_update_worker_withdraws_declines_and_updates_the_exact_release"
         }
       ],
       "targets": [
@@ -43529,6 +43560,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/runtime_update_test.rs",
           "test": "busy_runtime_update_worker_withdraws_declines_and_updates_the_exact_release"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
+          "test": "opening_a_workspace_reports_the_machine_runtime_upload_progress"
         }
       ],
       "targets": [

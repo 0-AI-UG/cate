@@ -1,12 +1,19 @@
-use super::super::machine_folder::{MachineFolderAction, MachineFolderScreen, MachineFolderStep};
+use super::super::machine_folder::{
+    MachineFolderAction, MachineFolderScreen, MachineFolderStep, MachineInstall,
+};
 use super::*;
-use cate_desktop::{DeviceSshMachines, MachineBootstrap, PreparedMachine, PreparedWorkspace};
+use cate_desktop::{
+    DeviceSshMachines, MachineBootstrap, MachineInstallProgress, MachineSetup, PreparedMachine,
+    PreparedWorkspace,
+};
 use cate_protocol::machine_folders::{FolderListing, MAX_NAME_BYTES};
 use cate_transport::machine::{MachineTarget, SshTarget};
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio::time::Instant;
 
 pub(super) const MACHINE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Sending the engine over a slow line (legacy `INSTALL_MS`).
+const SETUP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 pub(super) struct RemoteMachine {
     pub target: MachineTarget,
@@ -36,7 +43,7 @@ impl RemoteMachine {
                     askpass: Some(askpass),
                 },
                 catalog.as_deref(),
-                Instant::now() + MACHINE_TIMEOUT,
+                Instant::now() + SETUP_TIMEOUT,
             )
             .await?;
         Ok(Self {
@@ -123,12 +130,75 @@ pub(super) struct MachineFolders<'a> {
 
 struct ShownMachine<'a> {
     screen: MachineFolderScreen,
+    setup: InstallFollower,
     machine: Option<Arc<RemoteMachine>>,
     scope: Option<ssh_prompt::Scope>,
     pending: Option<Pin<Box<dyn Future<Output = MachineWork> + 'a>>>,
 }
 
+/// Follows the runtime install on one machine, whichever window runs it.
+pub(super) struct InstallFollower {
+    /// Keeps this machine's setup the one a following install reports to.
+    _setup: Arc<MachineSetup>,
+    progress: watch::Receiver<Option<MachineInstallProgress>>,
+}
+
+impl InstallFollower {
+    pub(super) fn new(workspaces: &DesktopWorkspaces, target: &MachineTarget) -> Self {
+        let setup = workspaces.machine_setup(target);
+        let mut progress = setup.progress();
+        if progress.borrow().is_some() {
+            progress.mark_changed();
+        }
+        Self {
+            _setup: setup,
+            progress,
+        }
+    }
+
+    async fn next(&mut self) -> Option<MachineInstallProgress> {
+        match self.progress.changed().await {
+            Ok(()) => *self.progress.borrow_and_update(),
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    /// Shows the install on the opening screen while `setup` waits for it.
+    pub(super) async fn show<T>(
+        mut self,
+        machine: String,
+        updates: watch::Sender<Snapshot>,
+        setup: impl Future<Output = T>,
+    ) -> T {
+        let publish = |progress: Option<MachineInstallProgress>| {
+            let install = progress.map(|progress| MachineInstall {
+                machine: machine.clone(),
+                progress,
+            });
+            updates.send_if_modified(|snapshot| {
+                if snapshot.machine_install == install {
+                    return false;
+                }
+                snapshot.machine_install = install;
+                true
+            });
+        };
+        tokio::pin!(setup);
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut setup => {
+                    publish(None);
+                    return done;
+                }
+                progress = self.next() => publish(progress),
+            }
+        }
+    }
+}
+
 pub(super) enum MachineWork {
+    Installing(Option<MachineInstallProgress>),
     Prepared(io::Result<(Arc<RemoteMachine>, FolderListing)>),
     Listed(io::Result<FolderListing>),
     Created(io::Result<FolderListing>),
@@ -138,9 +208,18 @@ pub(super) enum MachineWork {
 impl MachineFolders<'_> {
     /// The next finished machine operation; pending while none runs.
     pub(super) async fn finished(&mut self) -> MachineWork {
-        match self.shown.as_mut().and_then(|shown| shown.pending.as_mut()) {
-            Some(pending) => pending.await,
-            None => std::future::pending().await,
+        let Some(ShownMachine {
+            pending: Some(pending),
+            setup,
+            ..
+        }) = &mut self.shown
+        else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            biased;
+            work = pending => work,
+            progress = setup.next() => MachineWork::Installing(progress),
         }
     }
 
@@ -260,6 +339,7 @@ impl Owner {
         target: SshTarget,
     ) {
         folders.shown = None;
+        let setup = InstallFollower::new(workspaces, &MachineTarget::Ssh(target.clone()));
         let (step, scope, pending) = match self.bind_ssh_scope(target.clone()) {
             Ok(scope) => {
                 let prepare = RemoteMachine::prepare(
@@ -290,10 +370,12 @@ impl Owner {
                 generation: 0,
                 target,
                 step,
+                install: None,
                 listing: None,
                 busy: false,
                 error: None,
             },
+            setup,
             machine: None,
             scope,
             pending,
@@ -359,9 +441,21 @@ impl Owner {
         work: MachineWork,
     ) -> Option<PickedMachine> {
         let shown = folders.shown.as_mut()?;
+        if let MachineWork::Installing(progress) = work {
+            shown.screen.install = progress
+                .filter(|_| shown.screen.step == MachineFolderStep::Checking)
+                .map(|progress| MachineInstall {
+                    machine: shown.screen.target.destination.clone(),
+                    progress,
+                });
+            self.publish_machine_folder(folders);
+            return None;
+        }
         shown.pending = None;
         shown.screen.busy = false;
+        shown.screen.install = None;
         match work {
+            MachineWork::Installing(_) => {}
             MachineWork::Prepared(Ok((machine, listing))) => {
                 shown.machine = Some(machine);
                 shown.screen.step = MachineFolderStep::Browse;

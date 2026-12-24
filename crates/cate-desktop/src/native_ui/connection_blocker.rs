@@ -9,8 +9,10 @@
 use super::{
     WorkspacesView, connection_problem,
     design::{self, metrics::DIALOG_TOP},
-    status_card::{Status, StatusAction},
-    worker::{BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, Screen},
+    status_card::{Progress, Status, StatusAction},
+    worker::{
+        BLOCKED_STATUS, Request, RuntimeUpdateControl, RuntimeUpdateStep, STOPPED_STATUS, Screen,
+    },
     workspace_sections::RECONNECT_GRACE,
 };
 use cate_client::ConnectionFailure;
@@ -144,6 +146,7 @@ impl WorkspacesView {
                     || connection_problem.is_some()
                     || engine_recovery.is_some()
                     || runtime_update.is_some()
+                    || self.snapshot.updating.is_some()
                     || matches!(*status, BLOCKED_STATUS | STOPPED_STATUS)
         )
     }
@@ -195,6 +198,8 @@ impl WorkspacesView {
                 ],
                 ..Status::default()
             }
+        } else if let Some(updating) = self.updating_status() {
+            updating
         } else if let Some(control) = runtime_update.as_deref() {
             self.runtime_update_status(folder, control)
         } else if let Some(outage) = outage.as_deref() {
@@ -403,25 +408,22 @@ impl WorkspacesView {
         folder: &DesktopWorkspace,
         control: &RuntimeUpdateControl,
     ) -> Status {
-        let release = &control.target.product;
-        let target = control
-            .target
-            .build
-            .as_ref()
-            .and_then(|build| build.id.as_ref())
-            .map_or_else(|| release.clone(), |id| format!("{release} ({id})"));
         let (folder, request) = (folder.clone(), control.request);
         Status {
-            title: "Workspace update ready".into(),
-            message: Some(format!(
-                "{} updates to {target}. Stops terminals and agents for everyone.",
-                self.snapshot.history.name(&folder)
-            )),
+            title: "Update workspace runtime".into(),
+            message: Some(self.snapshot.history.name(&folder)),
+            lines: vec![
+                control.versions(),
+                "This stops the workspace\u{2019}s terminals and running agents for everyone."
+                    .into(),
+            ],
+            failure: control.failure.clone(),
+            note: Some(OTHERS_USABLE),
             // It ends everybody's work.
             deliberate: true,
             actions: vec![StatusAction::new(
                 "update-workspace-runtime",
-                "Update and Stop Work…",
+                "Update and restart",
                 move |view, _, cx| {
                     view.request(
                         Request::AnswerRuntimeUpdate {
@@ -435,6 +437,20 @@ impl WorkspacesView {
             )],
             ..Status::default()
         }
+    }
+
+    /// While an update runs, until the runtime answers again.
+    pub(super) fn updating_status(&self) -> Option<Status> {
+        let title = match self.snapshot.updating? {
+            RuntimeUpdateStep::Updating => "Updating the workspace",
+            RuntimeUpdateStep::Reopening => "Reopening the workspace",
+        };
+        Some(Status {
+            title: title.into(),
+            busy: true,
+            progress: Some(Progress::default()),
+            ..Status::default()
+        })
     }
 
     /// Close Workspace (legacy `closeWorkspace`): a listed workspace leaves

@@ -65,6 +65,17 @@ impl WorkspacesView {
     /// for plain waiting, which is the logo alone.
     pub(super) fn opening_status(&self) -> Option<Status> {
         Some(match &self.snapshot.screen {
+            Screen::Opening { .. } if self.snapshot.updating.is_some() => self.updating_status()?,
+            // An install on the machine takes long enough to show at once.
+            Screen::Opening { .. } if let Some(install) = &self.snapshot.machine_install => {
+                Status {
+                    title: "Preparing workspace".into(),
+                    message: Some("Setting up what this workspace needs to open.".into()),
+                    progress: Some(install.shown()),
+                    busy: true,
+                    ..Status::default()
+                }
+            }
             Screen::Opening { .. } if opening_card_due(self.opening_started, Instant::now()) => {
                 Status {
                     title: "Opening workspace".into(),

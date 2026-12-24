@@ -44,7 +44,13 @@ pub enum SelectedWorkspaceProgress {
 /// Approval ends retaining work in this workspace before restarting it.
 /// A prompt belongs to one connection and the signed build shown to the user.
 #[derive(Debug, Clone)]
-pub struct BusyUpdatePrompt(Arc<VersionInfo>);
+pub struct BusyUpdatePrompt(Arc<UpdateVersions>);
+
+#[derive(Debug)]
+struct UpdateVersions {
+    current: Option<VersionInfo>,
+    target: VersionInfo,
+}
 
 impl PartialEq for BusyUpdatePrompt {
     fn eq(&self, other: &Self) -> bool {
@@ -55,8 +61,20 @@ impl PartialEq for BusyUpdatePrompt {
 impl Eq for BusyUpdatePrompt {}
 
 impl BusyUpdatePrompt {
+    fn new(current: Option<&VersionInfo>, target: VersionInfo) -> Self {
+        Self(Arc::new(UpdateVersions {
+            current: current.cloned(),
+            target,
+        }))
+    }
+
+    /// The version that runs now.
+    pub fn current(&self) -> Option<&VersionInfo> {
+        self.0.current.as_ref()
+    }
+
     pub fn target(&self) -> &VersionInfo {
-        &self.0
+        &self.0.target
     }
 }
 
@@ -91,13 +109,17 @@ struct PendingBusyUpdate {
 
 impl PendingBusyUpdate {
     fn new(
+        client: &LocalReconnectSession,
         attempt: ConnectionAttempt,
         epoch: EpochId,
         installed: InstalledEngine,
         repair_peer: Option<VersionInfo>,
     ) -> Self {
         Self {
-            prompt: BusyUpdatePrompt(Arc::new(installed_version(&installed))),
+            prompt: BusyUpdatePrompt::new(
+                repair_peer.as_ref().or(client.session().peer_version()),
+                installed_version(&installed),
+            ),
             attempt,
             epoch,
             installed,
@@ -651,7 +673,7 @@ impl LocalSelectedWorkspace {
                             && let Some(epoch) = live_epoch(&client).cloned()
                         {
                             followup = Some(LocalUpdateFollowup::Busy(Box::new(
-                                PendingBusyUpdate::new(attempt, epoch, installed, None),
+                                PendingBusyUpdate::new(&client, attempt, epoch, installed, None),
                             )));
                         }
                         Ok(Some(result))
@@ -675,7 +697,13 @@ impl LocalSelectedWorkspace {
                             RepairOutcome::Finished(result) => Ok(Some(result)),
                             RepairOutcome::Busy(epoch) => {
                                 followup = Some(LocalUpdateFollowup::Busy(Box::new(
-                                    PendingBusyUpdate::new(attempt, epoch, installed, Some(peer)),
+                                    PendingBusyUpdate::new(
+                                        &client,
+                                        attempt,
+                                        epoch,
+                                        installed,
+                                        Some(peer),
+                                    ),
                                 )));
                                 Ok(Some(IdleUpdateResult::Busy))
                             }
@@ -792,13 +820,17 @@ struct PendingMachineUpdate {
 
 impl PendingMachineUpdate {
     fn new(
+        client: &LocalReconnectSession,
         attempt: ConnectionAttempt,
         epoch: EpochId,
         selected: MachineReleaseSelection,
         repair_peer: Option<VersionInfo>,
     ) -> Self {
         Self {
-            prompt: BusyUpdatePrompt(Arc::new(release_version(&selected.release))),
+            prompt: BusyUpdatePrompt::new(
+                repair_peer.as_ref().or(client.session().peer_version()),
+                release_version(&selected.release),
+            ),
             attempt,
             epoch,
             selected,
@@ -1088,7 +1120,9 @@ impl MachineSelectedWorkspace {
                         if result == IdleUpdateResult::Busy
                             && let Some(epoch) = live_epoch(&client).cloned()
                         {
-                            busy = Some(PendingMachineUpdate::new(attempt, epoch, selected, None));
+                            busy = Some(PendingMachineUpdate::new(
+                                &client, attempt, epoch, selected, None,
+                            ));
                         }
                         Ok(Some(result))
                     }
@@ -1111,6 +1145,7 @@ impl MachineSelectedWorkspace {
                             RepairOutcome::Finished(result) => Ok(Some(result)),
                             RepairOutcome::Busy(epoch) => {
                                 busy = Some(PendingMachineUpdate::new(
+                                    &client,
                                     attempt,
                                     epoch,
                                     selected,

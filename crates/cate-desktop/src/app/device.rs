@@ -13,6 +13,7 @@ use crate::{
         DirectPairingPin, direct_bind, join_direct_workspace_for, restore_direct_workspace_for,
     },
     local_workspace::LocalWorkspaceStart,
+    machine_setup::{MachineSetup, MachineSetups},
     reconnect::FolderMissing,
 };
 use cate_client::{DocumentConnectionId, ReconnectError, ReconnectState};
@@ -241,6 +242,7 @@ impl DesktopDevice {
         let workspaces = DesktopWorkspaces {
             closed: false,
             connection_hints: super::ConnectionHints::default(),
+            machine_setups: MachineSetups::default(),
             reconnects_running: Default::default(),
             history,
             data,
@@ -354,6 +356,7 @@ pub struct DesktopWorkspaces {
     connection_hints: super::ConnectionHints,
     /// One window of this launch still has to reconnect what runs.
     reconnects_running: std::sync::atomic::AtomicBool,
+    machine_setups: MachineSetups,
     history: DeviceWorkspaceHistory,
     data: DataPaths,
     pins: DeviceEnginePins,
@@ -732,6 +735,14 @@ impl DesktopWorkspaces {
         self.prepare_machine(bootstrap, None, deadline).await
     }
 
+    /// The setup of one machine, shared by every window that opens it.
+    pub fn machine_setup(
+        &self,
+        target: &cate_transport::machine::MachineTarget,
+    ) -> Arc<MachineSetup> {
+        self.machine_setups.machine(target)
+    }
+
     /// Use the selected local engine for the same target, or the catalog's
     /// exact signed release when the host needs another target.
     pub async fn prepare_machine(
@@ -742,6 +753,14 @@ impl DesktopWorkspaces {
     ) -> io::Result<(PreparedMachine, String)> {
         self.ensure_open()?;
         let host = bootstrap.probe(deadline).await?;
+        // Windows sign in on their own; only the install takes turns.
+        let setup = self.machine_setup(&bootstrap.target);
+        let turn = timeout_at(deadline, setup.turn()).await.map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Another window is still setting up this machine",
+            )
+        })?;
         if host.target.as_deref() != Some(self.pins.target()) {
             let target = host.target.as_deref().ok_or_else(|| {
                 io::Error::new(
@@ -763,7 +782,7 @@ impl DesktopWorkspaces {
                 public_key: self.release_key,
             };
             return bootstrap
-                .prepare_catalog(&host, source, assets, deadline)
+                .prepare_catalog(&host, source, assets, turn.report(), deadline)
                 .await;
         }
         let installed = timeout_at(deadline, self.pins.selected_installation(self.release_key))
@@ -772,7 +791,7 @@ impl DesktopWorkspaces {
                 io::Error::new(io::ErrorKind::TimedOut, "Selecting the engine for SSH")
             })??;
         bootstrap
-            .prepare_installed(&host, installed, self.release_key, deadline)
+            .prepare_installed(&host, installed, self.release_key, turn.report(), deadline)
             .await
     }
 
@@ -1390,8 +1409,9 @@ pub struct DesktopBusyUpdate {
 }
 
 impl DesktopBusyUpdate {
-    pub fn target(&self) -> &VersionInfo {
-        self.prompt.target()
+    /// The versions and the approval behind the question.
+    pub fn prompt(&self) -> &BusyUpdatePrompt {
+        &self.prompt
     }
 
     /// A closed selection withdraws the dialog without approving an update.

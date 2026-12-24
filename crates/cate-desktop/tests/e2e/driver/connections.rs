@@ -1,6 +1,6 @@
 //! A workspace whose connection breaks, and how it comes back.
 
-use super::{App, MouseButton, TOOL, engines, start_desktop, start_engine};
+use super::{App, MouseButton, TOOL, artifact, engines, start_desktop, start_engine};
 use cate_foundation::{
     paths::{DataPaths, WorkspacePaths},
     prepare_private_directory,
@@ -374,6 +374,75 @@ fn a_refused_folder_opens_by_itself_once_the_other_one_ended() {
         assert!(
             started.elapsed() < Duration::from_secs(40),
             "it did not open"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// An older runtime works on; an update would end its program, so it waits for
+/// an answer. Then the card stays until the new runtime has the workspace.
+#[test]
+fn a_busy_older_runtime_is_updated_after_a_question() {
+    let mut installed = None;
+    let mut app = App::start_prepared("older-runtime", None, |root, serve| {
+        let engines = installed.insert(engines::Engines::new(root));
+        engines.install(&artifact("CATE_E2E_OLDER_ENGINE"), |release| {
+            release.build = "cate-test-update-source".into();
+            release.version = "0.0.0".into();
+        });
+        let mut older = Command::new(artifact("CATE_E2E_OLDER_ENGINE"));
+        older.env_clear().current_dir(root).args(serve.get_args());
+        *serve = older;
+    });
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    app.click("AXButton", "Focus terminal");
+    let started = app.fixture.root().join("home/started");
+    app.wait_for("the program to run", |app| {
+        app.text(": > \"$HOME/started\"; exec sleep 600\n");
+        std::thread::sleep(Duration::from_millis(300));
+        started.exists().then_some(())
+    });
+    // The app comes back with a newer engine.
+    app.desktop.kill().unwrap();
+    app.desktop.wait().unwrap();
+    let engines = installed.unwrap();
+    engines.install(&artifact("CATE_E2E_ENGINE"), |_| {});
+    (app.driver, app.desktop) = start_desktop(app.fixture.root(), true);
+    app.wait_element("AXGroup", "Update workspace runtime");
+    let ours = VersionInfo::default().product;
+    app.wait_element("AXStaticText", &format!("0.0.0 \u{2192} {ours}"));
+    app.wait_element(
+        "AXStaticText",
+        "This stops the workspace\u{2019}s terminals and running agents for everyone.",
+    );
+    // It ends work, so Enter alone does nothing.
+    app.key("enter");
+    std::thread::sleep(Duration::from_millis(300));
+    app.wait_element("AXGroup", "Update workspace runtime");
+    app.key("down");
+    app.key("enter");
+    app.wait_for("the update", |app| {
+        let elements = app.elements();
+        let shown = |label| {
+            elements
+                .iter()
+                .any(|e| e.role == "AXGroup" && e.label == label)
+        };
+        (shown("Updating the workspace") || shown("Reopening the workspace")).then_some(())
+    });
+    // Checking the new engine reads all of it, slowly in a test build.
+    let started = Instant::now();
+    loop {
+        let elements = app.elements();
+        if !elements.iter().any(|e| e.label.ends_with(" the workspace"))
+            && elements.iter().any(|e| e.label == "Focus terminal")
+        {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the new engine did not take over"
         );
         std::thread::sleep(Duration::from_millis(200));
     }

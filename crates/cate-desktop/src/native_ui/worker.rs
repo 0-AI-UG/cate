@@ -26,7 +26,7 @@ use super::{
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
         connect_new_surface, edit_dock,
     },
-    machine_folder::{MachineFolderAction, MachineFolderScreen},
+    machine_folder::{MachineFolderAction, MachineFolderScreen, MachineInstall},
     pull_requests::PullRequestsIntent,
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
@@ -679,6 +679,10 @@ pub(super) struct Snapshot {
     pub ssh_prompt: Option<Arc<ssh_prompt::Prompt>>,
     /// The machine folder dialog, while it shows.
     pub machine_folder: Option<Arc<MachineFolderScreen>>,
+    /// The runtime install the opening workspace's machine waits for.
+    pub machine_install: Option<MachineInstall>,
+    /// The update of the opening or shown workspace's runtime.
+    pub updating: Option<RuntimeUpdateStep>,
     /// Why the last Join Workspace failed, for its inline field.
     pub join_error: Option<Arc<str>>,
     pub canvas_snapping: bool,
@@ -720,6 +724,8 @@ impl Snapshot {
             notice: None,
             ssh_prompt: None,
             machine_folder: None,
+            machine_install: None,
+            updating: None,
             join_error: None,
             canvas_snapping: false,
             canvas_placement_picker: true,
@@ -862,15 +868,41 @@ pub(super) enum RuntimeStopControl {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct RuntimeUpdateControl {
     pub request: u64,
+    pub current: Option<cate_protocol::VersionInfo>,
     pub target: cate_protocol::VersionInfo,
+    /// Why the last try did not work.
+    pub failure: Option<String>,
 }
 
 impl RuntimeUpdateControl {
-    fn new(next_prompt: &mut u64, target: &cate_protocol::VersionInfo) -> io::Result<Self> {
+    fn new(
+        next_prompt: &mut u64,
+        prompt: &cate_desktop::BusyUpdatePrompt,
+        failure: Option<String>,
+    ) -> io::Result<Self> {
         Ok(Self {
             request: next_request(next_prompt)?,
-            target: target.clone(),
+            current: prompt.current().cloned(),
+            target: prompt.target().clone(),
+            failure,
         })
+    }
+
+    /// Both versions; two builds of one version name their build.
+    pub fn versions(&self) -> String {
+        let Some(current) = &self.current else {
+            return self.target.product.clone();
+        };
+        let name = |version: &cate_protocol::VersionInfo| {
+            let build = version.build.as_ref().and_then(|build| build.id.as_deref());
+            match build {
+                Some(build) if current.product == self.target.product => {
+                    format!("{} ({build})", version.product)
+                }
+                _ => version.product.clone(),
+            }
+        };
+        format!("{} \u{2192} {}", name(current), name(&self.target))
     }
 }
 
@@ -893,15 +925,31 @@ pub(super) fn admitted_epoch(client: &LocalReconnectSession) -> Option<&EpochId>
         .map(|projection| &projection.confirmed().epoch)
 }
 
-fn update_progress(stage: IdleUpdateProgress) -> String {
+/// What a runtime update does now (Electron `UpdateProgressCard`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RuntimeUpdateStep {
+    Updating,
+    Reopening,
+}
+
+fn show_update(updates: &watch::Sender<Snapshot>, step: Option<RuntimeUpdateStep>) {
+    updates.send_if_modified(|snapshot| {
+        let changed = snapshot.updating != step;
+        snapshot.updating = step;
+        changed
+    });
+}
+
+/// Looking for an update says nothing, one that was asked for does.
+fn update_step(stage: IdleUpdateProgress, approved: bool) -> Option<RuntimeUpdateStep> {
     match stage {
-        IdleUpdateProgress::Checking => "Checking engine update…",
-        IdleUpdateProgress::Verifying => "Verifying engine update…",
-        IdleUpdateProgress::Stopping => "Stopping previous engine…",
-        IdleUpdateProgress::Launching => "Starting replacement engine…",
-        IdleUpdateProgress::Synchronizing => "Synchronizing workspace…",
+        IdleUpdateProgress::Checking | IdleUpdateProgress::Verifying => {
+            approved.then_some(RuntimeUpdateStep::Updating)
+        }
+        IdleUpdateProgress::Stopping
+        | IdleUpdateProgress::Launching
+        | IdleUpdateProgress::Synchronizing => Some(RuntimeUpdateStep::Reopening),
     }
-    .into()
 }
 
 /// Why an engine update did not happen. A finished one says nothing.
@@ -1713,8 +1761,11 @@ impl Owner {
                     },
                     None,
                 );
+                let install = remote::InstallFollower::new(workspaces, target);
+                let updates = self.updates.clone();
                 let result = match self.remote_startup(workspaces, target.clone()) {
                     Ok(startup) => {
+                        let startup = install.show(target.label(), updates, startup);
                         self.await_remote(
                             workspaces,
                             drive_state.open,
@@ -1767,8 +1818,10 @@ impl Owner {
             ))
             .await;
             // A machine folder dialog asked over that workspace closes with it.
-            self.updates
-                .send_modify(|snapshot| snapshot.machine_folder = None);
+            self.updates.send_modify(|snapshot| {
+                snapshot.machine_folder = None;
+                snapshot.updating = None;
+            });
             let direct_history_notice = if refresh_direct_history {
                 self.refresh_history(workspaces)
                     .await
@@ -2015,6 +2068,7 @@ impl Owner {
         let mut update: Option<(RuntimeUpdateControl, cate_desktop::BusyUpdatePrompt)> = None;
         let mut update_notice = None;
         let mut update_failed = None;
+        let mut update_approved = false;
         let history_notice = loop {
             opening.enable_presence().map_err(io::Error::other)?;
             // A connection that stopped retrying would otherwise wait here
@@ -2025,7 +2079,11 @@ impl Owner {
             if let Some(prompt) = opening.busy_update_prompt() {
                 if update.as_ref().is_none_or(|(_, seen)| seen != prompt) {
                     update = Some((
-                        RuntimeUpdateControl::new(&mut state.next_prompt, prompt.target())?,
+                        RuntimeUpdateControl::new(
+                            &mut state.next_prompt,
+                            prompt,
+                            update_failed.clone(),
+                        )?,
                         prompt.clone(),
                     ));
                 }
@@ -2091,7 +2149,8 @@ impl Owner {
                         let (_, prompt) = update.take().expect("displayed runtime update");
                         match opening.answer_busy_update(workspaces.host(), &prompt, approved) {
                             Ok(()) if approved => {
-                                update_notice = Some(update_progress(IdleUpdateProgress::Checking));
+                                update_approved = true;
+                                show_update(&self.updates, Some(RuntimeUpdateStep::Updating));
                             }
                             Ok(()) => return Err(io::Error::other(
                                 "Update the workspace runtime to open this workspace.",
@@ -2115,9 +2174,14 @@ impl Owner {
                         break result.err().map(|error| format!("Saving workspace history: {error}")).or(update_failed);
                     }
                     Some(SelectedWorkspaceProgress::Updating(stage)) => {
-                        update_notice = Some(update_progress(stage));
+                        show_update(&self.updates, update_step(stage, update_approved));
                     }
-                    Some(SelectedWorkspaceProgress::UpdateFinished(result)) if !matches!(result, Ok(None)) => {
+                    Some(SelectedWorkspaceProgress::UpdateFinished(result)) => {
+                        update_approved = false;
+                        show_update(&self.updates, None);
+                        if matches!(result, Ok(None)) {
+                            continue;
+                        }
                         update_failed = update_failure(result);
                         update_notice.clone_from(&update_failed);
                     }
@@ -2288,6 +2352,8 @@ impl Owner {
             cate_desktop::DesktopBusyUpdate,
         )> = None;
         let mut published_runtime_update = None;
+        let mut update_approved = false;
+        let mut update_failed = None;
         let mut repository = RepositorySession::default();
         let mut worktree_lifecycle = WorktreeLifecycle::default();
         let git_ended = Arc::new(Notify::new());
@@ -2442,7 +2508,11 @@ impl Owner {
             if update_prompt.is_none()
                 && let Some(prompt) = connection.request_busy_update(navigation, WINDOW)
             {
-                let control = Arc::new(RuntimeUpdateControl::new(next_prompt, prompt.target())?);
+                let control = Arc::new(RuntimeUpdateControl::new(
+                    next_prompt,
+                    prompt.prompt(),
+                    update_failed.take(),
+                )?);
                 update_prompt = Some((control, prompt));
             }
             let runtime_update = update_prompt.as_ref().map(|(control, _)| control);
@@ -2858,7 +2928,11 @@ impl Owner {
                     },
                 }
             } else {
-                let editor_retry = files.retry_deadline();
+                // An update has the connection to itself. What is due then
+                // cannot be done, and would wake this loop without end, so
+                // that the update never goes on.
+                let connected = connection.client().is_some();
+                let editor_retry = files.retry_deadline().filter(|_| connected);
                 let power_retry = power
                     .retry_deadline()
                     .into_iter()
@@ -2868,10 +2942,12 @@ impl Owner {
                     } else {
                         repository.pull_requests_deadline()
                     })
-                    .min();
-                let address_suggestion_deadline = browser.address_suggestion_deadline();
-                let terminal_find_retry = terminals.find_retry_deadline();
-                let agent_providers_retry = agent_spawn.retry_deadline();
+                    .min()
+                    .filter(|_| connected);
+                let address_suggestion_deadline =
+                    browser.address_suggestion_deadline().filter(|_| connected);
+                let terminal_find_retry = terminals.find_retry_deadline().filter(|_| connected);
+                let agent_providers_retry = agent_spawn.retry_deadline().filter(|_| connected);
                 tokio::select! {
                     biased;
                     _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
@@ -2965,8 +3041,16 @@ impl Owner {
                     }
                     result = Box::pin(connection.step(workspaces.host())) => {
                         match result.map_err(io::Error::other)? {
-                            SelectedWorkspaceProgress::UpdateFinished(result) if !matches!(result, Ok(None)) => {
-                                notice = update_failure(result);
+                            SelectedWorkspaceProgress::Updating(stage) => {
+                                show_update(&self.updates, update_step(stage, update_approved));
+                            }
+                            SelectedWorkspaceProgress::UpdateFinished(result) => {
+                                update_approved = false;
+                                show_update(&self.updates, None);
+                                if !matches!(result, Ok(None)) {
+                                    update_failed = update_failure(result);
+                                    notice.clone_from(&update_failed);
+                                }
                             }
                             _ => {}
                         }
@@ -3176,7 +3260,13 @@ impl Owner {
                     notice =
                         match connection.answer_busy_update(workspaces.host(), displayed, approved)
                         {
-                            Ok(()) => None,
+                            Ok(()) => {
+                                if approved {
+                                    update_approved = true;
+                                    show_update(&self.updates, Some(RuntimeUpdateStep::Updating));
+                                }
+                                None
+                            }
                             Err(error) => {
                                 Some(format!("Could not confirm the engine update. {error}"))
                             }

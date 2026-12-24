@@ -153,6 +153,12 @@ async fn run() {
         requests.send(answer(declined, true)).await.unwrap();
         requests.send(answer(approved, true)).await.unwrap();
         requests.send(answer(approved, true)).await.unwrap();
+        for step in [RuntimeUpdateStep::Updating, RuntimeUpdateStep::Reopening] {
+            snapshots
+                .wait_for(|state| state.updating == Some(step))
+                .await
+                .unwrap();
+        }
         {
             // The replacement has an epoch of its own.
             let updated = snapshots
@@ -164,6 +170,7 @@ async fn run() {
                 .await
                 .unwrap();
             assert_eq!(updated.notice, None);
+            assert_eq!(updated.updating, None);
             let Screen::Workspace {
                 document: Some(document),
                 ..
@@ -221,7 +228,37 @@ async fn prompt(
         unreachable!()
     };
     assert_eq!(&control.target, target);
+    assert_eq!(
+        control.versions(),
+        format!("0.0.0 \u{2192} {}", target.product)
+    );
     control.request
+}
+
+#[test]
+fn an_update_names_both_versions_and_two_builds_of_one_version() {
+    let version = |product: &str, build: &str| VersionInfo {
+        product: product.into(),
+        build: Some(Box::new(cate_protocol::BuildInfo {
+            id: Some(build.into()),
+            ..Default::default()
+        })),
+        ..VersionInfo::default()
+    };
+    let control = |current| RuntimeUpdateControl {
+        request: 1,
+        current: Some(current),
+        target: version("2.0.4", "new"),
+        failure: None,
+    };
+    assert_eq!(
+        control(version("2.0.3", "old")).versions(),
+        "2.0.3 \u{2192} 2.0.4"
+    );
+    assert_eq!(
+        control(version("2.0.4", "old")).versions(),
+        "2.0.4 (old) \u{2192} 2.0.4 (new)"
+    );
 }
 
 /// A reload after a hang, next to a person leaving: the first is a lost
