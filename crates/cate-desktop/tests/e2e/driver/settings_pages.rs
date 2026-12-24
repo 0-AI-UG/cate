@@ -1,6 +1,6 @@
 //! The Settings dialog and its device pages.
 
-use super::{App, Element, MouseButton, fs};
+use super::{App, Element, MouseButton, fs, unique};
 
 const SEARCH: (&str, &str) = ("AXTextField", "Search settings");
 
@@ -24,7 +24,15 @@ impl App {
         self.key("cmd-,");
         self.wait_element("AXWindow", "Settings");
         self.click("AXButton", group);
-        self.click("AXButton", page);
+        // The window behind the dialog can have a button of the same name.
+        let page = self.wait_for(&format!("{page} in Settings"), |app| {
+            let elements = app.elements();
+            let dialog = elements
+                .iter()
+                .position(|element| element.role == "AXWindow" && element.label == "Settings")?;
+            unique(&elements[dialog + 1..], "AXButton", page)
+        });
+        self.press_at(MouseButton::Left, page.center());
     }
 
     /// The labels and values of all elements that contain `text`.

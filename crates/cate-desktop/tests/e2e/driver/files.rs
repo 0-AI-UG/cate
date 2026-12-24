@@ -284,9 +284,12 @@ fn a_long_folder_lists_whole_and_draws_only_the_rows_near_the_view() {
     });
 
     // The arrow keys bring the row they reach into view.
-    scroll_tree(&mut app, 1_000_000);
-    let first = app.wait_element("AXButton", "row-0000.txt").center();
-    app.command_click(first);
+    // Two scrolls before one redraw add up, so scroll until the row is there.
+    let first = app.wait_for("the first row again", |app| {
+        scroll_tree(app, 1_000_000);
+        app.find("AXButton", "row-0000.txt")
+    });
+    app.command_click(first.center());
     for _ in 0..45 {
         app.key("down");
     }

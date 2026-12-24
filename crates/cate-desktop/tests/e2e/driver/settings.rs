@@ -36,9 +36,7 @@ fn marked(app: &mut App, option: &str) -> bool {
 #[test]
 fn a_settings_list_opens_at_its_value_and_is_used_by_keyboard() {
     let mut app = App::start("settings-select", &[], None);
-    app.click("AXButton", "Settings");
-    app.click("AXButton", "Device Layout settings");
-    app.click("AXButton", "Canvas");
+    app.open_settings("Device Layout settings", "Canvas");
     app.click("AXButton", "Grid style");
     app.wait_active("AXMenuItem", "Grid lines");
     assert!(marked(&mut app, "Grid lines") && !marked(&mut app, "Dots"));
