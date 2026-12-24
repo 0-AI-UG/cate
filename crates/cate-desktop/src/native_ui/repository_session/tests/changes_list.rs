@@ -1,7 +1,8 @@
 //! The Changes list and the line above it.
 use super::super::*;
 use cate_protocol::repository_rpc::{
-    BranchPosition, ChangeArea, ChangeKind, CombinedStatusRow, FileStatus,
+    BranchPosition, ChangeArea, ChangeKind, CombinedStatusRow, FileStatus, LinkedCheckout,
+    LinkedWorktree, WorktreeInventory, WorktreeRecord,
 };
 
 fn path(name: &str) -> FilePath {
@@ -298,4 +299,35 @@ fn what_failed_is_told_in_one_place_and_dismissed_there() {
     assert_eq!(snapshot.action_error().unwrap(), "no route");
     session.act(RepositoryAction::DismissChangeError);
     assert!(shown(&session).action_error().is_none());
+}
+
+#[test]
+fn the_checkouts_stay_known_and_one_of_them_is_shown() {
+    let mut session = changes(&["one"]);
+    assert!(session.checkouts_due);
+    let linked = |observation: &str| LinkedWorktree {
+        registration: path("topic"),
+        locked: false,
+        observation: Some(observation.repeat(64)),
+        checkout: LinkedCheckout::Ready {
+            path: path("/private/topic"),
+        },
+    };
+    let inventory = WorktreeInventory {
+        repository_present: true,
+        linked: vec![linked("b")],
+        records: vec![WorktreeRecord::Adopted {
+            registration: path("topic"),
+        }],
+        archives: vec![],
+    };
+    session.observe_worktrees(Ok(inventory), None);
+    assert!(!session.checkouts_due && shown(&session).sources.is_none());
+    session.act(RepositoryAction::ReviewWorktree(Box::new(linked("a"))));
+    assert!(session.checkout().is_none());
+    session.act(RepositoryAction::ReviewWorktree(Box::new(linked("b"))));
+    assert_eq!(session.checkout().unwrap().registration, path("topic"));
+    assert!(shown(&session).checkouts.is_some());
+    session.act(RepositoryAction::ReviewPrimary);
+    assert!(session.checkout().is_none() && shown(&session).checkouts.is_some());
 }

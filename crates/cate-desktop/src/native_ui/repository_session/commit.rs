@@ -42,8 +42,7 @@ fn draft_key(checkout: &Checkout) -> Option<(FilePath, String)> {
 
 fn shows_commit(snapshot: &RepositorySnapshot) -> bool {
     // As in Electron it stays while a comparison is open.
-    !snapshot.ignore_whitespace
-        && snapshot.sources.is_none()
+    snapshot.sources.is_none()
         && (snapshot.combined.is_some() || snapshot.comparison != Comparison::Working)
 }
 

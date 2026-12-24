@@ -12,14 +12,15 @@ use cate_protocol::{
         CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
         Comparison, DeleteBranchRequest, DiffLineCounts, DiffSide, DiscardPlan, DiscardRequest,
         FileDiff, HistoryPage, IndexEdit, IndexEditPlan, IndexEditRequest,
-        InspectPullRequestRequest, LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation,
-        WorktreeRepositorySelection, WorktreeWatchCursor, valid_branch_name, valid_commit_message,
+        InspectPullRequestRequest, LinkedCheckout, LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES,
+        StashOperation, WorktreeInventory, WorktreeRepositorySelection, WorktreeWatchCursor,
+        valid_branch_name, valid_commit_message,
     },
 };
 use gpui_kit::{
     AccessibleAction, AnyElement, ClipboardItem, Context, Div, Entity, Hsla, ImageSource,
     IntoElement, ListAlignment, ListOffset, ListState, MouseButton, ObjectFit, Pixels, PromptLevel,
-    Render, Role, Window,
+    Render, Role, Stateful, Window,
     base::{Disableable, Selectable, StyledExt},
     canvas,
     component::{
@@ -82,6 +83,8 @@ pub(super) struct RepositorySnapshot {
     pub change_error: Option<String>,
     /// The changed lines per file of a comparison of commits.
     pub counts: BTreeMap<FilePath, DiffLineCounts>,
+    /// The checkouts of the repository, once they were read.
+    pub checkouts: Option<Arc<WorktreeInventory>>,
     /// The branches that are compared, by name.
     pub comparison_title: Option<String>,
     pub commit: Option<RepositoryCommit>,
@@ -231,6 +234,7 @@ impl Default for RepositorySnapshot {
             discard: None,
             change_error: None,
             counts: BTreeMap::new(),
+            checkouts: None,
             comparison_title: None,
             commit: None,
             branch_mutating: false,
@@ -613,6 +617,9 @@ pub(super) struct RepositoryPane {
     remote: Option<FilePath>,
     commit_input: Option<RepositoryCommitInput>,
     branch_input: Option<RepositoryBranchInput>,
+    folder: (String, String),
+    /// The commit area stands beside the files.
+    wide: bool,
 }
 
 struct RepositoryBranchInput {
@@ -686,7 +693,15 @@ impl RepositoryPane {
             remote: None,
             commit_input: None,
             branch_input: None,
+            folder: (String::new(), String::new()),
+            wide: false,
         }
+    }
+
+    /// The name and the location the header shows.
+    pub fn with_folder(mut self, name: String, path: String) -> Self {
+        self.folder = (name, path);
+        self
     }
 
     pub fn opened_pull_request(&self) -> Option<&Arc<OpenedPullRequestView>> {
@@ -1214,7 +1229,7 @@ impl RepositoryPane {
         Some(div().flex().gap_1().children(buttons))
     }
 
-    fn commit_form(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+    fn commit_form(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let input = self.commit_input.as_ref()?.input.clone();
         let form = self.snapshot.commit.as_ref()?;
         let draft = input.read(cx).value();
@@ -1273,16 +1288,26 @@ impl RepositoryPane {
                 .flex_none()
                 .flex_col()
                 .gap_1()
+                .id("repository-commit")
+                .role(Role::Group)
+                .aria_label("Commit area")
+                .overflow_y_scroll()
                 .px_4()
                 .py_2()
-                .border_b_1()
                 .border_color(border)
+                .map(|composer| match self.wide {
+                    true => composer.w(ui_px(260.0)).border_l_1(),
+                    false => composer.max_h(ui_px(240.0)).border_t_1(),
+                })
                 .when_some(index_all, |composer, buttons| composer.child(buttons))
                 .child(
                     div()
                         .flex()
-                        .items_end()
                         .gap_2()
+                        .map(|row| match self.wide {
+                            true => row.flex_col(),
+                            false => row.items_end(),
+                        })
                         .child(
                             div().flex_1().min_w_0().child(
                                 Textarea::new(&input)
@@ -2502,6 +2527,109 @@ impl RepositoryPane {
             .soft_wrap(self.wrap_diff)
     }
 
+    /// Which checkout the Changes are of, once there are several.
+    fn checkout_chips(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.snapshot.sources.is_some() {
+            return None;
+        }
+        let inventory = self.snapshot.checkouts.as_ref()?;
+        let current = self.snapshot.checkout.as_ref();
+        let linked: Vec<_> = inventory
+            .linked
+            .iter()
+            .filter(|checkout| {
+                worktrees::can_review(inventory, checkout)
+                    || worktrees::can_adopt(inventory, checkout)
+            })
+            .collect();
+        if linked.is_empty() {
+            return None;
+        }
+        let chip = |id: String, label: String, path: String, selected: bool| {
+            design::button(id, label.clone())
+                .xsmall()
+                .selected(selected)
+                .accessibility_label(format!("Changes worktree: {label}"))
+                .tip(path)
+        };
+        let primary = bind_button_action(
+            chip(
+                "repository-chip-primary".into(),
+                "Primary checkout".into(),
+                self.folder.1.clone(),
+                current.is_none(),
+            ),
+            cx,
+            |view, _, cx| {
+                (view.on_action)(RepositoryAction::ReviewPrimary);
+                cx.stop_propagation();
+            },
+        );
+        let chips = linked.into_iter().map(|checkout| {
+            let path = match &checkout.checkout {
+                LinkedCheckout::Ready { path } | LinkedCheckout::Missing { path } => {
+                    file_path_label(path)
+                }
+                LinkedCheckout::Unverified => String::new(),
+            };
+            let target = checkout.clone();
+            bind_button_action(
+                chip(
+                    format!("repository-chip-{:?}", checkout.registration),
+                    file_path_label(&checkout.registration),
+                    path,
+                    current.is_some_and(|current| current.registration == checkout.registration),
+                ),
+                cx,
+                move |view, _, cx| {
+                    (view.on_action)(RepositoryAction::ReviewWorktree(Box::new(target.clone())));
+                    cx.stop_propagation();
+                },
+            )
+        });
+        Some(
+            div()
+                .id("repository-checkouts")
+                .role(Role::Group)
+                .aria_label(format!("Changes worktree for {}", self.folder.0))
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .gap_1()
+                .px_4()
+                .pt_2()
+                .child(primary)
+                .children(chips)
+                .into_any_element(),
+        )
+    }
+
+    /// The repository's name, and where it is.
+    fn folder_heading(&self, cx: &Context<Self>) -> Div {
+        let (name, path) = &self.folder;
+        div()
+            .px_4()
+            .pt_2()
+            .pb_1()
+            .child(
+                div()
+                    .id("repository-name")
+                    .role(Role::Heading)
+                    .aria_label(name.clone())
+                    .truncate()
+                    .text_size(ui_px(20.0))
+                    .font_medium()
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .text_ellipsis_middle()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(path.clone()),
+            )
+    }
+
     /// Back to the Changes, what is compared, and how much of it changed.
     fn comparison_title(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
@@ -2781,6 +2909,7 @@ impl Render for RepositoryPane {
             .cloned();
         let header = div()
             .flex_none()
+            .child(self.folder_heading(cx))
             .child(self.remote_row(cx))
             .child(self.tabs(cx));
         if self.tab == RepositoryTab::PullRequests {
@@ -2809,9 +2938,18 @@ impl Render for RepositoryPane {
                 .render(self.snapshot.checkout.as_ref(), cx)
                 .into_any_element()
         } else {
-            self.changes(cx).into_any_element()
+            let form = self.commit_form(cx);
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .when(!self.wide, |body| body.flex_col())
+                .child(self.changes(cx))
+                .children(form)
+                .into_any_element()
         };
         div()
+            .relative()
             .size_full()
             .min_h_0()
             .bg(background)
@@ -2820,7 +2958,7 @@ impl Render for RepositoryPane {
             .flex_col()
             .child(header)
             .child(toolbar)
-            .when_some(self.commit_form(cx), |pane, form| pane.child(form))
+            .children(self.checkout_chips(cx))
             .when_some(self.branch_form(cx), |pane, form| pane.child(form))
             .when_some(self.branch_deletion_confirmation(cx), |pane, prompt| {
                 pane.child(prompt)
@@ -2881,9 +3019,32 @@ impl Render for RepositoryPane {
                 )
             })
             .child(body)
+            .child(
+                canvas(
+                    {
+                        let view = cx.entity();
+                        move |bounds, window, cx| {
+                            let beside = ui_px(COMMIT_BESIDE_WIDTH).to_pixels(window.rem_size());
+                            view.update(cx, |view, cx| {
+                                let wide = bounds.size.width >= beside;
+                                if view.wide != wide {
+                                    view.wide = wide;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .into_any_element()
     }
 }
+
+/// From this width the commit area stands beside the files, as in Electron.
+const COMMIT_BESIDE_WIDTH: f32 = 880.0;
 
 fn commit_draft_problem(message: &str) -> Option<&'static str> {
     if message.len() > MAX_COMMIT_MESSAGE_BYTES {

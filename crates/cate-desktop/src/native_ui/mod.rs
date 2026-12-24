@@ -1137,6 +1137,7 @@ impl WorkspacesView {
                     intent: RepositoryIntent::Action(action),
                 });
             })
+            .with_folder(workspace_name(folder), workspace_label(folder))
         });
         self.repository = Some((folder.clone(), pane));
     }

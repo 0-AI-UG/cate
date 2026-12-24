@@ -93,6 +93,7 @@ impl RepositorySession {
     /// `ended` wakes the worker for the next call.
     pub fn drive(&mut self, client: &mut LocalReconnectSession, other: bool, ended: &Arc<Notify>) {
         self.change.other = other;
+        self.read_checkouts(client, ended);
         if let Some(answer) = self.change.work.take() {
             self.settle(client, answer);
         }
@@ -107,6 +108,28 @@ impl RepositorySession {
             } else {
                 self.reconcile(Some(client));
             }
+        }
+    }
+
+    /// Reads which checkouts there are, beside everything else. Without an
+    /// answer only the one that is shown is known.
+    fn read_checkouts(&mut self, client: &mut LocalReconnectSession, ended: &Arc<Notify>) {
+        if let Some(result) = self.checkouts.take() {
+            if !self.current_connection(client) {
+                self.checkouts_due = true;
+            } else if let (Ok(inventory), RepositoryScreen::Open(snapshot)) =
+                (result, &mut self.screen)
+            {
+                Arc::make_mut(snapshot).checkouts = Some(Arc::new(inventory));
+            }
+        }
+        if self.checkouts_due && !self.checkouts.running() && self.current_connection(client) {
+            self.checkouts_due = false;
+            let requests = client.repository_requests();
+            self.checkouts.start(
+                ended,
+                async move { requests.call::<rpc::Worktrees>(&()).await },
+            );
         }
     }
 

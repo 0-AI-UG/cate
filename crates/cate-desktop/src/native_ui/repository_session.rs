@@ -1,3 +1,4 @@
+use super::background::Background;
 use super::pull_requests::PullRequests;
 use super::repository::{
     ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RemoteOperation,
@@ -63,6 +64,9 @@ pub(super) struct RepositorySession {
     index_apply: Option<Arc<IndexEditPlan>>,
     /// Stage All / Unstage All: the Changes rows still to prepare and apply.
     index_all: Option<Vec<IndexEditRequest>>,
+    /// The list of checkouts has to be read again.
+    checkouts_due: bool,
+    checkouts: Background<Result<WorktreeInventory, DocumentTransportError>>,
     /// The branches of the comparison that is being resolved.
     branch_title: Option<String>,
     commit: commit::CommitController,
@@ -136,6 +140,7 @@ impl RepositorySession {
 
     pub fn open(&mut self) {
         if matches!(self.screen, RepositoryScreen::Closed) {
+            self.checkouts_due = true;
             if let Some(warm) = self.warm.take() {
                 self.reopen_warm(warm);
                 return;
@@ -164,6 +169,7 @@ impl RepositorySession {
                     files: snapshot.files.clone(),
                     truncated: snapshot.truncated,
                     selected: snapshot.selected.clone(),
+                    checkouts: snapshot.checkouts.clone(),
                     ..RepositorySnapshot::default()
                 }))
             }
@@ -644,6 +650,7 @@ impl RepositorySession {
                 }
             }
             RepositoryAction::Refresh => {
+                self.checkouts_due = true;
                 let snapshot = Arc::make_mut(snapshot);
                 snapshot.branch_error = None;
                 snapshot.branch_notice = None;
@@ -849,10 +856,13 @@ impl RepositorySession {
                 self.compare_combined();
             }
             RepositoryAction::ReviewWorktree(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && let Some(inventory) = &worktrees.inventory
-                {
+                let inventory = match &snapshot.sources {
+                    Some(RepositorySources::Worktrees(worktrees)) => {
+                        worktrees.inventory.as_ref().filter(|_| !worktrees.busy)
+                    }
+                    _ => snapshot.checkouts.as_ref(),
+                };
+                if let Some(inventory) = inventory {
                     if can_review(inventory, &selected)
                         && let Some(observation) = selected.observation
                     {
@@ -1200,6 +1210,11 @@ impl RepositorySession {
         result: Result<WorktreeInventory, DocumentTransportError>,
         status: Option<String>,
     ) {
+        let result = result.map(Arc::new);
+        if let (RepositoryScreen::Open(snapshot), Ok(inventory)) = (&mut self.screen, &result) {
+            Arc::make_mut(snapshot).checkouts = Some(Arc::clone(inventory));
+            self.checkouts_due = false;
+        }
         if let RepositoryScreen::Open(snapshot) = &mut self.screen
             && let Some(RepositorySources::Worktrees(worktrees)) =
                 &mut Arc::make_mut(snapshot).sources
@@ -1210,7 +1225,7 @@ impl RepositorySession {
             }
             worktrees.status = match result {
                 Ok(inventory) => {
-                    worktrees.inventory = Some(Arc::new(inventory));
+                    worktrees.inventory = Some(inventory);
                     status
                 }
                 Err(error) => Some(match status {
@@ -1365,6 +1380,7 @@ impl RepositorySession {
                 worktree_cursor: snapshot.worktree_cursor.clone(),
                 ignore_whitespace: snapshot.ignore_whitespace,
                 refresh_error: snapshot.refresh_error.clone(),
+                checkouts: snapshot.checkouts.clone(),
                 ..RepositorySnapshot::default()
             });
         }
@@ -1402,6 +1418,7 @@ impl RepositorySession {
             ignore_whitespace: snapshot.ignore_whitespace,
             refresh_error: snapshot.refresh_error.clone(),
             combined: Some(CombinedRepository::default()),
+            checkouts: snapshot.checkouts.clone(),
             ..RepositorySnapshot::default()
         });
     }
@@ -1500,6 +1517,7 @@ impl RepositorySession {
         let view = RepositorySnapshot {
             checkout,
             ignore_whitespace: snapshot.ignore_whitespace,
+            checkouts: snapshot.checkouts.clone(),
             ..RepositorySnapshot::default()
         };
         self.pending = self.review.set_comparison(view.comparison.clone());

@@ -314,3 +314,40 @@ fn a_commit_tells_its_counts_and_opens_the_working_file() {
             .filter(|editor| editor.value == "1\nthree\nfour\n")
     });
 }
+
+#[test]
+fn the_dialog_names_the_repository_and_its_checkouts() {
+    let mut app = App::start("repository-checkouts", &[], None);
+    let project = app.project();
+    commit(&project, &[("a.txt", "a\n")]);
+    let linked = project.with_file_name("topic");
+    let path = linked.to_str().unwrap().to_owned();
+    git(
+        &project,
+        &["worktree", "add", "--quiet", "-b", "topic", &path],
+    );
+    fs::write(project.join("here.txt"), "here\n").unwrap();
+    fs::write(linked.join("there.txt"), "there\n").unwrap();
+
+    app.open_changes("here.txt");
+    let name = project.file_name().unwrap().to_str().unwrap().to_owned();
+    app.wait_element("Heading", &name);
+    // The commit area stands beside the files.
+    let files = app.wait_element("AXGroup", "Changed files");
+    let area = app.wait_element("AXGroup", "Commit area");
+    assert!(area.x >= files.x + files.width);
+    app.click("AXButton", "Changes worktree: topic");
+    app.wait_element("AXButton", "there.txt");
+    assert!(app.find("AXButton", "here.txt").is_none());
+    app.click("AXButton", "Changes worktree: Primary checkout");
+    app.wait_element("AXButton", "here.txt");
+
+    // The pull request list has its way to the GitHub settings, too.
+    app.click("AXButton", "Pull Requests");
+    app.wait_element("AXTextField", "Search pull requests");
+    let settings = |element: &Element| element.label == "GitHub settings";
+    assert_eq!(
+        app.elements().iter().filter(|&row| settings(row)).count(),
+        2
+    );
+}
