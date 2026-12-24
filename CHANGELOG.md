@@ -6,6 +6,68 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.7] - 2026-12-24
+
+This beta adds areas, notes and skills to the canvas, turns drawn lines into the one way context reaches an agent, and keeps window layouts per device. Connection compatibility version is now 3; Cate Mobile 0.1.5 (build 27) matches it.
+
+### Before you update
+
+- **Workspaces start empty.** The saved workspace format changed and older files are not carried over: panels, layouts and relations have to be set up again. The old file is set aside, not deleted. Your project files are not touched.
+- **Every connected device needs a version with connection compatibility 3.** Update the iPhone app to 0.1.5 (build 27). Cate Mobile 0.1.4 and earlier desktop versions cannot connect to a workspace on this beta.
+- **Skills are installed per workspace now**, in `.cate/skills`. Earlier installs are not carried over, and files already in folders such as `.claude/skills` stay where they are.
+
+### Added
+
+- **Canvas areas**: a titled region that moves with what is in it. Bind one to a worktree and panels created in it start there. Its header shows working and waiting agents and changed lines, and opens a review of the area. (#889)
+- **Canvas notes**: short texts that reach an agent through a line, or are sent to it as a prompt. Agents can use `cate canvas note` and `cate canvas area list`. (#889)
+- **Skills on the canvas**: search, install, update and remove skills from the canvas toolbar, and draw a line from a skill to the agent that should use it. You can add and remove the repositories the catalog reads. (#889)
+- **Switching a worktree keeps the agent**: a terminal's agent continues its session in the new checkout. Cate asks first when the agent is working. (#898)
+- **Canvas wallpapers**: five landscapes, or your own image, in Settings > Appearance. (#885, #892)
+- **Run with lid closed** in the keep-awake menu, on computers that support it. (#889)
+
+### Changed
+
+- **Context flow**: a line says where context goes, from source to receiver, and only drawn lines carry it. Areas can be connected as a whole. Click a line to remove it, drag it to bend it. (#889)
+- **Window layouts** belong to each device. Splitting or arranging a window no longer changes it for everyone else in the workspace. (#889)
+- **Worktree menu**: one line and one status per worktree, only the actions that apply, and one field that finds pull requests and branches or names a new branch. (#889)
+- **Worktree colors** are easier to tell apart. Existing worktrees keep theirs. (#900)
+- **Canvas movement** glides in one motion for reveals, zoom buttons, fit and keyboard navigation. (#891)
+- **Browser viewport size** is set in the Viewport submenu and applies as you leave a field. (#889)
+- **Buttons and fields** look and behave the same across panels, settings and menus, and the PDF viewer can reset its zoom. (#889)
+
+### Performance
+
+- **Workspaces** open and switch faster. Terminals stay ready off screen for a while instead of replaying their output. (#889)
+- **Windows out of sight** stop drawing. (#889)
+
+### Fixed
+
+- **Browser menu**: the size fields take what you type, and zoom goes one step further with every press while the menu is open. (#889)
+- **Recorded agent edits** include what shell commands write, also right at the start or end of a tool call on Linux and Windows. (#889)
+- **Saved workspaces**: a state file that cannot be read no longer opens an empty workspace over your layout, and one damaged unsaved file no longer keeps a workspace from starting. (#894)
+- **Prompts to agents outside the workspace** are held and explained instead of failing one after another. (#890)
+- **Windows**: console windows no longer flash. (#887)
+- **Review picker**: choosing Changes on a terminal always shows its choices. (#888)
+- **Agent limits** are read only after you trust a workspace. (#889)
+
+## [iOS 0.1.5 (27)] - 2026-12-24
+
+This build brings the iPhone app in line with Cate 2.2.0-beta.7. Connection compatibility version is now 3, so it only connects to workspaces on that beta or later.
+
+### Added
+
+- **Areas, notes and skills on the canvas map**: add areas and notes from the + menu, move, color and delete them with a long press or their menu, and see which agents in an area are working or waiting. Send a note to an agent, or review an area's changes.
+- **Areas can be connected as a whole** by dragging from the ports on their sides.
+
+### Changed
+
+- **Agent status line** lists where an agent's context comes from.
+- **Worktree colors** are the same six as on the desktop. Existing worktrees keep theirs.
+
+### Fixed
+
+- **Agents started outside the workspace** are shown as such instead of failing every prompt.
+
 ## [2.2.0-beta.6] - 2026-12-13
 
 This beta improves the terminal footer and adds a menu to the sidebar's Needs attention cards.
