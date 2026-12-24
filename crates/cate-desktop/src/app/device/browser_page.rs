@@ -1,10 +1,12 @@
 use super::{DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces, PreviewAttachment};
 use crate::{
     BrowserPagePull, FrameDemand, MacosPageRelease, PageLaunch, PageObservations,
-    PageScrollOutcome, PdfInteractionOutcome, PdfPageAction,
+    PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
     browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
-use cate_protocol::browser_host::{PageHistoryDirection, PageKey, PageKeyPress, PageKeyUse};
+use cate_protocol::browser_host::{
+    PageHistoryDirection, PageKey, PageKeyPress, PageKeyUse, PageMouse,
+};
 use std::{io, path::PathBuf, sync::Arc};
 
 /// Access to the shared browser slot on one admitted workspace attachment.
@@ -78,12 +80,14 @@ impl DesktopBrowserPageSource {
             .is_some_and(|client| self.attachment.matches(client))
     }
 
+    #[expect(clippy::too_many_arguments)]
     pub async fn pull(
         &self,
         launch: &PageLaunch,
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        setup: PageSetup,
         url: &str,
         changed_only: bool,
     ) -> io::Result<BrowserPagePull> {
@@ -97,6 +101,7 @@ impl DesktopBrowserPageSource {
                 demand,
                 width,
                 height,
+                setup,
                 url,
                 changed_only,
             )
@@ -109,10 +114,11 @@ impl DesktopBrowserPageSource {
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        setup: PageSetup,
         url: &str,
     ) -> io::Result<BrowserPagePull> {
         self.browsers
-            .adopt_page(&self.profile, launch, demand, width, height, url)
+            .adopt_page(&self.profile, launch, demand, width, height, setup, url)
             .await
     }
 
@@ -179,6 +185,28 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    pub async fn answer(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        answer: cate_protocol::browser_host::PageAnswer,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Answer(answer))
+            .await
+    }
+
+    pub async fn mouse(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        events: Vec<PageMouse>,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Mouse(events))
+            .await
+    }
+
     pub async fn key(
         &self,
         launch: &PageLaunch,
@@ -218,6 +246,16 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    pub async fn stop(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Stop)
+            .await
+    }
+
     pub async fn force_reload(
         &self,
         launch: &PageLaunch,
@@ -225,19 +263,6 @@ impl DesktopBrowserPageSource {
     ) -> io::Result<PageScrollOutcome> {
         self.browsers
             .page_input(&self.profile, launch, demand, PageInput::ForceReload)
-            .await
-    }
-
-    /// Applies the panel's page zoom in thousandths when it changed.
-    /// Hosts without page controls report `Unavailable`.
-    pub async fn set_zoom(
-        &self,
-        launch: &PageLaunch,
-        demand: &FrameDemand,
-        millis: u16,
-    ) -> io::Result<PageScrollOutcome> {
-        self.browsers
-            .page_input(&self.profile, launch, demand, PageInput::Zoom(millis))
             .await
     }
 

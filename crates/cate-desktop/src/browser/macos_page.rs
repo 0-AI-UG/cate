@@ -12,10 +12,10 @@ use super::{
 };
 use cate_model::PanelId;
 use cate_protocol::browser_host::{
-    ADOPT_PAGE_FRAME, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
+    ADOPT_PAGE_FRAME, OpenedPage, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
     PULL_PDF_FRAME, PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey,
-    PageKeyPress, PageKeyUse, PageScrollRequest, PdfInteractionRequest, PdfInteractionTarget,
-    RendererStatus,
+    PageKeyPress, PageKeyUse, PageMouse, PageScrollRequest, PageState, PdfInteractionRequest,
+    PdfInteractionTarget, RendererStatus,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
@@ -107,8 +107,12 @@ struct RetainedPage {
     displayed: bool,
     history_observed: Option<(FrameDemand, PageHistoryState)>,
     favicon_observed: Option<(u64, u64)>,
-    /// The page zoom in thousandths the host last applied to this slot.
-    zoom: Option<u16>,
+    state_observed: Option<(FrameDemand, PageState)>,
+    /// Device pixels per CSS pixel in thousandths, as the host last got it.
+    scale: Option<u16>,
+    /// The last page this one opened that the desktop knows.
+    opened: u64,
+    closed: bool,
 }
 
 struct PageView {
@@ -241,7 +245,10 @@ impl RetainedPages {
                 displayed: false,
                 history_observed: None,
                 favicon_observed: None,
-                zoom: None,
+                state_observed: None,
+                scale: None,
+                opened: 0,
+                closed: false,
             };
             page.add_view(launch, demand);
             self.0.push(page);
@@ -366,10 +373,9 @@ pub(crate) enum PageInput {
     },
     Key(PageKey),
     Reload,
+    Stop,
     /// Reload after dropping the host's HTTP cache.
     ForceReload,
-    /// Page zoom in thousandths. The slot keeps it across navigations.
-    Zoom(u16),
     Traverse(PageHistoryDirection),
     /// Move, press or release the primary pointer.
     Pointer {
@@ -384,6 +390,9 @@ pub(crate) enum PageInput {
     },
     /// Give the pending file chooser these files (none dismisses it).
     Files(Vec<(String, Vec<u8>)>),
+    Mouse(Vec<PageMouse>),
+    /// What the person chose for a request of the page.
+    Answer(cate_protocol::browser_host::PageAnswer),
 }
 
 /// A page read that returns data. Hosts without page controls report
@@ -424,12 +433,28 @@ pub enum PdfPageAction {
 pub struct PageObservations {
     pub history: Option<PageHistoryState>,
     pub favicon: Option<Option<PageFavicon>>,
+    pub state: Option<PageState>,
+    /// Pages this one opened, each reported once.
+    pub opened: Vec<OpenedPage>,
+    /// The page closed itself, reported once.
+    pub closed: bool,
+}
+
+/// How a page starts in its slot.
+#[derive(Clone, Copy)]
+pub struct PageSetup {
+    /// Device pixels per CSS pixel in thousandths.
+    pub scale: u16,
+    /// The page another one opened, for a slot that has none yet.
+    pub opened: Option<u64>,
 }
 
 enum PageTarget<'a> {
     Web {
         url: &'a str,
         opcode: u8,
+        /// Device pixels per CSS pixel in thousandths.
+        setup: PageSetup,
     },
     Pdf {
         origin: &'a PdfOrigin,
@@ -453,6 +478,11 @@ impl MacosPageImport {
 
     pub fn supports_primary_click(&self) -> bool {
         self.renderer.supports_page_click()
+    }
+
+    /// Whether the page takes the whole mouse.
+    pub fn supports_mouse(&self) -> bool {
+        self.renderer.supports_page_events()
     }
 
     pub fn supports_keyboard_input(&self) -> bool {
@@ -579,6 +609,10 @@ impl MacosPageHost {
                     PageTarget::Web {
                         url,
                         opcode: PULL_PAGE_FRAME,
+                        setup: PageSetup {
+                            scale: 1000,
+                            opened: None,
+                        },
                     },
                 )
                 .await?
@@ -654,8 +688,12 @@ impl BrowserHost {
             .page_renderer()
             .await
             .map_err(|error| page_error("renderer-status", error))?;
+        let setup = match target {
+            PageTarget::Web { setup, .. } => Some(setup),
+            PageTarget::Pdf { .. } => None,
+        };
         let (payload, mut opcode, pdf) = match target {
-            PageTarget::Web { url, opcode } => (url, opcode, None),
+            PageTarget::Web { url, opcode, .. } => (url, opcode, None),
             PageTarget::Pdf {
                 origin,
                 changed_only,
@@ -714,6 +752,36 @@ impl BrowserHost {
         } else {
             None
         };
+        if let (
+            Some(id),
+            Some(PageSetup {
+                opened: Some(opened),
+                ..
+            }),
+        ) = (slot, setup)
+            && process.retained.by_id_mut(id).navigation.is_none()
+        {
+            // It loads the address itself if the opened page is gone.
+            control
+                .take_opened_page(opened)
+                .await
+                .map_err(|error| page_error("page-control", error))?;
+        }
+        if let (Some(id), Some(PageSetup { scale, .. })) = (slot, setup)
+            && renderer.supports_page_events()
+            && process.retained.by_id_mut(id).scale != Some(scale)
+        {
+            // Before the frame, so a page never sees another size first.
+            let applied = control
+                .set_page_zoom(0, scale)
+                .await
+                .map_err(|error| page_error("page-control", error))?;
+            if applied != PageScrollOutcome::Applied {
+                self.control = Some(control);
+                return Ok(BrowserPagePull::Busy);
+            }
+            process.retained.by_id_mut(id).scale = Some(scale);
+        }
         let (current, displayed, shared_navigation) = if let Some(id) = slot {
             let page = process.retained.by_id_mut(id);
             (
@@ -843,6 +911,7 @@ impl BrowserHost {
         &mut self,
         launch: &PageLaunch,
         demand: &FrameDemand,
+        displayed_only: bool,
     ) -> io::Result<Result<(u64, RendererStatus), PageScrollOutcome>> {
         let HostProcess::Page(process) = &self.process else {
             return Ok(Err(PageScrollOutcome::Stale));
@@ -850,7 +919,9 @@ impl BrowserHost {
         let (slot, current) = if let Some(page) = process.retained.matching(launch, demand) {
             (
                 Some(page.id),
-                page.navigation.as_ref().filter(|_| page.displayed),
+                page.navigation
+                    .as_ref()
+                    .filter(|_| page.displayed || !displayed_only),
             )
         } else {
             if !process.launch.matches(launch) {
@@ -892,18 +963,19 @@ impl BrowserHost {
         demand: &FrameDemand,
         input: PageInput,
     ) -> io::Result<PageScrollOutcome> {
-        if let PageInput::Zoom(millis) = input {
-            // Zoom is requested with every pull. Only a change reaches the host.
-            if !self.page_renderer().await?.supports_page_controls() {
-                return Ok(PageScrollOutcome::Unavailable);
-            }
-            if matches!(&self.process, HostProcess::Page(process)
-                if process.retained.matching(launch, demand).is_some_and(|page| page.zoom == Some(millis)))
-            {
-                return Ok(PageScrollOutcome::Applied);
-            }
-        }
-        let (navigation, renderer) = match self.select_page_input(launch, demand).await? {
+        // A page may ask before it has drawn, or while it has another size.
+        let displayed_only = !matches!(
+            input,
+            PageInput::Answer(_)
+                | PageInput::Files(_)
+                | PageInput::Reload
+                | PageInput::ForceReload
+                | PageInput::Stop
+        );
+        let (navigation, renderer) = match self
+            .select_page_input(launch, demand, displayed_only)
+            .await?
+        {
             Ok(selected) => selected,
             Err(status) => return Ok(status),
         };
@@ -911,19 +983,6 @@ impl BrowserHost {
         match input {
             PageInput::ForceReload if renderer.supports_page_controls() => {
                 control.force_reload_page(navigation).await
-            }
-            PageInput::Zoom(millis) if renderer.supports_page_controls() => {
-                let outcome = control.set_page_zoom(navigation, millis).await?;
-                if outcome == PageScrollOutcome::Applied
-                    && let HostProcess::Page(process) = &mut self.process
-                    && let Some(id) = process
-                        .retained
-                        .matching(launch, demand)
-                        .map(|page| page.id)
-                {
-                    process.retained.by_id_mut(id).zoom = Some(millis);
-                }
-                Ok(outcome)
             }
             PageInput::Click { x, y } if renderer.supports_page_click() => {
                 control
@@ -947,6 +1006,9 @@ impl BrowserHost {
             PageInput::Reload if renderer.supports_page_reload() => {
                 control.reload_page(navigation).await
             }
+            PageInput::Stop if renderer.supports_page_events() => {
+                control.stop_page(navigation).await
+            }
             PageInput::Traverse(direction) if renderer.supports_page_slots() => {
                 control.traverse_page(navigation, direction).await
             }
@@ -957,6 +1019,12 @@ impl BrowserHost {
                 control
                     .answer_page_dialog(navigation, accept, text.as_deref())
                     .await
+            }
+            PageInput::Mouse(events) if renderer.supports_page_events() => {
+                control.mouse_page(navigation, &events).await
+            }
+            PageInput::Answer(answer) if renderer.supports_page_events() => {
+                control.answer_page_request(navigation, &answer).await
             }
             PageInput::Files(files) if renderer.supports_page_controls() => {
                 control.answer_page_files(navigation, &files).await
@@ -971,7 +1039,7 @@ impl BrowserHost {
         demand: &FrameDemand,
         query: PageQuery,
     ) -> io::Result<Result<PageAnswer, PageScrollOutcome>> {
-        let (navigation, renderer) = match self.select_page_input(launch, demand).await? {
+        let (navigation, renderer) = match self.select_page_input(launch, demand, true).await? {
             Ok(selected) => selected,
             Err(status) => return Ok(Err(status)),
         };
@@ -1092,6 +1160,7 @@ impl BrowserHosts {
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        setup: PageSetup,
         url: &str,
         changed_only: bool,
     ) -> io::Result<BrowserPagePull> {
@@ -1117,7 +1186,7 @@ impl BrowserHosts {
             demand,
             width,
             height,
-            PageTarget::Web { url, opcode },
+            PageTarget::Web { url, opcode, setup },
         )
         .await
     }
@@ -1186,6 +1255,7 @@ impl BrowserHosts {
         .await
     }
 
+    #[expect(clippy::too_many_arguments)]
     pub(crate) async fn adopt_page(
         &self,
         directory: &Path,
@@ -1193,6 +1263,7 @@ impl BrowserHosts {
         demand: &FrameDemand,
         width: u16,
         height: u16,
+        setup: PageSetup,
         url: &str,
     ) -> io::Result<BrowserPagePull> {
         self.pull_running_frame(
@@ -1204,6 +1275,7 @@ impl BrowserHosts {
             PageTarget::Web {
                 url,
                 opcode: ADOPT_PAGE_FRAME,
+                setup,
             },
         )
         .await
@@ -1342,7 +1414,8 @@ impl BrowserHosts {
         let Some(id) = id else {
             return Ok(PageObservations::default());
         };
-        let Ok((navigation, renderer)) = host.select_page_input(launch, demand).await? else {
+        let Ok((navigation, renderer)) = host.select_page_input(launch, demand, false).await?
+        else {
             return Ok(PageObservations::default());
         };
         if !renderer.supports_page_slots() {
@@ -1372,7 +1445,36 @@ impl BrowserHosts {
                 page.favicon_observed = Some((navigation, revision));
                 icon
             });
-        Ok(PageObservations { history, favicon })
+        let mut state = if renderer.supports_page_events() {
+            control.page_state(navigation).await?
+        } else {
+            None
+        };
+        let mut opened = Vec::new();
+        let mut closed = false;
+        if let Some(state) = &mut state {
+            // Their numbers grow.
+            opened = std::mem::take(&mut state.opened);
+            opened.retain(|one| one.id > page.opened);
+            page.opened = opened.iter().map(|one| one.id).fold(page.opened, u64::max);
+            closed = state.closed && !page.closed;
+            page.closed = state.closed;
+        }
+        let state = state.filter(|state| {
+            page.state_observed
+                .as_ref()
+                .is_none_or(|(last, seen)| last != demand || seen != state)
+        });
+        if let Some(state) = &state {
+            page.state_observed = Some((demand.clone(), state.clone()));
+        }
+        Ok(PageObservations {
+            history,
+            favicon,
+            state,
+            opened,
+            closed,
+        })
     }
 
     pub(crate) async fn pdf_interaction(
@@ -1399,7 +1501,7 @@ impl BrowserHosts {
         {
             return Ok(PdfInteractionOutcome::Stale);
         }
-        let Ok((navigation, renderer)) = host.select_page_input(launch, demand).await? else {
+        let Ok((navigation, renderer)) = host.select_page_input(launch, demand, true).await? else {
             return Ok(PdfInteractionOutcome::Stale);
         };
         if !renderer.supports_pdf_frames() {

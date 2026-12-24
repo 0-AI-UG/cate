@@ -5,36 +5,89 @@
 //! files arrive as bytes: the sandboxed host never reads the person's files,
 //! it stores the bytes in its own folder and gives the chooser those paths.
 use super::{LivePage, LoopbackRenderer};
-use cate_protocol::browser_host::{MAX_PAGE_CONSOLE_MESSAGES, PagePointer, ProbeFrameStatus};
+use cate_protocol::browser_host::{
+    MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES, MAX_PAGE_CONSOLE_MESSAGES, MAX_PAGE_MESSAGE_CHARS,
+    PageAnswer, PageArea, PageAsk, PageChoice, PagePointer, PageReply, PageRequest,
+    ProbeFrameStatus, page_text,
+};
 use serde_json::{Value, json};
 use servo::{
-    ConsoleLogLevel, DevicePoint, EmbedderControl, EmbedderControlId, FilePicker, InputEvent,
-    MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, SimpleDialog,
+    ConsoleLogLevel, DeviceIntRect, DevicePoint, EmbedderControl, EmbedderControlId, InputEvent,
+    InputMethodControl, InputMethodType, MouseButton, MouseButtonAction, MouseButtonEvent,
+    MouseMoveEvent, RgbColor, SelectElement, SelectElementOption, SelectElementOptionOrOptgroup,
+    SimpleDialog,
 };
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub(super) struct PageControls {
-    dialog: Option<SimpleDialog>,
-    files: Option<FilePicker>,
+    /// The request the page waits for and its number.
+    pending: Option<(u64, EmbedderControl)>,
     console: VecDeque<(ConsoleLogLevel, String)>,
 }
 
 impl PageControls {
     pub(super) fn show(&mut self, control: EmbedderControl) {
-        // A replaced control is dropped, which answers it with its default.
-        match control {
-            EmbedderControl::SimpleDialog(dialog) => self.dialog = Some(dialog),
-            EmbedderControl::FilePicker(picker) => self.files = Some(picker),
+        match &control {
+            // Only a date needs more than the keyboard.
+            EmbedderControl::InputMethod(field) if !is_date(field) => return,
+            EmbedderControl::ContextMenu(_) => return,
             _ => {}
         }
+        // A replaced control is dropped, which answers it with its default.
+        self.pending = Some((next_request(), control));
     }
 
     pub(super) fn hide(&mut self, id: EmbedderControlId) {
-        if self.files.as_ref().is_some_and(|picker| picker.id() == id) {
-            self.files = None;
-        }
+        self.pending.take_if(|(_, control)| control.id() == id);
+    }
+
+    /// The page's scripts stand still until its dialog is answered.
+    pub(super) fn holds_script(&self) -> bool {
+        matches!(&self.pending, Some((_, EmbedderControl::SimpleDialog(_))))
+    }
+
+    pub(super) fn request(&self) -> Option<PageRequest> {
+        let (id, control) = self.pending.as_ref()?;
+        let message = |text: &str| page_text(text, MAX_PAGE_MESSAGE_CHARS);
+        let ask = match control {
+            EmbedderControl::SimpleDialog(dialog) => {
+                let message = message(dialog.message());
+                match dialog {
+                    SimpleDialog::Alert(_) => PageAsk::Alert { message },
+                    SimpleDialog::Confirm(_) => PageAsk::Confirm { message },
+                    SimpleDialog::Prompt(prompt) => PageAsk::Prompt {
+                        message,
+                        text: page_text(prompt.current_value(), MAX_PAGE_MESSAGE_CHARS),
+                    },
+                }
+            }
+            EmbedderControl::FilePicker(picker) => PageAsk::Files {
+                multiple: picker.allow_select_multiple(),
+            },
+            EmbedderControl::SelectElement(select) => PageAsk::Select {
+                at: area(select.position()),
+                choices: choices(select),
+                multiple: select.allow_select_multiple(),
+            },
+            EmbedderControl::ColorPicker(picker) => PageAsk::Color {
+                at: area(picker.position()),
+                value: picker.current_color().map_or_else(
+                    || "#000000".into(),
+                    |color| format!("#{:02x}{:02x}{:02x}", color.red, color.green, color.blue),
+                ),
+            },
+            EmbedderControl::InputMethod(field) => PageAsk::Date {
+                at: area(field.position()),
+                value: page_text(&field.text(), MAX_PAGE_CHOICE_CHARS),
+                time: field.input_method_type() == InputMethodType::DatetimeLocal,
+            },
+            EmbedderControl::ContextMenu(_) => return None,
+        };
+        Some(PageRequest { id: *id, ask })
     }
 
     pub(super) fn console(&mut self, level: ConsoleLogLevel, message: String) {
@@ -44,15 +97,14 @@ impl PageControls {
         self.console.push_back((level, message));
     }
 
-    /// A new document has no dialog or chooser of the old one.
+    /// A new document has no request of the old one.
     pub(super) fn clear(&mut self) {
-        self.dialog = None;
-        self.files = None;
+        self.pending = None;
     }
 
     fn report(&mut self, clear: bool) -> Value {
-        let control = match (&self.dialog, &self.files) {
-            (Some(dialog), _) => {
+        let control = match &self.pending {
+            Some((_, EmbedderControl::SimpleDialog(dialog))) => {
                 let (kind, default) = match dialog {
                     SimpleDialog::Alert(_) => ("alert", None),
                     SimpleDialog::Confirm(_) => ("confirm", None),
@@ -60,7 +112,7 @@ impl PageControls {
                 };
                 json!({ "kind": kind, "message": dialog.message(), "default": default })
             }
-            (None, Some(picker)) => json!({
+            Some((_, EmbedderControl::FilePicker(picker))) => json!({
                 "kind": "files",
                 "multiple": picker.allow_select_multiple(),
                 "accept": picker
@@ -69,7 +121,7 @@ impl PageControls {
                     .map(|pattern| pattern.0.clone())
                     .collect::<Vec<_>>(),
             }),
-            (None, None) => Value::Null,
+            _ => Value::Null,
         };
         let console = self
             .console
@@ -90,6 +142,97 @@ impl PageControls {
         }
         json!({ "control": control, "console": console })
     }
+}
+
+/// A number no request had before, also not of an earlier host.
+pub(super) fn next_request() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |now| now.as_millis() as u64);
+    let next = |last: u64| now.max(last + 1);
+    LAST.try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        Some(next(last))
+    })
+    .map_or(now, next)
+}
+
+fn is_date(field: &InputMethodControl) -> bool {
+    matches!(
+        field.input_method_type(),
+        InputMethodType::Date | InputMethodType::DatetimeLocal
+    )
+}
+
+fn area(at: DeviceIntRect) -> PageArea {
+    PageArea {
+        x: at.min.x,
+        y: at.min.y,
+        width: at.width(),
+        height: at.height(),
+    }
+}
+
+fn choices(select: &SelectElement) -> Vec<PageChoice> {
+    let selected = select.selected_options();
+    let label = |text: &str| page_text(text, MAX_PAGE_CHOICE_CHARS);
+    let choice = |option: &SelectElementOption| PageChoice {
+        id: u32::try_from(option.id).ok(),
+        label: label(&option.label),
+        enabled: !option.is_disabled,
+        selected: selected.contains(&option.id),
+    };
+    select
+        .options()
+        .iter()
+        .flat_map(|option| match option {
+            SelectElementOptionOrOptgroup::Option(option) => vec![choice(option)],
+            SelectElementOptionOrOptgroup::Optgroup {
+                label: name,
+                options,
+            } => {
+                let heading = PageChoice {
+                    id: None,
+                    label: label(name),
+                    enabled: false,
+                    selected: false,
+                };
+                std::iter::once(heading)
+                    .chain(options.iter().map(choice))
+                    .collect()
+            }
+        })
+        .take(MAX_PAGE_CHOICES)
+        .collect()
+}
+
+fn color(value: &str) -> Option<RgbColor> {
+    let digits = value.strip_prefix('#').filter(|digits| digits.len() == 6)?;
+    let part = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+    Some(RgbColor {
+        red: part(0)?,
+        green: part(2)?,
+        blue: part(4)?,
+    })
+}
+
+/// Sets the focused field and tells the page, as after a person's choice:
+/// Servo offers a date field only its input method, and gives a color field
+/// its value without an event.
+fn field_script(kinds: &str, value: &str) -> Option<String> {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'#' | b'-' | b':'))
+        .then(|| {
+            format!(
+                "(() => {{ let field = document.activeElement;
+                while (field && field.contentDocument) field = field.contentDocument.activeElement;
+                if (!field || !'{kinds}'.split(' ').includes(field.type)) return;
+                field.value = '{value}';
+                for (const name of ['input', 'change'])
+                    field.dispatchEvent(new Event(name, {{ bubbles: true }})); }})()"
+            )
+        })
 }
 
 impl LivePage {
@@ -118,6 +261,7 @@ impl LivePage {
             Ok(target) => target,
             Err(status) => return status,
         };
+        renderer.ready.acted.set(Some(Instant::now()));
         if !self.published {
             return ProbeFrameStatus::Unavailable;
         }
@@ -155,6 +299,60 @@ impl LivePage {
             .to_string())
     }
 
+    /// Gives the page what the person chose. An answer to a request the page
+    /// no longer waits for does nothing.
+    pub(in super::super) fn answer(&self, navigation: u64, answer: PageAnswer) -> ProbeFrameStatus {
+        let (Some(renderer), Some((current, _, _))) = (&self.renderer, &self.request) else {
+            return ProbeFrameStatus::Unavailable;
+        };
+        if navigation != *current {
+            return ProbeFrameStatus::Stale;
+        }
+        renderer.servo.spin_event_loop();
+        let pending = renderer
+            .ready
+            .controls
+            .borrow_mut()
+            .pending
+            .take_if(|(id, _)| *id == answer.id);
+        let Some((_, control)) = pending else {
+            return ProbeFrameStatus::Stale;
+        };
+        let run = |script: Option<String>| {
+            if let Some(script) = script {
+                renderer.view.evaluate_javascript(script, |_| {});
+            }
+        };
+        match (control, answer.reply) {
+            (EmbedderControl::SimpleDialog(dialog), PageReply::Dismiss) => dialog.dismiss(),
+            (EmbedderControl::SimpleDialog(SimpleDialog::Prompt(mut prompt)), reply) => {
+                if let PageReply::Text(text) = reply {
+                    prompt.set_current_value(&text);
+                }
+                prompt.confirm();
+            }
+            (EmbedderControl::SimpleDialog(dialog), _) => dialog.confirm(),
+            (EmbedderControl::SelectElement(mut select), PageReply::Choose(ids)) => {
+                select.select(ids.into_iter().map(|id| id as usize).collect());
+                select.submit();
+            }
+            (EmbedderControl::ColorPicker(mut picker), PageReply::Text(value)) => {
+                if let Some(color) = color(&value) {
+                    picker.select(Some(color));
+                    picker.submit();
+                    run(field_script("color", &value));
+                }
+            }
+            (EmbedderControl::InputMethod(_), PageReply::Text(value)) => {
+                run(field_script("date datetime-local", &value));
+            }
+            // Servo keeps the value of a control that is dropped.
+            _ => {}
+        }
+        renderer.servo.spin_event_loop();
+        ProbeFrameStatus::Ok
+    }
+
     pub(in super::super) fn answer_dialog(
         &self,
         navigation: u64,
@@ -165,7 +363,13 @@ impl LivePage {
             Ok(renderer) => renderer,
             Err(status) => return status,
         };
-        let Some(dialog) = renderer.ready.controls.borrow_mut().dialog.take() else {
+        let dialog = renderer
+            .ready
+            .controls
+            .borrow_mut()
+            .pending
+            .take_if(|(_, control)| matches!(control, EmbedderControl::SimpleDialog(_)));
+        let Some((_, EmbedderControl::SimpleDialog(dialog))) = dialog else {
             return ProbeFrameStatus::Stale;
         };
         match (dialog, accept) {
@@ -182,8 +386,8 @@ impl LivePage {
         ProbeFrameStatus::Ok
     }
 
-    /// Writes `files` below `folder` (replacing earlier answers) and gives
-    /// their paths to the pending chooser; no files dismisses it.
+    /// Writes `files` below `folder`, where those of earlier answers stay for
+    /// their pages, and gives their paths to the pending chooser; no files dismisses it.
     pub(in super::super) fn answer_files(
         &self,
         navigation: u64,
@@ -194,7 +398,13 @@ impl LivePage {
             Ok(renderer) => renderer,
             Err(status) => return status,
         };
-        let Some(mut picker) = renderer.ready.controls.borrow_mut().files.take() else {
+        let picker = renderer
+            .ready
+            .controls
+            .borrow_mut()
+            .pending
+            .take_if(|(_, control)| matches!(control, EmbedderControl::FilePicker(_)));
+        let Some((_, EmbedderControl::FilePicker(mut picker))) = picker else {
             return ProbeFrameStatus::Stale;
         };
         if files.is_empty() {
@@ -213,7 +423,14 @@ impl LivePage {
 }
 
 fn store(folder: &Path, files: Vec<(String, Vec<u8>)>) -> std::io::Result<Vec<PathBuf>> {
-    let _ = std::fs::remove_dir_all(folder);
+    /// Counts the answers of this host. The first one removes the files of the
+    /// hosts before it.
+    static ANSWERS: AtomicU64 = AtomicU64::new(0);
+    let answer = ANSWERS.fetch_add(1, Ordering::Relaxed);
+    if answer == 0 {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+    let folder = folder.join(answer.to_string());
     let mut paths = Vec::with_capacity(files.len());
     for (index, (name, bytes)) in files.into_iter().enumerate() {
         // Each file keeps its own name in its own folder.

@@ -1,11 +1,19 @@
 //! Bootstrap and status records for the browser host's private control pipes.
 
 mod key_press;
+mod page_events;
 mod pdf_interaction;
 pub use key_press::{
     InvalidPageKeyPress, MAX_PAGE_CLIPBOARD_BYTES, PAGE_KEY_PRESS_HEADER_BYTES, PageEditCommand,
     PageKeyModifiers, PageKeyPress, PageKeyPressHeader, PageKeyUse, decode_copied_len,
     encode_copied_len,
+};
+pub use page_events::{
+    ANSWER_PAGE_REQUEST, MAX_OPENED_PAGES, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS,
+    MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_STATE_BYTES,
+    MOUSE_PAGE, OpenedPage, PAGE_MOUSE_BYTES, PAGE_STATE, PageAnswer, PageArea, PageAsk,
+    PageChoice, PageLoad, PageMouse, PageMouseAction, PageMouseButton, PageReply, PageRequest,
+    PageState, STOP_PAGE, TAKE_OPENED_PAGE, page_text,
 };
 pub use pdf_interaction::{
     MAX_PDF_INTERACTION_PAYLOAD_BYTES, PdfInteractionRequest, PdfInteractionTarget,
@@ -59,9 +67,11 @@ pub const GET_PAGE_FAVICON: u8 = 26;
 pub const GET_PAGE_HISTORY: u8 = 27;
 /// Web navigation followed by a one-byte traversal direction.
 pub const TRAVERSE_PAGE_HISTORY: u8 = 28;
-/// Web navigation followed by a big-endian u16 page zoom in thousandths
-/// (`MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS`). Replies with one frame
-/// status byte. The slot keeps the zoom across navigations and reloads.
+/// Web navigation followed by a big-endian u16: device pixels per CSS pixel in
+/// thousandths (`MIN_PAGE_SCALE_MILLIS..=MAX_PAGE_SCALE_MILLIS`). Replies with
+/// one frame status byte. The slot keeps the scale across navigations and
+/// reloads. Navigation 0 sets it for the slot's next frame, also before the
+/// slot has a page.
 pub const SET_PAGE_ZOOM: u8 = 29;
 /// Like `RELOAD_PAGE`, after clearing the host's in-memory HTTP cache.
 pub const FORCE_RELOAD_PAGE: u8 = 30;
@@ -131,6 +141,10 @@ impl PagePointer {
 pub const MAX_PAGE_CAPTURE_SIDE: u16 = 4096;
 pub const MIN_PAGE_ZOOM_MILLIS: u16 = 250;
 pub const MAX_PAGE_ZOOM_MILLIS: u16 = 5000;
+/// Device pixels per CSS pixel in thousandths: the zoom, the display's scale
+/// and the size the page is drawn at together.
+pub const MIN_PAGE_SCALE_MILLIS: u16 = 100;
+pub const MAX_PAGE_SCALE_MILLIS: u16 = 10_000;
 pub const MAX_PAGE_SCRIPT_BYTES: usize = 64 * 1024;
 pub const MAX_PAGE_SCRIPT_RESULT_BYTES: usize = 1024 * 1024;
 pub const MAX_PDF_COPY_BYTES: usize = 64 * 1024;
@@ -625,6 +639,9 @@ pub enum RendererStatus {
     /// Adds page zoom, force reload and script evaluation.
     PageSlotsControls,
     PageSlotsPdfControls,
+    /// Adds the whole mouse and the state a page shows outside its picture.
+    PageEvents,
+    PagePdfEvents,
 }
 
 impl RendererStatus {
@@ -645,6 +662,8 @@ impl RendererStatus {
             Self::PageSlotsPdfReload => 13,
             Self::PageSlotsControls => 14,
             Self::PageSlotsPdfControls => 15,
+            Self::PageEvents => 16,
+            Self::PagePdfEvents => 17,
         }
     }
 
@@ -665,6 +684,8 @@ impl RendererStatus {
             13 => Some(Self::PageSlotsPdfReload),
             14 => Some(Self::PageSlotsControls),
             15 => Some(Self::PageSlotsPdfControls),
+            16 => Some(Self::PageEvents),
+            17 => Some(Self::PagePdfEvents),
             _ => None,
         }
     }
@@ -689,6 +710,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -707,6 +730,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -724,6 +749,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -740,6 +767,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -755,6 +784,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -769,6 +800,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -779,6 +812,7 @@ impl RendererStatus {
                 | Self::PageSlotsPdf
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsPdfControls
+                | Self::PagePdfEvents
         )
     }
 
@@ -791,6 +825,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -801,6 +837,8 @@ impl RendererStatus {
                 | Self::PageSlotsPdfReload
                 | Self::PageSlotsControls
                 | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
         )
     }
 
@@ -808,7 +846,19 @@ impl RendererStatus {
     /// `CAPTURE_PAGE`, `POINTER_PAGE`, `PAGE_CONTROL`, `ANSWER_PAGE_DIALOG`
     /// and `ANSWER_PAGE_FILES`.
     pub fn supports_page_controls(self) -> bool {
-        matches!(self, Self::PageSlotsControls | Self::PageSlotsPdfControls)
+        matches!(
+            self,
+            Self::PageSlotsControls
+                | Self::PageSlotsPdfControls
+                | Self::PageEvents
+                | Self::PagePdfEvents
+        )
+    }
+
+    /// `MOUSE_PAGE`, `PAGE_STATE`, `ANSWER_PAGE_REQUEST`,
+    /// `TAKE_OPENED_PAGE` and `STOP_PAGE`.
+    pub fn supports_page_events(self) -> bool {
+        matches!(self, Self::PageEvents | Self::PagePdfEvents)
     }
 }
 
@@ -822,7 +872,7 @@ pub fn page_zoom_millis(factor: f64) -> Option<u16> {
 
 /// Decodes a `SET_PAGE_ZOOM` value into Servo's page zoom factor.
 pub fn page_zoom_factor(millis: u16) -> Option<f32> {
-    (MIN_PAGE_ZOOM_MILLIS..=MAX_PAGE_ZOOM_MILLIS)
+    (MIN_PAGE_SCALE_MILLIS..=MAX_PAGE_SCALE_MILLIS)
         .contains(&millis)
         .then(|| f32::from(millis) / 1000.0)
 }
@@ -904,19 +954,22 @@ mod tests {
             (13, RendererStatus::PageSlotsPdfReload),
             (14, RendererStatus::PageSlotsControls),
             (15, RendererStatus::PageSlotsPdfControls),
+            (16, RendererStatus::PageEvents),
+            (17, RendererStatus::PagePdfEvents),
         ] {
             assert_eq!(status.encode(), byte);
             assert_eq!(RendererStatus::decode(byte), Some(status));
             assert_eq!(status.supports_page_slots(), byte >= 10);
             assert_eq!(status.supports_page_reload(), byte >= 12);
             assert_eq!(status.supports_page_controls(), byte >= 14);
+            assert_eq!(status.supports_page_events(), byte >= 16);
             assert_eq!(
                 status.supports_pdf_frames(),
-                [9, 11, 13, 15].contains(&byte)
+                [9, 11, 13, 15, 17].contains(&byte)
             );
         }
         assert_eq!(RendererStatus::decode(0), None);
-        assert_eq!(RendererStatus::decode(16), None);
+        assert_eq!(RendererStatus::decode(18), None);
         assert_eq!(
             [
                 SET_PAGE_ZOOM,
@@ -926,9 +979,14 @@ mod tests {
                 POINTER_PAGE,
                 PAGE_CONTROL,
                 ANSWER_PAGE_DIALOG,
-                ANSWER_PAGE_FILES
+                ANSWER_PAGE_FILES,
+                MOUSE_PAGE,
+                PAGE_STATE,
+                ANSWER_PAGE_REQUEST,
+                TAKE_OPENED_PAGE,
+                STOP_PAGE
             ],
-            [29, 30, 31, 32, 33, 34, 35, 36]
+            [29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42]
         );
     }
 
@@ -942,8 +1000,8 @@ mod tests {
         assert_eq!(page_zoom_millis(5.1), None);
         assert_eq!(page_zoom_millis(f64::NAN), None);
         assert_eq!(page_zoom_factor(1500), Some(1.5));
-        assert_eq!(page_zoom_factor(249), None);
-        assert_eq!(page_zoom_factor(5001), None);
+        assert_eq!(page_zoom_factor(99), None);
+        assert_eq!(page_zoom_factor(10_001), None);
     }
 
     #[test]
@@ -955,6 +1013,8 @@ mod tests {
             RendererStatus::PageSlotsPdfReload,
             RendererStatus::PageSlotsControls,
             RendererStatus::PageSlotsPdfControls,
+            RendererStatus::PageEvents,
+            RendererStatus::PagePdfEvents,
         ] {
             assert!(status.supports_page_updates());
             assert!(status.supports_page_scroll());

@@ -29,6 +29,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - `cate browser snapshot` in the Rust desktop reads pages with unnamed sections. Before, it failed with too much recursion.
 - On macOS the process that draws websites in the Rust desktop's Browser is confined: it cannot read files of this Mac outside of its own profile, start programs or open connections of its own.
 - Settings > Browser in the Rust desktop has the proxy setting: HTTP and HTTPS proxies with or without a login, SOCKS proxies, proxy scripts and a bypass list. Without one the Browser follows the proxy of the system. Workspaces on other machines take HTTP proxies only.
+- The address field of the Rust desktop's Browser searches with the chosen search engine and opens addresses such as `myhost:8080`. It says so when it cannot open an address. While a page loads, its button stops the load and the page shows what has arrived. A failed page names the reason, and a page that hangs or crashed loads again.
+- Links with a target, `window.open`, Command-click and middle click open a tab in the same Browser of the Rust desktop. The opened page keeps its opener and can close itself. A page opens one only right after a click or key in it.
+- Pages in the Rust desktop's Browser can ask: alert, confirm and prompt appear over the page, dropdowns, colors and dates as a menu, and files with the Mac's file panel. Only the page waits. A page opens a menu or the file panel only right after a click or key in it.
+- Pages in the Rust desktop's Browser get the whole mouse: hover, right and middle click, clicks with Command, Shift, Option and Control, double and triple click, and dragging to select text or move a slider. The pointer takes the shape the page asks for.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.
 - The Rust desktop shows a wallpaper behind the canvas: choose Headland, Mesa, Delta, Tarn, Hillside or an own image in Settings > Appearance. Of an own image Cate keeps a private copy. The picture stays still while the canvas pans and zooms, and all windows share one decoded copy.
@@ -393,6 +397,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- A page with an alert or an invalid form field no longer ends the page host of the Rust desktop's Browser, and page text cannot reach the host's private stream. A page that loads slowly no longer holds up the other pages.
+- Pages in the Rust desktop's Browser are laid out in the size Electron gives them and drawn at the display's full resolution. Before, text was tiny on a Retina display, and the Mobile and Desktop sizes were blurred. They keep their layout while the canvas zooms, and their picture while a panel is resized.
+- Animations in the Rust desktop's Browser are drawn as fast as the page draws them, instead of 15 times a second.
+- A quick drag in a page of the Rust desktop's Browser starts where the button went down.
 - The Rust desktop's Browser no longer crashes now and then when it opens the first page.
 - Markdown previews and pictures fill their pane in the Rust desktop's Files panel again. Before, a Markdown file opened to an empty pane.
 - Typing in a detached Editor of the Rust desktop keeps every letter while the main window is empty. Before, the main window's "Open a surface" list took its shortcut letters and opened panels.

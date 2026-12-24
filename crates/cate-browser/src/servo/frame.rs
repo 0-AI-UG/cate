@@ -11,7 +11,7 @@ use super::pdf_route::PdfRoute;
 use super::{PageFrameMode, PageFrameOutcome};
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
 use cate_protocol::browser_host::{
-    PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress,
+    PageClickRequest, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageLoad,
     PageScrollRequest, ProbeFrameStatus, valid_page_navigation_url, valid_page_title,
 };
 use dpi::PhysicalSize;
@@ -46,6 +46,18 @@ mod pdf_interaction;
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
 #[path = "frame/embedder_controls.rs"]
 mod embedder_controls;
+
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/opened_pages.rs"]
+mod opened_pages;
+
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/page_events.rs"]
+mod page_events;
+
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/page_load.rs"]
+mod page_load;
 
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
 #[path = "frame/key_press.rs"]
@@ -98,13 +110,43 @@ struct FrameReady {
     traversal: Cell<Option<TraversalId>>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     controls: std::cell::RefCell<embedder_controls::PageControls>,
+    /// The last mouse button event the page has not handled yet.
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    button: Cell<Option<InputEventId>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    environment: std::cell::OnceCell<std::rc::Weak<RenderEnvironment>>,
+    /// When the page last got a click or key.
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    acted: Cell<Option<Instant>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    opened: std::cell::RefCell<Vec<opened_pages::Opened>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    closed: Cell<bool>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    crashed: Cell<bool>,
+    /// The load status has changed since the last request.
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    progressed: Cell<bool>,
 }
 
 impl FrameReady {
     fn build_view(
-        servo: &Servo,
+        environment: &Rc<RenderEnvironment>,
         rendering: Rc<SoftwareRenderingContext>,
         url: Url,
+        ready: Self,
+    ) -> (WebView, Rc<Self>) {
+        let builder = WebViewBuilder::new(&environment.servo, rendering).url(url);
+        Self::finish_view(environment, builder, ready)
+    }
+
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "servo-page-routing")),
+        expect(unused_variables)
+    )]
+    fn finish_view(
+        environment: &Rc<RenderEnvironment>,
+        builder: WebViewBuilder,
         ready: Self,
     ) -> (WebView, Rc<Self>) {
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -113,16 +155,17 @@ impl FrameReady {
                 .pdf
                 .as_ref()
                 .map(|_| Rc::new(pdf_interaction::PdfInteraction::default())),
+            environment: Rc::downgrade(environment).into(),
             ..ready
         };
         let ready = Rc::new(ready);
-        let builder = WebViewBuilder::new(servo, rendering)
-            .url(url)
-            .delegate(ready.clone());
+        let builder = builder.delegate(ready.clone());
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
         let builder = match &ready.pdf_interaction {
             Some(interaction) => builder.clipboard_delegate(interaction.clone()),
-            None => builder.clipboard_delegate(ready.clipboard.clone()),
+            None => builder
+                .clipboard_delegate(ready.clipboard.clone())
+                .user_content_manager(environment.links.clone()),
         };
         (builder.build(), ready)
     }
@@ -194,6 +237,9 @@ impl WebViewDelegate for FrameReady {
         result: servo::InputEventResult,
     ) {
         self.clipboard.input_handled(event, result);
+        if self.button.get() == Some(event) {
+            self.button.set(None);
+        }
         if let Some(interaction) = &self.pdf_interaction {
             interaction.input_handled(event);
         }
@@ -210,12 +256,28 @@ impl WebViewDelegate for FrameReady {
 
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
+        self.progressed.set(true);
         if status == LoadStatus::Started {
             self.clear_routed_repaint();
             self.load_started.set(true);
             self.controls.borrow_mut().clear();
             self.clipboard.page_left();
         }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn request_create_new(&self, opener: WebView, request: servo::CreateNewWebViewRequest) {
+        self.open_new(&opener, request);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn notify_crashed(&self, _: WebView, _: String, _: Option<String>) {
+        self.crashed.set(true);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn notify_closed(&self, _: WebView) {
+        self.closed.set(true);
     }
 
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -314,7 +376,7 @@ fn evaluate_script(renderer: &LoopbackRenderer, script: &str) -> Result<String, 
                 .map_err(|_| ProbeFrameStatus::Unavailable);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if remaining.is_zero() || renderer.ready.controls.borrow().holds_script() {
             return Err(ProbeFrameStatus::Busy);
         }
         let _ = renderer
@@ -501,6 +563,16 @@ pub(super) struct LivePage {
     previous_url: Option<Url>,
     // Servo keeps page zoom per WebView; a replaced view gets it again.
     zoom: Option<f32>,
+    /// Another page opened this one, and it loads already.
+    arrived: bool,
+    /// Why there is no page to show, until the next load.
+    halted: Option<PageLoad>,
+    /// Why the page that is there is Servo's error page.
+    failure: Option<String>,
+    answering: Option<page_load::Answering>,
+    /// The load asked for has not begun its document.
+    awaits_start: bool,
+    woken: Option<Instant>,
 }
 
 #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
@@ -513,7 +585,7 @@ impl LivePage {
             && self.published
             && self.offered.is_none()
             && renderer.ready.pdf.is_none()
-            && renderer.view.load_status() == LoadStatus::Complete
+            && renderer.arrived()
             && renderer.view.url().as_ref() == Some(url))
         .then(|| PageHistoryState {
             back: renderer.view.can_go_back(),
@@ -663,6 +735,7 @@ impl LivePage {
             Ok(target) => target,
             Err(status) => return status,
         };
+        renderer.hold(&renderer.view, Modifiers::empty());
         // Servo takes positive wheel deltas toward the top and left.
         let delta = WheelDelta {
             x: -f64::from(request.delta_x),
@@ -684,6 +757,7 @@ impl LivePage {
         if !self.published {
             return ProbeFrameStatus::Unavailable;
         }
+        renderer.ready.acted.set(Some(Instant::now()));
         for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
             renderer
                 .view
@@ -711,11 +785,12 @@ impl LivePage {
         }
         if !self.published
             || renderer.ready.load_started.get()
-            || renderer.view.load_status() != LoadStatus::Complete
+            || !renderer.arrived()
             || actual.is_none()
         {
             return Err(ProbeFrameStatus::Unavailable);
         }
+        renderer.ready.acted.set(Some(Instant::now()));
         Ok(renderer)
     }
 
@@ -727,6 +802,12 @@ impl LivePage {
         let renderer = self.key_target(navigation)?;
         if renderer.ready.pdf.is_some() {
             return Err(ProbeFrameStatus::Unavailable);
+        }
+        if press.edit_command().is_none() {
+            // Servo takes the modifiers of every key event as held from then on.
+            renderer
+                .modifiers
+                .set(page_events::modifiers(press.modifiers));
         }
         renderer
             .ready
@@ -753,6 +834,7 @@ impl LivePage {
             PageKey::Home => (Key::Named(NamedKey::Home), Code::Home),
             PageKey::End => (Key::Named(NamedKey::End), Code::End),
         };
+        renderer.modifiers.set(Modifiers::empty());
         for state in [KeyState::Down, KeyState::Up] {
             renderer.view.notify_input_event(InputEvent::Keyboard(
                 KeyboardEvent::new_without_event(
@@ -774,30 +856,39 @@ impl LivePage {
         requested_navigation: u64,
         bypass_cache: bool,
     ) -> ProbeFrameStatus {
-        let (Some(renderer), Some((navigation, url, _))) = (&self.renderer, &self.request) else {
+        let Some((navigation, url, _)) = &self.request else {
             return ProbeFrameStatus::Unavailable;
         };
         if requested_navigation != *navigation {
             return ProbeFrameStatus::Stale;
         }
-        renderer.servo.spin_event_loop();
-        let actual = renderer.view.url();
-        if actual.as_ref().is_some_and(|actual| actual != url) || self.offered.is_some() {
-            return ProbeFrameStatus::Stale;
+        if let Some(renderer) = &self.renderer {
+            renderer.servo.spin_event_loop();
+            if renderer.ready.pdf.is_some() {
+                return ProbeFrameStatus::Unavailable;
+            }
         }
-        if !self.published
-            || renderer.ready.pdf.is_some()
-            || renderer.ready.load_started.get()
-            || renderer.view.load_status() != LoadStatus::Complete
-            || actual.is_none()
-        {
-            return ProbeFrameStatus::Unavailable;
+        self.failure = None;
+        let Some(renderer) = self
+            .renderer
+            .as_ref()
+            .filter(|renderer| !renderer.ready.crashed.get())
+        else {
+            // The next frame opens the page anew.
+            self.halt(PageLoad::Loading);
+            self.halted = None;
+            self.request = None;
+            return ProbeFrameStatus::Ok;
+        };
+        let actual = renderer.view.url();
+        let there = actual.as_ref() == Some(url);
+        if !there && (actual.is_some() && self.previous_url.is_none() || self.offered.is_some()) {
+            return ProbeFrameStatus::Stale;
         }
 
         // Servo marks the existing WebView as loading synchronously. Discard
         // the previous paint before reusing the same admitted navigation.
         renderer.ready.clear_routed_repaint();
-        renderer.ready.load_started.set(true);
         self.published = false;
         self.painted = false;
         if bypass_cache {
@@ -805,11 +896,23 @@ impl LivePage {
             // in memory and private to this workspace's host.
             renderer.servo.network_manager().clear_cache();
         }
-        renderer.view.reload();
+        if there {
+            renderer.ready.load_started.set(true);
+            renderer.view.reload();
+        } else {
+            let url = url.clone();
+            self.load_next(&url);
+        }
+        self.expect_answer();
         ProbeFrameStatus::Ok
     }
 
-    /// Lays the page out again at `zoom` CSS pixels per device pixel, so
+    /// The next frame is laid out at this scale from the start.
+    pub(super) fn zoom_next_frame(&mut self, zoom: f32) {
+        self.zoom = Some(zoom);
+    }
+
+    /// Lays the page out again at `zoom` device pixels per CSS pixel, so
     /// zoomed pages are rasterized at the frame's resolution.
     pub(super) fn set_zoom(&mut self, requested_navigation: u64, zoom: f32) -> ProbeFrameStatus {
         let (Some(renderer), Some((navigation, _, _))) = (&self.renderer, &self.request) else {
@@ -848,7 +951,7 @@ impl LivePage {
         if !self.published
             || renderer.ready.pdf.is_some()
             || renderer.ready.load_started.get()
-            || renderer.view.load_status() != LoadStatus::Complete
+            || !renderer.settled()
             || actual.is_none()
         {
             return Err(ProbeFrameStatus::Unavailable);
@@ -937,6 +1040,32 @@ impl LivePage {
         )?;
         let size = PhysicalSize::new(u32::from(request.width), u32::from(request.height));
         let key = (request.navigation, url.clone(), size);
+        if self.halted.is_some() {
+            if mode == PageFrameMode::Adopt {
+                return Ok(PageFrameOutcome::Stale);
+            }
+            if self
+                .request
+                .as_ref()
+                .is_some_and(|last| (last.0, &last.1) == (key.0, &key.1))
+            {
+                self.request = Some(key);
+                return Ok(PageFrameOutcome::Unchanged);
+            }
+            self.halted = None;
+        }
+        match self.hung() {
+            Some(page_load::Hung::Stop) => {
+                self.halt(PageLoad::Stopped);
+                return Ok(PageFrameOutcome::Unchanged);
+            }
+            Some(page_load::Hung::Start) => {
+                self.halt(PageLoad::Loading);
+                self.halted = None;
+                self.request = None;
+            }
+            None => {}
+        }
         if mode == PageFrameMode::Adopt {
             let (Some(renderer), Some((generation, _, current_size))) =
                 (&mut self.renderer, &mut self.request)
@@ -949,9 +1078,7 @@ impl LivePage {
                 return Ok(PageFrameOutcome::Stale);
             }
             renderer.servo.spin_event_loop();
-            if renderer.view.load_status() != LoadStatus::Complete
-                || renderer.view.url().as_ref() != Some(url)
-            {
+            if !renderer.arrived() || renderer.view.url().as_ref() != Some(url) {
                 return Ok(PageFrameOutcome::Stale);
             }
             if *current_size != size {
@@ -965,8 +1092,13 @@ impl LivePage {
             self.title_reported = None;
             self.published = false;
             self.painted = false;
+            self.failure = None;
+            let arrived = std::mem::take(&mut self.arrived);
+            let (mut asks, mut loads) = (false, false);
             if let Some(renderer) = &mut self.renderer {
-                renderer.ready.clear_routed_repaint();
+                if !arrived {
+                    renderer.ready.clear_routed_repaint();
+                }
                 if renderer.rendering.size() != size {
                     renderer.view.resize(size);
                 }
@@ -974,10 +1106,18 @@ impl LivePage {
                     .request
                     .as_ref()
                     .is_none_or(|last| (last.0, &last.1) != (key.0, &key.1))
+                    && !arrived
                 {
+                    // Servo drops a load while another one has not arrived.
+                    let pending =
+                        self.previous_url.is_some() || self.awaits_start || !renderer.arrived();
                     self.offered = None;
+                    self.awaits_start = false;
                     renderer.ready.traversal.set(None);
+                    // Its dialog would keep the page from being left.
+                    renderer.ready.controls.borrow_mut().clear();
                     if pdf.is_none()
+                        && !pending
                         && renderer.ready.pdf.is_none()
                         && url.scheme() != "about"
                         && let Some(previous) = renderer.view.url()
@@ -986,9 +1126,9 @@ impl LivePage {
                         if &previous == url {
                             renderer.view.reload();
                         } else {
-                            self.previous_url = Some(previous);
-                            renderer.view.load(url.clone());
+                            loads = true;
                         }
+                        asks = true;
                     } else {
                         self.previous_url = None;
                         renderer.open_view(url.clone(), pdf)?;
@@ -1004,6 +1144,12 @@ impl LivePage {
                     },
                 )?);
             }
+            if loads {
+                self.load_next(url);
+            }
+            if asks {
+                self.expect_answer();
+            }
             self.request = Some(key.clone());
         }
         let renderer = self.renderer.as_mut().expect("a request has a renderer");
@@ -1013,11 +1159,16 @@ impl LivePage {
         {
             renderer.view.set_page_zoom(zoom);
         }
+        // A page that loads or stands still must not hold up the others.
+        let returns = mode == PageFrameMode::Changed && self.published
+            || mode != PageFrameMode::Adopt && renderer.ready.pdf.is_none();
         let deadline = Instant::now()
-            + if self.published {
-                Duration::from_millis(30)
-            } else {
+            + if !returns {
                 DEADLINE
+            } else if environment.view_count.get() > 1 {
+                Duration::from_millis(4)
+            } else {
+                Duration::from_millis(30)
             };
         loop {
             renderer.servo.spin_event_loop();
@@ -1027,6 +1178,8 @@ impl LivePage {
                 self.published = false;
                 self.painted = false;
                 self.previous_url = None;
+                self.awaits_start = false;
+                self.failure = None;
             }
             let actual = renderer.view.url();
             if self
@@ -1036,18 +1189,29 @@ impl LivePage {
             {
                 self.previous_url = None;
             }
+            if renderer.view.load_status() == LoadStatus::HeadParsed {
+                renderer.wake(&mut self.woken);
+            }
+            // Servo starts no document that it announces for its error page.
+            if renderer.ready.progressed.get() && actual.as_ref() == Some(url) {
+                self.awaits_start = false;
+            }
             let traversal = renderer.ready.traversal.take();
-            let complete = self.previous_url.is_none()
+            // A page shows from its first part on.
+            let committed = self.previous_url.is_none()
+                && !self.awaits_start
                 && traversal.is_none()
-                && renderer.view.load_status() == LoadStatus::Complete;
+                && renderer.arrived();
+            let complete = committed && renderer.settled();
             renderer.ready.traversal.set(traversal);
-            let at_requested_url = complete && actual.as_ref() == Some(url);
+            let at_requested_url = committed && actual.as_ref() == Some(url);
             if mode == PageFrameMode::Adopt && !at_requested_url {
                 return Ok(PageFrameOutcome::Stale);
             }
-            let (ready, repaint_at_commit) = renderer
-                .ready
-                .take_routed_repaint(actual.as_ref(), complete && actual.is_some());
+            let (ready, repaint_at_commit) = renderer.ready.take_routed_repaint(
+                actual.as_ref(),
+                actual.is_some() && (complete || committed && !self.published),
+            );
             if repaint_at_commit {
                 // Load completion can precede the compositor's display list.
                 // Use Servo's screenshot fence to request a real frame once
@@ -1060,17 +1224,17 @@ impl LivePage {
                     .view
                     .take_screenshot(Some(pixel.to_f32().into()), |_| {});
             }
-            if complete
+            if committed
                 && let Some(actual) = actual
                 && &actual != url
             {
                 self.published = false;
                 self.offered = None;
                 if !valid_page_navigation_url(actual.as_str()) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "unsupported committed page URL",
+                    self.halt(PageLoad::Failed(
+                        "This page went to an address that Cate cannot open.".into(),
                     ));
+                    return Ok(PageFrameOutcome::Unchanged);
                 }
                 if ready || self.painted {
                     renderer.view.paint();
@@ -1082,10 +1246,20 @@ impl LivePage {
             if at_requested_url && mode != PageFrameMode::Adopt {
                 self.offered = None;
             }
+            if complete
+                && at_requested_url
+                && cfg!(feature = "servo-main-resource-outcome")
+                && renderer.view.main_resource_load_outcome(url) == Some(false)
+            {
+                self.published = false;
+                self.explain_failure();
+                return Ok(PageFrameOutcome::Unchanged);
+            }
             let new_frame = ready && at_requested_url;
             // The Constellation load outcome can arrive after the first paint.
             // Publish its receipt even if the backing pixels have not changed.
             let loaded = cfg!(feature = "servo-main-resource-outcome")
+                && complete
                 && at_requested_url
                 && renderer.view.main_resource_load_outcome(url) == Some(true);
             let title = if loaded {
@@ -1135,7 +1309,7 @@ impl LivePage {
                 .events
                 .recv_timeout(remaining.min(Duration::from_millis(50)));
         }
-        if self.published && mode == PageFrameMode::Changed {
+        if returns {
             return Ok(PageFrameOutcome::Unchanged);
         }
         Err(io::Error::new(
@@ -1159,6 +1333,11 @@ pub(super) struct RenderEnvironment {
     private_view: Rc<Cell<bool>>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     view_count: Cell<usize>,
+    /// The modifier keys Servo has as held.
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    modifiers: Cell<Modifiers>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    links: Rc<servo::UserContentManager>,
 }
 
 impl RenderEnvironment {
@@ -1198,6 +1377,13 @@ impl RenderEnvironment {
             servo.set_delegate(Rc::new(PrivateOriginFallback(active.clone())));
             active
         };
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        let links = {
+            let links = servo::UserContentManager::new(&servo);
+            let script = servo::UserScript::new(opened_pages::LINKS.into(), None);
+            links.add_script(Rc::new(script));
+            Rc::new(links)
+        };
         Rc::new(Self {
             servo,
             events,
@@ -1205,6 +1391,10 @@ impl RenderEnvironment {
             private_view,
             #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
             view_count: Cell::new(0),
+            #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+            modifiers: Cell::new(Modifiers::empty()),
+            #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+            links,
         })
     }
 
@@ -1264,7 +1454,7 @@ impl RenderEnvironment {
         };
         let rendering =
             Rc::new(SoftwareRenderingContext::new(size).expect("create Servo software surface"));
-        let (view, ready) = FrameReady::build_view(&self.servo, rendering.clone(), url, ready);
+        let (view, ready) = FrameReady::build_view(self, rendering.clone(), url, ready);
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
         {
             self.view_count.set(self.view_count.get() + 1);
@@ -1279,7 +1469,7 @@ impl RenderEnvironment {
     }
 }
 
-struct LoopbackRenderer {
+pub(super) struct LoopbackRenderer {
     view: WebView,
     rendering: Rc<SoftwareRenderingContext>,
     ready: Rc<FrameReady>,
@@ -1319,7 +1509,7 @@ impl LoopbackRenderer {
             ..FrameReady::default()
         };
         (self.view, self.ready) =
-            FrameReady::build_view(&self.servo, self.rendering.clone(), url, ready);
+            FrameReady::build_view(&self.environment, self.rendering.clone(), url, ready);
         self.finish_private_transition(private);
         Ok(())
     }

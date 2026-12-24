@@ -2,6 +2,7 @@
 //! them with `say(...)`, which the site hears as a request.
 
 use std::{
+    collections::BTreeSet,
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{Arc, Mutex},
@@ -25,16 +26,18 @@ pub(super) struct Site {
 }
 
 impl Site {
-    /// Serves these paths. Each page gets the script above.
+    /// Serves these paths. Each page gets the script above. A page that starts
+    /// with `!` misbehaves on its first visit, see `trouble`.
     pub(super) fn serve(pages: &'static [(&'static str, &'static str)]) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&heard);
+        let visited = Arc::new(Mutex::new(BTreeSet::new()));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let log = Arc::clone(&log);
-                std::thread::spawn(move || answer(stream, pages, &log));
+                let (log, visited) = (Arc::clone(&log), Arc::clone(&visited));
+                std::thread::spawn(move || answer(stream, pages, &log, &visited));
             }
         });
         Self { address, heard }
@@ -50,7 +53,38 @@ impl Site {
     }
 }
 
-fn answer(mut stream: TcpStream, pages: &[(&str, &str)], heard: &Mutex<Vec<String>>) {
+/// `hold` never answers, `part` sends the page and never ends, `drop` closes
+/// the connection and `circle` always sends the page to itself.
+fn misbehave(mut stream: TcpStream, path: &str, trouble: &str, page: &str) {
+    let answer = match trouble {
+        "hold" => String::new(),
+        "part" => format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n\
+             <!doctype html>{SCRIPT}{page}{}",
+            // Servo reads this much before it shows anything.
+            " ".repeat(2000)
+        ),
+        "circle" => format!(
+            "HTTP/1.1 302 Found\r\nLocation: {path}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        ),
+        "drop" => return,
+        _ => panic!("no trouble named {trouble}"),
+    };
+    let _ = stream.write_all(answer.as_bytes());
+    if matches!(trouble, "hold" | "part") {
+        // Until the browser gives up.
+        let _ = stream.set_read_timeout(None);
+        let _ = stream.read(&mut [0]);
+    }
+}
+
+fn answer(
+    mut stream: TcpStream,
+    pages: &[(&str, &str)],
+    heard: &Mutex<Vec<String>>,
+    visited: &Mutex<BTreeSet<String>>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut request = Vec::new();
     let mut part = [0; 4096];
@@ -70,7 +104,21 @@ fn answer(mut stream: TcpStream, pages: &[(&str, &str)], heard: &Mutex<Vec<Strin
         .strip_prefix("/say/")
         .map_or_else(|| format!("get {path}"), decode);
     let page = pages.iter().find(|(name, _)| *name == path);
+    let first = visited.lock().unwrap().insert(path.to_owned());
     heard.lock().unwrap().push(line);
+    let page = match page {
+        Some((name, page)) => match page.strip_prefix('!') {
+            Some(page) => {
+                let (trouble, page) = page.split_once(' ').unwrap();
+                if first || trouble == "circle" {
+                    return misbehave(stream, name, trouble, page);
+                }
+                Some((name, page))
+            }
+            None => Some((name, *page)),
+        },
+        None => None,
+    };
     let (status, body) = match page {
         Some((_, page)) => ("200 OK", format!("<!doctype html>{SCRIPT}{page}")),
         None if path.starts_with("/say/") => ("200 OK", String::new()),

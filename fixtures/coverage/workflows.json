@@ -15301,8 +15301,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
-          "test": "typed_single_label_hosts_with_explicit_ports_resolve_as_destinations",
-          "gap": "browser-address-single-label-host-port"
+          "test": "typed_single_label_hosts_with_explicit_ports_resolve_as_destinations"
         },
         {
           "source": {
@@ -15310,8 +15309,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
-          "test": "browser_address_input_resolves_a_search_phrase_through_a_search_provider",
-          "gap": "browser-address-resolution-search"
+          "test": "words_go_to_the_search_engine_of_the_workspace"
         },
         {
           "source": {

@@ -99,11 +99,11 @@ fn run(
             && servo_host::supports_document_titles()
             && pdf_stage.is_some()
         {
-            RendererStatus::PageSlotsPdfControls
+            RendererStatus::PagePdfEvents
         } else if matches!(surfaces, SurfaceMode::Pages(_))
             && servo_host::supports_document_titles()
         {
-            RendererStatus::PageSlotsControls
+            RendererStatus::PageEvents
         } else if matches!(surfaces, SurfaceMode::Pages(_)) {
             RendererStatus::PageKeyboard
         } else {
@@ -169,6 +169,39 @@ fn run(
     )
 }
 
+/// The descriptor of the launcher's stream once standard output is free.
+const STREAM: &str = "CATE_BROWSER_HOST_STREAM";
+
+/// The launcher's stream, out of the reach of pages. Servo prints to standard
+/// output, with text of a page for `alert()` or an invalid form field. So the
+/// host starts itself again with its error output in that place.
+#[cfg(unix)]
+fn private_stream() -> io::Result<std::fs::File> {
+    use rustix::io::{FdFlags, fcntl_setfd};
+    use std::os::{
+        fd::{AsFd, AsRawFd},
+        unix::process::CommandExt,
+    };
+
+    if let Some(stream) = env::var_os(STREAM) {
+        let stream: u32 = stream
+            .to_str()
+            .and_then(|stream| stream.parse().ok())
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        return std::fs::File::options()
+            .write(true)
+            .open(format!("/dev/fd/{stream}"));
+    }
+    let stream = io::stdout().as_fd().try_clone_to_owned()?;
+    fcntl_setfd(&stream, FdFlags::empty())?;
+    let log = io::stderr().as_fd().try_clone_to_owned()?;
+    Err(std::process::Command::new(env::current_exe()?)
+        .args(env::args_os().skip(1))
+        .env(STREAM, stream.as_raw_fd().to_string())
+        .stdout(log)
+        .exec())
+}
+
 #[cfg(unix)]
 fn lock_profile(path: &Path) -> io::Result<cate_foundation::PrivateFileLock> {
     use cate_foundation::{FileLockMode, PrivateFileLock, retry_file_lock};
@@ -199,7 +232,8 @@ fn main() -> ExitCode {
         };
     }
     let (input, output) = (io::stdin(), io::stdout());
-    if input.is_terminal() || output.is_terminal() {
+    let moved = env::var_os(STREAM).is_some();
+    if input.is_terminal() || !moved && output.is_terminal() {
         eprintln!("cate-browser-host: private launcher pipes are required");
         return ExitCode::FAILURE;
     }
@@ -261,9 +295,23 @@ fn main() -> ExitCode {
         }
         *destination = stage;
     }
+    #[cfg(unix)]
+    let output: Box<dyn Write> = if matches!(surfaces, SurfaceMode::Pages(_)) {
+        match private_stream() {
+            Ok(stream) => Box::new(io::LineWriter::new(stream)),
+            Err(error) => {
+                eprintln!("cate-browser-host: the private stream: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        Box::new(output.lock())
+    };
+    #[cfg(not(unix))]
+    let output = output.lock();
     match run(
         input.lock(),
-        output.lock(),
+        output,
         Path::new(&profile),
         pdf_stage.as_deref().map(Path::new),
         diagrams.as_deref().map(Path::new),

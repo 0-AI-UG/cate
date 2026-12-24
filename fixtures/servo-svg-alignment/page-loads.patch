@@ -1,0 +1,74 @@
+--- a/servo-script-0.8.0/dom/document/document.rs
++++ b/servo-script-0.8.0/dom/document/document.rs
+@@ -3340,6 +3340,11 @@
+         if !self.is_fully_active() {
+             return false;
+         }
++        // A page whose `load` event is late shows what it has, also when no
++        // more of it arrives.
++        if self.window().reflow_timer_expired() {
++            return true;
++        }
+         if !self.window().layout_blocked() &&
+             (!self.restyle_reason(no_gc).is_empty() ||
+                 self.window().layout().needs_new_display_list() ||
+--- a/servo-script-0.8.0/dom/window/window.rs
++++ b/servo-script-0.8.0/dom/window/window.rs
+@@ -2962,13 +2962,17 @@
+     pub(crate) fn reflow_if_reflow_timer_expired(&self, cx: &mut JSContext) {
+         // Only trigger a long parsing time reflow if we are in the first parse of `<body>`
+         // and it started more than `INITIAL_REFLOW_DELAY` ago.
+-        if !matches!(
+-            self.layout_blocker.get(),
+-            LayoutBlocker::Parsing(instant) if instant + INITIAL_REFLOW_DELAY < Instant::now()
+-        ) {
++        if !self.reflow_timer_expired() {
+             return;
+         }
+         self.allow_layout_if_necessary(cx);
++    }
++
++    pub(crate) fn reflow_timer_expired(&self) -> bool {
++        matches!(
++            self.layout_blocker.get(),
++            LayoutBlocker::Parsing(instant) if instant + INITIAL_REFLOW_DELAY < Instant::now()
++        )
+     }
+ 
+     /// Block layout for this `Window` until parsing is done. If parsing takes a long time,
+--- a/servo-script-0.8.0/event_loop/script_thread.rs
++++ b/servo-script-0.8.0/event_loop/script_thread.rs
+@@ -1162,6 +1162,8 @@
+                 continue;
+             }
+ 
++            document.window().reflow_if_reflow_timer_expired(cx);
++
+             // Clear this as early as possible so that any callbacks that
+             // trigger new reasons for updating the rendering don't get lost.
+             document.clear_rendering_update_reasons();
+--- a/servo-net-0.8.0/resource_thread.rs
++++ b/servo-net-0.8.0/resource_thread.rs
+@@ -946,6 +946,7 @@
+                     let mut fetch_params = FetchParams::new(request, timing);
+                     let mut request_body_stream_closer =
+                         AutoRequestBodyStreamCloser::new(fetch_params.request.body.as_ref());
++                    let addresses = fetch_params.request.url_list.len();
+                     let response = http_redirect_fetch(
+                         &mut fetch_params,
+                         response,
+@@ -955,6 +956,14 @@
+                         &context,
+                     )
+                     .await;
++                    // A redirect that is refused, such as the 21st, never becomes a
++                    // fetch that reports its end, and the page waited for ever.
++                    if response.is_network_error() &&
++                        fetch_params.request.url_list.len() == addresses
++                    {
++                        sender.process_response(&fetch_params.request, &response);
++                        sender.process_response_eof(&fetch_params.request, &response);
++                    }
+                     if transfers_request_body_stream_to_later_manual_redirect(
+                         &fetch_params.request,
+                         &response,

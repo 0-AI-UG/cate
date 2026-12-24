@@ -121,6 +121,10 @@ pub enum DriverRequest {
         x: f64,
         y: f64,
     },
+    /// The pointer shape the window asks for.
+    Cursor {
+        window: isize,
+    },
     /// The areas, shadows and lines drawn in the window.
     Shapes {
         window: isize,
@@ -219,6 +223,7 @@ pub enum DriverReply {
     Pictures(Vec<DrawnPicture>),
     /// The page's picture and the color as `#rrggbb`; none without a page.
     Page(Option<(DrawnPicture, String)>),
+    Cursor(String),
     Shapes(Vec<DrawnShape>),
     /// The PNG follows as one raw frame.
     Image,
@@ -427,6 +432,13 @@ impl DriverClient {
     pub fn page_image(&mut self, window: isize, (x, y): (f64, f64)) -> io::Result<Vec<u8>> {
         match self.request(&DriverRequest::PageImage { window, x, y })? {
             DriverReply::Image => read_frame(&mut self.0, MAX_FRAME_BYTES),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    pub fn cursor(&mut self, window: isize) -> io::Result<String> {
+        match self.request(&DriverRequest::Cursor { window })? {
+            DriverReply::Cursor(name) => Ok(name),
             reply => Err(unexpected(&reply)),
         }
     }

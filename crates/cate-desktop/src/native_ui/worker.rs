@@ -55,7 +55,6 @@ use cate_foundation::WorkspaceStopped;
 use cate_model::{EpochId, PanelId, PanelKind};
 use cate_protocol::{
     DocumentWarning, PersistenceProblem,
-    browser_host::PageHistoryDirection,
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
@@ -87,8 +86,8 @@ mod browser_tabs;
 #[cfg(test)]
 mod canvas_editor_test;
 pub(super) use browser_page::{
-    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePressed,
-    PageStroke,
+    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePicked,
+    PagePressed, PageStep, PageStroke,
 };
 #[cfg(test)]
 mod canvas_drop_test;
@@ -325,11 +324,17 @@ pub(super) enum Request {
         delta_x: i32,
         delta_y: i32,
     },
-    BrowserPageClick {
+    BrowserPageMouse {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        x: u16,
-        y: u16,
+        event: cate_protocol::browser_host::PageMouse,
+    },
+    /// What the person chose for the request `id` of a page.
+    BrowserPageAnswer {
+        folder: DesktopWorkspace,
+        demand: BrowserCanvasDemand,
+        id: u64,
+        picked: PagePicked,
     },
     BrowserAutofill {
         folder: DesktopWorkspace,
@@ -346,9 +351,7 @@ pub(super) enum Request {
     BrowserPageReload {
         folder: DesktopWorkspace,
         demand: BrowserCanvasDemand,
-        traversal: Option<PageHistoryDirection>,
-        /// Reload after the host drops its HTTP cache.
-        force: bool,
+        step: PageStep,
     },
     PdfInteraction {
         folder: DesktopWorkspace,
@@ -650,8 +653,13 @@ pub(super) enum BrowserIntent {
 }
 
 pub(super) enum BrowserPageSource {
-    Markdown { editor: u64, link: MarkdownWebLink },
+    Markdown {
+        editor: u64,
+        link: MarkdownWebLink,
+    },
     Traversal(super::browser_traversal::Direction),
+    /// The page of this number, which another one opened.
+    Opened(u64),
 }
 
 pub(super) struct EditorDraft {
@@ -3713,6 +3721,21 @@ impl Owner {
                             }
                             _ => Err("The Browser navigation changed.".into()),
                         },
+                        Some(BrowserPageSource::Opened(id)) => {
+                            if let cate_model::Operation::EditBrowser {
+                                id: panel,
+                                operation: cate_model::BrowserTabOperation::Open { url: Some(url) },
+                            } = operation.as_ref()
+                            {
+                                browser_pages.expect(connection, panel, url, id);
+                            }
+                            super::layout_session::edit_browser_panel(
+                                connection.client_mut(),
+                                &epoch,
+                                *operation,
+                            )
+                            .map(Some)
+                        }
                         None => {
                             super::layout_session::edit_browser_panel(client, &epoch, *operation)
                                 .map(Some)
@@ -3776,11 +3799,10 @@ impl Owner {
                     );
                     browser_pages.scroll(connection, current, demand, x, y, delta_x, delta_y);
                 }
-                Some(Request::BrowserPageClick {
+                Some(Request::BrowserPageMouse {
                     folder: requested,
                     demand,
-                    x,
-                    y,
+                    event,
                 }) if requested == folder => {
                     let latest = self.demanded_canvas.borrow();
                     let current = latest.active_browser_input(
@@ -3789,7 +3811,15 @@ impl Owner {
                         files.pdf(),
                         &demand,
                     );
-                    browser_pages.click(connection, current, demand, x, y);
+                    browser_pages.mouse(connection, current, demand, event);
+                }
+                Some(Request::BrowserPageAnswer {
+                    folder: requested,
+                    demand,
+                    id,
+                    picked,
+                }) if requested == folder => {
+                    browser_pages.answer(demand, id, picked);
                 }
                 Some(Request::BrowserAutofill {
                     folder: requested,
@@ -3829,8 +3859,7 @@ impl Owner {
                 Some(Request::BrowserPageReload {
                     folder: requested,
                     demand,
-                    traversal,
-                    force,
+                    step,
                 }) if requested == folder => {
                     let latest = self.demanded_canvas.borrow();
                     let current = latest.active_browser_input(
@@ -3840,7 +3869,7 @@ impl Owner {
                         &demand,
                     );
                     if files.pdf().is_none() {
-                        browser_pages.reload(connection, current, demand, traversal, force);
+                        browser_pages.reload(connection, current, demand, step);
                     }
                 }
                 Some(Request::PdfInteraction {

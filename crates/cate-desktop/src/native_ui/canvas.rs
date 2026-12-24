@@ -168,6 +168,8 @@ pub(super) struct WorkspaceCanvas {
     browser_traversal: Arc<super::browser_traversal::TraversalControls>,
     browser_favicons: Entity<super::browser_favicons::BrowserFavicons>,
     browser_selection: BTreeMap<PanelId, u64>,
+    /// The workspace's search engine for words typed in an address field.
+    pub(in crate::native_ui) search_engine: String,
     browser_open_focus: BTreeMap<PanelId, (cate_model::EpochId, u64)>,
     browser_chrome: browser_panel::BrowserChrome,
     browser_surface: browser_panel::BrowserSurfaces,
@@ -299,6 +301,7 @@ impl WorkspaceCanvas {
             browser_traversal: Arc::clone(&document.browser_traversal),
             browser_favicons: cx.new(super::browser_favicons::BrowserFavicons::new),
             browser_selection: BTreeMap::new(),
+            search_engine: String::new(),
             browser_open_focus: BTreeMap::new(),
             browser_chrome: Default::default(),
             browser_surface: browser_panel::BrowserSurfaces::default(),

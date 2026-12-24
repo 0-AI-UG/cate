@@ -97,6 +97,11 @@ impl<T> PageSlots<T> {
         Ok(id)
     }
 
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    pub(super) fn pages(&self) -> impl Iterator<Item = &T> {
+        self.pages.values()
+    }
+
     pub(super) fn select(&mut self, lease: &FrameLease, id: NonZeroU64) -> Result<(), SlotError> {
         if lease.outstanding() {
             return Err(SlotError::Busy);

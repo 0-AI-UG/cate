@@ -4,7 +4,7 @@
 mod site;
 
 use super::{App, MouseButton, artifact};
-use cate_desktop::e2e_channel::driver::DrawnPicture;
+use cate_desktop::e2e_channel::driver::{DrawnPicture, MousePhase};
 use site::Site;
 
 const PAGE: (&str, &str) = ("AXGroup", "Browser page");
@@ -16,8 +16,39 @@ struct Pages {
     heard: Vec<String>,
 }
 
+impl Drop for Pages {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.heard.extend(self.site.heard());
+            eprintln!("the page also said {:?}", self.heard);
+            if let Some(window) = self.app.window()
+                && let Some(page) = self.app.find(PAGE.0, PAGE.1)
+            {
+                let drawn = self.app.driver.page(window.id, page.center());
+                eprintln!("the page is drawn as {drawn:?}");
+            }
+        }
+    }
+}
+
 impl Pages {
     fn open(name: &'static str, pages: &'static [(&'static str, &'static str)]) -> Self {
+        Self::open_with(name, pages, |app| app.click("AXButton", "Browser"))
+    }
+
+    /// The Browser stands on a canvas.
+    fn on_canvas(name: &'static str, pages: &'static [(&'static str, &'static str)]) -> Self {
+        Self::open_with(name, pages, |app| {
+            app.key("c");
+            app.click("AXButton", "Add Browser Panel");
+        })
+    }
+
+    fn open_with(
+        name: &'static str,
+        pages: &'static [(&'static str, &'static str)],
+        browser: fn(&mut App),
+    ) -> Self {
         let mut app = App::launch_program(
             artifact("CATE_E2E_PAGE_APP"),
             name,
@@ -33,7 +64,7 @@ impl Pages {
             site: Site::serve(pages),
             heard: Vec::new(),
         };
-        pages.app.click("AXButton", "Browser");
+        browser(&mut pages.app);
         pages
             .app
             .wait_for("the address field to have the keyboard", |app| {
@@ -95,6 +126,40 @@ impl Pages {
         (page.x + at[0] * page.width, page.y + at[1] * page.height)
     }
 
+    fn hear_exactly(&mut self, line: &str) {
+        let said = self.hear(line);
+        assert_eq!(said, line);
+    }
+
+    fn gone(&mut self, role: &str, label: &str) {
+        self.app
+            .wait_for(&format!("no {role} named {label}"), |app| {
+                app.find(role, label).is_none().then_some(())
+            });
+    }
+
+    fn move_to(&mut self, at: (f64, f64)) {
+        self.app.mouse(MousePhase::Move, MouseButton::Left, at, 0);
+    }
+
+    /// Waits until the window asks for this pointer shape.
+    fn points(&mut self, shape: &str) {
+        self.app.wait_for(&format!("the {shape} pointer"), |app| {
+            let window = app.window()?.id;
+            (app.driver.cursor(window).ok()? == shape).then_some(())
+        });
+    }
+
+    fn drag(&mut self, from: (f64, f64), to: &[(f64, f64)]) {
+        self.app.mouse(MousePhase::Move, MouseButton::Left, from, 0);
+        self.app.mouse(MousePhase::Down, MouseButton::Left, from, 1);
+        for at in to {
+            self.app.mouse(MousePhase::Drag, MouseButton::Left, *at, 1);
+        }
+        let end = *to.last().unwrap();
+        self.app.mouse(MousePhase::Up, MouseButton::Left, end, 1);
+    }
+
     fn click(&mut self, name: &str) {
         let at = self.place(name);
         self.app.press_at(MouseButton::Left, at);
@@ -127,4 +192,458 @@ fn a_page_loads_and_takes_clicks_and_typed_text() {
     pages.app.key("enter");
     pages.hear("sent two words");
     pages.app.wait_element("AXButton", "First page");
+}
+
+/// Says every button event with its button, its click count and the keys held.
+const MOUSE_PAGE: &str = "<style>
+    body { margin: 0; background: #ffffff; font: 24px monospace } #pad { height: 90px; background: #1d67bb; cursor: crosshair }
+    #range { width: 300px; display: block } #text { display: inline-block; cursor: text }
+</style><div id=pad></div><a id=link href='#'>link</a><p id=text><b id=from>al</b>pha beta gam<b id=to>ma</b></p><input type=range id=range min=0 max=100 value=0>
+<script>
+    const keys = e => (e.shiftKey ? 'S' : '') + (e.ctrlKey ? 'C' : '') + (e.altKey ? 'A' : '') + (e.metaKey ? 'M' : '');
+    for (const name of ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu'])
+        pad.addEventListener(name, e => say(`${name} ${e.button} ${e.detail} ${keys(e)}`));
+    pad.onmouseenter = () => { pad.style.background = '#f1a92b'; say('enter'); };
+    pad.onmouseleave = () => { pad.style.background = '#1d67bb'; say('leave'); };
+    text.onmouseup = () => say('selected ' + getSelection());
+    range.oninput = () => say('range ' + range.value);
+    onload = () => { for (const name of ['pad', 'link', 'text', 'range', 'from', 'to']) place(name); };
+</script>";
+
+#[test]
+fn a_page_gets_the_whole_mouse_and_shows_its_pointer() {
+    let mut pages = Pages::open("page-mouse", &[("/", MOUSE_PAGE)]);
+    let pad = pages.place("pad");
+    let link = pages.place("link");
+    let text = pages.place("text");
+    let range = pages.place("range");
+    let (from, to) = (pages.place("from"), pages.place("to"));
+
+    // Hover needs neither a click nor the keyboard. Servo fires no
+    // `mouseenter` when the pointer comes from outside the page.
+    pages.move_to(pad);
+    pages.points("crosshair");
+    pages.move_to(link);
+    pages.hear("leave");
+    pages.points("pointer");
+    pages.move_to(pad);
+    pages.hear("enter");
+    pages.move_to(text);
+    pages.points("text");
+
+    // Clicks at the same place would count as double clicks.
+    let mut place = pad;
+    for (button, held, lines) in [
+        (
+            MouseButton::Left,
+            "",
+            ["mousedown 0 1 ", "mouseup 0 1 ", "click 0 1 "].as_slice(),
+        ),
+        (
+            MouseButton::Right,
+            "",
+            &["mousedown 2 1 ", "contextmenu 2 0 ", "mouseup 2 1 "],
+        ),
+        (
+            MouseButton::Middle,
+            "",
+            &["mousedown 1 1 ", "mouseup 1 1 ", "auxclick 1 1 "],
+        ),
+        (MouseButton::Left, "cmd", &["click 0 1 M"]),
+        (MouseButton::Left, "alt-shift", &["click 0 1 SA"]),
+        (MouseButton::Left, "ctrl", &["contextmenu 2 0 "]),
+        // The keys of the last click are not held any more.
+        (MouseButton::Left, "", &["click 0 1 "]),
+    ] {
+        pages.heard.clear();
+        place.0 += 30.0;
+        pages.app.click_with(held, button, place);
+        for line in lines {
+            pages.hear_exactly(line);
+        }
+    }
+
+    pages.app.press_at(MouseButton::Left, pad);
+    pages.app.mouse(MousePhase::Down, MouseButton::Left, pad, 2);
+    pages.app.mouse(MousePhase::Up, MouseButton::Left, pad, 2);
+    pages.hear("dblclick 0 2");
+
+    for clicks in 1..=2 {
+        pages
+            .app
+            .mouse(MousePhase::Down, MouseButton::Left, text, clicks);
+        pages
+            .app
+            .mouse(MousePhase::Up, MouseButton::Left, text, clicks);
+    }
+    pages.hear("selected beta");
+    pages
+        .app
+        .mouse(MousePhase::Down, MouseButton::Left, text, 3);
+    pages.app.mouse(MousePhase::Up, MouseButton::Left, text, 3);
+    pages.hear("selected alpha beta gamma");
+
+    // A drag selects text, and a slider follows the pointer out of the page.
+    pages.drag(from, &[text, to]);
+    pages.hear("selected lpha beta gamm");
+    pages.drag(
+        range,
+        &[(range.0 + 20.0, range.1), (range.0 + 4000.0, range.1)],
+    );
+    pages.hear("range 100");
+}
+
+/// Says its size in CSS pixels, how many device pixels are one, and each change.
+const SIZE_PAGE: &str = "<style>body { margin: 0; background: #1d67bb }</style>
+<button id=button style='position: fixed; right: 40px; bottom: 40px'>Press</button><script>
+    onload = onresize = () => { say(`size ${innerWidth} ${innerHeight} ${devicePixelRatio}`); place('button'); };
+    button.onclick = () => say('pressed');
+</script>";
+
+#[test]
+fn a_page_is_as_sharp_as_its_display_and_keeps_its_layout_on_a_zoomed_canvas() {
+    let mut pages = Pages::on_canvas("page-size", &[("/", SIZE_PAGE)]);
+    let size = |pages: &mut Pages| -> Vec<f64> {
+        let line = pages.hear("size ");
+        line.split(' ')
+            .skip(1)
+            .map(|n| n.parse().unwrap())
+            .collect()
+    };
+    // A page that fills its panel is laid out for a larger one, as in Electron.
+    let (picture, _) = pages.picture();
+    let display = (f64::from(picture.pixels.0) / picture.width).round();
+    let laid_out = size(&mut pages);
+    assert!(
+        (laid_out[0] - picture.width / 0.75).abs() <= 1.0,
+        "{laid_out:?} {picture:?}"
+    );
+    assert!(
+        (laid_out[1] - picture.height / 0.75).abs() <= 1.0,
+        "{laid_out:?} {picture:?}"
+    );
+    assert!(
+        (laid_out[2] - display * 0.75).abs() < 0.01,
+        "{laid_out:?} {display}"
+    );
+
+    // The canvas draws the same picture smaller. The page does not notice.
+    pages.app.click("AXButton", "Zoom Out");
+    pages.app.click("AXButton", "Zoom Out");
+    let window = pages.app.window().unwrap().id;
+    pages.app.wait_for("the canvas at 80 percent", |app| {
+        app.find("AXButton", "Reset Zoom")
+            .filter(|button| button.value == "80%")
+    });
+    pages.app.standing_still(PAGE.0, PAGE.1);
+    let (smaller, _) = pages.picture();
+    assert!(
+        smaller.width < picture.width * 0.81,
+        "{smaller:?} {picture:?}"
+    );
+    assert_eq!(smaller.pixels, picture.pixels);
+    pages.click("button");
+    pages.hear("pressed");
+    pages.heard.extend(pages.site.heard());
+    assert!(
+        !pages.heard.iter().any(|line| line.starts_with("size")),
+        "{:?}",
+        pages.heard
+    );
+    pages.app.click("AXButton", "Reset Zoom");
+    pages.app.wait_for("the canvas at 100 percent", |app| {
+        app.find("AXButton", "Reset Zoom")
+            .filter(|button| button.value == "100%")
+    });
+    pages.app.standing_still("AXButton", "Browser menu");
+
+    // A phone's size is that size in CSS pixels, drawn with all the display's.
+    pages.app.click("AXButton", "Browser menu");
+    pages.app.click("AXMenuItem", "Viewport");
+    pages.app.click("AXMenuItem", "Mobile");
+    pages.hear_exactly(&format!("size 390 844 {display}"));
+    let phone = pages.app.wait_for("the phone's picture", |app| {
+        let at = app.find(PAGE.0, PAGE.1)?;
+        let (drawn, _) = app.driver.page(window, (at.x + 5.0, at.y + 5.0)).unwrap()?;
+        (drawn.pixels.0 == (390.0 * display) as i32).then_some(drawn)
+    });
+    assert!(phone.width <= 390.5, "{phone:?}");
+}
+
+/// Asks for everything a page can ask a person for, and says each answer.
+const ASKING_PAGE: &str = "<style>body { margin: 8px; background: #1d67bb } button, select, input { width: 90px; height: 30px }</style>
+<button id=tell>alert</button><button id=ask>confirm</button><button id=write>prompt</button>
+<select id=pick><option value=one>One<option value=two disabled>Two<optgroup label=Others><option value=three>Three</optgroup></select>
+<input type=color id=color value='#112233'><input type=date id=date value=2026-03-10>
+<input type=file id=file><button id=later>later</button><form id=form><input id=empty required><button id=send>send</button></form><script>
+    tell.onclick = () => { alert('Saved'); say('told'); };
+    ask.onclick = () => say('confirmed ' + confirm('Delete it?'));
+    write.onclick = () => say('wrote ' + prompt('Your name', 'Nobody'));
+    pick.onchange = () => say('picked ' + pick.value);
+    color.onchange = () => say('color ' + color.value);
+    date.onchange = () => say('date ' + date.value);
+    file.onchange = async () => say('file ' + file.files[0].name + ' ' + await file.files[0].text());
+    file.oncancel = () => say('no file');
+    later.onclick = () => setTimeout(() => { file.click(); setTimeout(() => say('asked later'), 1000); }, 6000);
+    empty.oninvalid = () => say('empty');
+    onload = () => { for (const name of ['tell', 'ask', 'write', 'pick', 'color', 'date', 'file', 'later', 'send']) place(name); };
+</script>";
+
+#[test]
+fn a_page_asks_with_dialogs_menus_and_the_file_panel() {
+    let mut pages = Pages::open("page-asks", &[("/", ASKING_PAGE)]);
+    let site = pages.site.url("").trim_end_matches('/').to_owned();
+    let says = format!("{site} says");
+    let [tell, ask, write, pick, color, date, file, later, send] = [
+        "tell", "ask", "write", "pick", "color", "date", "file", "later", "send",
+    ]
+    .map(|name| pages.place(name));
+
+    // The page stands still behind its dialog, the rest of Cate does not.
+    pages.app.press_at(MouseButton::Left, tell);
+    pages.app.wait_element("AXWindow", &says);
+    pages.app.wait_element("AXStaticText", "Saved");
+    pages.app.click("AXButton", "Open New Tab");
+    pages.gone("AXWindow", &says);
+    pages.app.click("AXButton", "127.0.0.1");
+    pages.app.wait_element("AXWindow", &says);
+    pages.app.click("AXButton", "OK");
+    pages.hear("told");
+
+    pages.app.press_at(MouseButton::Left, ask);
+    pages.app.wait_element("AXStaticText", "Delete it?");
+    pages.app.key("escape");
+    pages.hear_exactly("confirmed false");
+    pages.app.press_at(MouseButton::Left, write);
+    pages
+        .app
+        .wait_for("the answer field to have the keyboard", |app| {
+            app.find("AXTextField", "Answer")
+                .filter(|field| field.focused)
+        });
+    pages.app.text("Ada");
+    pages.app.wait_for("the typed answer", |app| {
+        app.find("AXTextField", "Answer")
+            .filter(|field| field.value == "Ada")
+    });
+    pages.app.key("enter");
+    pages.hear_exactly("wrote Ada");
+
+    pages.app.press_at(MouseButton::Left, pick);
+    pages.app.wait_element("AXMenuItem", "Three");
+    assert!(!pages.app.find("AXMenuItem", "Two").unwrap().enabled);
+    pages.app.click("AXMenuItem", "Three");
+    pages.hear_exactly("picked three");
+    // Closed without a choice, the page keeps the old one and goes on.
+    pages.app.press_at(MouseButton::Left, pick);
+    pages.app.wait_element("AXMenuItem", "One");
+    pages.app.key("escape");
+    pages.gone("AXMenuItem", "One");
+
+    pages.app.press_at(MouseButton::Left, color);
+    pages.app.click("AXButton", "#2f9e44");
+    pages.hear_exactly("color #2f9e44");
+    pages.app.press_at(MouseButton::Left, date);
+    pages.app.click("AXButton", "March 24, 2026");
+    pages.hear_exactly("date 2026-03-24");
+
+    let note = pages.app.fixture.root().join("note.txt");
+    std::fs::write(&note, "hello").unwrap();
+    pages.app.press_at(MouseButton::Left, file);
+    pages.app.answer_panel("open panel Open", &[&note]);
+    pages.hear_exactly("file note.txt hello");
+    // Servo prints about an invalid field, which once ended the page host.
+    pages.app.press_at(MouseButton::Left, send);
+    pages.hear("empty");
+    // A page cannot open the panel by itself.
+    pages.app.press_at(MouseButton::Left, later);
+    pages.hear("asked later");
+    pages.app.press_at(MouseButton::Left, tell);
+    pages.app.wait_element("AXStaticText", "Saved");
+}
+
+/// Opens other pages in every way a page can.
+const OPENING_PAGE: &str = "<title>Opener</title><style>body { margin: 8px; background: #1d67bb; font: 20px monospace }</style>
+<p><a id=blank target=_blank href=/plain>blank</a> <a id=link href=/plain>link</a>
+<button id=popup>popup</button> <button id=late>late</button></p><script>
+    popup.onclick = () => {
+        const child = open('/child', 'child');
+        const second = open('/second');
+        say(`opened ${!!child} ${!!second}`);
+    };
+    late.onclick = () => setTimeout(() => say('late ' + open('/late')), 5500);
+    onmessage = event => say('message ' + event.data);
+    onload = () => { for (const name of ['blank', 'link', 'popup', 'late']) place(name); };
+</script>";
+
+const CHILD_PAGE: &str =
+    "<title>Child</title><style>body { margin: 8px; background: #f1a92b }</style>
+<button id=tell>tell</button><button id=leave>leave</button><script>
+    tell.onclick = () => opener.postMessage('hello', '*');
+    leave.onclick = () => close();
+    onload = () => { say('child ' + !!opener); place('tell'); place('leave'); };
+</script>";
+
+const PLAIN_PAGE: &str = "<title>Plain</title><style>body { background: #2f9e44 }</style>
+<script>say('plain ' + !!opener);</script>";
+
+#[test]
+fn a_page_opens_others_in_tabs_that_keep_their_opener() {
+    let mut pages = Pages::open(
+        "page-opens",
+        &[
+            ("/", OPENING_PAGE),
+            ("/child", CHILD_PAGE),
+            ("/plain", PLAIN_PAGE),
+        ],
+    );
+    let [blank, link, popup, late] =
+        ["blank", "link", "popup", "late"].map(|name| pages.place(name));
+    let back = |pages: &mut Pages, tab: &str| {
+        pages.shows("#2f9e44");
+        pages.app.click("AXButton", &format!("Close {tab}"));
+        pages.shows("#1d67bb");
+    };
+
+    pages.app.press_at(MouseButton::Left, blank);
+    pages.hear_exactly("plain false");
+    back(&mut pages, "Plain");
+    pages.app.click_with("cmd", MouseButton::Left, link);
+    pages.hear_exactly("plain false");
+    back(&mut pages, "Plain");
+    pages.app.press_at(MouseButton::Middle, link);
+    pages.hear_exactly("plain false");
+    back(&mut pages, "Plain");
+
+    // One click opens one page. That one can talk to its opener and close
+    // itself, as a sign-in does.
+    pages.app.press_at(MouseButton::Left, popup);
+    pages.hear_exactly("opened true false");
+    pages.hear_exactly("child true");
+    pages.shows("#f1a92b");
+    pages.click("tell");
+    pages.hear_exactly("message hello");
+    pages.click("leave");
+    pages.shows("#1d67bb");
+    pages.app.wait_gone("AXButton", "Child");
+    // Each was loaded once: its tab took the opened page over.
+    let loads = pages.heard.iter().filter(|line| *line == "get /child");
+    assert_eq!(loads.count(), 1);
+
+    pages.app.press_at(MouseButton::Left, late);
+    pages.hear_exactly("late null");
+}
+
+/// Hangs on its first visit.
+const HANGING_PAGE: &str = "<style>body { background: #7048e8 }</style><script>
+    const again = localStorage.again;
+    localStorage.again = true;
+    onload = () => {
+        if (again) { document.body.style.background = '#2f9e44'; say('works'); return; }
+        say('hangs');
+        said.then(() => { for (;;); });
+    };
+</script>";
+
+#[test]
+fn a_page_shows_its_load_stops_and_says_why_it_failed() {
+    let mut pages = Pages::open(
+        "page-loads",
+        &[
+            ("/", "<style>body { background: #1d67bb }</style>"),
+            ("/slow", "!hold <style>body { background: #2f9e44 }</style>"),
+            (
+                "/part",
+                "!part <style>body { background: #f1a92b }</style><body>The first part",
+            ),
+            ("/gone", "!drop <style>body { background: #2f9e44 }</style>"),
+            ("/circle", "!circle "),
+            ("/hang", HANGING_PAGE),
+            (
+                "/six",
+                "<script>for (const n of [1, 2, 3, 4, 5, 6]) fetch('/part' + n)</script>",
+            ),
+            ("/part1", "!hold "),
+            ("/part2", "!hold "),
+            ("/part3", "!hold "),
+            ("/part4", "!hold "),
+            ("/part5", "!hold "),
+            ("/part6", "!hold "),
+        ],
+    );
+    let go = |pages: &mut Pages, path: &str| {
+        pages.app.key("cmd-l");
+        pages.go_to(path);
+    };
+    let label = |pages: &mut Pages, text: &str| {
+        pages.app.wait_element("AXStaticText", text);
+    };
+    pages.app.wait_element("AXButton", "Reload");
+
+    // A site that does not answer.
+    go(&mut pages, "/slow");
+    pages.hear_exactly("get /slow");
+    pages.app.click("AXButton", "Stop");
+    label(&mut pages, "Loading was stopped");
+    pages.app.click("AXButton", "Reload Page");
+    pages.hear_exactly("get /slow");
+    pages.shows("#2f9e44");
+    pages.app.wait_element("AXButton", "Reload");
+
+    // One that never ends shows what it sent, also after Stop.
+    go(&mut pages, "/part");
+    pages.shows("#f1a92b");
+    pages.app.click("AXButton", "Stop");
+    pages.app.wait_element("AXButton", "Reload");
+    pages.shows("#f1a92b");
+
+    go(&mut pages, "/gone");
+    label(&mut pages, "Failed to load page");
+    label(
+        &mut pages,
+        "The site ended the connection without an answer.",
+    );
+    pages.app.click("AXButton", "Try Again");
+    pages.shows("#2f9e44");
+    go(&mut pages, "/circle");
+    label(&mut pages, "The site sends the page in a circle.");
+    let unused = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    for (address, reason) in [
+        ("127.0.0.1:9".into(), "Browsers do not open this port."),
+        (unused.to_string(), "The site cannot be reached."),
+    ] {
+        pages.app.key("cmd-l");
+        pages.app.key("cmd-a");
+        pages.app.text(&format!("http://{address}/"));
+        pages.app.key("enter");
+        label(&mut pages, reason);
+    }
+
+    // A page whose script never ends loads again.
+    go(&mut pages, "/hang");
+    pages.hear_exactly("hangs");
+    pages.shows("#7048e8");
+    pages.app.click("AXButton", "Reload");
+    pages.hear_exactly("works");
+    pages.shows("#2f9e44");
+
+    // Only web addresses open.
+    pages.app.key("cmd-l");
+    pages.app.key("cmd-a");
+    pages.app.text("file:///etc/hosts");
+    pages.app.key("enter");
+    pages.app.wait_for("the notice about the address", |app| {
+        app.elements()
+            .into_iter()
+            .find(|element| element.value == "Cate opens web addresses only (http and https).")
+    });
+    pages.shows("#2f9e44");
+
+    // A page gets its parts side by side, also from a slow site.
+    go(&mut pages, "/six");
+    for part in 1..=6 {
+        pages.hear(&format!("get /part{part}"));
+    }
 }

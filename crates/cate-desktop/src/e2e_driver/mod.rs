@@ -26,6 +26,7 @@ macro_rules! replace {
 mod accessibility;
 mod capture;
 mod colors;
+mod cursor;
 mod emulation;
 mod input;
 mod outside;
@@ -65,6 +66,7 @@ pub(super) fn install() -> io::Result<()> {
     }
     let channel = DriverChannel::connect(&fixture)?;
     emulation::install()?;
+    cursor::install();
     std::thread::Builder::new()
         .name("cate-e2e-driver".into())
         .spawn(move || {
@@ -168,6 +170,9 @@ fn answer(request: DriverRequest) -> Answer {
         DriverRequest::Page { window, x, y } => find(window)
             .and_then(|window| page::drawn(&window, (x, y)))
             .map(DriverReply::Page),
+        DriverRequest::Cursor { window } => find(window)
+            .and_then(|window| cursor::shape(&window))
+            .map(DriverReply::Cursor),
         DriverRequest::Shapes { window } => find(window)
             .and_then(|window| shapes::drawn(&window))
             .map(DriverReply::Shapes),

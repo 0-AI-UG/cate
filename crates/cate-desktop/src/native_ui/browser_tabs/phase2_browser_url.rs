@@ -10,7 +10,7 @@ fn typed_http_addresses_preserve_explicit_schemes_and_url_components() {
             "https://example.test:8443/path?q=a%23b#anchor",
         ),
     ] {
-        assert_eq!(typed_address(input).unwrap().as_str(), expected);
+        assert_eq!(typed_address(input, "google").unwrap().as_str(), expected);
         assert_eq!(web_url(input).unwrap().as_str(), expected);
     }
 }
@@ -23,14 +23,14 @@ fn typed_hostnames_distinguish_domains_and_loopback_services() {
         ("127.0.0.1:8080", "http://127.0.0.1:8080/"),
         ("[::1]:8080", "http://[::1]:8080/"),
     ] {
-        assert_eq!(typed_address(input).unwrap().as_str(), expected);
+        assert_eq!(typed_address(input, "google").unwrap().as_str(), expected);
     }
 }
 
 #[test]
-#[ignore = "gap: browser-address-single-label-host-port"]
 fn typed_single_label_hosts_with_explicit_ports_resolve_as_destinations() {
-    let url = typed_address("myhost:8080/path").expect("the explicit port identifies a host");
+    let url =
+        typed_address("myhost:8080/path", "google").expect("the explicit port identifies a host");
     assert_eq!(url.host_str(), Some("myhost"));
     assert_eq!(url.port(), Some(8080));
     assert_eq!(url.path(), "/path");
@@ -52,7 +52,7 @@ fn browser_address_input_excludes_ambient_local_file_paths_and_authorities() {
         "file://localhost/private-fixture/index.html",
         "file://server.test/share/index.html",
     ] {
-        assert!(typed_address(input).is_none(), "{input}");
+        assert!(typed_address(input, "google").is_none(), "{input}");
         assert!(web_url(input).is_none(), "{input}");
     }
 }
@@ -65,20 +65,32 @@ fn browser_web_admission_excludes_internal_and_data_scheme_addresses() {
         "chrome://history/",
         "data:text/plain,Cate%20fixture",
     ] {
-        assert!(typed_address(input).is_none(), "{input}");
+        assert!(typed_address(input, "google").is_none(), "{input}");
         assert!(web_url(input).is_none(), "{input}");
     }
 }
 
 #[test]
-#[ignore = "gap: browser-address-resolution-search"]
-fn browser_address_input_resolves_a_search_phrase_through_a_search_provider() {
-    assert_eq!(
-        typed_address("cats and dogs")
-            .expect("the search phrase should resolve to a search destination")
-            .query_pairs()
-            .find(|(name, _)| name == "q")
-            .map(|(_, value)| value.into_owned()),
-        Some("cats and dogs".into()),
-    );
+fn words_go_to_the_search_engine_of_the_workspace() {
+    for (engine, words, expected) in [
+        (
+            "google",
+            "cats and dogs",
+            "https://www.google.com/search?q=cats+and+dogs",
+        ),
+        ("duckDuckGo", " rust ", "https://duckduckgo.com/?q=rust"),
+        ("bing", "a&b", "https://www.bing.com/search?q=a%26b"),
+        (
+            "brave",
+            "how to use file://",
+            "https://search.brave.com/search?q=how+to+use+file%3A%2F%2F",
+        ),
+        (
+            "removed",
+            "std::fmt",
+            "https://www.google.com/search?q=std%3A%3Afmt",
+        ),
+    ] {
+        assert_eq!(typed_address(words, engine).unwrap().as_str(), expected);
+    }
 }

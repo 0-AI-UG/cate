@@ -1,15 +1,17 @@
 use super::SurfaceMode;
 use cate_protocol::browser_host::{
-    ADOPT_PAGE_FRAME, ANSWER_PAGE_DIALOG, ANSWER_PAGE_FILES, CAPTURE_PAGE, CLICK_PAGE,
-    CLICK_PDF_LINK, COPY_PDF_TEXT, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, GET_PAGE_FAVICON,
-    GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_FILE_NAME_BYTES, MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES,
-    MAX_PAGE_KEY_TEXT_BYTES, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, OPEN_PAGE_SLOT,
+    ADOPT_PAGE_FRAME, ANSWER_PAGE_DIALOG, ANSWER_PAGE_FILES, ANSWER_PAGE_REQUEST, CAPTURE_PAGE,
+    CLICK_PAGE, CLICK_PDF_LINK, COPY_PDF_TEXT, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE,
+    GET_PAGE_FAVICON, GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_FILE_NAME_BYTES,
+    MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES, MAX_PAGE_KEY_TEXT_BYTES, MAX_PAGE_MOUSE_EVENTS,
+    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, MOUSE_PAGE, OPEN_PAGE_SLOT,
     PAGE_CLICK_BYTES, PAGE_CONTROL, PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES,
-    PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES, PDF_ORIGIN_BYTES, POINTER_PAGE, PRESS_PAGE_KEY,
-    PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME,
-    PULL_PDF_FRAME, PULL_PROBE_FRAME, PageClickRequest, PageFrameRequest, PageHistoryDirection,
-    PageKey, PageKeyHeader, PagePointer, PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME,
-    RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM,
+    PAGE_MOUSE_BYTES, PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES, PAGE_STATE, PDF_ORIGIN_BYTES,
+    POINTER_PAGE, PRESS_PAGE_KEY, PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME,
+    PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageAnswer, PageClickRequest,
+    PageFrameRequest, PageHistoryDirection, PageKey, PageKeyHeader, PageMouse, PagePointer,
+    PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT,
+    SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, STOP_PAGE, TAKE_OPENED_PAGE,
     TRAVERSE_PAGE_HISTORY,
 };
 use std::{
@@ -224,6 +226,11 @@ impl Transfer {
                     | PAGE_CONTROL
                     | ANSWER_PAGE_DIALOG
                     | ANSWER_PAGE_FILES
+                    | MOUSE_PAGE
+                    | PAGE_STATE
+                    | ANSWER_PAGE_REQUEST
+                    | TAKE_OPENED_PAGE
+                    | STOP_PAGE
                     | GET_PAGE_HISTORY
                     | GET_PAGE_FAVICON
                     | TRAVERSE_PAGE_HISTORY
@@ -247,6 +254,26 @@ impl Transfer {
         use ProbeFrameStatus::{Busy, Ok, Stale, Unavailable};
         if matches!(opcode, OPEN_PAGE_SLOT | SELECT_PAGE_SLOT | RETIRE_PAGE_SLOT) {
             return self.control_slot(opcode, input, output);
+        }
+        if opcode == STOP_PAGE {
+            let mut navigation = [0; 8];
+            input.read_exact(&mut navigation)?;
+            let status = if self.lease.outstanding() {
+                Busy
+            } else {
+                self.stop_page(u64::from_be_bytes(navigation))
+            };
+            return output.write_all(&[status as u8]);
+        }
+        if opcode == TAKE_OPENED_PAGE {
+            let mut id = [0; 8];
+            input.read_exact(&mut id)?;
+            let status = if self.lease.outstanding() {
+                Busy
+            } else {
+                self.take_opened_page(u64::from_be_bytes(id))
+            };
+            return output.write_all(&[status as u8]);
         }
         if matches!(opcode, SELECT_PDF_TEXT | COPY_PDF_TEXT | CLICK_PDF_LINK) {
             return self.control_pdf_interaction(opcode, input, output);
@@ -366,7 +393,13 @@ impl Transfer {
         }
         if matches!(
             opcode,
-            POINTER_PAGE | PAGE_CONTROL | ANSWER_PAGE_DIALOG | ANSWER_PAGE_FILES
+            POINTER_PAGE
+                | PAGE_CONTROL
+                | ANSWER_PAGE_DIALOG
+                | ANSWER_PAGE_FILES
+                | MOUSE_PAGE
+                | PAGE_STATE
+                | ANSWER_PAGE_REQUEST
         ) {
             return self.control_page_controls(profile, opcode, input, output);
         }
@@ -590,6 +623,39 @@ impl Transfer {
         io::Result::Ok(())
     }
 
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn stop_page(&mut self, navigation: u64) -> ProbeFrameStatus {
+        match self.slots.selected_mut(&mut self.page) {
+            Some(state) => state.renderer.stop(navigation),
+            None => ProbeFrameStatus::Stale,
+        }
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+    fn stop_page(&mut self, _: u64) -> ProbeFrameStatus {
+        ProbeFrameStatus::Unavailable
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn take_opened_page(&mut self, id: u64) -> ProbeFrameStatus {
+        let page = self
+            .slots
+            .pages()
+            .find_map(|state| state.renderer.give_opened(id));
+        let Some(page) = page.or_else(|| self.page.renderer.give_opened(id)) else {
+            return ProbeFrameStatus::Stale;
+        };
+        match self.slots.selected_mut(&mut self.page) {
+            Some(state) => state.renderer.take_opened(page),
+            None => ProbeFrameStatus::Stale,
+        }
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+    fn take_opened_page(&mut self, _: u64) -> ProbeFrameStatus {
+        ProbeFrameStatus::Unavailable
+    }
+
     fn control_slot(
         &mut self,
         opcode: u8,
@@ -786,6 +852,11 @@ impl Transfer {
         let Some(state) = self.slots.selected_mut(&mut self.page) else {
             return ProbeFrameStatus::Stale;
         };
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        if navigation == 0 {
+            state.renderer.zoom_next_frame(zoom);
+            return ProbeFrameStatus::Ok;
+        }
         if let Some(status) = state.reject_input(navigation) {
             return status;
         }
@@ -852,6 +923,9 @@ impl Transfer {
             Controls(bool),
             Dialog(bool, Option<String>),
             Files(Vec<(String, Vec<u8>)>),
+            Mouse(Vec<PageMouse>),
+            State,
+            Answer(PageAnswer),
         }
         let request = match opcode {
             POINTER_PAGE => {
@@ -863,6 +937,33 @@ impl Transfer {
                     u16::from_be_bytes([bytes[0], bytes[1]]),
                     u16::from_be_bytes([bytes[2], bytes[3]]),
                     pointer,
+                )
+            }
+            MOUSE_PAGE => {
+                let mut count = [0];
+                input.read_exact(&mut count)?;
+                if !(1..=MAX_PAGE_MOUSE_EVENTS).contains(&usize::from(count[0])) {
+                    return Err(invalid("invalid page mouse event count"));
+                }
+                let events = (0..count[0])
+                    .map(|_| {
+                        let mut record = [0; PAGE_MOUSE_BYTES];
+                        input.read_exact(&mut record)?;
+                        PageMouse::decode(record).ok_or_else(|| invalid("invalid page mouse event"))
+                    })
+                    .collect::<io::Result<_>>()?;
+                Request::Mouse(events)
+            }
+            PAGE_STATE => Request::State,
+            ANSWER_PAGE_REQUEST => {
+                let length = be_u32(input)? as usize;
+                if length > MAX_PAGE_ANSWER_BYTES {
+                    return Err(invalid("invalid page answer length"));
+                }
+                let mut json = vec![0; length];
+                input.read_exact(&mut json)?;
+                Request::Answer(
+                    serde_json::from_slice(&json).map_err(|_| invalid("invalid page answer"))?,
                 )
             }
             PAGE_CONTROL => {
@@ -935,6 +1036,19 @@ impl Transfer {
         #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
         {
             let status = match request {
+                Request::Mouse(events) => state.renderer.mouse(navigation, &events),
+                Request::Answer(answer) => state.renderer.answer(navigation, answer),
+                Request::State => {
+                    return match state.renderer.state(navigation) {
+                        Result::Ok(state) => {
+                            let json = serde_json::to_vec(&state)?;
+                            output.write_all(&[ProbeFrameStatus::Ok as u8])?;
+                            output.write_all(&(json.len() as u32).to_be_bytes())?;
+                            output.write_all(&json)
+                        }
+                        Err(status) => output.write_all(&[status as u8]),
+                    };
+                }
                 Request::Pointer(x, y, pointer) => {
                     state.renderer.pointer(navigation, x, y, pointer)
                 }

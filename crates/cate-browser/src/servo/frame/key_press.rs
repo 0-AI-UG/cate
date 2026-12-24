@@ -1,10 +1,8 @@
 //! A key press with modifiers or an Edit command for one web page, and the
 //! clipboard the page has while it handles that press.
 
-use super::pdf_interaction::wait_for;
-use cate_protocol::browser_host::{
-    PageEditCommand, PageKeyModifiers, PageKeyPress, PageKeyUse, ProbeFrameStatus,
-};
+use super::{page_events::modifiers, pdf_interaction::wait_for};
+use cate_protocol::browser_host::{PageEditCommand, PageKeyPress, PageKeyUse, ProbeFrameStatus};
 use servo::{
     ClipboardAction, ClipboardDelegate, Code, CompositionEvent, CompositionState, ImeEvent,
     InputEvent, InputEventId, InputEventResult, Key, KeyState, KeyboardEvent, Location, Modifiers,
@@ -203,18 +201,6 @@ impl PressedKey {
             false,
         ))
     }
-}
-
-fn modifiers(pressed: PageKeyModifiers) -> Modifiers {
-    [
-        (pressed.shift, Modifiers::SHIFT),
-        (pressed.control, Modifiers::CONTROL),
-        (pressed.option, Modifiers::ALT),
-        (pressed.command, Modifiers::META),
-    ]
-    .into_iter()
-    .filter_map(|(held, modifier)| held.then_some(modifier))
-    .collect()
 }
 
 /// Option with a character types it on a Mac keyboard. Servo takes a

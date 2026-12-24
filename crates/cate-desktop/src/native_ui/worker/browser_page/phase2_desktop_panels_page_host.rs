@@ -38,6 +38,7 @@ fn browser() -> (Document, BrowserCanvasDemand) {
             generation: 1,
             width: 640,
             height: 480,
+            scale: 1000,
         },
     )
 }
@@ -168,6 +169,7 @@ async fn following_a_peer_navigation_does_not_repeat_it_and_only_the_current_loc
             generation: 1,
             width: 640,
             height: 480,
+            scale: 1000,
         };
         connection
             .client_mut()
@@ -337,7 +339,8 @@ async fn following_a_peer_navigation_does_not_repeat_it_and_only_the_current_loc
         work.observe(Some((&local, local_url)), now);
         work.refresh.finish(&local, PullOutcome::Frame, now);
         work.observe(Some((&local, local_url)), now);
-        assert_eq!(work.refresh.take_due(now), None);
+        // Asked for changes only, not loaded again.
+        assert_eq!(work.refresh.take_due(now), Some(true));
         connection
             .client_mut()
             .unwrap()
