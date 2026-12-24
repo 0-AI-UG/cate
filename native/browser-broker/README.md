@@ -23,9 +23,6 @@ token. An initial authentication exchange sends no profile or handles. This
 mode trusts the local user who owns the private bundle and requires the native
 message audit API.
 
-Run `python3 -B fixtures/browser-surface/launch/adhoc_broker_test.py` to
-exercise the production client and broker with a disposable routed host.
-
 The client uses one connection per browser child. Every reply carries a
 `status` unsigned integer. Zero means success and nonzero values are errno
 codes.
@@ -62,10 +59,7 @@ xcrun clang -fobjc-arc -Wall -Wextra -Werror -mmacosx-version-min=12.0 \
   -o target/browser-broker/cate-browser-broker
 ```
 
-A standalone run must exit with status 1. The native GPU launch fixture under
-[`fixtures/browser-surface/launch`](../../fixtures/browser-surface/launch/)
-exercises the app-scoped transfer with scratch signatures and a separate test
-broker. The production broker's positive startup requires a signed Cate bundle.
+A standalone run must exit with status 1. The production broker's positive startup requires a signed Cate bundle.
 
 ## Native client companion
 

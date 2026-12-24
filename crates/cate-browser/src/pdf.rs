@@ -202,11 +202,7 @@ impl PdfResources {
             .is_some_and(|document| origin == document.origin.as_bytes())
     }
 
-    // Only the routed PDF viewer, compiled into Servo hosts, sizes the viewer entry.
-    #[cfg_attr(
-        not(all(target_os = "macos", feature = "servo-page-routing")),
-        allow(dead_code)
-    )]
+    #[allow(dead_code)] // Used by the page that draws a PDF.
     pub(super) fn document_length(&self, origin: &[u8; PDF_ORIGIN_BYTES]) -> Option<u64> {
         let document = self.document.as_ref()?;
         (document.origin.as_bytes() == origin).then_some(document.length)
@@ -246,7 +242,7 @@ impl PdfResources {
     }
 
     #[cfg(test)]
-    #[cfg_attr(not(feature = "servo-frame-probe"), allow(dead_code))]
+    #[allow(dead_code)]
     pub(super) fn document_bytes_read(&self) -> u64 {
         self.document
             .as_ref()

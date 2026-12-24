@@ -43,36 +43,13 @@ pub(super) fn collect(root: &Path, inventory: &DependencyInventory<'_>) -> Resul
     }
 
     let root = root.canonicalize()?;
-    append_packages(&mut output, &root, &root, &inventory.packages, None)?;
+    append_packages(&mut output, &root, &inventory.packages)?;
     Ok(output)
 }
 
-#[cfg(target_os = "macos")]
-pub(super) fn collect_browser(
-    root: &Path,
-    candidate: &Path,
-    packages: &[Package],
-    reviewed: &BTreeSet<(String, String)>,
-    mut output: String,
-) -> Result<String> {
-    append_packages(&mut output, root, candidate, packages, Some(reviewed))?;
-    Ok(output)
-}
-
-fn append_packages(
-    output: &mut String,
-    root: &Path,
-    candidate: &Path,
-    packages: &[Package],
-    reviewed: Option<&BTreeSet<(String, String)>>,
-) -> Result {
-    let mut retained_notices: Vec<RetainedNotice> =
+fn append_packages(output: &mut String, root: &Path, packages: &[Package]) -> Result {
+    let retained_notices: Vec<RetainedNotice> =
         serde_json::from_str(include_str!("../../../licenses/gpui-package-notices.json"))?;
-    if reviewed.is_some() {
-        let path = root.join("fixtures/servo-svg-alignment/host-notices.json");
-        let browser_notices: Vec<RetainedNotice> = serde_json::from_slice(&fs::read(path)?)?;
-        retained_notices.extend(browser_notices);
-    }
     for package in packages {
         let name = &package.name;
         let version = &package.version;
@@ -85,24 +62,11 @@ fn append_packages(
         if let Some(source) = &package.source {
             writeln!(output, "Source: {source}")?;
         } else {
-            let relative = match reviewed {
-                Some(_) => {
-                    directory.strip_prefix(candidate.parent().ok_or("missing candidate parent")?)?
-                }
-                None => directory.strip_prefix(candidate)?,
-            };
+            let relative = directory.strip_prefix(root)?;
             writeln!(output, "Source: {}", relative.display())?;
         }
         let workspace = package.source.is_none()
-            && (directory.starts_with(candidate.join("crates"))
-                || directory == candidate.join("xtask"));
-        if reviewed.is_some_and(|known| known.contains(&(name.clone(), version.clone()))) {
-            writeln!(
-                output,
-                "\n--- Corresponding-Sources.tar.gz ---\nThe exact package and its notices are included in the accompanying Servo source archive and source-evidence.json."
-            )?;
-            continue;
-        }
+            && (directory.starts_with(root.join("crates")) || directory == root.join("xtask"));
         let mut retained = retained_notices
             .iter()
             .filter(|notice| {

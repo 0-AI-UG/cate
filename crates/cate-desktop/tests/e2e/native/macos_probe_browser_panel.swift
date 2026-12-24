@@ -508,7 +508,7 @@ private final class BrowserPanelOrigin {
             sendNavigationPage(connection, linked: true)
         } else if verifyHistory, lines.first == "GET \(failedPage) HTTP/1.1", failedPageRequests == 0 {
             failedPageRequests += 1
-            // Servo can paint this document even though the main resource ends early.
+            // The engine can paint this document even though the main resource ends early.
             send(connection, contentType: "text/html; charset=utf-8", body: """
                 <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
                 <style>

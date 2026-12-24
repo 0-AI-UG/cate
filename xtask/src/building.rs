@@ -11,11 +11,8 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-mod browser_notices;
 mod notices;
 #[cfg(target_os = "macos")]
-pub(crate) use browser_notices::emit as browser_host_notices;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildScope {
     Workspace,

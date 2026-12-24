@@ -1,8 +1,8 @@
 use super::{Desktop, START_TIMEOUT, WorkspacePaths, clean_status};
 use crate::{
     Result,
-    assets::{PdfAssetBundle, copy_pdf_for_host},
-    desktop_bundle::{bonjour, browser_broker, servo},
+    assets::copy_pdf,
+    desktop_bundle::{bonjour, browser_broker},
     run,
 };
 use cate_foundation::{SigningKey, prepare_private_directory};
@@ -22,34 +22,6 @@ use tokio::{
 const READY: &[u8; 15] = b"CATE-DEV-READY\n";
 const RESTART_NOTICE_AFTER: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-
-pub(crate) fn browser_stage() -> Result<Option<PathBuf>> {
-    if !cfg!(target_arch = "aarch64") {
-        return Ok(None);
-    }
-    let override_path = std::env::var_os("CATE_DEV_SERVO_STAGE").map(PathBuf::from);
-    let path = override_path
-        .clone()
-        .unwrap_or(crate::root().canonicalize()?.join(format!(
-            "target/servo-dev-stage-v{}",
-            cate_protocol::browser_host::BOOTSTRAP_VERSION
-        )));
-    if !path.is_absolute() {
-        return Err("CATE_DEV_SERVO_STAGE must name an absolute reviewed stage".into());
-    }
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_dir() => Ok(Some(path)),
-        Ok(_) => Err("the native Browser stage must be a real directory".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && override_path.is_none() => {
-            eprintln!(
-                "Native Browser requires a reviewed routed host at {}",
-                path.display()
-            );
-            Ok(None)
-        }
-        Err(error) => Err(error.into()),
-    }
-}
 
 pub(crate) fn pdf_stage() -> Result<Option<PathBuf>> {
     let override_path = std::env::var_os("CATE_DEV_PDF_STAGE").map(PathBuf::from);
@@ -74,12 +46,9 @@ pub(crate) fn stage(
     directory: &Path,
     id: &str,
     binary: &Path,
-    browser_stage: Option<&Path>,
+    browser_host: Option<&Path>,
     pdf_stage: Option<&Path>,
 ) -> Result<Desktop> {
-    if browser_stage.is_none() && pdf_stage.is_some() {
-        return Err("the native PDF stage requires a reviewed Browser stage".into());
-    }
     let bundle = directory.join("Cate Dev.app");
     match fs::remove_dir_all(&bundle) {
         Ok(()) => {}
@@ -96,17 +65,17 @@ pub(crate) fn stage(
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
     let helper = bonjour::stage_helper(&contents, directory, &executable)?;
     let mut browser_marker = "";
-    if let Some(browser_stage) = browser_stage {
+    if let Some(browser_host) = browser_host {
         let resources = contents.join("Resources");
         fs::create_dir(&resources)?;
-        let pdf_assets = servo::stage_development(browser_stage, &macos, &resources)?;
         if let Some(pdf_stage) = pdf_stage {
-            copy_pdf_for_host(pdf_stage, &resources.join("pdf"), pdf_assets)?;
-        } else if pdf_assets != PdfAssetBundle::Stock {
-            return Err("the development bounded PDF host requires its paired asset stage".into());
+            copy_pdf(pdf_stage, &resources.join("pdf"))?;
         }
-        browser_broker::stage(&contents, servo::HOST_TARGET)?;
-        sign(&macos.join("cate-browser-host"))?;
+        browser_broker::stage(&contents, &crate::host()?)?;
+        let host = macos.join("cate-browser-host");
+        fs::copy(browser_host, &host)?;
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o700))?;
+        sign(&host)?;
         sign(&contents.join("XPCServices/CateBrowserBroker.xpc"))?;
         browser_marker = "    <key>CateAllowAdHocBrowserBroker</key><true/>";
     }
@@ -285,7 +254,7 @@ mod tests {
             &output,
             &stage_id,
             &desktop,
-            browser_stage().unwrap().as_deref(),
+            None,
             pdf_stage().unwrap().as_deref(),
         )
         .unwrap();

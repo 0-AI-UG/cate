@@ -85,28 +85,8 @@ pub(crate) fn verify_file_drop(bundle: &Path, canvas: bool) -> Result {
 }
 
 pub(crate) fn verify_pdf(bundle: &Path) -> Result {
-    use crate::assets::{PdfAssetBundle, check_pdf_for_host};
-
     let bundle = bundle.canonicalize()?;
-    let resources = bundle.join("Contents/Resources");
-    let servo = resources.join("servo");
-    let bundle_kind = match fs::symlink_metadata(&servo) {
-        Ok(metadata) if metadata.is_dir() => {
-            let development = bundle
-                .file_name()
-                .is_some_and(|name| name == "Cate Dev.app");
-            crate::desktop_bundle::servo::installed_pdf_assets(&servo, development)?
-        }
-        Ok(_) => return Err("expected a real installed Servo stage directory".into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => PdfAssetBundle::Stock,
-        Err(error) => return Err(error.into()),
-    };
-    if std::env::var_os("CATE_NATIVE_LARGE_PDF_FIXTURE").is_some()
-        && bundle_kind == PdfAssetBundle::Stock
-    {
-        return Err("the large PDF fixture requires a paired bounded host and asset stage".into());
-    }
-    check_pdf_for_host(&resources.join("pdf"), bundle_kind)?;
+    crate::assets::check_pdf(&bundle.join("Contents/Resources/pdf"))?;
     verify_bundle(&bundle, WindowMode::DesktopPdf)
 }
 

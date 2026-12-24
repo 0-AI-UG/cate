@@ -61,7 +61,7 @@ fn misbehave(mut stream: TcpStream, path: &str, trouble: &str, page: &str) {
         "part" => format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n\
              <!doctype html>{SCRIPT}{page}{}",
-            // Servo reads this much before it shows anything.
+            // Enough for an engine to show something.
             " ".repeat(2000)
         ),
         "circle" => format!(

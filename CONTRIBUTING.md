@@ -62,10 +62,8 @@ checkout path must be short enough for a Unix socket below it.
 `CATE_DESKTOP_DEV_SHOW=settings:agents` (or `palette`, `whats-new`) opens that
 view at the start, for a screenshot without input.
 
-Browser pages and PDFs need a built browser host and viewer in
-`target/servo-dev-stage-v5` and `target/pdf-dev-stage`, or at the absolute
-paths in `CATE_DEV_SERVO_STAGE` and `CATE_DEV_PDF_STAGE`.
-[How to build the host](fixtures/servo-svg-alignment/README.md#rebuilding-the-browser-host).
+PDFs need the viewer in `target/pdf-dev-stage`, or at the absolute path in
+`CATE_DEV_PDF_STAGE`.
 
 ## Native tests
 

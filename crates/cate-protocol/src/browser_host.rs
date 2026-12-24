@@ -870,7 +870,7 @@ pub fn page_zoom_millis(factor: f64) -> Option<u16> {
         .then_some(millis as u16)
 }
 
-/// Decodes a `SET_PAGE_ZOOM` value into Servo's page zoom factor.
+/// Decodes a `SET_PAGE_ZOOM` value into the page's scale.
 pub fn page_zoom_factor(millis: u16) -> Option<f32> {
     (MIN_PAGE_SCALE_MILLIS..=MAX_PAGE_SCALE_MILLIS)
         .contains(&millis)

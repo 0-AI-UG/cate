@@ -55,10 +55,8 @@ pub fn check(args: &[String]) -> Result {
                 );
             }
         }
-        // Until real surfaces exist, permissions/Servo prerequisites cannot be certified.
-        missing.push(
-            "pinned GPUI/Servo integrations and graphical permission probes are pending".into(),
-        );
+        // Until real surfaces exist, permission prerequisites cannot be certified.
+        missing.push("pinned GPUI integration and graphical permission probes are pending".into());
         if args == ["--mobile"] {
             missing.push("UniFFI/Xcode target generation is pending".into());
         }

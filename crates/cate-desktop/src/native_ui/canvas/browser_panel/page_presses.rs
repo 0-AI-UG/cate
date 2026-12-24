@@ -156,7 +156,7 @@ pub(super) fn edit_press(command: PageEditCommand) -> PageKeyPress {
     }
 }
 
-/// Select All in the Edit menu. Servo selects only for the key.
+/// Select All in the Edit menu.
 pub(super) fn select_all_press() -> PageKeyPress {
     PageKeyPress {
         modifiers: PageKeyModifiers {

@@ -219,8 +219,7 @@ fn a_page_gets_the_whole_mouse_and_shows_its_pointer() {
     let range = pages.place("range");
     let (from, to) = (pages.place("from"), pages.place("to"));
 
-    // Hover needs neither a click nor the keyboard. Servo fires no
-    // `mouseenter` when the pointer comes from outside the page.
+    // Hover needs neither a click nor the keyboard.
     pages.move_to(pad);
     pages.points("crosshair");
     pages.move_to(link);
@@ -452,7 +451,7 @@ fn a_page_asks_with_dialogs_menus_and_the_file_panel() {
     pages.app.press_at(MouseButton::Left, file);
     pages.app.answer_panel("open panel Open", &[&note]);
     pages.hear_exactly("file note.txt hello");
-    // Servo prints about an invalid field, which once ended the page host.
+    // A message about an invalid field once ended the page host.
     pages.app.press_at(MouseButton::Left, send);
     pages.hear("empty");
     // A page cannot open the panel by itself.

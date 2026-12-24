@@ -663,13 +663,11 @@ pub(crate) fn e2e(args: &[String]) -> Result {
     test.arg("--test-threads=1")
         .env("CATE_E2E_ENGINE", engine)
         .env("CATE_E2E_CLI", cli)
-        .env("CATE_E2E_BROWSER_HOST", browser);
+        .env("CATE_E2E_BROWSER_HOST", &browser);
     #[cfg(unix)]
     test.env("CATE_E2E_OLDER_ENGINE", older);
     #[cfg(target_os = "macos")]
-    if let Some(pages) = page_app(&app)? {
-        test.env("CATE_E2E_PAGE_APP", pages);
-    }
+    test.env("CATE_E2E_PAGE_APP", page_app(&app, &browser)?);
     #[cfg(not(target_os = "macos"))]
     let _ = app;
     if let Some(id) = filter {
@@ -684,13 +682,10 @@ pub(crate) fn e2e(args: &[String]) -> Result {
 }
 
 /// The driven desktop as a development bundle, the only app the page broker
-/// serves. Without a built page host there is none, and tests of pages fail.
+/// serves.
 #[cfg(target_os = "macos")]
-fn page_app(app: &Path) -> Result<Option<PathBuf>> {
+fn page_app(app: &Path, browser: &Path) -> Result<PathBuf> {
     use crate::dev::native;
-    let Some(browser) = native::browser_stage()? else {
-        return Ok(None);
-    };
     let directory = app
         .parent()
         .ok_or("the driven desktop has no directory")?
@@ -699,10 +694,10 @@ fn page_app(app: &Path) -> Result<Option<PathBuf>> {
         &directory,
         &format!("e2e-{}", std::process::id()),
         app,
-        Some(&browser),
+        Some(browser),
         native::pdf_stage()?.as_deref(),
     )?;
-    Ok(Some(desktop.executable))
+    Ok(desktop.executable)
 }
 
 #[cfg(unix)]

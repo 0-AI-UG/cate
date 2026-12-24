@@ -1650,7 +1650,7 @@ impl BrowserPages {
             let pdf = pdf_demand.and_then(|_| self.pdf.clone());
             let url = url.clone();
             let zoom = confirmed_zoom(connection, &demand);
-            // Servo lays the page out at this scale and draws it at the
+            // The page is laid out at this scale and drawn at the
             // frame's size.
             let setup = PageSetup {
                 scale: page_scale(demand.scale, zoom),

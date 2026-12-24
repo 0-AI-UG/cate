@@ -354,7 +354,7 @@ pub(crate) fn package(args: &[String]) -> Result {
             "engineArchive": "candidate key; the private key was discarded after signing",
             "app": "ad-hoc with hardened runtime",
         },
-        "browserHost": "not included; assemble with --servo-stage after the Servo release review",
+        "browserHost": "not included",
         "assets": {"complete": pending_assets.as_array().is_some_and(Vec::is_empty), "pending": pending_assets},
     });
     write_new(

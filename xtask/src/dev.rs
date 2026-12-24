@@ -169,12 +169,6 @@ async fn supervise(
     prepare_private_directory(&project)?;
     let workspace = WorkspacePaths::new(&project, &DataPaths::new(&directory)?)?;
     #[cfg(target_os = "macos")]
-    let browser_stage = desktop
-        .as_ref()
-        .map(|_| native::browser_stage())
-        .transpose()?
-        .flatten();
-    #[cfg(target_os = "macos")]
     let pdf_stage = desktop
         .as_ref()
         .map(|_| native::pdf_stage())
@@ -190,13 +184,7 @@ async fn supervise(
     let desktop = desktop
         .map(|path| {
             native::prepare(&directory)?;
-            native::stage(
-                &directory,
-                &id,
-                &path,
-                browser_stage.as_deref(),
-                pdf_stage.as_deref(),
-            )
+            native::stage(&directory, &id, &path, None, pdf_stage.as_deref())
         })
         .transpose()?;
     #[cfg(not(target_os = "macos"))]
@@ -291,13 +279,7 @@ async fn supervise(
                     };
                     Ok(Some((
                         hash,
-                        native::stage(
-                            stage,
-                            &record.id,
-                            &path,
-                            browser_stage.as_deref(),
-                            pdf_stage.as_deref(),
-                        )?,
+                        native::stage(stage, &record.id, &path, None, pdf_stage.as_deref())?,
                     )))
                 });
                 let (hash, replacement) = match prepared {

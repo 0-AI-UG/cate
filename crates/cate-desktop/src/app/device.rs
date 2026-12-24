@@ -94,11 +94,8 @@ pub struct DesktopDeviceConfig {
 pub struct DesktopBrowserHostConfig {
     pub executable: PathBuf,
     pub pdf_assets: Option<PathBuf>,
-    /// The staged host and PDF assets both support bounded large previews.
-    pub bounded_pdf: bool,
     pub diagram_assets: Option<PathBuf>,
     pub routed_pages: bool,
-    pub automatic_history: bool,
 }
 
 /// Provision the macOS DNS-SD helper and its native browse scope.
