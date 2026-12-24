@@ -27,7 +27,7 @@ pub use device::{
 };
 
 pub use device::DesktopWorkspaces as DesktopLocalWorkspaces;
-pub use device::RunningHere;
+pub use device::{RunningAt, RunningHere};
 
 mod workspace_history;
 pub use workspace_history::{DesktopWorkspace, DeviceWorkspaceHistory, WorkspaceHistorySnapshot};

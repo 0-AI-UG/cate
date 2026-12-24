@@ -42,8 +42,8 @@ pub use app::{
     DesktopSavedWorkspaceOpen, DesktopSshReleaseConfig, DesktopTrustPrompt, DesktopWindowOpening,
     DesktopWindowRequest, DesktopWindowStart, DesktopWorkspace, DesktopWorkspaceConnection,
     DesktopWorkspaces, DeviceWorkspaceHistory, DirectSelectedWorkspace, MarkdownDiagramBlock,
-    NotificationPreferenceChange, PreparedWorkspace, RunningHere, WorkspaceHistorySnapshot,
-    is_pdf_path,
+    NotificationPreferenceChange, PreparedWorkspace, RunningAt, RunningHere,
+    WorkspaceHistorySnapshot, is_pdf_path,
 };
 #[cfg(unix)]
 pub use app::{ConnectionHints, DeviceLook, OpenConnection, OpenWorkspace, OpenWorkspaces};

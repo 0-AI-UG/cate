@@ -195,6 +195,17 @@ impl Owner {
         }
     }
 
+    pub(super) async fn release_refused(&mut self, refused: Option<Refused>) {
+        if let Some(Refused {
+            machine: Some((_, Some(scope))),
+            ..
+        }) = refused
+            && let Err(error) = scope.close().await
+        {
+            eprintln!("Closing the SSH prompt scope: {error}");
+        }
+    }
+
     pub(super) fn withdraws_open(
         updates: &watch::Sender<Snapshot>,
         request: Option<&Request>,
@@ -231,7 +242,7 @@ impl Owner {
                 result = &mut operation => return result.map(Some),
             };
             if self
-                .serve_while_opening(workspaces, open, next_open, opening, incoming)
+                .serve_while_opening(workspaces, open, next_open, None, opening, incoming)
                 .await
             {
                 return Ok(None);

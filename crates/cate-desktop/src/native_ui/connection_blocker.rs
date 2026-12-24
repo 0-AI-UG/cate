@@ -19,7 +19,10 @@ use gpui_kit::{
     AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled, Task, Window, div,
     prelude::*, relative,
 };
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    path::Path,
+    time::{Duration, Instant, SystemTime},
+};
 
 /// A dip shorter than this shows nothing (Electron `GRACE_MS`).
 pub(super) const GRACE: Duration = Duration::from_millis(400);
@@ -77,6 +80,19 @@ impl Cover {
             focus: cx.focus_handle(),
             returns: None,
             outage: None,
+        }
+    }
+}
+
+/// Another folder on the machine of `workspace`.
+fn beside(workspace: &DesktopWorkspace, folder: &Path) -> DesktopWorkspace {
+    match workspace {
+        DesktopWorkspace::Remote { target, .. } => DesktopWorkspace::Remote {
+            target: target.clone(),
+            folder: folder.to_string_lossy().into_owned(),
+        },
+        DesktopWorkspace::Local(_) | DesktopWorkspace::Direct { .. } => {
+            DesktopWorkspace::Local(folder.to_owned())
         }
     }
 }
@@ -252,17 +268,31 @@ impl WorkspacesView {
                     |view, window, cx| view.check_for_updates(window, cx),
                 )]
             }
-            // The folder lies inside the running workspace: open that one.
-            ConnectionProblem::Overlap { requested, active } if requested.starts_with(active) => {
-                let running = active.clone();
-                let open = StatusAction::new(
-                    "open-running-workspace",
-                    format!("Open {}", connection_problem::folder_name(active)),
-                    move |view, _, cx| view.request(Request::Open(running.clone()), cx),
+            // It also opens by itself once the running one has stopped.
+            ConnectionProblem::Overlap { requested, active } => {
+                let name = connection_problem::folder_name(active);
+                let running = beside(folder, active);
+                let (stopping, waiting) = (running.clone(), folder.clone());
+                let stop = StatusAction::new(
+                    "stop-running-workspace",
+                    format!("Stop {name}"),
+                    move |view, window, cx| {
+                        view.stop_running(stopping.clone(), Some(waiting.clone()), window, cx)
+                    },
                 );
-                vec![open, close]
+                // The folder lies inside the running workspace: open that one.
+                let open = requested.starts_with(active).then(|| {
+                    StatusAction::new(
+                        "open-running-workspace",
+                        format!("Open {name}"),
+                        move |view, _, cx| view.request(Request::OpenRunning(running.clone()), cx),
+                    )
+                });
+                [Some(stop), open, Some(close)]
+                    .into_iter()
+                    .flatten()
+                    .collect()
             }
-            ConnectionProblem::Overlap { .. } => vec![close],
             ConnectionProblem::FolderMissing { .. } => vec![close, retry],
             ConnectionProblem::Failed {
                 reason: ConnectionFailure::Denied,

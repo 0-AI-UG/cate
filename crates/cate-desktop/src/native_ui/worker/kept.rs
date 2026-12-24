@@ -254,6 +254,7 @@ impl Owner {
         workspaces: &DesktopWorkspaces,
         open: &mut KeptWorkspaces,
         next_open: &mut Option<NextOpen>,
+        machine: Option<&Arc<RemoteMachine>>,
         opening: &DesktopWorkspace,
         request: Option<Request>,
     ) -> bool {
@@ -275,9 +276,14 @@ impl Owner {
                 }
                 closes
             }
-            Some(Request::Running { root, intent }) => {
-                self.serve_running(workspaces, root, intent);
+            Some(Request::Running { workspace, intent }) => {
+                self.serve_running(workspaces, machine, workspace, intent);
                 false
+            }
+            // Asked from the card of a refused folder that is tried again.
+            Some(Request::OpenRunning(workspace)) => {
+                *next_open = Some(NextOpen::Folder(workspace));
+                true
             }
             Some(Request::ShowKeptWorkspace { workspace, shown }) => {
                 if let Some(selected) = open.take_live(&workspace, shown).await {

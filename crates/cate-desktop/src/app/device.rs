@@ -346,7 +346,7 @@ impl DesktopDevice {
 }
 
 mod running_here;
-pub use running_here::RunningHere;
+pub use running_here::{RunningAt, RunningHere};
 mod attach;
 
 pub struct DesktopWorkspaces {

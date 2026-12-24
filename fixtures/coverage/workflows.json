@@ -43088,6 +43088,22 @@
           },
           "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
           "test": "a_newer_runtime_asks_for_a_cate_update"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_folder_inside_a_running_workspace_opens_that_one_or_stops_it"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
+          "test": "a_folder_inside_a_running_workspace_opens_that_one_or_stops_it"
         }
       ],
       "targets": [

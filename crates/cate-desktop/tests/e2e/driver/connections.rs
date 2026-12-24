@@ -1,6 +1,6 @@
 //! A workspace whose connection breaks, and how it comes back.
 
-use super::{App, MouseButton, TOOL, start_desktop, start_engine};
+use super::{App, MouseButton, TOOL, engines, start_desktop, start_engine};
 use cate_foundation::{
     paths::{DataPaths, WorkspacePaths},
     prepare_private_directory,
@@ -9,6 +9,7 @@ use cate_protocol::VersionInfo;
 use cate_transport::{LocalListener, NegotiatedConnection};
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::Command,
     time::{Duration, Instant},
@@ -300,4 +301,80 @@ fn a_folder_that_is_gone_offers_to_close_it() {
             |e: &super::Element| !e.label.contains("bakery") && e.label != "Folder not found";
         app.elements().iter().all(gone).then_some(())
     });
+}
+
+/// The project runs and shows; a folder inside it is listed too. Its card is
+/// open when this returns.
+fn refused_inner_folder(name: &'static str) -> App {
+    let mut app = App::start_prepared(name, None, |root, _| {
+        engines::install(root);
+        let inner = root.join("project/packages/bakery");
+        fs::create_dir_all(&inner).unwrap();
+        let list = root.join("device/local-workspace-history.json");
+        let path = inner.as_os_str().as_encoded_bytes();
+        fs::write(&list, listed(&format!("{path:?}"))).unwrap();
+        fs::set_permissions(&list, fs::Permissions::from_mode(0o600)).unwrap();
+    });
+    open_inner(&mut app);
+    app.wait_element("AXGroup", "project is still running");
+    app.wait_element(
+        "AXStaticText",
+        "This folder is inside project. It opens when project stops.",
+    );
+    app
+}
+
+fn open_inner(app: &mut App) {
+    let row = app.wait_for("the listed folder", |app| {
+        let rows = app.elements();
+        rows.into_iter()
+            .find(|e| e.role == "AXButton" && e.label.ends_with("/bakery"))
+    });
+    app.press_at(MouseButton::Left, row.center());
+}
+
+#[test]
+fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
+    let mut app = refused_inner_folder("overlap-stop");
+    app.wait_element("AXButton", "Close Workspace");
+    app.click("AXButton", "Open project");
+    app.wait_workspace();
+
+    open_inner(&mut app);
+    app.wait_element("AXButton", "Stop project");
+    // The first answer; nothing works there, so nothing is asked.
+    app.key("enter");
+    app.click("AXButton", "Trust and open");
+    app.wait_workspace();
+
+    // The other way round there is no running workspace to open instead.
+    let row = app.wait_for("the project's row", |app| {
+        let rows = app.elements();
+        rows.into_iter()
+            .find(|e| e.role == "AXButton" && e.label.ends_with("/project"))
+    });
+    app.press_at(MouseButton::Left, row.center());
+    app.click("AXButton", "Open Workspace");
+    app.wait_element("AXGroup", "bakery is still running");
+    app.wait_element(
+        "AXStaticText",
+        "This folder contains bakery. It opens when bakery stops.",
+    );
+    app.wait_element("AXButton", "Stop bakery");
+    assert!(app.find("AXButton", "Open bakery").is_none());
+}
+
+#[test]
+fn a_refused_folder_opens_by_itself_once_the_other_one_ended() {
+    let mut app = refused_inner_folder("overlap-waits");
+    app.engine.kill().unwrap();
+    // It is tried again every 20 seconds.
+    let started = Instant::now();
+    while app.find("AXButton", "Trust and open").is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(40),
+            "it did not open"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

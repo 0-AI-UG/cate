@@ -70,6 +70,9 @@ pub(super) struct Status {
 /// The keyboard and the disclosure of the card on screen.
 pub(super) struct StatusCard {
     pub focus: FocusHandle,
+    /// Everything the window shows while a workspace opens. What has the
+    /// keyboard and is not in here is gone from the window.
+    pub frame: FocusHandle,
     /// The title and actions this state belongs to; none while no card shows.
     shown: Option<String>,
     nav: ListNav,
@@ -81,6 +84,7 @@ impl StatusCard {
     pub fn new(cx: &mut Context<WorkspacesView>) -> Self {
         Self {
             focus: cx.focus_handle().tab_stop(true),
+            frame: cx.focus_handle(),
             shown: None,
             nav: ListNav::default(),
             expanded: false,

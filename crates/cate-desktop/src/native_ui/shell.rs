@@ -1295,6 +1295,7 @@ impl WorkspacesView {
         div()
             .id("workspace-window")
             .relative()
+            .track_focus(&self.status_card.frame)
             .size_full()
             .flex()
             .flex_col()

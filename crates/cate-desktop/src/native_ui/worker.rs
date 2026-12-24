@@ -225,9 +225,10 @@ pub(super) enum Request {
         workspaces: Option<Vec<DesktopWorkspace>>,
         answer: tokio::sync::oneshot::Sender<Vec<super::leaving::StoppingWorkspace>>,
     },
-    /// A workspace running on this machine that the sidebar does not list.
+    /// A running workspace that no window need show: one on this machine the
+    /// sidebar does not list, or the one a refused folder overlaps.
     Running {
-        root: PathBuf,
+        workspace: DesktopWorkspace,
         intent: RunningIntent,
     },
     /// Leaves workspaces on purpose and drops them from the sidebar. When
@@ -268,6 +269,8 @@ pub(super) enum Request {
     ForgetMachine(SshTarget),
     CancelSshPrompt(Arc<ssh_prompt::Prompt>),
     StartRuntime(DesktopWorkspace, WorkspaceStopped),
+    /// Open the running workspace a refused folder lies in.
+    OpenRunning(DesktopWorkspace),
     /// Open the workspace shown by `Screen::OpeningFailed` again.
     RetryOpen(DesktopWorkspace),
     /// Reconnect a shown workspace whose connection stopped retrying.
@@ -1058,10 +1061,47 @@ impl Worker {
 }
 
 enum NextOpen {
-    Folder(PathBuf),
+    Folder(DesktopWorkspace),
     Saved(DesktopWorkspace),
     Kept(DesktopWorkspace, Box<KeptSelection>),
     Machine(Box<PickedMachine>),
+}
+
+/// How often a folder that overlaps a running workspace is tried again.
+const OVERLAP_RETRY: std::time::Duration = std::time::Duration::from_secs(20);
+/// The same right after that workspace was stopped, which takes a moment.
+const STOPPED_RETRY: (u8, std::time::Duration) = (10, std::time::Duration::from_millis(500));
+
+/// A folder that was refused because it overlaps a running workspace. It
+/// opens by itself once that one has stopped.
+struct Refused {
+    retry_at: tokio::time::Instant,
+    /// How many more tries follow quickly.
+    quick: u8,
+    /// The machine it is on, so that no try asks for a password again.
+    machine: Option<(Arc<RemoteMachine>, Option<ssh_prompt::Scope>)>,
+    /// The person already asked to start it after it was stopped.
+    start: Option<WorkspaceStopped>,
+}
+
+impl Refused {
+    fn new(
+        quick: u8,
+        machine: Option<(Arc<RemoteMachine>, Option<ssh_prompt::Scope>)>,
+        start: Option<WorkspaceStopped>,
+    ) -> Self {
+        let wait = if quick > 0 {
+            STOPPED_RETRY.1
+        } else {
+            OVERLAP_RETRY
+        };
+        Self {
+            retry_at: tokio::time::Instant::now() + wait,
+            quick: quick.saturating_sub(1),
+            machine,
+            start,
+        }
+    }
 }
 
 struct DriveState<'a> {
@@ -1077,6 +1117,8 @@ struct DriveState<'a> {
     /// A workspace asked for while another was shown: it opens once that
     /// workspace has left.
     next_open: Option<NextOpen>,
+    /// The workspace opens by itself: what shows stays until that changes it.
+    quiet: bool,
     /// The app theme's terminal colors for new shells.
     terminal_palette: Option<watch::Receiver<LaunchPalette>>,
 }
@@ -1310,13 +1352,19 @@ impl Owner {
             browser_updates,
             handoff: None,
             next_open: None,
+            quiet: false,
             terminal_palette,
         };
         let mut stopped_workspace: Option<StoppedWorkspace> = None;
         let mut failed_open: Option<DesktopWorkspace> = None;
+        let mut refused: Option<Refused> = None;
         let mut machine_folders = MachineFolders::default();
         loop {
-            let mut machine = None;
+            let mut machine: Option<Arc<RemoteMachine>> = None;
+            drive_state.quiet = false;
+            if failed_open.is_none() {
+                self.release_refused(refused.take()).await;
+            }
             let (folder, intent) = if let Some((folder, proof)) = drive_state.handoff.take() {
                 if *self.closing.borrow() {
                     break;
@@ -1327,16 +1375,14 @@ impl Owner {
                     break;
                 }
                 match next {
-                    NextOpen::Folder(folder) => {
-                        (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
-                    }
+                    NextOpen::Folder(folder) => (folder, WorkspaceOpen::Folder(None)),
                     NextOpen::Saved(workspace) => (workspace, WorkspaceOpen::Saved),
                     NextOpen::Kept(workspace, selected) => {
                         (workspace, WorkspaceOpen::Kept(selected))
                     }
                     NextOpen::Machine(picked) => {
                         self.ssh_scope = Some(picked.scope);
-                        machine = Some(picked.machine);
+                        machine = Some(Arc::new(picked.machine));
                         (picked.workspace, WorkspaceOpen::Folder(None))
                     }
                 }
@@ -1346,6 +1392,15 @@ impl Owner {
                     biased;
                     _ = self.closing.wait_for(|closing| *closing) => break,
                     incoming = self.incoming.recv() => incoming,
+                    () = async {
+                        match &refused {
+                            Some(refused) => tokio::time::sleep_until(refused.retry_at).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        drive_state.quiet = true;
+                        failed_open.clone().map(Request::RetryOpen)
+                    }
                     _ = Self::wait_for_export(&mut self.exports) => continue,
                     work = machine_folders.finished() => {
                         machine_work = Some(work);
@@ -1516,8 +1571,17 @@ impl Owner {
                         self.show(Screen::Welcome, None);
                         continue;
                     }
+                    Request::OpenRunning(workspace) => (workspace, WorkspaceOpen::Folder(None)),
                     Request::RetryOpen(folder) if failed_open.as_ref() == Some(&folder) => {
+                        if let Some(refused) = &mut refused
+                            && !drive_state.quiet
+                        {
+                            refused.quick = STOPPED_RETRY.0;
+                            drive_state.quiet = true;
+                        }
+                        let start = refused.as_ref().and_then(|refused| refused.start.clone());
                         let intent = match &folder {
+                            _ if let Some(stopped) = start => WorkspaceOpen::Start(stopped),
                             DesktopWorkspace::Local(_) => WorkspaceOpen::Folder(None),
                             // Not saved yet, if its first open failed.
                             DesktopWorkspace::Remote { .. }
@@ -1568,8 +1632,11 @@ impl Owner {
                         drive_state.open.answer_leaving(None, wanted, answer).await;
                         continue;
                     }
-                    Request::Running { root, intent } => {
-                        self.serve_running(workspaces, root, intent);
+                    Request::Running { workspace, intent } => {
+                        let machine = (refused.as_ref())
+                            .and_then(|refused| refused.machine.as_ref())
+                            .map(|(machine, _)| machine);
+                        self.serve_running(workspaces, machine, workspace, intent);
                         continue;
                     }
                     Request::CloseWorkspaces { closing, next } => {
@@ -1613,7 +1680,29 @@ impl Owner {
                 stopped_workspace = None;
             }
             failed_open = None;
+            let mut quick = 0;
+            if let Some(mut refused) = refused.take() {
+                if drive_state.quiet {
+                    quick = refused.quick;
+                }
+                if machine.is_none()
+                    && !matches!(&intent, WorkspaceOpen::Kept(_))
+                    && matches!((&folder, &refused.machine), (
+                        DesktopWorkspace::Remote { target, .. },
+                        Some((ready, _)),
+                    ) if ready.target == *target)
+                    && let Some((ready, scope)) = refused.machine.take()
+                {
+                    machine = Some(ready);
+                    self.ssh_scope = scope;
+                }
+                self.release_refused(Some(refused)).await;
+            }
             let opened = folder.clone();
+            let start = match &intent {
+                WorkspaceOpen::Start(stopped) => Some(stopped.clone()),
+                _ => None,
+            };
             if let DesktopWorkspace::Remote { target, .. } = &folder
                 && machine.is_none()
                 && !matches!(&intent, WorkspaceOpen::Kept(_))
@@ -1638,7 +1727,7 @@ impl Owner {
                     Err(error) => Err(error),
                 };
                 match result {
-                    Ok(Some(prepared)) => machine = Some(prepared),
+                    Ok(Some(prepared)) => machine = Some(Arc::new(prepared)),
                     Ok(None) => {
                         self.close_ssh_scope().await;
                         self.show(Screen::Welcome, None);
@@ -1688,6 +1777,23 @@ impl Owner {
             } else {
                 None
             };
+            let overlaps = result.as_ref().is_err_and(|error| {
+                error
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<OpenFailure>())
+                    .is_some_and(|failure| {
+                        matches!(
+                            failure.problem,
+                            cate_desktop::ConnectionProblem::Overlap { .. }
+                        )
+                    })
+            });
+            if overlaps {
+                let machine = machine.map(|machine| (machine, self.ssh_scope.take()));
+                refused = Some(Refused::new(quick, machine, start));
+                // The card about the other one takes over.
+                stopped_workspace = None;
+            }
             self.close_ssh_scope().await;
             navigation.cancel_workspace_open(WINDOW);
             stopped_workspace = match result {
@@ -1774,7 +1880,7 @@ impl Owner {
         navigation: &mut DesktopNavigation,
         folder: DesktopWorkspace,
         intent: WorkspaceOpen,
-        machine: Option<&RemoteMachine>,
+        machine: Option<&Arc<RemoteMachine>>,
         state: &mut DriveState<'_>,
     ) -> io::Result<Option<StoppedWorkspace>> {
         if let WorkspaceOpen::Kept(selected) = intent {
@@ -1807,12 +1913,14 @@ impl Owner {
             WorkspaceOpen::Folder(proof) => proof.clone(),
             _ => None,
         };
-        self.show(
-            Screen::Opening {
-                folder: folder.clone(),
-            },
-            None,
-        );
+        if !state.quiet {
+            self.show(
+                Screen::Opening {
+                    folder: folder.clone(),
+                },
+                None,
+            );
+        }
         state.open.release(&folder).await?;
         let mut pending = Box::pin(async {
             let deadline = tokio::time::Instant::now()
@@ -1848,7 +1956,7 @@ impl Owner {
                     Box::pin(open.open_saved(
                         workspaces,
                         &folder,
-                        machine.map(RemoteMachine::prepared),
+                        machine.map(|machine| machine.prepared()),
                         deadline,
                     ))
                     .await
@@ -1858,7 +1966,7 @@ impl Owner {
                     let start = navigation.begin_workspace_start(WINDOW, stopped)?;
                     Box::pin(start.start(
                         workspaces,
-                        machine.map(RemoteMachine::prepared),
+                        machine.map(|machine| machine.prepared()),
                         deadline,
                     ))
                     .await
@@ -1893,6 +2001,7 @@ impl Owner {
                     workspaces,
                     state.open,
                     &mut state.next_open,
+                    machine,
                     &folder,
                     incoming,
                 )
@@ -2035,6 +2144,7 @@ impl Owner {
                     workspaces,
                     state.open,
                     &mut state.next_open,
+                    machine,
                     &folder,
                     incoming,
                 )
@@ -2154,6 +2264,7 @@ impl Owner {
             browser_updates,
             handoff,
             next_open,
+            quiet: _,
             terminal_palette,
         } = state;
         let folder = connection.location();
@@ -3697,7 +3808,7 @@ impl Owner {
                     {
                         continue;
                     }
-                    *next_open = Some(NextOpen::Folder(path));
+                    *next_open = Some(NextOpen::Folder(DesktopWorkspace::Local(path)));
                     return Ok(None);
                 }
                 // Pair while the current workspace stays usable. Only a
@@ -3745,8 +3856,8 @@ impl Owner {
                     let shown = connection.client_mut().map(|client| (&folder, client));
                     open.answer_leaving(shown, wanted, answer).await;
                 }
-                Some(Request::Running { root, intent }) => {
-                    self.serve_running(workspaces, root, intent);
+                Some(Request::Running { workspace, intent }) => {
+                    self.serve_running(workspaces, None, workspace, intent);
                 }
                 Some(Request::CloseWorkspaces { closing, next }) => {
                     let closes = closing.contains(&folder);

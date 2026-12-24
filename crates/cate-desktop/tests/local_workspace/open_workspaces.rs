@@ -2,7 +2,7 @@
 //! closes it.
 
 use super::*;
-use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces, RunningAt};
 use cate_model::{DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
 use cate_protocol::runtime_rpc::{LifetimeActivity, LifetimeActivityChange, WorkKind};
 
@@ -139,7 +139,10 @@ fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
         let mut roots = vec![paths.workspace().to_owned(), second.canonicalize().unwrap()];
         roots.sort();
         assert_eq!(running.list().await.unwrap(), roots);
-        let work = running.work(paths.workspace()).await.unwrap();
+        let work = running
+            .work(RunningAt::Here(paths.workspace()))
+            .await
+            .unwrap();
         assert_eq!(work.len(), 1);
         assert_eq!(work[0].label, "sleep");
         let still = kept(&mut states, |state| state.terminals.is_some()).await;
@@ -263,9 +266,18 @@ fn a_workspace_running_in_the_background_stops_when_asked() {
         Box::pin(open_workspaces.keep(first)).await.unwrap();
         open_workspaces.release_all().await.unwrap();
         assert_eq!(running.list().await.unwrap(), [paths.workspace()]);
-        assert!(running.work(paths.workspace()).await.unwrap().is_empty());
+        assert!(
+            running
+                .work(RunningAt::Here(paths.workspace()))
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
-        running.stop(paths.workspace()).await.unwrap();
+        running
+            .stop(RunningAt::Here(paths.workspace()))
+            .await
+            .unwrap();
         timeout(Duration::from_secs(8), async {
             while !running.list().await.unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -273,7 +285,12 @@ fn a_workspace_running_in_the_background_stops_when_asked() {
         })
         .await
         .expect("the stopped workspace must leave the list");
-        assert!(running.work(paths.workspace()).await.is_err());
+        assert!(
+            running
+                .work(RunningAt::Here(paths.workspace()))
+                .await
+                .is_err()
+        );
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));

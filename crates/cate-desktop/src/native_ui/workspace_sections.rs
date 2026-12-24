@@ -8,7 +8,7 @@ use super::{
     design::{self, ActiveCateTheme, At, Glyph, Tipped, metrics::TEXT_XS, ui_px},
     leaving::stop_warning,
     sidebar_menu::MenuTarget,
-    worker::{Request, RunningIntent},
+    worker::{Request, RunningIntent, Screen},
     workspace_label,
 };
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
@@ -336,22 +336,29 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// Stops a workspace for everyone, after asking when work would end.
     pub(super) fn stop_background(
         &mut self,
         root: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self
-            .snapshot
-            .history
-            .name(&DesktopWorkspace::Local(root.to_owned()));
+        self.stop_running(DesktopWorkspace::Local(root.to_owned()), None, window, cx);
+    }
+
+    /// Stops a workspace for everyone, after asking when work would end.
+    /// `waiting` could not open because of it and is tried again then.
+    pub(super) fn stop_running(
+        &mut self,
+        workspace: DesktopWorkspace,
+        waiting: Option<DesktopWorkspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.snapshot.history.name(&workspace);
         let (answer, work) = oneshot::channel();
-        let root = root.to_owned();
         self.request(
             Request::Running {
-                root: root.clone(),
+                workspace: workspace.clone(),
                 intent: RunningIntent::Ask(answer),
             },
             cx,
@@ -379,15 +386,29 @@ impl WorkspacesView {
                     return;
                 }
             }
+            let (stopped, stops) = oneshot::channel();
             let _ = view.update(cx, |view, cx| {
                 view.request(
                     Request::Running {
-                        root,
-                        intent: RunningIntent::Stop,
+                        workspace,
+                        intent: RunningIntent::Stop(stopped),
                     },
                     cx,
                 );
             });
+            if let Some(waiting) = waiting
+                && stops.await.is_ok()
+            {
+                let _ = view.update(cx, |view, cx| {
+                    let retry = match &view.snapshot.screen {
+                        Screen::Workspace { folder, .. } if *folder == waiting => {
+                            Request::RetryConnection(waiting)
+                        }
+                        _ => Request::RetryOpen(waiting),
+                    };
+                    view.request(retry, cx);
+                });
+            }
         })
         .detach();
     }

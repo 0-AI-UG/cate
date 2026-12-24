@@ -10,6 +10,7 @@ mod detached;
 mod editor;
 mod editor_conflicts;
 mod editor_questions;
+mod engines;
 mod file_colors;
 mod file_comment;
 mod file_copy;

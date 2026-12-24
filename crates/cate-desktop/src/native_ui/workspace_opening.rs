@@ -139,11 +139,15 @@ impl WorkspacesView {
             });
             canvas.update(cx, |canvas, cx| canvas.set_covered(covered, cx));
         }
-        if another && !self.covered() && status.is_some_and(|status| !status.actions.is_empty()) {
-            let focus = self.status_card.focus.clone();
+        let frame = &self.status_card.frame;
+        if (another || frame.is_focused(window))
+            && !self.covered()
+            && status.is_some_and(|status| !status.actions.is_empty())
+        {
+            let (focus, frame) = (self.status_card.focus.clone(), frame.clone());
             // After this frame, which is the first to draw the card.
             window.defer(cx, move |window, cx| {
-                if window.focused(cx).is_none() {
+                if frame.is_focused(window) || !frame.contains_focused(window, cx) {
                     window.focus(&focus, cx);
                 }
             });
