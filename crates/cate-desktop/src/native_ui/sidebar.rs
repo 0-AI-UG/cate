@@ -4,9 +4,12 @@
 //! (Repository, Usage, Settings, What's New, update) at the bottom.
 
 use super::{
-    WorkspacesView, agent_threads, app_updates, bind_button_action,
+    WorkspacesView,
+    agent_spawn::agent_logo,
+    agent_threads::{self, ThreadAction},
+    app_updates, bind_button_action,
     design::{
-        self, ActiveCateTheme, At, Glyph, Tipped,
+        self, ActiveCateTheme, At, Glyph, Tip, Tipped,
         metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
     },
     repository::RepositoryTab,
@@ -32,7 +35,7 @@ use gpui_kit::{
         ActiveTheme, Disableable, Selectable, Sizable,
         input::{Input, InputEvent, InputState},
     },
-    div,
+    div, img,
     prelude::*,
     px,
 };
@@ -472,6 +475,15 @@ impl WorkspacesView {
             let toggled = canvas_collapse_key(&folder, &row.panel);
             let panel = row.panel.clone();
             let (menu_folder, menu_panel) = (folder.clone(), row.panel.clone());
+            let (close_folder, close_panel) = (folder.clone(), row.panel.clone());
+            let (title_folder, title_panel) = (folder.clone(), row.panel.clone());
+            let is_canvas = row.kind == PanelKind::Canvas;
+            let mark = open.mark(&row.panel);
+            // Softened toward the text color, as in the panel's tab.
+            let tint = mark
+                .worktree
+                .and_then(|key| cx.cate().worktree_color(&key))
+                .map(|tint| super::canvas::mix(tint, theme.text_primary, 0.6));
             let rename = (self.workspace_on_canvas() == Some(&folder))
                 .then(|| self.render_panel_rename(&row.panel, cx))
                 .flatten();
@@ -500,14 +512,14 @@ impl WorkspacesView {
                 .hover(|row| row.bg(theme.hover).text_color(theme.text_primary))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    let reveal = agent_threads::ThreadAction::Reveal(folder.clone(), panel.clone());
+                    let reveal = ThreadAction::Reveal(folder.clone(), panel.clone());
                     view.thread_action(reveal, window, cx)
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let menu = agent_threads::ThreadAction::PanelMenu(
+                        let menu = ThreadAction::PanelMenu(
                             menu_folder.clone(),
                             menu_panel.clone(),
                             event.position,
@@ -515,6 +527,23 @@ impl WorkspacesView {
                         view.thread_action(menu, window, cx)
                     }),
                 )
+                // Legacy: a middle click closes, on release like a tab's.
+                .when(!is_canvas, |row| {
+                    row.on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(
+                            MouseButton::Middle,
+                            cx.listener(move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                let close = ThreadAction::Card(
+                                    close_folder.clone(),
+                                    close_panel.clone(),
+                                    agent_threads::CardAction::Close,
+                                );
+                                view.thread_action(close, window, cx)
+                            }),
+                        )
+                })
+                .tip(Tip::new(row.title.clone()).right())
                 .children(disclosure.map(|collapsed| {
                     div()
                         .id("sidebar-canvas-disclosure")
@@ -540,18 +569,48 @@ impl WorkspacesView {
                             view.toggle_tree_collapsed(&toggled, cx);
                         }))
                 }))
-                .child(
-                    design::icon(kind_glyph(row.kind))
+                .child(match mark.agent {
+                    Some(provider) => img(agent_logo(provider))
+                        .id("sidebar-panel-agent")
+                        .role(gpui_kit::Role::Image)
+                        .aria_label(provider.definition().display_name)
                         .size(ui_px(11.0))
-                        .text_color(theme.text_muted),
-                )
+                        .flex_none()
+                        .into_any_element(),
+                    None => design::icon(kind_glyph(row.kind))
+                        .size(ui_px(11.0))
+                        .text_color(theme.text_muted)
+                        .into_any_element(),
+                })
                 .child(rename.unwrap_or_else(|| {
-                    div()
+                    let title = div()
+                        .id("sidebar-panel-title")
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(row.title)
-                        .into_any_element()
+                        .when_some(tint, |title, tint| title.text_color(tint))
+                        .when(!is_canvas, |title| {
+                            title.on_click(cx.listener(
+                                move |view, event: &ClickEvent, window, cx| {
+                                    if event.click_count() < 2 {
+                                        return;
+                                    }
+                                    cx.stop_propagation();
+                                    let rename = ThreadAction::RenamePanel(
+                                        title_folder.clone(),
+                                        title_panel.clone(),
+                                    );
+                                    view.thread_action(rename, window, cx)
+                                },
+                            ))
+                        })
+                        .child(row.title);
+                    super::canvas::agent_title(
+                        div().flex().flex_1().min_w_0().child(title),
+                        &row.panel,
+                        (false, mark.busy),
+                        cx,
+                    )
                 }))
                 .into_any_element()
         };
@@ -1038,7 +1097,7 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use agent_threads::{CardAction, ThreadAction, ThreadPeek, ThreadSwitch};
+        use agent_threads::{CardAction, ThreadPeek, ThreadSwitch};
         match &action {
             ThreadAction::Peek(workspace, panel) => {
                 self.thread_peek_end = None;
@@ -1069,6 +1128,7 @@ impl WorkspacesView {
             ThreadAction::Reveal(workspace, _)
             | ThreadAction::AgentSettings(workspace)
             | ThreadAction::PanelMenu(workspace, ..)
+            | ThreadAction::RenamePanel(workspace, _)
             | ThreadAction::Card(workspace, ..) => {
                 // An explicit choice takes over the temporary presentation.
                 self.thread_navigation = None;
@@ -1122,6 +1182,10 @@ impl WorkspacesView {
             ThreadAction::PanelMenu(_, panel, at) => {
                 self.thread_switch = None;
                 self.open_sidebar_menu(MenuTarget::Panel(panel), At::Pointer(at), window, cx);
+            }
+            ThreadAction::RenamePanel(_, panel) => {
+                self.thread_switch = None;
+                self.begin_panel_rename(&panel, false, window, cx);
             }
             ThreadAction::Card(workspace, panel, action) => {
                 self.thread_switch = None;

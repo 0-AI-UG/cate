@@ -1,6 +1,6 @@
 //! The sidebar beside every screen, and what its workspaces show.
 
-use super::{App, Command, FixtureProcess, MouseButton, fs, start_engine};
+use super::{App, Command, FixtureProcess, MouseButton, MousePhase, fs, start_engine};
 use std::path::{Path, PathBuf};
 
 /// Another workspace beside the fixture's project, with its own engine.
@@ -180,4 +180,28 @@ fn a_panel_of_another_open_workspace_shows_with_one_click() {
     app.click("AXMenuItem", "Close Panel");
     app.wait_open(&project);
     app.wait_gone("AXButton", "Reveal Terminal");
+}
+
+#[test]
+fn a_panels_row_renames_on_a_double_click_and_closes_on_a_middle_click() {
+    let mut app = App::launch("sidebar-row", &[], None, &[], false);
+    app.click("AXButton", "Trust and open");
+    let project = app.project();
+    app.wait_open(&project);
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    let beside = app.serve_beside("beside");
+    app.trust_folder(&beside.folder);
+
+    let row = app.wait_element("AXButton", "Reveal Terminal").center();
+    app.press_at(MouseButton::Left, row);
+    app.mouse(MousePhase::Down, MouseButton::Left, row, 2);
+    app.mouse(MousePhase::Up, MouseButton::Left, row, 2);
+    app.wait_active("AXTextField", "Panel title");
+    app.wait_open(&project);
+    app.text("Server\n");
+    let row = app.wait_element("AXButton", "Reveal Server").center();
+    app.press_at(MouseButton::Middle, row);
+    app.wait_element("AXGroup", "Open a surface");
+    app.wait_gone("AXButton", "Reveal Server");
 }

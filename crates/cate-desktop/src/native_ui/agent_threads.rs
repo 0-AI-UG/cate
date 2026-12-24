@@ -260,6 +260,8 @@ pub(super) enum ThreadAction {
     Card(DesktopWorkspace, PanelId, CardAction),
     /// The menu of a panel's row, at the pointer.
     PanelMenu(DesktopWorkspace, PanelId, Point<Pixels>),
+    /// Edits a panel's title in its row.
+    RenamePanel(DesktopWorkspace, PanelId),
     /// Fold or unfold "Needs attention".
     ToggleAttention,
 }
@@ -325,6 +327,7 @@ impl ThreadSwitch {
         | ThreadAction::Peek(to, _)
         | ThreadAction::AgentSettings(to)
         | ThreadAction::PanelMenu(to, ..)
+        | ThreadAction::RenamePanel(to, _)
         | ThreadAction::Card(to, ..)) = action
         else {
             return None;

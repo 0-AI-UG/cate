@@ -41,7 +41,7 @@ const CHANGES_FAILED: &str = "Could not open agent changes";
 
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
-pub(super) fn panel_agent(
+pub(in crate::native_ui) fn panel_agent(
     activity: &AgentNotificationSnapshot,
     panel: &PanelId,
 ) -> Option<(AgentProvider, AgentStatus)> {
@@ -769,11 +769,11 @@ impl WorkspaceCanvas {
 /// A tab title in its agent's state: the attention color while the agent
 /// waits for the user, a pulse while it works. Assistive technology reads
 /// the state as the title's status.
-pub(super) fn agent_title(
+pub(in crate::native_ui) fn agent_title(
     title: gpui_kit::Div,
     panel: &PanelId,
     (attention, busy): (bool, bool),
-    cx: &Context<WorkspaceCanvas>,
+    cx: &App,
 ) -> AnyElement {
     let theme = &cx.cate().app;
     let status = if attention {

@@ -10,6 +10,7 @@ use super::{
     design::{At, Menu, MenuRow, Picked, close_menu, menu_shows, show_menu},
     palette::ShellCommand,
     shell::SettingsPage,
+    sidebar_panels::OpenPanels,
     worker::{Request, Screen},
 };
 use cate_desktop::DesktopWorkspace;
@@ -395,26 +396,13 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Screen::Workspace {
-            document: Some(document),
-            folder,
-            terminals,
-            ..
-        } = &self.snapshot.screen
+        let Some(tree) = self
+            .workspace_on_canvas()
+            .and_then(|shown| OpenPanels::of(&self.snapshot, shown))
+            .map(|open| open.tree())
         else {
             return;
         };
-        let root = match folder {
-            DesktopWorkspace::Local(path) => path.to_str(),
-            _ => None,
-        };
-        let tree = super::sidebar::panel_tree(&document.document, root, &|panel| {
-            super::canvas::terminal_titled_program(
-                terminals.get(panel)?.foreground.as_ref(),
-                self.snapshot.agent_activity.as_deref(),
-                panel,
-            )
-        });
         let Some(seed) = tree
             .main
             .iter()
