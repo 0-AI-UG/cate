@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The Rust desktop's Editor colors the syntax of a file by its extension with the colors of the app theme.
 - Command-/ toggles comments in the Rust desktop's Editor in the languages Electron knows, and Tab indents with the tabs or spaces the file already uses.
 - Find and Replace in the Rust desktop's Editor match whole words and regular expressions, and Replace takes captures such as `$1`.
 - Search in the Rust desktop covers the whole workspace, shows up to 2,000 results with their count, and has files to include, files to exclude and Use ignore files.

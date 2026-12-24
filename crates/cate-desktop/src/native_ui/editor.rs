@@ -403,6 +403,8 @@ struct EditorInput {
     committed: Rope,
     basis: Option<DraftBasis>,
     indentation: Indentation,
+    /// The grammar that colors the text.
+    grammar: Option<&'static str>,
 }
 
 impl EditorPane {
@@ -995,9 +997,22 @@ impl EditorPane {
                 committed,
                 basis: self.snapshot.draft_basis.clone(),
                 indentation,
+                grammar: None,
             });
         }
         let input = self.input.as_mut().expect("loaded file has editor state");
+        // Save As can turn the text into another language.
+        let grammar = self
+            .snapshot
+            .path
+            .as_ref()
+            .and_then(|path| language::detect(&file_path_label(path)).grammar);
+        if input.grammar != grammar {
+            input.grammar = grammar;
+            input.state.update(cx, |state, cx| {
+                state.set_highlighter(grammar.unwrap_or("text"), cx);
+            });
+        }
         // The finished Save As gives the keyboard back, unless it is elsewhere.
         let closed_save_as = self
             .closed_save_as
