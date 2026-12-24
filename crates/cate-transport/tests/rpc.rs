@@ -544,7 +544,7 @@ fn in_flight_work_is_bounded_and_overload_never_calls_another_handler() {
     run(async {
         let (mut reader, mut writer, task, service) =
             session(Admission::WorkspaceClient, false, 4096).await;
-        const IN_FLIGHT: usize = 32;
+        const IN_FLIGHT: usize = cate_protocol::MAX_OPEN_REQUESTS;
         let overload = IN_FLIGHT as u64 + 1;
         for id in 1..=overload {
             request(&mut writer, id, "slow").await;

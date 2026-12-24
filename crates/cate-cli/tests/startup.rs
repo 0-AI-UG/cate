@@ -165,20 +165,23 @@ fn terminal_launch_and_shell_validate_the_viewport_before_caller_io() {
                 .output()
                 .unwrap()
         };
-        for options in [
-            &["--rows", "257"][..],
-            &["--rows", "128", "--cols", "128", "--history-lines", "385"][..],
+        for (options, reason) in [
+            (
+                &["--rows", "257"][..],
+                "terminal size or history exceeds launch limits",
+            ),
+            (
+                &["--history-lines", "10001"][..],
+                "10001 is not in 0..=10000",
+            ),
         ] {
             let output = run(options);
             assert!(!output.status.success());
             assert!(output.stdout.is_empty());
-            assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("terminal size or history exceeds launch limits")
-            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains(reason));
         }
 
-        let boundary = run(&["--rows", "128", "--cols", "128", "--history-lines", "384"]);
+        let boundary = run(&["--rows", "128", "--cols", "128", "--history-lines", "10000"]);
         assert!(!boundary.status.success());
         #[cfg(unix)]
         let missing_caller = "CATE_SOCKET is missing";

@@ -113,7 +113,8 @@ const DOWNLOAD: Duration = Duration::from_secs(30);
 const MAX_EFFECTS: usize = 8;
 /// Main windows on one device that can show the same workspace at once.
 const MAX_WINDOW_SLOTS: usize = 8;
-const MAX_OUTBOUND: usize = 48;
+/// Every request that may be open, and room for some that wait their turn.
+const MAX_OUTBOUND: usize = cate_client::MAX_PENDING_REQUESTS + 16;
 
 #[derive(Debug)]
 pub enum DocumentTransportError {

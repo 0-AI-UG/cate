@@ -139,8 +139,9 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_automatic_
         advance(&workspace, "settle").await;
         wait_for_file(&workspace.join("pi-automatic-queued-delivered-ack")).await;
         let settled = owner.request::<agent::Activity>(&()).await;
-        assert_eq!(settled.entries[0].status, AgentStatus::Idle);
-        assert_eq!(settled.turn_completions, [agent::AgentTurnCompletion { terminal: target.clone(), sequence: 1 }]);
+        // The queued prompt is on its way, so no client sees the wait between the two turns.
+        assert_eq!(settled.entries[0].status, AgentStatus::Running);
+        assert!(settled.turn_completions.is_empty());
         let delivery = owner.request::<agent::TerminalPrompts>(&target).await;
         assert_eq!(delivery.prompts[0].id, head.id);
         assert_eq!(delivery.prompts[0].state, agent::PromptState::AwaitingConsumption);
