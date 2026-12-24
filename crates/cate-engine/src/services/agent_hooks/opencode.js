@@ -7,9 +7,57 @@ function loopbackOrigin(serverUrl) {
   if (["127.0.0.1", "localhost", "[::1]"].includes(serverUrl.hostname)) return serverUrl.origin;
 }
 
+// One report holds at most 1 MiB. Longer text is left out, and Review then
+// names the file and its counted lines.
+const fits = (state) => Buffer.byteLength(JSON.stringify(state)) <= 900 * 1024;
+
+function lineCounts(diff) {
+  if (!Number.isSafeInteger(diff?.additions) || !Number.isSafeInteger(diff.deletions)) return {};
+  return { additions: diff.additions, deletions: diff.deletions };
+}
+
+// What a finished edit, write or apply_patch changed, for Review (cate-engine
+// agent_edits capture). Undefined when the part does not say.
+function editState({ tool, state }) {
+  const { status, input = {}, output, metadata = {} } = state;
+  const { filePath } = input;
+  if (tool === "edit") {
+    const { oldString, newString } = input;
+    if (![filePath, oldString, newString].every(value => typeof value === "string")) return;
+    const diff = metadata.filediff;
+    const filediff = { file: diff?.file, ...lineCounts(diff) };
+    const edit = { status, input: { filePath, oldString, newString }, metadata: { filediff } };
+    if (oldString === "") {
+      const success = "Edit applied successfully.";
+      if (typeof diff?.file !== "string" || filediff.additions === undefined
+          || typeof output !== "string"
+          || (output !== success && !output.startsWith(success + "\n"))) return;
+      edit.output = success;
+    }
+    return fits(edit) ? edit : { ...edit, input: { filePath } };
+  }
+  if (tool === "write") {
+    if (typeof filePath !== "string" || typeof metadata.filepath !== "string") return;
+    return { status, input: { filePath }, metadata: {
+      filepath: metadata.filepath, exists: metadata.exists,
+    } };
+  }
+  if (tool === "apply_patch" && Array.isArray(metadata.files)) {
+    const files = metadata.files.map((file) => ({
+      filePath: file.filePath, movePath: file.movePath, type: file.type, ...lineCounts(file),
+      patch: file.type === "delete" ? file.patch ?? file.diff : undefined,
+    }));
+    const edit = { status, input: { patchText: input.patchText }, metadata: { files } };
+    return fits(edit) ? edit : { status, input: {}, metadata: {
+      files: files.map(file => ({ ...file, patch: undefined })),
+    } };
+  }
+}
+
 export const CateHookBridge = async ({ client, serverUrl, directory }) => {
   if (!enabled) return {};
-  const childSessions = new Set();
+  // A sub-agent's session and the one the person sees.
+  const childSessions = new Map();
   const origin = loopbackOrigin(serverUrl);
   let currentSession;
   let legacyStatus = false;
@@ -90,7 +138,7 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
       if (!sessionID) return;
       if (type === "session.created") {
         if (props.info?.parentID) {
-          childSessions.add(sessionID);
+          childSessions.set(sessionID, childSessions.get(props.info.parentID) ?? props.info.parentID);
         } else if (currentSession !== sessionID) {
           currentSession = sessionID;
           legacyStatus = false;
@@ -98,40 +146,28 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
           context = undefined;
         }
       }
-      if (childSessions.has(sessionID)) return;
+      const parentSessionID = childSessions.get(sessionID);
+      if (parentSessionID && type !== "message.part.updated") return;
       if (type === "message.part.updated") {
         const part = props.part;
         const status = part?.state?.status;
         if (part?.sessionID !== sessionID || part.type !== "tool" || typeof part.tool !== "string"
             || (status !== "completed" && status !== "error") || typeof part.callID !== "string") return;
-        if (part.tool !== "edit" || status === "error") {
+        if (parentSessionID && status === "error") return;
+        const edit = status === "completed" && typeof directory === "string"
+          ? editState(part) : undefined;
+        if (!edit) {
           // Any other finished tool, and a failed edit, is a chat step: its
           // name, what it worked on and whether it failed.
-          await post({ type, sessionID, directory, part: {
+          await post({ type, sessionID, parentSessionID, directory, part: {
             type: part.type, tool: part.tool.slice(0, 64), callID: part.callID, sessionID: part.sessionID,
             state: { status: part.state.status, input: stepInput(part.state.input) },
           } });
           return;
         }
-        const { filePath, oldString, newString } = part.state.input ?? {};
-        if (![directory, filePath, oldString, newString].every(value => typeof value === "string")) return;
-        const state = { status: part.state.status, input: { filePath, oldString, newString } };
-        if (oldString === "") {
-          const diff = part.state.metadata?.filediff;
-          const output = part.state.output;
-          const success = "Edit applied successfully.";
-          if (typeof diff?.file !== "string" || diff.file.length > 512
-              || !Number.isSafeInteger(diff.additions) || !Number.isSafeInteger(diff.deletions)
-              || typeof output !== "string"
-              || (output !== success && !output.startsWith(success + "\n"))) return;
-          state.output = success;
-          state.metadata = { filediff: {
-            file: diff.file, additions: diff.additions, deletions: diff.deletions,
-          } };
-        }
-        await post({ type, sessionID, directory, part: {
+        await post({ type, sessionID, parentSessionID, directory, part: {
           type: part.type, tool: part.tool, callID: part.callID, sessionID: part.sessionID,
-          state,
+          state: edit,
         } });
         return;
       }

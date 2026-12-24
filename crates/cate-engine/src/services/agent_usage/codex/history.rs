@@ -2,8 +2,12 @@ use super::{
     CodexUsageSource, ConfinedDirectory, HEADER_BYTES, Parser, Position, UsageRecord, Value,
     codex_session_header, scan_position, unattributable,
 };
-use crate::{AgentLaunchProfile, agent_usage::scope::checkout_of};
+use crate::{
+    AgentLaunchProfile,
+    agent_usage::{profile_store, scope::checkout_of},
+};
 use cate_foundation::{DirectoryEntryKind, DirectoryListing, DirectoryObservation};
+use cate_model::AgentProvider;
 use std::{
     collections::BTreeMap,
     io,
@@ -63,11 +67,8 @@ impl HistoricalCodexUsage {
         workspace: &'a Path,
         linked: impl IntoIterator<Item = &'a Path>,
     ) -> io::Result<Self> {
-        let home = profile
-            .environment
-            .get("CODEX_HOME")
-            .map(Path::new)
-            .ok_or_else(separate_home)?;
+        let home = profile_store(AgentProvider::Codex, profile).ok_or_else(separate_home)?;
+        let home = home.as_path();
         let mut workspaces = BTreeMap::new();
         for path in std::iter::once(workspace).chain(linked) {
             if home.starts_with(path) || path.starts_with(home) {
@@ -248,7 +249,10 @@ impl Discovery<'_> {
 }
 
 fn separate_home() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, "separate CODEX_HOME required")
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "a session store outside the workspace is required",
+    )
 }
 
 fn filename_session(name: &str) -> Option<&str> {

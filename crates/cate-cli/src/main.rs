@@ -1788,31 +1788,54 @@ fn editor_request(
     request.valid().then_some(request)
 }
 
+const MAX_HOOK_INPUT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Leaves out the old text of a whole file, which Claude Code repeats beside
+/// the hunks of an edit: the runtime takes at most 1 MiB in one report.
+fn shorten_hook(payload: &mut serde_json::Map<String, serde_json::Value>) {
+    if let Some(serde_json::Value::Object(response)) = payload.get_mut("tool_response")
+        && response
+            .get("structuredPatch")
+            .is_some_and(|patch| patch.is_array())
+    {
+        response.remove("originalFile");
+    }
+}
+
 fn relay_agent_hook() -> std::io::Result<()> {
     use std::io::{self, Read, Write};
 
     let mut bytes = Vec::new();
     io::stdin()
         .lock()
-        .take(cate_protocol::MAX_CONTROL_BYTES as u64 + 1)
+        .take(MAX_HOOK_INPUT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() > cate_protocol::MAX_CONTROL_BYTES {
-        return Err(io::Error::new(
+    let too_large = || {
+        io::Error::new(
             io::ErrorKind::InvalidData,
             "agent hook payload is too large",
-        ));
+        )
+    };
+    if bytes.len() > MAX_HOOK_INPUT_BYTES {
+        return Err(too_large());
     }
     if let Some(provider) = std::env::var_os("CATE_HOOK_PROVIDER")
         && std::env::var_os("CATE_AGENT_PROVIDER") != Some(provider)
     {
         return Ok(());
     }
-    let payload = serde_json::from_slice(&bytes).map_err(|_| {
+    let mut payload = serde_json::from_slice(&bytes).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "agent hook payload must be a JSON object",
         )
     })?;
+    if bytes.len() > cate_protocol::MAX_CONTROL_BYTES {
+        shorten_hook(&mut payload);
+        if serde_json::to_vec(&payload)?.len() > cate_protocol::MAX_CONTROL_BYTES {
+            return Err(too_large());
+        }
+    }
     let Output::AgentHook(reply) = query(Input::AgentHook(api::AgentHookReport { payload }))?
     else {
         unreachable!("hook requests return hook replies");

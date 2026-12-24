@@ -1,15 +1,24 @@
+use serde_json::json;
 use std::process::Command;
 
 #[test]
 fn agent_hook_rejects_invalid_and_oversized_stdin_before_connecting() {
     use std::{io::Write, process::Stdio};
 
+    let old = "x".repeat(cate_protocol::MAX_CONTROL_BYTES);
+    // Claude Code repeats the whole old file beside the hunks of its edit.
+    let edit = json!({"tool_response": {"originalFile": &old, "structuredPatch": []}});
+    let error_of_no_workspace = "CATE_SOCKET";
     for (input, error) in [
         (b"[]".to_vec(), "must be a JSON object"),
+        (vec![b' '; 16 * 1024 * 1024 + 1], "too large"),
         (
-            vec![b' '; cate_protocol::MAX_CONTROL_BYTES + 1],
+            json!({"tool_response": {"originalFile": &old}})
+                .to_string()
+                .into(),
             "too large",
         ),
+        (edit.to_string().into(), error_of_no_workspace),
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_cate"))
             .arg("agent-hook")

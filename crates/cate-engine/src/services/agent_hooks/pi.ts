@@ -77,11 +77,12 @@ export default function (pi) {
 }
 
 // The arguments of a built-in edit or write, for Review (cate-engine
-// agent_edits MAX_FRAGMENT_BYTES). Larger arguments send the path alone.
+// agent_edits capture). One report holds at most 1 MiB, so longer arguments
+// send the path alone.
 function editInput(event, ctx) {
   const args = event.args;
   if (!args || typeof args.path !== "string" || args.path.length > 512) return undefined;
-  const fits = (value) => JSON.stringify(value).length <= 16 * 1024;
+  const fits = (value) => Buffer.byteLength(JSON.stringify(value)) <= 900 * 1024;
   if (event.toolName === "edit") {
     const edits = Array.isArray(args.edits) ? args.edits : [args];
     const pairs = edits.map(({ oldText, newText }) => ({ oldText, newText }));

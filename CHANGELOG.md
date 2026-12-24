@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Review in the Rust desktop records the edits of Claude Code, Codex, OpenCode and Pi alike, also those of OpenCode's sub-agents and of large files. Line counts appear only when the agent reported enough to know them.
+- Usage history in the Rust runtime also counts the sessions in the default folder of each agent, not only those of profiles with a folder of their own.
 - Review in the Rust desktop shows when an agent made an edit, whether Git still has it uncommitted or in which commit it is, with the message, and its added and removed lines. Diffs have the line numbers of the file. The whole history is kept, not the last 128 edits, and an edit may be up to 1 MiB. A change that was taken back leaves the history. Edits recorded by an earlier version stay readable.
 - A right click in the Rust desktop's Editor opens Cate's own menu with Cut, Copy, Paste and Select All. Plain text fields no longer open the native macOS menu.
 - The cards under Needs attention in the Rust desktop have their own menu: Review Changes, Dismiss, Rename and Close Agent. A dismissed agent comes back once it has worked and waits again; a question stays until it is answered. The menu closes when its card goes.

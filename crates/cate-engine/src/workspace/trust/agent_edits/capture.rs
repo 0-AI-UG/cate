@@ -40,7 +40,10 @@ fn opencode_edit_part(payload: &Value) -> Option<&Value> {
     let part = &payload["part"];
     (payload["type"] == "message.part.updated"
         && part["type"] == "tool"
-        && matches!(part["tool"].as_str(), Some("edit" | "write"))
+        && matches!(
+            part["tool"].as_str(),
+            Some("edit" | "write" | "apply_patch")
+        )
         && part["state"]["status"] == "completed"
         && payload["sessionID"].is_string()
         && part["sessionID"] == payload["sessionID"])
@@ -77,20 +80,21 @@ pub(super) fn capture<'a>(
     ) {
         (AgentProvider::ClaudeCode, "PostToolUse", "Edit") => {
             let path = relative(root, cwd, input["file_path"].as_str()?)?;
-            vec![replacement(
-                path,
-                input["old_string"].as_str()?,
-                input["new_string"].as_str()?,
-            )?]
+            vec![match structured_patch(&payload["tool_response"]) {
+                Some(patch) => file(path, None, ChangeKind::Modified, EditCoverage::Patch, patch),
+                None => replacement(
+                    path,
+                    input["old_string"].as_str()?,
+                    input["new_string"].as_str()?,
+                )?,
+            }]
         }
         (AgentProvider::ClaudeCode, "PostToolUse", "MultiEdit") => {
             let path = relative(root, cwd, input["file_path"].as_str()?)?;
-            vec![replacements(
-                path,
-                input["edits"].as_array()?,
-                "old_string",
-                "new_string",
-            )?]
+            vec![match structured_patch(&payload["tool_response"]) {
+                Some(patch) => file(path, None, ChangeKind::Modified, EditCoverage::Patch, patch),
+                None => replacements(path, input["edits"].as_array()?, "old_string", "new_string")?,
+            }]
         }
         (AgentProvider::ClaudeCode, "PostToolUse", "Write") => {
             // Claude reports whether Write created or replaced the file, and
@@ -114,7 +118,15 @@ pub(super) fn capture<'a>(
             }
             match response["type"].as_str()? {
                 "create" => vec![creation(path, after)],
-                "update" => vec![overwrite(path, response["originalFile"].as_str()?, after)?],
+                "update" => vec![match response["originalFile"].as_str() {
+                    Some(before) => overwrite(path, before, after)?,
+                    None => match structured_patch(response) {
+                        Some(patch) => {
+                            file(path, None, ChangeKind::Modified, EditCoverage::Patch, patch)
+                        }
+                        None => unavailable(path, ChangeKind::Modified),
+                    },
+                }],
                 _ => return None,
             }
         }
@@ -164,6 +176,14 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
     }
     let state = &part["state"];
     let input = &state["input"];
+    if part["tool"] == "apply_patch" {
+        let files = opencode_patch(root, cwd, state)?;
+        return (!files.is_empty()).then_some(Report {
+            tool: Some(tool),
+            cwd,
+            files,
+        });
+    }
     let path = relative(root, cwd, input["filePath"].as_str()?)?;
     if part["tool"] == "write" {
         // A whole-file write reports whether the file existed, but no
@@ -172,7 +192,7 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
         let reported = metadata["filepath"]
             .as_str()
             .filter(|path| Path::new(path).is_absolute())?;
-        if relative(root, cwd, reported)? != path || !input["content"].is_string() {
+        if relative(root, cwd, reported)? != path {
             return None;
         }
         let kind = match metadata["exists"].as_bool()? {
@@ -185,18 +205,75 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
             files: vec![unavailable(path, kind)],
         });
     }
-    let before = input["oldString"].as_str()?;
-    let after = input["newString"].as_str()?;
-    let edit = if before.is_empty() {
-        opencode_creation(root, cwd, path, after, state)?
-    } else {
-        replacement(path, before, after)?
+    let lines = reported_lines(&state["metadata"]["filediff"]);
+    let edit = match (input["oldString"].as_str(), input["newString"].as_str()) {
+        (Some(""), Some(after)) => opencode_creation(root, cwd, path, after, state)?,
+        (Some(before), Some(after)) => replacement(path, before, after)?.with_lines(lines),
+        // The plugin leaves out text that is too long for one report.
+        _ => unavailable(path, ChangeKind::Modified).with_lines(lines),
     };
     Some(Report {
         tool: Some(tool),
         cwd,
         files: vec![edit],
     })
+}
+
+/// The lines OpenCode counted. Its input can name one of many places.
+fn reported_lines(file: &Value) -> Option<(u32, u32)> {
+    let count = |name: &str| u32::try_from(file[name].as_u64()?).ok();
+    Some((count("additions")?, count("deletions")?))
+}
+
+/// OpenCode names every file its patch changed and counts its lines. The text
+/// comes from the patch itself: OpenCode shifts the text of its own report.
+fn opencode_patch(root: &Path, cwd: &Path, state: &Value) -> Option<Vec<StoredFile>> {
+    let input = state["input"]["patchText"].as_str();
+    let mut written = input
+        .and_then(|text| patch(root, cwd, text.trim()))
+        .unwrap_or_default();
+    let Some(reported) = state["metadata"]["files"].as_array() else {
+        return Some(written);
+    };
+    let mut files: Vec<StoredFile> = Vec::new();
+    for report in reported {
+        // A file outside the checkout is not part of its history.
+        let Some(source) = relative(root, cwd, report["filePath"].as_str()?) else {
+            continue;
+        };
+        let (kind, path, previous) = match report["type"].as_str()? {
+            "add" => (ChangeKind::Added, source, None),
+            "delete" => (ChangeKind::Deleted, source, None),
+            "move" => match relative(root, cwd, report["movePath"].as_str()?) {
+                Some(path) => (ChangeKind::Renamed, path, Some(source)),
+                None => continue,
+            },
+            _ => (ChangeKind::Modified, source, None),
+        };
+        if files.iter().any(|seen| seen.changed.path == path) {
+            return None;
+        }
+        if kind == ChangeKind::Deleted {
+            // The patch text does not repeat what a deleted file contained.
+            let patch = report["patch"].as_str().and_then(Patch::parse);
+            let patch = patch.unwrap_or_default();
+            files.push(file(path, None, kind, EditCoverage::Patch, patch));
+            continue;
+        }
+        let known = written
+            .iter()
+            .position(|file| file.changed.path == path && file.changed.kind == kind);
+        let edit = match known {
+            Some(index) => written.swap_remove(index),
+            None => {
+                let mut edit = unavailable(path, kind);
+                edit.changed.previous_path = previous;
+                edit
+            }
+        };
+        files.push(edit.with_lines(reported_lines(report)));
+    }
+    Some(files)
 }
 
 fn pi<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
@@ -233,6 +310,31 @@ fn pi<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
         cwd,
         files: vec![file],
     })
+}
+
+/// Claude's hunks of what it wrote, with their places in the file.
+fn structured_patch(response: &Value) -> Option<Patch> {
+    let mut patch = Patch::default();
+    for hunk in response["structuredPatch"].as_array()? {
+        let range = |start: &str, lines: &str| -> Option<String> {
+            Some(format!(
+                "{},{}",
+                hunk[start].as_u64()?,
+                hunk[lines].as_u64()?
+            ))
+        };
+        let mut text = format!(
+            "@@ -{} +{} @@\n",
+            range("oldStart", "oldLines")?,
+            range("newStart", "newLines")?
+        );
+        for line in hunk["lines"].as_array()? {
+            text.push_str(line.as_str()?);
+            text.push('\n');
+        }
+        patch.join(Patch::parse(&text)?);
+    }
+    patch.changes_lines().then_some(patch)
 }
 
 /// Several exact replacements in one file. Each pair is a separate fragment;
@@ -283,16 +385,32 @@ fn file_changes(root: &Path, cwd: &Path, changes: &[Value]) -> Option<Vec<Stored
         if edits.iter().any(|seen| seen.changed.path == path) {
             return None;
         }
-        let Some(diff) = change["diff"].as_str().filter(|diff| !diff.is_empty()) else {
-            edits.push(unavailable(path, ChangeKind::Modified));
-            continue;
-        };
         let reported = change["kind"]["type"].as_str().map(|kind| match kind {
             "add" => ChangeKind::Added,
             "delete" => ChangeKind::Deleted,
             _ => ChangeKind::Modified,
         });
-        edits.push(unified_change(path, None, reported, diff));
+        let Some(diff) = change["diff"].as_str().filter(|diff| !diff.is_empty()) else {
+            edits.push(unavailable(path, reported.unwrap_or(ChangeKind::Modified)));
+            continue;
+        };
+        // Codex reports the whole text of a new or deleted file, not a diff.
+        let whole = match reported {
+            _ if diff.starts_with("@@ ") => None,
+            Some(ChangeKind::Added) => Some(Patch::whole("", diff)),
+            Some(ChangeKind::Deleted) => Some(Patch::whole(diff, "")),
+            _ => None,
+        };
+        edits.push(match (whole, reported) {
+            (Some(patch), Some(kind)) => file(path, None, kind, EditCoverage::Patch, patch),
+            _ => match change["kind"]["move_path"].as_str() {
+                Some(target) => {
+                    let target = relative(root, cwd, target)?;
+                    unified_change(target, Some(path), Some(ChangeKind::Renamed), diff)
+                }
+                None => unified_change(path, None, reported, diff),
+            },
+        });
     }
     Some(edits)
 }

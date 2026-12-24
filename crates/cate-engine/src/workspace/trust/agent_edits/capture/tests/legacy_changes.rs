@@ -169,7 +169,6 @@ fn legacy_claude_write_without_a_before_image_still_records_the_file() {
 }
 
 #[test]
-#[ignore = "gap: native-claude-structured-patch-not-captured"]
 fn legacy_claude_structured_patch_keeps_the_exact_fragment() {
     let root = Path::new("/repo");
     let payload = json!({
@@ -191,6 +190,172 @@ fn legacy_claude_structured_patch_keeps_the_exact_fragment() {
     };
     assert_eq!((hunk.old_start, hunk.old_end), (0, 1));
     assert_eq!((hunk.new_start, hunk.new_end), (0, 1));
+    // Claude says where the lines are, and its hunks win over the input.
+    assert_eq!(file.coverage, EditCoverage::Patch);
+    let place = &file.patch().unwrap().page(0, true).unwrap().1[0];
+    assert_eq!((place.old_start, place.new_start), (20, 20));
+    assert_eq!((file.additions, file.deletions), (Some(1), Some(1)));
+}
+
+#[test]
+fn claude_overwrite_without_the_old_text_uses_the_reported_hunks() {
+    let root = Path::new("/repo");
+    let mut payload = json!({
+        "hook_event_name":"PostToolUse", "tool_name":"Write", "tool_use_id":"large", "cwd":root,
+        "tool_input":{"file_path":"b.ts","content":"one\ntwo\n"},
+        "tool_response":{"type":"update","filePath":"/repo/b.ts","content":"one\ntwo\n",
+            "structuredPatch":[{"oldStart":2,"oldLines":0,"newStart":2,"newLines":1,"lines":["+two"]}]},
+    });
+    let lines = |payload: &serde_json::Value| {
+        let report = capture(AgentProvider::ClaudeCode, root, payload).unwrap();
+        let file = &report.files[0];
+        (file.coverage, file.additions, file.deletions)
+    };
+    assert_eq!(lines(&payload), (EditCoverage::Patch, Some(1), Some(0)));
+    payload["tool_response"]["structuredPatch"] = json!([]);
+    assert_eq!(lines(&payload), (EditCoverage::Unavailable, None, None));
+}
+
+/// OpenCode 1.19's `apply_patch` result, as its plugin reports it.
+#[test]
+fn opencode_patches_record_every_file_with_the_counted_lines() {
+    let root = Path::new("/repo");
+    let text = "*** Begin Patch\n*** Update File: a.ts\n@@\n   if (x) {\n-    old()\n+    new()\n*** Update File: old.ts\n*** Move to: new.ts\n@@\n-one\n+two\n*** Add File: made.ts\n+first\n+second\n*** Delete File: gone.ts\n*** End Patch";
+    let report = |name: &str, kind: &str, additions: u32, deletions: u32| {
+        json!({
+            "filePath": format!("/repo/{name}"), "type": kind,
+            "additions": additions, "deletions": deletions,
+        })
+    };
+    let mut moved = report("old.ts", "move", 1, 1);
+    moved["movePath"] = json!("/repo/new.ts");
+    let mut gone = report("gone.ts", "delete", 0, 3);
+    // OpenCode counts one line too many; its patch has the real ones.
+    gone["patch"] = json!(
+        "Index: /repo/gone.ts\n===\n--- /repo/gone.ts\n+++ /repo/gone.ts\n@@ -1,2 +0,0 @@\n-a\n-b\n"
+    );
+    let mut payload = json!({
+        "type": "message.part.updated", "sessionID": "session", "directory": root,
+        "part": {"type": "tool", "tool": "apply_patch", "sessionID": "session", "callID": "call",
+            "state": {"status": "completed", "input": {"patchText": text}, "metadata": {"files": [
+                report("a.ts", "update", 2, 2), moved, report("made.ts", "add", 2, 0), gone,
+                {"filePath": "/elsewhere/b.ts", "type": "update", "additions": 1, "deletions": 1},
+            ]}}},
+    });
+    assert!(reports_edit(&payload));
+    let rows = |payload: &serde_json::Value| -> Vec<_> {
+        let report = capture(AgentProvider::OpenCode, root, payload).unwrap();
+        let files = report.files.iter();
+        files
+            .map(|file| {
+                let FilePath::Utf8(path) = &file.changed.path else {
+                    panic!("a UTF-8 path");
+                };
+                let counts = (file.additions, file.deletions);
+                (path.clone(), file.changed.kind, file.coverage, counts)
+            })
+            .collect()
+    };
+    let row = |path: &str, kind, coverage, additions, deletions| {
+        (
+            path.to_owned(),
+            kind,
+            coverage,
+            (Some(additions), Some(deletions)),
+        )
+    };
+    use ChangeKind::{Added, Deleted, Modified, Renamed};
+    assert_eq!(
+        rows(&payload),
+        [
+            row("a.ts", Modified, EditCoverage::Fragment, 2, 2),
+            row("new.ts", Renamed, EditCoverage::Fragment, 1, 1),
+            row("made.ts", Added, EditCoverage::Patch, 2, 0),
+            row("gone.ts", Deleted, EditCoverage::Patch, 0, 2),
+        ]
+    );
+    let report = capture(AgentProvider::OpenCode, root, &payload).unwrap();
+    assert_eq!(
+        shown(&report.files[0]).new,
+        DiffSide::Text {
+            text: "  if (x) {\n    new()\n".into()
+        }
+    );
+    // Without the text, the files and their counted lines remain.
+    payload["part"]["state"]["input"] = json!({});
+    assert_eq!(
+        rows(&payload)[..3],
+        [
+            row("a.ts", Modified, EditCoverage::Unavailable, 2, 2),
+            row("new.ts", Renamed, EditCoverage::Unavailable, 1, 1),
+            row("made.ts", Added, EditCoverage::Unavailable, 2, 0),
+        ]
+    );
+}
+
+#[test]
+fn opencode_edits_take_the_counted_lines_of_every_replaced_place() {
+    let root = Path::new("/repo");
+    let payload = |input: serde_json::Value| {
+        json!({
+            "type": "message.part.updated", "sessionID": "session", "directory": root,
+            "part": {"type": "tool", "tool": "edit", "sessionID": "session", "callID": "call",
+                "state": {"status": "completed", "input": input, "metadata": {"filediff":
+                    {"file": "/repo/a.ts", "additions": 3, "deletions": 3}}}},
+        })
+    };
+    for (input, coverage) in [
+        (
+            json!({"filePath": "a.ts", "oldString": "a", "newString": "b"}),
+            EditCoverage::Fragment,
+        ),
+        (json!({"filePath": "a.ts"}), EditCoverage::Unavailable),
+    ] {
+        let payload = payload(input);
+        let report = capture(AgentProvider::OpenCode, root, &payload).unwrap();
+        let file = &report.files[0];
+        assert_eq!(file.coverage, coverage);
+        assert_eq!((file.additions, file.deletions), (Some(3), Some(3)));
+    }
+}
+
+#[test]
+fn codex_file_changes_read_the_whole_text_of_new_and_deleted_files() {
+    let root = Path::new("/repo");
+    let payload = json!({
+        "hook_event_name": "PostToolUse", "tool_name": "fileChange", "tool_use_id": "changes",
+        "cwd": root, "tool_input": {"changes": [
+            {"path": "/repo/made.ts", "kind": {"type": "add"}, "diff": "one\n+two\n"},
+            {"path": "/repo/gone.ts", "kind": {"type": "delete"}, "diff": "one\n"},
+            {"path": "/repo/old.ts", "kind": {"type": "update", "move_path": "/repo/new.ts"},
+                "diff": "@@ -4 +4 @@\n-a\n+b\n"},
+        ]},
+    });
+    let report = capture(AgentProvider::Codex, root, &payload).unwrap();
+    let rows: Vec<_> = report
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.changed.kind,
+                file.coverage,
+                file.additions,
+                file.deletions,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (ChangeKind::Added, EditCoverage::Patch, Some(2), Some(0)),
+            (ChangeKind::Deleted, EditCoverage::Patch, Some(0), Some(1)),
+            (ChangeKind::Renamed, EditCoverage::Patch, Some(1), Some(1)),
+        ]
+    );
+    assert_eq!(
+        report.files[2].changed.previous_path,
+        Some(FilePath::Utf8("old.ts".into()))
+    );
 }
 
 #[test]

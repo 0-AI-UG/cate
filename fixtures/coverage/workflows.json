@@ -24822,8 +24822,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/opencode_child.rs",
-          "test": "generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel",
-          "gap": "legacy-native-opencode-child-edit-linkage"
+          "test": "generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel"
         },
         {
           "source": {
@@ -25244,8 +25243,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_claude_structured_patch_keeps_the_exact_fragment",
-          "gap": "native-claude-structured-patch-not-captured"
+          "test": "legacy_claude_structured_patch_keeps_the_exact_fragment"
         },
         {
           "source": {

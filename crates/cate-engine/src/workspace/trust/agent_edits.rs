@@ -121,6 +121,15 @@ impl StoredFile {
         }
     }
 
+    /// The added and removed lines as the tool counted them, when it did.
+    fn with_lines(mut self, reported: Option<(u32, u32)>) -> Self {
+        if let Some((additions, deletions)) = reported {
+            self.additions = Some(additions);
+            self.deletions = Some(deletions);
+        }
+        self
+    }
+
     fn patch(&self) -> Option<Patch> {
         Patch::parse(self.patch.as_deref()?)
     }
