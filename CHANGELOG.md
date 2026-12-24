@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- A workspace of the Rust runtime can run 64 terminals at once instead of 8, and the desktop shows all of them.
+
 - In a terminal of the Rust desktop, a selection can reach beyond the screen: drag above or below the rows to scroll and select on, or press Cmd+A for everything. Scrolling keeps the selection.
 
 - Terminals in the Rust runtime keep the scrollback you set, up to 10,000 lines, at any width. A terminal you scrolled back stays on its lines while output arrives.

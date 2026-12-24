@@ -6,7 +6,8 @@ use cate_protocol::{
 };
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
-pub const MAX_CLIENT_SCREENS: usize = 8;
+pub const MAX_CLIENT_SCREENS: usize = rpc::MAX_VIEWS;
+const CAPACITY_RETRY_SLOTS: usize = 8;
 const CAPACITY_RETRY_SPACING_MS: u64 = 20;
 
 fn retry_delay(attempt: u8) -> Duration {
@@ -398,7 +399,7 @@ impl ScreenConnection {
         // scratch or bulk capacity. Spread retries without serializing the
         // independent long polls that may go idle.
         let slot = self.next_capacity_retry_slot;
-        self.next_capacity_retry_slot = (slot + 1) % MAX_CLIENT_SCREENS;
+        self.next_capacity_retry_slot = (slot + 1) % CAPACITY_RETRY_SLOTS;
         delay + Duration::from_millis(slot as u64 * CAPACITY_RETRY_SPACING_MS)
     }
     pub fn take_retries(&mut self) -> Vec<ScreenRetry> {

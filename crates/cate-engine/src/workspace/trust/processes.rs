@@ -41,7 +41,8 @@ use caller::Credential;
 pub(crate) use capture::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };
-pub const MAX_TRUSTED_PROCESSES: usize = 64;
+/// Running terminals and as many ended ones.
+pub const MAX_TRUSTED_PROCESSES: usize = 2 * MAX_MANAGED_TERMINALS;
 pub const MAX_PTY_IO_BYTES: usize = cate_protocol::terminal_rpc::MAX_INPUT_BYTES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TrustedProcessId(u64);
@@ -2485,7 +2486,7 @@ impl TrustHandle {
                         .processes
                         .entries
                         .values()
-                        .filter(|entry| entry.screen.is_some())
+                        .filter(|entry| entry.screen.is_some() && !entry.finished)
                         .count()
                         >= MAX_MANAGED_TERMINALS
                     {

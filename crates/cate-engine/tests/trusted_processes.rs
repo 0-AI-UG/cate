@@ -1574,13 +1574,13 @@ fn runtime_drains_and_parses_managed_terminal_output_through_natural_exit() {
 }
 
 #[test]
-fn managed_screen_capacity_includes_retained_receipts_and_releases_consumed_entries() {
+fn finished_screens_take_no_live_terminal_slot_and_stay_bounded() {
     run(async {
         let (fixture, config) = config();
         let (owner, handle) = authority(&config).await;
         grant(&handle).await;
         let mut receipts = Vec::new();
-        for index in 0..cate_engine::MAX_MANAGED_TERMINALS {
+        for index in 0..MAX_TRUSTED_PROCESSES {
             let process = handle
                 .start_terminal(
                     spec(
@@ -2488,14 +2488,18 @@ fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
         );
         peer.call::<file_rpc::Release>(&file).await;
         peer.update(&second).await;
-        for view in 3..=8 {
-            assert!(
-                matches!(peer.call::<rpc::Next>(&rpc::ScreenNext{view,..first.clone()}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
-            );
+        for view in 3..=rpc::MAX_VIEWS as u64 {
+            peer.send::<rpc::Next>(&rpc::ScreenNext {
+                view,
+                ..first.clone()
+            })
+            .await;
         }
-        assert_eq!(monitor.usage().viewers, 8);
+        while monitor.usage().viewers < rpc::MAX_VIEWS {
+            sleep(Duration::from_millis(5)).await;
+        }
         assert!(
-            matches!(peer.call::<rpc::Next>(&rpc::ScreenNext{view:9,..first}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
+            matches!(peer.call::<rpc::Next>(&rpc::ScreenNext{view:rpc::MAX_VIEWS as u64+1,..first}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
         );
         drop(peer);
         screen_counts(&monitor, 0).await;
@@ -2536,31 +2540,23 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
             sleep(Duration::from_millis(5)).await;
         };
         let mut peers = Vec::new();
-        for key in 40..48 {
+        // The frames stay unread, so most of the requests wait for a turn.
+        for key in 40..44 {
             let mut peer = ScreenPeer::open(&config, Some(key), false).await;
-            for view in 1..=8 {
-                let reply = peer
-                    .call::<rpc::Next>(&rpc::ScreenNext {
-                        history_offset: 0,
-                        measured_at: None,
-                        view,
-                        terminal,
-                        after: None,
-                        hidden: false,
-                    })
-                    .await;
-                assert!(matches!(
-                    reply,
-                    Reply::Ok(_)
-                        | Reply::Error(cate_protocol::RpcError {
-                            code: RpcErrorCode::ResourceExhausted,
-                            ..
-                        })
-                ));
+            for view in 1..=rpc::MAX_VIEWS as u64 {
+                peer.send::<rpc::Next>(&rpc::ScreenNext {
+                    history_offset: 0,
+                    measured_at: None,
+                    view,
+                    terminal,
+                    after: None,
+                    hidden: false,
+                })
+                .await;
             }
             peers.push(peer);
         }
-        assert_eq!(monitor.usage().viewers, cate_engine::MAX_SCREEN_VIEWERS);
+        screen_counts(&monitor, cate_engine::MAX_SCREEN_VIEWERS).await;
         assert!(monitor.usage().retained_bytes <= cate_engine::MAX_SCREEN_RETAINED_BYTES);
         let mut extra = ScreenPeer::open(&config, Some(48), false).await;
         assert!(
@@ -13784,10 +13780,6 @@ fn shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history(
             Reply::Ok(_)
         ));
         assert!(monitor.usage().viewers <= 8);
-        assert_eq!(
-            client.open_screen(terminal),
-            Err(cate_client::ScreenConnectionIssue::Capacity)
-        );
         assert_eq!(
             client.terminal_event(
                 views[0],

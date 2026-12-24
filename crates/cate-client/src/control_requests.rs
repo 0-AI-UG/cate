@@ -2,7 +2,7 @@ use cate_protocol::Message;
 use std::{collections::BTreeMap, io};
 
 /// Requests one connection keeps in flight; the runtime admits as many.
-pub const MAX_PENDING_REQUESTS: usize = 32;
+pub const MAX_PENDING_REQUESTS: usize = cate_protocol::MAX_OPEN_REQUESTS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestOrigin<Owner> {
     pub owner: Owner,

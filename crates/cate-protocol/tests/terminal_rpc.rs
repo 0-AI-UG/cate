@@ -131,7 +131,7 @@ fn terminal_contracts_bound_native_actions_receipts_and_discovery() {
     assert_eq!(decoded, info);
     catalog.terminals.push(info.clone());
     assert!(!catalog.valid());
-    catalog.terminals = (1..=rpc::MAX_TERMINALS as u64)
+    catalog.terminals = (1..=rpc::MAX_LISTED_TERMINALS as u64)
         .map(|terminal| rpc::TerminalInfo {
             cursor: Cursor {
                 terminal,

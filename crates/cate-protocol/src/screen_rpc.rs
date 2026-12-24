@@ -5,6 +5,8 @@ crate::rpc::methods! {
     Next, NEXT, "screen.next", ScreenNext => ScreenReply, Workspace, 30000;
     Close, CLOSE, "screen.close", ScreenClose => bool, Workspace, 5000;
 }
+/// Screens one client shows at once: every terminal of a workspace.
+pub const MAX_VIEWS: usize = crate::terminal_rpc::MAX_TERMINALS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScreenNext {

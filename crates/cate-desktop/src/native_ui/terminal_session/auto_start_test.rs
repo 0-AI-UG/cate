@@ -36,8 +36,11 @@ async fn fresh_with(script: Option<&str>) -> Fresh {
     let data = DataPaths::new(&fixture.root().join("d")).unwrap();
     let paths = WorkspacePaths::new(&workspace, &data).unwrap();
     let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject the current fixture engine");
-    let mut command = Command::new(engine);
+    // The open file limit macOS gives an app it starts.
+    let mut command = Command::new("/bin/sh");
     command
+        .args(["-c", "ulimit -S -n 256; exec \"$0\" \"$@\""])
+        .arg(engine)
         .arg("serve")
         .arg(paths.workspace())
         .arg("--data-root")
@@ -331,6 +334,82 @@ async fn desktop_terminal_drop_imports_an_external_file_into_the_destination_wor
     })
     .await
     .unwrap();
+}
+
+/// Every terminal a workspace can hold runs and is shown at the same time,
+/// and each of them takes input.
+#[tokio::test]
+async fn desktop_shows_sixty_four_running_terminals_at_once() {
+    const COUNT: usize = 64;
+    timeout(Duration::from_secs(120), async {
+        let mut fresh = fresh(true).await;
+        let mut wanted = vec![fresh.panel.clone()];
+        for index in 1..COUNT {
+            let id = PanelId::new(format!("terminal-{index}")).unwrap();
+            fresh
+                .client
+                .submit(Batch {
+                    operations: vec![Operation::CreatePanel {
+                        id: id.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Terminal,
+                            title: "Terminal".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::Tab {
+                            stack: DockId::new("main").unwrap(),
+                            index,
+                        },
+                    }],
+                    discard: Default::default(),
+                })
+                .unwrap();
+            wanted.push(id);
+        }
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let mut typed = std::collections::BTreeSet::new();
+        loop {
+            if let Some(result) = fresh.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+            }
+            while fresh.client.take_terminal_result().is_some() {}
+            views.reconcile(&mut fresh.client, &wanted);
+            views.auto_start(&mut fresh.client, &wanted, &[]);
+            let mut answered = 0;
+            for (index, panel) in wanted.iter().enumerate() {
+                let Some(pane) = views.panes().get(panel) else {
+                    continue;
+                };
+                assert!(!pane.failed, "terminal {index} failed");
+                let Some(frame) = pane.frame.as_ref().filter(|_| pane.writable) else {
+                    continue;
+                };
+                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                let echo = format!("echo-{index}-end");
+                if text.contains(&echo) {
+                    answered += 1;
+                } else if text.contains("fresh-shell-ready")
+                    && !typed.contains(&index)
+                    && fresh
+                        .client
+                        .terminal_input(frame.cursor.terminal, format!("{echo}\n").into_bytes())
+                        .is_ok()
+                {
+                    typed.insert(index);
+                }
+            }
+            if answered == COUNT {
+                break;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        fresh.stop().await;
+    })
+    .await
+    .expect("sixty-four terminals did not all run and show their output");
 }
 
 /// A runtime without a shell answers the start with an error: the terminal

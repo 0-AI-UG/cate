@@ -6,7 +6,12 @@ use cate_model::EpochId;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_SHELL_CANDIDATES: usize = 16;
-pub const MAX_TERMINALS: usize = 8;
+/// Running terminals of a workspace: one for every terminal panel. 64
+/// new ones take 27 MB in the runtime; each grows by 4 MiB when the default
+/// scrollback is full at 80 columns.
+pub const MAX_TERMINALS: usize = MAX_SESSIONS;
+/// Ended terminals that nobody read yet are listed too.
+pub const MAX_LISTED_TERMINALS: usize = 2 * MAX_TERMINALS;
 pub const MAX_INPUT_BYTES: usize = 16 * 1024;
 crate::rpc::methods! {
     include [];
@@ -126,7 +131,7 @@ pub struct TerminalCatalog {
 }
 impl TerminalCatalog {
     pub fn valid(&self) -> bool {
-        self.terminals.len() <= MAX_TERMINALS
+        self.terminals.len() <= MAX_LISTED_TERMINALS
             && self.terminals.iter().all(|t| {
                 t.cursor.epoch == self.epoch
                     && t.cursor.terminal != 0

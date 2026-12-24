@@ -1,4 +1,6 @@
-use cate_client::{ScreenConnection, ScreenConnectionIssue as Issue, ScreenViewState};
+use cate_client::{
+    MAX_CLIENT_SCREENS, ScreenConnection, ScreenConnectionIssue as Issue, ScreenViewState,
+};
 use cate_model::EpochId;
 use cate_protocol::{
     BulkDescriptor, BulkHandle, BulkTicket, Message, Reply, RpcError, RpcErrorCode, RpcMethod,
@@ -397,11 +399,11 @@ fn descriptor_scope_and_binary_validation_fail_atomically_before_any_ack() {
     }
 }
 #[test]
-fn eight_views_share_one_fair_download_and_failures_do_not_ack_or_spin() {
+fn all_views_share_one_fair_download_and_failures_do_not_ack_or_spin() {
     let mut core = ScreenConnection::default();
     let attachment = core.attach().unwrap();
     let mut views = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..MAX_CLIENT_SCREENS {
         views.push(core.open(EpochId::new("epoch").unwrap(), 7).unwrap());
     }
     assert_eq!(
@@ -524,7 +526,7 @@ fn viewport_changes_coalesce_and_reopen_one_stable_view_even_at_capacity() {
     c.receive(a, response).unwrap();
     let fetch = c.take_bulk_fetch().unwrap();
     c.complete_bulk_fetch(&fetch, bytes).unwrap();
-    for _ in 1..8 {
+    for _ in 1..MAX_CLIENT_SCREENS {
         c.open(EpochId::new("epoch").unwrap(), 7).unwrap();
     }
     c.take_requests().unwrap();

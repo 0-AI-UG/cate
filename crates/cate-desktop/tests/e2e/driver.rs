@@ -14,6 +14,7 @@ mod settings;
 mod shortcuts;
 mod terminal_ends;
 mod terminal_fit;
+mod terminal_many;
 mod terminal_selection;
 mod windows;
 

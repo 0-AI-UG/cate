@@ -64,6 +64,8 @@ pub const ENGINE_ARTIFACT: &str = "cate-engine";
 pub const CLI_ARTIFACT: &str = "cate-cli";
 /// Maximum serialized control-envelope payload, excluding the frame header.
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
+/// Requests one connection may have open. Every shown screen keeps one.
+pub const MAX_OPEN_REQUESTS: usize = 32 + screen_rpc::MAX_VIEWS;
 
 /// Diagnostic artifact identity, independent of wire compatibility. An absent ID
 /// is an unidentified development build, not an updatable release identity.
