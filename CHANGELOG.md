@@ -44,6 +44,7 @@ This beta adds areas, notes and skills to the canvas, turns drawn lines into the
 ### Fixed
 
 - **Browser menu**: the size fields take what you type, and zoom goes one step further with every press while the menu is open. (#889)
+- **Submenus** show their digit keys and take them as soon as they open under the pointer, not only after a click. (#902)
 - **Recorded agent edits** include what shell commands write, also right at the start or end of a tool call on Linux and Windows. (#889)
 - **Saved workspaces**: a state file that cannot be read no longer opens an empty workspace over your layout, and one damaged unsaved file no longer keeps a workspace from starting. (#894)
 - **Prompts to agents outside the workspace** are held and explained instead of failing one after another. (#890)

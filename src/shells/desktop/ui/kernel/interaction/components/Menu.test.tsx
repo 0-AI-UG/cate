@@ -9,6 +9,7 @@ import { MenuList, type MenuEntry } from './Menu'
 import { MenuButton } from './MenuButton'
 import { ContextMenuHost } from './ContextMenu'
 import { DropdownSelect } from './DropdownSelect'
+import { NumberInput } from './Field'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -132,6 +133,59 @@ describe('MenuList keys', () => {
     expect(rows()[0].textContent).toContain(label(edited))
     act(() => shortcutRegistry().clear('test.reload'))
     expect(rows()[0].textContent).toBe('Reload')
+  })
+
+  describe('a submenu opened by hovering its row', () => {
+    const pick = vi.fn()
+    const entries: MenuEntry[] = [
+      { type: 'custom', key: 'name', node: <input aria-label="Name" /> },
+      { id: 'open', label: 'Open' },
+      { id: 'size', label: 'Size', submenu: [{ id: 'small', label: 'Small' }, { id: 'large', label: 'Large' }, { type: 'custom', key: 'exact', node: <NumberInput label="Exact" value={5} onChange={() => {}} /> }] },
+      { id: 'more', label: 'More', submenu: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }] },
+    ]
+    const hover = (label: string) => act(() => { rows().find((row) => row.textContent === label)!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+    const submenu = () => document.querySelector<HTMLElement>('[data-menu-submenu] [role="menu"]')
+    const parent = () => document.querySelector('[role="menu"][aria-label="File"]')
+    beforeEach(() => { pick.mockClear(); act(() => root.render(<MenuList entries={entries} onPick={pick} label="File" />)) })
+
+    it('has the keys at once, and its parent has them back when it closes', () => {
+      hover('Size')
+      expect(document.activeElement).toBe(submenu())
+      expect(active(submenu()!)).toBeNull()
+      hover('More')
+      expect(submenu()!.getAttribute('aria-label')).toBe('More')
+      expect(document.activeElement).toBe(submenu())
+      hover('Open')
+      expect(submenu()).toBeNull()
+      expect(document.activeElement).toBe(parent())
+      hover('Size')
+      press('ArrowLeft')
+      expect(submenu()).toBeNull()
+      expect(document.activeElement).toBe(parent())
+      hover('Size')
+      press('2')
+      expect(pick).toHaveBeenCalledExactlyOnceWith('large')
+    })
+
+    it('keeps them when its row is pressed, and after a field in it', () => {
+      hover('Size')
+      const row = rows().find((one) => one.textContent === 'Size')!
+      for (let i = 0; i < 2; i++) {
+        act(() => { row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.click() })
+        expect(document.activeElement).toBe(submenu())
+      }
+      act(() => submenu()!.querySelector('input')!.focus())
+      press('Enter')
+      expect(document.activeElement).toBe(submenu())
+    })
+
+    it('leaves them to a field someone is typing in', () => {
+      const field = document.querySelector<HTMLElement>('input[aria-label="Name"]')!
+      act(() => field.focus())
+      hover('Size')
+      expect(submenu()).not.toBeNull()
+      expect(document.activeElement).toBe(field)
+    })
   })
 
   it('opens a submenu with → and Enter, picks in it, and ← goes back', () => {
