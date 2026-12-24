@@ -37779,7 +37779,7 @@
     {
       "id": "src/shells/desktop/main/canvasBackgrounds.test.ts",
       "source_sha256": "6fe78778b04630d77eae37f40ffeefe2393e3c105e40a11f47d6f443b7d73cad",
-      "status": "excluded",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "native desktop",
       "scenarios": [
@@ -37788,35 +37788,39 @@
             "line": 25,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "path": "crates/cate-desktop/src/app/canvas_preferences.rs",
+          "test": "a_wallpaper_is_a_private_copy_and_the_only_one_kept"
         },
         {
           "source": {
             "line": 32,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "path": "crates/cate-desktop/src/app/canvas_preferences.rs",
+          "test": "a_wallpaper_is_a_private_copy_and_the_only_one_kept"
         },
         {
           "source": {
             "line": 38,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "exclusion": "Electron main (c143198bf) refuses an unsupported type instead of keeping its path."
         },
         {
           "source": {
             "line": 44,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "path": "crates/cate-desktop/src/app/canvas_preferences.rs",
+          "test": "a_wallpaper_is_a_private_copy_and_the_only_one_kept"
         },
         {
           "source": {
             "line": 53,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "path": "crates/cate-desktop/src/app/canvas_preferences.rs",
+          "test": "an_edited_wallpaper_setting_names_no_file_elsewhere"
         }
       ],
       "targets": [
@@ -37869,8 +37873,7 @@
           ],
           "registration": "test"
         }
-      ],
-      "reason": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+      ]
     },
     {
       "id": "src/shells/desktop/main/crashRecovery.test.ts",
@@ -42477,7 +42480,7 @@
     {
       "id": "src/shells/desktop/ui/app/settings/pages/CanvasPage.test.tsx",
       "source_sha256": "a10488b8202e6e325f8f87b2ebcc38dc42d0e0889636d0828bf596b557ff927e",
-      "status": "excluded",
+      "status": "covered",
       "owner": "cate-desktop Canvas wallpaper preferences",
       "suite": "native desktop",
       "scenarios": [
@@ -42486,7 +42489,8 @@
             "line": 11,
             "column": 1
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (Canvas page reduced)."
+          "path": "crates/cate-desktop/tests/e2e/driver/wallpaper.rs",
+          "test": "a_chosen_wallpaper_of_cate_returns_after_a_restart_until_none"
         }
       ],
       "targets": [
@@ -42502,8 +42506,7 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": [],
-      "reason": "Electron main (8783aa11e) retired this source: deleted (Canvas page reduced)."
+      "foundation_tests": []
     },
     {
       "id": "src/shells/desktop/ui/app/settings/pages/ShortcutsPage.test.tsx",
@@ -45089,7 +45092,7 @@
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/background/CanvasBackgroundImage.test.tsx",
       "source_sha256": "84df4d37de8e06816667a1dbb45068d2e332ca9290c2e5c6589631f735934c70",
-      "status": "excluded",
+      "status": "covered",
       "owner": "cate-desktop canvas wallpaper",
       "suite": "native desktop",
       "scenarios": [
@@ -45098,21 +45101,22 @@
             "line": 41,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "exclusion": "Blob URLs exist only in Electron; the native canvas draws the decoded picture."
         },
         {
           "source": {
             "line": 55,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "path": "crates/cate-desktop/src/native_ui/canvas_wallpaper.rs",
+          "test": "five_wallpapers_ship_with_cate_and_an_unknown_id_shows_none"
         },
         {
           "source": {
             "line": 72,
             "column": 3
           },
-          "exclusion": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+          "exclusion": "Electron main (c143198bf) draws no scrim over the wallpaper."
         }
       ],
       "targets": [
@@ -45148,8 +45152,7 @@
           ],
           "registration": "it"
         }
-      ],
-      "reason": "Electron main (8783aa11e) retired this source: deleted (wallpaper removed)."
+      ]
     },
     {
       "id": "src/shells/desktop/ui/client/layout/canvas/background/CanvasGrid.test.tsx",

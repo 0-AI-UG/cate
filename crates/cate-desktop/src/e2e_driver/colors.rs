@@ -24,21 +24,24 @@ pub(super) fn drawn(
     (x, y): (f64, f64),
     (width, height): (f64, f64),
 ) -> Result<Vec<String>, String> {
+    let [x, y, width, height] = [x, y, width, height].map(|value| value as f32);
+    let part = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+    read(window, |window| colors_in(window, part))
+}
+
+/// What `read` finds in GPUI's side of this native window.
+pub(super) fn read<T>(window: &NSWindow, read: impl Fn(&Window) -> T) -> Result<T, String> {
     let app = APP
         .with(|app| app.get().cloned())
         .ok_or("the app has not started")?;
     let number = window.windowNumber();
     app.update(|cx| {
         for handle in cx.windows() {
-            let colors = handle.update(cx, |_, window, _| {
-                (native_number(window) == Some(number)).then(|| {
-                    let [x, y, width, height] = [x, y, width, height].map(|value| value as f32);
-                    let part = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
-                    colors_in(window, part)
-                })
+            let found = handle.update(cx, |_, window, _| {
+                (native_number(window) == Some(number)).then(|| read(window))
             });
-            if let Ok(Some(colors)) = colors {
-                return Ok(colors);
+            if let Ok(Some(found)) = found {
+                return Ok(found);
             }
         }
         Err(format!("GPUI has no window {number}"))
