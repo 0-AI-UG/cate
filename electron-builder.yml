@@ -94,6 +94,10 @@ win:
     - target: zip
       arch:
         - x64
+nsis:
+  # No spaces: GitHub turns them into dots, and latest.yml, which in-app updates
+  # follow, into dashes.
+  artifactName: ${productName}-Setup-${version}.${ext}
 linux:
   icon: build/icon.png
   category: Development

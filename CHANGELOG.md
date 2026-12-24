@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+
+- **Updates on Windows**: in-app updates to a beta find their installer.
+
 ## [2.2.0-beta.7] - 2026-12-24
 
 This beta adds areas, notes and skills to the canvas, turns drawn lines into the one way context reaches an agent, and keeps window layouts per device. Connection compatibility version is now 3; Cate Mobile 0.1.5 (build 27) matches it.
