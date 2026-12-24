@@ -4,14 +4,14 @@ use crate::native_ui::{
     review_session::{
         DiffState, ReviewAction, ReviewDisplay, ReviewOption, ReviewScreen, ReviewSource,
     },
-    review_tree::{Folds, Row, RowKey, Tree},
+    review_tree::{Folds, Row, RowKey, Tree, TreeKey, TreeStep},
     worker::Request,
 };
 use cate_model::{Operation, PanelId, PanelKind, REVIEW_DEFINITION};
 use cate_protocol::agent_rpc::RecordedEdit;
 use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement, ListAlignment, ListState, Pixels, Subscription,
-    Window,
+    AnyElement, Context, Entity, FocusHandle, IntoElement, ListAlignment, ListOffset, ListState,
+    Pixels, Subscription, Window,
     component::{
         ActiveTheme,
         input::{InputEvent, InputState},
@@ -67,6 +67,9 @@ pub(super) struct ReviewTree {
     shapes: Vec<RowShape>,
     text_size: Pixels,
     list: ListState,
+    focus: Option<FocusHandle>,
+    /// The row that takes the keys while the tree has them.
+    cursor: Option<RowKey>,
 }
 
 impl Default for ReviewTree {
@@ -77,6 +80,8 @@ impl Default for ReviewTree {
             shapes: Vec::new(),
             text_size: Pixels::ZERO,
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+            focus: None,
+            cursor: None,
         }
     }
 }
@@ -142,6 +147,25 @@ impl ReviewTree {
     }
 }
 
+impl ReviewTree {
+    /// Brings the row at `index` into view: the top of an open one, whose diff
+    /// may be higher than the panel.
+    fn reveal(&self, index: usize) {
+        let shown = self.list.bounds_for_item(index).is_some_and(|row| {
+            let view = self.list.viewport_bounds();
+            row.top() >= view.top() && row.top() < view.bottom()
+        });
+        if self.tree.rows[index].open_edit().is_none() {
+            self.list.scroll_to_reveal_item(index);
+        } else if !shown {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: Pixels::ZERO,
+            });
+        }
+    }
+}
+
 impl WorkspaceCanvas {
     pub(super) fn render_review(&self, panel: &PanelId, cx: &Context<Self>) -> AnyElement {
         let fallback = ReviewScreen::idle(self.review.available);
@@ -151,6 +175,10 @@ impl WorkspaceCanvas {
         let mut trees = self.review_trees.borrow_mut();
         trees.retain(|id, _| self.document.panels.contains_key(id));
         let shown = trees.entry(panel.clone()).or_default();
+        let focus = shown
+            .focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
         let text_size = cx.theme().font_size;
         let terminals = self.review_terminals();
         let query = review::query(search, cx);
@@ -176,6 +204,7 @@ impl WorkspaceCanvas {
                     terminals: &terminals,
                     tree: &shown.tree,
                     list: &shown.list,
+                    focus: &focus,
                 },
                 cx,
             ))
@@ -198,20 +227,74 @@ impl WorkspaceCanvas {
         &self,
         panel: &PanelId,
         index: usize,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let trees = self.review_trees.borrow();
         let row = trees
             .get(panel)
-            .and_then(|shown| shown.tree.rows.get(index));
-        let (Some(row), Some(screen)) = (row, self.review.panel(panel)) else {
+            .and_then(|shown| Some((shown, shown.tree.rows.get(index)?)));
+        let (Some((shown, row)), Some(screen)) = (row, self.review.panel(panel)) else {
             return gpui_kit::Empty.into_any_element();
         };
+        let focused = |focus: &FocusHandle| focus.is_focused(window);
+        let place = |cursor: &RowKey| shown.tree.rows.iter().any(|row| row.key == *cursor);
+        let active = match shown.cursor.as_ref().filter(|cursor| place(cursor)) {
+            Some(cursor) => row.key == *cursor,
+            None => index == 0,
+        };
         let view = review::RowView {
+            active: active && shown.focus.as_ref().is_some_and(focused),
             display: self.review_displays.get(panel),
             terminals: &self.review_terminals(),
         };
         review::render_row(panel, screen, &view, row, cx)
+    }
+
+    /// A key of the tree (Electron `ReviewTree` `navigate`).
+    pub(in crate::native_ui) fn review_key(
+        &mut self,
+        panel: &PanelId,
+        key: TreeKey,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.review_trees.get_mut().get_mut(panel) else {
+            return;
+        };
+        let Some(step) = shown.tree.step(key, shown.cursor.as_ref()) else {
+            return;
+        };
+        let (TreeStep::Move(index) | TreeStep::Toggle(index)) = step;
+        let row = shown.tree.rows[index].key.clone();
+        shown.cursor = Some(row.clone());
+        shown.reveal(index);
+        if step == TreeStep::Toggle(index) {
+            self.review_action(panel.clone(), ReviewAction::Toggle(row));
+        }
+        cx.notify();
+    }
+
+    /// Opens or closes a row, which takes the keys from then on.
+    pub(in crate::native_ui) fn press_review_row(
+        &mut self,
+        panel: &PanelId,
+        row: &RowKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(shown) = self.review_trees.get_mut().get_mut(panel) {
+            shown.cursor = Some(row.clone());
+        }
+        self.focus_review(panel, window, cx);
+        self.review_action(panel.clone(), ReviewAction::Toggle(row.clone()));
+        cx.notify();
+    }
+
+    fn focus_review(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.review_trees.get_mut().get(panel);
+        if let Some(focus) = shown.and_then(|shown| shown.focus.clone()) {
+            focus.focus(window, cx);
+        }
     }
 
     pub(in crate::native_ui) fn review_action(&mut self, panel: PanelId, action: ReviewAction) {
@@ -250,9 +333,11 @@ impl WorkspaceCanvas {
     pub(in crate::native_ui) fn close_review_search(
         &mut self,
         panel: &PanelId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.review_search.remove(panel).is_some() {
+            self.focus_review(panel, window, cx);
             cx.notify();
         }
     }

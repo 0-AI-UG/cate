@@ -1,4 +1,5 @@
 use super::{
+    StatefulButton,
     agent_spawn::agent_logo,
     bind_button_action,
     canvas::WorkspaceCanvas,
@@ -7,14 +8,15 @@ use super::{
     review_session::{
         DiffState, OpenDiff, ReviewAction, ReviewDisplay, ReviewOption, ReviewScreen,
     },
-    review_tree::{FileEdit, Row, RowKey, RowKind, Tree},
+    review_tree::{FileEdit, Row, RowKey, RowKind, Tree, TreeKey},
 };
 use crate::native_ui::design::ui_px;
 use cate_client::{ReviewDiffLine, ReviewDiffRow, ReviewDiffRows};
 use cate_model::{AgentProvider, PanelId};
 use cate_protocol::agent_rpc::{EditCoverage, EditFile, EditSection, RecordedEdit};
 use gpui_kit::{
-    AccessibleAction, AnyElement, Context, Entity, IntoElement, ListState, MouseButton, Role,
+    AccessibleAction, AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyBinding,
+    KeyDownEvent, ListState, MouseButton, Role, actions,
     base::{Disableable, StyledExt},
     component::{
         ActiveTheme, Sizable,
@@ -38,13 +40,52 @@ pub(super) struct ReviewView<'a> {
     /// What matches the search, and how far its rows are scrolled.
     pub tree: &'a Tree,
     pub list: &'a ListState,
+    pub focus: &'a FocusHandle,
 }
 
 /// The text the search field asks for, when it asks for one.
-pub(super) fn query(search: Option<&Entity<InputState>>, cx: &gpui_kit::App) -> Option<String> {
+pub(super) fn query(search: Option<&Entity<InputState>>, cx: &App) -> Option<String> {
     search
         .map(|search| search.read(cx).value().trim().to_lowercase())
         .filter(|query| !query.is_empty())
+}
+
+actions!(
+    cate_review,
+    [
+        NextRow,
+        PreviousRow,
+        FirstRow,
+        LastRow,
+        OpenRow,
+        CloseRow,
+        PressRow
+    ]
+);
+
+const TREE_CONTEXT: &str = "CateReviewTree";
+
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("down", NextRow, Some(TREE_CONTEXT)),
+        KeyBinding::new("up", PreviousRow, Some(TREE_CONTEXT)),
+        KeyBinding::new("home", FirstRow, Some(TREE_CONTEXT)),
+        KeyBinding::new("end", LastRow, Some(TREE_CONTEXT)),
+        KeyBinding::new("right", OpenRow, Some(TREE_CONTEXT)),
+        KeyBinding::new("left", CloseRow, Some(TREE_CONTEXT)),
+        KeyBinding::new("enter", PressRow, Some(TREE_CONTEXT)),
+        KeyBinding::new("space", PressRow, Some(TREE_CONTEXT)),
+    ]);
+}
+
+/// Hands an action of the keys to the tree of `panel`.
+fn on_tree_key<A: gpui_kit::Action>(
+    panel: &PanelId,
+    key: TreeKey,
+    cx: &Context<WorkspaceCanvas>,
+) -> impl Fn(&A, &mut gpui_kit::Window, &mut App) + 'static {
+    let panel = panel.clone();
+    cx.listener(move |view, _: &A, _, cx| view.review_key(&panel, key, cx))
 }
 
 pub(super) fn render(
@@ -118,21 +159,30 @@ pub(super) fn render(
         )
         .when_some(view.search, |bar, search| {
             let canvas = cx.entity().downgrade();
-            let closing = panel.clone();
+            let (closing, escaping) = (panel.clone(), panel.clone());
             bar.child(
-                div().flex_1().min_w(ui_px(120.0)).child(
-                    Input::new(search)
-                        .id("review-search-query")
-                        .aria_label("Search files and terminals")
-                        .xsmall()
-                        .cleanable(false),
-                ),
+                div()
+                    .flex_1()
+                    .min_w(ui_px(120.0))
+                    .capture_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            view.close_review_search(&escaping, window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        Input::new(search)
+                            .id("review-search-query")
+                            .aria_label("Search files and terminals")
+                            .xsmall()
+                            .cleanable(false),
+                    ),
             )
             .child(
                 design::icon_button("review-search-close", Glyph::Close, "Close review search")
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         let _ = canvas.update(cx, |view, cx| {
-                            view.close_review_search(&closing, cx);
+                            view.close_review_search(&closing, window, cx);
                         });
                     }),
             )
@@ -233,14 +283,33 @@ pub(super) fn render(
         .when(!view.tree.rows.is_empty(), |pane| {
             let shown = panel.clone();
             pane.child(
-                list(
-                    view.list.clone(),
-                    cx.processor(move |view: &mut WorkspaceCanvas, index, _, cx| {
-                        view.render_review_row(&shown, index, cx)
-                    }),
-                )
-                .flex_1()
-                .min_h_0(),
+                div()
+                    .id(format!("review-tree-{}", panel.as_str()))
+                    .role(Role::Group)
+                    .aria_label("Recorded changes")
+                    .track_focus(view.focus)
+                    .key_context(TREE_CONTEXT)
+                    .on_action(on_tree_key::<NextRow>(panel, TreeKey::Next, cx))
+                    .on_action(on_tree_key::<PreviousRow>(panel, TreeKey::Previous, cx))
+                    .on_action(on_tree_key::<FirstRow>(panel, TreeKey::First, cx))
+                    .on_action(on_tree_key::<LastRow>(panel, TreeKey::Last, cx))
+                    .on_action(on_tree_key::<OpenRow>(panel, TreeKey::Open, cx))
+                    .on_action(on_tree_key::<CloseRow>(panel, TreeKey::Close, cx))
+                    .on_action(on_tree_key::<PressRow>(panel, TreeKey::Press, cx))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        list(
+                            view.list.clone(),
+                            cx.processor(move |view: &mut WorkspaceCanvas, index, window, cx| {
+                                view.render_review_row(&shown, index, window, cx)
+                            }),
+                        )
+                        .flex_1()
+                        .min_h_0(),
+                    ),
             )
         });
     div()
@@ -494,6 +563,19 @@ pub(super) fn render_row(
             .child(name)
             .into_any_element()
     };
+    let mut toggle = toggle(
+        Button::new(format!("review-toggle-{}", row.key.id()))
+            .ghost()
+            .xsmall()
+            .icon(caret(row.open)),
+        &title,
+        panel,
+        row,
+        cx,
+    );
+    if view.active {
+        toggle = StatefulButton(toggle).aria_active_descendant().0;
+    }
     div()
         .w_full()
         .h(ui_px(32.0))
@@ -507,16 +589,8 @@ pub(super) fn render_row(
         .border_color(theme.border)
         .text_xs()
         .text_color(theme.muted_foreground)
-        .child(toggle(
-            Button::new(format!("review-toggle-{}", row.key.id()))
-                .ghost()
-                .xsmall()
-                .icon(caret(row.open)),
-            &title,
-            panel,
-            row,
-            cx,
-        ))
+        .when(view.active, |header| header.bg(theme.secondary_hover))
+        .child(toggle)
         .child(div().flex_1().min_w_0().flex().items_center().child(name))
         .child(small(if files == 1 {
             "1 file".to_owned()
@@ -530,6 +604,8 @@ pub(super) fn render_row(
 pub(super) struct RowView<'a> {
     pub display: ReviewDisplay,
     pub terminals: &'a BTreeMap<PanelId, String>,
+    /// The row takes the keys now.
+    pub active: bool,
 }
 
 /// The name a record's terminal goes by: the one on its tab while it is open.
@@ -564,11 +640,14 @@ fn toggle(
 ) -> Button {
     let verb = if row.open { "Collapse" } else { "Expand" };
     let key = row.key.clone();
-    action(
+    let panel = panel.clone();
+    bind_button_action(
         button.accessibility_label(format!("{verb} {name}")),
-        panel,
         cx,
-        move || ReviewAction::Toggle(key.clone()),
+        move |view, window, cx| {
+            view.press_review_row(&panel, &key, window, cx);
+            cx.stop_propagation();
+        },
     )
 }
 
@@ -691,8 +770,8 @@ fn render_file(
     };
     let toggle = {
         let (panel, key) = (panel.clone(), row.key.clone());
-        let press = cx.listener(move |view, _: &(), _, cx| {
-            view.review_action(panel.clone(), ReviewAction::Toggle(key.clone()));
+        let press = cx.listener(move |view, _: &(), window, cx| {
+            view.press_review_row(&panel, &key, window, cx);
             cx.stop_propagation();
         });
         std::rc::Rc::new(press)
@@ -710,6 +789,9 @@ fn render_file(
         .pl(ui_px(indent))
         .pr_3()
         .hover(|row| row.bg(theme.secondary_hover))
+        .when(view.active, |row| {
+            row.bg(theme.secondary_hover).aria_active_descendant()
+        })
         .on_click(move |_, window, cx| toggle(&(), window, cx))
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
             pressed(&(), window, cx);

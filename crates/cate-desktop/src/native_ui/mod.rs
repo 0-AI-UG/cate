@@ -290,6 +290,7 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         .detach();
         editor::bind_keys(cx);
         files::bind_keys(cx);
+        review::bind_keys(cx);
         palette::bind_keys(cx);
         message_dialog::install(cx);
         design::install_menus(cx);

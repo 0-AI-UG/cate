@@ -124,6 +124,26 @@ impl Folds {
     }
 }
 
+/// What a key asks of the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TreeKey {
+    Next,
+    Previous,
+    First,
+    Last,
+    /// Right: opens a row, or goes to its first child.
+    Open,
+    /// Left: closes a row, or goes to its parent.
+    Close,
+    Press,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TreeStep {
+    Move(usize),
+    Toggle(usize),
+}
+
 /// The lines of all edits, unknown as soon as those of one are.
 fn total(edits: &[FileEdit], lines: impl Fn(&EditFile) -> Option<u32>) -> Option<u64> {
     let counts = edits.iter().map(|edit| lines(edit.file()).map(u64::from));
@@ -188,6 +208,31 @@ impl Tree {
             tree.add_terminal(panel, files, scoped, folds);
         }
         tree
+    }
+
+    pub(super) fn step(&self, key: TreeKey, cursor: Option<&RowKey>) -> Option<TreeStep> {
+        use TreeStep::{Move, Toggle};
+        let last = self.rows.len().checked_sub(1)?;
+        let place = |key: &RowKey| self.rows.iter().position(|row| row.key == *key);
+        let Some(index) = cursor.and_then(place) else {
+            let from_below = matches!(key, TreeKey::Previous | TreeKey::Last);
+            return Some(Move(if from_below { last } else { 0 }));
+        };
+        let row = &self.rows[index];
+        match key {
+            TreeKey::Next => Some(Move((index + 1).min(last))),
+            TreeKey::Previous => Some(Move(index.saturating_sub(1))),
+            TreeKey::First => Some(Move(0)),
+            TreeKey::Last => Some(Move(last)),
+            TreeKey::Open if !row.open => Some(Toggle(index)),
+            TreeKey::Open => {
+                let child = self.rows.get(index + 1)?;
+                (child.parent.as_ref() == Some(&row.key)).then_some(Move(index + 1))
+            }
+            TreeKey::Close if row.open => Some(Toggle(index)),
+            TreeKey::Close => row.parent.as_ref().and_then(place).map(Move),
+            TreeKey::Press => Some(Toggle(index)),
+        }
     }
 
     fn add_terminal(
@@ -316,6 +361,47 @@ mod tests {
             edit(2, "zebra", &[("b.rs", Some((2, 2))), ("a.rs", None)]),
             edit(1, "zebra", &[("a.rs", Some((5, 0)))]),
         ]
+    }
+
+    #[test]
+    fn keys_move_through_the_rows_and_open_and_close_them() {
+        use TreeKey::{Close, First, Last, Next, Open, Press, Previous};
+        use TreeStep::{Move, Toggle};
+        let mut folds = Folds::default();
+        folds.toggle(RowKey::File(panel("zebra"), path("b.rs")));
+        let tree = Tree::new(&history(), |_, _| true, false, &folds);
+        assert_eq!(
+            outline(&tree),
+            [
+                "zebra/", "  a.rs", "  b.rs/", "    #4", "    #2", "ant/", "  b.rs"
+            ]
+        );
+        let step = |key, at: usize| tree.step(key, Some(&tree.rows[at].key));
+        assert_eq!(step(Next, 0), Some(Move(1)));
+        assert_eq!(step(Next, 6), Some(Move(6)));
+        assert_eq!(step(Previous, 3), Some(Move(2)));
+        assert_eq!(step(Previous, 0), Some(Move(0)));
+        assert_eq!(
+            (step(First, 4), step(Last, 4)),
+            (Some(Move(0)), Some(Move(6)))
+        );
+        assert_eq!(
+            (step(Open, 1), step(Open, 2)),
+            (Some(Toggle(1)), Some(Move(3)))
+        );
+        assert_eq!(
+            (step(Close, 2), step(Close, 4)),
+            (Some(Toggle(2)), Some(Move(2)))
+        );
+        assert_eq!(
+            (step(Close, 1), step(Press, 4)),
+            (Some(Move(0)), Some(Toggle(4)))
+        );
+        // Without a row, or with one that is gone, the first or last one.
+        assert_eq!(tree.step(Next, None), Some(Move(0)));
+        let gone = RowKey::Terminal(panel("gone"));
+        assert_eq!(tree.step(Previous, Some(&gone)), Some(Move(6)));
+        assert_eq!(Tree::default().step(Next, None), None);
     }
 
     #[test]

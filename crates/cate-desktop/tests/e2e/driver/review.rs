@@ -274,3 +274,55 @@ fn review_lists_its_whole_history() {
     agent.edit(&mut app, "b.txt", "1st\n", "one\n");
     app.wait_text_shown("1 terminal · 2 files · 72 edits");
 }
+
+#[test]
+fn the_keyboard_moves_through_review() {
+    let files = [("a.txt", "one\ntwo\n"), ("b.txt", "first\n")];
+    let mut app = App::start_for_review("review-keys", &files);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "a.txt", "one\n", "1\n");
+    agent.edit(&mut app, "a.txt", "two\n", "2\n");
+    agent.edit(&mut app, "b.txt", "first\n", "1st\n");
+    app.open_review();
+    let terminal = ("Collapse Claude Code", "");
+    let last = ("Expand b.txt", "Uncommitted +1 −1");
+    let closed = [terminal, ("Expand a.txt", "2 edits +2 −2"), last];
+    app.wait_review_rows(&closed);
+
+    app.press_review_row(1);
+    app.wait_focused("AXButton Collapse a.txt");
+    for (key, row) in [
+        ("down", "Expand edit 1 for a.txt"),
+        ("down", "Expand edit 2 for a.txt"),
+        ("end", "Expand b.txt"),
+        ("down", "Expand b.txt"),
+        ("up", "Expand edit 2 for a.txt"),
+        // To its file, which then closes, and to its terminal.
+        ("left", "Collapse a.txt"),
+        ("left", "Expand a.txt"),
+        ("left", "Collapse Claude Code"),
+        ("left", "Expand Claude Code"),
+        ("right", "Collapse Claude Code"),
+        ("right", "Expand a.txt"),
+        ("right", "Collapse a.txt"),
+        ("right", "Expand edit 1 for a.txt"),
+        ("enter", "Collapse edit 1 for a.txt"),
+        ("space", "Expand edit 1 for a.txt"),
+        ("home", "Collapse Claude Code"),
+    ] {
+        app.key(key);
+        app.wait_focused(&format!("AXButton {row}"));
+    }
+
+    // Escape leaves the search and shows everything again.
+    app.click("AXButton", "Search files and terminals");
+    app.wait_focused("AXTextField Search files and terminals");
+    app.text("b.t");
+    app.wait_review_rows(&[terminal, last]);
+    app.key("escape");
+    app.wait_element("AXButton", "Search files and terminals");
+    app.wait_for("all rows", |app| {
+        (app.review_rows().len() == 5).then_some(())
+    });
+    app.wait_focused("AXButton Collapse Claude Code");
+}
