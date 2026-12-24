@@ -46,7 +46,7 @@ mod canvas_close;
 mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, key_code, page_key};
 mod detached;
-pub(super) use detached::DetachedWindow;
+pub(super) use detached::{Covered, DetachedWindow};
 mod dropped_files;
 mod editor_close;
 mod editor_panel;
@@ -82,6 +82,10 @@ pub(super) use terminal_close::close_asks as terminal_close_asks;
 pub(super) use terminal_close::closes_recoverably as terminal_closes_recoverably;
 pub(super) use terminal_close::tab_title as terminal_tab_title;
 pub(super) use terminal_close::titled_program as terminal_titled_program;
+pub(super) use {
+    agent_status::{agent_title, panel_agent},
+    worktree_tint::{folder_root, mix, tint_key},
+};
 mod terminal_drop;
 mod terminal_find;
 mod terminal_ime;
@@ -168,6 +172,8 @@ pub(super) struct WorkspaceCanvas {
     presence: watch::Sender<Option<PresenceInput>>,
     presence_attachment: Option<u64>,
     terminal_focus: Option<PanelId>,
+    /// The workspace cannot be used now; what its detached windows say.
+    covered: Option<detached::Covered>,
     terminal_keys: terminal_keys::PressedKeys,
     terminal_ime: terminal_ime::TerminalIme,
     terminal_focus_reported: Option<TerminalResource>,
@@ -296,6 +302,7 @@ impl WorkspaceCanvas {
             presence: ports.presence,
             presence_attachment: None,
             terminal_focus: None,
+            covered: None,
             terminal_keys: terminal_keys::PressedKeys::default(),
             terminal_ime: terminal_ime::TerminalIme::new(ports.terminal_ime_reset),
             terminal_focus_reported: None,
@@ -672,6 +679,9 @@ impl WorkspaceCanvas {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered.is_some() {
+            return;
+        }
         if event.keystroke.key == "escape" && self.cancel_relation_bend(cx) {
             cx.stop_propagation();
             return;

@@ -220,7 +220,6 @@ fn the_skills_dialog_owns_its_actions_and_gives_way_to_its_settings() {
 
 /// Electron opens Skills on Welcome too and asks for a workspace there.
 #[test]
-#[ignore = "gap: native-skills-catalog-without-workspace"]
 fn the_skills_dialog_asks_for_a_workspace_on_welcome() {
     let mut app = App::start("skills-welcome", &[], None);
     app.open_second_window();

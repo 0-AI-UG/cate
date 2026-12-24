@@ -1,22 +1,25 @@
 //! The left sidebar (legacy `app/sidebar`): resizable and hideable, with the
-//! Cate header, the agent threads, the workspace list with the shown
+//! Cate header, the agent threads, the workspace list with every open
 //! workspace expanded into its panel tree, and the utilities bar
 //! (Repository, Usage, Settings, What's New, update) at the bottom.
 
 use super::{
-    WorkspacesView, agent_threads, app_updates, bind_button_action,
+    WorkspacesView,
+    agent_spawn::agent_logo,
+    agent_threads::{self, ThreadAction},
+    app_updates, bind_button_action,
     design::{
-        self, ActiveCateTheme, At, Glyph, Tipped,
+        self, ActiveCateTheme, At, Glyph, Tip, Tipped,
         metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
     },
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
-    shell::{SettingsPage, drag_window, shown_page},
-    sidebar_menu::MenuTarget,
+    shell::{EmptyOverlay, SettingsPage, drag_window, shown_page},
+    sidebar_menu::{MenuTarget, RowAction, working_directory},
+    sidebar_panels::{OpenPanels, PanelMark, folded_icons},
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen, WorkspaceHistory},
     workspace_label,
     workspace_sections::{Section, sections},
-    workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
 use crate::native_ui::design::ui_px;
@@ -31,7 +34,7 @@ use gpui_kit::{
         ActiveTheme, Disableable, Selectable, Sizable,
         input::{Input, InputEvent, InputState},
     },
-    div,
+    div, img,
     prelude::*,
     px,
 };
@@ -315,6 +318,22 @@ fn kind_glyph(kind: PanelKind) -> Glyph {
     }
 }
 
+/// The panel's kind, or the logo of the agent that runs there.
+fn panel_icon(kind: PanelKind, mark: &PanelMark) -> AnyElement {
+    match mark.agent {
+        Some(provider) => img(agent_logo(provider))
+            .id("sidebar-panel-agent")
+            .role(gpui_kit::Role::Image)
+            .aria_label(provider.definition().display_name)
+            .size(ui_px(11.0))
+            .flex_none()
+            .into_any_element(),
+        None => design::icon(kind_glyph(kind))
+            .size(ui_px(11.0))
+            .into_any_element(),
+    }
+}
+
 /// A workspace that is not on this computer: its glyph and what its pill says.
 fn elsewhere(workspace: &DesktopWorkspace) -> Option<(Glyph, &'static str)> {
     match workspace {
@@ -437,41 +456,27 @@ impl WorkspacesView {
         }
     }
 
-    /// Opens another workspace: back to the workspace list, then open it.
+    /// Shows another workspace in place of what the window shows.
     pub(super) fn switch_workspace(&mut self, workspace: DesktopWorkspace, cx: &mut Context<Self>) {
         self.thread_switch = None;
         self.thread_navigation = None;
         self.thread_peek = None;
         self.thread_peek_end = None;
         self.thread_peek_return = None;
-        self.request(Request::Back, cx);
         self.request(
             Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
             cx,
         );
     }
 
+    /// The rows of an open workspace's panels; none while it has none or is
+    /// not connected.
     fn tree_rows(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Screen::Workspace {
-            document: Some(document),
-            terminals,
-            ..
-        } = &self.snapshot.screen
-        else {
+        let Some(open) = OpenPanels::of(&self.snapshot, folder) else {
             return Vec::new();
         };
         let theme = cx.cate().app.clone();
-        let root = match folder {
-            DesktopWorkspace::Local(path) => path.to_str(),
-            _ => None,
-        };
-        let tree = panel_tree(&document.document, root, &|panel| {
-            super::canvas::terminal_titled_program(
-                terminals.get(panel)?.foreground.as_ref(),
-                self.snapshot.agent_activity.as_deref(),
-                panel,
-            )
-        });
+        let tree = open.tree();
         let collapsed_keys = self
             .snapshot
             .ui_state
@@ -484,11 +489,24 @@ impl WorkspacesView {
             let folder = folder.clone();
             let toggled = canvas_collapse_key(&folder, &row.panel);
             let panel = row.panel.clone();
-            let menu_panel = row.panel.clone();
-            let rename = self.render_panel_rename(&row.panel, cx);
+            let (menu_folder, menu_panel) = (folder.clone(), row.panel.clone());
+            let (close_folder, close_panel) = (folder.clone(), row.panel.clone());
+            let (title_folder, title_panel) = (folder.clone(), row.panel.clone());
+            let is_canvas = row.kind == PanelKind::Canvas;
+            let mark = open.mark(&row.panel);
+            // Softened toward the text color, as in the panel's tab.
+            let tint = mark
+                .worktree
+                .as_deref()
+                .and_then(|key| cx.cate().worktree_color(key))
+                .map(|tint| super::canvas::mix(tint, theme.text_primary, 0.6));
+            let rename = (self.workspace_on_canvas() == Some(&folder))
+                .then(|| self.render_panel_rename(&row.panel, cx))
+                .flatten();
             div()
                 .id(ElementId::Name(SharedString::from(format!(
-                    "sidebar-panel-{}",
+                    "sidebar-panel-{}-{}",
+                    workspace_label(&folder),
                     row.panel.as_str()
                 ))))
                 .role(gpui_kit::Role::Button)
@@ -510,19 +528,38 @@ impl WorkspacesView {
                 .hover(|row| row.bg(theme.hover).text_color(theme.text_primary))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    view.reveal_panel(&folder, &panel, window, cx)
+                    let reveal = ThreadAction::Reveal(folder.clone(), panel.clone());
+                    view.thread_action(reveal, window, cx)
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                        view.open_sidebar_menu(
-                            MenuTarget::Panel(menu_panel.clone()),
-                            At::Pointer(event.position),
-                            window,
-                            cx,
-                        )
+                        cx.stop_propagation();
+                        let menu = ThreadAction::PanelMenu(
+                            menu_folder.clone(),
+                            menu_panel.clone(),
+                            event.position,
+                        );
+                        view.thread_action(menu, window, cx)
                     }),
                 )
+                // Legacy: a middle click closes, on release like a tab's.
+                .when(!is_canvas, |row| {
+                    row.on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(
+                            MouseButton::Middle,
+                            cx.listener(move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                let close = ThreadAction::Card(
+                                    close_folder.clone(),
+                                    close_panel.clone(),
+                                    agent_threads::CardAction::Close,
+                                );
+                                view.thread_action(close, window, cx)
+                            }),
+                        )
+                })
+                .tip(Tip::new(row.title.clone()).right())
                 .children(disclosure.map(|collapsed| {
                     div()
                         .id("sidebar-canvas-disclosure")
@@ -548,18 +585,36 @@ impl WorkspacesView {
                             view.toggle_tree_collapsed(&toggled, cx);
                         }))
                 }))
-                .child(
-                    design::icon(kind_glyph(row.kind))
-                        .size(ui_px(11.0))
-                        .text_color(theme.text_muted),
-                )
+                .child(panel_icon(row.kind, &mark))
                 .child(rename.unwrap_or_else(|| {
-                    div()
+                    let title = div()
+                        .id("sidebar-panel-title")
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(row.title)
-                        .into_any_element()
+                        .when_some(tint, |title, tint| title.text_color(tint))
+                        .when(!is_canvas, |title| {
+                            title.on_click(cx.listener(
+                                move |view, event: &ClickEvent, window, cx| {
+                                    if event.click_count() < 2 {
+                                        return;
+                                    }
+                                    cx.stop_propagation();
+                                    let rename = ThreadAction::RenamePanel(
+                                        title_folder.clone(),
+                                        title_panel.clone(),
+                                    );
+                                    view.thread_action(rename, window, cx)
+                                },
+                            ))
+                        })
+                        .child(row.title);
+                    super::canvas::agent_title(
+                        div().flex().flex_1().min_w_0().child(title),
+                        &row.panel,
+                        (false, mark.busy),
+                        cx,
+                    )
                 }))
                 .into_any_element()
         };
@@ -594,7 +649,6 @@ impl WorkspacesView {
         workspace: &DesktopWorkspace,
         current: bool,
         in_use: bool,
-        share: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.cate().app.clone();
@@ -602,6 +656,7 @@ impl WorkspacesView {
         let target = workspace.clone();
         let menu_target = workspace.clone();
         let dropped = workspace.clone();
+        let folded = self.folded(workspace);
         let selected = !current && self.sidebar_selection.contains(workspace);
         let drop_line = theme.accent.opacity(0.6);
         let drag = super::sidebar_selection::WorkspaceDrag {
@@ -631,13 +686,7 @@ impl WorkspacesView {
                 row.cursor_pointer().hover(|row| row.bg(theme.hover))
             })
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                view.click_workspace_row(
-                    target.clone(),
-                    event.modifiers(),
-                    event.click_count(),
-                    window,
-                    cx,
-                )
+                view.click_workspace_row(target.clone(), event.modifiers(), window, cx)
             }))
             // Rows reorder by dragging while nothing is multi-selected.
             .when(self.sidebar_selection.len() < 2, |row| {
@@ -662,77 +711,160 @@ impl WorkspacesView {
                     )
                 }),
             )
-            .child(workspace_glyph(workspace, &theme))
+            .when_some(folded, |row, folded| row.aria_expanded(!folded))
+            .child(match folded {
+                None => workspace_glyph(workspace, &theme).into_any_element(),
+                Some(folded) => {
+                    let workspace = workspace.clone();
+                    div()
+                        .id(("sidebar-workspace-fold", index))
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(if folded {
+                            "Expand workspace"
+                        } else {
+                            "Collapse workspace"
+                        })
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(workspace_glyph(&workspace, &theme))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            view.toggle_folded(&workspace, cx);
+                        }))
+                        .into_any_element()
+                }
+            })
             .child(
                 self.render_workspace_rename(workspace, cx)
                     .unwrap_or_else(|| {
+                        let name = self.snapshot.history.name(workspace);
+                        let renamed = workspace.clone();
                         div()
+                            .id(("sidebar-workspace-name", index))
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .when(!in_use, |name| name.opacity(0.7))
-                            .child(self.snapshot.history.name(workspace))
+                            .when(current, |name| name.cursor_text())
+                            .tip(if current {
+                                "Rename workspace".into()
+                            } else {
+                                working_directory(workspace)
+                                    .filter(|_| self.is_open(workspace))
+                                    .unwrap_or_else(|| name.clone())
+                            })
+                            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                                let modifiers = event.modifiers();
+                                let selecting =
+                                    modifiers.shift || modifiers.platform || modifiers.control;
+                                if selecting || (!current && event.click_count() < 2) {
+                                    return;
+                                }
+                                cx.stop_propagation();
+                                view.sidebar_selection.clear();
+                                view.begin_workspace_rename(renamed.clone(), window, cx);
+                            }))
+                            .child(name)
                             .into_any_element()
                     }),
             )
-            .children(self.kept_status(workspace, cx))
+            .children(self.row_status(workspace, cx))
             .children(place_pill(index, workspace, &self.snapshot.history, &theme))
-            .children(share)
+            .children(self.sharing_spot(index, workspace, cx))
             .child(more_button(index, workspace, cx))
             .into_any_element()
     }
 
-    /// The left sidebar of a workspace window.
-    pub(super) fn sidebar(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.cate().app.clone();
-        // Who else is in the shown workspace (legacy `ShareSlot`).
-        let share = match &self.snapshot.screen {
+    /// Whether this window has the workspace open, shown or kept.
+    pub(super) fn is_open(&self, workspace: &DesktopWorkspace) -> bool {
+        let mut kept = self.snapshot.kept.values();
+        self.workspace_on_canvas() == Some(workspace)
+            || kept.any(|kept| kept.workspace == *workspace)
+    }
+
+    /// Who else is in an open workspace or can join it.
+    fn sharing_spot(
+        &self,
+        index: usize,
+        workspace: &DesktopWorkspace,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let (others, network) = match &self.snapshot.screen {
             Screen::Workspace {
-                presence: Some(presence),
+                folder,
+                presence,
+                share,
                 ..
-            } => {
-                let entity = cx.entity().downgrade();
+            } if folder == workspace => (
+                presence
+                    .as_ref()
+                    .map_or(&[][..], |presence| &presence.collaborators),
+                share.shared,
+            ),
+            _ => {
+                let mut kept = self.snapshot.kept.values();
+                let kept = kept.find(|kept| kept.workspace == *workspace)?;
+                (&kept.sharing.others[..], kept.sharing.network)
+            }
+        };
+        let view = cx.entity().downgrade();
+        let shared = workspace.clone();
+        Some(super::presence_chrome::share_slot(
+            index,
+            others,
+            network,
+            move |_, window, cx| {
+                let share = ThreadAction::Row(shared.clone(), RowAction::Share);
+                let _ = view.update(cx, |view, cx| view.thread_action(share, window, cx));
+            },
+            cx,
+        ))
+    }
+
+    /// The left sidebar, beside every screen.
+    pub(super) fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.cate().app.clone();
+        let shown = self.shown_workspace();
+        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Skills, Repository, then Usage.
+        let skills = bind_button_action(
+            design::icon_button("workspace-skills", Glyph::Puzzle, "Skills"),
+            cx,
+            |view, _, cx| match view.workspace_on_canvas().cloned() {
+                Some(folder) => view.toggle_skill_catalog(&folder, cx),
+                None => view.toggle_empty_overlay(EmptyOverlay::Skills, cx),
+            },
+        );
+        let repository = match &self.snapshot.screen {
+            Screen::Workspace {
+                folder, repository, ..
+            } if !matches!(repository, RepositoryScreen::Unavailable) => {
                 let folder = folder.clone();
-                super::presence_chrome::share_slot(
-                    presence,
-                    move |_, _, cx| {
-                        let _ = entity.update(cx, |view, cx| {
-                            view.request(
-                                Request::Share {
-                                    folder: folder.clone(),
-                                    intent: ShareIntent::Toggle,
-                                },
-                                cx,
-                            )
-                        });
-                    },
+                Some(bind_button_action(
+                    design::icon_button(
+                        "workspace-repository",
+                        Glyph::GitPullRequest,
+                        "Repository",
+                    ),
                     cx,
-                )
+                    move |view, _, cx| {
+                        view.open_repository(&folder, RepositoryTab::SourceControl, cx)
+                    },
+                ))
             }
             _ => None,
         };
-        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
-        let repository = matches!(
-            &self.snapshot.screen,
-            Screen::Workspace { repository, .. } if !matches!(repository, RepositoryScreen::Unavailable)
-        )
-        .then(|| {
-            let folder = folder.clone();
-            bind_button_action(
-                design::icon_button("workspace-repository", Glyph::GitPullRequest, "Repository"),
-                cx,
-                move |view, _, cx| view.open_repository(&folder, RepositoryTab::SourceControl, cx),
-            )
-        });
         let usage = {
-            let folder = folder.clone();
             bind_button_action(
                 design::icon_button("workspace-historical-usage", Glyph::ChartNoAxes, "Usage"),
                 cx,
                 move |view, _, cx| {
+                    let Some(folder) = view.workspace_on_canvas().cloned() else {
+                        view.toggle_empty_overlay(EmptyOverlay::Usage, cx);
+                        return;
+                    };
                     view.request(
                         Request::HistoricalUsage {
-                            folder: folder.clone(),
+                            folder,
                             intent: UsageIntent::Toggle,
                         },
                         cx,
@@ -741,18 +873,17 @@ impl WorkspacesView {
             )
         };
         let settings_shown = shown_page(self.settings_page, self.open_pages()).is_some();
-        let settings = {
-            let folder = folder.clone();
-            bind_button_action(
-                design::icon_button("workspace-settings", Glyph::Settings, "Settings")
-                    .selected(settings_shown),
-                cx,
-                move |view, _, cx| {
-                    let shown = shown_page(view.settings_page, view.open_pages()).is_some();
-                    view.show_settings(&folder, (!shown).then_some(SettingsPage::Appearance), cx);
-                },
-            )
-        };
+        let settings = bind_button_action(
+            design::icon_button("workspace-settings", Glyph::Settings, "Settings")
+                .selected(settings_shown),
+            cx,
+            |view, _, cx| {
+                let shown = shown_page(view.settings_page, view.open_pages()).is_some();
+                let folder = view.workspace_on_canvas().cloned();
+                let page = (!shown).then_some(SettingsPage::Appearance);
+                view.show_settings_in(folder.as_ref(), page, cx);
+            },
+        );
         // Unread notes after an update tint the button (legacy `pending`).
         let unread = self.whats_new_launch() == super::whats_new::Launch::Pending;
         let whats_new = bind_button_action(
@@ -768,23 +899,26 @@ impl WorkspacesView {
         let listed = &self.snapshot.history.listed;
         let query = self.sidebar_query(cx);
         let mut workspaces: Vec<AnyElement> = Vec::new();
-        let mut share = share;
         let matches = |workspace: &DesktopWorkspace| {
             agent_threads::matches_search(&query, &[&self.snapshot.history.name(workspace)])
         };
-        if !listed.contains(folder) && matches(folder) {
-            let row = self.workspace_row(listed.len(), folder, true, true, share.take(), cx);
-            workspaces.push(workspace_card(
-                folder,
-                row,
-                Some(self.expanded(folder, cx)),
-                &theme,
-            ));
+        if let Some(folder) = shown.filter(|shown| !listed.contains(shown) && matches(shown)) {
+            let row = self.workspace_row(listed.len(), folder, true, true, cx);
+            let expanded = self.below_row(folder, cx);
+            workspaces.push(workspace_card(folder, row, expanded, &theme));
         }
-        let connected = matches!(self.snapshot.screen, Screen::Workspace { .. });
+        // One that did not open is shown and still not in use.
+        let in_use = shown.filter(|_| {
+            !matches!(
+                self.snapshot.screen,
+                Screen::OpeningRuntimeUpdate { .. }
+                    | Screen::OpeningFailed { .. }
+                    | Screen::RuntimeStopped { .. }
+            )
+        });
         for (section, entries) in sections(
             listed,
-            connected.then_some(folder),
+            in_use,
             &self.snapshot.kept,
             tokio::time::Instant::now(),
         ) {
@@ -800,55 +934,67 @@ impl WorkspacesView {
             if !self.section_collapsed(section) {
                 for index in entries {
                     let workspace = &listed[index];
-                    let current = workspace == folder;
-                    let share = if current { share.take() } else { None };
-                    let row = self.workspace_row(index, workspace, current, in_use, share, cx);
-                    let expanded = current.then(|| self.expanded(folder, cx));
+                    let current = Some(workspace) == shown;
+                    let row = self.workspace_row(index, workspace, current, in_use, cx);
+                    let expanded = self.below_row(workspace, cx);
                     rows.push(workspace_card(workspace, row, expanded, &theme));
                 }
             }
             workspaces.push(self.section(section, rows, cx));
         }
         workspaces.extend(self.background_section(&query, cx));
+        // Until the list is read there is nothing to say about it.
+        let empty = shown.is_none()
+            && listed.is_empty()
+            && !matches!(self.snapshot.screen, Screen::Starting);
+        let empty = empty.then(|| {
+            div()
+                .px_4()
+                .py_8()
+                .text_center()
+                .text_size(ui_px(design::metrics::TEXT_XS))
+                .text_color(theme.text_muted)
+                .child("No workspaces yet")
+        });
+        let search = self
+            .sidebar_search
+            .as_ref()
+            .filter(|_| !listed.is_empty() || shown.is_some());
         let projects = div()
             .flex()
             .flex_col()
+            .children(empty)
             .children(workspaces)
             .into_any_element();
         // Threads of every open workspace (legacy `ThreadList`), above
         // the projects.
-        let content = match &self.snapshot.screen {
-            Screen::Workspace {
-                document: Some(_), ..
-            } => {
-                let entity = cx.entity().downgrade();
-                let open: Vec<_> = self
-                    .threads
-                    .in_order(&self.snapshot.history.listed)
-                    .map(|(workspace, read)| agent_threads::OpenThreads {
-                        workspace,
-                        name: self.snapshot.history.name(workspace).into(),
-                        read,
-                        focused: (workspace == folder)
-                            .then(|| self.canvas.as_ref()?.1.read(cx).focused_panel())
-                            .flatten(),
-                        renaming: (workspace == folder).then(|| self.card_rename()).flatten(),
-                    })
-                    .collect();
-                agent_threads::render(
-                    &open,
-                    &query,
-                    self.attention_collapsed(),
-                    projects,
-                    move |action, window, cx| {
-                        let _ =
-                            entity.update(cx, |view, cx| view.thread_action(action, window, cx));
-                    },
-                    cx,
-                )
-            }
-            _ => projects,
-        };
+        let entity = cx.entity().downgrade();
+        let open: Vec<_> = self
+            .threads
+            .in_order(listed)
+            .map(|(workspace, read)| {
+                let current = Some(workspace) == shown;
+                agent_threads::OpenThreads {
+                    workspace,
+                    name: self.snapshot.history.name(workspace).into(),
+                    read,
+                    focused: current
+                        .then(|| self.canvas.as_ref()?.1.read(cx).focused_panel())
+                        .flatten(),
+                    renaming: current.then(|| self.card_rename()).flatten(),
+                }
+            })
+            .collect();
+        let content = agent_threads::render(
+            &open,
+            &query,
+            self.attention_collapsed(),
+            projects,
+            move |action, window, cx| {
+                let _ = entity.update(cx, |view, cx| view.thread_action(action, window, cx));
+            },
+            cx,
+        );
         div()
             .id("app-sidebar")
             .relative()
@@ -910,18 +1056,14 @@ impl WorkspacesView {
                                         )
                                         .selected(self.workspace_picker_open),
                                         cx,
-                                        |view, _, cx| {
-                                            view.workspace_picker_open =
-                                                !view.workspace_picker_open;
-                                            cx.notify();
-                                        },
+                                        |view, window, cx| view.toggle_workspace_picker(window, cx),
                                     ))
                                     .child(self.track_workspace_picker_trigger()),
                             )
                             .children(self.workspace_picker_popover(cx)),
                     ),
             )
-            .children(self.sidebar_search.as_ref().map(|search| {
+            .children(search.map(|search| {
                 div().flex_none().px_2().pt_1().pb_1().child(
                     Input::new(search)
                         .small()
@@ -957,6 +1099,7 @@ impl WorkspacesView {
                     .px_2()
                     .pt_1()
                     .pb_2()
+                    .child(skills)
                     .children(repository)
                     .child(usage)
                     .child(settings)
@@ -979,16 +1122,117 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// The shown workspace's panel tree, under its row.
-    fn expanded(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
+    /// Whether an open workspace's panels are folded; None when there are none
+    /// to show.
+    fn folded(&self, workspace: &DesktopWorkspace) -> Option<bool> {
+        let tree = OpenPanels::of(&self.snapshot, workspace)?.tree();
+        (!tree.main.is_empty() || !tree.detached.is_empty())
+            .then(|| self.folded_workspaces.contains(workspace))
+    }
+
+    fn toggle_folded(&mut self, workspace: &DesktopWorkspace, cx: &mut Context<Self>) {
+        let folded = self.folded_workspaces.len();
+        self.folded_workspaces.retain(|other| other != workspace);
+        if self.folded_workspaces.len() == folded {
+            self.folded_workspaces.push(workspace.clone());
+        }
+        cx.notify();
+    }
+
+    /// What an open workspace shows under its row: its panel tree, or its
+    /// panels as icons while it is folded.
+    fn below_row(&self, workspace: &DesktopWorkspace, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.folded(workspace)? {
+            self.panel_icons(workspace, cx)
+        } else {
+            self.expanded(workspace, cx)
+        }
+    }
+
+    fn panel_icons(&self, workspace: &DesktopWorkspace, cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.cate().app.clone();
+        let open = OpenPanels::of(&self.snapshot, workspace)?;
+        let tree = open.tree();
+        let (icons, more) = folded_icons(&tree);
+        let count = tree.main.len() + tree.detached.len();
+        let icons = icons.iter().map(|row| {
+            let (folder, panel) = (workspace.clone(), row.panel.clone());
+            let mark = open.mark(&row.panel);
+            let button = div()
+                .id(SharedString::from(format!(
+                    "sidebar-icon-{}",
+                    row.panel.as_str()
+                )))
+                .role(gpui_kit::Role::Button)
+                .aria_label(SharedString::from(format!("Reveal {}", row.title)))
+                .size(ui_px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(ui_px(RADIUS))
+                .cursor_pointer()
+                .when(mark.agent.is_none(), |icon| icon.opacity(0.8))
+                .hover(|icon| {
+                    icon.opacity(1.0)
+                        .bg(theme.hover)
+                        .text_color(theme.text_primary)
+                })
+                .tip(row.title.clone())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    let reveal = ThreadAction::Reveal(folder.clone(), panel.clone());
+                    view.thread_action(reveal, window, cx)
+                }))
+                .child(panel_icon(row.kind, &mark));
+            super::canvas::agent_title(
+                div().flex_none().child(button),
+                &row.panel,
+                (false, mark.busy),
+                cx,
+            )
+        });
+        Some(
+            div()
+                .id(SharedString::from(format!(
+                    "sidebar-icons-{}",
+                    workspace_label(workspace)
+                )))
+                .role(gpui_kit::Role::Group)
+                .aria_label(SharedString::from(format!("{count} panels")))
+                .flex()
+                .items_center()
+                .gap(ui_px(2.0))
+                .pl(ui_px(7.0))
+                .pr(ui_px(10.0))
+                .pb(ui_px(6.0))
+                .text_color(theme.text_muted)
+                .children(icons)
+                .when(more > 0, |icons| {
+                    icons.child(div().text_size(ui_px(11.0)).child(format!("+{more}")))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// An open workspace's panel tree, under its row.
+    fn expanded(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> Option<AnyElement> {
         // Legacy rows hang directly under the workspace row, without a
         // heading.
-        div()
-            .pb_1()
-            .flex()
-            .flex_col()
-            .children(self.tree_rows(folder, cx))
-            .into_any_element()
+        let rows = self.tree_rows(folder, cx);
+        let name = self.snapshot.history.name(folder);
+        (!rows.is_empty()).then(|| {
+            div()
+                .id(SharedString::from(format!(
+                    "sidebar-panels-{}",
+                    workspace_label(folder)
+                )))
+                .role(gpui_kit::Role::Group)
+                .aria_label(SharedString::from(format!("Panels of {name}")))
+                .pb_1()
+                .flex()
+                .flex_col()
+                .children(rows)
+                .into_any_element()
+        })
     }
 
     /// Follows the resize edge while it is dragged.
@@ -1011,7 +1255,7 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use agent_threads::{CardAction, ThreadAction, ThreadPeek, ThreadSwitch};
+        use agent_threads::{CardAction, ThreadPeek, ThreadSwitch};
         match &action {
             ThreadAction::Peek(workspace, panel) => {
                 self.thread_peek_end = None;
@@ -1041,6 +1285,9 @@ impl WorkspacesView {
             ThreadAction::Menu(..) => self.end_thread_peek(cx),
             ThreadAction::Reveal(workspace, _)
             | ThreadAction::AgentSettings(workspace)
+            | ThreadAction::PanelMenu(workspace, ..)
+            | ThreadAction::RenamePanel(workspace, _)
+            | ThreadAction::Row(workspace, _)
             | ThreadAction::Card(workspace, ..) => {
                 // An explicit choice takes over the temporary presentation.
                 self.thread_navigation = None;
@@ -1060,6 +1307,12 @@ impl WorkspacesView {
             ThreadSwitch::needed(&action, &self.snapshot.screen, self.thread_switch.as_ref())
         {
             let target = switch.workspace().clone();
+            if matches!(action, ThreadAction::Row(..)) {
+                // The row's workspace may not be open yet.
+                self.switch_workspace(target, cx);
+                self.thread_switch = Some(switch);
+                return;
+            }
             self.thread_switch = Some(switch);
             self.show_thread_workspace(target, cx);
             return;
@@ -1088,8 +1341,20 @@ impl WorkspacesView {
                 self.thread_switch = None;
                 self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
             }
+            ThreadAction::Row(workspace, action) => {
+                self.thread_switch = None;
+                self.run_row_action(&workspace, action, window, cx);
+            }
             ThreadAction::Menu(workspace, panel, at) => {
                 self.open_card_menu(&workspace, &panel, at, window, cx);
+            }
+            ThreadAction::PanelMenu(_, panel, at) => {
+                self.thread_switch = None;
+                self.open_sidebar_menu(MenuTarget::Panel(panel), At::Pointer(at), window, cx);
+            }
+            ThreadAction::RenamePanel(_, panel) => {
+                self.thread_switch = None;
+                self.begin_panel_rename(&panel, false, window, cx);
             }
             ThreadAction::Card(workspace, panel, action) => {
                 self.thread_switch = None;
@@ -1133,7 +1398,6 @@ impl WorkspacesView {
         let name = self.snapshot.history.name(workspace);
         !self.sidebar_hidden
             && !self.attention_collapsed()
-            && self.shown_workspace().is_some()
             && self.threads.thread(workspace, panel).is_some_and(|thread| {
                 agent_threads::matches_search(&self.sidebar_query(cx), &[&thread.title, &name])
             })

@@ -17,7 +17,6 @@ pub(super) enum FixtureKind {
     Canvas,
     /// A trusted workspace whose main window is still empty.
     EmptyDock,
-    RuntimeLifecycle,
     RemotePicker,
     LiveAgent,
     Repository,
@@ -29,22 +28,13 @@ pub(super) enum FixtureKind {
     BrowserDrag,
     BrowserConcurrent,
     MarkdownPreview(&'static str),
-    EngineRecovery,
     Review,
-    /// A canvas served first by a runtime speaking the next wire version.
-    RuntimeMismatch,
 }
 
 const DOWNLOAD_FILENAME: &str = "CATEDOWNLOAD";
 const DOWNLOAD_PATTERN: &[u8] = b"Cate download fixture\n\x00\xff\r\n";
 const DAMAGED_DOCUMENT: &[u8] = b"{ damaged workspace fixture\n";
-const ENGINE_RECOVERY_SEED: &str = "seed_native_desktop_engine_recovery_fixture";
-const ENGINE_RECOVERY_VERIFY: &str = "verify_native_desktop_engine_recovery_fixture";
 const RUNTIME_LIFECYCLE_BUILD: &str = "cate-test-runtime-lifecycle";
-/// Markers the runtime mismatch probe and the fixture exchange in the report.
-pub(super) const MISMATCH_SHOWN: &str = "runtime-mismatch-shown";
-pub(super) const COMPATIBLE_READY: &str = "runtime-compatible-ready";
-
 fn machine_prompt_only() -> bool {
     std::env::var("CATE_NATIVE_FIXTURE_MACHINE_PROMPT_ONLY").as_deref() == Ok("1")
 }
@@ -53,70 +43,15 @@ fn download_fixture_bytes() -> Vec<u8> {
     DOWNLOAD_PATTERN.repeat(3 * cate_protocol::BULK_CHUNK_BYTES / DOWNLOAD_PATTERN.len() + 1)
 }
 
-fn prepare_engine_recovery() -> Result<(PathBuf, EngineRecoveryFixture)> {
-    let workspace = crate::root();
-    let target =
-        workspace.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()));
-    let older =
-        crate::testing::older_fixture_engine(&workspace, &target, false, "update-source", false)?;
-    let mut build = cargo();
-    build.args([
-        "test",
-        "--no-run",
-        "-p",
-        "cate-desktop",
-        "--test",
-        "local_workspace",
-    ]);
-    let harness = building::executables(
-        build,
-        Some("cate-test-fixture"),
-        "test",
-        &["local_workspace"],
-    )?
-    .remove("local_workspace")
-    .ok_or("Cargo did not report the engine recovery fixture harness")?;
-    for case in [ENGINE_RECOVERY_SEED, ENGINE_RECOVERY_VERIFY] {
-        let listed = crate::output(std::process::Command::new(&harness).args([
-            "--list",
-            "--format",
-            "terse",
-            "--ignored",
-            "--exact",
-            case,
-        ]))?;
-        if !listed
-            .lines()
-            .any(|line| line.strip_suffix(": test") == Some(case))
-        {
-            return Err(format!("The engine recovery fixture harness lacks {case}").into());
-        }
-    }
-    // Build the engine last and copy it right away (see `Fixture::prepare`):
-    // other probes rebuild the shared Cargo artifact without a build ID.
-    let current = crate::testing::native_fixtures(&workspace, None, false)?
-        .remove("CATE_TEST_ENGINE")
-        .ok_or("Cargo did not report the current recovery fixture engine")?;
-    Ok((older, EngineRecoveryFixture { harness, current }))
-}
-
 pub(super) struct Fixture {
     root: PathBuf,
     pub(super) folder: PathBuf,
     pub(super) data: PathBuf,
     engine: PathBuf,
-    /// The current engine that replaces a mismatched runtime.
-    compatible_engine: Option<PathBuf>,
     seed: PathBuf,
-    engine_recovery: Option<EngineRecoveryFixture>,
     review_harness: Option<PathBuf>,
     live_agent_harness: Option<PathBuf>,
     kind: FixtureKind,
-}
-
-struct EngineRecoveryFixture {
-    harness: PathBuf,
-    current: PathBuf,
 }
 
 /// A queued native probe can reuse the engine and seeder built alongside its
@@ -144,11 +79,8 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::WorktreeIntegration
             | FixtureKind::BrowserDrag
     );
-    let has_installable_runtime_fixture = matches!(
-        kind,
-        FixtureKind::RuntimeLifecycle | FixtureKind::Repository
-    ) && std::env::var_os("CATE_NATIVE_FIXTURE_RUNTIME_SEED")
-        .is_some();
+    let has_installable_runtime_fixture = kind == FixtureKind::Repository
+        && std::env::var_os("CATE_NATIVE_FIXTURE_RUNTIME_SEED").is_some();
     if !supports_pinned_engine && !has_installable_runtime_fixture {
         return Err("this native fixture requires its own engine build".into());
     }
@@ -182,23 +114,16 @@ impl Fixture {
                 .remove("document_owner")
                 .ok_or("Cargo did not report the desktop workspace fixture producer")?
         };
-        let (engine, engine_recovery) = if let Some((engine, _)) = pinned {
-            (engine, None)
-        } else if kind == FixtureKind::EngineRecovery {
-            let (engine, recovery) = prepare_engine_recovery()?;
-            (engine, Some(recovery))
+        let engine = if let Some((engine, _)) = pinned {
+            engine
         } else {
             let mut build = cargo();
             build.arg("build");
-            let build_id = matches!(
-                kind,
-                FixtureKind::RuntimeLifecycle | FixtureKind::RemotePicker | FixtureKind::Repository
-            )
-            .then_some(RUNTIME_LIFECYCLE_BUILD);
-            let engine = building::binaries(build, build_id, &["cate-engine"], &["cate-engine"])?
+            let build_id = matches!(kind, FixtureKind::RemotePicker | FixtureKind::Repository)
+                .then_some(RUNTIME_LIFECYCLE_BUILD);
+            building::binaries(build, build_id, &["cate-engine"], &["cate-engine"])?
                 .remove("cate-engine")
-                .ok_or("Cargo did not report the desktop fixture engine")?;
-            (engine, None)
+                .ok_or("Cargo did not report the desktop fixture engine")?
         };
         // The socket includes the full runtime ID. Keep fixture data under a
         // short private root regardless of the checkout path.
@@ -210,43 +135,12 @@ impl Fixture {
         fs::DirBuilder::new().mode(0o700).create(&root)?;
         // Run a private copy: another build on a shared target directory may
         // replace the Cargo artifact (and its build ID) during the probe.
-        // Engine recovery copies its current engine and harness instead: both
-        // carry the fixture build ID that the seeder and verifier compare.
-        let engine_recovery = match engine_recovery {
-            Some(EngineRecoveryFixture { harness, current }) => {
-                let engine = root.join("cate-engine-current");
-                fs::copy(&current, &engine)?;
-                let copy = root.join("local-workspace-harness");
-                fs::copy(&harness, &copy)?;
-                Some(EngineRecoveryFixture {
-                    harness: copy,
-                    current: engine,
-                })
-            }
-            None => None,
-        };
-        let engine = if engine_recovery.is_none() {
-            let copy = root.join("cate-engine");
-            fs::copy(&engine, &copy)?;
-            copy
-        } else {
-            engine
-        };
-        let (engine, compatible_engine) = if kind == FixtureKind::RuntimeMismatch {
-            let workspace = crate::root();
-            let target = workspace
-                .join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()));
-            let mismatched =
-                crate::testing::newer_wire_fixture_engine(&workspace, &target, "runtime-mismatch")?;
-            let copy = root.join("cate-engine-mismatched");
-            fs::copy(&mismatched, &copy)?;
-            (copy, Some(engine))
-        } else {
-            (engine, None)
-        };
+        let copy = root.join("cate-engine");
+        fs::copy(&engine, &copy)?;
+        let engine = copy;
         let terminal = (kind == FixtureKind::Canvas
             && std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE").is_some())
-            || matches!(kind, FixtureKind::LiveAgent | FixtureKind::RuntimeLifecycle);
+            || kind == FixtureKind::LiveAgent;
         let folder = if kind == FixtureKind::BrowserLibrary {
             // Keep the save destination unique, using letters that Vision
             // can distinguish without guessing between zero and O.
@@ -265,9 +159,7 @@ impl Fixture {
             data: root.join("d"),
             root,
             engine,
-            compatible_engine,
             seed,
-            engine_recovery,
             review_harness: None,
             live_agent_harness: None,
             kind,
@@ -332,15 +224,12 @@ impl Fixture {
             }
             FixtureKind::Canvas
             | FixtureKind::EmptyDock
-            | FixtureKind::RuntimeLifecycle
             | FixtureKind::RemotePicker
             | FixtureKind::BrowserLibrary
             | FixtureKind::BrowserWheelRouting
             | FixtureKind::BrowserDrag
             | FixtureKind::BrowserConcurrent
-            | FixtureKind::MarkdownPreview(_)
-            | FixtureKind::EngineRecovery
-            | FixtureKind::RuntimeMismatch => {}
+            | FixtureKind::MarkdownPreview(_) => {}
         }
         Ok(fixture)
     }
@@ -445,49 +334,6 @@ impl Fixture {
         self.folder.join("fixture-folder/fixture-note.txt")
     }
 
-    fn engine_recovery_harness(&self, engines: &Path, case: &str) -> Result<std::process::Command> {
-        let recovery = self
-            .engine_recovery
-            .as_ref()
-            .ok_or("missing engine recovery fixture")?;
-        let mut command = std::process::Command::new(&recovery.harness);
-        command
-            .args(["--ignored", "--exact", case])
-            .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", &self.root)
-            .env("CATE_TEST_DESKTOP_ENGINE_ROOT", engines)
-            .env("CATE_TEST_ENGINE", &recovery.current)
-            .env("CATE_TEST_UPDATE_SOURCE_ENGINE", &self.engine)
-            .env(
-                "CATE_TEST_UPDATE_SOURCE_VERSION",
-                crate::testing::UPDATE_SOURCE_VERSION,
-            );
-        Ok(command)
-    }
-
-    pub(super) fn seed_engine_recovery(
-        &self,
-        report: &Path,
-        engines: &Path,
-        secret: &SecretKeyDer,
-    ) -> Result {
-        let mut child = self
-            .engine_recovery_harness(engines, ENGINE_RECOVERY_SEED)?
-            .stdin(Stdio::piped())
-            .stdout(fs::File::create(report.join("engine-recovery-seed.log"))?)
-            .spawn()?;
-        let wrote = child
-            .stdin
-            .take()
-            .expect("piped fixture stdin")
-            .write_all(secret.as_bytes());
-        let status = child.wait()?;
-        wrote?;
-        if !status.success() {
-            return Err(format!("desktop engine recovery seeder exited ({status})").into());
-        }
-        Ok(())
-    }
-
     pub(super) fn seed_runtime_lifecycle(
         &self,
         report: &Path,
@@ -537,32 +383,6 @@ impl Fixture {
         if !status.success() {
             return Err(format!("runtime lifecycle seeder exited ({status})").into());
         }
-        Ok(())
-    }
-
-    pub(super) async fn verify_runtime_lifecycle(&self, report: &Path) -> Result {
-        let paths = WorkspacePaths::new(&self.folder, &DataPaths::new(&self.data)?)?;
-        let ready: serde_json::Value =
-            serde_json::from_slice(&fs::read(report.join("engine-ready.json"))?)?;
-        let stopped = cate_foundation::read_workspace_stop(&paths)?
-            .ok_or("the restarted runtime did not record its deliberate stop")?;
-        let initial = ready["epoch"]
-            .as_str()
-            .ok_or("the fixture engine did not report an epoch")?;
-        if initial == stopped.epoch.as_str() {
-            return Err("the restarted runtime did not establish a fresh epoch".into());
-        }
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while paths.socket().try_exists()? {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Ok::<_, std::io::Error>(())
-        })
-        .await??;
-        fs::write(
-            report.join("stopped-replacement-epoch.txt"),
-            stopped.epoch.as_str(),
-        )?;
         Ok(())
     }
 
@@ -704,36 +524,6 @@ exit 7
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
             Ok::<_, std::io::Error>(())
-        })
-        .await??;
-        Ok(())
-    }
-
-    pub(super) fn verify_engine_recovery(&self, report: &Path, engines: &Path) -> Result {
-        crate::run(
-            self.engine_recovery_harness(engines, ENGINE_RECOVERY_VERIFY)?
-                .stdin(Stdio::null())
-                .stdout(fs::File::create(
-                    report.join("engine-recovery-verified.log"),
-                )?),
-        )?;
-        fs::copy(
-            self.root.join("candidate-serve-attempts"),
-            report.join("candidate-serve-attempts.txt"),
-        )?;
-        Ok(())
-    }
-
-    pub(super) async fn wait_for_recovered_engine_idle(&self) -> Result {
-        let endpoint = WorkspacePaths::new(&self.folder, &DataPaths::new(&self.data)?)?.socket();
-        tokio::time::timeout(Duration::from_secs(38), async {
-            loop {
-                match fs::symlink_metadata(&endpoint) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(error) => return Err(error),
-                    Ok(_) => tokio::time::sleep(Duration::from_millis(250)).await,
-                }
-            }
         })
         .await??;
         Ok(())
@@ -1027,53 +817,10 @@ esac
         Ok(())
     }
 
-    /// Once the probe has shown the mismatch, stop the mismatched runtime and
-    /// serve the same workspace from the current engine for Retry to reach.
-    pub(super) async fn replace_mismatched_engine(
-        &self,
-        mut mismatched: tokio::process::Child,
-        report: &Path,
-        deadline: Duration,
-    ) -> Result<tokio::process::Child> {
-        let compatible = self
-            .compatible_engine
-            .as_deref()
-            .ok_or("the runtime mismatch fixture has no compatible engine")?;
-        let shown = report.join(MISMATCH_SHOWN);
-        tokio::time::timeout(deadline, async {
-            while !shown.try_exists()? {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Ok::<_, std::io::Error>(())
-        })
-        .await
-        .map_err(|_| "the probe never reported the runtime mismatch")??;
-        stop_agent_engine(&mut mismatched).await?;
-        fs::rename(
-            report.join("engine-ready.json"),
-            report.join("engine-mismatched-ready.json"),
-        )?;
-        fs::rename(
-            report.join("engine.err"),
-            report.join("engine-mismatched.err"),
-        )?;
-        let replacement = self.start_engine_from(compatible, report).await?;
-        fs::write(report.join(COMPATIBLE_READY), [])?;
-        Ok(replacement)
-    }
-
     pub(super) async fn start(&self, report: &Path) -> Result<tokio::process::Child> {
-        self.start_engine_from(&self.engine, report).await
-    }
-
-    async fn start_engine_from(
-        &self,
-        engine: &Path,
-        report: &Path,
-    ) -> Result<tokio::process::Child> {
         let endpoint = WorkspacePaths::new(&self.folder, &DataPaths::new(&self.data)?)?;
         let ready = report.join("engine-ready.json");
-        let mut command = tokio::process::Command::new(engine);
+        let mut command = tokio::process::Command::new(&self.engine);
         command
             .arg("serve")
             .arg(&self.folder)
@@ -1133,13 +880,6 @@ int main(void) {
                 .arg("--agent-profiles")
                 .arg(self.root.join("live-agent-profiles.json"));
         }
-        let script = match self.kind {
-            FixtureKind::RuntimeLifecycle => Some(concat!(
-                "--shell-arg=set -m; printf 'CATEPTYREADY\\n'; /bin/sleep 120; ",
-                "IFS= read -r keep",
-            )),
-            _ => None,
-        };
         if self.kind == FixtureKind::Canvas
             && let Ok(mode) = std::env::var("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE")
         {
@@ -1163,11 +903,6 @@ int main(void) {
                 ])
                 .arg(format!("--shell-arg={cli}"))
                 .arg(format!("--shell-arg={mode}"));
-        } else if let Some(script) = script {
-            command
-                .args(["--shell", "/bin/sh", "--shell-home"])
-                .arg(&self.root)
-                .args(["--shell-arg=-c", script]);
         } else if self.kind == FixtureKind::WorktreeIntegration
             && std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE")
                 .is_ok_and(|mode| mode.starts_with("repository-"))

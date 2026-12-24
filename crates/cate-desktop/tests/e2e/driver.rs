@@ -5,10 +5,12 @@ mod agent_setup;
 mod availability;
 mod browser_focus;
 mod canvas;
+mod connections;
 mod detached;
 mod editor;
 mod editor_conflicts;
 mod editor_questions;
+mod engines;
 mod file_colors;
 mod file_comment;
 mod file_copy;
@@ -32,6 +34,7 @@ mod scale;
 mod settings;
 mod settings_pages;
 mod shortcuts;
+mod sidebar;
 mod skills;
 mod terminal_ends;
 mod terminal_fit;
@@ -43,6 +46,7 @@ mod text_menu;
 mod usage;
 mod wallpaper;
 mod windows;
+mod workspaces;
 
 use super::artifact;
 use cate_desktop::e2e_channel::driver::{
@@ -141,7 +145,7 @@ impl App {
                 .create(root.join(folder))
                 .unwrap();
         }
-        for tool in ["open", "pbcopy", "pbpaste", "osascript"] {
+        for tool in ["open", "pbcopy", "pbpaste", "osascript", "ssh"] {
             let path = root.join("tools").join(tool);
             fs::write(&path, TOOL).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
@@ -289,8 +293,17 @@ impl App {
     }
 
     /// Polls until `ready` answers, or fails the test with what was expected.
-    fn wait_for<T>(&mut self, what: &str, mut ready: impl FnMut(&mut Self) -> Option<T>) -> T {
-        let deadline = Instant::now() + PATIENCE;
+    fn wait_for<T>(&mut self, what: &str, ready: impl FnMut(&mut Self) -> Option<T>) -> T {
+        self.wait_within(PATIENCE, what, ready)
+    }
+
+    fn wait_within<T>(
+        &mut self,
+        patience: Duration,
+        what: &str,
+        mut ready: impl FnMut(&mut Self) -> Option<T>,
+    ) -> T {
+        let deadline = Instant::now() + patience;
         loop {
             if let Some(value) = ready(self) {
                 return value;
@@ -463,12 +476,18 @@ fn start_desktop(root: &Path, trusted: bool) -> (DriverClient, Child) {
     // this test dies, and trusts only a project inside the data root.
     launch
         .env("PATH", format!("{}/tools:/usr/bin:/bin", root.display()))
+        // For the terminals of a runtime the app starts itself.
+        .env("HOME", root.join("home"))
+        .env("SHELL", "/bin/sh")
         // With a data root of its own the app never uses the Keychain.
         .env("CATE_DESKTOP_DATA_ROOT", root)
         .env("CATE_DESKTOP_SCREENSHOT_DIRECTORY", root.join("captures"))
         .env("CATE_DESKTOP_DEV_CONTROL", "1")
         .env("CATE_DESKTOP_ENGINE_ROOT", root.join("engines"))
         .env("CATE_DESKTOP_RELEASE_KEY", root.join("engine-release.spki"))
+        // Never the person's own `ssh`, keys and machines.
+        .env("CATE_DESKTOP_SSH", root.join("tools/ssh"))
+        .env("CATE_DESKTOP_SSH_PROMPT_ROOT", root)
         .arg("--workspace")
         .arg(root.join("project"))
         .stdin(Stdio::piped())

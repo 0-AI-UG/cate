@@ -41,6 +41,8 @@ mod language;
 actions!(cate_editor, [SaveFileAs, GoToLine, ToggleComment]);
 
 const EDITOR_CONTEXT: &str = "CateEditor";
+/// For the app's own keys that an Editor uses otherwise.
+pub(super) const NO_EDITOR: &str = "!CateEditor";
 
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys(save_key_bindings());
@@ -1542,13 +1544,16 @@ mod tests {
     }
 
     #[test]
-    fn save_as_resolves_only_inside_the_workspace_editor() {
-        let keymap = Keymap::new(Vec::from(save_key_bindings()));
+    fn save_as_has_its_key_in_an_editor_and_share_everywhere_else() {
+        let mut keymap = Keymap::new(Vec::from(save_key_bindings()));
+        keymap.add_bindings(super::super::app_menu::key_bindings());
         let editor = KeyContext::parse(EDITOR_CONTEXT).unwrap();
         let input = KeyContext::parse("Input mode=editor").unwrap();
         let save_as = [Keystroke::parse("cmd-shift-s").unwrap()];
         let outside = std::slice::from_ref(&input);
-        assert!(keymap.bindings_for_input(&save_as, outside).0.is_empty());
+        let (bindings, _) = keymap.bindings_for_input(&save_as, outside);
+        assert_eq!(bindings.len(), 1);
+        assert!(!bindings[0].action().as_any().is::<SaveFileAs>());
         let (bindings, _) = keymap.bindings_for_input(&save_as, &[editor, input]);
         assert_eq!(bindings.len(), 1);
         assert!(bindings[0].action().as_any().is::<SaveFileAs>());

@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyElement, Context, Entity, Role, Window,
     component::{
         button::ButtonVariants,
-        input::{Input, InputContentType, InputState},
+        input::{Input, InputContentType, InputEvent, InputState},
     },
     div,
     prelude::*,
@@ -172,6 +172,14 @@ pub(super) fn render(
                     .masked(true)
                     .validate(|value, _| value.len() <= 1023 && !value.contains(['\r', '\n', '\0']))
             });
+            // Enter answers, like the button (legacy form submit).
+            let answered = prompt.clone();
+            cx.subscribe(&state, move |_, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    answered.answer(Some(state.read(cx).unmask_value().to_string()));
+                }
+            })
+            .detach();
             let field = state.downgrade();
             window.on_next_frame(move |window, cx| {
                 let _ = field.update(cx, |state, cx| state.focus(window, cx));

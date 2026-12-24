@@ -552,3 +552,21 @@ fn a_canvas_revealed_behind_another_tab_opens_on_the_panel() {
     let (last, _) = node_and_canvas_middle(&mut app);
     assert!((last - canvas).abs() < 2.0, "{last}");
 }
+
+#[test]
+fn a_stored_canvas_opens_with_its_panels() {
+    let mut app = App::start("canvas-stored", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXRadioButton", "Terminal");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Create new files at position 1");
+    app.key("enter");
+    app.wait_element("AXTextField", "Filter files");
+    // Neither the engine nor the app keeps it in memory.
+    app.restart_engine();
+    app.restart_desktop();
+    for tab in ["Canvas", "Terminal", "Untitled"] {
+        app.wait_element("AXRadioButton", tab);
+    }
+}

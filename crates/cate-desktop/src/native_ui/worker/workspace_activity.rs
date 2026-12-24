@@ -2,7 +2,7 @@
 //! background".
 
 use super::*;
-use cate_desktop::RunningHere;
+use cate_desktop::{RunningAt, RunningHere};
 use cate_protocol::runtime_rpc::RunningWork;
 use std::time::Duration;
 use tokio::{sync::oneshot, time::Instant};
@@ -17,7 +17,8 @@ const FOLLOW_UP: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(8)
 pub(in crate::native_ui) enum RunningIntent {
     /// What stopping it would end.
     Ask(oneshot::Sender<io::Result<Vec<RunningWork>>>),
-    Stop,
+    /// Answered once it has agreed to stop; dropped when it did not.
+    Stop(oneshot::Sender<()>),
 }
 
 /// Keeps the window's list of running workspaces current.
@@ -73,28 +74,55 @@ async fn refresh_due(in_front: &mut watch::Receiver<bool>) {
 
 impl Owner {
     /// Asks or stops a running workspace without holding up the shown one.
+    /// One on another machine is reached through `machine`, which has to be
+    /// the one it runs on.
     pub(super) fn serve_running(
         &self,
         workspaces: &DesktopWorkspaces,
-        root: PathBuf,
+        machine: Option<&Arc<RemoteMachine>>,
+        workspace: DesktopWorkspace,
         intent: RunningIntent,
     ) {
         let here = workspaces.running_here();
+        let machine = machine.cloned();
         let updates = self.updates.clone();
         tokio::spawn(async move {
+            let at = match (&workspace, &machine) {
+                (DesktopWorkspace::Local(root), _) => Ok(RunningAt::Here(root)),
+                (DesktopWorkspace::Remote { target, folder }, Some(machine))
+                    if machine.target == *target =>
+                {
+                    Ok(RunningAt::Machine(machine.prepared(), folder))
+                }
+                _ => Err(io::Error::from(io::ErrorKind::NotConnected)),
+            };
             match intent {
                 RunningIntent::Ask(answer) => {
-                    let _ = answer.send(here.work(&root).await);
+                    let work = match at {
+                        Ok(at) => here.work(at).await,
+                        Err(error) => Err(error),
+                    };
+                    let _ = answer.send(work);
                 }
-                RunningIntent::Stop => {
-                    let stopped = here.stop(&root).await;
-                    updates.send_modify(|snapshot| match stopped {
-                        Ok(()) => snapshot.running.retain(|running| *running != root),
-                        Err(error) => {
-                            let name = snapshot.history.name(&DesktopWorkspace::Local(root));
-                            snapshot.notice = Some(format!("Could not stop {name}. {error}"));
+                RunningIntent::Stop(stopped) => {
+                    let result = match at {
+                        Ok(at) => here.stop(at).await,
+                        Err(error) => Err(error),
+                    };
+                    match result {
+                        Ok(()) => {
+                            if let DesktopWorkspace::Local(root) = &workspace {
+                                updates.send_modify(|snapshot| {
+                                    snapshot.running.retain(|running| running != root);
+                                });
+                            }
+                            let _ = stopped.send(());
                         }
-                    });
+                        Err(error) => updates.send_modify(|snapshot| {
+                            let name = snapshot.history.name(&workspace);
+                            snapshot.notice = Some(format!("Could not stop {name}. {error}"));
+                        }),
+                    }
                 }
             }
         });

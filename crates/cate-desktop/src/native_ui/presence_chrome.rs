@@ -1,8 +1,11 @@
-use super::design::{ActiveCateTheme, Tipped, ui_px};
-use super::worker::{PresenceInput, PresenceScreen};
+use super::design::{self, ActiveCateTheme, Glyph, Tip, Tipped, ui_px};
+use super::{app_menu::RunCommand, palette::ShellCommand, worker::PresenceInput};
 use cate_client::PresenceView;
 use cate_model::PanelId;
-use cate_protocol::presence_rpc::{Attention, MAX_VIEWED_PANELS};
+use cate_protocol::{
+    presence_rpc::{Attention, MAX_VIEWED_PANELS, PresenceEntry},
+    runtime_rpc::DirectNetworkMode,
+};
 use gpui_kit::{
     AnyElement, App, ClickEvent, FontWeight, IntoElement, Role, SharedString, Window, div,
     prelude::*,
@@ -120,22 +123,59 @@ fn initials(name: &str) -> String {
     }
 }
 
-/// A workspace row's sharing spot (legacy `ShareSlot`): one small avatar per
-/// other client with its device's initials, dimmed while away; a click opens
-/// Share. `None` while nobody else is here.
+/// A workspace row's one sharing spot (legacy `ShareSlot`), which opens Share.
+/// It shows who else is here as one small avatar each, dimmed while away; else
+/// that others can join; else a Share button.
 pub(super) fn share_slot(
-    screen: &PresenceScreen,
+    index: usize,
+    others: &[PresenceEntry],
+    network: Option<DirectNetworkMode>,
     share: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Option<AnyElement> {
-    if screen.collaborators.is_empty() {
-        return None;
-    }
+) -> AnyElement {
     let theme = cx.cate().app.clone();
+    let slot = div()
+        .id(("workspace-share-slot", index))
+        .role(Role::Button)
+        .flex_none()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            share(event, window, cx)
+        });
+    if others.is_empty() {
+        return if let Some(DirectNetworkMode::Direct { .. }) = network {
+            let label = "Shared: paired devices can join on this network";
+            slot.aria_label(label)
+                .tip(label)
+                .size(ui_px(20.0))
+                .justify_center()
+                .text_color(theme.text_primary)
+                .opacity(0.9)
+                .hover(|slot| slot.opacity(1.0))
+                .child(design::icon(Glyph::Wifi).size(ui_px(13.0)))
+        } else {
+            let label = "Share this workspace";
+            slot.aria_label(label)
+                .tip(Tip::new(label).action(Box::new(RunCommand(ShellCommand::ShareWorkspace))))
+                .h(ui_px(20.0))
+                .gap(ui_px(4.0))
+                .px(ui_px(4.0))
+                .rounded(ui_px(4.0))
+                .text_size(ui_px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_secondary)
+                .hover(|slot| slot.bg(theme.hover).text_color(theme.text_primary))
+                .child(design::icon(Glyph::Share).size(ui_px(12.0)))
+                .child("Share")
+        }
+        .into_any_element();
+    }
     let label = format!(
         "Also here: {}",
-        screen
-            .collaborators
+        others
             .iter()
             .map(|entry| entry.name.as_str())
             .collect::<Vec<_>>()
@@ -156,40 +196,31 @@ pub(super) fn share_slot(
             .font_weight(FontWeight::SEMIBOLD)
             .child(text)
     };
-    let extra = screen.collaborators.len().saturating_sub(MAX_SHOWN);
-    Some(
-        div()
-            .id("workspace-share-slot")
-            .role(Role::Button)
-            .aria_label(SharedString::from(label.clone()))
-            .tip(label)
-            .flex_none()
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .on_click(move |event, window, cx| {
-                cx.stop_propagation();
-                share(event, window, cx)
-            })
-            .children(screen.collaborators.iter().take(MAX_SHOWN).enumerate().map(
-                |(index, entry)| {
+    let extra = others.len().saturating_sub(MAX_SHOWN);
+    slot.aria_label(SharedString::from(label.clone()))
+        .tip(label)
+        .children(
+            others
+                .iter()
+                .take(MAX_SHOWN)
+                .enumerate()
+                .map(|(index, entry)| {
                     avatar(initials(&entry.name))
                         .when(index > 0, |avatar| avatar.ml(ui_px(-4.0)))
                         .text_color(theme.text_secondary)
                         .when(entry.attention != Attention::Active, |avatar| {
                             avatar.opacity(0.6)
                         })
-                },
-            ))
-            .when(extra > 0, |slot| {
-                slot.child(
-                    avatar(format!("+{extra}"))
-                        .ml(ui_px(-4.0))
-                        .text_color(theme.text_muted),
-                )
-            })
-            .into_any_element(),
-    )
+                }),
+        )
+        .when(extra > 0, |slot| {
+            slot.child(
+                avatar(format!("+{extra}"))
+                    .ml(ui_px(-4.0))
+                    .text_color(theme.text_muted),
+            )
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]

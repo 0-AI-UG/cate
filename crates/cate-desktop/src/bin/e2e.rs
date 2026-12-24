@@ -168,6 +168,10 @@ async fn synchronize_fixture() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    if let Some(status) = cate_desktop::run_ssh_askpass_helper() {
+        return status;
+    }
     #[cfg(all(target_os = "macos", feature = "native-ui"))]
     if std::env::var_os(cate_desktop::e2e_channel::driver::DRIVER_ENV).is_some() {
         // The app starts this executable again as its helpers. Only the crash

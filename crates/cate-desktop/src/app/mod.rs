@@ -27,7 +27,7 @@ pub use device::{
 };
 
 pub use device::DesktopWorkspaces as DesktopLocalWorkspaces;
-pub use device::RunningHere;
+pub use device::{RunningAt, RunningHere};
 
 mod workspace_history;
 pub use workspace_history::{DesktopWorkspace, DeviceWorkspaceHistory, WorkspaceHistorySnapshot};
@@ -35,8 +35,11 @@ pub use workspace_history::{DesktopWorkspace, DeviceWorkspaceHistory, WorkspaceH
 mod navigation;
 pub use navigation::{DesktopNavigation, DesktopWindowRequest};
 
+mod connection_hints;
+pub use connection_hints::{ConnectionHints, DeviceLook};
+
 mod open_workspaces;
-pub use open_workspaces::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+pub use open_workspaces::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 
 mod opening;
 pub use opening::{

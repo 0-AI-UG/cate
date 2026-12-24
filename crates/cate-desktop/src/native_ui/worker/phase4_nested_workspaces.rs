@@ -1,4 +1,5 @@
 use super::{phase2_desktop_app_opening::open_after_trust, *};
+use crate::native_ui::connection_problem;
 
 struct OverlapRun {
     active: WorkspacePaths,
@@ -176,8 +177,8 @@ fn synchronized_epoch(snapshot: &Snapshot, expected: &DesktopWorkspace) -> Optio
 
 fn message(refusal: &Snapshot) -> String {
     match &refusal.screen {
-        Screen::OpeningFailed { problem, .. } => {
-            crate::native_ui::connection_problem::describe(problem).message
+        Screen::OpeningFailed { problem, folder } => {
+            connection_problem::describe(problem, folder).message
         }
         _ => refusal.notice.clone().unwrap_or_default(),
     }
@@ -191,8 +192,8 @@ async fn an_inner_workspace_explains_the_active_parent_and_stays_listed_when_swi
         "switching must reopen the original live runtime"
     );
     let expected = format!(
-        "is inside the workspace {}, which is already running",
-        run.active.workspace().display()
+        "is inside {}.",
+        connection_problem::folder_name(run.active.workspace())
     );
     assert!(
         run.opened_from_active
@@ -211,8 +212,8 @@ async fn an_inner_workspace_explains_the_active_parent_and_stays_listed_when_swi
 async fn an_enclosing_workspace_can_be_closed_without_removing_the_active_child() {
     let run = request_overlap(true).await;
     let expected = format!(
-        "contains the workspace {}",
-        run.active.workspace().display()
+        "contains {}.",
+        connection_problem::folder_name(run.active.workspace())
     );
     assert_eq!(
         run.after_action.history.listed,

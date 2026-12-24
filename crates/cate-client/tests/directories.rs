@@ -450,6 +450,29 @@ fn a_listed_folder_is_handed_over_once_and_closes() {
     assert_eq!(core.state(), DirectoryState::Idle);
 }
 #[test]
+fn a_busy_runtime_delays_a_close_and_never_fails_the_connection() {
+    let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
+    let connection = core.attach().unwrap();
+    let listing = core.open(&mut ids, path("project")).unwrap();
+    let (listed, _) = request(&mut core, rpc::LIST);
+    core.receive(connection, reply(listed, page(1, 1, true)))
+        .unwrap();
+    assert!(core.take_page().is_some_and(|page| page.listing == listing));
+    core.close();
+    for _ in 0..5 {
+        let (close, _) = request(&mut core, rpc::CLOSE_LISTING);
+        core.receive(connection, remote(close, RpcErrorCode::ResourceExhausted))
+            .unwrap();
+        assert!(core.take_requests().unwrap().is_empty());
+        core.retry_watch(core.watch_retry().unwrap());
+    }
+    let (close, _) = request(&mut core, rpc::CLOSE_LISTING);
+    core.receive(connection, reply(close, true)).unwrap();
+    assert_eq!(core.state(), DirectoryState::Idle);
+}
+
+#[test]
 fn rapid_navigation_cancels_old_requests_and_closes_their_ids_before_opening_latest_path() {
     let mut core = DirectoryConnection::default();
     let mut ids = DirectoryListingIds::default();

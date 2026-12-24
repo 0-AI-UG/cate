@@ -65,3 +65,17 @@ fn the_window_that_asks_to_quit_can_be_closed() {
         app.wait_windows(&[first]);
     }
 }
+
+#[test]
+fn starting_without_a_workspace_shows_welcome() {
+    let mut app = App::launch("windows-welcome", &[], None, &[], false);
+    app.wait_active("AXButton", "Don't open");
+    app.key("enter");
+    app.wait_element("AXList", "Open a workspace");
+    app.wait_element(
+        "AXStaticText",
+        "An infinite canvas for your terminals, editors and browsers.",
+    );
+    // Its list has the keyboard at once.
+    app.wait_active("AXButton", "Open Folder…");
+}

@@ -377,7 +377,6 @@ async fn wait_for_network_terminal_text(
 }
 
 #[tokio::test]
-#[ignore = "gap: paired-desktop-revocation-refusal"]
 async fn a_revoked_paired_desktop_reports_refusal_instead_of_retrying() {
     use cate_client::ConnectionFailure;
     let (state, failure) = timeout(Duration::from_secs(20), async {
@@ -408,10 +407,7 @@ async fn a_revoked_paired_desktop_reports_refusal_instead_of_retrying() {
                 .unwrap()
         );
         let _ = timeout(WAIT, async {
-            while !matches!(
-                session.state(),
-                ReconnectState::Blocked { .. } | ReconnectState::Exhausted
-            ) {
+            while !matches!(session.state(), ReconnectState::Blocked { .. }) {
                 session.step().await.unwrap();
             }
         })

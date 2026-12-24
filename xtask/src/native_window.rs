@@ -34,8 +34,6 @@ pub(crate) enum RepositoryMode {
 enum WindowMode {
     Desktop,
     DesktopWorkspace,
-    DesktopWorkspaceHistory,
-    DesktopRuntimeLifecycle,
     DesktopRemotePicker,
     DesktopWarnings,
     DesktopLiveAgent,
@@ -50,15 +48,12 @@ enum WindowMode {
     DesktopMarkdownPreview(&'static str),
     DesktopBrowserLibrary,
     DesktopBrowserPanel(BrowserPanelMode),
-    DesktopEngineRecovery,
     DesktopReview,
     DesktopRelations,
     DesktopShell,
     /// File > New Window, Help > Show Tutorial and Settings › Sidebar.
     DesktopAppShell,
     DesktopDock,
-    /// A runtime at another wire version, then Retry once it is replaced.
-    DesktopRuntimeMismatch,
 }
 
 pub(crate) fn verify_desktop(bundle: &Path) -> Result {
@@ -71,14 +66,6 @@ pub(crate) fn verify_workspace(bundle: &Path) -> Result {
 
 pub(crate) fn verify_repository(bundle: &Path, mode: RepositoryMode) -> Result {
     verify_bundle(bundle, WindowMode::DesktopRepository(mode))
-}
-
-pub(crate) fn verify_workspace_history(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopWorkspaceHistory)
-}
-
-pub(crate) fn verify_runtime_lifecycle(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopRuntimeLifecycle)
 }
 
 pub(crate) fn verify_remote_picker(bundle: &Path) -> Result {
@@ -267,10 +254,6 @@ fn verify_development_browser_panel(bundle: &Path, mode: BrowserPanelMode) -> Re
     verify_bundle(&bundle, WindowMode::DesktopBrowserPanel(mode))
 }
 
-pub(crate) fn verify_engine_recovery(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopEngineRecovery)
-}
-
 pub(crate) fn verify_warnings(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopWarnings)
 }
@@ -293,10 +276,6 @@ pub(crate) fn verify_shell(bundle: &Path) -> Result {
 
 pub(crate) fn verify_app_shell(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopAppShell)
-}
-
-pub(crate) fn verify_runtime_mismatch(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopRuntimeMismatch)
 }
 
 fn verify_bundle(bundle: &Path, mode: WindowMode) -> Result {
@@ -420,14 +399,12 @@ fn prepare_capture_helper(scratch: &Path, helper: &Path) -> Result {
         "macos_probe_canvas_worktrees.swift",
         "macos_probe_editor_preview.swift",
         "macos_probe_editor_clients.swift",
-        "macos_probe_engine_recovery.swift",
         "macos_probe_review.swift",
         "macos_probe_relations.swift",
         "macos_probe_dock.swift",
         "macos_probe_shell.swift",
         "macos_probe_app_shell.swift",
         "macos_probe_onboarding.swift",
-        "macos_probe_runtime_mismatch.swift",
         "macos_probe_browser_panel.swift",
         "macos_probe_browser_drag.swift",
         "macos_probe_browser_tabs.swift",
@@ -476,14 +453,11 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         }
         WindowMode::DesktopWorkspace
         | WindowMode::DesktopBrowserPanel(_)
-        | WindowMode::DesktopWorkspaceHistory
         | WindowMode::DesktopRelations
         | WindowMode::DesktopShell
         | WindowMode::DesktopAppShell => Some(workspace::FixtureKind::Canvas),
         WindowMode::DesktopDock => Some(workspace::FixtureKind::EmptyDock),
-        WindowMode::DesktopRuntimeMismatch => Some(workspace::FixtureKind::RuntimeMismatch),
         WindowMode::DesktopBrowserLibrary => Some(workspace::FixtureKind::BrowserLibrary),
-        WindowMode::DesktopRuntimeLifecycle => Some(workspace::FixtureKind::RuntimeLifecycle),
         WindowMode::DesktopRemotePicker => Some(workspace::FixtureKind::RemotePicker),
         WindowMode::DesktopLiveAgent => Some(workspace::FixtureKind::LiveAgent),
         WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees) => {
@@ -499,7 +473,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         }
         WindowMode::DesktopWarnings => Some(workspace::FixtureKind::Warnings),
         WindowMode::DesktopReview => Some(workspace::FixtureKind::Review),
-        WindowMode::DesktopEngineRecovery => Some(workspace::FixtureKind::EngineRecovery),
         _ => None,
     };
     let workspace = fixture
@@ -549,9 +522,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let _console = crate::native_console::acquire()?;
             let mut preflight = tokio::process::Command::new(&helper);
             preflight.arg(match mode {
-                WindowMode::DesktopWorkspaceHistory
-                | WindowMode::DesktopRuntimeLifecycle
-                | WindowMode::DesktopRemotePicker
+                WindowMode::DesktopRemotePicker
                 | WindowMode::DesktopLiveAgent
                 | WindowMode::DesktopRepository(_)
                 | WindowMode::DesktopFiles
@@ -560,13 +531,11 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 | WindowMode::DesktopEditorClients
                 | WindowMode::DesktopMarkdownPreview(_)
                 | WindowMode::DesktopWarnings
-                | WindowMode::DesktopEngineRecovery
                 | WindowMode::DesktopReview
                 | WindowMode::DesktopRelations
                 | WindowMode::DesktopDock
                 | WindowMode::DesktopShell
                 | WindowMode::DesktopAppShell
-                | WindowMode::DesktopRuntimeMismatch
                 | WindowMode::DesktopBrowserLibrary
                 | WindowMode::DesktopBrowserPanel(_) => "preflight-input",
                 WindowMode::Desktop | WindowMode::DesktopWorkspace => "preflight-desktop",
@@ -601,14 +570,10 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             cate_foundation::prepare_private_directory(&engines)?;
             seed_completed_onboarding(&data)?;
             fs::write(&key, signer.public_key())?;
-            if let (WindowMode::DesktopEngineRecovery, Some(fixture)) = (mode, &workspace) {
-                fixture.seed_engine_recovery(report, &engines, &secret)?;
-            }
             // Opening a file from an external checkout launches that
             // checkout's runtime from the selected engine installation.
             if let (
-                WindowMode::DesktopRuntimeLifecycle
-                | WindowMode::DesktopRemotePicker
+                WindowMode::DesktopRemotePicker
                 | WindowMode::DesktopRepository(RepositoryMode::Review),
                 Some(fixture),
             ) = (mode, &workspace)
@@ -669,8 +634,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let phase = match mode {
                 WindowMode::Desktop => "desktop-capture",
                 WindowMode::DesktopWorkspace => "desktop-workspace",
-                WindowMode::DesktopWorkspaceHistory => "desktop-workspace-history",
-                WindowMode::DesktopRuntimeLifecycle => "desktop-runtime-lifecycle",
                 WindowMode::DesktopRemotePicker => "desktop-remote-picker",
                 WindowMode::DesktopWarnings => "desktop-warnings",
                 WindowMode::DesktopLiveAgent => "desktop-live-agent",
@@ -707,20 +670,16 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopBrowserPanel(BrowserPanelMode::Concurrent) => {
                     "desktop-browser-concurrent"
                 }
-                WindowMode::DesktopEngineRecovery => "desktop-engine-recovery",
                 WindowMode::DesktopReview => "desktop-review",
                 WindowMode::DesktopRelations => "desktop-relations",
                 WindowMode::DesktopDock => "desktop-dock",
                 WindowMode::DesktopShell => "desktop-shell",
                 WindowMode::DesktopAppShell => "desktop-app-shell",
-                WindowMode::DesktopRuntimeMismatch => "desktop-runtime-mismatch",
             };
             probe.arg(phase).arg(pid.to_string());
             if matches!(
                 mode,
-                WindowMode::DesktopWorkspaceHistory
-                    | WindowMode::DesktopRuntimeLifecycle
-                    | WindowMode::DesktopRemotePicker
+                    WindowMode::DesktopRemotePicker
                     | WindowMode::DesktopLiveAgent
                     | WindowMode::DesktopRepository(_)
                     | WindowMode::DesktopFiles
@@ -731,13 +690,11 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopWarnings
                     | WindowMode::DesktopBrowserLibrary
                     | WindowMode::DesktopBrowserPanel(_)
-                    | WindowMode::DesktopEngineRecovery
                     | WindowMode::DesktopReview
                     | WindowMode::DesktopRelations
                     | WindowMode::DesktopDock
                     | WindowMode::DesktopShell
                     | WindowMode::DesktopAppShell
-                    | WindowMode::DesktopRuntimeMismatch
             ) {
                 probe.arg(report);
             } else {
@@ -748,7 +705,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopFiles
                     | WindowMode::DesktopFileDrop { .. }
                     | WindowMode::DesktopEditorClients
-                    | WindowMode::DesktopWorkspaceHistory
                     | WindowMode::DesktopBrowserLibrary
                     | WindowMode::DesktopBrowserPanel(_)
                     | WindowMode::DesktopRepository(_)
@@ -782,13 +738,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             }
             if let Some((path, digest)) = &pdf_fixture {
                 probe.arg(path).arg(digest);
-            }
-            if matches!(mode, WindowMode::DesktopRuntimeMismatch) {
-                // The runtime's and this app's wire versions, and this app's release.
-                probe
-                    .arg((cate_protocol::COMPATIBILITY_VERSION + 1).to_string())
-                    .arg(cate_protocol::COMPATIBILITY_VERSION.to_string())
-                    .arg(env!("CARGO_PKG_VERSION"));
             }
             if let WindowMode::DesktopMarkdownPreview(container) = mode {
                 probe.arg(container);
@@ -830,40 +779,19 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopMarkdownPreview(_) => Duration::from_secs(50),
                 WindowMode::DesktopBrowserLibrary => Duration::from_secs(78),
                 WindowMode::DesktopBrowserPanel(_) => Duration::from_secs(75),
-                WindowMode::DesktopEngineRecovery => Duration::from_secs(44),
                 WindowMode::DesktopWarnings => Duration::from_secs(22),
                 WindowMode::DesktopReview => Duration::from_secs(62),
                 WindowMode::DesktopRelations => Duration::from_secs(75),
                 WindowMode::DesktopDock => Duration::from_secs(80),
                 WindowMode::DesktopShell => Duration::from_secs(120),
                 WindowMode::DesktopAppShell => Duration::from_secs(300),
-                WindowMode::DesktopRuntimeMismatch => Duration::from_secs(70),
                 WindowMode::DesktopLiveAgent => Duration::from_secs(40),
-                WindowMode::DesktopWorkspaceHistory => Duration::from_secs(26),
-                WindowMode::DesktopRuntimeLifecycle => Duration::from_secs(45),
                 WindowMode::DesktopRemotePicker => Duration::from_secs(60),
                 WindowMode::DesktopWorkspace => Duration::from_secs(16),
                 _ => Duration::from_secs(10),
             };
             let started = std::time::Instant::now();
-            // Take the engine only for the mismatch probe: a taken child that
-            // fails the pattern is dropped, and kill_on_drop stops it.
-            let observed = if let (WindowMode::DesktopRuntimeMismatch, Some(fixture)) =
-                (mode, &workspace)
-                && let Some(mismatched) = engine.take()
-            {
-                let (observed, replaced) = tokio::join!(
-                    observe(&mut probe, report, phase, deadline),
-                    fixture.replace_mismatched_engine(mismatched, report, deadline),
-                );
-                match replaced {
-                    Ok(compatible) => {
-                        engine = Some(compatible);
-                        observed
-                    }
-                    Err(error) => observed.and(Err(error)),
-                }
-            } else if matches!(mode, WindowMode::DesktopBrowserPanel(_) | WindowMode::DesktopPdf) {
+            let observed = if matches!(mode, WindowMode::DesktopBrowserPanel(_) | WindowMode::DesktopPdf) {
                 tokio::select! {
                     status = child.wait() => Err(format!("{phase} fixture app exited after {:?} ({})", started.elapsed(), status?).into()),
                     result = observe(&mut probe, report, phase, deadline) => result,
@@ -890,9 +818,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 fixture.record_remote_prompt_stages(report)?;
             }
             let observed = match (observed, mode, &workspace) {
-                (Ok(()), WindowMode::DesktopRuntimeLifecycle, Some(fixture)) => {
-                    fixture.verify_runtime_lifecycle(report).await
-                }
                 (Ok(()), WindowMode::DesktopRemotePicker, Some(fixture)) => {
                     fixture.verify_remote_picker(report)
                 }
@@ -907,9 +832,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 }
                 (Ok(()), WindowMode::DesktopBrowserLibrary, Some(fixture)) => {
                     fixture.verify_saved_download(report)
-                }
-                (Ok(()), WindowMode::DesktopEngineRecovery, Some(fixture)) => {
-                    fixture.verify_engine_recovery(report, &scratch.join("desktop-engines"))
                 }
                 (other, _, _) => other,
             };
@@ -930,22 +852,8 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             }
             let mut engine_matched = true;
             if let Some(engine) = &mut engine {
-                let status = if matches!(mode, WindowMode::DesktopRuntimeLifecycle) {
-                    tokio::time::timeout(Duration::from_secs(5), engine.wait())
-                        .await
-                        .ok()
-                        .transpose()?
-                } else {
-                    engine.try_wait()?
-                };
-                engine_matched = if matches!(
-                    mode,
-                    WindowMode::DesktopEngineRecovery | WindowMode::DesktopRuntimeLifecycle
-                ) {
-                    status.is_some_and(|status| status.success())
-                } else {
-                    status.is_none()
-                };
+                let status = engine.try_wait()?;
+                engine_matched = status.is_none();
                 if status.is_none() {
                     if matches!(mode, WindowMode::DesktopLiveAgent) {
                         workspace::stop_agent_engine(engine).await?;
@@ -953,11 +861,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                         engine.kill().await?;
                     }
                 }
-            }
-            if engine_matched
-                && let (WindowMode::DesktopEngineRecovery, Some(fixture)) = (mode, &workspace)
-            {
-                fixture.wait_for_recovered_engine_idle().await?;
             }
             let mut download_relay_survived = true;
             if let Some(relay) = &mut download_relay {

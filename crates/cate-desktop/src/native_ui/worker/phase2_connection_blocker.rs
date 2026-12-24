@@ -1,4 +1,6 @@
-use super::phase2_desktop_app_opening::{open_after_trust, start_fixture_runtime};
+use super::phase2_desktop_app_opening::{
+    open_after_trust, start_fixture_runtime, start_fixture_runtime_with,
+};
 use super::*;
 use crate::native_ui::files_session::FilesScreen;
 use cate_model::{DockId, Operation};
@@ -32,22 +34,22 @@ async fn ask_layout(
         .unwrap();
 }
 
-async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
+/// Kills the runtime of the shown workspace. With an installed engine this
+/// device starts it again by itself; otherwise another client does.
+async fn recovered_workspace(starts_itself: bool) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let path = fixture.root().join("p");
-    let other_path = fixture.root().join("other");
     let data = fixture.root().join("d");
-    for folder in [&path, &other_path, &fixture.root().join("home")] {
+    for folder in [&path, &fixture.root().join("home")] {
         fs::create_dir(folder).unwrap();
     }
     let path = path.canonicalize().unwrap();
     let folder = DesktopWorkspace::Local(path.clone());
-    let other = DesktopWorkspace::Local(other_path.canonicalize().unwrap());
     let runtime = start_fixture_runtime(fixture.root(), &path, &data).await;
     let engine_root = fixture.root().join("unused-engines");
     prepare_private_directory(&engine_root).unwrap();
     let (signer, _) = SigningKey::generate().unwrap();
-    let mut device = if start_on_retry {
+    let mut device = if starts_itself {
         lifecycle_test::fixture_device(fixture.root(), data.clone()).await
     } else {
         DesktopDevice::open(DesktopDeviceConfig {
@@ -91,8 +93,8 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
             .await
             .unwrap();
         open_after_trust(&requests, &mut snapshots, path.clone(), None, true).await;
-        if start_on_retry {
-            eprintln!("Retry fixture: the runtime accepted workspace trust");
+        if starts_itself {
+            eprintln!("Recovery fixture: the runtime accepted workspace trust");
         }
         let epoch = {
             let shown = snapshots.wait_for(|state| matches!(&state.screen,
@@ -128,11 +130,11 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
             .await
             .unwrap();
 
-        let draft_panel = if start_on_retry {
+        let draft_panel = if starts_itself {
             const ORIGINAL: &str = "on disk\n";
             const DRAFT: &str = "not yet saved\n";
             fs::write(path.join("note.txt"), ORIGINAL).unwrap();
-            eprintln!("Retry fixture: opening Files in the live workspace");
+            eprintln!("Recovery fixture: opening Files in the live workspace");
             let panel =
                 files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
             let name = FilePath::UnixBytes(b"note.txt".to_vec());
@@ -154,7 +156,7 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
                 };
                 browse.directory.join_name(&name).unwrap()
             };
-            eprintln!("Retry fixture: opening the listed path {listed_path:?}");
+            eprintln!("Recovery fixture: opening the listed path {listed_path:?}");
             requests
                 .send(Request::CanvasFiles {
                     folder: folder.clone(),
@@ -181,7 +183,7 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
                 };
                 (*editor, view.draft_basis.clone().unwrap())
             };
-            eprintln!("Retry fixture: publishing a draft in the admitted Editor");
+            eprintln!("Recovery fixture: publishing a draft in the admitted Editor");
             draft_input.send_modify(|drafts| {
                 drafts.insert(
                     editor,
@@ -238,62 +240,20 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
             assert!(!document.document.panels.contains_key(&outage_panel));
         }
 
-        let show_after_grace = if exhaust {
-            tokio::time::sleep(Duration::from_millis(450)).await;
-            let shown = matches!(
-                &snapshots.borrow().screen,
-                Screen::Workspace {
-                    connection_problem: Some(_),
-                    ..
-                }
-            );
-            let exhausted = snapshots.wait_for(|state| matches!(&state.screen,
-                Screen::Workspace { connection_problem: Some(_), document: Some(document), .. }
-                    if document.layout.is_none() && document.document.panels.contains_key(&original)
-            )).await.unwrap();
-            let Screen::Workspace {
-                connection_problem: Some(problem),
-                ..
-            } = &exhausted.screen
-            else {
-                unreachable!()
-            };
-            let view = crate::native_ui::connection_problem::describe(problem);
-            assert_eq!(view.title, "Workspace Runtime Unavailable");
-            eprintln!("Retry fixture: the old runtime is unavailable");
-            shown
-        } else {
-            false
-        };
-        let replacement = if start_on_retry {
+        let replacement = if starts_itself {
             None
         } else {
-            Some(start_fixture_runtime(fixture.root(), &path, &data).await)
-        };
-        if exhaust {
-            requests
-                .send(Request::RetryConnection(other))
-                .await
-                .unwrap();
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            // Longer than this device waits before it looks for an engine.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
             assert!(matches!(
                 &snapshots.borrow().screen,
                 Screen::Workspace {
-                    connection_problem: Some(_),
+                    connection_problem: None,
                     ..
                 }
             ));
-            requests
-                .send(Request::RetryConnection(folder.clone()))
-                .await
-                .unwrap();
-            if start_on_retry {
-                requests
-                    .send(Request::RetryConnection(folder.clone()))
-                    .await
-                    .unwrap();
-            }
-        }
+            Some(start_fixture_runtime(fixture.root(), &path, &data).await)
+        };
 
         let recovered = {
             let shown = snapshots.wait_for(|state| matches!(&state.screen,
@@ -311,7 +271,7 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
             document.layout.as_ref().unwrap().epoch.clone()
         };
         assert_ne!(recovered, epoch);
-        eprintln!("Retry fixture: the replacement published a fresh epoch");
+        eprintln!("Recovery fixture: the replacement published a fresh epoch");
         if let Some(panel) = draft_panel {
             wait_for_draft(&mut snapshots, &panel, "not yet saved\n").await;
             assert_eq!(
@@ -342,9 +302,8 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
             .unwrap();
             assert!(replacement.wait().await.unwrap().success());
         }
-        show_after_grace
     };
-    let (finished, shown) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+    let (finished, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
     finished.unwrap();
     let children = device.finish_exit().await.unwrap();
     let started = children.len();
@@ -352,8 +311,7 @@ async fn disconnected_workspace(exhaust: bool, start_on_retry: bool) -> bool {
         let _ = child.kill();
         let _ = child.wait();
     }
-    assert_eq!(started, usize::from(start_on_retry));
-    shown
+    assert_eq!(started, usize::from(starts_itself));
 }
 
 async fn wait_for_draft(snapshots: &mut watch::Receiver<Snapshot>, panel: &PanelId, text: &str) {
@@ -370,32 +328,112 @@ async fn wait_for_draft(snapshots: &mut watch::Receiver<Snapshot>, panel: &Panel
 
 #[tokio::test]
 async fn a_connected_canvas_accepts_layout_edits_and_is_inert_until_its_runtime_recovers() {
-    tokio::time::timeout(
-        Duration::from_secs(20),
-        disconnected_workspace(false, false),
-    )
-    .await
-    .expect("native Canvas connection and recovery deadline");
-}
-
-#[tokio::test]
-#[ignore = "gap: workspace-connection-notice-waits-for-retry-exhaustion"]
-async fn a_lost_canvas_connection_gets_a_delayed_notice_and_only_its_retry_restores_edits() {
-    let rendered =
-        tokio::time::timeout(Duration::from_secs(55), disconnected_workspace(true, false))
-            .await
-            .expect("native workspace exhaustion, retry and recovery deadline");
-    assert!(
-        rendered,
-        "the native connection notice is still absent after the legacy grace period and appears only after reconnect retries exhaust"
-    );
-}
-
-#[tokio::test]
-async fn retry_restarts_one_exited_local_runtime_and_keeps_its_unsaved_draft() {
-    tokio::time::timeout(Duration::from_secs(70), disconnected_workspace(true, true))
+    tokio::time::timeout(Duration::from_secs(30), recovered_workspace(false))
         .await
-        .expect("native workspace retry and draft recovery deadline");
+        .expect("native Canvas connection and recovery deadline");
+}
+
+#[tokio::test]
+async fn an_exited_local_runtime_starts_again_by_itself_and_keeps_its_unsaved_draft() {
+    tokio::time::timeout(Duration::from_secs(70), recovered_workspace(true))
+        .await
+        .expect("native workspace restart and draft recovery deadline");
+}
+
+#[tokio::test]
+async fn a_launch_keeps_the_workspaces_that_ran_on_and_starts_none() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let data = fixture.root().join("d");
+        for folder in ["home", "p", "ended"] {
+            fs::create_dir(fixture.root().join(folder)).unwrap();
+        }
+        let running = fixture.root().join("p").canonicalize().unwrap();
+        let ended = fixture.root().join("ended").canonicalize().unwrap();
+        let mut device = lifecycle_test::fixture_device(fixture.root(), data.clone()).await;
+        let mut runtimes = Vec::new();
+        for root in [&running, &ended] {
+            // Long, so that only leaving on purpose ends them.
+            let options = ["--idle-timeout-seconds".as_ref(), "60".as_ref()];
+            runtimes.push(start_fixture_runtime_with(fixture.root(), root, &data, &options).await);
+            let workspaces = device.workspaces();
+            let mut opened = Box::pin(workspaces.open(root)).await.unwrap();
+            let listed = DesktopWorkspace::Local(root.clone());
+            let mut answered = false;
+            while !(workspaces.history().list().await.unwrap().sidebar).contains(&listed) {
+                let client = opened.client_mut().unwrap();
+                let session = client.session();
+                let asked = session.core().state() == cate_client::DocumentConnectionState::Live
+                    && session.trust().is_some_and(|trust| {
+                        trust.state() == cate_client::TrustState::AwaitingDecision
+                    });
+                if asked && !answered {
+                    client.decide_trust(true).unwrap();
+                    answered = true;
+                }
+                opened.step(workspaces.host()).await.unwrap();
+            }
+            let client = opened.client_mut().unwrap();
+            client.stop();
+            client.persist().await.unwrap();
+        }
+        let mut gone = runtimes.pop().unwrap();
+        gone.kill().unwrap();
+        gone.wait().await.unwrap();
+
+        let before = device.workspaces().history().list().await.unwrap();
+        let (_requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: fixture.root().join("unused-ssh"),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+            quit_blockers: Default::default(),
+        };
+        device.workspaces().reconnect_running_once();
+        let actions = async {
+            {
+                let shown = snapshots
+                    .wait_for(|state| {
+                        state.kept.values().any(|kept| {
+                            kept.connection == cate_desktop::OpenConnection::Connected
+                                && kept.activity.is_some()
+                        })
+                    })
+                    .await
+                    .unwrap();
+                assert!(matches!(shown.screen, Screen::Welcome));
+                let kept: Vec<_> = shown.kept.values().map(|kept| &kept.workspace).collect();
+                assert_eq!(kept, [&DesktopWorkspace::Local(running.clone())]);
+            }
+            // Nobody opened it now, so the latest workspace stays the latest.
+            let after = device.workspaces().history().list().await.unwrap();
+            assert_eq!(after, before);
+            // Another window of this launch has nothing left to reconnect.
+            assert!(!device.workspaces().takes_running());
+            shutdown.send_replace(true);
+        };
+        let (finished, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+        finished.unwrap();
+        // Quitting left the last client's workspace: its runtime ends.
+        assert!(runtimes.pop().unwrap().wait().await.unwrap().success());
+        assert!(device.finish_exit().await.unwrap().is_empty());
+    })
+    .await
+    .expect("reconnecting running workspaces deadline");
 }
 
 #[tokio::test]

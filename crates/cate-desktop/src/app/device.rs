@@ -13,6 +13,7 @@ use crate::{
         DirectPairingPin, direct_bind, join_direct_workspace_for, restore_direct_workspace_for,
     },
     local_workspace::LocalWorkspaceStart,
+    machine_setup::{MachineSetup, MachineSetups},
     reconnect::FolderMissing,
 };
 use cate_client::{DocumentConnectionId, ReconnectError, ReconnectState};
@@ -240,6 +241,9 @@ impl DesktopDevice {
         let history = DeviceWorkspaceHistory::new(data.device.clone());
         let workspaces = DesktopWorkspaces {
             closed: false,
+            connection_hints: super::ConnectionHints::default(),
+            machine_setups: MachineSetups::default(),
+            reconnects_running: Default::default(),
             history,
             data,
             pins,
@@ -344,10 +348,15 @@ impl DesktopDevice {
 }
 
 mod running_here;
-pub use running_here::RunningHere;
+pub use running_here::{RunningAt, RunningHere};
+mod attach;
 
 pub struct DesktopWorkspaces {
     closed: bool,
+    connection_hints: super::ConnectionHints,
+    /// One window of this launch still has to reconnect what runs.
+    reconnects_running: std::sync::atomic::AtomicBool,
+    machine_setups: MachineSetups,
     history: DeviceWorkspaceHistory,
     data: DataPaths,
     pins: DeviceEnginePins,
@@ -699,6 +708,11 @@ impl DesktopWorkspaces {
         Ok(self.history.observe_navigation())
     }
 
+    /// When this device's open connections have to check themselves.
+    pub fn connection_hints(&self) -> &super::ConnectionHints {
+        &self.connection_hints
+    }
+
     pub fn identity(&self) -> &DeviceIdentity {
         &self.identity
     }
@@ -721,6 +735,14 @@ impl DesktopWorkspaces {
         self.prepare_machine(bootstrap, None, deadline).await
     }
 
+    /// The setup of one machine, shared by every window that opens it.
+    pub fn machine_setup(
+        &self,
+        target: &cate_transport::machine::MachineTarget,
+    ) -> Arc<MachineSetup> {
+        self.machine_setups.machine(target)
+    }
+
     /// Use the selected local engine for the same target, or the catalog's
     /// exact signed release when the host needs another target.
     pub async fn prepare_machine(
@@ -731,6 +753,14 @@ impl DesktopWorkspaces {
     ) -> io::Result<(PreparedMachine, String)> {
         self.ensure_open()?;
         let host = bootstrap.probe(deadline).await?;
+        // Windows sign in on their own; only the install takes turns.
+        let setup = self.machine_setup(&bootstrap.target);
+        let turn = timeout_at(deadline, setup.turn()).await.map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Another window is still setting up this machine",
+            )
+        })?;
         if host.target.as_deref() != Some(self.pins.target()) {
             let target = host.target.as_deref().ok_or_else(|| {
                 io::Error::new(
@@ -752,7 +782,7 @@ impl DesktopWorkspaces {
                 public_key: self.release_key,
             };
             return bootstrap
-                .prepare_catalog(&host, source, assets, deadline)
+                .prepare_catalog(&host, source, assets, turn.report(), deadline)
                 .await;
         }
         let installed = timeout_at(deadline, self.pins.selected_installation(self.release_key))
@@ -761,7 +791,7 @@ impl DesktopWorkspaces {
                 io::Error::new(io::ErrorKind::TimedOut, "Selecting the engine for SSH")
             })??;
         bootstrap
-            .prepare_installed(&host, installed, self.release_key, deadline)
+            .prepare_installed(&host, installed, self.release_key, turn.report(), deadline)
             .await
     }
 
@@ -902,7 +932,8 @@ impl DesktopWorkspaces {
                         return Err(changed_workspace().into());
                     }
                     let mut workspace =
-                        Box::pin(self.open_local_paths(paths, resume.cloned())).await?;
+                        Box::pin(self.open_local_paths(paths, LocalOpen::Start(resume.cloned())))
+                            .await?;
                     workspace.track_history(publish);
                     Ok(DesktopWorkspaceConnection::Local(Box::new(workspace)))
                 }
@@ -951,7 +982,7 @@ impl DesktopWorkspaces {
                     .await?
                     .ok_or_else(|| {
                         io::Error::new(
-                            io::ErrorKind::NotFound,
+                            io::ErrorKind::PermissionDenied,
                             "saved workspace pairing is missing",
                         )
                     })?;
@@ -1077,7 +1108,7 @@ impl DesktopWorkspaces {
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         self.ensure_open()?;
         let paths = self.resolve_local(workspace).await?;
-        self.open_local_paths(paths, None).await
+        self.open_local_paths(paths, LocalOpen::Start(None)).await
     }
 
     /// An explicit Start for the stopped epoch shown by the desktop.
@@ -1091,7 +1122,7 @@ impl DesktopWorkspaces {
         if paths.workspace() != workspace {
             return Err(changed_workspace().into());
         }
-        Box::pin(self.open_local_paths(paths, Some(stopped.epoch.clone()))).await
+        Box::pin(self.open_local_paths(paths, LocalOpen::Start(Some(stopped.epoch.clone())))).await
     }
 
     async fn resolve_local(&self, workspace: &Path) -> io::Result<WorkspacePaths> {
@@ -1110,63 +1141,90 @@ impl DesktopWorkspaces {
     async fn open_local_paths(
         &self,
         paths: WorkspacePaths,
-        resume: Option<cate_model::EpochId>,
+        open: LocalOpen,
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         let recovery = self.data.device.join("documents").join(paths.runtime_id());
         let pins = self.pins.clone();
         let bundled = self.bundled_engine.clone();
         let release_key = self.release_key;
         let startup_paths = paths.clone();
-        let mut workspace = self
-            .host
-            .open_selected_for(
-                &paths,
-                move || {
-                    let pins = pins.clone();
-                    let bundled = bundled.clone();
-                    let paths = startup_paths.clone();
-                    async move {
-                        if let Some(bundled) = bundled {
-                            let deadline =
-                                Instant::now().checked_add(bundled.timeout).ok_or_else(|| {
-                                    io::Error::new(
-                                        io::ErrorKind::InvalidInput,
-                                        "invalid bundled engine timeout",
-                                    )
-                                })?;
-                            pins.seed_bundled_archive(
-                                paths,
-                                bundled.archive,
-                                bundled.legacy_asset_root,
-                                release_key,
-                                deadline,
+        let selection = move || {
+            let pins = pins.clone();
+            let bundled = bundled.clone();
+            let paths = startup_paths.clone();
+            async move {
+                if let Some(bundled) = bundled {
+                    let deadline =
+                        Instant::now().checked_add(bundled.timeout).ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "invalid bundled engine timeout",
                             )
-                            .await?;
-                        }
-                        Ok(pins)
-                    }
-                },
-                release_key,
-                LocalWorkspaceStart {
+                        })?;
+                    pins.seed_bundled_archive(
+                        paths,
+                        bundled.archive,
+                        bundled.legacy_asset_root,
+                        release_key,
+                        deadline,
+                    )
+                    .await?;
+                }
+                Ok(pins)
+            }
+        };
+        let mut workspace = match open {
+            LocalOpen::Start(resume) => {
+                let start = LocalWorkspaceStart {
                     recovery,
                     resume,
                     bonjour_helper: None,
                     browser_passwords_keychain: false,
                     shell: None,
-                },
-                self.declaration.clone(),
-                self.idle_grace,
-            )
-            .await?;
+                };
+                let mut workspace = self
+                    .host
+                    .open_selected_for(
+                        &paths,
+                        selection,
+                        release_key,
+                        start,
+                        self.declaration.clone(),
+                        self.idle_grace,
+                    )
+                    .await?;
+                let history = self.history.clone();
+                workspace.track_history(async move {
+                    history
+                        .remember_open(DesktopWorkspace::Local(paths.workspace().to_owned()))
+                        .await
+                });
+                workspace
+            }
+            // Nobody opened it, so it does not become the latest one.
+            LocalOpen::Attach => {
+                LocalSelectedWorkspace::attach_selected(
+                    &paths,
+                    selection,
+                    release_key,
+                    recovery,
+                    self.declaration.clone(),
+                    self.idle_grace,
+                )
+                .await?
+            }
+        };
         workspace.track_feed(self.feed_updates.clone());
-        let history = self.history.clone();
-        workspace.track_history(async move {
-            history
-                .remember_open(DesktopWorkspace::Local(paths.workspace().to_owned()))
-                .await
-        });
         Ok(workspace)
     }
+}
+
+enum LocalOpen {
+    /// Starts a runtime when none runs; one stopped on purpose only with its
+    /// epoch.
+    Start(Option<cate_model::EpochId>),
+    /// Only a runtime that runs already.
+    Attach,
 }
 
 pub struct PreparedWorkspace<'a> {
@@ -1351,8 +1409,9 @@ pub struct DesktopBusyUpdate {
 }
 
 impl DesktopBusyUpdate {
-    pub fn target(&self) -> &VersionInfo {
-        self.prompt.target()
+    /// The versions and the approval behind the question.
+    pub fn prompt(&self) -> &BusyUpdatePrompt {
+        &self.prompt
     }
 
     /// A closed selection withdraws the dialog without approving an update.

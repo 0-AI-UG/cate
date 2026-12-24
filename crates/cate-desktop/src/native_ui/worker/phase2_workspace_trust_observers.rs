@@ -332,7 +332,7 @@ async fn the_native_trust_card_has_no_question_on_welcome_or_on_reopening_a_trus
         loop {
             let state = window.snapshots.borrow_and_update();
             match &state.screen {
-                Screen::Welcome | Screen::Opening => {}
+                Screen::Welcome | Screen::Opening { .. } => {}
                 Screen::Workspace {
                     folder: shown,
                     status,

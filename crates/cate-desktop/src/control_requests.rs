@@ -38,5 +38,6 @@ pub(crate) enum RequestOwner {
     AgentLaunch,
     GitHub,
     RuntimeUpdate,
+    Alive,
 }
 pub(crate) type ControlRequests = cate_client::ControlRequests<RequestOwner>;

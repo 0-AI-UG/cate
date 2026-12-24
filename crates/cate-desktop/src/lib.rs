@@ -42,9 +42,11 @@ pub use app::{
     DesktopSavedWorkspaceOpen, DesktopSshReleaseConfig, DesktopTrustPrompt, DesktopWindowOpening,
     DesktopWindowRequest, DesktopWindowStart, DesktopWorkspace, DesktopWorkspaceConnection,
     DesktopWorkspaces, DeviceWorkspaceHistory, DirectSelectedWorkspace, MarkdownDiagramBlock,
-    NotificationPreferenceChange, PreparedWorkspace, RunningHere, WorkspaceHistorySnapshot,
-    is_pdf_path,
+    NotificationPreferenceChange, PreparedWorkspace, RunningAt, RunningHere,
+    WorkspaceHistorySnapshot, is_pdf_path,
 };
+#[cfg(unix)]
+pub use app::{ConnectionHints, DeviceLook};
 #[cfg(target_os = "macos")]
 pub use app::{
     DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdateState, DesktopAppUpdates,
@@ -55,7 +57,7 @@ pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]
 pub use app::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
 #[cfg(unix)]
-pub use app::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+pub use app::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 #[cfg(unix)]
 pub use app::{ShortcutPreferences, StoredShortcut};
 #[cfg(unix)]
@@ -94,6 +96,8 @@ mod machine_bootstrap;
 mod machine_folders;
 #[cfg(unix)]
 mod machine_install;
+#[cfg(unix)]
+mod machine_setup;
 #[cfg(unix)]
 mod machine_workspace;
 #[cfg(unix)]
@@ -141,11 +145,15 @@ pub use machine_folders::MachineFolderBrowser;
 #[cfg(unix)]
 pub use machine_install::{MachineInstallOutcome, install_machine_engine};
 #[cfg(unix)]
+pub use machine_setup::{MachineInstallProgress, MachineSetup};
+#[cfg(unix)]
 pub use machine_workspace::{MachineBridge, MachineConnection, MachineWorkspaceLauncher};
 #[cfg(unix)]
 pub use prepared_machine::PreparedMachine;
 #[cfg(unix)]
-pub use reconnect::{ConnectionProblem, LocalReconnectProgress, LocalReconnectSession};
+pub use reconnect::{
+    ConnectionOutage, ConnectionProblem, LocalReconnectProgress, LocalReconnectSession,
+};
 #[cfg(unix)]
 pub use runtime_jobs::{
     LocalRuntimeJobs, MAX_LOCAL_RUNTIME_JOBS, RuntimeJob, RuntimeJobEvent, RuntimeJobId,

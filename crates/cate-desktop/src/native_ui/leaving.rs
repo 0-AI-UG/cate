@@ -167,10 +167,13 @@ pub(super) async fn confirm(
 impl WorkspacesView {
     /// The workspace whose screen shows, connected or not.
     pub(super) fn shown_workspace(&self) -> Option<&DesktopWorkspace> {
+        self.snapshot.screen.folder()
+    }
+
+    /// The workspace whose canvas shows, so its contents can be used.
+    pub(super) fn workspace_on_canvas(&self) -> Option<&DesktopWorkspace> {
         match &self.snapshot.screen {
-            Screen::Workspace { folder, .. }
-            | Screen::OpeningFailed { folder, .. }
-            | Screen::RuntimeStopped { folder, .. } => Some(folder),
+            Screen::Workspace { folder, .. } => Some(folder),
             _ => None,
         }
     }

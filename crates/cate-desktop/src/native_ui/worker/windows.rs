@@ -9,7 +9,7 @@ use super::{
     settings,
 };
 use crate::native_ui::{file_export::FileExports, unresponsive::OpenWindows};
-use cate_desktop::{DesktopDevice, DesktopSshReleaseConfig, DesktopWorkspaces};
+use cate_desktop::{DesktopDevice, DesktopSshReleaseConfig, DesktopWorkspaces, DeviceLook};
 use cate_protocol::terminal_rpc::LaunchPalette;
 use cate_transport::machine::{MachineTarget, SshTarget, list_ssh_hosts};
 use std::{
@@ -184,21 +184,24 @@ pub(super) async fn run_device(
     if let Some(cache) = archive_pruning {
         device.start_engine_archive_pruning(cache, std::time::Duration::from_secs(86_400))?;
     }
+    device.workspaces().reconnect_running_once();
     let ssh_hosts = tokio::task::spawn_blocking(|| {
         ssh_config_home()
             .as_deref()
             .map_or_else(Vec::new, ssh_aliases)
     });
-    let result = drive_windows(
-        shared,
-        opened,
-        device.workspaces(),
-        &data_root,
-        ssh_releases,
-        terminal_palette,
-        Some(ssh_hosts),
-    )
-    .await;
+    let result = tokio::select! {
+        result = drive_windows(
+            shared,
+            opened,
+            device.workspaces(),
+            &data_root,
+            ssh_releases,
+            terminal_palette,
+            Some(ssh_hosts),
+        ) => result,
+        never = device.workspaces().connection_hints().follow(DeviceLook::now) => match never {},
+    };
     let handoff = device.finish_exit().await;
     // Drop the final child handles at process exit. Running workspaces have
     // independent lifetimes and must be able to serve other clients.

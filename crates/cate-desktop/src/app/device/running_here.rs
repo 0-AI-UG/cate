@@ -2,14 +2,27 @@
 //! not. Nothing here starts a runtime.
 
 use super::*;
-use crate::{LocalDocumentSession, LocalReconnectSession};
+use crate::{
+    LocalDocumentSession, LocalReconnectSession,
+    workspace_connection::{Control, WorkspaceEndpoint},
+};
 use cate_model::ClientId;
 use cate_protocol::runtime_rpc::RunningWork;
 
 /// How long a running runtime has to accept a connection.
 const REACH: Duration = Duration::from_secs(5);
+/// The same over SSH.
+const REACH_MACHINE: Duration = Duration::from_secs(60);
 
-/// Lists and stops the workspaces running on this machine.
+/// Where a running workspace is.
+pub enum RunningAt<'a> {
+    Here(&'a Path),
+    /// A folder on a machine that is ready to be used.
+    Machine(PreparedWorkspace<'a>, &'a str),
+}
+
+/// Lists the workspaces running on this machine, and stops running ones here
+/// and on other machines.
 #[derive(Clone)]
 pub struct RunningHere {
     data: DataPaths,
@@ -36,9 +49,9 @@ impl RunningHere {
             .map_err(io::Error::other)?
     }
 
-    /// The work that stopping the workspace running at `root` would end.
-    pub async fn work(&self, root: &Path) -> io::Result<Vec<RunningWork>> {
-        let mut client = self.reach(root).await?;
+    /// The work that stopping that workspace would end.
+    pub async fn work(&self, at: RunningAt<'_>) -> io::Result<Vec<RunningWork>> {
+        let mut client = self.reach(at).await?;
         let work = client
             .leave_outcome()
             .await
@@ -48,26 +61,37 @@ impl RunningHere {
         Ok(work)
     }
 
-    /// Stops the runtime at `root` for everyone connected to it.
-    pub async fn stop(&self, root: &Path) -> io::Result<()> {
-        self.reach(root).await?.stop_runtime().await
+    /// Stops that runtime for everyone connected to it.
+    pub async fn stop(&self, at: RunningAt<'_>) -> io::Result<()> {
+        self.reach(at).await?.stop_runtime().await
     }
 
-    async fn reach(&self, root: &Path) -> io::Result<LocalReconnectSession> {
-        let paths = WorkspacePaths::new(root, &self.data)?;
-        let mut client = LocalReconnectSession::new(
-            LocalDocumentSession::new(self.client.clone()),
-            paths.socket(),
-            self.declaration.clone(),
-        );
+    async fn reach(&self, at: RunningAt<'_>) -> io::Result<LocalReconnectSession> {
+        let session = LocalDocumentSession::new(self.client.clone());
+        let mut client = match at {
+            RunningAt::Here(root) => {
+                let paths = WorkspacePaths::new(root, &self.data)?;
+                LocalReconnectSession::new(session, paths.socket(), self.declaration.clone())
+            }
+            RunningAt::Machine(machine, folder) => {
+                let endpoint = machine.machine.endpoint(folder, machine.data_root);
+                let deadline = Instant::now() + REACH_MACHINE;
+                let bridge = endpoint.dial(self.declaration.clone(), deadline).await?;
+                let (child, connection) = bridge.into_parts();
+                LocalReconnectSession::adopt(
+                    session,
+                    WorkspaceEndpoint::Machine(endpoint),
+                    self.declaration.clone(),
+                    Control::new(connection, Some(child)),
+                    None,
+                )
+                .map_err(io::Error::other)?
+            }
+        };
         tokio::time::timeout(REACH, async {
             while !matches!(client.state(), ReconnectState::Live { .. }) {
-                if matches!(
-                    client.state(),
-                    ReconnectState::Blocked { .. }
-                        | ReconnectState::Exhausted
-                        | ReconnectState::Stopped
-                ) {
+                // The first failure answers: nothing runs there.
+                if client.failure().is_some() || matches!(client.state(), ReconnectState::Stopped) {
                     return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
                 }
                 client.step().await.map_err(io::Error::other)?;

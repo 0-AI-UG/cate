@@ -326,6 +326,18 @@ impl DesktopOpeningWorkspace {
         self.connection.as_ref()?.connection_problem()
     }
 
+    /// Whether the runtime answers; the workspace may still load.
+    pub fn connected(&self) -> bool {
+        (self.connection.as_ref())
+            .and_then(|connection| connection.client())
+            .is_some_and(|client| {
+                matches!(
+                    client.state(),
+                    ReconnectState::Synchronizing { .. } | ReconnectState::Live { .. }
+                )
+            })
+    }
+
     /// A failed attempt the policy would retry in the background. An open
     /// reports it rather than waiting through backoff; blocked and exhausted
     /// connections are `connection_problem`.

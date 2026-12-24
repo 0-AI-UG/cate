@@ -26,7 +26,7 @@ use super::{
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
         connect_new_surface, edit_dock,
     },
-    machine_folder::{MachineFolderAction, MachineFolderScreen},
+    machine_folder::{MachineFolderAction, MachineFolderScreen, MachineInstall},
     pull_requests::PullRequestsIntent,
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
@@ -225,9 +225,10 @@ pub(super) enum Request {
         workspaces: Option<Vec<DesktopWorkspace>>,
         answer: tokio::sync::oneshot::Sender<Vec<super::leaving::StoppingWorkspace>>,
     },
-    /// A workspace running on this machine that the sidebar does not list.
+    /// A running workspace that no window need show: one on this machine the
+    /// sidebar does not list, or the one a refused folder overlaps.
     Running {
-        root: PathBuf,
+        workspace: DesktopWorkspace,
         intent: RunningIntent,
     },
     /// Leaves workspaces on purpose and drops them from the sidebar. When
@@ -268,6 +269,8 @@ pub(super) enum Request {
     ForgetMachine(SshTarget),
     CancelSshPrompt(Arc<ssh_prompt::Prompt>),
     StartRuntime(DesktopWorkspace, WorkspaceStopped),
+    /// Open the running workspace a refused folder lies in.
+    OpenRunning(DesktopWorkspace),
     /// Open the workspace shown by `Screen::OpeningFailed` again.
     RetryOpen(DesktopWorkspace),
     /// Reconnect a shown workspace whose connection stopped retrying.
@@ -660,6 +663,8 @@ pub(super) type EditorDrafts = BTreeMap<u64, EditorDraft>;
 
 /// The trust status of a trusted, connected workspace.
 pub(super) const TRUSTED_STATUS: &str = "Trusted workspace";
+/// A workspace whose connection is not there yet, or not anymore.
+pub(super) const CONNECTING_STATUS: &str = "Connecting to workspace";
 /// A workspace the runtime refuses this client; it shows a blocking card.
 pub(super) const BLOCKED_STATUS: &str = "Workspace access blocked";
 pub(super) const STOPPED_STATUS: &str = "Workspace runtime stopped";
@@ -676,8 +681,16 @@ pub(super) struct Snapshot {
     pub ssh_prompt: Option<Arc<ssh_prompt::Prompt>>,
     /// The machine folder dialog, while it shows.
     pub machine_folder: Option<Arc<MachineFolderScreen>>,
+    /// The runtime install the opening workspace's machine waits for.
+    pub machine_install: Option<MachineInstall>,
+    /// The update of the opening or shown workspace's runtime.
+    pub updating: Option<RuntimeUpdateStep>,
+    /// The runtime of the opening workspace answers; it still loads.
+    pub opening_connected: bool,
     /// Why the last Join Workspace failed, for its inline field.
     pub join_error: Option<Arc<str>>,
+    /// A Join Workspace code is being tried.
+    pub joining: bool,
     pub canvas_snapping: bool,
     /// Settings › Canvas's "Recommend where new panels go".
     pub canvas_placement_picker: bool,
@@ -717,7 +730,11 @@ impl Snapshot {
             notice: None,
             ssh_prompt: None,
             machine_folder: None,
+            machine_install: None,
+            updating: None,
+            opening_connected: false,
             join_error: None,
+            joining: false,
             canvas_snapping: false,
             canvas_placement_picker: true,
             canvas_grid_style: Default::default(),
@@ -742,6 +759,7 @@ impl Snapshot {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct WorkspaceHistory {
     pub listed: Vec<DesktopWorkspace>,
+    /// Every remembered one, the last opened first.
     pub recent: Vec<DesktopWorkspace>,
     /// Names a person gave workspaces (Rename Workspace).
     pub names: Vec<(DesktopWorkspace, String)>,
@@ -752,6 +770,12 @@ pub(super) struct WorkspaceHistory {
 }
 
 impl WorkspaceHistory {
+    /// The remembered workspaces that are not in the sidebar.
+    pub fn closed(&self) -> Vec<DesktopWorkspace> {
+        let closed = |entry: &&DesktopWorkspace| !self.listed.contains(entry);
+        self.recent.iter().filter(closed).cloned().collect()
+    }
+
     /// The name a workspace row shows: the one given, else its folder's.
     pub fn name(&self, workspace: &DesktopWorkspace) -> String {
         self.names
@@ -790,7 +814,9 @@ impl WorkspaceHistory {
 pub(super) enum Screen {
     Starting,
     Welcome,
-    Opening,
+    Opening {
+        folder: DesktopWorkspace,
+    },
     OpeningRuntimeUpdate {
         folder: DesktopWorkspace,
         control: Box<RuntimeUpdateControl>,
@@ -814,6 +840,8 @@ pub(super) enum Screen {
         engine_recovery: Option<Box<EngineRecoveryPrompt>>,
         /// A connection that stopped retrying; Retry reconnects.
         connection_problem: Option<Box<cate_desktop::ConnectionProblem>>,
+        /// The connection broke and is being made again.
+        outage: Option<Box<cate_desktop::ConnectionOutage>>,
         document: Option<Arc<CanvasDocument>>,
         terminals: TerminalPanes,
         review: Arc<ReviewScreens>,
@@ -836,6 +864,21 @@ pub(super) enum Screen {
     Unavailable,
 }
 
+impl Screen {
+    /// The workspace this screen is about, connected or not.
+    pub(super) fn folder(&self) -> Option<&DesktopWorkspace> {
+        match self {
+            Self::Workspace { folder, .. }
+            | Self::Opening { folder }
+            | Self::Trust { folder, .. }
+            | Self::OpeningRuntimeUpdate { folder, .. }
+            | Self::OpeningFailed { folder, .. }
+            | Self::RuntimeStopped { folder, .. } => Some(folder),
+            Self::Starting | Self::Welcome | Self::Unavailable => None,
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct SkillsScreen {
     pub catalog: SkillCatalogScreen,
@@ -855,15 +898,41 @@ pub(super) enum RuntimeStopControl {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct RuntimeUpdateControl {
     pub request: u64,
+    pub current: Option<cate_protocol::VersionInfo>,
     pub target: cate_protocol::VersionInfo,
+    /// Why the last try did not work.
+    pub failure: Option<String>,
 }
 
 impl RuntimeUpdateControl {
-    fn new(next_prompt: &mut u64, target: &cate_protocol::VersionInfo) -> io::Result<Self> {
+    fn new(
+        next_prompt: &mut u64,
+        prompt: &cate_desktop::BusyUpdatePrompt,
+        failure: Option<String>,
+    ) -> io::Result<Self> {
         Ok(Self {
             request: next_request(next_prompt)?,
-            target: target.clone(),
+            current: prompt.current().cloned(),
+            target: prompt.target().clone(),
+            failure,
         })
+    }
+
+    /// Both versions; two builds of one version name their build.
+    pub fn versions(&self) -> String {
+        let Some(current) = &self.current else {
+            return self.target.product.clone();
+        };
+        let name = |version: &cate_protocol::VersionInfo| {
+            let build = version.build.as_ref().and_then(|build| build.id.as_deref());
+            match build {
+                Some(build) if current.product == self.target.product => {
+                    format!("{} ({build})", version.product)
+                }
+                _ => version.product.clone(),
+            }
+        };
+        format!("{} \u{2192} {}", name(current), name(&self.target))
     }
 }
 
@@ -886,15 +955,31 @@ pub(super) fn admitted_epoch(client: &LocalReconnectSession) -> Option<&EpochId>
         .map(|projection| &projection.confirmed().epoch)
 }
 
-fn update_progress(stage: IdleUpdateProgress) -> String {
+/// What a runtime update does now (Electron `UpdateProgressCard`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RuntimeUpdateStep {
+    Updating,
+    Reopening,
+}
+
+fn show_update(updates: &watch::Sender<Snapshot>, step: Option<RuntimeUpdateStep>) {
+    updates.send_if_modified(|snapshot| {
+        let changed = snapshot.updating != step;
+        snapshot.updating = step;
+        changed
+    });
+}
+
+/// Looking for an update says nothing, one that was asked for does.
+fn update_step(stage: IdleUpdateProgress, approved: bool) -> Option<RuntimeUpdateStep> {
     match stage {
-        IdleUpdateProgress::Checking => "Checking engine update…",
-        IdleUpdateProgress::Verifying => "Verifying engine update…",
-        IdleUpdateProgress::Stopping => "Stopping previous engine…",
-        IdleUpdateProgress::Launching => "Starting replacement engine…",
-        IdleUpdateProgress::Synchronizing => "Synchronizing workspace…",
+        IdleUpdateProgress::Checking | IdleUpdateProgress::Verifying => {
+            approved.then_some(RuntimeUpdateStep::Updating)
+        }
+        IdleUpdateProgress::Stopping
+        | IdleUpdateProgress::Launching
+        | IdleUpdateProgress::Synchronizing => Some(RuntimeUpdateStep::Reopening),
     }
-    .into()
 }
 
 /// Why an engine update did not happen. A finished one says nothing.
@@ -941,6 +1026,21 @@ fn recovery_held_elsewhere(error: &io::Error) -> bool {
     false
 }
 
+/// Any failed open, as what its card says.
+fn open_failure_of(error: io::Error) -> OpenFailure {
+    let held = recovery_held_elsewhere(&error);
+    match error.downcast::<OpenFailure>() {
+        Ok(failure) => failure,
+        Err(error) => OpenFailure {
+            problem: cate_desktop::ConnectionProblem::Failed {
+                reason: cate_client::ConnectionFailure::Configuration,
+                detail: error.to_string(),
+            },
+            notice: held.then(|| "This workspace is open in too many Cate windows.".into()),
+        },
+    }
+}
+
 fn open_failure(problem: cate_desktop::ConnectionProblem, notice: Option<String>) -> io::Error {
     io::Error::other(OpenFailure { problem, notice })
 }
@@ -956,6 +1056,8 @@ enum WorkspaceOpen {
 #[derive(Default)]
 struct WorkspaceViewSeed {
     notice: Option<String>,
+    /// Why an update during the open did not work.
+    update_failed: Option<String>,
     handoff: Option<FileHandoff>,
     activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
 }
@@ -1039,10 +1141,49 @@ impl Worker {
 }
 
 enum NextOpen {
-    Folder(PathBuf),
+    Folder(DesktopWorkspace),
     Saved(DesktopWorkspace),
     Kept(DesktopWorkspace, Box<KeptSelection>),
     Machine(Box<PickedMachine>),
+    /// What the person asked for instead of the workspace that was opening.
+    Asked(Box<Request>),
+}
+
+/// How often a folder that overlaps a running workspace is tried again.
+const OVERLAP_RETRY: std::time::Duration = std::time::Duration::from_secs(20);
+/// The same right after that workspace was stopped, which takes a moment.
+const STOPPED_RETRY: (u8, std::time::Duration) = (10, std::time::Duration::from_millis(500));
+
+/// A folder that was refused because it overlaps a running workspace. It
+/// opens by itself once that one has stopped.
+struct Refused {
+    retry_at: tokio::time::Instant,
+    /// How many more tries follow quickly.
+    quick: u8,
+    /// The machine it is on, so that no try asks for a password again.
+    machine: Option<(Arc<RemoteMachine>, Option<ssh_prompt::Scope>)>,
+    /// The person already asked to start it after it was stopped.
+    start: Option<WorkspaceStopped>,
+}
+
+impl Refused {
+    fn new(
+        quick: u8,
+        machine: Option<(Arc<RemoteMachine>, Option<ssh_prompt::Scope>)>,
+        start: Option<WorkspaceStopped>,
+    ) -> Self {
+        let wait = if quick > 0 {
+            STOPPED_RETRY.1
+        } else {
+            OVERLAP_RETRY
+        };
+        Self {
+            retry_at: tokio::time::Instant::now() + wait,
+            quick: quick.saturating_sub(1),
+            machine,
+            start,
+        }
+    }
 }
 
 struct DriveState<'a> {
@@ -1058,6 +1199,8 @@ struct DriveState<'a> {
     /// A workspace asked for while another was shown: it opens once that
     /// workspace has left.
     next_open: Option<NextOpen>,
+    /// The workspace opens by itself: what shows stays until that changes it.
+    quiet: bool,
     /// The app theme's terminal colors for new shells.
     terminal_palette: Option<watch::Receiver<LaunchPalette>>,
 }
@@ -1156,18 +1299,21 @@ impl Owner {
         in_front: watch::Receiver<bool>,
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
-        let mut open = KeptWorkspaces::default();
+        let mut open = KeptWorkspaces::new(workspaces.connection_hints().clone());
         let kept = kept::observe(open.subscribe(), self.updates.clone());
         let running = workspace_activity::observe_running(
             workspaces.running_here(),
             self.updates.clone(),
             in_front,
         );
+        let reconnect =
+            kept::reconnect_running(open.connections(), workspaces, self.updates.subscribe());
         let result = tokio::select! {
             result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},
             never = kept => match never {},
             never = running => match never {},
+            never = reconnect => match never {},
         };
         result.and(open.finish(self.quit_blockers.restarting()).await)
     }
@@ -1288,13 +1434,25 @@ impl Owner {
             browser_updates,
             handoff: None,
             next_open: None,
+            quiet: false,
             terminal_palette,
         };
         let mut stopped_workspace: Option<StoppedWorkspace> = None;
         let mut failed_open: Option<DesktopWorkspace> = None;
+        let mut refused: Option<Refused> = None;
         let mut machine_folders = MachineFolders::default();
         loop {
-            let mut machine = None;
+            let mut machine: Option<Arc<RemoteMachine>> = None;
+            drive_state.quiet = false;
+            if failed_open.is_none() {
+                self.release_refused(refused.take()).await;
+            }
+            let mut asked = None;
+            if let Some(NextOpen::Asked(_)) = &drive_state.next_open
+                && let Some(NextOpen::Asked(request)) = drive_state.next_open.take()
+            {
+                asked = Some(*request);
+            }
             let (folder, intent) = if let Some((folder, proof)) = drive_state.handoff.take() {
                 if *self.closing.borrow() {
                     break;
@@ -1305,25 +1463,38 @@ impl Owner {
                     break;
                 }
                 match next {
-                    NextOpen::Folder(folder) => {
-                        (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
-                    }
+                    NextOpen::Folder(folder) => (folder, WorkspaceOpen::Folder(None)),
                     NextOpen::Saved(workspace) => (workspace, WorkspaceOpen::Saved),
                     NextOpen::Kept(workspace, selected) => {
                         (workspace, WorkspaceOpen::Kept(selected))
                     }
                     NextOpen::Machine(picked) => {
                         self.ssh_scope = Some(picked.scope);
-                        machine = Some(picked.machine);
+                        machine = Some(Arc::new(picked.machine));
                         (picked.workspace, WorkspaceOpen::Folder(None))
                     }
+                    NextOpen::Asked(_) => unreachable!("taken above"),
                 }
             } else {
                 let mut machine_work = None;
                 let incoming = tokio::select! {
                     biased;
                     _ = self.closing.wait_for(|closing| *closing) => break,
-                    incoming = self.incoming.recv() => incoming,
+                    incoming = async {
+                        match asked.take() {
+                            Some(asked) => Some(asked),
+                            None => self.incoming.recv().await,
+                        }
+                    } => incoming,
+                    () = async {
+                        match &refused {
+                            Some(refused) => tokio::time::sleep_until(refused.retry_at).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        drive_state.quiet = true;
+                        failed_open.clone().map(Request::RetryOpen)
+                    }
                     _ = Self::wait_for_export(&mut self.exports) => continue,
                     work = machine_folders.finished() => {
                         machine_work = Some(work);
@@ -1346,6 +1517,15 @@ impl Owner {
                 let Some(incoming) = incoming else {
                     break;
                 };
+                let mut notice = None;
+                let served = Box::pin(self.serve_device(workspaces, incoming, &mut notice)).await;
+                let Some(incoming) = served else {
+                    if notice.is_some() {
+                        self.updates
+                            .send_modify(|snapshot| snapshot.notice = notice);
+                    }
+                    continue;
+                };
                 match incoming {
                     Request::Open(folder) => {
                         (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
@@ -1365,74 +1545,6 @@ impl Owner {
                             }
                         }
                     }
-                    Request::ToggleCanvasSnapping => {
-                        let notice = self.toggle_canvas_snapping(workspaces).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::ToggleCanvasPlacementPicker => {
-                        let notice = self.toggle_canvas_placement_picker(workspaces).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::SetCanvasGridStyle(style) => {
-                        let notice = self.set_canvas_grid_style(workspaces, style).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::SetCanvasWallpaper(wallpaper) => {
-                        let notice = self.set_canvas_wallpaper(workspaces, wallpaper).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::ToggleWarnBeforeQuit => {
-                        let notice = self.toggle_warn_before_quit(workspaces).await;
-                        self.updates
-                            .send_modify(|snapshot| snapshot.notice = notice);
-                        continue;
-                    }
-                    Request::SaveAppearance(appearance) => {
-                        if let Some(notice) = self.save_appearance(workspaces, appearance).await {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveShortcuts(shortcuts) => {
-                        if let Some(notice) = self.save_shortcuts(workspaces, shortcuts).await {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveUiState(state) => {
-                        if let Some(notice) = self.save_ui_state(workspaces, state).await {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveTerminalPreferences(terminal) => {
-                        if let Some(notice) =
-                            self.save_terminal_preferences(workspaces, terminal).await
-                        {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveEditorPreferences(editor) => {
-                        if let Some(notice) = self.save_editor_preferences(workspaces, editor).await
-                        {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
                     Request::JoinWorkspace(code) => match self.read_join_code(&code) {
                         Some(invitation) => (
                             DesktopWorkspace::Direct {
@@ -1443,6 +1555,10 @@ impl Owner {
                         None => continue,
                     },
                     Request::OpenMachineFolder(target) => {
+                        // Asked while a workspace opened, which that ended.
+                        if matches!(self.updates.borrow().screen, Screen::Opening { .. }) {
+                            self.show(Screen::Welcome, None);
+                        }
                         self.open_machine_folder(workspaces, &mut machine_folders, target);
                         continue;
                     }
@@ -1463,14 +1579,6 @@ impl Owner {
                     // fails that machine in its dialog.
                     Request::CancelSshPrompt(prompt) => {
                         prompt.cancel();
-                        continue;
-                    }
-                    Request::ForgetMachine(target) => {
-                        let notice = self.forget_machine(workspaces, &target).await;
-                        if notice.is_some() {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = notice);
-                        }
                         continue;
                     }
                     Request::SavedWorkspace(folder, SavedWorkspaceAction::Open) => {
@@ -1494,9 +1602,24 @@ impl Owner {
                         self.show(Screen::Welcome, None);
                         continue;
                     }
+                    Request::OpenRunning(workspace) => (workspace, WorkspaceOpen::Folder(None)),
                     Request::RetryOpen(folder) if failed_open.as_ref() == Some(&folder) => {
+                        if let Some(refused) = &mut refused
+                            && !drive_state.quiet
+                        {
+                            refused.quick = STOPPED_RETRY.0;
+                            drive_state.quiet = true;
+                        }
+                        let start = refused.as_ref().and_then(|refused| refused.start.clone());
                         let intent = match &folder {
+                            _ if let Some(stopped) = start => WorkspaceOpen::Start(stopped),
                             DesktopWorkspace::Local(_) => WorkspaceOpen::Folder(None),
+                            // Not saved yet, if its first open failed.
+                            DesktopWorkspace::Remote { .. }
+                                if !self.updates.borrow().history.listed.contains(&folder) =>
+                            {
+                                WorkspaceOpen::Folder(None)
+                            }
                             DesktopWorkspace::Remote { .. } | DesktopWorkspace::Direct { .. } => {
                                 WorkspaceOpen::Saved
                             }
@@ -1507,32 +1630,6 @@ impl Owner {
                         self.show(Screen::Welcome, None);
                         continue;
                     }
-                    Request::RenameWorkspace(workspace, name) => {
-                        let notice = workspaces
-                            .history()
-                            .rename(&workspace, &name)
-                            .await
-                            .and(self.refresh_history(workspaces).await)
-                            .err()
-                            .map(|error| error.to_string());
-                        if notice.is_some() {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = notice);
-                        }
-                        continue;
-                    }
-                    Request::ReorderWorkspaces(order) => {
-                        let notice = Self::reorder_history(workspaces, &order)
-                            .await
-                            .err()
-                            .map(|error| error.to_string());
-                        let refreshed = self.refresh_history(workspaces).await;
-                        self.updates.send_modify(|snapshot| {
-                            snapshot.notice =
-                                notice.or_else(|| refreshed.err().map(|error| error.to_string()))
-                        });
-                        continue;
-                    }
                     Request::AskLeaving {
                         workspaces: wanted,
                         answer,
@@ -1540,8 +1637,11 @@ impl Owner {
                         drive_state.open.answer_leaving(None, wanted, answer).await;
                         continue;
                     }
-                    Request::Running { root, intent } => {
-                        self.serve_running(workspaces, root, intent);
+                    Request::Running { workspace, intent } => {
+                        let machine = (refused.as_ref())
+                            .and_then(|refused| refused.machine.as_ref())
+                            .map(|(machine, _)| machine);
+                        self.serve_running(workspaces, machine, workspace, intent);
                         continue;
                     }
                     Request::CloseWorkspaces { closing, next } => {
@@ -1566,33 +1666,61 @@ impl Owner {
                             }
                         }
                     }
-                    Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget) => {
-                        let result = workspaces.forget_closed(&workspace).await;
-                        let refreshed = self.refresh_history(workspaces).await;
-                        let notice = match (result, refreshed) {
-                            (Ok(true), Ok(())) => None,
-                            (Ok(false), Ok(())) => Some("The saved workspace list changed.".into()),
-                            (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
-                        };
-                        self.show(Screen::Welcome, notice);
-                        continue;
-                    }
                     _ => continue,
                 }
             };
+            // A workspace the window still has open shows its live connection.
+            let (show, _shown) = tokio::sync::oneshot::channel();
+            let kept =
+                if matches!(intent, WorkspaceOpen::Saved) && drive_state.open.can_show(&folder) {
+                    drive_state.open.take_live(&folder, show).await
+                } else {
+                    None
+                };
+            let intent = kept.map_or(intent, WorkspaceOpen::Kept);
             self.close_machine_folder(&mut machine_folders);
             if !matches!(intent, WorkspaceOpen::Start(_)) {
                 stopped_workspace = None;
             }
             failed_open = None;
+            let mut quick = 0;
+            if let Some(mut refused) = refused.take() {
+                if drive_state.quiet {
+                    quick = refused.quick;
+                }
+                if machine.is_none()
+                    && !matches!(&intent, WorkspaceOpen::Kept(_))
+                    && matches!((&folder, &refused.machine), (
+                        DesktopWorkspace::Remote { target, .. },
+                        Some((ready, _)),
+                    ) if ready.target == *target)
+                    && let Some((ready, scope)) = refused.machine.take()
+                {
+                    machine = Some(ready);
+                    self.ssh_scope = scope;
+                }
+                self.release_refused(Some(refused)).await;
+            }
             let opened = folder.clone();
+            let start = match &intent {
+                WorkspaceOpen::Start(stopped) => Some(stopped.clone()),
+                _ => None,
+            };
             if let DesktopWorkspace::Remote { target, .. } = &folder
                 && machine.is_none()
                 && !matches!(&intent, WorkspaceOpen::Kept(_))
             {
-                self.show(Screen::Opening, None);
+                self.show(
+                    Screen::Opening {
+                        folder: folder.clone(),
+                    },
+                    None,
+                );
+                let install = remote::InstallFollower::new(workspaces, target);
+                let updates = self.updates.clone();
                 let result = match self.remote_startup(workspaces, target.clone()) {
                     Ok(startup) => {
+                        let startup = install.show(target.label(), updates, startup);
                         self.await_remote(
                             workspaces,
                             drive_state.open,
@@ -1605,15 +1733,28 @@ impl Owner {
                     Err(error) => Err(error),
                 };
                 match result {
-                    Ok(Some(prepared)) => machine = Some(prepared),
+                    Ok(Some(prepared)) => machine = Some(Arc::new(prepared)),
                     Ok(None) => {
                         self.close_ssh_scope().await;
-                        self.show(Screen::Welcome, None);
+                        if drive_state.next_open.is_none() {
+                            self.show(Screen::Welcome, None);
+                        }
                         continue;
                     }
                     Err(error) => {
                         self.close_ssh_scope().await;
-                        self.show(Screen::Welcome, Some(error.to_string()));
+                        let reason = error.to_string();
+                        self.show(
+                            Screen::OpeningFailed {
+                                folder: opened.clone(),
+                                problem: Box::new(cate_desktop::ConnectionProblem::Unreachable {
+                                    detail: reason.clone(),
+                                    explanation: Some(reason),
+                                }),
+                            },
+                            None,
+                        );
+                        failed_open = Some(opened);
                         continue;
                     }
                 }
@@ -1633,9 +1774,21 @@ impl Owner {
                 &mut drive_state,
             ))
             .await;
-            // A machine folder dialog asked over that workspace closes with it.
-            self.updates
-                .send_modify(|snapshot| snapshot.machine_folder = None);
+            // A pairing that failed says so in the picker, one that was left
+            // not at all. Once paired, a workspace fails as any other.
+            let joining = joining && self.updates.borrow().joining;
+            let failure = match &result {
+                Err(error) if joining => Some(error.to_string().into()),
+                _ => None,
+            };
+            self.updates.send_modify(|snapshot| {
+                // A machine folder dialog asked over that workspace closes with it.
+                snapshot.machine_folder = None;
+                snapshot.updating = None;
+                if std::mem::take(&mut snapshot.joining) {
+                    snapshot.join_error = failure;
+                }
+            });
             let direct_history_notice = if refresh_direct_history {
                 self.refresh_history(workspaces)
                     .await
@@ -1644,6 +1797,23 @@ impl Owner {
             } else {
                 None
             };
+            let overlaps = result.as_ref().is_err_and(|error| {
+                error
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<OpenFailure>())
+                    .is_some_and(|failure| {
+                        matches!(
+                            failure.problem,
+                            cate_desktop::ConnectionProblem::Overlap { .. }
+                        )
+                    })
+            });
+            if overlaps {
+                let machine = machine.map(|machine| (machine, self.ssh_scope.take()));
+                refused = Some(Refused::new(quick, machine, start));
+                // The card about the other one takes over.
+                stopped_workspace = None;
+            }
             self.close_ssh_scope().await;
             navigation.cancel_workspace_open(WINDOW);
             stopped_workspace = match result {
@@ -1675,20 +1845,18 @@ impl Owner {
                             Some(error.to_string()),
                         );
                     } else if joining {
-                        let failure: Arc<str> = error.to_string().into();
-                        self.updates
-                            .send_modify(|snapshot| snapshot.join_error = Some(failure));
                         self.show(Screen::Welcome, None);
-                    } else if let Some(failure) = error
-                        .get_ref()
-                        .and_then(|cause| cause.downcast_ref::<OpenFailure>())
-                    {
+                    } else {
+                        let failure = open_failure_of(error);
                         // Legacy: an opened folder is listed before it
                         // connects, so a refused nested folder keeps its row
                         // (and its card) until it is closed.
                         let list_notice = if matches!(
-                            failure.problem,
-                            cate_desktop::ConnectionProblem::Overlap { .. }
+                            (&failure.problem, &opened),
+                            (
+                                cate_desktop::ConnectionProblem::Overlap { .. },
+                                DesktopWorkspace::Local(_)
+                            )
                         ) {
                             workspaces
                                 .history()
@@ -1703,18 +1871,11 @@ impl Owner {
                         self.show(
                             Screen::OpeningFailed {
                                 folder: opened.clone(),
-                                problem: Box::new(failure.problem.clone()),
+                                problem: Box::new(failure.problem),
                             },
-                            failure.notice.clone().or(list_notice),
+                            failure.notice.or(list_notice),
                         );
                         failed_open = Some(opened);
-                    } else if recovery_held_elsewhere(&error) {
-                        self.show(
-                            Screen::Welcome,
-                            Some("This workspace is open in too many Cate windows.".into()),
-                        );
-                    } else {
-                        self.show(Screen::Welcome, Some(error.to_string()));
                     }
                     stopped_workspace
                 }
@@ -1736,7 +1897,7 @@ impl Owner {
         navigation: &mut DesktopNavigation,
         folder: DesktopWorkspace,
         intent: WorkspaceOpen,
-        machine: Option<&RemoteMachine>,
+        machine: Option<&Arc<RemoteMachine>>,
         state: &mut DriveState<'_>,
     ) -> io::Result<Option<StoppedWorkspace>> {
         if let WorkspaceOpen::Kept(selected) = intent {
@@ -1769,7 +1930,18 @@ impl Owner {
             WorkspaceOpen::Folder(proof) => proof.clone(),
             _ => None,
         };
-        self.show(Screen::Opening, None);
+        // Welcome keeps its picker, with the code, until the device is paired.
+        let joining = matches!(intent, WorkspaceOpen::Join(_));
+        let on_welcome = joining && matches!(self.updates.borrow().screen, Screen::Welcome);
+        self.set_opening_connected(false);
+        if !state.quiet && !on_welcome {
+            self.show(
+                Screen::Opening {
+                    folder: folder.clone(),
+                },
+                None,
+            );
+        }
         state.open.release(&folder).await?;
         let mut pending = Box::pin(async {
             let deadline = tokio::time::Instant::now()
@@ -1805,7 +1977,7 @@ impl Owner {
                     Box::pin(open.open_saved(
                         workspaces,
                         &folder,
-                        machine.map(RemoteMachine::prepared),
+                        machine.map(|machine| machine.prepared()),
                         deadline,
                     ))
                     .await
@@ -1815,7 +1987,7 @@ impl Owner {
                     let start = navigation.begin_workspace_start(WINDOW, stopped)?;
                     Box::pin(start.start(
                         workspaces,
-                        machine.map(RemoteMachine::prepared),
+                        machine.map(|machine| machine.prepared()),
                         deadline,
                     ))
                     .await
@@ -1850,6 +2022,7 @@ impl Owner {
                     workspaces,
                     state.open,
                     &mut state.next_open,
+                    machine,
                     &folder,
                     incoming,
                 )
@@ -1859,12 +2032,18 @@ impl Owner {
             }
         };
         drop(pending);
+        if joining {
+            self.updates
+                .send_modify(|snapshot| snapshot.joining = false);
+        }
         let mut displayed = None;
         let mut update: Option<(RuntimeUpdateControl, cate_desktop::BusyUpdatePrompt)> = None;
         let mut update_notice = None;
         let mut update_failed = None;
+        let mut update_approved = false;
         let history_notice = loop {
             opening.enable_presence().map_err(io::Error::other)?;
+            self.set_opening_connected(opening.connected());
             // A connection that stopped retrying would otherwise wait here
             // forever; show the problem with Retry instead.
             if let Some(problem) = opening.connection_problem() {
@@ -1873,7 +2052,11 @@ impl Owner {
             if let Some(prompt) = opening.busy_update_prompt() {
                 if update.as_ref().is_none_or(|(_, seen)| seen != prompt) {
                     update = Some((
-                        RuntimeUpdateControl::new(&mut state.next_prompt, prompt.target())?,
+                        RuntimeUpdateControl::new(
+                            &mut state.next_prompt,
+                            prompt,
+                            update_failed.clone(),
+                        )?,
                         prompt.clone(),
                     ));
                 }
@@ -1907,7 +2090,12 @@ impl Owner {
             } else {
                 update = None;
                 displayed = None;
-                self.show(Screen::Opening, update_notice.clone());
+                self.show(
+                    Screen::Opening {
+                        folder: folder.clone(),
+                    },
+                    update_notice.clone(),
+                );
             }
 
             let incoming = tokio::select! {
@@ -1934,7 +2122,8 @@ impl Owner {
                         let (_, prompt) = update.take().expect("displayed runtime update");
                         match opening.answer_busy_update(workspaces.host(), &prompt, approved) {
                             Ok(()) if approved => {
-                                update_notice = Some(update_progress(IdleUpdateProgress::Checking));
+                                update_approved = true;
+                                show_update(&self.updates, Some(RuntimeUpdateStep::Updating));
                             }
                             Ok(()) => return Err(io::Error::other(
                                 "Update the workspace runtime to open this workspace.",
@@ -1955,12 +2144,17 @@ impl Owner {
                 result = Box::pin(opening.step(workspaces.host())) => {
                     match result.map_err(io::Error::other)? {
                     Some(SelectedWorkspaceProgress::HistoryRecorded(result)) => {
-                        break result.err().map(|error| format!("Saving workspace history: {error}")).or(update_failed);
+                        break result.err().map(|error| format!("Saving workspace history: {error}"));
                     }
                     Some(SelectedWorkspaceProgress::Updating(stage)) => {
-                        update_notice = Some(update_progress(stage));
+                        show_update(&self.updates, update_step(stage, update_approved));
                     }
-                    Some(SelectedWorkspaceProgress::UpdateFinished(result)) if !matches!(result, Ok(None)) => {
+                    Some(SelectedWorkspaceProgress::UpdateFinished(result)) => {
+                        update_approved = false;
+                        show_update(&self.updates, None);
+                        if matches!(result, Ok(None)) {
+                            continue;
+                        }
                         update_failed = update_failure(result);
                         update_notice.clone_from(&update_failed);
                     }
@@ -1987,6 +2181,7 @@ impl Owner {
                     workspaces,
                     state.open,
                     &mut state.next_open,
+                    machine,
                     &folder,
                     incoming,
                 )
@@ -2029,6 +2224,7 @@ impl Owner {
             connection,
             WorkspaceViewSeed {
                 notice: history_notice,
+                update_failed,
                 handoff,
                 activity: None,
             },
@@ -2075,6 +2271,15 @@ impl Owner {
         Ok(stopped.map(|stopped| (active, stopped)))
     }
 
+    /// The device woke up or changed its network: a lost connection is dialed
+    /// at once, a silent one is asked whether it still works.
+    fn check_connection(connection: &mut DesktopWorkspaceConnection) -> io::Result<()> {
+        if let Some(client) = connection.client_mut() {
+            client.wake().map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
     async fn watch_workspace(
         &mut self,
         workspaces: &DesktopWorkspaces,
@@ -2085,6 +2290,7 @@ impl Owner {
     ) -> io::Result<Option<WorkspaceStopped>> {
         let WorkspaceViewSeed {
             mut notice,
+            mut update_failed,
             handoff: mut incoming_handoff,
             activity: mut initial_activity,
         } = seed;
@@ -2097,6 +2303,7 @@ impl Owner {
             browser_updates,
             handoff,
             next_open,
+            quiet: _,
             terminal_palette,
         } = state;
         let folder = connection.location();
@@ -2120,6 +2327,7 @@ impl Owner {
             cate_desktop::DesktopBusyUpdate,
         )> = None;
         let mut published_runtime_update = None;
+        let mut update_approved = false;
         let mut repository = RepositorySession::default();
         let mut worktree_lifecycle = WorktreeLifecycle::default();
         let git_ended = Arc::new(Notify::new());
@@ -2164,6 +2372,8 @@ impl Owner {
         let mut published_notice = None;
         let mut published_recovery = None;
         let mut published_connection_problem: Option<Box<cate_desktop::ConnectionProblem>> = None;
+        let mut published_outage: Option<Box<cate_desktop::ConnectionOutage>> = None;
+        let mut hints = workspaces.connection_hints().subscribe();
         let mut refresh = tokio::time::interval(std::time::Duration::from_secs(1));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -2272,7 +2482,11 @@ impl Owner {
             if update_prompt.is_none()
                 && let Some(prompt) = connection.request_busy_update(navigation, WINDOW)
             {
-                let control = Arc::new(RuntimeUpdateControl::new(next_prompt, prompt.target())?);
+                let control = Arc::new(RuntimeUpdateControl::new(
+                    next_prompt,
+                    prompt.prompt(),
+                    update_failed.take(),
+                )?);
                 update_prompt = Some((control, prompt));
             }
             let runtime_update = update_prompt.as_ref().map(|(control, _)| control);
@@ -2294,7 +2508,7 @@ impl Owner {
                         Some(TrustState::Untrusted) => "Restricted workspace",
                         Some(TrustState::Blocked) => BLOCKED_STATUS,
                         Some(TrustState::Stopped) => STOPPED_STATUS,
-                        _ => "Connecting to workspace",
+                        _ => CONNECTING_STATUS,
                     };
                     let core = session.core();
                     let projection = core.projection();
@@ -2316,11 +2530,7 @@ impl Owner {
                         warnings,
                     )
                 })
-                .unwrap_or((
-                    "Connecting to workspace",
-                    None,
-                    WorkspaceWarnings::default(),
-                ));
+                .unwrap_or((CONNECTING_STATUS, None, WorkspaceWarnings::default()));
             let changed = document.as_deref() != projection;
             if changed {
                 document = projection.cloned().map(Arc::new);
@@ -2330,7 +2540,7 @@ impl Owner {
             workspace_settings.reconcile(connection.client_mut());
             saved_passwords.reconcile(connection.client_mut());
             share.reconcile(connection.client_mut());
-            power.reconcile_devices(connection.client_mut(), share.screen().open);
+            power.reconcile_devices(connection.client_mut(), share.takes_requests());
             if machine.reconcile(connection.client(), &git_ended) {
                 power.set_machine(machine.known());
                 if matches!(folder, DesktopWorkspace::Direct { .. })
@@ -2503,6 +2713,7 @@ impl Owner {
                 client.session().files().attachment()
             });
             let connection_problem = connection.connection_problem();
+            let outage = connection.client().and_then(LocalReconnectSession::outage);
             if let Some(projection) = connection
                 .client()
                 .and_then(|client| client.session().core().projection())
@@ -2515,6 +2726,12 @@ impl Owner {
                     None
                 }
             };
+            // The card for a failed update says it; a dialog would cover it.
+            if engine_recovery.is_none() {
+                notice = notice.or(update_failed.take());
+            } else if let Some(failure) = update_failed.take() {
+                eprintln!("cate-desktop: {failure}");
+            }
             let canvas_changed = changed
                 || (document.is_some()
                     && published_document.as_ref().is_some_and(|published| {
@@ -2561,6 +2778,7 @@ impl Owner {
                 || published_notice != notice
                 || published_recovery.as_deref() != engine_recovery
                 || published_connection_problem.as_deref() != connection_problem.as_ref()
+                || published_outage.as_deref() != outage.as_ref()
             {
                 published_status = Some(status);
                 if canvas_changed {
@@ -2578,6 +2796,7 @@ impl Owner {
                 published_notice.clone_from(&notice);
                 published_recovery = engine_recovery.cloned().map(Box::new);
                 published_connection_problem = connection_problem.map(Box::new);
+                published_outage = outage.map(Box::new);
                 published_terminals = Arc::clone(terminals.panes());
                 published_repository = repository.screen().clone();
                 if published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen() {
@@ -2621,6 +2840,7 @@ impl Owner {
                         status,
                         engine_recovery: published_recovery.clone(),
                         connection_problem: published_connection_problem.clone(),
+                        outage: published_outage.clone(),
                         document: published_document.clone(),
                         terminals: Arc::clone(&published_terminals),
                         review: Arc::clone(&published_review),
@@ -2665,6 +2885,13 @@ impl Owner {
                         }
                         continue;
                     }
+                    Ok(()) = hints.changed() => {
+                        if !watch {
+                            repository.retry_interrupted_step();
+                        }
+                        Self::check_connection(connection)?;
+                        continue;
+                    }
                     _ = async {
                         if watch {
                             repository.watch(client).await;
@@ -2677,7 +2904,11 @@ impl Owner {
                     },
                 }
             } else {
-                let editor_retry = files.retry_deadline();
+                // An update has the connection to itself. What is due then
+                // cannot be done, and would wake this loop without end, so
+                // that the update never goes on.
+                let connected = connection.client().is_some();
+                let editor_retry = files.retry_deadline().filter(|_| connected);
                 let power_retry = power
                     .retry_deadline()
                     .into_iter()
@@ -2687,10 +2918,12 @@ impl Owner {
                     } else {
                         repository.pull_requests_deadline()
                     })
-                    .min();
-                let address_suggestion_deadline = browser.address_suggestion_deadline();
-                let terminal_find_retry = terminals.find_retry_deadline();
-                let agent_providers_retry = agent_spawn.retry_deadline();
+                    .min()
+                    .filter(|_| connected);
+                let address_suggestion_deadline =
+                    browser.address_suggestion_deadline().filter(|_| connected);
+                let terminal_find_retry = terminals.find_retry_deadline().filter(|_| connected);
+                let agent_providers_retry = agent_spawn.retry_deadline().filter(|_| connected);
                 tokio::select! {
                     biased;
                     _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
@@ -2702,6 +2935,10 @@ impl Owner {
                             std::future::pending::<()>().await;
                         }
                     } => continue,
+                    Ok(()) = hints.changed() => {
+                        Self::check_connection(connection)?;
+                        continue;
+                    }
                     _ = self.demanded_canvas.changed() => continue,
                     event = browser_pages.wait() => {
                         let (current, current_pdf) = {
@@ -2780,8 +3017,15 @@ impl Owner {
                     }
                     result = Box::pin(connection.step(workspaces.host())) => {
                         match result.map_err(io::Error::other)? {
-                            SelectedWorkspaceProgress::UpdateFinished(result) if !matches!(result, Ok(None)) => {
-                                notice = update_failure(result);
+                            SelectedWorkspaceProgress::Updating(stage) => {
+                                show_update(&self.updates, update_step(stage, update_approved));
+                            }
+                            SelectedWorkspaceProgress::UpdateFinished(result) => {
+                                update_approved = false;
+                                show_update(&self.updates, None);
+                                if !matches!(result, Ok(None)) {
+                                    update_failed = update_failure(result);
+                                }
                             }
                             _ => {}
                         }
@@ -2815,14 +3059,13 @@ impl Owner {
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             if let Some(result) = paired {
                 pairing = None;
-                let picked = match result {
-                    Ok(picked) => picked,
-                    Err(error) => {
-                        self.updates.send_modify(|snapshot| {
-                            snapshot.join_error = Some(error.to_string().into());
-                        });
-                        continue;
-                    }
+                let failure = result.as_ref().err().map(|error| error.to_string().into());
+                self.updates.send_modify(|snapshot| {
+                    snapshot.joining = false;
+                    snapshot.join_error = failure;
+                });
+                let Ok(picked) = result else {
+                    continue;
                 };
                 if picked == folder {
                     continue;
@@ -2836,8 +3079,33 @@ impl Owner {
                 *next_open = Some(NextOpen::Saved(picked));
                 return Ok(None);
             }
+            let incoming = match incoming {
+                Some(request) if !matches!(request, Request::ReorderWorkspaces(_)) => {
+                    let served =
+                        Box::pin(self.serve_device(workspaces, request, &mut notice)).await;
+                    if served.is_none() {
+                        continue;
+                    }
+                    served
+                }
+                incoming => incoming,
+            };
             match incoming {
                 None => return Ok(None),
+                Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open)) => {
+                    if workspace == folder {
+                        continue;
+                    }
+                    if let Some(client) = connection.client_mut()
+                        && !files
+                            .leave_workspace_flushing(client, Some((&mut self.drafts, &folder)))
+                            .await
+                    {
+                        continue;
+                    }
+                    *next_open = Some(NextOpen::Saved(workspace));
+                    return Ok(None);
+                }
                 Some(Request::ShowKeptWorkspace { workspace, shown }) => {
                     if shown.is_closed() {
                         continue;
@@ -2991,7 +3259,13 @@ impl Owner {
                     notice =
                         match connection.answer_busy_update(workspaces.host(), displayed, approved)
                         {
-                            Ok(()) => None,
+                            Ok(()) => {
+                                if approved {
+                                    update_approved = true;
+                                    show_update(&self.updates, Some(RuntimeUpdateStep::Updating));
+                                }
+                                None
+                            }
                             Err(error) => {
                                 Some(format!("Could not confirm the engine update. {error}"))
                             }
@@ -3153,49 +3427,6 @@ impl Owner {
                         }
                         shown
                     });
-                }
-                Some(Request::ToggleCanvasSnapping) => {
-                    notice = self.toggle_canvas_snapping(workspaces).await;
-                }
-                Some(Request::ToggleCanvasPlacementPicker) => {
-                    notice = self.toggle_canvas_placement_picker(workspaces).await;
-                }
-                Some(Request::SetCanvasGridStyle(style)) => {
-                    notice = self.set_canvas_grid_style(workspaces, style).await;
-                }
-                Some(Request::SetCanvasWallpaper(wallpaper)) => {
-                    notice = self.set_canvas_wallpaper(workspaces, wallpaper).await;
-                }
-                Some(Request::ToggleWarnBeforeQuit) => {
-                    notice = self.toggle_warn_before_quit(workspaces).await;
-                }
-                Some(Request::SaveAppearance(appearance)) => {
-                    notice = self.save_appearance(workspaces, appearance).await;
-                }
-                Some(Request::SaveShortcuts(shortcuts)) => {
-                    notice = self.save_shortcuts(workspaces, shortcuts).await;
-                }
-                Some(Request::SaveTerminalPreferences(terminal)) => {
-                    notice = self.save_terminal_preferences(workspaces, terminal).await;
-                }
-                Some(Request::SaveEditorPreferences(editor)) => {
-                    notice = self.save_editor_preferences(workspaces, editor).await;
-                }
-                Some(Request::SaveUiState(state)) => {
-                    notice = self.save_ui_state(workspaces, state).await;
-                }
-                Some(Request::ChangeNotificationPreference(change)) => {
-                    notice = match workspaces.change_notification_preference(change).await {
-                        Ok(settings) => {
-                            self.updates.send_modify(|snapshot| {
-                                snapshot.notification_settings = Some(settings)
-                            });
-                            None
-                        }
-                        Err(error) => {
-                            Some(format!("Could not save notification settings. {error}"))
-                        }
-                    };
                 }
                 Some(Request::LayoutHistory {
                     folder: requested,
@@ -3623,7 +3854,7 @@ impl Owner {
                     {
                         continue;
                     }
-                    *next_open = Some(NextOpen::Folder(path));
+                    *next_open = Some(NextOpen::Folder(DesktopWorkspace::Local(path)));
                     return Ok(None);
                 }
                 // Pair while the current workspace stays usable. Only a
@@ -3647,18 +3878,13 @@ impl Owner {
                 Some(Request::CloseMachineFolder) => {
                     self.close_machine_folder(&mut machine_folders)
                 }
-                Some(Request::ForgetMachine(target)) => {
-                    if let Some(failure) = self.forget_machine(workspaces, &target).await {
-                        notice = Some(failure);
-                    }
-                }
                 Some(Request::RetryConnection(requested)) if requested == folder => {
                     if let DesktopWorkspaceConnection::Local(workspace) = connection {
                         if let Err(error) = workspace.retry_connection(workspaces.host()) {
                             notice = Some(format!("Could not retry the workspace. {error}"));
                         }
                     } else if let Some(client) = connection.client_mut()
-                        && client.connection_problem().is_some()
+                        && (client.connection_problem().is_some() || client.outage().is_some())
                     {
                         client.retry().map_err(io::Error::other)?;
                     }
@@ -3671,8 +3897,8 @@ impl Owner {
                     let shown = connection.client_mut().map(|client| (&folder, client));
                     open.answer_leaving(shown, wanted, answer).await;
                 }
-                Some(Request::Running { root, intent }) => {
-                    self.serve_running(workspaces, root, intent);
+                Some(Request::Running { workspace, intent }) => {
+                    self.serve_running(workspaces, None, workspace, intent);
                 }
                 Some(Request::CloseWorkspaces { closing, next }) => {
                     let closes = closing.contains(&folder);
@@ -3687,26 +3913,6 @@ impl Owner {
                         *closing_shown = true;
                         *next_open = next.map(NextOpen::Saved);
                         return Ok(None);
-                    }
-                }
-                Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget))
-                    if workspace != folder =>
-                {
-                    let result = workspaces.forget_closed(&workspace).await;
-                    if let Err(error) =
-                        result.and(self.refresh_history(workspaces).await.map(|()| true))
-                    {
-                        notice = Some(error.to_string());
-                    }
-                }
-                Some(Request::RenameWorkspace(workspace, name)) => {
-                    if let Err(error) = workspaces
-                        .history()
-                        .rename(&workspace, &name)
-                        .await
-                        .and(self.refresh_history(workspaces).await)
-                    {
-                        notice = Some(error.to_string());
                     }
                 }
                 Some(Request::ReorderWorkspaces(order)) => {
@@ -4208,9 +4414,83 @@ impl Owner {
             .as_ref()
             .err()
             .map(|error| Arc::from(error.to_string()));
-        self.updates
-            .send_modify(|snapshot| snapshot.join_error = failure);
+        self.updates.send_modify(|snapshot| {
+            snapshot.joining = failure.is_none();
+            snapshot.join_error = failure;
+        });
         read.ok()
+    }
+
+    /// Does what every screen allows: changes of this device's settings and
+    /// of the workspace list. A failure becomes the `notice`; any other
+    /// request comes back.
+    async fn serve_device(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        request: Request,
+        notice: &mut Option<String>,
+    ) -> Option<Request> {
+        let failure = match request {
+            Request::ToggleCanvasSnapping => self.toggle_canvas_snapping(workspaces).await,
+            Request::ToggleCanvasPlacementPicker => {
+                self.toggle_canvas_placement_picker(workspaces).await
+            }
+            Request::SetCanvasGridStyle(style) => {
+                self.set_canvas_grid_style(workspaces, style).await
+            }
+            Request::SetCanvasWallpaper(wallpaper) => {
+                self.set_canvas_wallpaper(workspaces, wallpaper).await
+            }
+            Request::ToggleWarnBeforeQuit => self.toggle_warn_before_quit(workspaces).await,
+            Request::SaveAppearance(appearance) => {
+                self.save_appearance(workspaces, appearance).await
+            }
+            Request::SaveShortcuts(shortcuts) => self.save_shortcuts(workspaces, shortcuts).await,
+            Request::SaveTerminalPreferences(terminal) => {
+                self.save_terminal_preferences(workspaces, terminal).await
+            }
+            Request::SaveEditorPreferences(editor) => {
+                self.save_editor_preferences(workspaces, editor).await
+            }
+            Request::SaveUiState(state) => self.save_ui_state(workspaces, state).await,
+            Request::ChangeNotificationPreference(change) => {
+                match workspaces.change_notification_preference(change).await {
+                    Ok(settings) => {
+                        self.updates.send_modify(|snapshot| {
+                            snapshot.notification_settings = Some(settings)
+                        });
+                        None
+                    }
+                    Err(error) => Some(format!("Could not save notification settings. {error}")),
+                }
+            }
+            Request::ForgetMachine(target) => self.forget_machine(workspaces, &target).await,
+            Request::RenameWorkspace(workspace, name) => workspaces
+                .history()
+                .rename(&workspace, &name)
+                .await
+                .and(self.refresh_history(workspaces).await)
+                .err()
+                .map(|error| error.to_string()),
+            Request::ReorderWorkspaces(order) => Self::reorder_history(workspaces, &order)
+                .await
+                .and(self.refresh_history(workspaces).await)
+                .err()
+                .map(|error| error.to_string()),
+            Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget) => {
+                let forgotten = workspaces.forget_closed(&workspace).await;
+                match (forgotten, self.refresh_history(workspaces).await) {
+                    (Ok(true), Ok(())) => None,
+                    (Ok(false), Ok(())) => Some("The saved workspace list changed.".into()),
+                    (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
+                }
+            }
+            request => return Some(request),
+        };
+        if failure.is_some() {
+            *notice = failure;
+        }
+        None
     }
 
     async fn forget_machine(
@@ -4228,11 +4508,7 @@ impl Owner {
     async fn refresh_history(&self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
         let history = workspaces.history().list().await?;
         let listed = history.sidebar;
-        let recent = history
-            .recent
-            .into_iter()
-            .filter(|entry| !listed.contains(entry))
-            .collect();
+        let recent = history.recent;
         let names = workspaces.history().names().await?;
         let computers = workspaces.history().computers().await?;
         let machines = workspaces
@@ -4512,6 +4788,12 @@ impl Owner {
                 warnings: warnings.map(Arc::new),
             });
             true
+        });
+    }
+
+    fn set_opening_connected(&self, connected: bool) {
+        self.updates.send_if_modified(|snapshot| {
+            std::mem::replace(&mut snapshot.opening_connected, connected) != connected
         });
     }
 

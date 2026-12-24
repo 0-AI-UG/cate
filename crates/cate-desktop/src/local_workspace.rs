@@ -197,6 +197,24 @@ async fn open_with_command<S: LocalLaunchSlot + ?Sized>(
     adopt(session, paths, declaration, launched, connection)
 }
 
+/// Connects to the runtime already serving `paths` and starts none.
+pub(crate) async fn attach_local_workspace(
+    paths: &WorkspacePaths,
+    recovery_directory: PathBuf,
+    declaration: ClientDeclaration,
+) -> Result<LocalReconnectSession, DocumentTransportError> {
+    let stream = connect_local(&paths.socket()).await?;
+    let session = open_document(paths, recovery_directory, &declaration).await?;
+    let connection = negotiate(stream, &declaration).await?;
+    LocalReconnectSession::adopt(
+        session,
+        crate::workspace_connection::WorkspaceEndpoint::Local(paths.socket()),
+        declaration,
+        crate::workspace_connection::Control::new(connection, None),
+        Some(paths.clone()),
+    )
+}
+
 pub(crate) async fn read_stop(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceStopped>> {
     let paths = paths.clone();
     tokio::task::spawn_blocking(move || {

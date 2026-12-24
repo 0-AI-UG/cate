@@ -648,6 +648,8 @@ mod tests {
             activity: attached.observation.clone(),
             warnings: None,
             terminals: None,
+            problem: None,
+            sharing: Default::default(),
         };
         open.observe(&[Feed::kept(&kept).unwrap()], &listed, Duration::ZERO);
         let mut tags = Vec::new();
